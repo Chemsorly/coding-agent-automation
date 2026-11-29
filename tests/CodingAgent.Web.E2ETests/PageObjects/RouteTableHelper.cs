@@ -26,11 +26,30 @@ public sealed class RouteTableHelper
         }
 
         await Cell($"route-profile-{row}").SelectOptionAsync(new SelectOptionValue { Value = profileId });
-        var modelInput = Cell($"route-model-{row}");
-        await modelInput.FillAsync(model);
-        await modelInput.BlurAsync();
+        await SetModelAsync($"route-model-{row}", model);
         if (effort is not null)
             await Cell($"route-effort-{row}").SelectOptionAsync(new SelectOptionValue { Value = effort });
+    }
+
+    /// <summary>
+    /// Spec 058 DD8, review-1 S1: picks <paramref name="model"/> on the model picker <paramref name="testId"/>: the
+    /// option with that value when there is one, else Custom… and the model typed into the custom field.
+    /// </summary>
+    public async Task SetModelAsync(string testId, string model)
+    {
+        var picker = Cell(testId);
+        if (model.Length > 0 && model.Trim() == model
+            && await picker.Locator($"option[value='{model}']").CountAsync() > 0)
+        {
+            await picker.SelectOptionAsync(new SelectOptionValue { Value = model });
+            return;
+        }
+
+        await picker.SelectOptionAsync(new SelectOptionValue { Label = "Custom…" });
+        var custom = Cell($"{testId}-custom");
+        await custom.WaitForAsync(new() { Timeout = 5_000 });
+        await custom.FillAsync(model);
+        await custom.BlurAsync();
     }
 
     /// <summary>What a row without a route says it inherits.</summary>

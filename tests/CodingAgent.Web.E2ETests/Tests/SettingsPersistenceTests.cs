@@ -232,58 +232,58 @@ public sealed class SettingsPersistenceTests : E2ETestBase
     }
 
     /// <summary>
-    /// Stubs the models endpoint with a list that includes "auto" and two real models.
-    /// Verifies the count shown is 2 (auto is excluded from the count).
+    /// Spec 058 req 2.1, 2.2, 11.2: Update models on the Model lists card posts the update and shows the stored list's
+    /// size; the stub answers as the API does.
     /// </summary>
     [Fact]
-    public async Task FetchModels_ApiAnswers_ShowsTheCount()
+    public async Task UpdateModels_ApiAnswers_ShowsTheCount()
     {
         // Route before navigating
-        await Page.RouteAsync("**/api/ui/settings/models", async route =>
+        await Page.RouteAsync("**/api/ui/settings/models/kiro/update", async route =>
         {
             await route.FulfillAsync(new RouteFulfillOptions
             {
                 Status = 200,
                 ContentType = "application/json",
-                Body = """[{"modelId":"auto"},{"modelId":"model-a"},{"modelId":"model-b"}]""",
+                Body = """{"tool":"kiro","entries":[{"name":"model-a","label":null},{"name":"model-b","label":"B"}],"updatedAt":"2026-11-29T10:00:00+00:00","jobName":"caa-models-e2e","lastError":null,"lastErrorAt":null}""",
             });
         });
 
         await Page.GotoCockpitPageAsync($"{BaseUrl}/settings?section={SettingsNodes.AgentRouting}");
-        await Page.Locator("[data-testid='routing-fetch-models']").ClickAsync();
+        await Page.Locator("[data-testid='model-list-update-kiro']").ClickAsync();
 
-        // AgentRoutingSection filters out "auto" from the count
         await Assertions.Expect(Page.Locator(".inline-status-success"))
-            .ToContainTextAsync("2 model(s) loaded.");
+            .ToContainTextAsync("2 models for Kiro.");
+        await Assertions.Expect(Page.Locator("[data-testid='model-list-count-kiro']")).ToHaveTextAsync("2 models");
     }
 
     /// <summary>
-    /// Stubs the models endpoint with a 502 and a JSON string body.
-    /// Verifies the error reason is shown and the Fetch Models button is visible again.
+    /// Spec 058 req 2.8: a failed update (502 with a JSON string body) shows its reason, and Update models is offered
+    /// again.
     /// </summary>
     [Fact]
-    public async Task FetchModels_ApiRefuses_ShowsTheReason()
+    public async Task UpdateModels_ApiRefuses_ShowsTheReason()
     {
         // Route before navigating
-        await Page.RouteAsync("**/api/ui/settings/models", async route =>
+        await Page.RouteAsync("**/api/ui/settings/models/kiro/update", async route =>
         {
             await route.FulfillAsync(new RouteFulfillOptions
             {
                 Status = 502,
                 ContentType = "application/json",
-                Body = "\"No agent image for this tool\"",   // JSON string — UiApiClient unwraps it
+                Body = "\"No credential PVC is configured for Kiro. Add one to credentialPools.kiro (WorkDistribution:CredentialPools:Kiro).\"",
             });
         });
 
         await Page.GotoCockpitPageAsync($"{BaseUrl}/settings?section={SettingsNodes.AgentRouting}");
-        await Page.Locator("[data-testid='routing-fetch-models']").ClickAsync();
+        await Page.Locator("[data-testid='model-list-update-kiro']").ClickAsync();
 
-        // UiProviderClient.GetModelsAsync catches the InvalidOperationException and returns the reason;
-        // AgentRoutingSection fires OnShowStatus with IsError=true
         await Assertions.Expect(Page.Locator(".inline-status-error"))
-            .ToContainTextAsync("No agent image for this tool");
+            .ToContainTextAsync("No credential PVC is configured for Kiro.");
+        await Assertions.Expect(Page.Locator("[data-testid='model-list-error-kiro']"))
+            .ToContainTextAsync("credentialPools.kiro");
 
-        // After an error the button is re-enabled
-        await Assertions.Expect(Page.Locator("[data-testid='routing-fetch-models']")).ToBeVisibleAsync();
+        // After an error the button is offered again
+        await Assertions.Expect(Page.Locator("[data-testid='model-list-update-kiro']")).ToBeVisibleAsync();
     }
 }

@@ -65,6 +65,14 @@ internal static class E2ERouting
     public static Task SeedRoutingAsync(this E2EFixture fixture, AgentRouting routing) =>
         AgentRoutingTestData.SeedRoutingAsync(fixture.DbContextFactory, routing);
 
+    /// <summary>
+    /// Spec 058: stores <paramref name="tool"/>'s model list as a successful update would. <c>ResetAll</c> clears it
+    /// with the other key-value rows.
+    /// </summary>
+    public static Task SeedModelListAsync(this E2EFixture fixture, string tool, params string[] models) =>
+        new CodingAgent.Infrastructure.Persistence.Services.AgentModelListStore(fixture.DbContextFactory, Serilog.Core.Logger.None)
+            .SaveListAsync(tool, models.Select(m => new AgentModelEntry(m, null)).ToList(), "caa-models-e2e", DateTimeOffset.UtcNow, CancellationToken.None);
+
     /// <summary>A profile as the Agent Profiles page saves it: tool settings present, even when empty.</summary>
     public static AgentProfile Converted(AgentProfile profile) =>
         profile.Settings is null ? profile with { Settings = new Dictionary<string, string>() } : profile;

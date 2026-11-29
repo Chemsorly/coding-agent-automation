@@ -4,6 +4,7 @@ using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.E2ETests.Infrastructure;
 using CodingAgent.Web.E2ETests.PageObjects;
 using CodingAgent.Web.TestUtilities;
+using Microsoft.Playwright;
 
 namespace CodingAgent.Web.E2ETests.Tests;
 
@@ -62,6 +63,36 @@ public sealed class AgentRoutingE2ETests : E2ETestBase
 
         Assert.Contains("Triage: model is required", error);
         Assert.False((await Routing.LoadAsync(CancellationToken.None))!.ByTaskType.ContainsKey(WorkItemTaskType.Triage));
+    }
+
+    // Spec 058 req 3.1, 4.1, 4.2, 11.2: a model not on the tool's stored list is marked, and Save asks first.
+    [Fact]
+    public async Task RoutingPage_AModelNotOnTheToolsList_IsMarked_AndSavedOnlyAfterTheConfirmation()
+    {
+        await SeedProfilesAsync();
+        await Fixture.SeedModelListAsync(JobTemplateProviderType.Opencode, "inferx/deepseek-v4.1", "inferx/deepseek-v4.1-flash");
+        var settingsPage = new SettingsPage(Page, BaseUrl);
+        var routing = new AgentRoutingSectionHelper(Page);
+        await settingsPage.NavigateAsync();
+        await settingsPage.SelectTreeNodeAsync("Routing");
+        await routing.WaitForTableAsync();
+
+        await routing.Table.SetRouteAsync("default", KiroProfileId, "auto");
+        await routing.Table.SetRouteAsync("decomposition", OpenCodeProfileId, "inferx/not-defined");
+        await Assertions.Expect(Page.Locator("[data-testid='route-unlisted-decomposition']"))
+            .ToContainTextAsync("Not on OpenCode's model list");
+
+        await Page.ClickAsync("[data-testid='routing-save']");
+        var confirm = Page.Locator("[data-testid='routing-save-confirm']");
+        await Assertions.Expect(confirm).ToContainTextAsync("Decomposition: inferx/not-defined (OpenCode)");
+        Assert.Null(await Routing.LoadAsync(CancellationToken.None));
+
+        await Page.ClickAsync("[data-testid='routing-save-confirm-button']");
+        await Page.Locator("div.inline-status, div.settings-status").Filter(new() { HasText = "Routing saved" })
+            .First.WaitForAsync(new() { Timeout = 10_000 });
+
+        var stored = await Routing.LoadAsync(CancellationToken.None);
+        Assert.Equal(new AgentRoute(OpenCodeProfileId, "inferx/not-defined", "auto"), stored!.ByTaskType[WorkItemTaskType.Decomposition]);
     }
 
     [Fact]
