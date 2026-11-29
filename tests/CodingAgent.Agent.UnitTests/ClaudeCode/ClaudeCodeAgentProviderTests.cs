@@ -103,6 +103,58 @@ public class ClaudeCodeAgentProviderTests : IDisposable
             }
         });
 
+    // ── Reported model (spec 058 req 6.1, 6.2, F10, DD9) ────────────────
+
+    private static string InitWith(string sessionId, string model) => JsonSerializer.Serialize(new
+    {
+        type = "system",
+        subtype = "init",
+        session_id = sessionId,
+        model
+    });
+
+    private const string SubstitutionTemplate = "Claude Code ran {ReportedModel} instead of {RequestedModel}";
+
+    [Fact]
+    public async Task ExecuteAsync_ARestrictedFullIdRunsAsAnother_WarnsWithBoth_Spec058Req6_1()
+    {
+        var logger = new Mock<Serilog.ILogger>();
+        _launcher.Enqueue(InitWith("s1", "claude-sonnet-5-5"), Result("s1", 1, 1, 0, 0.01m, 1));
+
+        var result = await CreateProvider(model: "claude-opus-5-5", logger: logger.Object).ExecuteAsync(Request(), CancellationToken.None);
+
+        result.ReportedModel.Should().Be("claude-sonnet-5-5");
+        logger.Verify(l => l.Warning(SubstitutionTemplate, "claude-sonnet-5-5", "claude-opus-5-5"), Times.Once);
+    }
+
+    [Theory]
+    [InlineData("sonnet", "claude-sonnet-5-5")] // an alias is not compared
+    [InlineData("auto", "claude-opus-5-5")] // nor auto
+    [InlineData("claude-opus-5-5", "claude-opus-5-5")] // equal
+    [InlineData("claude-haiku-4-5", "claude-haiku-4-5-20251001")] // a dated id for an undated request (review-1 N7)
+    public async Task ExecuteAsync_NoSubstitution_DoesNotWarn_Spec058Req6_1(string requested, string reported)
+    {
+        var logger = new Mock<Serilog.ILogger>();
+        _launcher.Enqueue(InitWith("s1", reported), Result("s1", 1, 1, 0, 0.01m, 1));
+
+        var result = await CreateProvider(model: requested, logger: logger.Object).ExecuteAsync(Request(), CancellationToken.None);
+
+        result.ReportedModel.Should().Be(reported);
+        logger.Verify(l => l.Warning(SubstitutionTemplate, It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+    }
+
+    // Review-1 N8: a call without a result event (no usage details) still carries the reported model.
+    [Fact]
+    public async Task ExecuteAsync_WithoutUsageDetails_StillCarriesTheReportedModel_Spec058N8()
+    {
+        _launcher.Enqueue(new FakeClaudeRun([InitWith("s1", "claude-opus-5-5")], ExitCode: 1, Stderr: ["crash"]));
+
+        var result = await CreateProvider().ExecuteAsync(Request(), CancellationToken.None);
+
+        result.UsageDetails.Should().BeNull();
+        result.ReportedModel.Should().Be("claude-opus-5-5");
+    }
+
     // ── Process start ──────────────────────────────────────────────────
 
     [Fact]

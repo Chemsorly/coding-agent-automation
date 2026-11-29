@@ -196,6 +196,10 @@ internal static class AgentStallMonitor
         if (result.Cost is { } cost)
             sessionSpan.SetTag("agent.cost_usd", (double)cost);
 
+        // Spec 058 req 6.2: the model the tool reported it ran (Claude Code), next to gen_ai.request.model.
+        if (!string.IsNullOrEmpty(result.ReportedModel))
+            sessionSpan.SetTag("gen_ai.response.model", result.ReportedModel);
+
         // Every provider can classify a failure; only some report usage details.
         if (result.ErrorCategory != AgentErrorCategory.None)
             sessionSpan.SetTag("agent.error_category", result.ErrorCategory.ToString());
