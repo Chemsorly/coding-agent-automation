@@ -217,6 +217,83 @@ public class OpenCodeRequestBodyPropertyTests
             "auto leaves the choice to the server, which differs from an unset light model");
     }
 
+    // ── Variant (OpenCode's effort) ───────────────────────────────────────
+
+    [Fact]
+    public async Task RequestBody_RouteEffort_IsSentAsTheTopLevelVariant()
+    {
+        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, variant: "high");
+
+        var body = await SendAndReadMessageBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest());
+
+        Assert.Equal("high", body.GetProperty("variant").GetString());
+        AssertModelRef(body, "anthropic", "claude-sonnet-4-20250514");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("auto")]
+    [InlineData("AUTO")]
+    public async Task RequestBody_AutoOrNoEffort_LeavesTheVariantOut(string? effort)
+    {
+        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, variant: effort);
+
+        var body = await SendAndReadMessageBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest());
+
+        Assert.False(body.TryGetProperty("variant", out _), "auto uses the model's default variant");
+    }
+
+    [Fact]
+    public async Task RequestBody_LightCall_SendsTheLightEffort()
+    {
+        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, lightModel: LightModelId, variant: "max", lightEffort: "low");
+
+        var body = await SendAndReadMessageBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useLightTier: true));
+
+        Assert.Equal("low", body.GetProperty("variant").GetString());
+    }
+
+    [Fact]
+    public async Task RequestBody_LightCall_WithoutALightEffort_SendsTheRoutesVariant()
+    {
+        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, lightModel: LightModelId, variant: "max");
+
+        var body = await SendAndReadMessageBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useLightTier: true));
+
+        Assert.Equal("max", body.GetProperty("variant").GetString());
+    }
+
+    [Fact]
+    public async Task RequestBody_LightCall_LightEffortAuto_LeavesTheVariantOut_NotTheRoutes()
+    {
+        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, variant: "max", lightEffort: "auto");
+
+        var body = await SendAndReadMessageBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useLightTier: true));
+
+        Assert.False(body.TryGetProperty("variant", out _), "a light effort of auto is a value, not unset");
+    }
+
+    [Fact]
+    public async Task RequestBody_ResumedCall_KeepsTheRoutesVariant_EvenWithALightEffort()
+    {
+        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, variant: "max", lightEffort: "low");
+        var request = OpenCodeTestHelpers.CreateRequest(resumeSessionId: "explicit-session-abc", useLightTier: true);
+
+        var body = await SendAndReadMessageBodyAsync(ctx, request, sessionExists: true);
+
+        Assert.Equal("max", body.GetProperty("variant").GetString());
+    }
+
+    [Fact]
+    public void Variant_IsExposed_AndNullForAuto()
+    {
+        Assert.Equal("high", OpenCodeTestHelpers.CreateTestContext(variant: "high").Provider.Variant);
+        Assert.Null(OpenCodeTestHelpers.CreateTestContext(variant: "auto").Provider.Variant);
+        Assert.Null(OpenCodeTestHelpers.CreateTestContext().Provider.LightEffort);
+        Assert.Equal("auto", OpenCodeTestHelpers.CreateTestContext(lightEffort: "auto").Provider.LightEffort);
+    }
+
     [Fact]
     public void LightModel_IsExposed_AndNullWhenUnset()
     {

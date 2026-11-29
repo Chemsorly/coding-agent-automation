@@ -193,7 +193,7 @@ public sealed class AgentRoutingSettingsEndpointTests : IClassFixture<AgentRouti
             {
                 [WorkItemTaskType.Decomposition] = AgentRoutingTestData.Route(ClaudeProfileId, model: " "),
                 [WorkItemTaskType.Review] = AgentRoutingTestData.Route(KiroProfileId, effort: "xhigh"),
-                [WorkItemTaskType.Triage] = AgentRoutingTestData.Route(OpenCodeProfileId, effort: "high"),
+                [WorkItemTaskType.Triage] = AgentRoutingTestData.Route(OpenCodeProfileId, effort: "very high"),
                 [WorkItemTaskType.Consolidation] = AgentRoutingTestData.Route(MissingProfileId),
             },
         };
@@ -204,7 +204,7 @@ public sealed class AgentRoutingSettingsEndpointTests : IClassFixture<AgentRouti
         (await ReasonAsync(response)).Split('\n').Should().BeEquivalentTo(
             "Decomposition: model is required (auto lets the tool choose)",
             "PR review: Kiro does not accept effort 'xhigh' (use auto, low, medium, high, max)",
-            "Triage: OpenCode has no effort setting; use auto",
+            "Triage: effort 'very high' is not a valid OpenCode variant name (up to 40 letters, digits, '.', '_' and '-')",
             $"Consolidation: agent profile '{MissingProfileId}' does not exist");
         (await Routing.LoadAsync(Ct)).Should().BeEquivalentTo(stored, "an invalid table stores nothing, not even its valid rows");
     }
@@ -535,11 +535,11 @@ public sealed class AgentRoutingSettingsEndpointTests : IClassFixture<AgentRouti
                 { RoutingUrl, Table(Route(Guid.Empty.ToString())) },
                 { RoutingUrl, Table(Route(KiroProfileId, new string('m', 201))) },
                 { RoutingUrl, Table(Route(KiroProfileId, "sonnet; rm -rf /")) },
-                { RoutingUrl, Table(Route(OpenCodeProfileId, effort: "high")) },
+                { RoutingUrl, Table(Route(OpenCodeProfileId, effort: "very high")) },
                 { RoutingUrl, Table("null", $"{{\"Review\":{kiro}}}") },
                 { RoutingUrl, Table(kiro, "{\"Review\":null}") },
                 { TemplatesUrl, TemplateBody($"{{\"NotATaskType\":{kiro}}}") },
-                { TemplatesUrl, TemplateBody($"{{\"Review\":{Route(OpenCodeProfileId, effort: "max")}}}") },
+                { TemplatesUrl, TemplateBody($"{{\"Review\":{Route(OpenCodeProfileId, effort: "m;x")}}}") },
                 { ProfilesUrl, "{\"displayName\":\"Hostile\",\"jobTemplate\":\"dotnet,kiro\",\"settings\":\"not-an-object\"}" },
                 { ProfilesUrl, "{\"displayName\":null,\"jobTemplate\":\"dotnet,kiro\",\"settings\":{}}" },
             };

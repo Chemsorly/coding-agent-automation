@@ -4,7 +4,13 @@ namespace CodingAgent.Pipeline.Models;
 /// Spec 058 DD2: one model a tool accepts as a route's model, with an optional label (a description, or for a Claude
 /// alias the full id it resolves to).
 /// </summary>
-public sealed record AgentModelEntry(string Name, string? Label);
+/// <param name="Name">The model as a route names it.</param>
+/// <param name="Label">A description, or null.</param>
+/// <param name="Efforts">
+/// The efforts the model accepts besides <c>auto</c>, for a tool whose efforts depend on the model
+/// (<see cref="AgentTool.EffortsPerModel"/>: OpenCode's variants); null when the tool did not name any.
+/// </param>
+public sealed record AgentModelEntry(string Name, string? Label, IReadOnlyList<string>? Efforts = null);
 
 /// <summary>
 /// Spec 058 D1, D11, req 1.1: the stored model list of one agent tool, from its latest update. A failed update keeps
@@ -33,6 +39,9 @@ public sealed record AgentModelList(
 
     /// <summary>Req 1.2: a label is cut to this many characters.</summary>
     public const int MaxLabelLength = 120;
+
+    /// <summary>At most this many efforts are kept per entry.</summary>
+    public const int MaxEffortsPerEntry = 16;
 
     /// <summary>Req 1.2, DV2: names and labels together stay below the agent hub's 128 KB message limit.</summary>
     public const int MaxTotalUtf8Bytes = 100 * 1024;

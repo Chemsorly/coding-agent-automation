@@ -82,7 +82,7 @@ public sealed class ChatJobExecutor : IAsyncDisposable
                 message.AgentAuthMode,
                 message.McpConfigPath));
         _openCodeProviderFactory = deps.OpenCodeProviderFactory
-            ?? (_ => new OpenCodeAgentProvider(_httpClientFactory, deps.Logger, deps.ChatModel));
+            ?? (_ => new OpenCodeAgentProvider(_httpClientFactory, deps.Logger, deps.ChatModel, variant: deps.ChatEffort));
         _claudeRulesDirectory = deps.ClaudeRulesDirectory;
         _openCodeSteeringDirectory = deps.OpenCodeSteeringDirectory;
         _isChatMode = deps.IsChatMode;

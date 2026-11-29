@@ -58,13 +58,16 @@ internal sealed class ChatService(
             .OrderBy(x => x.Profile.DisplayName, StringComparer.OrdinalIgnoreCase)
             .Select(x =>
             {
-                var (defaultModel, defaultEffort) = Defaults(x.Profile, x.Tool!, table);
+                var list = ListOf(x.Tool!, lists);
+                var models = ModelsFor(x.Profile, x.Tool!, table, chatTemplates, list);
+                var (defaultModel, defaultEffort) = Defaults(x.Profile, x.Tool!, table, list);
                 return new UiChatProfile(
                     x.Profile.Id, x.Profile.DisplayName, x.Tool!.Id,
-                    ModelsFor(x.Profile, x.Tool, table, chatTemplates, ListOf(x.Tool, lists)),
+                    models,
                     [AgentToolCatalog.Auto, .. x.Tool.Efforts],
                     defaultModel, defaultEffort,
-                    PausedTextOf(AgentCredentials.For(x.Profile, toolsByKey), paused));
+                    PausedTextOf(AgentCredentials.For(x.Profile, toolsByKey), paused),
+                    ModelEffortsFor(x.Tool, list, models));
             })
             .ToList();
         return new UiChatOptions(chatProfiles, options.ChatPodConnectTimeoutSeconds);
@@ -95,14 +98,34 @@ internal sealed class ChatService(
     }
 
     /// <summary>
-    /// Spec 053 req 6.3a: the global default route's model and effort when it names the profile, else <c>auto</c>.
+    /// The efforts of each model for a tool whose efforts depend on the model (OpenCode's variants), <c>auto</c> first;
+    /// null for other tools and when no offered model names any.
     /// </summary>
-    internal static (string Model, string Effort) Defaults(AgentProfile profile, AgentTool tool, AgentRouting routing)
+    internal static IReadOnlyDictionary<string, IReadOnlyList<string>>? ModelEffortsFor(
+        AgentTool tool, AgentModelList? list, IReadOnlyList<string> models)
+    {
+        if (!tool.EffortsPerModel)
+            return null;
+        var efforts = models
+            .Select(m => (Model: m, Efforts: AgentToolCatalog.EffortsFor(tool, list, m)))
+            .Where(x => x.Efforts.Count > 1)
+            .ToDictionary(x => x.Model, x => x.Efforts, StringComparer.Ordinal);
+        return efforts.Count == 0 ? null : efforts;
+    }
+
+    /// <summary>
+    /// Spec 053 req 6.3a: the global default route's model and effort when it names the profile, else <c>auto</c>. An
+    /// effort the chat would refuse for that model (<see cref="AgentToolCatalog.EffortsFor"/>) starts at <c>auto</c>.
+    /// </summary>
+    internal static (string Model, string Effort) Defaults(
+        AgentProfile profile, AgentTool tool, AgentRouting routing, AgentModelList? list = null)
     {
         if (routing.Default is not { } route || !string.Equals(route.ProfileId, profile.Id, StringComparison.Ordinal))
             return (AgentToolCatalog.Auto, AgentToolCatalog.Auto);
 
-        var effort = AgentToolCatalog.AcceptsEffort(tool, route.Effort) ? route.Effort : AgentToolCatalog.Auto;
+        var effort = AgentToolCatalog.EffortsFor(tool, list, route.Model).Contains(route.Effort, StringComparer.Ordinal)
+            ? route.Effort
+            : AgentToolCatalog.Auto;
         return (route.Model, effort);
     }
 
@@ -177,15 +200,17 @@ internal sealed class ChatService(
         }
 
         var table = await routing.LoadAsync(ct) ?? AgentRouting.Empty;
-        var (defaultModel, defaultEffort) = Defaults(profile, tool, table);
+        var list = ListOf(tool, await ModelListsAsync(ct));
+        var (defaultModel, defaultEffort) = Defaults(profile, tool, table, list);
         var model = string.IsNullOrWhiteSpace(request.Model) ? defaultModel : request.Model;
         var effort = string.IsNullOrWhiteSpace(request.Effort) ? defaultEffort : request.Effort;
-        if (!ModelsFor(profile, tool, table, chatTemplates, ListOf(tool, await ModelListsAsync(ct))).Contains(model, StringComparer.Ordinal))
+        if (!ModelsFor(profile, tool, table, chatTemplates, list).Contains(model, StringComparer.Ordinal))
         {
             throw new ChatRequestException(StatusCodes.Status400BadRequest,
                 $"Model '{model}' is not offered for agent profile '{profile.DisplayName}'. Choose one from the list.");
         }
-        if (!AgentToolCatalog.AcceptsEffort(tool, effort))
+        // D13: no free text reaches the CLI; an OpenCode variant must be one the model's list entry names.
+        if (!AgentToolCatalog.EffortsFor(tool, list, model).Contains(effort, StringComparer.Ordinal))
         {
             throw new ChatRequestException(StatusCodes.Status400BadRequest,
                 $"{tool.DisplayName} does not accept effort '{effort}'.");

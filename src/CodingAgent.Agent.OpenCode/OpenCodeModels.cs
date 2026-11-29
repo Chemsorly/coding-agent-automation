@@ -73,6 +73,17 @@ public sealed record SendMessageRequest
 
     /// <summary>The model to run; null uses the server's configured default.</summary>
     public OpenCodeModelRef? Model { get; init; }
+
+    /// <summary>
+    /// The model's variant (OpenCode's effort, e.g. <c>high</c>); null, left out of the body, uses the model's default.
+    /// </summary>
+    public string? Variant { get; init; }
+
+    /// <summary>The variant to send for a route effort: null for a blank value or <c>auto</c>.</summary>
+    public static string? VariantOf(string? effort) =>
+        string.IsNullOrWhiteSpace(effort) || effort.Trim().Equals("auto", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : effort.Trim();
 }
 
 /// <summary>Response from POST /session/:id/message: the assistant message and its parts.</summary>

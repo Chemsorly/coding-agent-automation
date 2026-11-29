@@ -46,7 +46,7 @@ public sealed class AgentRoutingE2ETests : E2ETestBase
 
         Assert.Contains("Changes apply to queued work at its next dispatch", await routing.GetAppliesNoteAsync());
 
-        // Act: a default route and an OpenCode row for decomposition (OpenCode has no effort, so none is chosen).
+        // Act: a default route and an OpenCode row for decomposition (no effort is chosen for OpenCode, so it stays auto).
         await routing.Table.SetRouteAsync("default", KiroProfileId, "auto", "high");
         await routing.Table.SetRouteAsync("decomposition", OpenCodeProfileId, "anthropic/claude-decomp");
         await routing.SaveAsync();

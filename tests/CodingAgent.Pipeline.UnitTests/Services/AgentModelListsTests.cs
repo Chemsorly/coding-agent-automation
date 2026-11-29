@@ -106,6 +106,35 @@ public class AgentModelListsTests
             .Select(e => e.Name).Should().Equal("zeta", "alpha", "mid");
     }
 
+    [Fact]
+    public void Normalize_KeepsAModelsVariantNames_WithoutAutoInvalidNamesAndDuplicates()
+    {
+        var reported = new AgentModelInfo
+        {
+            ModelId = "opencode-go/deepseek-v4.1-flash",
+            Efforts = [" low ", "high", "auto", "very high", "high", "max", ""],
+        };
+
+        AgentModelLists.Normalize([reported], out _).Single().Efforts.Should().Equal("low", "high", "max");
+    }
+
+    [Fact]
+    public void Normalize_AModelWithoutValidVariants_HasNoEfforts()
+    {
+        var entries = AgentModelLists.Normalize(
+            [Info("claude/opus"), new AgentModelInfo { ModelId = "x/y", Efforts = ["auto", "a b"] }], out _);
+
+        entries.Select(e => e.Efforts).Should().AllSatisfy(e => e.Should().BeNull());
+    }
+
+    [Fact]
+    public void Normalize_KeepsAtMost16VariantsPerModel()
+    {
+        var reported = new AgentModelInfo { ModelId = "x/y", Efforts = Enumerable.Range(0, 20).Select(i => $"v{i}").ToList() };
+
+        AgentModelLists.Normalize([reported], out _).Single().Efforts.Should().HaveCount(AgentModelList.MaxEffortsPerEntry);
+    }
+
     // ── IsListed (req 4.1, D6) ───────────────────────────────────────────────
 
     [Theory]

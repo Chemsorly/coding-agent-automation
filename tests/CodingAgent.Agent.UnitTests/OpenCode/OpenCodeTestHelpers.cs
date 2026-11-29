@@ -28,12 +28,13 @@ public static class OpenCodeTestHelpers
     /// <summary>
     /// Creates a fully wired test context: mock handler, factory, and provider.
     /// </summary>
-    public static OpenCodeTestContext CreateTestContext(string? model = null, string? lightModel = null)
+    public static OpenCodeTestContext CreateTestContext(
+        string? model = null, string? lightModel = null, string? variant = null, string? lightEffort = null)
     {
         var handler = new MockOpenCodeHandler();
         var factory = new MockOpenCodeClientFactory(handler);
         var logger = new Mock<ILogger>();
-        var provider = new OpenCodeAgentProvider(factory, logger.Object, model, lightModel: lightModel);
+        var provider = new OpenCodeAgentProvider(factory, logger.Object, model, lightModel: lightModel, variant: variant, lightEffort: lightEffort);
         return new OpenCodeTestContext(handler, factory, logger, provider);
     }
 

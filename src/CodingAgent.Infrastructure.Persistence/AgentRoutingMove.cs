@@ -299,7 +299,12 @@ public static class AgentRoutingMove
     /// </summary>
     private static string EffortRun(AgentTool? tool, string effort)
     {
-        if (tool is null || AgentToolCatalog.AcceptsEffort(tool, effort))
+        if (tool is null)
+            return effort;
+        // OpenCode ignored the profile's effort before spec 053; a per-model variant is chosen on the Routing page.
+        if (tool.EffortsPerModel)
+            return AgentToolCatalog.Auto;
+        if (AgentToolCatalog.AcceptsEffort(tool, effort))
             return effort;
         if (effort == "xhigh" && AgentToolCatalog.AcceptsEffort(tool, "high"))
             return "high";

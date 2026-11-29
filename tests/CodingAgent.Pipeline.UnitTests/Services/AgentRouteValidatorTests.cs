@@ -140,13 +140,16 @@ public class AgentRouteValidatorTests
     [InlineData("profile-kiro", "max")]
     [InlineData("profile-kiro", "auto")]
     [InlineData("profile-opencode", "auto")]
+    [InlineData("profile-opencode", "high")]
+    [InlineData("profile-opencode", "max")]
+    [InlineData("profile-opencode", "reasoning-low_2.1")]
     public void ValidateRoute_EffortTheToolAccepts_HasNoErrors(string profileId, string effort)
         => AgentRouteValidator.ValidateRoute("Default", AgentRoutingTestData.Route(profileId, "auto", effort), Profiles, Tools)
             .Should().BeEmpty();
 
     [Theory]
     [InlineData("profile-kiro", "xhigh", "Default: Kiro does not accept effort 'xhigh' (use auto, low, medium, high, max)")]
-    [InlineData("profile-opencode", "high", "Default: OpenCode has no effort setting; use auto")]
+    [InlineData("profile-opencode", "very high", "Default: effort 'very high' is not a valid OpenCode variant name (up to 40 letters, digits, '.', '_' and '-')")]
     [InlineData("profile-claude", "", "Default: effort is required (auto uses the tool's default)")]
     [InlineData("profile-claude", "HIGH", "Default: Claude Code does not accept effort 'HIGH' (use auto, low, medium, high, xhigh, max)")]
     public void ValidateRoute_EffortTheToolRefuses_IsRefused_Req10_5(string profileId, string effort, string error)
@@ -182,7 +185,7 @@ public class AgentRouteValidatorTests
 
     [Theory]
     [InlineData("profile-kiro", "xhigh", "Default (light): Kiro does not accept effort 'xhigh' (use auto, low, medium, high, max)")]
-    [InlineData("profile-opencode", "high", "Default (light): OpenCode has no effort setting; use auto")]
+    [InlineData("profile-opencode", "-max", "Default (light): effort '-max' is not a valid OpenCode variant name (up to 40 letters, digits, '.', '_' and '-')")]
     [InlineData("profile-claude", "HIGH", "Default (light): Claude Code does not accept effort 'HIGH' (use auto, low, medium, high, xhigh, max)")]
     public void ValidateRoute_LightEffortTheToolDoesNotTake_IsRefused(string profileId, string lightEffort, string error)
         => AgentRouteValidator.ValidateRoute(
@@ -194,6 +197,7 @@ public class AgentRouteValidatorTests
     [InlineData("profile-kiro", "low")]
     [InlineData("profile-kiro", "auto")]
     [InlineData("profile-opencode", "auto")]
+    [InlineData("profile-opencode", "low")]
     public void ValidateRoute_LightEffortTheToolAccepts_HasNoErrors(string profileId, string lightEffort)
         => AgentRouteValidator.ValidateRoute(
                 "Default", AgentRoutingTestData.Route(profileId, "auto", "auto") with { LightEffort = lightEffort, LightModel = "haiku" }, Profiles, Tools)
@@ -236,21 +240,21 @@ public class AgentRouteValidatorTests
     {
         var rows = new Dictionary<WorkItemTaskType, AgentRoute>
         {
-            [WorkItemTaskType.Review] = AgentRoutingTestData.Route("profile-opencode", "auto", "auto") with { LightEffort = "low" },
+            [WorkItemTaskType.Review] = AgentRoutingTestData.Route("profile-opencode", "auto", "auto") with { LightEffort = "lo w" },
         };
 
         AgentRouteValidator.ValidateTemplateRoutes(rows, Profiles, Tools)
-            .Should().Equal("PR review (light): OpenCode has no effort setting; use auto");
+            .Should().Equal("PR review (light): effort 'lo w' is not a valid OpenCode variant name (up to 40 letters, digits, '.', '_' and '-')");
     }
 
     [Fact]
     public void ValidateImport_LightEffortTheToolDoesNotTake_IsRefused()
     {
         var table = Table((WorkItemTaskType.Review,
-            AgentRoutingTestData.Route("profile-opencode", "auto", "auto") with { LightEffort = "high" }));
+            AgentRoutingTestData.Route("profile-opencode", "auto", "auto") with { LightEffort = "hi/gh" }));
 
         AgentRouteValidator.ValidateImport(table, Profiles, Tools)
-            .Should().Equal("PR review (light): OpenCode has no effort setting; use auto");
+            .Should().Equal("PR review (light): effort 'hi/gh' is not a valid OpenCode variant name (up to 40 letters, digits, '.', '_' and '-')");
     }
 
     [Fact]
@@ -284,12 +288,12 @@ public class AgentRouteValidatorTests
         var rows = new Dictionary<WorkItemTaskType, AgentRoute>
         {
             [WorkItemTaskType.Implementation] = AgentRoutingTestData.Route("profile-claude", "opus", "high"),
-            [WorkItemTaskType.Consolidation] = AgentRoutingTestData.Route("profile-opencode", "auto", "low"),
+            [WorkItemTaskType.Consolidation] = AgentRoutingTestData.Route("profile-opencode", "auto", "lo w"),
             [(WorkItemTaskType)42] = AgentRoutingTestData.Route(),
         };
 
         AgentRouteValidator.ValidateTemplateRoutes(rows, Profiles, Tools).Should().Equal(
-            "Consolidation: OpenCode has no effort setting; use auto",
+            "Consolidation: effort 'lo w' is not a valid OpenCode variant name (up to 40 letters, digits, '.', '_' and '-')",
             "Task type 42 is unknown");
     }
 
@@ -321,12 +325,12 @@ public class AgentRouteValidatorTests
     public void ValidateImport_MalformedRows_AreRefused_Req10_5()
     {
         var table = Table(
-            (WorkItemTaskType.Review, AgentRoutingTestData.Route("profile-opencode", "auto", "max")),
+            (WorkItemTaskType.Review, AgentRoutingTestData.Route("profile-opencode", "auto", "m@x")),
             (WorkItemTaskType.Triage, AgentRoutingTestData.Route("profile-claude", "", "high")),
             ((WorkItemTaskType)7, AgentRoutingTestData.Route()));
 
         AgentRouteValidator.ValidateImport(table, Profiles, Tools).Should().Equal(
-            "PR review: OpenCode has no effort setting; use auto",
+            "PR review: effort 'm@x' is not a valid OpenCode variant name (up to 40 letters, digits, '.', '_' and '-')",
             "Triage: model is required (auto lets the tool choose)",
             "Task type 7 is unknown");
     }

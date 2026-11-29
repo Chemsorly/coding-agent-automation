@@ -108,7 +108,8 @@ public partial class RouteTable
         var oldTool = ToolOf(row.ProfileId);
         row.ProfileId = profileId ?? "";
         var newTool = ToolOf(row.ProfileId);
-        if (newTool is not null && newTool.Id != oldTool?.Id)
+        var toolChanged = newTool is not null && newTool.Id != oldTool?.Id;
+        if (toolChanged)
         {
             var list = ListOf(newTool);
             row.Model = AgentModelLists.CarryOver(row.Model, list) ?? row.Model;
@@ -116,7 +117,7 @@ public partial class RouteTable
                 row.LightModel = AgentModelLists.CarryOver(row.LightModel, list) ?? row.LightModel;
         }
 
-        AfterProfileChanged(row);
+        ResetEfforts(row, toolChanged);
     }
 
     /// <summary>Req 4.2: the save confirmation, e.g. "1 model is not on their tool's list: Default: x (Claude Code). Save anyway?".</summary>
@@ -154,17 +155,43 @@ public partial class RouteTable
         return AgentModelLists.Unlisted(RouteRow.ToRouting(rows), id => toolByProfile.GetValueOrDefault(id), lists);
     }
 
-    private static IReadOnlyList<string> EffortsFor(AgentTool? tool) =>
-        tool is null ? AgentToolCatalog.AllEfforts : [AgentToolCatalog.Auto, .. tool.Efforts];
-
-    private void AfterProfileChanged(RouteRow row)
+    /// <summary>
+    /// The efforts the effort picker offers for <paramref name="model"/>, <c>auto</c> first: the tool's, or for OpenCode
+    /// the variants of the model's list entry. A <paramref name="current"/> effort that is not among them is kept as an
+    /// extra option, so a saved table always renders (a Custom model, an older list).
+    /// </summary>
+    private IReadOnlyList<string> EffortsFor(AgentTool? tool, string? model, string current)
     {
-        // An effort the new tool does not take would be refused on save; OpenCode has no effort at all (req 2.5).
-        if (ToolOf(row.ProfileId) is { } tool && !AgentToolCatalog.AcceptsEffort(tool, row.Effort))
+        var efforts = tool is null ? AgentToolCatalog.AllEfforts : AgentToolCatalog.EffortsFor(tool, ListOf(tool), model);
+        return current.Length == 0 || efforts.Contains(current, StringComparer.Ordinal) ? efforts : [.. efforts, current];
+    }
+
+    /// <summary>The light effort picker's model: the light model, or the route's model when the row has none.</summary>
+    private static string LightModelOf(RouteRow row) => row.LightModel.Length > 0 ? row.LightModel : row.Model;
+
+    /// <summary>
+    /// Resets an effort the row's tool would not take (to auto; the light effort to "same as above"): one the save
+    /// would refuse, and for OpenCode a variant the model does not name. Without a list an OpenCode variant is only
+    /// reset when the tool changed (<paramref name="toolChanged"/>), so a table edited before the first update keeps
+    /// its variants.
+    /// </summary>
+    private void ResetEfforts(RouteRow row, bool toolChanged)
+    {
+        if (ToolOf(row.ProfileId) is not { } tool)
+            return;
+        var perModel = tool.EffortsPerModel && (toolChanged || AgentModelLists.HasList(ListOf(tool)));
+        bool Takes(string model, string effort) => perModel
+            ? AgentToolCatalog.EffortsFor(tool, ListOf(tool), model).Contains(effort, StringComparer.Ordinal)
+            : AgentToolCatalog.AcceptsEffort(tool, effort);
+
+        if (!Takes(row.Model, row.Effort))
             row.Effort = AgentToolCatalog.Auto;
-        if (ToolOf(row.ProfileId) is { } lightTool && row.LightEffort.Length > 0 && !AgentToolCatalog.AcceptsEffort(lightTool, row.LightEffort))
+        if (row.LightEffort.Length > 0 && !Takes(LightModelOf(row), row.LightEffort))
             row.LightEffort = "";
     }
+
+    /// <summary>After a model change: an OpenCode variant the new model does not name is reset.</summary>
+    private void AfterModelChanged(RouteRow row) => ResetEfforts(row, toolChanged: false);
 
     private void SetRoute(RouteRow row)
     {

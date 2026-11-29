@@ -592,8 +592,10 @@ public class ChatJobDispatcherTests
 
     // ─── 12. DispatchChatPodAsync — model and effort env vars ────────────────
 
-    [Fact]
-    public async Task DispatchChatPodAsync_ModelAndEffortInjected_WhenNonEmpty()
+    [Theory]
+    [InlineData("high")]
+    [InlineData("reasoning-fast")] // an OpenCode variant the model names
+    public async Task DispatchChatPodAsync_ModelAndEffortInjected_WhenNonEmpty(string effort)
     {
         var jobClientMock = CreateJobClientMock();
         V1Job? createdJob = null;
@@ -609,11 +611,11 @@ public class ChatJobDispatcherTests
             .Returns(Task.CompletedTask);
 
         await using var dispatcher = CreateDispatcher(jobClient: jobClientMock.Object, registry: registry);
-        await dispatcher.DispatchChatPodAsync(TestSelector, "claude-opus-4.8", "high", CancellationToken.None);
+        await dispatcher.DispatchChatPodAsync(TestSelector, "claude-opus-4.8", effort, CancellationToken.None);
 
         var envVars = createdJob!.Spec.Template.Spec.Containers[0].Env;
         envVars.Should().Contain(e => e.Name == "AGENT_CHAT_MODEL" && e.Value == "claude-opus-4.8");
-        envVars.Should().Contain(e => e.Name == "AGENT_CHAT_EFFORT" && e.Value == "high");
+        envVars.Should().Contain(e => e.Name == "AGENT_CHAT_EFFORT" && e.Value == effort);
     }
 
     // ─── 13. DispatchChatPodAsync — "auto" model NOT injected ────────────────
@@ -647,10 +649,9 @@ public class ChatJobDispatcherTests
     // ─── 13b. DispatchChatPodAsync — unrecognized effort value logs Warning ──────
 
     /// <summary>
-    /// When the effort string is non-empty and not "auto" but
-    /// <see cref="AgentEffortLevelExtensions.ParseEffort"/> normalizes it to
-    /// <see cref="AgentEffortLevel.Auto"/> (i.e. an unrecognized value such as "invalid"),
-    /// the dispatcher must log a Warning at L304 and must NOT inject the effort env var.
+    /// When the effort string is non-empty and not "auto" but not an effort name
+    /// (<see cref="AgentToolCatalog.IsEffortName"/>; an OpenCode variant such as "fast" is one), the dispatcher must
+    /// log a Warning and must NOT inject the effort env var.
     /// </summary>
     [Fact]
     public async Task DispatchChatPodAsync_UnrecognizedEffortValue_LogsWarningAndSkipsEffortEnvVar()
@@ -684,13 +685,13 @@ public class ChatJobDispatcherTests
             CreateOptions(),
             logger);
 
-        await dispatcher.DispatchChatPodAsync(TestSelector, null, "invalid", CancellationToken.None);
+        await dispatcher.DispatchChatPodAsync(TestSelector, null, "in valid;rm", CancellationToken.None);
 
         // Warning must be emitted — the unrecognized effort value must not silently pass through
         capturedEvents.Should().Contain(e =>
             e.Level == Serilog.Events.LogEventLevel.Warning &&
             e.MessageTemplate.Text.Contains("invalid effort value rejected"),
-            "a Warning must be logged when the effort string is not a recognized AgentEffortLevel");
+            "a Warning must be logged when the effort string is not an effort name");
 
         // AGENT_CHAT_EFFORT must NOT be injected for an unrecognized value
         var containerEnv = createdJob!.Spec.Template.Spec.Containers[0].Env;

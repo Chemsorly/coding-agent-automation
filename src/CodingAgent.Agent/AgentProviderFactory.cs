@@ -236,7 +236,10 @@ public sealed class AgentProviderFactory : IProviderFactory
 
         var model = config.Settings.GetValueOrDefault(ProviderSettingKeys.Model);
         // A configured Base URL overrides the client's address (OPENCODE_BASE_URL or the default).
-        return new OpenCodeAgentProvider(_httpClientFactory, Serilog.Log.Logger, model, configuredBaseUrl, LightModelOf(config));
+        // The effort is the model's variant name, passed as-is (not an AgentEffortLevel: OpenCode names its own).
+        return new OpenCodeAgentProvider(_httpClientFactory, Serilog.Log.Logger, model, configuredBaseUrl, LightModelOf(config),
+            config.Settings.GetValueOrDefault(ProviderSettingKeys.Effort),
+            config.Settings.GetValueOrDefault(ProviderSettingKeys.LightEffort));
     }
 
     private GitHubActionsPipelineProvider CreateGitHubPipelineProvider(ProviderConfig config)

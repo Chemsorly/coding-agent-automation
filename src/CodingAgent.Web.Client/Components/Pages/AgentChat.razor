@@ -52,7 +52,7 @@
                     @* Spec 053 D13, req 6.1: the model and effort come from lists; no free text reaches the CLI. *@
                     <div class="chat-agent-select">
                         <label for="chat-model-select">Model:</label>
-                        <select id="chat-model-select" @bind="_selectedModel" class="chat-select">
+                        <select id="chat-model-select" @bind="_selectedModel" @bind:after="OnModelSelected" class="chat-select">
                             @foreach (var model in chosen.Models)
                             {
                                 <option @key="model" value="@model">@(model == AgentToolCatalog.Auto ? "auto (the tool chooses)" : model)</option>
@@ -62,7 +62,7 @@
                     <div class="chat-agent-select">
                         <label for="chat-effort-select">Effort:</label>
                         <select id="chat-effort-select" @bind="_selectedEffort" class="chat-select">
-                            @foreach (var effort in chosen.Efforts)
+                            @foreach (var effort in chosen.EffortsOf(_selectedModel))
                             {
                                 <option @key="effort" value="@effort">@(effort == AgentToolCatalog.Auto ? "auto (the tool's default)" : effort)</option>
                             }
@@ -321,6 +321,13 @@
     {
         _selectedModel = SelectedProfile?.DefaultModel ?? AgentToolCatalog.Auto;
         _selectedEffort = SelectedProfile?.DefaultEffort ?? AgentToolCatalog.Auto;
+    }
+
+    /// <summary>An OpenCode model has its own variants: an effort the new model does not name falls back to auto.</summary>
+    private void OnModelSelected()
+    {
+        if (SelectedProfile is { } profile && !profile.EffortsOf(_selectedModel).Contains(_selectedEffort))
+            _selectedEffort = AgentToolCatalog.Auto;
     }
 
     // ── K8s-mode: launch chat pod ─────────────────────────────────────────────

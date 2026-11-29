@@ -21,9 +21,10 @@ public static class AgentModelLists
     /// <summary>
     /// Req 1.2: the entries of a tool's answer, in the order reported. Names are trimmed; blank names, <c>auto</c>,
     /// <c>default</c>, names <see cref="AgentRouteValidator.ValidateModel"/> refuses and ordinal duplicates are dropped.
-    /// Labels lose control characters and are cut to <see cref="AgentModelList.MaxLabelLength"/>. At most
-    /// <see cref="AgentModelList.MaxEntries"/> entries and <see cref="AgentModelList.MaxTotalUtf8Bytes"/> bytes of names
-    /// and labels are kept; <paramref name="dropped"/> counts every reported model not kept.
+    /// Labels lose control characters and are cut to <see cref="AgentModelList.MaxLabelLength"/>. Efforts keep only
+    /// <see cref="AgentToolCatalog.IsEffortName">effort names</see> other than <c>auto</c>. At most
+    /// <see cref="AgentModelList.MaxEntries"/> entries and <see cref="AgentModelList.MaxTotalUtf8Bytes"/> bytes of names,
+    /// labels and efforts are kept; <paramref name="dropped"/> counts every reported model not kept.
     /// </summary>
     public static IReadOnlyList<AgentModelEntry> Normalize(IEnumerable<AgentModelInfo> reported, out int dropped)
     {
@@ -43,7 +44,9 @@ public static class AgentModelLists
             }
 
             var label = CleanLabel(info!.Description);
-            var size = Encoding.UTF8.GetByteCount(name) + (label is null ? 0 : Encoding.UTF8.GetByteCount(label));
+            var efforts = CleanEfforts(info.Efforts);
+            var size = Encoding.UTF8.GetByteCount(name) + (label is null ? 0 : Encoding.UTF8.GetByteCount(label))
+                + (efforts?.Sum(Encoding.UTF8.GetByteCount) ?? 0);
             if (entries.Count >= AgentModelList.MaxEntries || bytes + size > AgentModelList.MaxTotalUtf8Bytes)
             {
                 full = true;
@@ -53,7 +56,7 @@ public static class AgentModelLists
 
             seen.Add(name);
             bytes += size;
-            entries.Add(new AgentModelEntry(name, label));
+            entries.Add(new AgentModelEntry(name, label, efforts));
         }
 
         return entries;
@@ -168,6 +171,22 @@ public static class AgentModelLists
         && !IsAuto(name)
         && !string.Equals(name, "default", StringComparison.OrdinalIgnoreCase)
         && AgentRouteValidator.ValidateModel("", name).Count == 0;
+
+    /// <summary>
+    /// The reported efforts that are effort names other than <c>auto</c>, without duplicates, at most
+    /// <see cref="AgentModelList.MaxEffortsPerEntry"/>; null when none is left.
+    /// </summary>
+    private static List<string>? CleanEfforts(IReadOnlyList<string>? efforts)
+    {
+        var kept = efforts?
+            .Select(e => e?.Trim())
+            .Where(e => AgentToolCatalog.IsEffortName(e) && !IsAuto(e!))
+            .Select(e => e!)
+            .Distinct(StringComparer.Ordinal)
+            .Take(AgentModelList.MaxEffortsPerEntry)
+            .ToList();
+        return kept is { Count: > 0 } ? kept : null;
+    }
 
     private static string? CleanLabel(string? description)
     {

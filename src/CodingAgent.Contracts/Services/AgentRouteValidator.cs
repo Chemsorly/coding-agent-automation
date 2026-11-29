@@ -159,6 +159,10 @@ public static partial class AgentRouteValidator
         }
         if (AgentToolCatalog.AcceptsEffort(tool, effort))
             return [];
+        if (tool.EffortsPerModel)
+        {
+            return [$"{rowLabel}: effort '{effort}' is not a valid {tool.DisplayName} variant name (up to {AgentToolCatalog.MaxEffortLength} letters, digits, '.', '_' and '-')"];
+        }
         return tool.Efforts.Count == 0
             ? [$"{rowLabel}: {tool.DisplayName} has no effort setting; use auto"]
             : [$"{rowLabel}: {tool.DisplayName} does not accept effort '{effort}' (use auto, {string.Join(", ", tool.Efforts)})"];
