@@ -9,6 +9,7 @@
 @inject ILogger<Settings> Logger
 @inject IUiSettingsClient SettingsClient
 @inject IUiProviderClient ProviderClient
+@inject IUiModelListClient ModelListClient
 @inject NotificationService NotificationService
 @inject NavigationManager NavigationManager
 
@@ -113,7 +114,7 @@
                 case SettingsNodes.AgentRouting:
                     <AgentRoutingSection
                         SettingsClient="SettingsClient"
-                        ProviderClient="ProviderClient"
+                        ModelListClient="ModelListClient"
                         OnShowStatus="s => ShowStatus(s.Message, s.IsError)" />
                     break;
                 case SettingsNodes.AgentCapacity:
@@ -164,7 +165,7 @@
     // JobTemplateStore removed from Settings.razor (Spec 045 Req 1b.2 / Task 8) — the ConfigMap mount
     // moved to the Job Controller pod in Spec 043; the orchestrator no longer has access to it.
     // Template label validation was cosmetic only (warning when a label doesn't match a known template).
-    // ModelFetchJobService removed (Spec 045 Req 7a.3): models come from ProviderClient.GetModelsAsync
+    // ModelFetchJobService removed (Spec 045 Req 7a.3): model lists are updated through IUiModelListClient (spec 058)
     private string _selectedNode = SettingsNodes.ProvidersIssue;
 
     [Parameter]

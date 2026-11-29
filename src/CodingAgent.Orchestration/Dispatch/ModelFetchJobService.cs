@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using CodingAgent.Pipeline;
 using CodingAgent.Infrastructure.Common;
 using CodingAgent.Kubernetes;
@@ -11,11 +12,16 @@ using Serilog;
 namespace CodingAgent.Orchestration.Dispatch;
 
 /// <summary>
-/// Fetches the available Kiro CLI model list in Kubernetes mode by dispatching a one-shot
-/// k8s Job that runs the agent binary normally. The agent pod connects to the orchestrator
-/// hub, receives a <c>RequestFetchModels</c> message, runs <c>kiro-cli --list-models</c>,
-/// and reports the result back via <c>ReportFetchModelsResult</c>. The orchestrator reads
-/// the response via <see cref="ModelFetchService"/> — no pod log reads or extra RBAC needed.
+/// Fetches an agent tool's model list in Kubernetes mode by dispatching a one-shot k8s Job that runs the agent
+/// binary as an idle SignalR agent (<c>--mode=chat</c> without <c>AGENT_CHAT_MODE</c>). The agent pod connects to the
+/// orchestrator hub, receives a <c>RequestFetchModels</c> message naming the tool, lists the tool's models and
+/// reports the result back via <c>ReportFetchModelsResult</c>. The orchestrator reads the response via
+/// <see cref="ModelFetchService"/> — no pod log reads or extra RBAC needed.
+/// <para>
+/// Spec 058 DD4, DD14: the pod gets the tool's credentials as a run does (Kiro a free pool PVC, Claude Code the
+/// Claude auth Secret keys, OpenCode the config Secret key) and small requests. Model-fetch Jobs skip the agent
+/// limits (spec 057 D4) and are never counted; only a Kiro fetch enters the start gate, to claim its PVC.
+/// </para>
 /// </summary>
 public sealed class ModelFetchJobService
 {
@@ -27,9 +33,27 @@ public sealed class ModelFetchJobService
     /// <summary>Label value placed on model-fetch Jobs so ReconciliationService can exclude them.</summary>
     public const string JobTypeLabel = "model-fetch";
 
+    /// <summary>Spec 058 req 2.11, DV3: the API waits at most this long for the fetch pod, whatever the setting.</summary>
+    public const int MaxWaitSeconds = 200;
+
+    /// <summary>Spec 058 req 2.13, DD14: the CPU a fetch pod requests (V12: measured well below).</summary>
+    public const string FetchCpuRequest = "250m";
+
+    /// <summary>Spec 058 req 2.13, DD14: the memory a fetch pod requests (V12: OpenCode ≈ 490 MiB with the agent).</summary>
+    public const string FetchMemoryRequest = "512Mi";
+
+    internal const string NoKiroPvcText =
+        "No credential PVC is configured for Kiro. Add one to credentialPools.kiro (WorkDistribution:CredentialPools:Kiro).";
+
+    internal const string KiroPvcsInUseText = "All Kiro credentials are in use by runs or chats. Try again when one is free.";
+    internal const string LockBusyText = "The agent start lock is busy. Try again.";
+    internal const string JobsUnlistableText = "Could not list the agent Jobs, so no model-fetch Job was started.";
+    internal const string CancelledText = "Fetch models was cancelled.";
+    private const int MaxSchedulerMessageLength = 300;
+
     /// <summary>
     /// True when at least one credential PVC is configured in the pool.
-    /// Used by the UI to proactively disable the Fetch Models button and show a hint
+    /// Lets a caller tell up front that a Kiro model list update cannot run and show a hint
     /// rather than letting the operator discover the requirement after clicking.
     /// </summary>
     public bool IsPvcPoolConfigured => _options.KiroPvcPool.Count > 0;
@@ -39,42 +63,43 @@ public sealed class ModelFetchJobService
     private readonly DispatchServiceOptions _options;
     private readonly IPipelineConfigStore _configStore;
     private readonly IModelFetchReceiver _modelFetchReceiver;
+    private readonly IAgentStartGate _gate;
     private readonly int? _pollTimeoutSecondsOverride; // non-null only in tests
     private readonly int _pollIntervalMs;
 
     public ModelFetchJobService(
         ModelFetchJobDependencies deps)
     {
+        ArgumentNullException.ThrowIfNull(deps);
         _kubeClient = deps.KubeClient;
         _templateStore = deps.TemplateStore;
         _options = deps.Options;
         _configStore = deps.ConfigStore;
         _modelFetchReceiver = deps.ModelFetchReceiver;
+        _gate = deps.Gate;
         _pollTimeoutSecondsOverride = deps.PollTimeoutSecondsOverride;
         _pollIntervalMs = deps.PollIntervalMs;
         _ = deps.Logger; // consumed via static Log; parameter kept for test injection
     }
 
     /// <summary>
-    /// Dispatches a one-shot k8s Job running the agent binary. The agent pod connects to
-    /// the orchestrator hub and handles a <c>RequestFetchModels</c> request via the normal
-    /// SignalR protocol. Results are returned through <see cref="ModelFetchService"/> —
-    /// no pod log reads or <c>pods/log</c> RBAC required.
+    /// Dispatches a one-shot k8s Job running the agent binary for <paramref name="providerType"/>'s first job
+    /// template, waits for its agent to report the tool's models, and deletes the Job. Never throws for a failed
+    /// fetch; a cancelled one answers <see cref="ModelFetchReasons.Cancelled"/>.
     /// </summary>
-    public async Task<(IReadOnlyList<AgentModelInfo> Models, string? Error)> FetchModelsAsync(
-        string providerType, CancellationToken ct, IProgress<string>? progress = null)
+    public async Task<ModelFetchOutcome> FetchModelsAsync(string providerType, CancellationToken ct)
     {
         // Spec 043 Req 8a: the fetch-models pod receives only HMAC-SHA256(master key, job name).
         if (string.IsNullOrEmpty(_options.AgentApiKeyValue))
         {
             const string msg = "AGENT_API_KEY is not configured on the API, so no agent key can be issued for the fetch-models pod.";
             Log.Error("ModelFetchJobService: {Message}", msg);
-            return ([], msg);
+            return ModelFetchOutcome.Failed(ModelFetchReasons.JobFailed, msg);
         }
 
         // Read timeout from config each call so UI changes take effect without restart.
         var config = await _configStore.LoadPipelineConfigAsync(ct);
-        var pollTimeoutSeconds = _pollTimeoutSecondsOverride ?? config.ModelFetchTimeoutSeconds;
+        var waitSeconds = Math.Min(_pollTimeoutSecondsOverride ?? config.ModelFetchTimeoutSeconds, MaxWaitSeconds);
 
         // ── 1. Resolve job template ──────────────────────────────────────
         var template = _templateStore.GetAllTemplates()
@@ -85,68 +110,119 @@ public sealed class ModelFetchJobService
             var msg = $"No job template found for provider type '{providerType}'. " +
                       "Ensure a matching entry exists in the job-templates ConfigMap.";
             Log.Warning("ModelFetchJobService: {Message}", msg);
-            return ([], msg);
+            return ModelFetchOutcome.Failed(ModelFetchReasons.NoTemplate, msg);
         }
 
-        // ── 2. Claim PVC (required for kiro provider auth) ───────────────
-        string? claimedPvc = null;
-        if (JobTemplateProviderType.IsKiro(providerType))
-        {
-            if (_options.KiroPvcPool.Count == 0)
-            {
-                const string msg = "No credential PVC available — the kiro PVC pool is empty. " +
-                                   "Configure at least one PVC in WorkDistribution:KiroPvcPool.";
-                Log.Warning("ModelFetchJobService: {Message}", msg);
-                return ([], msg);
-            }
-            claimedPvc = await SelectAvailablePvcAsync(ct) ?? _options.KiroPvcPool[0];
-        }
-
-        // ── 3. Build job spec ────────────────────────────────────────────
-        // The job runs the normal agent binary (no command override). The agent connects
-        // to the hub, registers, receives RequestFetchModels, and reports results back.
+        // ── 2. Create the Job (Kiro: inside the start lock, on a free PVC) ─
         var jobName = $"{JobNamePrefix}{Guid.NewGuid().ToString("N")[..8]}";
-        var job = BuildFetchModelsJob(template, jobName, claimedPvc, pollTimeoutSeconds);
+        var started = JobTemplateProviderType.IsKiro(providerType)
+            ? await StartKiroJobAsync(template, jobName, waitSeconds, ct)
+            : await StartJobAsync(template, jobName, null, waitSeconds, ct);
+        if (started is not null)
+            return started;
 
-        // ── 4. Create job ────────────────────────────────────────────────
-        progress?.Report("Creating job…");
+        // ── 3. Wait for the agent to connect and report, then clean up ───
+        ModelFetchOutcome outcome;
+        try
+        {
+            var result = await WaitForAgentModelsAsync(jobName, template.ProviderType, waitSeconds, ct);
+            outcome = result.Failure switch
+            {
+                ModelFetchFailure.None => new ModelFetchOutcome(result.Models, null, null, jobName),
+                ModelFetchFailure.NotConnected => await DescribeNotConnectedAsync(jobName, result.Error!, ct),
+                ModelFetchFailure.ToolError => ModelFetchOutcome.Failed(ModelFetchReasons.ToolError, result.Error!, jobName),
+                ModelFetchFailure.Cancelled => ModelFetchOutcome.Failed(ModelFetchReasons.Cancelled, result.Error!, jobName),
+                _ => ModelFetchOutcome.Failed(ModelFetchReasons.NoAnswer, result.Error!, jobName),
+            };
+        }
+        finally
+        {
+            if (await KubernetesJobDeleteHelper.TryDeleteJobAsync(
+                    _kubeClient, jobName, _options.Namespace, Log,
+                    "ModelFetchJobService: cleanup", CancellationToken.None))
+                Log.Debug("ModelFetchJobService: deleted job {JobName}", jobName);
+        }
+
+        if (outcome.Error is not null)
+            Log.Warning("ModelFetchJobService: fetch failed — {Error}", LogSanitizer.SanitizeForLog(outcome.Error));
+        else
+            Log.Information("ModelFetchJobService: fetched {Count} model(s) via job {JobName}",
+                outcome.Models.Count, jobName);
+
+        return outcome;
+    }
+
+    // Req 2.12, DD14: the PVC is taken inside the dispatch-agents lock from those no unfinished agent or model-fetch
+    // Job holds, and the Job is created before the lock is released, as a chat does. No limit is checked (D13).
+    private async Task<ModelFetchOutcome?> StartKiroJobAsync(
+        JobTemplate template, string jobName, int waitSeconds, CancellationToken ct)
+    {
+        if (_options.KiroPvcPool.Count == 0)
+        {
+            Log.Warning("ModelFetchJobService: {Message}", NoKiroPvcText);
+            return ModelFetchOutcome.Failed(ModelFetchReasons.NoCredentialPvc, NoKiroPvcText);
+        }
+
+        try
+        {
+            await using var lease = await _gate.EnterAsync(ct);
+            var pvc = _options.KiroPvcPool.FirstOrDefault(p => !lease.Jobs.HeldPvcs.Contains(p));
+            if (pvc is null)
+            {
+                Log.Warning("ModelFetchJobService: all {Count} Kiro PVCs are in use; no model-fetch Job started",
+                    _options.KiroPvcPool.Count);
+                return ModelFetchOutcome.Failed(ModelFetchReasons.NoCredentialPvc, KiroPvcsInUseText);
+            }
+
+            return await StartJobAsync(template, jobName, pvc, waitSeconds, ct);
+        }
+        catch (Exception ex) when (ex is TimeoutException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            // A client timeout surfaces as a cancellation while ct is live: a failure, not the user's cancel.
+            Log.Warning(ex, "ModelFetchJobService: the agent start lock was not acquired; no model-fetch Job started");
+            return ModelFetchOutcome.Failed(ModelFetchReasons.StartLock, LockBusyText);
+        }
+        catch (AgentCountUnavailableException ex)
+        {
+            Log.Warning(ex, "ModelFetchJobService: the agent Jobs could not be listed; no model-fetch Job started");
+            return ModelFetchOutcome.Failed(ModelFetchReasons.StartLock, JobsUnlistableText);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return ModelFetchOutcome.Failed(ModelFetchReasons.Cancelled, CancelledText);
+        }
+    }
+
+    // Creates the Job and its agent key Secret; null on success, else the failure (the Job is then deleted).
+    private async Task<ModelFetchOutcome?> StartJobAsync(
+        JobTemplate template, string jobName, string? pvcName, int waitSeconds, CancellationToken ct)
+    {
+        // The job runs the normal agent binary in chat mode (an idle SignalR agent). The agent connects
+        // to the hub, registers, receives RequestFetchModels, and reports results back.
+        var job = BuildFetchModelsJob(template, jobName, pvcName, waitSeconds);
         try
         {
             await _kubeClient.CreateJobAsync(job, _options.Namespace, ct);
             Log.Information("ModelFetchJobService: created job {JobName} in namespace {Namespace}",
                 jobName, _options.Namespace);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return ([], "Fetch models was cancelled before the job could be created.");
+            return ModelFetchOutcome.Failed(
+                ModelFetchReasons.Cancelled, "Fetch models was cancelled before the job could be created.", jobName);
         }
         catch (Exception ex)
         {
             Log.Error(ex, "ModelFetchJobService: failed to create job {JobName}", jobName);
-            return ([], $"Failed to create fetch-models job: {ex.Message}");
+            return ModelFetchOutcome.Failed(
+                ModelFetchReasons.JobFailed, $"Failed to create fetch-models job: {ex.Message}", jobName);
         }
 
-        // ── 4b. Issue the job's agent key ─────────────────────────────────
         var agentKeyError = await IssueJobAgentKeyAsync(jobName, ct);
-        if (agentKeyError is not null)
-            return ([], agentKeyError);
-
-        // ── 5. Wait for agent to connect and report results via SignalR ──
-        var (models, fetchError) = await WaitForAgentModelsAsync(jobName, pollTimeoutSeconds, progress, ct);
-
-        // ── 6. Cleanup (best-effort) ─────────────────────────────────────
-        if (await KubernetesJobDeleteHelper.TryDeleteJobAsync(
-                _kubeClient, jobName, _options.Namespace, Log,
-                "ModelFetchJobService: cleanup", CancellationToken.None))
-            Log.Debug("ModelFetchJobService: deleted job {JobName}", jobName);
-
-        if (fetchError is not null)
-            Log.Warning("ModelFetchJobService: fetch failed — {Error}", LogSanitizer.SanitizeForLog(fetchError));
-        else
-            Log.Information("ModelFetchJobService: fetched {Count} model(s) via job {JobName}",
-                models.Count, jobName);
-
-        return (models, fetchError);
+        if (agentKeyError is null)
+            return null;
+        return ModelFetchOutcome.Failed(
+            ct.IsCancellationRequested ? ModelFetchReasons.Cancelled : ModelFetchReasons.JobFailed, agentKeyError, jobName);
     }
 
     // Returns null on success, otherwise the error to report (the job has then been deleted).
@@ -175,59 +251,77 @@ public sealed class ModelFetchJobService
         }
     }
 
-    private async Task<(IReadOnlyList<AgentModelInfo> Models, string? Error)> WaitForAgentModelsAsync(
-        string jobName, int pollTimeoutSeconds, IProgress<string>? progress, CancellationToken ct)
+    private async Task<ModelFetchReceiveResult> WaitForAgentModelsAsync(
+        string jobName, string tool, int waitSeconds, CancellationToken ct)
     {
         // AGENT_ID is the job name (JobSpecBuilder), the identity the job's agent key is issued for.
         // ModelFetchService.WaitAndFetchAsync polls the registry until that agent appears,
         // then sends RequestFetchModels and awaits ReportFetchModelsResult — all over the
         // existing hub connection. No pod log reads, no pods/log RBAC required.
-        progress?.Report("Waiting for agent to connect…");
-        IReadOnlyList<AgentModelInfo> models = [];
-        string? fetchError = null;
-
         try
         {
-            (models, fetchError) = await _modelFetchReceiver.WaitAndFetchAsync(
+            return await _modelFetchReceiver.WaitAndFetchAsync(
                 agentIdPrefix: jobName,
-                timeoutSeconds: pollTimeoutSeconds,
+                tool: tool,
+                timeoutSeconds: waitSeconds,
                 pollIntervalMs: _pollIntervalMs,
                 ct: ct);
-
-            if (fetchError is null)
-                progress?.Report("Received results…");
         }
         catch (Exception ex)
         {
-            fetchError = $"Unexpected error waiting for fetch-models agent: {ex.Message}";
             Log.Warning(ex, "ModelFetchJobService: unexpected error for job {JobName}", jobName);
+            return ct.IsCancellationRequested
+                ? ModelFetchReceiveResult.Failed(ModelFetchFailure.Cancelled, CancelledText)
+                : ModelFetchReceiveResult.Failed(
+                    ModelFetchFailure.NoAnswer, $"Unexpected error waiting for fetch-models agent: {ex.Message}");
         }
-
-        return (models, fetchError);
     }
 
-    private async Task<string?> SelectAvailablePvcAsync(CancellationToken ct)
+    // Req 2.13, DD14: when the pod never connected, say why if Kubernetes knows.
+    private async Task<ModelFetchOutcome> DescribeNotConnectedAsync(string jobName, string defaultError, CancellationToken ct)
     {
+        V1Pod? pod;
         try
         {
-            var held = await AgentJobPvcs.ListHeldAsync(_kubeClient, _options.Namespace, ct);
-
-            var available = _options.KiroPvcPool.FirstOrDefault(pvc => !held.Contains(pvc));
-            if (available is null)
-                Log.Warning("ModelFetchJobService: all {Count} PVCs are in use; " +
-                            "using {Pvc} anyway — RWX volumes required for concurrent access",
-                    _options.KiroPvcPool.Count, _options.KiroPvcPool[0]);
-
-            return available;
+            var pods = await _kubeClient.ListPodsAsync(_options.Namespace, "job-name=" + jobName, ct);
+            pod = pods?.Items?.FirstOrDefault();
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            Log.Warning(ex, "ModelFetchJobService: failed to query running jobs for PVC selection; using KiroPvcPool[0]");
-            return null;
+            return ModelFetchOutcome.Failed(ModelFetchReasons.Cancelled, CancelledText, jobName);
         }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "ModelFetchJobService: could not read the pod of job {JobName}", jobName);
+            pod = null;
+        }
+
+        var scheduled = pod?.Status?.Conditions?.FirstOrDefault(c => c.Type == "PodScheduled");
+        if (pod?.Status?.Phase == "Pending" && scheduled?.Status == "False")
+        {
+            var message = scheduled.Message ?? scheduled.Reason ?? "no reason given";
+            if (message.Length > MaxSchedulerMessageLength)
+                message = message[..MaxSchedulerMessageLength];
+            return ModelFetchOutcome.Failed(
+                ModelFetchReasons.NotScheduled, $"The model-fetch pod could not be scheduled: {message}", jobName);
+        }
+
+        var waiting = (pod?.Status?.InitContainerStatuses ?? [])
+            .Concat(pod?.Status?.ContainerStatuses ?? [])
+            .Select(s => s.State?.Waiting?.Reason)
+            .OfType<string>()
+            .ToList();
+        if (waiting.FirstOrDefault(r => r is "ErrImagePull" or "ImagePullBackOff") is { } pull)
+            return ModelFetchOutcome.Failed(
+                ModelFetchReasons.NotConnected, $"The model-fetch pod cannot pull its image ({pull})", jobName);
+        if (waiting.FirstOrDefault(r => r is "ContainerCreating" or "PodInitializing") is { } creating)
+            return ModelFetchOutcome.Failed(
+                ModelFetchReasons.NotConnected, $"The model-fetch pod is still starting ({creating})", jobName);
+
+        return ModelFetchOutcome.Failed(ModelFetchReasons.NotConnected, defaultError, jobName);
     }
 
-    private V1Job BuildFetchModelsJob(JobTemplate template, string jobName, string? pvcName, int pollTimeoutSeconds)
+    private V1Job BuildFetchModelsJob(JobTemplate template, string jobName, string? pvcName, int waitSeconds)
     {
         // Build a full job spec from the template — the agent pod runs the standard agent
         // binary, connects to the hub, and handles RequestFetchModels normally.
@@ -235,16 +329,32 @@ public sealed class ModelFetchJobService
         {
             WorkItemId = null,           // no work item — agent enters SignalR mode
             AgentSelector = string.Empty,
-            TimeoutSeconds = pollTimeoutSeconds,
+            TimeoutSeconds = waitSeconds,
             JobName = jobName,
             ClaimedPvc = pvcName,
             OrchestratorUrl = _options.OrchestratorUrl,
             AgentApiKeySecretName = _options.AgentApiKeySecretName,
             AgentServiceAccountName = _options.AgentServiceAccountName,
-            Namespace = _options.Namespace
+            Namespace = _options.Namespace,
+            // Req 2.3 (b): the tool's credentials, as a run of that tool gets them. JobSpecBuilder adds the Claude
+            // Secret keys only to Claude templates.
+            OpencodeConfigSecretName = JobTemplateProviderType.IsOpencode(template.ProviderType)
+                ? _options.OpencodeConfigSecretName : null,
+            ClaudeAuthSecretName = _options.ClaudeAuthSecretName,
+            // Req 8.2, DD4: the fetch pod's spans join the ModelList.Update trace.
+            TraceParent = Activity.Current is { IdFormat: ActivityIdFormat.W3C } activity ? activity.Id : null,
         });
 
-        // Override job metadata only — no command/args override, the agent binary runs as-is.
+        // F1, req 2.3 (a): without --mode the agent refuses to start. Chat mode without AGENT_CHAT_MODE is an idle
+        // SignalR agent that answers RequestFetchModels and is never given a chat.
+        var container = job.Spec.Template.Spec.Containers[0];
+        container.Args ??= new List<string>();
+        container.Args.Add(AgentDefaults.CliModeChat);
+        container.Env ??= new List<V1EnvVar>();
+        container.Env.Add(new V1EnvVar { Name = AgentDefaults.EnvAgentProviderType, Value = template.ProviderType });
+        container.Resources = FetchResources(container.Resources?.Limits);
+
+        // Override job metadata only — the pod template keeps its labels (caa/agent-pod).
         job.Metadata.Labels = new Dictionary<string, string>
         {
             ["app.kubernetes.io/managed-by"] = "caa-orchestrator",
@@ -255,8 +365,27 @@ public sealed class ModelFetchJobService
         // One-shot diagnostic: no retries, short TTL, tighter deadline.
         job.Spec.BackoffLimit = 0;
         job.Spec.TtlSecondsAfterFinished = 300;
-        job.Spec.ActiveDeadlineSeconds = pollTimeoutSeconds + 30;
+        job.Spec.ActiveDeadlineSeconds = waitSeconds + 30;
 
         return job;
+    }
+
+    // Req 2.13, DD14: small requests; the template's limits stay, and no request passes its limit.
+    internal static V1ResourceRequirements FetchResources(IDictionary<string, ResourceQuantity>? limits) => new()
+    {
+        Requests = new Dictionary<string, ResourceQuantity>
+        {
+            ["cpu"] = AtMostLimit(FetchCpuRequest, limits, "cpu"),
+            ["memory"] = AtMostLimit(FetchMemoryRequest, limits, "memory"),
+        },
+        Limits = limits,
+    };
+
+    private static ResourceQuantity AtMostLimit(string request, IDictionary<string, ResourceQuantity>? limits, string name)
+    {
+        var quantity = new ResourceQuantity(request);
+        return limits is not null && limits.TryGetValue(name, out var limit) && limit.ToDecimal() < quantity.ToDecimal()
+            ? new ResourceQuantity(limit.ToString())
+            : quantity;
     }
 }

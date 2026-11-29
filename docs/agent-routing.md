@@ -42,7 +42,7 @@ its own route. A route is a profile, a model and an effort:
 | Field | Values |
 |-------|--------|
 | Profile | A profile whose job template exists. |
-| Model | Required. `auto` lets the tool choose, for example Kiro's model router. Claude Code offers its built-in model list; Kiro offers the models Fetch Models lists (a short Kubernetes Job, which needs a credential PVC); OpenCode takes `provider/model`. Any model name of letters, digits, `.`, `_`, `-` and `/` can be typed. |
+| Model | Required. A picker: `auto` lets the tool choose (for example Kiro's model router), then the models of the row's tool's [model list](#model-lists), then **Custom…** for any other name of letters, digits, `.`, `_`, `-`, `/` and `:`. A model not on its tool's list is marked, and saving asks for confirmation. Switching a row to another tool's profile carries the model over to that tool's spelling when its list has it. |
 | Effort | `auto` (the tool's default) or an effort the tool takes: `low` to `max` for Claude Code, `low`, `medium`, `high`, `max` for Kiro. OpenCode has no effort. |
 
 Saving checks every row and refuses the table with one line per invalid row. A change applies to queued work at its
@@ -55,6 +55,43 @@ review summaries use them, because these stages need little judgement. Which lev
 subscription, so nothing is set by default. An empty field uses the row's model or effort, and OpenCode has no light
 effort, as it has no effort. A repository row replaces the global row as a whole, light fields included. A resumed
 session never switches: these stages all start a fresh session.
+
+## Model Lists
+
+Each agent tool has one stored model list, shown under Settings → Agents → Routing → **Model lists** with its size,
+when it was last updated and the error of the last failed update. **Update models** asks the tool itself in a
+short-lived Kubernetes Job (`caa-models-*`) that runs the tool's agent image with the tool's own credentials, the same
+ones its runs get:
+
+| Tool | Source | What the list holds |
+|------|--------|---------------------|
+| Kiro | `kiro-cli chat --list-models --format json` | The models the Kiro service offers the credential. The Job needs a free credential PVC from `credentialPools.kiro` (`WorkDistribution:CredentialPools:Kiro`): it takes one no run, chat or other fetch holds, and fails at once when none is free. |
+| Claude Code | The answer to the CLI's stream-json `initialize` request (no prompt, no model call) | The aliases (`sonnet`, `opus`, `haiku`, `fable`), each labelled with the full ID it resolves to, then those full IDs, after `availableModels` and organization restrictions. The subscription token is used when the Secret has one, else the API key. |
+| OpenCode | The config JSON in `secrets.opencodeConfigContent` | `provider/model` for each model the config defines under `provider.<id>.models`, labelled with its `name`. Nothing from OpenCode's built-in catalogue, and no other field of the config leaves the pod. |
+
+An OpenCode config such as
+
+```json
+{ "provider": { "inferx": { "npm": "@ai-sdk/openai-compatible", "options": { "baseURL": "…", "apiKey": "…" },
+    "models": { "deepseek-v4.1-flash": { "name": "DeepSeek V4.1 Flash" }, "deepseek-v4.1": {} } } } }
+```
+
+gives OpenCode rows `inferx/deepseek-v4.1-flash` and `inferx/deepseek-v4.1`.
+
+A failed update keeps the previous list. The lists start empty and are not part of the config export or import. The
+API waits at most 200 s for the fetch pod (the timeout setting under the card, capped). Fetch Jobs are not counted as
+running agents and skip the agent limits.
+
+On the routing tables, a model or light model that is not on its tool's list is marked "Not on <tool>'s model list",
+and Save lists those rows and asks "Save anyway?". A tool without a list marks nothing; its rows offer the models the
+table already names. When a row switches to a profile of another tool, its model takes the new tool's spelling if the
+new list has exactly one entry that matches it ignoring case, separators and a `provider/` prefix
+(`claude-sonnet-4-6`, `claude-sonnet-4.6` and `anthropic/claude-sonnet-4-6` match); otherwise the model stays and is
+marked. The API refuses no model for not being listed; a run on an unknown model fails when the CLI rejects it, and the
+save is logged with the unlisted models.
+
+An alias and its full ID are two models for the dashboards: the "by run type and model" panels group by the routed
+model, so a row on `sonnet` and one on `claude-sonnet-5-5` show as two lines.
 
 ## Repository Rows
 

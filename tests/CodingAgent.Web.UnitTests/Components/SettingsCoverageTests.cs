@@ -54,7 +54,7 @@ public class SettingsCoverageTests : BunitContext
         offered.AddRange(SettingsOn(Render<PipelineAdvancedSection>(p => p.Add(s => s.ConfigClient, _configClient.Object))));
         offered.AddRange(SettingsOn(Render<AgentRoutingSection>(p => p
             .Add(s => s.SettingsClient, _configClient.Object)
-            .Add(s => s.ProviderClient, _providerClient.Object))));
+            .Add(s => s.ModelListClient, Mock.Of<IUiModelListClient>()))));
 
         var settings = PipelineSettingsValidator.SettingPaths();
         settings.Except(InternalSettings).Except(offered).Should().BeEmpty(

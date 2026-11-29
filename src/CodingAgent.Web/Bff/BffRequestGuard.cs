@@ -18,8 +18,8 @@ namespace CodingAgent.Web.Bff;
 /// <item><c>/hubs/ui</c> without a WebSocket upgrade: 400.</item>
 /// <item>A <c>/hubs/ui</c> upgrade whose <c>Origin</c> is missing or not the own origin: 403.</item>
 /// <item>Any other request, whatever the method, without <c>X-CSRF: 1</c>, with a foreign
-/// <c>Origin</c> or with <c>Sec-Fetch-Site: cross-site</c>: 400. Some GETs have effects
-/// (<c>GET /api/ui/settings/models</c> starts a Job), so GET is checked too.</item>
+/// <c>Origin</c> or with <c>Sec-Fetch-Site: cross-site</c>: 400. A GET can have effects
+/// (one that started a Job existed until spec 058), so GET is checked too.</item>
 /// </list>
 /// Without CORS, a cross-site page can neither set the header nor read the answer.
 /// </summary>

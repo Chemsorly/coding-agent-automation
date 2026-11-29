@@ -73,11 +73,18 @@ public static class WebClientServiceCollectionExtensions
             client.BaseAddress = new Uri(apiBaseUrl);
             client.Timeout = TimeSpan.FromMinutes(5);
         });
-        // Provider checks call GitHub or GitLab from the API, and fetching models runs a Job there.
+        // Provider checks call GitHub or GitLab from the API.
         services.AddHttpClient<IUiProviderClient, UiProviderClient>(client =>
         {
             client.BaseAddress = new Uri(apiBaseUrl);
             client.Timeout = TimeSpan.FromMinutes(2);
+        });
+        // Spec 058 DV3: a model list update runs a model-fetch Job; the API waits at most about 295 s (1 s update lock,
+        // 60 s start lock, 200 s connect, 30 s answer), and the BFF forwards for 5 minutes, so the client allows that.
+        services.AddHttpClient<IUiModelListClient, UiModelListClient>(client =>
+        {
+            client.BaseAddress = new Uri(apiBaseUrl);
+            client.Timeout = TimeSpan.FromMinutes(5);
         });
 
 

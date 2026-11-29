@@ -405,6 +405,46 @@ public sealed class DispatchWorkItemServiceTests
             .Be(new DispatchPendingResponse(false, "pvc_unavailable", "No Kiro credential is free", "dotnet,kiro", AgentCredentials.Kiro));
     }
 
+    // Spec 058 req 2.12, DD14: the PVC a running Kiro model-fetch Job mounts is held too, though the Job is not counted.
+    [Fact]
+    public async Task DispatchPendingWorkItemAsync_PvcHeldByAModelFetchJob_IsDeferredPvcUnavailable_Spec058DD14()
+    {
+        var dbFactory = CreateDbFactory();
+        var id = await SeedPendingAsync(dbFactory, "kiro,dotnet");
+        var fetchJob = new k8s.Models.V1Job
+        {
+            Metadata = new k8s.Models.V1ObjectMeta
+            {
+                Name = "caa-models-1a2b3c4d",
+                Labels = new Dictionary<string, string> { ["app.kubernetes.io/component"] = "model-fetch" },
+            },
+            Spec = new k8s.Models.V1JobSpec
+            {
+                Template = new k8s.Models.V1PodTemplateSpec
+                {
+                    Spec = new k8s.Models.V1PodSpec
+                    {
+                        Containers = [],
+                        Volumes = [new k8s.Models.V1Volume { Name = "kiro-cli-data", PersistentVolumeClaim = new k8s.Models.V1PersistentVolumeClaimVolumeSource { ClaimName = "pvc-0" } }]
+                    }
+                }
+            },
+            Status = new k8s.Models.V1JobStatus()
+        };
+        var listing = new Mock<IKubernetesJobClient>();
+        listing.Setup(k => k.ListJobsAsync("test", AgentJobPvcs.AgentJobSelector, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new k8s.Models.V1JobList { Items = [] });
+        listing.Setup(k => k.ListJobsAsync("test", AgentJobPvcs.ModelFetchSelector, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new k8s.Models.V1JobList { Items = [fetchJob] });
+        var svc = CreateService(gate: AgentStartGateFakes.AllowAll(listing.Object, "test"));
+
+        var result = await svc.DispatchPendingWorkItemAsync(
+            id, dbFactory, CreateLifecycleService(pvcPool: ["pvc-0"]), CreateRouter(dbFactory, CreateTemplateStore()), CancellationToken.None);
+
+        (result as Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>)!.Value.Should()
+            .Be(new DispatchPendingResponse(false, "pvc_unavailable", "No Kiro credential is free", "dotnet,kiro", AgentCredentials.Kiro));
+    }
+
     // ── HandleUniqueViolationFallback ─────────────────────────────────────────
 
     [Fact]

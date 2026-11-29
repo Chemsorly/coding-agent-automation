@@ -186,6 +186,7 @@ public class OpenCodeSseEventTests
     [Theory]
     [InlineData("anthropic/claude-sonnet-4-5", "anthropic", "claude-sonnet-4-5")]
     [InlineData("openrouter/x-ai/grok-4", "openrouter", "x-ai/grok-4")]
+    [InlineData("openrouter/qwen/qwen3-coder:free", "openrouter", "qwen/qwen3-coder:free")] // spec 058 req 7.1
     public async Task ExecuteAsync_ConfiguredModel_IsSentAsAModelRef(string model, string providerId, string modelId)
     {
         var ctx = OpenCodeTestHelpers.CreateTestContext(model);
@@ -197,6 +198,16 @@ public class OpenCodeSseEventTests
         var body = JsonDocument.Parse(ctx.Handler.Requests.Single(r => r.Path.EndsWith("/message")).Body!).RootElement;
         body.GetProperty("model").GetProperty("providerID").GetString().Should().Be(providerId);
         body.GetProperty("model").GetProperty("modelID").GetString().Should().Be(modelId);
+    }
+
+    // Spec 058 req 7.1, DD12: an OpenRouter id with ':' stays one model id in the JSON body.
+    [Fact]
+    public void ModelRef_OpenRouterIdWithColon_KeepsTheColonInTheModelId_Spec058Req7_1()
+    {
+        var reference = OpenCodeModelRef.Parse("openrouter/qwen/qwen3-coder:free");
+
+        reference!.ProviderId.Should().Be("openrouter");
+        reference.ModelId.Should().Be("qwen/qwen3-coder:free");
     }
 
     [Theory]

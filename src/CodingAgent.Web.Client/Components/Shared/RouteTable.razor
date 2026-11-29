@@ -23,11 +23,11 @@
                         var tool = ToolOf(row.ProfileId);
                         <td>
                             <select data-testid="route-profile-@key" aria-label="@($"Agent profile for {RowLabel(row)}")"
-                                    @bind="row.ProfileId" @bind:after="() => AfterProfileChanged(row)">
-                                <option value="">— Select agent profile —</option>
+                                    value="@row.ProfileId" @onchange="e => OnProfileChanged(row, e.Value?.ToString())">
+                                <option value="" selected="@(row.ProfileId.Length == 0)">— Select agent profile —</option>
                                 @foreach (var profile in Profiles)
                                 {
-                                    <option @key="profile.Id" value="@profile.Id">@ProfileLabel(profile)</option>
+                                    <option @key="profile.Id" value="@profile.Id" selected="@(row.ProfileId == profile.Id)">@ProfileLabel(profile)</option>
                                 }
                             </select>
                             @if (PausedTextOf(row.ProfileId) is { } pausedText)
@@ -36,17 +36,19 @@
                             }
                         </td>
                         <td>
-                            <input type="text" list="@($"route-models-{key}")" data-testid="route-model-@key"
-                                   aria-label="@($"Model for {RowLabel(row)}")" @bind="row.Model" placeholder="auto" />
-                            <datalist id="@($"route-models-{key}")">
-                                <option value="auto">auto (the tool chooses)</option>
-                                @foreach (var model in ModelsFor(tool))
-                                {
-                                    <option value="@model">@model</option>
-                                }
-                            </datalist>
-                            <input type="text" class="route-light" list="@($"route-models-{key}")" data-testid="route-light-model-@key"
-                                   aria-label="@($"Light model for {RowLabel(row)}")" @bind="row.LightModel" placeholder="light: same as above" />
+                            <ModelPicker TestId="@($"route-model-{key}")" AriaLabel="@($"Model for {RowLabel(row)}")"
+                                         Entries="EntriesFor(tool)" @bind-Value="row.Model" />
+                            @if (UnlistedText(tool, row.Model) is { } unlisted)
+                            {
+                                <span class="form-hint route-unlisted" data-testid="route-unlisted-@key">@unlisted</span>
+                            }
+                            <ModelPicker TestId="@($"route-light-model-{key}")" AriaLabel="@($"Light model for {RowLabel(row)}")"
+                                         Class="route-light" EmptyOptionText="light: same as above"
+                                         Entries="EntriesFor(tool)" @bind-Value="row.LightModel" />
+                            @if (UnlistedText(tool, row.LightModel) is { } lightUnlisted)
+                            {
+                                <span class="form-hint route-unlisted" data-testid="route-light-unlisted-@key">@lightUnlisted</span>
+                            }
                         </td>
                         <td>
                             @if (tool is { Efforts.Count: 0 })
@@ -93,3 +95,7 @@
         </tbody>
     </table>
 </div>
+@foreach (var tool in ToolsWithoutAList())
+{
+    <p class="form-hint" data-testid="route-no-list-@tool.Id">@NoListText(tool)</p>
+}

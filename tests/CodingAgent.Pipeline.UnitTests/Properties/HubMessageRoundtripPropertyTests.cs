@@ -169,16 +169,17 @@ public class HubMessageRoundtripPropertyTests
     // ─── FetchModelsRequest / FetchModelsResponse ───────────────────────────────
 
     /// <summary>
-    /// FetchModelsRequest round-trip: trivial message with just RequestId.
+    /// FetchModelsRequest round-trip: RequestId and, since spec 058 (DD5, Key 1), the tool, set or null.
     /// </summary>
     [Property(MaxTest = 20)]
-    public bool FetchModelsRequest_RoundTrip(NonEmptyString requestId)
+    public bool FetchModelsRequest_RoundTrip(NonEmptyString requestId, bool hasTool)
     {
-        var original = new FetchModelsRequest { RequestId = requestId.Get };
+        var original = new FetchModelsRequest { RequestId = requestId.Get, Tool = hasTool ? "claude" : null };
 
         var deserialized = RoundTrip(original);
 
-        return deserialized.RequestId == original.RequestId;
+        return deserialized.RequestId == original.RequestId
+            && deserialized.Tool == original.Tool;
     }
 
     /// <summary>

@@ -19,7 +19,7 @@ The pipeline dispatches work via Kubernetes Jobs. `DispatchOrchestrationService`
 **K8s Job naming** uses three formats:
 
 - **Work items** (implementation, review, decomposition, triage and consolidation runs), created by the Pipeline API's `DispatchLifecycleService`: `caa-{8 hex chars}` — the first 12 characters of `"caa-" + workItemId.ToString("N")` (e.g. `caa-7f3a9b2e`). The Job name also serves as the agent's `AGENT_ID`.
-- **Model-fetch runs** dispatched by the Pipeline API's `ModelFetchJobService`: `caa-models-{8 hex chars}` (e.g. `caa-models-7f3a9b2e`), from a freshly generated GUID.
+- **Model-fetch runs** dispatched by the Pipeline API's `ModelFetchJobService` for a model list update (any tool): `caa-models-{8 hex chars}` (e.g. `caa-models-7f3a9b2e`), from a freshly generated GUID.
 - **Chat sessions** dispatched by `ChatJobDispatcher`: `caa-chat-{8 hex chars}`, from a freshly generated GUID.
 
 ### Dispatch Priority

@@ -158,7 +158,7 @@ public sealed class HubConsolidationOperationsTests
     public async Task CompleteModelFetchRequestAsync_NullResponse_Throws()
     {
         var sut = CreateSut();
-        var act = async () => await sut.CompleteModelFetchRequestAsync(null!);
+        var act = async () => await sut.CompleteModelFetchRequestAsync(null!, "caa-models-1");
         await act.Should().ThrowAsync<ArgumentNullException>();
     }
 
@@ -169,8 +169,33 @@ public sealed class HubConsolidationOperationsTests
         var response = new FetchModelsResponse { RequestId = "unknown-req-id", Models = [] };
         var sut = CreateSut();
 
-        var act = async () => await sut.CompleteModelFetchRequestAsync(response);
+        var act = async () => await sut.CompleteModelFetchRequestAsync(response, "caa-models-1");
         await act.Should().NotThrowAsync("unknown request IDs are handled gracefully with a warning log");
+    }
+
+    // Spec 058 T5, PR review: the hub's caller id reaches ModelFetchService's ownership check. A pending request
+    // completes for the agent it was sent to and ignores another agent's answer.
+    [Theory]
+    [InlineData("caa-models-owner-pod", true)]
+    [InlineData("caa-models-other-pod", false)]
+    [InlineData(null, false)]
+    public async Task CompleteModelFetchRequestAsync_ForwardsTheCallerId_ToTheOwnershipCheck_Spec058T5(string? caller, bool completes)
+    {
+        var registry = new AgentRegistryService(Mock.Of<ILogger>());
+        registry.Register(new AgentRegistrationMessage { AgentId = "caa-models-owner-pod", Hostname = "h", Labels = [] }, "conn-owner");
+        var comm = new Mock<IAgentCommunication>();
+        var modelFetch = new ModelFetchService(registry, comm.Object, Mock.Of<ILogger>(), responseTimeout: TimeSpan.FromMilliseconds(300));
+        var sut = CreateSut(modelFetch);
+        comm.Setup(c => c.RequestFetchModelsAsync("conn-owner", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, FetchModelsRequest request, CancellationToken _) => sut.CompleteModelFetchRequestAsync(
+                new FetchModelsResponse { RequestId = request.RequestId, Models = [new AgentModelInfo { ModelId = "m" }] }, caller));
+
+        var result = await modelFetch.WaitAndFetchAsync("caa-models-owner", "kiro", 5, 20, CancellationToken.None);
+
+        if (completes)
+            result.Models.Select(m => m.ModelId).Should().Equal("m");
+        else
+            result.Failure.Should().Be(ModelFetchFailure.NoAnswer, "another agent's (or an anonymous) answer is ignored");
     }
 
     // ── HandleConsolidationCompleteAsync — null result guard ─────────────

@@ -348,6 +348,10 @@ public static partial class PipelineTelemetry
             "pipeline.agent_credential.resumes", "{resume}",
             "Paused agent credentials that became available, by credential and source (manual or reset)");
 
+        // ── Model lists (spec 058) ───────────────────────────────────────────────
+        ModelListUpdates = Meter.CreateCounter<long>(
+            "pipeline.model_list.updates", UnitUpdate, "Model list updates per tool and outcome");
+
         // ── Observable gauges (must be last — gauge instruments are created on the Meter) ───────
         // ObservableGauge instruments must be created on the Meter; creating them in the static
         // constructor avoids duplicate-instrument warnings if the type is loaded by multiple hosts.

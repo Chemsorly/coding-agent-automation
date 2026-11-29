@@ -30,7 +30,11 @@ public interface IHubConsolidationOperations
     /// When Redis is configured and this replica is not the one waiting for the request,
     /// the result is stored in Redis for the waiting replica to poll.
     /// </summary>
-    Task CompleteModelFetchRequestAsync(FetchModelsResponse response);
+    /// <param name="response">The agent's result.</param>
+    /// <param name="callerAgentId">
+    /// Spec 058 DD6: the reporting agent's authenticated id; only the agent the request was sent to completes it.
+    /// </param>
+    Task CompleteModelFetchRequestAsync(FetchModelsResponse response, string? callerAgentId);
 
     /// <summary>
     /// Handles consolidation job completion: updates run status, increments badge
@@ -83,10 +87,10 @@ internal sealed class HubConsolidationOperations : IHubConsolidationOperations
     }
 
     /// <inheritdoc />
-    public async Task CompleteModelFetchRequestAsync(FetchModelsResponse response)
+    public async Task CompleteModelFetchRequestAsync(FetchModelsResponse response, string? callerAgentId)
     {
         ArgumentNullException.ThrowIfNull(response);
-        await _modelFetchService.CompleteRequestAsync(response);
+        await _modelFetchService.CompleteRequestAsync(response, callerAgentId);
     }
 
     /// <inheritdoc />

@@ -8,7 +8,6 @@ namespace CodingAgent.Pipeline.Models;
 /// <param name="ProviderConfigType">The <see cref="ProviderConfig.ProviderType"/> of the agent config the agent receives.</param>
 /// <param name="Efforts">The efforts the tool accepts besides <c>auto</c>; empty when the tool has no effort.</param>
 /// <param name="Settings">The tool settings the Agent Profiles form shows (<see cref="ProviderSettingKeys"/>).</param>
-/// <param name="BuiltInModels">Models known without asking the tool; empty when there is no such list.</param>
 /// <param name="DefaultMcpConfigPath">Where the agent writes the MCP servers when the profile sets no path.</param>
 public sealed record AgentTool(
     string Id,
@@ -16,7 +15,6 @@ public sealed record AgentTool(
     string ProviderConfigType,
     IReadOnlyList<string> Efforts,
     IReadOnlyList<string> Settings,
-    IReadOnlyList<string> BuiltInModels,
     string DefaultMcpConfigPath);
 
 /// <summary>
@@ -34,7 +32,6 @@ public static class AgentToolCatalog
         // kiro-cli has no xhigh; it would run it at high (KiroCliAgentProvider.ToKiroEffort), so it is not offered.
         Efforts: ["low", "medium", "high", "max"],
         Settings: [ProviderSettingKeys.AgentName],
-        BuiltInModels: [],
         DefaultMcpConfigPath: "/home/ubuntu/.kiro/settings/mcp.json");
 
     public static readonly AgentTool OpenCode = new(
@@ -43,7 +40,6 @@ public static class AgentToolCatalog
         ProviderTypes.OpenCode,
         Efforts: [],
         Settings: [ProviderSettingKeys.BaseUrl],
-        BuiltInModels: [],
         DefaultMcpConfigPath: "/home/ubuntu/.opencode/opencode.json");
 
     public static readonly AgentTool ClaudeCode = new(
@@ -52,7 +48,6 @@ public static class AgentToolCatalog
         ProviderTypes.ClaudeCode,
         Efforts: ["low", "medium", "high", "xhigh", "max"],
         Settings: [ProviderSettingKeys.AuthMode],
-        BuiltInModels: ClaudeCodeModels.All.Select(m => m.ModelId).ToArray(),
         DefaultMcpConfigPath: AgentDefaults.ClaudeMcpConfigPath);
 
     public static IReadOnlyList<AgentTool> All { get; } = [Kiro, OpenCode, ClaudeCode];

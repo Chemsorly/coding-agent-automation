@@ -208,7 +208,7 @@ The rules a plausible change could break. Details are in the linked entries.
 ### CSRF: a custom header on every UI request, whatever the method
 <!-- 2026-10-16 (spec 052) -->
 **Rule:** The session cookie stays `SameSite=Lax`. Every request to the web host's `/api/**`, `/hubs/**` and `/bff/**` paths, except the `/hubs/ui` WebSocket upgrade, must carry `X-CSRF: 1` and must not come from another site (`Origin`, `Sec-Fetch-Site`), whatever the method. The `/hubs/ui` upgrade, which a browser cannot give a custom header, instead needs an `Origin` of the web host itself (missing or foreign: 403). The web host registers no CORS policy.
-**Why:** Some GETs have effects (`GET /api/ui/settings/models` starts a Job), so a rule that checks only unsafe methods leaves a hole. Without CORS, a page on another site can neither set a custom header nor read an answer.
+**Why:** A GET can have effects (a GET that started a Job existed until spec 058: `GET /api/ui/settings/models`), so a rule that checks only unsafe methods leaves a hole. Without CORS, a page on another site can neither set a custom header nor read an answer.
 **Accepting:** every client call sends the header; a proxy in front of the web host that drops it breaks the UI with `400`s.
 **Not:** checking only POST, PUT, PATCH and DELETE; antiforgery tokens; `SameSite=Strict`, which would make links from other sites (a PR comment, a chat message) open the UI signed out.
 **Revisit when:** never; this is the standard BFF rule.

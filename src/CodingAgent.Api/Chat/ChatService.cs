@@ -37,7 +37,8 @@ internal sealed class ChatService(
     IHubContext<AgentHub, IAgentHubClient> hub,
     DispatchServiceOptions options,
     ILogger<ChatService> logger,
-    CredentialPauseStore? pauses = null)
+    CredentialPauseStore? pauses = null,
+    AgentModelListStore? modelLists = null)
 {
     /// <summary>
     /// The profiles a chat can be launched for (spec 053 req 6.1, 6.5): with a job template that exists and has a tool. Each
@@ -50,6 +51,7 @@ internal sealed class ChatService(
         var table = await routing.LoadAsync(ct) ?? AgentRouting.Empty;
         var toolsByKey = templates.ToolsByKey();
         var paused = await ActivePausesAsync(ct);
+        var lists = await ModelListsAsync(ct);
         var chatProfiles = (await profiles.LoadAgentProfilesAsync(ct))
             .Select(p => (Profile: p, Tool: LaunchableTool(p, toolsByKey)))
             .Where(x => x.Tool is not null)
@@ -59,7 +61,7 @@ internal sealed class ChatService(
                 var (defaultModel, defaultEffort) = Defaults(x.Profile, x.Tool!, table);
                 return new UiChatProfile(
                     x.Profile.Id, x.Profile.DisplayName, x.Tool!.Id,
-                    ModelsFor(x.Profile, x.Tool, table, chatTemplates),
+                    ModelsFor(x.Profile, x.Tool, table, chatTemplates, ListOf(x.Tool, lists)),
                     [AgentToolCatalog.Auto, .. x.Tool.Efforts],
                     defaultModel, defaultEffort,
                     PausedTextOf(AgentCredentials.For(x.Profile, toolsByKey), paused));
@@ -70,11 +72,13 @@ internal sealed class ChatService(
 
     /// <summary>
     /// Spec 053 req 6.2: the models a chat on <paramref name="profile"/> may use: <c>auto</c>, every model a global row or
-    /// a repository row of <paramref name="chatTemplates"/> names for it, and the tool's built-in list (Claude Code).
+    /// a repository row of <paramref name="chatTemplates"/> names for it, and the entries of the tool's stored model list
+    /// (spec 058 req 5.1, D9; it replaced the built-in Claude list).
     /// No free text reaches the CLI (D13).
     /// </summary>
     internal static IReadOnlyList<string> ModelsFor(
-        AgentProfile profile, AgentTool tool, AgentRouting routing, IReadOnlyList<PipelineJobTemplate> chatTemplates)
+        AgentProfile profile, AgentTool tool, AgentRouting routing, IReadOnlyList<PipelineJobTemplate> chatTemplates,
+        AgentModelList? list)
     {
         var routes = new[] { routing.Default }
             .Concat(routing.ByTaskType?.Values ?? [])
@@ -84,7 +88,7 @@ internal sealed class ChatService(
             .Select(r => r!.Model);
         return new[] { AgentToolCatalog.Auto }
             .Concat(routeModels)
-            .Concat(tool.BuiltInModels)
+            .Concat(list?.Entries.Select(e => e.Name) ?? [])
             .Where(m => !string.IsNullOrWhiteSpace(m))
             .Distinct(StringComparer.Ordinal)
             .ToList();
@@ -108,6 +112,13 @@ internal sealed class ChatService(
         toolsByKey.TryGetValue(profile.JobTemplateKey(), out var providerType)
             ? AgentToolCatalog.Find(providerType)
             : null;
+
+    /// <summary>Spec 058 DD11: the stored model lists; empty when no model list store is wired.</summary>
+    private async Task<IReadOnlyList<AgentModelList>> ModelListsAsync(CancellationToken ct) =>
+        modelLists is null ? [] : await modelLists.LoadAllAsync(ct);
+
+    private static AgentModelList? ListOf(AgentTool tool, IReadOnlyList<AgentModelList> lists) =>
+        lists.FirstOrDefault(l => string.Equals(l.Tool, tool.Id, StringComparison.Ordinal));
 
     /// <summary>The active pauses by credential; empty when no pause store is wired.</summary>
     private async Task<IReadOnlyDictionary<string, AgentCredentialPause>> ActivePausesAsync(CancellationToken ct) =>
@@ -169,7 +180,7 @@ internal sealed class ChatService(
         var (defaultModel, defaultEffort) = Defaults(profile, tool, table);
         var model = string.IsNullOrWhiteSpace(request.Model) ? defaultModel : request.Model;
         var effort = string.IsNullOrWhiteSpace(request.Effort) ? defaultEffort : request.Effort;
-        if (!ModelsFor(profile, tool, table, chatTemplates).Contains(model, StringComparer.Ordinal))
+        if (!ModelsFor(profile, tool, table, chatTemplates, ListOf(tool, await ModelListsAsync(ct))).Contains(model, StringComparer.Ordinal))
         {
             throw new ChatRequestException(StatusCodes.Status400BadRequest,
                 $"Model '{model}' is not offered for agent profile '{profile.DisplayName}'. Choose one from the list.");

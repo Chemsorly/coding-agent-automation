@@ -129,7 +129,8 @@ public static partial class AgentRouteValidator
 
     /// <summary>
     /// The model is required, at most <see cref="MaxModelLength"/> characters, and of letters, digits, <c>.</c>,
-    /// <c>_</c>, <c>-</c> and <c>/</c> (req 2.3). <c>auto</c> is valid.
+    /// <c>_</c>, <c>-</c>, <c>/</c> and <c>:</c> (spec 053 req 2.3; <c>:</c> since spec 058 req 7.1, OpenRouter ids such as
+    /// <c>…:free</c>). <c>auto</c> is valid.
     /// </summary>
     public static IReadOnlyList<string> ValidateModel(string rowLabel, string? model)
     {
@@ -138,7 +139,7 @@ public static partial class AgentRouteValidator
         if (model.Length > MaxModelLength)
             return [$"{rowLabel}: model is longer than {MaxModelLength} characters"];
         if (!ModelPattern().IsMatch(model))
-            return [$"{rowLabel}: model may contain only letters, digits, '.', '_', '-' and '/'"];
+            return [$"{rowLabel}: model may contain only letters, digits, '.', '_', '-', '/' and ':'"];
         return [];
     }
 
@@ -222,6 +223,6 @@ public static partial class AgentRouteValidator
     private static string UnknownTaskType(WorkItemTaskType taskType) =>
         $"Task type {(int)taskType} is unknown";
 
-    [GeneratedRegex(@"^[a-zA-Z0-9._\-/]+$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    [GeneratedRegex(@"^[a-zA-Z0-9._\-/:]+$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex ModelPattern();
 }

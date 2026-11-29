@@ -19,6 +19,17 @@ public static class AgentStartGateFakes
         IKubernetesJobClient? jobs = null, string ns = "default", Func<CancellationToken, Task>? onEnter = null) =>
         new(_ => AgentStartDecision.Allow, _ => AgentStartDecision.Allow, jobs, ns, onEnter, enterException: null);
 
+    /// <summary>
+    /// Spec 058 D13: like <see cref="AllowAll"/>, but every limit check throws, for starts that must never check a
+    /// limit (model-fetch Jobs). <paramref name="snapshot"/> replaces the empty snapshot when <paramref name="jobs"/>
+    /// is null.
+    /// </summary>
+    public static FakeAgentStartGate NoLimitChecks(
+        IKubernetesJobClient? jobs = null, string ns = "default", AgentJobSnapshot? snapshot = null) =>
+        new(_ => throw new InvalidOperationException("CheckWorkItem must not be called"),
+            _ => throw new InvalidOperationException("CheckChat must not be called"),
+            jobs, ns, onEnter: null, enterException: null, snapshot);
+
     /// <summary>Every check answers <paramref name="decision"/>.</summary>
     public static FakeAgentStartGate Deny(AgentStartDecision decision) =>
         new(_ => decision, _ => decision, jobs: null, ns: "default", onEnter: null, enterException: null);

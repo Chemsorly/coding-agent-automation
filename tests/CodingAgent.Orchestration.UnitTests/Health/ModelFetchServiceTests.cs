@@ -1,6 +1,8 @@
+using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Orchestration.Health;
 using CodingAgent.Orchestration.Registry;
+using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.TestUtilities;
 using Moq;
@@ -9,10 +11,15 @@ using ILogger = Serilog.ILogger;
 namespace CodingAgent.Orchestration.UnitTests.Health;
 
 /// <summary>
-/// Unit tests for <see cref="ModelFetchService"/>.
+/// Unit tests for <see cref="ModelFetchService"/>. Spec 058 removed the cache and <c>FetchModelsAsync(ct)</c> (F3, DD6);
+/// every fetch goes through <see cref="ModelFetchService.WaitAndFetchAsync"/>, and a result counts only when the agent
+/// the request was sent to reports it (req 10.1 T5).
 /// </summary>
 public class ModelFetchServiceTests
 {
+    private const string Tool = "kiro";
+    private const string IgnoredTemplate = "Ignored FetchModelsResponse for request {RequestId} from agent {AgentId}: sent to {ExpectedAgentId}";
+
     private readonly AgentRegistryService _registry;
     private readonly Mock<IAgentCommunication> _mockComm;
     private readonly Mock<ILogger> _mockLogger;
@@ -26,106 +33,8 @@ public class ModelFetchServiceTests
         _service = new ModelFetchService(_registry, _mockComm.Object, _mockLogger.Object);
     }
 
-    [Fact]
-    public async Task FetchModelsAsync_NoAgents_ReturnsError()
-    {
-        var (models, error) = await _service.FetchModelsAsync(CancellationToken.None);
-
-        models.Should().BeEmpty();
-        error.Should().Contain("No agents available");
-    }
-
-    [Fact]
-    public async Task FetchModelsAsync_AgentResponds_ReturnsModels()
-    {
-        // Register an idle agent
-        _registry.Register(new AgentRegistrationMessage
-        {
-            AgentId = "agent-1",
-            Hostname = "host1",
-            Labels = ["kiro"]
-        }, "conn-1");
-
-        // When RequestFetchModelsAsync is called, simulate the agent responding
-        _mockComm.Setup(c => c.RequestFetchModelsAsync(
-                "conn-1", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
-            .Returns<string, FetchModelsRequest, CancellationToken>(async (_, req, _) =>
-            {
-                // Simulate agent response via CompleteRequestAsync
-                await _service.CompleteRequestAsync(new FetchModelsResponse
-                {
-                    RequestId = req.RequestId,
-                    Models = [new AgentModelInfo { ModelId = "claude-sonnet-4-20250514" }]
-                });
-            });
-
-        var (models, error) = await _service.FetchModelsAsync(CancellationToken.None);
-
-        models.Should().HaveCount(1);
-        models[0].ModelId.Should().Be("claude-sonnet-4-20250514");
-        error.Should().BeNull();
-    }
-
-    [Fact]
-    public async Task FetchModelsAsync_CachesAfterFirstSuccess()
-    {
-        _registry.Register(new AgentRegistrationMessage
-        {
-            AgentId = "agent-1",
-            Hostname = "host1",
-            Labels = ["kiro"]
-        }, "conn-1");
-
-        _mockComm.Setup(c => c.RequestFetchModelsAsync(
-                "conn-1", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
-            .Returns<string, FetchModelsRequest, CancellationToken>(async (_, req, _) =>
-            {
-                await _service.CompleteRequestAsync(new FetchModelsResponse
-                {
-                    RequestId = req.RequestId,
-                    Models = [new AgentModelInfo { ModelId = "model-1" }]
-                });
-            });
-
-        // First call
-        await _service.FetchModelsAsync(CancellationToken.None);
-
-        // Second call should use cache — no additional communication
-        var (models, error) = await _service.FetchModelsAsync(CancellationToken.None);
-
-        models.Should().HaveCount(1);
-        error.Should().BeNull();
-        _mockComm.Verify(c => c.RequestFetchModelsAsync(
-            It.IsAny<string>(), It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task FetchModelsAsync_AgentReturnsError_PropagatesError()
-    {
-        _registry.Register(new AgentRegistrationMessage
-        {
-            AgentId = "agent-1",
-            Hostname = "host1",
-            Labels = ["kiro"]
-        }, "conn-1");
-
-        _mockComm.Setup(c => c.RequestFetchModelsAsync(
-                "conn-1", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
-            .Returns<string, FetchModelsRequest, CancellationToken>(async (_, req, _) =>
-            {
-                await _service.CompleteRequestAsync(new FetchModelsResponse
-                {
-                    RequestId = req.RequestId,
-                    Models = [],
-                    Error = "CLI not configured"
-                });
-            });
-
-        var (models, error) = await _service.FetchModelsAsync(CancellationToken.None);
-
-        models.Should().BeEmpty();
-        error.Should().Be("CLI not configured");
-    }
+    private void Register(string agentId, string connectionId) =>
+        _registry.Register(new AgentRegistrationMessage { AgentId = agentId, Hostname = "h", Labels = [] }, connectionId);
 
     [Fact]
     public async Task CompleteRequestAsync_UnknownRequestId_NoRedis_LogsWarning()
@@ -134,7 +43,7 @@ public class ModelFetchServiceTests
         {
             RequestId = "unknown-id",
             Models = []
-        });
+        }, "caa-models-1");
 
         // Without Redis, an unknown request ID must log a warning.
         // Serilog's ILogger.Warning has a generic<T> overload used with a single property value.
@@ -149,7 +58,7 @@ public class ModelFetchServiceTests
     [Fact]
     public async Task CompleteRequestAsync_NullResponse_ThrowsArgumentNullException()
     {
-        var act = async () => await _service.CompleteRequestAsync(null!);
+        var act = async () => await _service.CompleteRequestAsync(null!, "caa-models-1");
 
         await act.Should().ThrowAsync<ArgumentNullException>();
     }
@@ -183,56 +92,114 @@ public class ModelFetchServiceTests
     // ═══════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task WaitAndFetchAsync_CacheHit_ReturnsImmediately_WithoutPolling()
-    {
-        // Prime the cache via a successful FetchModelsAsync call.
-        _registry.Register(new AgentRegistrationMessage { AgentId = "a1", Hostname = "h", Labels = [] }, "c1");
-        _mockComm.Setup(c => c.RequestFetchModelsAsync("c1", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
-            .Returns<string, FetchModelsRequest, CancellationToken>(async (_, req, _) =>
-            {
-                await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [new AgentModelInfo { ModelId = "cached" }] });
-            });
-        await _service.FetchModelsAsync(CancellationToken.None);
-
-        // WaitAndFetchAsync must return the cached value — no polling, no comm call
-        var callsBefore = _mockComm.Invocations.Count;
-        var (models, error) = await _service.WaitAndFetchAsync("any-prefix", 2, 50, CancellationToken.None);
-
-        error.Should().BeNull();
-        models.Should().HaveCount(1);
-        models[0].ModelId.Should().Be("cached");
-        _mockComm.Invocations.Count.Should().Be(callsBefore, "cache hit must not trigger a new request");
-    }
-
-    [Fact]
     public async Task WaitAndFetchAsync_AgentWithMatchingPrefix_Found_ReturnsModels()
     {
         // Register an agent whose ID starts with the expected prefix.
         const string prefix = "caa-models-abc123";
         const string podName = "caa-models-abc123-xyz";
-        _registry.Register(new AgentRegistrationMessage { AgentId = podName, Hostname = "h", Labels = [] }, "conn-pod");
+        Register(podName, "conn-pod");
         _mockComm.Setup(c => c.RequestFetchModelsAsync("conn-pod", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
             .Returns<string, FetchModelsRequest, CancellationToken>(async (_, req, _) =>
             {
-                await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [new AgentModelInfo { ModelId = "m1" }] });
+                await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [new AgentModelInfo { ModelId = "m1" }] }, podName);
             });
 
-        var (models, error) = await _service.WaitAndFetchAsync(prefix, 5, 50, CancellationToken.None);
+        var (models, error, failure) = await _service.WaitAndFetchAsync(prefix, Tool, 5, 50, CancellationToken.None);
 
         error.Should().BeNull();
+        failure.Should().Be(ModelFetchFailure.None);
         models.Should().HaveCount(1);
         models[0].ModelId.Should().Be("m1");
+    }
+
+    // Spec 058 req 2.4, DD5: the request names the tool.
+    [Theory]
+    [InlineData("kiro")]
+    [InlineData("claude")]
+    [InlineData("opencode")]
+    public async Task WaitAndFetchAsync_SendsTheTool_Spec058Req2_4(string tool)
+    {
+        Register("caa-models-tool", "conn-tool");
+        FetchModelsRequest? sent = null;
+        _mockComm.Setup(c => c.RequestFetchModelsAsync("conn-tool", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
+            .Returns<string, FetchModelsRequest, CancellationToken>(async (_, req, _) =>
+            {
+                sent = req;
+                await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [] }, "caa-models-tool");
+            });
+
+        await _service.WaitAndFetchAsync("caa-models-tool", tool, 5, 50, CancellationToken.None);
+
+        sent!.Tool.Should().Be(tool);
+    }
+
+    // Spec 058 F3, req 1.4: nothing is cached; a second fetch sends a second request.
+    [Fact]
+    public async Task WaitAndFetchAsync_TwoFetches_SendTwoRequests_NoCache_Spec058Req1_4()
+    {
+        Register("caa-models-twice", "conn-twice");
+        _mockComm.Setup(c => c.RequestFetchModelsAsync("conn-twice", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
+            .Returns<string, FetchModelsRequest, CancellationToken>(async (_, req, _) =>
+            {
+                await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [new AgentModelInfo { ModelId = req.RequestId }] }, "caa-models-twice");
+            });
+
+        var first = await _service.WaitAndFetchAsync("caa-models-twice", Tool, 5, 50, CancellationToken.None);
+        var second = await _service.WaitAndFetchAsync("caa-models-twice", Tool, 5, 50, CancellationToken.None);
+
+        first.Models[0].ModelId.Should().NotBe(second.Models[0].ModelId);
+        _mockComm.Verify(c => c.RequestFetchModelsAsync("conn-twice", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    // Spec 058 req 10.1 T5, DD6: another agent's report is ignored (logged), the request keeps waiting for its own.
+    [Fact]
+    public async Task CompleteRequestAsync_FromAnotherAgent_IsIgnored_AndTheRightAgentStillCompletes_Spec058T5()
+    {
+        Register("caa-models-own", "conn-own");
+        _mockComm.Setup(c => c.RequestFetchModelsAsync("conn-own", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
+            .Returns<string, FetchModelsRequest, CancellationToken>(async (_, req, _) =>
+            {
+                await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [new AgentModelInfo { ModelId = "forged" }] }, "caa-other-agent");
+                await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [], Error = "forged error" }, null);
+                await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [new AgentModelInfo { ModelId = "own" }] }, "caa-models-own");
+            });
+
+        var (models, error, _) = await _service.WaitAndFetchAsync("caa-models-own", Tool, 5, 50, CancellationToken.None);
+
+        error.Should().BeNull();
+        models.Select(m => m.ModelId).Should().Equal("own");
+        _mockLogger.Verify(l => l.Warning(IgnoredTemplate, It.IsAny<string>(), "caa-other-agent", "caa-models-own"), Times.Once);
+        _mockLogger.Verify(l => l.Warning(IgnoredTemplate, It.IsAny<string>(), "unknown", "caa-models-own"), Times.Once);
+    }
+
+    [Fact]
+    public async Task CompleteRequestAsync_OnlyFromAnotherAgent_TheRequestTimesOut_Spec058T5()
+    {
+        var service = new ModelFetchService(_registry, _mockComm.Object, _mockLogger.Object, responseTimeout: TimeSpan.FromMilliseconds(300));
+        Register("caa-models-alone", "conn-alone");
+        _mockComm.Setup(c => c.RequestFetchModelsAsync("conn-alone", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
+            .Returns<string, FetchModelsRequest, CancellationToken>(async (_, req, _) =>
+            {
+                await service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [new AgentModelInfo { ModelId = "forged" }] }, "caa-other-agent");
+            });
+
+        var (models, _, failure) = await service.WaitAndFetchAsync("caa-models-alone", Tool, 5, 50, CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        failure.Should().Be(ModelFetchFailure.NoAnswer);
+        models.Should().BeEmpty();
     }
 
     [Fact]
     public async Task WaitAndFetchAsync_AgentWithWrongPrefix_NotMatched_Timeout()
     {
         // An agent with a different job name prefix must NOT be picked up.
-        _registry.Register(new AgentRegistrationMessage { AgentId = "caa-models-OTHER-xyz", Hostname = "h", Labels = [] }, "conn-other");
+        Register("caa-models-OTHER-xyz", "conn-other");
 
-        var (models, error) = await _service.WaitAndFetchAsync("caa-models-TARGET", 1, 50, CancellationToken.None);
+        var (models, error, failure) = await _service.WaitAndFetchAsync("caa-models-TARGET", Tool, 1, 50, CancellationToken.None);
 
         error.Should().Contain("connect", "wrong-prefix agent must not match; timeout must fire");
+        failure.Should().Be(ModelFetchFailure.NotConnected); // spec 058 DD6
         models.Should().BeEmpty();
     }
 
@@ -247,15 +214,15 @@ public class ModelFetchServiceTests
         _mockComm.Setup(c => c.RequestFetchModelsAsync("conn-late", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
             .Returns<string, FetchModelsRequest, CancellationToken>(async (_, req, _) =>
             {
-                await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [new AgentModelInfo { ModelId = "late-model" }] });
+                await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [new AgentModelInfo { ModelId = "late-model" }] }, $"{prefix}-pod");
             });
         _ = Task.Run(async () =>
         {
             await Task.Delay(200);
-            _registry.Register(new AgentRegistrationMessage { AgentId = $"{prefix}-pod", Hostname = "h", Labels = [] }, "conn-late");
+            Register($"{prefix}-pod", "conn-late");
         });
 
-        var (models, error) = await _service.WaitAndFetchAsync(prefix, 30, 50, CancellationToken.None);
+        var (models, error, _) = await _service.WaitAndFetchAsync(prefix, Tool, 30, 50, CancellationToken.None);
 
         error.Should().BeNull();
         models.Should().HaveCount(1);
@@ -266,16 +233,17 @@ public class ModelFetchServiceTests
     public async Task WaitAndFetchAsync_AgentRespondsWithError_ReturnsError()
     {
         const string prefix = "caa-models-err";
-        _registry.Register(new AgentRegistrationMessage { AgentId = $"{prefix}-pod", Hostname = "h", Labels = [] }, "conn-err");
+        Register($"{prefix}-pod", "conn-err");
         _mockComm.Setup(c => c.RequestFetchModelsAsync("conn-err", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
             .Returns<string, FetchModelsRequest, CancellationToken>(async (_, req, _) =>
             {
-                await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [], Error = "kiro-cli not found" });
+                await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [], Error = "kiro-cli not found" }, $"{prefix}-pod");
             });
 
-        var (models, error) = await _service.WaitAndFetchAsync(prefix, 5, 50, CancellationToken.None);
+        var (models, error, failure) = await _service.WaitAndFetchAsync(prefix, Tool, 5, 50, CancellationToken.None);
 
         error.Should().Be("kiro-cli not found");
+        failure.Should().Be(ModelFetchFailure.ToolError); // spec 058 DD6
         models.Should().BeEmpty();
     }
 
@@ -283,9 +251,10 @@ public class ModelFetchServiceTests
     public async Task WaitAndFetchAsync_Timeout_ReturnsTimeoutError()
     {
         // No agent registers — must time out within the specified seconds.
-        var (models, error) = await _service.WaitAndFetchAsync("caa-models-noshow", 1, 50, CancellationToken.None);
+        var (models, error, failure) = await _service.WaitAndFetchAsync("caa-models-noshow", Tool, 1, 50, CancellationToken.None);
 
         error.Should().Contain("did not connect within 1s");
+        failure.Should().Be(ModelFetchFailure.NotConnected); // spec 058 DD6
         models.Should().BeEmpty();
     }
 
@@ -295,10 +264,45 @@ public class ModelFetchServiceTests
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
-        var (models, error) = await _service.WaitAndFetchAsync("caa-models-x", 10, 50, cts.Token);
+        var (models, error, failure) = await _service.WaitAndFetchAsync("caa-models-x", Tool, 10, 50, cts.Token);
 
         error.Should().Contain("cancelled");
+        failure.Should().Be(ModelFetchFailure.Cancelled); // spec 058 DD6
         models.Should().BeEmpty();
+    }
+
+    // PR review: the caller cancels after the request reached the agent, while waiting for its answer → Cancelled
+    // (the update stores nothing), not NoAnswer (which would store a failure).
+    [Fact]
+    public async Task WaitAndFetchAsync_CancelledWhileWaitingForTheAnswer_IsCancelled_Spec058S2()
+    {
+        const string prefix = "caa-models-cancel-wait";
+        Register($"{prefix}-pod", "conn-cancel-wait");
+        using var cts = new CancellationTokenSource();
+        _mockComm.Setup(c => c.RequestFetchModelsAsync("conn-cancel-wait", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(() => { cts.CancelAfter(50); return Task.CompletedTask; });
+
+        var (models, error, failure) = await _service.WaitAndFetchAsync(prefix, Tool, 10, 50, cts.Token);
+
+        failure.Should().Be(ModelFetchFailure.Cancelled);
+        error.Should().Be("Fetch models was cancelled.");
+        models.Should().BeEmpty();
+    }
+
+    // The agent got the request but never answered within the response timeout → NoAnswer.
+    [Fact]
+    public async Task WaitAndFetchAsync_NoAnswerWithinTheResponseTimeout_IsNoAnswer_Spec058DD6()
+    {
+        const string prefix = "caa-models-silent";
+        Register($"{prefix}-pod", "conn-silent");
+        _mockComm.Setup(c => c.RequestFetchModelsAsync("conn-silent", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        var service = new ModelFetchService(_registry, _mockComm.Object, _mockLogger.Object, responseTimeout: TimeSpan.FromMilliseconds(100));
+
+        var (_, error, failure) = await service.WaitAndFetchAsync(prefix, Tool, 10, 50, CancellationToken.None);
+
+        failure.Should().Be(ModelFetchFailure.NoAnswer);
+        error.Should().Be("Request timed out — the agent did not respond in time.");
     }
 
     [Fact]
@@ -307,21 +311,22 @@ public class ModelFetchServiceTests
         // When multiple pods from the same job connect (shouldn't happen in practice,
         // but must be handled), the first one in the registry is used.
         const string prefix = "caa-models-multi";
-        _registry.Register(new AgentRegistrationMessage { AgentId = $"{prefix}-pod1", Hostname = "h", Labels = [] }, "conn-1");
-        _registry.Register(new AgentRegistrationMessage { AgentId = $"{prefix}-pod2", Hostname = "h", Labels = [] }, "conn-2");
+        Register($"{prefix}-pod1", "conn-1");
+        Register($"{prefix}-pod2", "conn-2");
 
         // Both connections will handle the request — only one completes
-        foreach (var conn in new[] { "conn-1", "conn-2" })
+        foreach (var (conn, agent) in new[] { ("conn-1", $"{prefix}-pod1"), ("conn-2", $"{prefix}-pod2") })
         {
             var c = conn;
+            var a = agent;
             _mockComm.Setup(x => x.RequestFetchModelsAsync(c, It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
                 .Returns<string, FetchModelsRequest, CancellationToken>(async (_, req, _) =>
                 {
-                    await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [new AgentModelInfo { ModelId = $"model-from-{c}" }] });
+                    await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [new AgentModelInfo { ModelId = $"model-from-{c}" }] }, a);
                 });
         }
 
-        var (models, error) = await _service.WaitAndFetchAsync(prefix, 5, 50, CancellationToken.None);
+        var (models, error, _) = await _service.WaitAndFetchAsync(prefix, Tool, 5, 50, CancellationToken.None);
 
         error.Should().BeNull("at least one agent responded");
         models.Should().HaveCount(1, "exactly one agent should respond");
@@ -332,30 +337,14 @@ public class ModelFetchServiceTests
     {
         // A Disconnected agent must not be selected — it's not reachable.
         const string prefix = "caa-models-dc";
-        _registry.Register(new AgentRegistrationMessage { AgentId = $"{prefix}-pod", Hostname = "h", Labels = [] }, "conn-dc");
+        Register($"{prefix}-pod", "conn-dc");
         _registry.TransitionStatus($"{prefix}-pod", AgentStatus.Disconnected);
 
-        var (models, error) = await _service.WaitAndFetchAsync(prefix, 1, 50, CancellationToken.None);
+        var (models, error, failure) = await _service.WaitAndFetchAsync(prefix, Tool, 1, 50, CancellationToken.None);
 
         error.Should().Contain("connect", "disconnected agent must not be matched");
+        failure.Should().Be(ModelFetchFailure.NotConnected); // spec 058 DD6
         models.Should().BeEmpty();
-    }
-
-    // ── ResetCache ────────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task ResetCache_ClearsCachedModels()
-    {
-        // Populate the cache manually via reflection (internal field _cachedModels)
-        var field = typeof(ModelFetchService).GetField("_cachedModels",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        field!.SetValue(_service, new List<AgentModelInfo> { new() { ModelId = "cached" } });
-
-        _service.ResetCache();
-
-        // After reset, no agents → returns error (not cached data)
-        var (models, error) = await _service.FetchModelsAsync(CancellationToken.None);
-        error.Should().NotBeNull(); // "No agents available"
     }
 
     // ── CancelAsync deadlock regression (issue #3794) ────────────────────────────
@@ -446,7 +435,7 @@ public class ModelFetchServiceTests
                 return Task.CompletedTask;
             });
 
-        var fetchTask = serviceA.FetchModelsAsync(CancellationToken.None);
+        var fetchTask = serviceA.WaitAndFetchAsync("pod-blocking-callback", Tool, 10, 50, CancellationToken.None);
         var requestId = await capturedRequestId.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         // Complete via serviceB (cross-replica): pollTask wins WhenAny; then
@@ -455,102 +444,70 @@ public class ModelFetchServiceTests
         {
             RequestId = requestId,
             Models = [new AgentModelInfo { ModelId = "blocking-callback-result" }]
-        });
+        }, "pod-blocking-callback");
 
         // WaitAsync(5 s) ensures the test fails (rather than hanging indefinitely)
         // if the blocking callback ever deadlocks the method.
-        var (models, error) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(5));
+        var (models, error, _) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(5));
 
         error.Should().BeNull("CancelAsync with a blocking callback must not deadlock");
         models.Should().HaveCount(1);
         models[0].ModelId.Should().Be("blocking-callback-result");
     }
 
-    // ── CompleteRequestAsync resolves pending fetch ────────────────────────────
-
-    [Fact]
-    public async Task CompleteRequestAsync_ForKnownRequest_SetsResult()
-    {
-        // Verify that completing a request resolves it (internal state)
-        // Pre-inject a pending TCS via reflection
-        var pendingField = typeof(ModelFetchService).GetField("_pending",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        var pending = (System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource<FetchModelsResponse>>)
-            pendingField!.GetValue(_service)!;
-
-        var tcs = new TaskCompletionSource<FetchModelsResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        pending["request-123"] = tcs;
-
-        var response = new FetchModelsResponse
-        {
-            RequestId = "request-123",
-            Models = [new AgentModelInfo { ModelId = "model-1" }]
-        };
-
-        await _service.CompleteRequestAsync(response);
-
-        tcs.Task.IsCompleted.Should().BeTrue();
-        var result = await tcs.Task;
-        result.Should().Be(response);
-    }
-
     // ═══════════════════════════════════════════════════════════════════════
     // Cross-replica Redis tests
     // ═══════════════════════════════════════════════════════════════════════
 
-    /// <summary>
-    /// Test 1 (TDD anchor) — A fetch started on service A returns models when the
-    /// result is reported to service B (which shares the same FakeRedisStore).
-    /// This test must FAIL before the production fix and PASS after.
-    /// </summary>
-    [Fact]
-    public async Task CrossReplica_ResultReportedToOtherInstance_FetchCompletes()
+    private sealed record Replicas(
+        ModelFetchService A, ModelFetchService B, FakeRedisStore Redis, TaskCompletionSource<string> RequestId);
+
+    // Service A sends the request to agentId and waits; the result is reported to B (sharing Redis).
+    private static Replicas CrossReplica(string agentId, string connectionId, TimeSpan? responseTimeout = null)
     {
         var fakeRedis = new FakeRedisStore();
         var logger = new Mock<ILogger>();
         var registry = new AgentRegistryService(logger.Object);
-
-        // serviceA: the replica that sends the request and waits.
         var capturedRequestId = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         var mockCommA = new Mock<IAgentCommunication>();
         var serviceA = new ModelFetchService(
-            registry, mockCommA.Object, logger.Object,
-            redis: fakeRedis,
-            responseTimeout: TimeSpan.FromSeconds(10));
-
-        // serviceB: the replica that receives the agent's result (no pending TCS on B).
-        var mockCommB = new Mock<IAgentCommunication>();
+            registry, mockCommA.Object, logger.Object, redis: fakeRedis, responseTimeout: responseTimeout ?? TimeSpan.FromSeconds(10));
         var serviceB = new ModelFetchService(
-            registry, mockCommB.Object, logger.Object,
-            redis: fakeRedis,
-            responseTimeout: TimeSpan.FromSeconds(10));
-
-        // Register an agent so serviceA can find one.
-        registry.Register(new AgentRegistrationMessage { AgentId = "fetch-pod-1", Hostname = "h", Labels = [] }, "conn-pod-1");
-
-        // serviceA's mock comm captures the requestId and does NOT complete the TCS.
-        mockCommA.Setup(c => c.RequestFetchModelsAsync("conn-pod-1", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
+            registry, new Mock<IAgentCommunication>().Object, logger.Object, redis: fakeRedis, responseTimeout: TimeSpan.FromSeconds(10));
+        registry.Register(new AgentRegistrationMessage { AgentId = agentId, Hostname = "h", Labels = [] }, connectionId);
+        mockCommA.Setup(c => c.RequestFetchModelsAsync(connectionId, It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
             .Returns<string, FetchModelsRequest, CancellationToken>((_, req, _) =>
             {
                 capturedRequestId.TrySetResult(req.RequestId);
                 return Task.CompletedTask; // deliberately does NOT call CompleteRequestAsync
             });
+        return new Replicas(serviceA, serviceB, fakeRedis, capturedRequestId);
+    }
+
+    /// <summary>
+    /// Test 1 (TDD anchor) — A fetch started on service A returns models when the
+    /// result is reported to service B (which shares the same FakeRedisStore).
+    /// </summary>
+    [Fact]
+    public async Task CrossReplica_ResultReportedToOtherInstance_FetchCompletes()
+    {
+        var r = CrossReplica("fetch-pod-1", "conn-pod-1");
 
         // Start the fetch on serviceA in the background.
-        var fetchTask = serviceA.FetchModelsAsync(CancellationToken.None);
+        var fetchTask = r.A.WaitAndFetchAsync("fetch-pod-1", Tool, 10, 50, CancellationToken.None);
 
         // Wait until serviceA has registered its pending entry (i.e. the comm mock was called).
-        var requestId = await capturedRequestId.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var requestId = await r.RequestId.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         // Deliver the result via serviceB — simulating the cross-replica path.
-        await serviceB.CompleteRequestAsync(new FetchModelsResponse
+        await r.B.CompleteRequestAsync(new FetchModelsResponse
         {
             RequestId = requestId,
             Models = [new AgentModelInfo { ModelId = "cross-replica-model" }]
-        });
+        }, "fetch-pod-1");
 
         // serviceA must return the models (not time out).
-        var (models, error) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(15));
+        var (models, error, _) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(15));
 
         error.Should().BeNull("cross-replica delivery must succeed");
         models.Should().HaveCount(1);
@@ -586,18 +543,17 @@ public class ModelFetchServiceTests
                 {
                     RequestId = req.RequestId,
                     Models = [new AgentModelInfo { ModelId = "same-replica-model" }]
-                });
+                }, "agent-same-1");
             });
 
-        var (models, error) = await service.FetchModelsAsync(CancellationToken.None);
+        var (models, error, _) = await service.WaitAndFetchAsync("agent-same-1", Tool, 10, 50, CancellationToken.None);
 
         error.Should().BeNull();
         models.Should().HaveCount(1);
         models[0].ModelId.Should().Be("same-replica-model");
 
         // Redis key must NOT have been set — the TCS path completed before any Redis write.
-        var redisKey = $"fetch-models:result:{capturedRequestId}";
-        (await fakeRedis.ExistsAsync(redisKey)).Should().BeFalse(
+        (await fakeRedis.ExistsAsync($"fetch-models:result:v2:{capturedRequestId}")).Should().BeFalse(
             "same-replica path must complete via TCS without writing to Redis");
     }
 
@@ -634,7 +590,7 @@ public class ModelFetchServiceTests
                 return Task.CompletedTask; // does NOT complete — simulates cross-replica scenario
             });
 
-        var fetchTask = serviceA.FetchModelsAsync(CancellationToken.None);
+        var fetchTask = serviceA.WaitAndFetchAsync("agent-norx-1", Tool, 10, 50, CancellationToken.None);
 
         var requestId = await capturedRequestId.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -643,19 +599,13 @@ public class ModelFetchServiceTests
         {
             RequestId = requestId,
             Models = [new AgentModelInfo { ModelId = "dropped-model" }]
-        });
+        }, "agent-norx-1");
 
         // serviceA must time out (no Redis to relay the result).
-        // TODO: [WARNING] fetchTask is awaited without a WaitAsync guard. serviceA uses a 300 ms
-        // responseTimeout so it completes quickly in practice, but if the timeout were accidentally
-        // removed or extended (e.g. missing constructor override), this test would block CI for up to
-        // 30 s. Add .WaitAsync(TimeSpan.FromSeconds(5)) to bound the test like the cross-replica tests do.
-        var (models, error) = await fetchTask;
+        var (models, error, failure) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(5));
 
-        // TODO: [WARNING] The ".Contain("timed out")" assertion is too loose — any message containing
-        // "timed out" would pass. Consider asserting the exact contractual message
-        // "Request timed out — the agent did not respond in time." to lock in the spec.
-        error.Should().Contain("timed out", "without Redis, A cannot receive B's result");
+        error.Should().Be("Request timed out — the agent did not respond in time.", "without Redis, A cannot receive B's result");
+        failure.Should().Be(ModelFetchFailure.NoAnswer); // spec 058 DD6
         models.Should().BeEmpty();
 
         // serviceB must have logged the warning for the unknown request.
@@ -669,50 +619,90 @@ public class ModelFetchServiceTests
     [Fact]
     public async Task CrossReplica_AfterFetchCompletes_RedisKeyIsDeleted()
     {
-        var fakeRedis = new FakeRedisStore();
-        var logger = new Mock<ILogger>();
-        var registry = new AgentRegistryService(logger.Object);
+        var r = CrossReplica("fetch-pod-cleanup", "conn-pod-cleanup");
 
-        var capturedRequestId = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var mockCommA = new Mock<IAgentCommunication>();
-        var serviceA = new ModelFetchService(
-            registry, mockCommA.Object, logger.Object,
-            redis: fakeRedis,
-            responseTimeout: TimeSpan.FromSeconds(10));
+        var fetchTask = r.A.WaitAndFetchAsync("fetch-pod-cleanup", Tool, 10, 50, CancellationToken.None);
 
-        var mockCommB = new Mock<IAgentCommunication>();
-        var serviceB = new ModelFetchService(
-            registry, mockCommB.Object, logger.Object,
-            redis: fakeRedis,
-            responseTimeout: TimeSpan.FromSeconds(10));
+        var requestId = await r.RequestId.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-        registry.Register(new AgentRegistrationMessage { AgentId = "fetch-pod-cleanup", Hostname = "h", Labels = [] }, "conn-pod-cleanup");
-
-        mockCommA.Setup(c => c.RequestFetchModelsAsync("conn-pod-cleanup", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
-            .Returns<string, FetchModelsRequest, CancellationToken>((_, req, _) =>
-            {
-                capturedRequestId.TrySetResult(req.RequestId);
-                return Task.CompletedTask;
-            });
-
-        var fetchTask = serviceA.FetchModelsAsync(CancellationToken.None);
-
-        var requestId = await capturedRequestId.Task.WaitAsync(TimeSpan.FromSeconds(5));
-
-        await serviceB.CompleteRequestAsync(new FetchModelsResponse
+        await r.B.CompleteRequestAsync(new FetchModelsResponse
         {
             RequestId = requestId,
             Models = [new AgentModelInfo { ModelId = "cleanup-model" }]
-        });
+        }, "fetch-pod-cleanup");
 
-        var (models, error) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(15));
+        var (models, error, _) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(15));
 
         error.Should().BeNull("cross-replica fetch must succeed");
         models[0].ModelId.Should().Be("cleanup-model");
 
         // The Redis key must have been deleted after A read the result.
-        var redisKey = $"fetch-models:result:{requestId}";
-        (await fakeRedis.GetAsync(redisKey)).Should().BeNull(
+        (await r.Redis.GetAsync($"fetch-models:result:v2:{requestId}")).Should().BeNull(
             "the result key must be deleted after the waiting replica reads it");
+    }
+
+    /// <summary>
+    /// Spec 058 req 10.1 T5, DD6: a result another agent reported to replica B is deleted from Redis and A keeps polling,
+    /// so the right agent's later result still completes the fetch.
+    /// </summary>
+    [Fact]
+    public async Task CrossReplica_ResultFromAnotherAgent_IsDeleted_AndPollingContinues_Spec058T5()
+    {
+        var r = CrossReplica("fetch-pod-own", "conn-pod-own");
+        var fetchTask = r.A.WaitAndFetchAsync("fetch-pod-own", Tool, 10, 50, CancellationToken.None);
+        var requestId = await r.RequestId.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var key = $"fetch-models:result:v2:{requestId}";
+
+        await r.B.CompleteRequestAsync(new FetchModelsResponse
+        {
+            RequestId = requestId,
+            Models = [new AgentModelInfo { ModelId = "forged" }]
+        }, "another-agent");
+        await WaitUntilAsync(async () => await r.Redis.GetAsync(key) is null);
+
+        fetchTask.IsCompleted.Should().BeFalse("A ignores the other agent's result and keeps waiting");
+        await r.B.CompleteRequestAsync(new FetchModelsResponse
+        {
+            RequestId = requestId,
+            Models = [new AgentModelInfo { ModelId = "own" }]
+        }, "fetch-pod-own");
+
+        var (models, error, _) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(15));
+        error.Should().BeNull();
+        models.Select(m => m.ModelId).Should().Equal("own");
+    }
+
+    /// <summary>Spec 058 DD6: a Redis envelope without a response counts as a mismatch: deleted, polling continues.</summary>
+    [Fact]
+    public async Task CrossReplica_EnvelopeWithoutAResponse_IsDeleted_AndPollingContinues_Spec058DD6()
+    {
+        var r = CrossReplica("fetch-pod-null", "conn-pod-null");
+        var fetchTask = r.A.WaitAndFetchAsync("fetch-pod-null", Tool, 10, 50, CancellationToken.None);
+        var requestId = await r.RequestId.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var key = $"fetch-models:result:v2:{requestId}";
+
+        await r.Redis.SetAsync(key, JsonSerializer.Serialize(new FetchModelsResult("fetch-pod-null", null), PipelineJsonOptions.Default));
+        await WaitUntilAsync(async () => await r.Redis.GetAsync(key) is null);
+
+        fetchTask.IsCompleted.Should().BeFalse();
+        await r.B.CompleteRequestAsync(new FetchModelsResponse
+        {
+            RequestId = requestId,
+            Models = [new AgentModelInfo { ModelId = "after-null" }]
+        }, "fetch-pod-null");
+
+        var (models, _, _) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(15));
+        models.Select(m => m.ModelId).Should().Equal("after-null");
+    }
+
+    private static async Task WaitUntilAsync(Func<Task<bool>> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!await condition())
+        {
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException("The condition did not become true within 10 s");
+            await Task.Delay(50);
+        }
     }
 }
