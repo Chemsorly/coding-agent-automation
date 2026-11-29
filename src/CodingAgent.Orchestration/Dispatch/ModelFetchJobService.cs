@@ -125,7 +125,7 @@ public sealed class ModelFetchJobService
         ModelFetchOutcome outcome;
         try
         {
-            var result = await WaitForAgentModelsAsync(jobName, waitSeconds, ct);
+            var result = await WaitForAgentModelsAsync(jobName, template.ProviderType, waitSeconds, ct);
             outcome = result.Failure switch
             {
                 ModelFetchFailure.None => new ModelFetchOutcome(result.Models, null, null, jobName),
@@ -250,7 +250,8 @@ public sealed class ModelFetchJobService
         }
     }
 
-    private async Task<ModelFetchReceiveResult> WaitForAgentModelsAsync(string jobName, int waitSeconds, CancellationToken ct)
+    private async Task<ModelFetchReceiveResult> WaitForAgentModelsAsync(
+        string jobName, string tool, int waitSeconds, CancellationToken ct)
     {
         // AGENT_ID is the job name (JobSpecBuilder), the identity the job's agent key is issued for.
         // ModelFetchService.WaitAndFetchAsync polls the registry until that agent appears,
@@ -260,6 +261,7 @@ public sealed class ModelFetchJobService
         {
             return await _modelFetchReceiver.WaitAndFetchAsync(
                 agentIdPrefix: jobName,
+                tool: tool,
                 timeoutSeconds: waitSeconds,
                 pollIntervalMs: _pollIntervalMs,
                 ct: ct);

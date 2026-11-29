@@ -11,20 +11,22 @@ using ILogger = Serilog.ILogger;
 namespace CodingAgent.Orchestration.Health;
 
 /// <summary>
-/// Manages "Fetch Models" requests by delegating to a connected agent via <see cref="IAgentCommunication"/>.
-/// Caches results after the first successful fetch.
+/// Manages "Fetch Models" requests by delegating to a model-fetch agent via <see cref="IAgentCommunication"/>.
+/// Spec 058 F3, DD6: nothing is cached (the stored model list is the cache, every update runs a Job), and a result is
+/// accepted only from the agent the request was sent to.
 ///
 /// <para>
 /// In a multi-replica deployment, the agent may report its result to a different API replica
 /// than the one that sent the request. When <paramref name="redis"/> is configured, a local
 /// miss in <see cref="_pending"/> causes the result to be stored in Redis under
-/// <c>fetch-models:result:{requestId}</c> with a 2-minute expiry. The originating replica
-/// polls that key every 500 ms until it finds the result or the 30 s response timeout expires.
+/// <c>fetch-models:result:v2:{requestId}</c> (with the reporting agent's id) with a 2-minute expiry. The originating
+/// replica polls that key every 500 ms until it finds the result or the 30 s response timeout expires.
 /// </para>
 /// </summary>
 public sealed class ModelFetchService : IModelFetchReceiver
 {
-    private const string ResultKeyPrefix = "fetch-models:result:";
+    // Spec 058 DD6, review-1 N16: a new prefix, so an old replica's bare response is never read as an envelope.
+    private const string ResultKeyPrefix = "fetch-models:result:v2:";
     private static readonly TimeSpan ResultExpiry = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
 
@@ -34,8 +36,7 @@ public sealed class ModelFetchService : IModelFetchReceiver
     private readonly IRedisStore? _redis;
     private readonly TimeSpan _responseTimeout;
 
-    private readonly ConcurrentDictionary<string, TaskCompletionSource<FetchModelsResponse>> _pending = new();
-    private IReadOnlyList<AgentModelInfo>? _cachedModels;
+    private readonly ConcurrentDictionary<string, PendingRequest> _pending = new();
 
     /// <summary>
     /// Factory used to create the per-request timeout <see cref="CancellationTokenSource"/>
@@ -72,48 +73,27 @@ public sealed class ModelFetchService : IModelFetchReceiver
     }
 
     /// <summary>
-    /// Returns cached models if available, otherwise delegates to a connected agent.
-    /// </summary>
-    public async Task<ModelFetchReceiveResult> FetchModelsAsync(CancellationToken ct)
-    {
-        if (_cachedModels is not null)
-            return ModelFetchReceiveResult.Success(_cachedModels);
-
-        var agents = (await _registry.GetAllAgentsAsync(ct))
-            .Where(a => a.Status == AgentStatus.Idle || a.Status == AgentStatus.Busy)
-            .ToList();
-
-        if (agents.Count == 0)
-            return ModelFetchReceiveResult.Failed(ModelFetchFailure.NotConnected, "No agents available — connect an agent to fetch models.");
-
-        var agent = agents.FirstOrDefault(a => a.Status == AgentStatus.Idle) ?? agents[0];
-        return await SendFetchRequestAsync(agent, ct);
-    }
-
-    /// <summary>
     /// Waits for an agent whose ID starts with <paramref name="agentIdPrefix"/> to appear in
-    /// the registry, then sends it a <c>RequestFetchModels</c> and awaits the response.
+    /// the registry, then sends it a <c>RequestFetchModels</c> for <paramref name="tool"/> and awaits the response.
     /// Used by <c>ModelFetchJobService</c> in Kubernetes mode: the one-shot job pod registers
-    /// as an agent, receives the request, runs <c>kiro-cli --list-models</c>, and reports back.
+    /// as an agent, receives the request, lists the tool's models, and reports back.
     /// No pod log reads or extra RBAC are required.
     /// </summary>
     /// <param name="agentIdPrefix">
-    /// Prefix of the expected agent ID (typically the k8s Job name, e.g. <c>caa-models-3fd31615</c>).
-    /// The pod name includes a random suffix (<c>caa-models-3fd31615-xhh84</c>) injected as
-    /// <c>AGENT_ID</c> via <c>metadata.name</c> in the pod spec.
+    /// Prefix of the expected agent ID: the k8s Job name (e.g. <c>caa-models-3fd31615</c>). The pod's
+    /// <c>AGENT_ID</c> is the job name (<c>JobSpecBuilder</c>), the identity its agent key is issued for.
     /// </param>
+    /// <param name="tool">The tool whose models the agent lists (<c>kiro</c>, <c>claude</c>, <c>opencode</c>).</param>
     /// <param name="timeoutSeconds">Total wall-clock budget for connection + fetch.</param>
     /// <param name="pollIntervalMs">How often to poll the registry while waiting.</param>
     /// <param name="ct">Cancellation token.</param>
     public async Task<ModelFetchReceiveResult> WaitAndFetchAsync(
         string agentIdPrefix,
+        string tool,
         int timeoutSeconds,
         int pollIntervalMs,
         CancellationToken ct)
     {
-        if (_cachedModels is not null)
-            return ModelFetchReceiveResult.Success(_cachedModels);
-
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
         var token = timeoutCts.Token;
@@ -145,20 +125,20 @@ public sealed class ModelFetchService : IModelFetchReceiver
         _logger.Debug("ModelFetchService: fetch-job agent {AgentId} connected, sending RequestFetchModels",
             agent.AgentId);
 
-        return await SendFetchRequestAsync(agent, ct);
+        return await SendFetchRequestAsync(agent, tool, ct);
     }
 
-    private async Task<ModelFetchReceiveResult> SendFetchRequestAsync(
-        AgentEntry agent, CancellationToken ct)
+    private async Task<ModelFetchReceiveResult> SendFetchRequestAsync(AgentEntry agent, string tool, CancellationToken ct)
     {
         var requestId = Guid.NewGuid().ToString();
         var tcs = new TaskCompletionSource<FetchModelsResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _pending[requestId] = tcs;
+        var expectedAgentId = agent.AgentId.Value;
+        _pending[requestId] = new PendingRequest(tcs, expectedAgentId);
 
         try
         {
             await _agentComm.RequestFetchModelsAsync(
-                agent.ConnectionId, new FetchModelsRequest { RequestId = requestId }, ct);
+                agent.ConnectionId, new FetchModelsRequest { RequestId = requestId, Tool = tool }, ct);
 
             using var timeoutCts = _timeoutCtsFactory(ct);
             timeoutCts.CancelAfter(_responseTimeout);
@@ -174,7 +154,7 @@ public sealed class ModelFetchService : IModelFetchReceiver
                 // Race the local TCS against a Redis poll for the cross-replica case.
                 // PollRedisAsync returns null only when the token is cancelled (timeout or ct).
                 var redisKey = ResultKeyPrefix + requestId;
-                var pollTask = PollRedisAsync(redisKey, timeoutCts.Token);
+                var pollTask = PollRedisAsync(redisKey, requestId, expectedAgentId, timeoutCts.Token);
 
                 // Use the non-generic WhenAny to avoid nullability conflicts between
                 // Task<FetchModelsResponse> (tcs.Task) and Task<FetchModelsResponse?> (pollTask).
@@ -226,7 +206,6 @@ public sealed class ModelFetchService : IModelFetchReceiver
             if (response.Error is not null)
                 return ModelFetchReceiveResult.Failed(ModelFetchFailure.ToolError, response.Error);
 
-            _cachedModels = response.Models;
             return ModelFetchReceiveResult.Success(response.Models);
         }
         catch (OperationCanceledException)
@@ -242,11 +221,13 @@ public sealed class ModelFetchService : IModelFetchReceiver
     }
 
     /// <summary>
-    /// Polls the Redis key <paramref name="key"/> every 500 ms until a value is found or
-    /// <paramref name="ct"/> is cancelled. Returns the deserialized response, or <c>null</c>
-    /// if the token was cancelled before any value appeared.
+    /// Polls the Redis key <paramref name="key"/> every 500 ms until a value from
+    /// <paramref name="expectedAgentId"/> is found or <paramref name="ct"/> is cancelled. A value from another agent
+    /// (or without a response) is deleted and polling continues (spec 058 DD6). Returns the response, or <c>null</c>
+    /// if the token was cancelled before an accepted value appeared.
     /// </summary>
-    private async Task<FetchModelsResponse?> PollRedisAsync(string key, CancellationToken ct)
+    private async Task<FetchModelsResponse?> PollRedisAsync(
+        string key, string requestId, string expectedAgentId, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
@@ -264,47 +245,47 @@ public sealed class ModelFetchService : IModelFetchReceiver
             // branch, so _redis is guaranteed non-null here. Consider adding `Debug.Assert(_redis is not null)`
             // to make the invariant explicit and catch any future misuse early.
             var json = await _redis!.GetAsync(key);
-            if (json is not null)
-            {
-                // NOTE (issue #3550): PollRedisAsync uses PipelineJsonOptions.Lenient while CompleteRequestAsync
-                // serializes with PipelineJsonOptions.Default (no NumberHandling = AllowNamedFloatingPointLiterals
-                // on the read side). A NaN/Infinity RateMultiplier would fail to deserialize here with an
-                // unhandled JsonException (not caught by the OperationCanceledException filter). Also, a
-                // JSON literal `null` stored in Redis would deserialize to null, silently treated as a
-                // timeout rather than a distinct error. Consider using the same options on both sides and
-                // adding a null-result guard with a specific error message.
-                return JsonSerializer.Deserialize<FetchModelsResponse>(json, PipelineJsonOptions.Lenient);
-            }
+            if (json is null)
+                continue;
+
+            var result = JsonSerializer.Deserialize<FetchModelsResult>(json, PipelineJsonOptions.Lenient);
+            if (result?.Response is not null && IsExpected(result.CallerAgentId, expectedAgentId))
+                return result.Response;
+
+            LogIgnored(requestId, result?.CallerAgentId, expectedAgentId);
+            await _redis.DeleteAsync(key);
         }
 
         return null;
     }
 
     /// <summary>
-    /// Clears the cached model list. Called by integration tests between test runs
-    /// to prevent cache bleed from one test affecting the next.
+    /// Called by the hub when an agent reports fetch models results. Spec 058 DD6, req 10.1 T5: the result completes
+    /// the request only when <paramref name="callerAgentId"/> is the agent the request was sent to; another agent's
+    /// report is logged and ignored, and the request keeps waiting. When Redis is configured and this replica is not
+    /// waiting for the request, the result and the caller are stored in Redis for the waiting replica to check.
     /// </summary>
-    internal void ResetCache() => _cachedModels = null;
-
-    /// <summary>
-    /// Called by the hub when an agent reports fetch models results.
-    /// When Redis is configured and this replica is not waiting for the request,
-    /// the result is stored in Redis for the waiting replica to pick up.
-    /// </summary>
-    public async Task CompleteRequestAsync(FetchModelsResponse response)
+    public async Task CompleteRequestAsync(FetchModelsResponse response, string? callerAgentId)
     {
         ArgumentNullException.ThrowIfNull(response);
 
-        if (_pending.TryRemove(response.RequestId, out var tcs))
+        if (_pending.TryGetValue(response.RequestId, out var pending))
         {
+            if (!IsExpected(callerAgentId, pending.ExpectedAgentId))
+            {
+                LogIgnored(response.RequestId, callerAgentId, pending.ExpectedAgentId);
+                return;
+            }
+
             // Same-replica path: complete the TCS directly.
-            tcs.TrySetResult(response);
+            if (_pending.TryRemove(response.RequestId, out var removed))
+                removed.Completion.TrySetResult(response);
         }
         else if (_redis is not null)
         {
             // Cross-replica path: store the result in Redis for the waiting replica to poll.
             var key = ResultKeyPrefix + response.RequestId;
-            var json = JsonSerializer.Serialize(response, PipelineJsonOptions.Default);
+            var json = JsonSerializer.Serialize(new FetchModelsResult(callerAgentId, response), PipelineJsonOptions.Default);
             await _redis.SetAsync(key, json, ResultExpiry);
         }
         else
@@ -314,4 +295,18 @@ public sealed class ModelFetchService : IModelFetchReceiver
                 LogSanitizer.SanitizeForLog(response.RequestId));
         }
     }
+
+    private static bool IsExpected(string? callerAgentId, string expectedAgentId) =>
+        string.Equals(callerAgentId, expectedAgentId, StringComparison.Ordinal);
+
+    private void LogIgnored(string requestId, string? callerAgentId, string expectedAgentId) =>
+        _logger.Warning(
+            "Ignored FetchModelsResponse for request {RequestId} from agent {AgentId}: sent to {ExpectedAgentId}",
+            LogSanitizer.SanitizeForLog(requestId), LogSanitizer.SanitizeForLog(callerAgentId ?? "unknown"),
+            expectedAgentId);
+
+    private sealed record PendingRequest(TaskCompletionSource<FetchModelsResponse> Completion, string ExpectedAgentId);
 }
+
+/// <summary>Spec 058 DD6: a fetch result relayed through Redis, with the agent that reported it.</summary>
+public sealed record FetchModelsResult(string? CallerAgentId, FetchModelsResponse? Response);

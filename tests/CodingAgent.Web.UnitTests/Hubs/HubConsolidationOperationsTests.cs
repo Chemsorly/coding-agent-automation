@@ -158,7 +158,7 @@ public sealed class HubConsolidationOperationsTests
     public async Task CompleteModelFetchRequestAsync_NullResponse_Throws()
     {
         var sut = CreateSut();
-        var act = async () => await sut.CompleteModelFetchRequestAsync(null!);
+        var act = async () => await sut.CompleteModelFetchRequestAsync(null!, "caa-models-1");
         await act.Should().ThrowAsync<ArgumentNullException>();
     }
 
@@ -169,7 +169,7 @@ public sealed class HubConsolidationOperationsTests
         var response = new FetchModelsResponse { RequestId = "unknown-req-id", Models = [] };
         var sut = CreateSut();
 
-        var act = async () => await sut.CompleteModelFetchRequestAsync(response);
+        var act = async () => await sut.CompleteModelFetchRequestAsync(response, "caa-models-1");
         await act.Should().NotThrowAsync("unknown request IDs are handled gracefully with a warning log");
     }
 

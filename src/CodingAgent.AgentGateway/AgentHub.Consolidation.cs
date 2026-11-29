@@ -9,12 +9,14 @@ public sealed partial class AgentHub
     // ── Model fetch ─────────────────────────────────────────────────────
 
     /// <summary>
-    /// Receives the result of a FetchModels request from an agent.
+    /// Receives the result of a FetchModels request from an agent. Spec 058 DD6, req 10.1 T5: the caller's
+    /// authenticated id (the job name) is passed on, so only the agent the request was sent to completes it.
     /// </summary>
     public async Task ReportFetchModelsResult(FetchModelsResponse response)
     {
         ArgumentNullException.ThrowIfNull(response);
-        await _consolidationOps.CompleteModelFetchRequestAsync(response);
+        var callerAgentId = Context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        await _consolidationOps.CompleteModelFetchRequestAsync(response, callerAgentId);
     }
 
     // ── Consolidation ───────────────────────────────────────────────────

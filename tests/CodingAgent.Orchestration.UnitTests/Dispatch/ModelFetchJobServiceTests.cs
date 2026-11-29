@@ -239,7 +239,7 @@ public sealed class ModelFetchJobServiceTests
 
         _modelFetchReceiver
             .Setup(r => r.WaitAndFetchAsync(
-                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ModelFetchReceiveResult.Success(expectedModels));
 
         var service = CreateService(templateStore: templateStore);
@@ -273,7 +273,7 @@ public sealed class ModelFetchJobServiceTests
             .Callback<k8s.Models.V1Secret, string, CancellationToken>((s, _, _) => keySecret = s)
             .Returns(Task.CompletedTask);
         _modelFetchReceiver
-            .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ModelFetchReceiveResult.Success([]));
 
         var service = CreateService(templateStore: templateStore);
@@ -314,7 +314,7 @@ public sealed class ModelFetchJobServiceTests
         error.Should().Contain("agent key");
         _kubeClient.Verify(k => k.DeleteJobAsync(jobName!, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
         _modelFetchReceiver.Verify(
-            r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
+            r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
@@ -354,7 +354,7 @@ public sealed class ModelFetchJobServiceTests
 
         _modelFetchReceiver
             .Setup(r => r.WaitAndFetchAsync(
-                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ModelFetchReceiveResult.Failed(ModelFetchFailure.NoAnswer, "Timed out waiting for agent"));
 
         var service = CreateService(templateStore: templateStore);
@@ -386,7 +386,7 @@ public sealed class ModelFetchJobServiceTests
 
         _modelFetchReceiver
             .Setup(r => r.WaitAndFetchAsync(
-                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ModelFetchReceiveResult.Success(expectedModels));
 
         var service = CreateService(templateStore: templateStore);
@@ -519,7 +519,7 @@ public sealed class ModelFetchJobServiceTests
         await service.FetchModelsAsync("kiro", CancellationToken.None);
 
         _mockReceiver.Verify(r => r.WaitAndFetchAsync(
-            _fakeClient.LastCreatedJobName!,
+            _fakeClient.LastCreatedJobName!, It.IsAny<string>(),
             It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
             Times.Once);
     }
@@ -615,7 +615,7 @@ public sealed class ModelFetchJobServiceTests
         error.Should().Contain("Failed to create fetch-models job");
         models.Should().BeEmpty();
         _mockReceiver.Verify(r => r.WaitAndFetchAsync(
-            It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
             Times.Never, "receiver must not be called when job creation fails");
         _fakeClient.DeletedJobCount.Should().Be(0, "no job exists to clean up");
     }
@@ -653,7 +653,7 @@ public sealed class ModelFetchJobServiceTests
     {
         // Unexpected exception from WaitAndFetchAsync is caught, wrapped, and cleanup still runs.
         _mockReceiver
-            .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("hub transport error"));
         var service = CreateServiceWithFakeClient();
 
@@ -773,7 +773,7 @@ public sealed class ModelFetchJobServiceTests
         // (it will be a linked token wrapping cts.Token, so we can't compare directly,
         // but we can verify the receiver was called with a non-default token)
         _mockReceiver.Verify(r => r.WaitAndFetchAsync(
-            It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(),
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(),
             It.Is<CancellationToken>(t => t != CancellationToken.None)),
             Times.Once, "the outer CancellationToken must be forwarded to the receiver");
     }
@@ -819,7 +819,7 @@ public sealed class ModelFetchJobServiceTests
     {
         _mockReceiver
             .Setup(r => r.WaitAndFetchAsync(
-                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(error is null ? ModelFetchReceiveResult.Success(models) : ModelFetchReceiveResult.Failed(ModelFetchFailure.ToolError, error));
     }
 
@@ -905,6 +905,9 @@ public sealed class ModelFetchJobServiceTests
         container.Args.Should().NotContain(a => a.StartsWith("--work-item-id", StringComparison.Ordinal));
         container.Env.Should().ContainSingle(e => e.Name == AgentDefaults.EnvAgentProviderType).Which.Value.Should().Be(tool);
         container.Env.Should().NotContain(e => e.Name == AgentDefaults.EnvChatMode);
+        // Spec 058 req 2.4: the request names the same tool.
+        _mockReceiver.Verify(r => r.WaitAndFetchAsync(
+            _fakeClient.LastCreatedJobName!, tool, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // Req 2.3 (b): each tool's credentials, as its runs get them.
@@ -1018,7 +1021,7 @@ public sealed class ModelFetchJobServiceTests
         _fakeClient.OnCreateJob = _ => order.Add($"job (released {gate.Disposed})");
         _fakeClient.OnCreateSecret = _ => order.Add($"key (released {gate.Disposed})");
         _mockReceiver
-            .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .Callback(() => order.Add($"wait (released {gate.Disposed})"))
             .ReturnsAsync(ModelFetchReceiveResult.Success(TwoModels));
         var service = CreateServiceWithFakeClient(templateStore: AllToolsStore(), gate: gate);
@@ -1129,7 +1132,7 @@ public sealed class ModelFetchJobServiceTests
 
         await service.FetchModelsAsync("claude", CancellationToken.None);
 
-        _mockReceiver.Verify(r => r.WaitAndFetchAsync(It.IsAny<string>(), 200, It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+        _mockReceiver.Verify(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), 200, It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
         _fakeClient.LastCreatedJob!.Spec.ActiveDeadlineSeconds.Should().Be(230);
     }
 
@@ -1141,7 +1144,7 @@ public sealed class ModelFetchJobServiceTests
 
         await service.FetchModelsAsync("claude", CancellationToken.None);
 
-        _mockReceiver.Verify(r => r.WaitAndFetchAsync(It.IsAny<string>(), 1, It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+        _mockReceiver.Verify(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), 1, It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ── Spec 058: failure → reason, pod status (DD6, DD14, req 2.13) ─
@@ -1155,7 +1158,7 @@ public sealed class ModelFetchJobServiceTests
         ModelFetchFailure failure, string reason)
     {
         _mockReceiver
-            .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ModelFetchReceiveResult.Failed(failure, "the receiver's text"));
         var service = CreateServiceWithFakeClient(templateStore: AllToolsStore());
 
@@ -1169,7 +1172,7 @@ public sealed class ModelFetchJobServiceTests
 
     private void SetupNotConnected() =>
         _mockReceiver
-            .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ModelFetchReceiveResult.Failed(ModelFetchFailure.NotConnected, "did not connect"));
 
     private static V1Pod PodWaiting(string reason) => new()

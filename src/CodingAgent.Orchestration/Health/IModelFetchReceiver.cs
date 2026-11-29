@@ -11,10 +11,11 @@ public interface IModelFetchReceiver
 {
     /// <summary>
     /// Waits for an agent whose ID starts with <paramref name="agentIdPrefix"/> to appear
-    /// in the registry, sends it a <c>RequestFetchModels</c>, and returns the result.
+    /// in the registry, sends it a <c>RequestFetchModels</c> for <paramref name="tool"/>, and returns the result.
     /// </summary>
     Task<ModelFetchReceiveResult> WaitAndFetchAsync(
         string agentIdPrefix,
+        string tool,
         int timeoutSeconds,
         int pollIntervalMs,
         CancellationToken ct);

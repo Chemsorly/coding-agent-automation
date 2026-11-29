@@ -231,13 +231,18 @@ public sealed class AgentHubMethodTests
             Models = [],
         };
 
+        // Spec 058 DD6, req 10.1 T5: the caller's authenticated id (the job name) goes along with the result.
+        _hubCallerContext.Setup(c => c.User).Returns(new System.Security.Claims.ClaimsPrincipal(
+            new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, "caa-models-1a2b3c4d")], "test")));
+
         // Moq default for Task-returning methods returns Task.CompletedTask — no explicit setup needed.
         var hub = CreateHub();
         await hub.ReportFetchModelsResult(response);
 
         // Verify that CompleteModelFetchRequestAsync was delegated to IHubConsolidationOperations
         // (actual completion logic is tested in HubConsolidationOperations unit tests)
-        _mockConsolidationOps.Verify(c => c.CompleteModelFetchRequestAsync(response), Times.Once);
+        _mockConsolidationOps.Verify(c => c.CompleteModelFetchRequestAsync(response, "caa-models-1a2b3c4d"), Times.Once);
     }
 
     [Fact]
