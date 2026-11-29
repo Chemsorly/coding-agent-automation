@@ -43,7 +43,7 @@ its own route. A route is a profile, a model and an effort:
 |-------|--------|
 | Profile | A profile whose job template exists. |
 | Model | Required. A picker: `auto` lets the tool choose (for example Kiro's model router), then the models of the row's tool's [model list](#model-lists), then **Custom…** for any other name of letters, digits, `.`, `_`, `-`, `/` and `:`. A model not on its tool's list is marked, and saving asks for confirmation. Switching a row to another tool's profile carries the model over to that tool's spelling when its list has it. |
-| Effort | `auto` (the tool's default) or an effort the tool takes: `low` to `max` for Claude Code, `low`, `medium`, `high`, `max` for Kiro. OpenCode has no effort. |
+| Effort | `auto` (the tool's default) or an effort the tool takes: `low` to `max` for Claude Code, `low`, `medium`, `high`, `max` for Kiro. For OpenCode the effort is a [variant](#opencode-variants) of the row's model, and the picker offers the variants the model list names for it. |
 
 Saving checks every row and refuses the table with one line per invalid row. A change applies to queued work at its
 next dispatch, and work waiting for a route starts once one resolves. Running work keeps its route.
@@ -52,9 +52,31 @@ next dispatch, and work waiting for a route starts once one resolves. Running wo
 
 Each row can also name an optional light model and light effort. Warnings fixes, the pre-PR cleanup, PR descriptions and
 review summaries use them, because these stages need little judgement. Which levels fit depends on the model and the
-subscription, so nothing is set by default. An empty field uses the row's model or effort, and OpenCode has no light
-effort, as it has no effort. A repository row replaces the global row as a whole, light fields included. A resumed
-session never switches: these stages all start a fresh session.
+subscription, so nothing is set by default. An empty field uses the row's model or effort. For OpenCode the light effort
+picker offers the variants of the light model (of the row's model when the light model is empty); an empty light effort
+sends the row's variant, `auto` sends none. A repository row replaces the global row as a whole, light fields included.
+A resumed session never switches: these stages all start a fresh session.
+
+## OpenCode Variants
+
+OpenCode has no effort flag. Its equivalent is a model **variant**: a named set of options OpenCode builds for each
+model from its provider and the config, which the prompt chooses by name. DeepSeek's are `reasoningEffort` overlays:
+
+| Model (OpenCode Go) | Variants |
+|---------------------|----------|
+| `opencode-go/deepseek-v4.1-flash` | `low`, `high`, `max` |
+| `opencode-go/deepseek-v4-pro` | `high`, `max` |
+| `opencode-go/kimi-k3` | `max` |
+
+A route's effort on an OpenCode profile is sent as the prompt's `variant` (`POST /session/{id}/message`); `auto` sends
+none, so OpenCode uses the model's default options. The [model list](#model-lists) names each model's variants, and the
+Routing page and Agent Chat offer only those for the chosen model; changing the model resets a variant the new model
+does not have to `auto` (the light effort to "same as above"). A Custom… model offers `auto` only, and a saved variant
+the list does not name stays selectable. Saving accepts any variant name of up to 40 letters, digits, `.`, `_` and `-`,
+because a route can outlive the list it was chosen from; a chat accepts only a variant the list names for the model.
+A config can define its own variants under `provider.<id>.models.<model>.variants` and switch one off with
+`"disabled": true`. An option fixed in the model's `options` (such as `reasoningEffort`) applies to every call; to
+choose the effort per route, remove it from the config and route a variant.
 
 ## Model Lists
 
@@ -67,7 +89,7 @@ ones its runs get:
 |------|--------|---------------------|
 | Kiro | `kiro-cli chat --list-models --format json` | The models the Kiro service offers the credential. The Job needs a free credential PVC from `credentialPools.kiro` (`WorkDistribution:CredentialPools:Kiro`): it takes one no run, chat or other fetch holds, and fails at once when none is free. |
 | Claude Code | The answer to the CLI's stream-json `initialize` request (no prompt, no model call) | The aliases (`sonnet`, `opus`, `haiku`, `fable`), each labelled with the full ID it resolves to, then those full IDs, after `availableModels` and organization restrictions. The subscription token is used when the Secret has one, else the API key. |
-| OpenCode | The config JSON in `secrets.opencodeConfigContent` | `provider/model` for each model the config defines under `provider.<id>.models`, labelled with its `name`. Nothing from OpenCode's built-in catalogue, and no other field of the config leaves the pod. |
+| OpenCode | The config JSON in `secrets.opencodeConfigContent`, and `opencode models <provider> --verbose` for each of its providers | `provider/model` for each model the config defines under `provider.<id>.models`, labelled with its `name`, with the names of its [variants](#opencode-variants). Nothing else from OpenCode's built-in catalogue, and no other field of the config leaves the pod. When the `opencode models` call fails, the models are listed without variants. |
 
 An OpenCode config such as
 
@@ -138,7 +160,8 @@ changed, refuses the claim with the reason, and the work item fails instead of r
 
 Epic decomposition runs both phases on the Decomposition route. A consolidation runs on the Consolidation route of the
 repository that triggered it, or on the global rows when none did. Agent Chat offers every profile whose job template
-exists, with the models of the routes that name them (and Claude Code's built-in list) and the tool's efforts; see
+exists, with the models of the routes that name them and of the tool's model list, and the tool's efforts (for OpenCode
+the chosen model's variants); see
 [Chat Pod Lifecycle](configuration.md#chat-pod-lifecycle).
 
 ## Credentials and Pauses

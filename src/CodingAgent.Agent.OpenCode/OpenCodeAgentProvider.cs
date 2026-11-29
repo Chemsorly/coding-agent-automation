@@ -37,6 +37,8 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     private readonly ILogger _logger;
     private readonly string? _model;
     private readonly string? _lightModel;
+    private readonly string? _variant;
+    private readonly string? _lightEffort;
     private readonly Uri? _baseUrl;
 
     /// <summary>Sessions with a call in progress, mapped to their workspace, so KillAsync can abort them all.</summary>
@@ -70,8 +72,16 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     public string? Model => _model;
 
     /// <inheritdoc />
-    /// <remarks>OpenCode has no effort setting, so the light tier is a model only.</remarks>
     public string? LightModel => _lightModel;
+
+    /// <summary>The variant (OpenCode's effort) sent with every prompt; null for <c>auto</c>, which sends none.</summary>
+    public string? Variant => _variant;
+
+    /// <summary>
+    /// The light tier's effort as the route names it; null when the route has none, so a light call uses
+    /// <see cref="Variant"/>. <c>auto</c> is a value: a light call then sends no variant.
+    /// </summary>
+    public string? LightEffort => _lightEffort;
 
     /// <inheritdoc />
     /// <remarks>
@@ -103,18 +113,24 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     /// <param name="model">Model in <c>provider/model</c> form, sent with every prompt; null or <c>auto</c> leaves it to the server.</param>
     /// <param name="baseUrl">Server address overriding the named client's; null keeps the client's.</param>
     /// <param name="lightModel">Model, in <c>provider/model</c> form, of a call that starts a fresh session and asks for the light tier; null uses <paramref name="model"/>.</param>
+    /// <param name="variant">The route's effort, sent as the prompt's <c>variant</c>; null, blank or <c>auto</c> sends none.</param>
+    /// <param name="lightEffort">The route's light effort; null or blank uses <paramref name="variant"/> for a light call.</param>
     public OpenCodeAgentProvider(
         IHttpClientFactory httpClientFactory,
         ILogger? logger = null,
         string? model = null,
         string? baseUrl = null,
-        string? lightModel = null)
+        string? lightModel = null,
+        string? variant = null,
+        string? lightEffort = null)
     {
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         _httpClientFactory = httpClientFactory;
         _logger = logger ?? Serilog.Log.Logger;
         _model = model;
         _lightModel = lightModel;
+        _variant = SendMessageRequest.VariantOf(variant);
+        _lightEffort = string.IsNullOrWhiteSpace(lightEffort) ? null : lightEffort.Trim();
         _baseUrl = string.IsNullOrWhiteSpace(baseUrl) ? null : new Uri(baseUrl);
     }
 
@@ -306,7 +322,12 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
                     Parts = parts,
                     // The configured provider/model, or the light tier's for a fresh session that asks for it; null
                     // leaves it to the server's config.
-                    Model = OpenCodeModelRef.Parse(request.AppliesLightTier && _lightModel is not null ? _lightModel : _model)
+                    Model = OpenCodeModelRef.Parse(request.AppliesLightTier && _lightModel is not null ? _lightModel : _model),
+                    // The route's effort as the model's variant; a light call uses the light effort when the route has
+                    // one. EffortOverride (a fixed level) is not mapped: which variants exist depends on the model.
+                    Variant = request.AppliesLightTier && _lightEffort is not null
+                        ? SendMessageRequest.VariantOf(_lightEffort)
+                        : _variant
                 };
 
                 _logger.Debug("POST /session/{SessionId}/message", sessionId);

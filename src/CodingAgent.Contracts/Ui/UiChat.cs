@@ -12,6 +12,10 @@ public sealed record UiChatOptions(IReadOnlyList<UiChatProfile> Profiles, int Co
 /// and the preselection from the global default route.
 /// </summary>
 /// <param name="PausedText">Spec 056: the pause text when the profile's credential is paused (a launch answers 409); null otherwise.</param>
+/// <param name="ModelEfforts">
+/// For a tool whose efforts depend on the model (OpenCode's variants): the efforts, <c>auto</c> first, of each model
+/// of <paramref name="Models"/> whose list entry names some. A model not in it takes <paramref name="Efforts"/>.
+/// </param>
 public sealed record UiChatProfile(
     string Id,
     string DisplayName,
@@ -20,7 +24,13 @@ public sealed record UiChatProfile(
     IReadOnlyList<string> Efforts,
     string DefaultModel,
     string DefaultEffort,
-    string? PausedText = null);
+    string? PausedText = null,
+    IReadOnlyDictionary<string, IReadOnlyList<string>>? ModelEfforts = null)
+{
+    /// <summary>The efforts a chat on <paramref name="model"/> may use, <c>auto</c> first.</summary>
+    public IReadOnlyList<string> EffortsOf(string? model) =>
+        model is not null && ModelEfforts?.TryGetValue(model, out var efforts) == true ? efforts : Efforts;
+}
 
 /// <summary>
 /// Body of <c>POST /api/ui/chat</c>. Without a project the chat runs with no project context. <paramref name="Model"/> must

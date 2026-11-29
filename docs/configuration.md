@@ -487,6 +487,17 @@ Agent profiles on a job template with `providerType: claude` run the Claude Code
 
 Credentials live in the agent Secret (`claude-api-key`, `claude-oauth-token`; see [Deployment](deployment.md)). The subscription token comes from `claude setup-token`, is valid for one year, needs a Pro, Max, Team or Enterprise plan, and expires without warning — renew it before then. The CLI runs with `--dangerously-skip-permissions`, the same trust level as Kiro's `--trust-all-tools`; the agent pod is the sandbox. MCP servers from the agent profile are written to `~/.claude/pipeline-mcp.json` and passed with `--mcp-config`; a repository's `.mcp.json` servers load as well.
 
+## OpenCode Agents
+
+Agent profiles on a job template with `providerType: opencode` run OpenCode's server in the pod (`OPENCODE_BASE_URL`, default `http://127.0.0.1:4096`, basic auth with `OPENCODE_SERVER_PASSWORD`) and send each call as a prompt to `POST /session/{id}/message`.
+
+| Setting | Where | Description |
+|---------|-------|-------------|
+| Model | Route (Settings → Agents → Routing, or the repository's rows) | `provider/model` as the OpenCode config names it (e.g. `opencode-go/deepseek-v4.1-flash`), sent as the prompt's `model`; `auto` sends none and uses the config's default. The picker offers the models of `secrets.opencodeConfigContent` ([Model Lists](agent-routing.md#model-lists)). |
+| Effort | Route | A variant of the model (e.g. `low`, `high`, `max` for DeepSeek), sent as the prompt's `variant`; `auto` sends none. The picker offers the variants the model list names for the model ([OpenCode Variants](agent-routing.md#opencode-variants)). |
+| Light model, light effort | Route | Optional, for stages that need little judgement. See [Light Tier](agent-routing.md#light-tier). |
+| Base URL | Agent profile | Overrides the server address; blank keeps the default. |
+
 ## Runtime System Packages
 
 Agent pods run as the non-root `ubuntu` user with all Linux capabilities dropped, so `apt-get install` and `sudo` fail there. The agent images include `user-apt`, which installs Ubuntu packages without root:
@@ -577,5 +588,5 @@ MCP servers can be configured at the **agent profile level** (global) or at the 
 
 This allows projects to selectively override or augment the profile's MCP configuration without having to redefine the entire list.
 
-**Chat session isolation**: A chat session runs an agent profile: its job template, its tool settings and its MCP servers, with the model and effort chosen on the Agent Chat page. The model list is `auto`, the models the routes name for that profile (the global rows and the chat project's repository rows) and, for Claude Code, its built-in list. When a project is selected, its MCP servers (merged with the profile's), secrets, steering content, and project identity are sent on the first prompt of the chat session. Subsequent prompts do not re-send secrets or steering content. Repository-level steering and repo secrets are not sent to chat sessions.
+**Chat session isolation**: A chat session runs an agent profile: its job template, its tool settings and its MCP servers, with the model and effort chosen on the Agent Chat page. The model list is `auto`, the models the routes name for that profile (the global rows and the chat project's repository rows) and the tool's stored model list. The efforts are the tool's; for OpenCode they are the variants the model list names for the chosen model, and a launch with a variant the model does not have is refused. When a project is selected, its MCP servers (merged with the profile's), secrets, steering content, and project identity are sent on the first prompt of the chat session. Subsequent prompts do not re-send secrets or steering content. Repository-level steering and repo secrets are not sent to chat sessions.
 

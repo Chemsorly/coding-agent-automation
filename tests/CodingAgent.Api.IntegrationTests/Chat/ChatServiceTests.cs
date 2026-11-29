@@ -135,7 +135,8 @@ public sealed class ChatServiceTests
         options["claude"].Models.Should().Equal("auto", "claude-row-model");
         options["claude"].Efforts.Should().Equal(AgentToolCatalog.ClaudeCode.Efforts.Prepend("auto"));
         options["opencode"].Models.Should().Equal("auto", "openai/gpt-row");
-        options["opencode"].Efforts.Should().Equal(["auto"], "OpenCode has no effort");
+        options["opencode"].Efforts.Should().Equal(["auto"], "OpenCode's efforts are per model, and there is no list");
+        options["opencode"].ModelEfforts.Should().BeNull();
     }
 
     [Fact]
@@ -279,6 +280,67 @@ public sealed class ChatServiceTests
 
         (await act.Should().ThrowAsync<ChatRequestException>())
             .Which.Should().BeEquivalentTo(new { StatusCode = StatusCodes.Status400BadRequest, Message = message });
+        _dispatcher.VerifyNoOtherCalls();
+    }
+
+    // ── OpenCode variants: the efforts of each listed model ─────────────────────
+
+    private const string Flash = "opencode-go/deepseek-v4.1-flash";
+    private const string Kimi = "opencode-go/kimi-k3";
+
+    private Task StoreOpenCodeListAsync() =>
+        _modelLists.SaveListAsync(JobTemplateProviderType.Opencode,
+            [new AgentModelEntry(Flash, "DeepSeek V4.1 Flash", ["low", "high", "max"]), new AgentModelEntry(Kimi, null)],
+            "caa-models-2", Now, CancellationToken.None);
+
+    [Fact]
+    public async Task Options_OpenCode_OfferEachListedModelsVariants()
+    {
+        UseProfiles(Profile("opencode", "java,opencode"));
+        await UseRoutingAsync(AgentRoutingTestData.Routing("opencode", Flash, "max"));
+        await StoreOpenCodeListAsync();
+
+        var profile = (await _sut.GetOptionsAsync([], CancellationToken.None)).Profiles.Single();
+
+        profile.Efforts.Should().Equal(["auto"], "a model without listed variants takes auto");
+        profile.ModelEfforts.Should().ContainSingle().Which.Key.Should().Be(Flash);
+        profile.EffortsOf(Flash).Should().Equal("auto", "low", "high", "max");
+        profile.EffortsOf(Kimi).Should().Equal(["auto"]);
+        profile.DefaultEffort.Should().Be("max", "the default route's variant is one the model names");
+    }
+
+    [Fact]
+    public async Task Options_OpenCode_ADefaultVariantTheModelDoesNotName_StartsAtAuto()
+    {
+        UseProfiles(Profile("opencode", "java,opencode"));
+        await UseRoutingAsync(AgentRoutingTestData.Routing("opencode", Kimi, "high"));
+        await StoreOpenCodeListAsync();
+
+        (await _sut.GetOptionsAsync([], CancellationToken.None)).Profiles.Single().DefaultEffort.Should().Be("auto");
+    }
+
+    [Fact]
+    public async Task Start_OpenCode_AVariantTheModelNames_IsDispatched()
+    {
+        UseProfiles(Profile("opencode", "java,opencode"));
+        await StoreOpenCodeListAsync();
+
+        await StartAsync("opencode", model: Flash, effort: "low");
+
+        _dispatcher.Verify(d => d.DispatchChatPodAsync(It.IsAny<string>(), Flash, "low", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(Flash, "xhigh")]
+    [InlineData(Kimi, "high")]
+    public async Task Start_OpenCode_AVariantTheModelDoesNotName_IsRefusedWith400(string model, string effort)
+    {
+        UseProfiles(Profile("opencode", "java,opencode"));
+        await StoreOpenCodeListAsync();
+
+        var act = () => StartAsync("opencode", model: model, effort: effort);
+
+        (await act.Should().ThrowAsync<ChatRequestException>()).Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
         _dispatcher.VerifyNoOtherCalls();
     }
 

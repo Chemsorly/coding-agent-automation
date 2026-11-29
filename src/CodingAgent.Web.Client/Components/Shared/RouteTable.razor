@@ -37,35 +37,35 @@
                         </td>
                         <td>
                             <ModelPicker TestId="@($"route-model-{key}")" AriaLabel="@($"Model for {RowLabel(row)}")"
-                                         Entries="EntriesFor(tool)" @bind-Value="row.Model" />
+                                         Entries="EntriesFor(tool)" @bind-Value="row.Model" @bind-Value:after="() => AfterModelChanged(row)" />
                             @if (UnlistedText(tool, row.Model) is { } unlisted)
                             {
                                 <span class="form-hint route-unlisted" data-testid="route-unlisted-@key">@unlisted</span>
                             }
                             <ModelPicker TestId="@($"route-light-model-{key}")" AriaLabel="@($"Light model for {RowLabel(row)}")"
                                          Class="route-light" EmptyOptionText="light: same as above"
-                                         Entries="EntriesFor(tool)" @bind-Value="row.LightModel" />
+                                         Entries="EntriesFor(tool)" @bind-Value="row.LightModel" @bind-Value:after="() => AfterModelChanged(row)" />
                             @if (UnlistedText(tool, row.LightModel) is { } lightUnlisted)
                             {
                                 <span class="form-hint route-unlisted" data-testid="route-light-unlisted-@key">@lightUnlisted</span>
                             }
                         </td>
                         <td>
-                            @if (tool is { Efforts.Count: 0 })
+                            @if (tool is { Efforts.Count: 0, EffortsPerModel: false })
                             {
                                 <span class="monitoring-muted" data-testid="route-effort-@key" title="@($"{tool.DisplayName} has no effort setting")">auto</span>
                             }
                             else
                             {
                                 <select data-testid="route-effort-@key" aria-label="@($"Effort for {RowLabel(row)}")" @bind="row.Effort">
-                                    @foreach (var effort in EffortsFor(tool))
+                                    @foreach (var effort in EffortsFor(tool, row.Model, row.Effort))
                                     {
                                         <option @key="effort" value="@effort">@(effort == AgentToolCatalog.Auto ? "auto (the tool's default)" : effort)</option>
                                     }
                                 </select>
                                 <select class="route-light" data-testid="route-light-effort-@key" aria-label="@($"Light effort for {RowLabel(row)}")" @bind="row.LightEffort">
                                     <option value="">light: same as above</option>
-                                    @foreach (var effort in EffortsFor(tool))
+                                    @foreach (var effort in EffortsFor(tool, LightModelOf(row), row.LightEffort))
                                     {
                                         <option @key="effort" value="@effort">@(effort == AgentToolCatalog.Auto ? "auto (the tool's default)" : effort)</option>
                                     }

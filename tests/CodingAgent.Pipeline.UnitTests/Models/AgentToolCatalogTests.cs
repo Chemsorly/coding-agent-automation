@@ -41,7 +41,10 @@ public class AgentToolCatalogTests
     {
         AgentToolCatalog.ClaudeCode.Efforts.Should().Equal("low", "medium", "high", "xhigh", "max");
         AgentToolCatalog.Kiro.Efforts.Should().Equal(["low", "medium", "high", "max"], "kiro-cli has no xhigh");
-        AgentToolCatalog.OpenCode.Efforts.Should().BeEmpty("OpenCode has no effort");
+        AgentToolCatalog.OpenCode.Efforts.Should().BeEmpty("OpenCode's efforts are per-model variants");
+        AgentToolCatalog.OpenCode.EffortsPerModel.Should().BeTrue();
+        AgentToolCatalog.Kiro.EffortsPerModel.Should().BeFalse();
+        AgentToolCatalog.ClaudeCode.EffortsPerModel.Should().BeFalse();
     }
 
     [Theory]
@@ -54,11 +57,51 @@ public class AgentToolCatalogTests
     public void AcceptsEffort_Kiro(string? effort, bool accepted)
         => AgentToolCatalog.AcceptsEffort(AgentToolCatalog.Kiro, effort).Should().Be(accepted);
 
+    [Theory]
+    [InlineData("auto", true)]
+    [InlineData("low", true)]
+    [InlineData("max", true)]
+    [InlineData("thinking-2.5_fast", true)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    [InlineData("very high", false)]
+    [InlineData("-high", false)]
+    [InlineData("a/b", false)]
+    public void AcceptsEffort_OpenCode_AnyVariantName(string? effort, bool accepted)
+        => AgentToolCatalog.AcceptsEffort(AgentToolCatalog.OpenCode, effort).Should().Be(accepted);
+
     [Fact]
-    public void AcceptsEffort_OpenCode_OnlyAuto()
+    public void IsEffortName_AtMost40Characters()
     {
-        AgentToolCatalog.AcceptsEffort(AgentToolCatalog.OpenCode, "auto").Should().BeTrue();
-        AgentToolCatalog.AcceptsEffort(AgentToolCatalog.OpenCode, "low").Should().BeFalse();
+        AgentToolCatalog.IsEffortName(new string('a', 40)).Should().BeTrue();
+        AgentToolCatalog.IsEffortName(new string('a', 41)).Should().BeFalse();
+        AgentToolCatalog.IsEffortName("hïgh").Should().BeFalse("only ASCII reaches the pod environment");
+    }
+
+    private static AgentModelList OpenCodeList(params AgentModelEntry[] entries) =>
+        new("opencode", entries, DateTimeOffset.UnixEpoch, "job", null, null);
+
+    [Fact]
+    public void EffortsFor_OpenCode_AreTheListedModelsVariants_AutoFirst()
+    {
+        var list = OpenCodeList(
+            new AgentModelEntry("opencode-go/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", ["low", "high", "max"]),
+            new AgentModelEntry("opencode-go/kimi-k3", null));
+
+        AgentToolCatalog.EffortsFor(AgentToolCatalog.OpenCode, list, "opencode-go/deepseek-v4.1-flash")
+            .Should().Equal("auto", "low", "high", "max");
+        AgentToolCatalog.EffortsFor(AgentToolCatalog.OpenCode, list, "opencode-go/kimi-k3").Should().Equal(["auto"]);
+        AgentToolCatalog.EffortsFor(AgentToolCatalog.OpenCode, list, "custom/model").Should().Equal(["auto"], "a Custom model has no listed variants");
+        AgentToolCatalog.EffortsFor(AgentToolCatalog.OpenCode, null, "opencode-go/deepseek-v4.1-flash").Should().Equal(["auto"]);
+    }
+
+    [Fact]
+    public void EffortsFor_AFixedEffortTool_IgnoresTheList()
+    {
+        var list = OpenCodeList(new AgentModelEntry("opus", null, ["turbo"]));
+
+        AgentToolCatalog.EffortsFor(AgentToolCatalog.ClaudeCode, list, "opus")
+            .Should().Equal("auto", "low", "medium", "high", "xhigh", "max");
     }
 
     [Fact]

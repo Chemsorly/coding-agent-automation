@@ -273,6 +273,13 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** task types on profiles; label-based agent routing; a model or an effort on the profile; a fallback to any profile that no route names.
 **Revisit when:** a team needs to choose its own agents: project-level routing (#3577).
 
+### OpenCode's effort is the model's variant, listed per model
+<!-- 2026-11-29; reverses spec 053 req 2.5 -->
+**Rule:** A route's effort on an OpenCode profile is a variant name of the route's model, sent as the prompt's `variant`; `auto` sends none. The model list names each model's variants (from `opencode models <provider> --verbose` in the model-fetch pod), and the pickers offer only those. Saving a route accepts any well-formed variant name; a chat accepts only one the list names for the model.
+**Why:** Spec 053 req 2.5 said OpenCode has no effort, because OpenCode has no effort flag. It does have one per model: variants built from the provider and the config (DeepSeek's are `reasoningEffort` overlays, `deepseek-v4.1-flash` has `low`, `high`, `max`, `kimi-k3` only `max`), chosen per prompt (verified in OpenCode 1.18.35). Without it the only way to set the effort was a fixed `options.reasoningEffort` in the config Secret, the same for every task type. A fixed effort list per tool cannot express it, since the names and their number differ per model. `opencode models --verbose` gives the variants without starting the server or needing its password, and the config still decides which models are listed (spec 058 D4). Saving does not check the list because a route outlives the list (a Custom model, an older update, an imported bundle); the chat does, since no free text reaches the CLI there (spec 053 D13).
+**Accepting:** a saved variant the model does not have reaches OpenCode as it is (what OpenCode does with an unknown variant is not verified; the pickers make it rare); a list updated before this change has no variants until the next Update models; `EffortOverride` (a fixed level some refactoring calls ask for) is not mapped to a variant.
+**Not:** a fixed effort list for OpenCode; reading the variants from the in-pod server's `/config/providers`; mapping Kiro/Claude levels onto variants.
+
 ## Pipeline behavior
 
 ### Final quality gates run only when the cleanup changed the code

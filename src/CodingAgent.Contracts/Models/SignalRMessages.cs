@@ -671,6 +671,13 @@ public sealed record AgentModelInfo
 
     [Key(2)]
     public double RateMultiplier { get; init; } = 1.0;
+
+    /// <summary>
+    /// The efforts this model accepts besides <c>auto</c>, when the tool names them per model (OpenCode's variants);
+    /// null otherwise. An agent built before this field sends none.
+    /// </summary>
+    [Key(3)]
+    public IReadOnlyList<string>? Efforts { get; init; }
 }
 
 /// <summary>

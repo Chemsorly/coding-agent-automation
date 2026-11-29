@@ -539,6 +539,28 @@ public class AgentChatModelSelectionTests : AgentChatTestBase
         cut.Find("#chat-model-select option[value='auto']").TextContent.Should().Be("auto (the tool chooses)");
     }
 
+    private static readonly UiChatProfile OpenCode = new(
+        "opencode-profile", "OpenCode Go", JobTemplateProviderType.Opencode,
+        ["auto", "opencode-go/deepseek-v4.1-flash", "opencode-go/kimi-k3"], ["auto"], "opencode-go/deepseek-v4.1-flash", "high",
+        ModelEfforts: new Dictionary<string, IReadOnlyList<string>> { ["opencode-go/deepseek-v4.1-flash"] = ["auto", "low", "high", "max"] });
+
+    [Fact]
+    public async Task OpenCode_TheEffortsFollowTheChosenModel_AndAVariantTheNewModelLacksFallsBackToAuto()
+    {
+        Chat.Setup(c => c.GetOptionsAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiChatOptions([OpenCode], 120));
+        var cut = Render<AgentChat>();
+        await cut.InvokeAsync(() => cut.Find("select#profile-select").Change(OpenCode.Id));
+
+        cut.FindAll("#chat-effort-select option").Select(o => o.GetAttribute("value")).Should().Equal("auto", "low", "high", "max");
+        cut.Find("#chat-effort-select").GetAttribute("value").Should().Be("high");
+
+        await cut.InvokeAsync(() => cut.Find("#chat-model-select").Change("opencode-go/kimi-k3"));
+
+        cut.FindAll("#chat-effort-select option").Select(o => o.GetAttribute("value")).Should().Equal(["auto"]);
+        cut.Find("#chat-effort-select").GetAttribute("value").Should().Be("auto");
+    }
+
     [Fact]
     public async Task Launch_SendsTheChosenModelAndEffort_AndTheHeaderNamesProfileAndModel()
     {

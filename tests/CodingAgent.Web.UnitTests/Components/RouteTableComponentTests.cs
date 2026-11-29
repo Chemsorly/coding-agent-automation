@@ -250,7 +250,7 @@ public class RouteTableComponentTests : BunitContext
     }
 
     [Fact]
-    public void TheEffort_OffersWhatTheToolTakes_AndOpenCodeHasNone()
+    public void TheEffort_OffersWhatTheToolTakes_AndOpenCodeWithoutAListOnlyAuto()
     {
         var rows = RouteRow.ForRouting(Global);
         var cut = RenderTable(rows);
@@ -262,8 +262,91 @@ public class RouteTableComponentTests : BunitContext
 
         cut.Find("[data-testid='route-profile-decomposition']").Change(OpenCode.Id);
 
-        rows[3].Effort.Should().Be("auto", "OpenCode takes no effort (req 2.5)");
-        cut.Find("[data-testid='route-effort-decomposition']").TagName.Should().Be("SPAN");
+        rows[3].Effort.Should().Be("auto", "an OpenCode variant belongs to its model, and there is no list yet");
+        OptionValues(cut, "route-effort-decomposition").Should().Equal("auto");
+    }
+
+    private const string Flash = "opencode-go/deepseek-v4.1-flash";
+    private const string Pro = "opencode-go/deepseek-v4-pro";
+    private const string Kimi = "opencode-go/kimi-k3";
+
+    private static AgentModelList OpenCodeVariants() => new(JobTemplateProviderType.Opencode,
+        [new AgentModelEntry(Flash, "DeepSeek V4.1 Flash", ["low", "high", "max"]), new AgentModelEntry(Pro, null, ["high", "max"]), new AgentModelEntry(Kimi, null)],
+        Updated, "caa-models-2", null, null);
+
+    private static List<RouteRow> OpenCodeTriage(string model, string effort, string lightModel = "", string lightEffort = "") =>
+        RouteRow.ForRouting(Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Triage] = new(OpenCode.Id, model, effort, lightModel, lightEffort) },
+        });
+
+    [Fact]
+    public void OpenCode_TheEffortOffersTheModelsVariants_FromTheList()
+    {
+        var cut = RenderTable(OpenCodeTriage(Flash, "high", Pro, "max"), modelLists: [OpenCodeVariants()]);
+
+        OptionValues(cut, "route-effort-triage").Should().Equal("auto", "low", "high", "max");
+        OptionValues(cut, "route-light-effort-triage").Should().Equal("", "auto", "high", "max");
+    }
+
+    [Fact]
+    public void OpenCode_TheLightEffort_FollowsTheRoutesModel_WhenTheRowHasNoLightModel()
+    {
+        var cut = RenderTable(OpenCodeTriage(Pro, "max"), modelLists: [OpenCodeVariants()]);
+
+        OptionValues(cut, "route-light-effort-triage").Should().Equal("", "auto", "high", "max");
+    }
+
+    [Fact]
+    public void OpenCode_AModelChange_ResetsAVariantTheNewModelDoesNotName()
+    {
+        var rows = OpenCodeTriage(Flash, "low", "", "high");
+        var cut = RenderTable(rows, modelLists: [OpenCodeVariants()]);
+
+        cut.Find("[data-testid='route-model-triage']").Change(Pro);
+
+        rows[4].Effort.Should().Be("auto", "deepseek-v4-pro has no low variant");
+        rows[4].LightEffort.Should().Be("high", "the light effort follows the route's model, which has high");
+        OptionValues(cut, "route-effort-triage").Should().Equal("auto", "high", "max");
+
+        cut.Find("[data-testid='route-model-triage']").Change(Kimi);
+
+        rows[4].LightEffort.Should().Be("", "kimi-k3 lists no variants");
+    }
+
+    [Fact]
+    public void OpenCode_AModelChange_KeepsAVariantTheNewModelAlsoNames()
+    {
+        var rows = OpenCodeTriage(Flash, "max");
+        var cut = RenderTable(rows, modelLists: [OpenCodeVariants()]);
+
+        cut.Find("[data-testid='route-model-triage']").Change(Pro);
+
+        rows[4].Effort.Should().Be("max");
+    }
+
+    [Fact]
+    public void OpenCode_ASavedVariantTheListDoesNotName_IsShownAsAnExtraOption()
+    {
+        var cut = RenderTable(OpenCodeTriage("custom/model", "turbo"), modelLists: [OpenCodeVariants()]);
+
+        OptionValues(cut, "route-effort-triage").Should().Equal("auto", "turbo");
+        cut.Find("[data-testid='route-effort-triage']").GetAttribute("value").Should().Be("turbo");
+    }
+
+    [Fact]
+    public void ProfileChange_ToOpenCode_KeepsAnEffortTheCarriedModelNames()
+    {
+        var rows = RouteRow.ForRouting(Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Triage] = new(Claude.Id, "deepseek-v4.1-flash", "high") },
+        });
+        var cut = RenderTable(rows, modelLists: [OpenCodeVariants()]);
+
+        cut.Find("[data-testid='route-profile-triage']").Change(OpenCode.Id);
+
+        rows[4].Model.Should().Be(Flash, "the model carries over to OpenCode's spelling");
+        rows[4].Effort.Should().Be("high", "deepseek-v4.1-flash has a high variant");
     }
 
     [Fact]
@@ -341,7 +424,7 @@ public class RouteTableComponentTests : BunitContext
     }
 
     [Fact]
-    public void LightEffort_NotShown_ForAToolWithoutEfforts()
+    public void LightEffort_OffersTheToolsEfforts_AndForOpenCodeWithoutAListOnlyAuto()
     {
         var routing = Global with
         {
@@ -353,7 +436,7 @@ public class RouteTableComponentTests : BunitContext
         };
         var cut = RenderTable(RouteRow.ForRouting(routing));
 
-        cut.FindAll("[data-testid='route-light-effort-triage']").Should().BeEmpty("OpenCode has no effort, so no light effort");
+        OptionValues(cut, "route-light-effort-triage").Should().Equal("", "auto");
         OptionValues(cut, "route-light-model-triage").Should().Equal(OptionValues(cut, "route-model-triage").Prepend(""),
             "the light model offers the row's models after 'same as above'");
         cut.FindAll("[data-testid='route-light-effort-default'] option").Select(o => o.GetAttribute("value"))

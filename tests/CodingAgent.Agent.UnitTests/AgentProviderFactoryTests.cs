@@ -464,6 +464,36 @@ public class AgentProviderFactoryTests
         }
     }
 
+    [Theory]
+    [InlineData("high", "low", "high", "low")]
+    [InlineData("reasoning-fast", "auto", "reasoning-fast", "auto")]
+    [InlineData("auto", "", null, null)]
+    public void CreateAgentProvider_OpenCode_ReadsTheEffortAsTheVariant(
+        string effort, string lightEffort, string? expectedVariant, string? expectedLightEffort)
+    {
+        var original = Environment.GetEnvironmentVariable(AgentDefaults.EnvOpenCodeServerPassword);
+        try
+        {
+            Environment.SetEnvironmentVariable(AgentDefaults.EnvOpenCodeServerPassword, "test-password-32-chars-long-enough");
+            var httpClientFactory = new Mock<IHttpClientFactory>();
+            httpClientFactory.Setup(f => f.CreateClient(It.IsAny<string>()))
+                .Returns(new HttpClient { BaseAddress = new Uri(AgentDefaults.OpenCodeBaseUrl) });
+            var config = AgentConfig(AgentDefaults.OpenCodeHttpClientName,
+                (ProviderSettingKeys.Model, "opencode-go/deepseek-v4.1-flash"),
+                (ProviderSettingKeys.Effort, effort), (ProviderSettingKeys.LightEffort, lightEffort));
+
+            var openCode = CreateFactory(httpClientFactory: httpClientFactory.Object).CreateAgentProvider(config)
+                .Should().BeOfType<CodingAgent.Agent.OpenCode.OpenCodeAgentProvider>().Subject;
+
+            openCode.Variant.Should().Be(expectedVariant, "the variant name is passed as-is, not parsed as a fixed level");
+            openCode.LightEffort.Should().Be(expectedLightEffort);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AgentDefaults.EnvOpenCodeServerPassword, original);
+        }
+    }
+
     [Fact]
     public void CreateAgentProvider_ClaudeCode_ReturnsProviderWithSettings()
     {
