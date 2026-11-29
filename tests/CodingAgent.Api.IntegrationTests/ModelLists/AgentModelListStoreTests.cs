@@ -22,7 +22,7 @@ public sealed class AgentModelListStoreTests
     private AgentModelListStore Store() =>
         new(new AgentRoutingTestSupport.InMemoryFactory(_db), AgentRoutingTestSupport.Logger(_events));
 
-    private static IReadOnlyList<AgentModelEntry> Entries(params string[] names) =>
+    private static AgentModelEntry[] Entries(params string[] names) =>
         names.Select(n => new AgentModelEntry(n, n + " label")).ToArray();
 
     [Fact]

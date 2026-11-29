@@ -106,7 +106,7 @@ public sealed class AgentModelListStore
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
-            _log.Warning("Ignored the unreadable model list {Key}: {Error}", row.Key, ex.GetType().Name);
+            _log.Warning(ex, "Ignored the unreadable model list {Key}: {Error}", row.Key, ex.GetType().Name);
             return null;
         }
     }

@@ -83,14 +83,7 @@ public static class AgentModelLists
         ArgumentNullException.ThrowIfNull(name);
         var slash = name.IndexOf('/', StringComparison.Ordinal);
         var rest = slash >= 0 ? name[(slash + 1)..] : name;
-        var key = new StringBuilder(rest.Length);
-        foreach (var c in rest)
-        {
-            if (char.IsLetterOrDigit(c))
-                key.Append(char.ToLowerInvariant(c));
-        }
-
-        return key.ToString();
+        return string.Concat(rest.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant));
     }
 
     /// <summary>
@@ -180,14 +173,7 @@ public static class AgentModelLists
     {
         if (string.IsNullOrEmpty(description))
             return null;
-        var text = new StringBuilder(description.Length);
-        foreach (var c in description)
-        {
-            if (!char.IsControl(c))
-                text.Append(c);
-        }
-
-        var label = text.ToString().Trim();
+        var label = new string(description.Where(c => !char.IsControl(c)).ToArray()).Trim();
         if (label.Length == 0)
             return null;
         return label.Length > AgentModelList.MaxLabelLength

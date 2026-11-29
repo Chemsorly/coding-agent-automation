@@ -54,6 +54,8 @@ public sealed class ModelListApiFactory : ApiWebApplicationFactory
 [Collection(ApiIntegrationTestCollection.Name)]
 public sealed class UiModelListEndpointTests : IClassFixture<ModelListApiFactory>
 {
+    private static readonly System.Text.Json.JsonSerializerOptions WebJson = new(System.Text.Json.JsonSerializerDefaults.Web);
+
     private readonly ModelListApiFactory _factory;
 
     public UiModelListEndpointTests(ModelListApiFactory factory) => _factory = factory;
@@ -105,7 +107,7 @@ public sealed class UiModelListEndpointTests : IClassFixture<ModelListApiFactory
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var json = await response.Content.ReadAsStringAsync();
         json.Should().Contain("\"tool\":\"opencode\"").And.Contain("\"entries\":[").And.Contain("\"updatedAt\":");
-        var list = System.Text.Json.JsonSerializer.Deserialize<AgentModelList>(json, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        var list = System.Text.Json.JsonSerializer.Deserialize<AgentModelList>(json, WebJson);
         list!.Entries.Should().Equal(new AgentModelEntry("inferx/deepseek-v4.1-flash", "DeepSeek V4.1 Flash"), new AgentModelEntry("inferx/deepseek-v4.1", null));
     }
 

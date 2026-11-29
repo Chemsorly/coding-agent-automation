@@ -176,9 +176,9 @@ public sealed class ModelFetchJobService
 
             return await StartJobAsync(template, jobName, pvc, waitSeconds, ct);
         }
-        catch (TimeoutException)
+        catch (TimeoutException ex)
         {
-            Log.Warning("ModelFetchJobService: the agent start lock was not acquired; no model-fetch Job started");
+            Log.Warning(ex, "ModelFetchJobService: the agent start lock was not acquired; no model-fetch Job started");
             return ModelFetchOutcome.Failed(ModelFetchReasons.StartLock, LockBusyText);
         }
         catch (AgentCountUnavailableException ex)

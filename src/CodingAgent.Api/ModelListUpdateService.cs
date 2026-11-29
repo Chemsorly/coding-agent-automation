@@ -78,7 +78,7 @@ internal sealed class ModelListUpdateService(
             if (outcome.Reason == ModelFetchReasons.Cancelled)
             {
                 // Review-1 S2: a cancelled update stores nothing; it is counted and the request ends.
-                Fail(activity, tool, outcome.JobName, ModelFetchReasons.Cancelled, outcome.Error ?? "");
+                RecordFailed(activity, tool, outcome.JobName, ModelFetchReasons.Cancelled, outcome.Error ?? "");
                 throw new OperationCanceledException(requestCt);
             }
 
@@ -103,11 +103,11 @@ internal sealed class ModelListUpdateService(
     private async Task<ModelListUpdateResult> FailAsync(Activity? activity, string tool, string? jobName, string reason, string error)
     {
         await store.RecordFailureAsync(tool, error, time.GetUtcNow(), CancellationToken.None);
-        Fail(activity, tool, jobName, reason, error);
+        RecordFailed(activity, tool, jobName, reason, error);
         return new ModelListUpdateResult(null, error, false);
     }
 
-    private void Fail(Activity? activity, string tool, string? jobName, string reason, string error)
+    private void RecordFailed(Activity? activity, string tool, string? jobName, string reason, string error)
     {
         PipelineTelemetry.RecordModelListUpdate(tool, Failed, reason);
         activity?.SetTag(PipelineTelemetry.ModelListAttributes.Outcome, Failed);
