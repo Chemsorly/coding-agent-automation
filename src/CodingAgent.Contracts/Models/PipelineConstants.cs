@@ -69,6 +69,9 @@ public static class PipelineConstants
     /// <summary>Default commit message suffix for pipeline-generated commits.</summary>
     public const string AutomatedCommitSuffix = "Automated implementation via pipeline";
 
+    /// <summary>Footer suffix for the pipeline's code review body.</summary>
+    public const string AutomatedReviewSuffix = "Automated code review via pipeline";
+
     /// <summary>Directory for pipeline run history files.</summary>
     public const string RunsDirectory = "config/pipeline/runs";
 

@@ -21,6 +21,8 @@ public sealed partial class AccessControlTests : IAsyncLifetime
 
     public AccessControlTests(E2EFixture fixture) => _fixture = fixture;
 
+    private static readonly PageWaitForURLOptions CommitOnly = new() { WaitUntil = WaitUntilState.Commit, Timeout = 30_000 };
+
     private string BaseUrl => _fixture.ServerAddress;
 
     public async Task InitializeAsync()
@@ -44,14 +46,18 @@ public sealed partial class AccessControlTests : IAsyncLifetime
         await _page.WaitForURLAsync(url => url.Contains("/login"));
         Assert.Contains("returnUrl=%2Fruns", _page.Url);
 
+        // Wait for the redirect to commit, not for the WASM page's load event: under CI load that event can take
+        // longer than the 30 s default (same as E2EFixture.SignInAsync). The next assertion waits for the page itself.
         await _page.FillAsync("[data-testid=login-password]", E2EWebApplicationFactory.TestAdminPassword);
+        var landedOnRuns = _page.WaitForURLAsync(url => url.EndsWith("/runs"), CommitOnly);
         await _page.ClickAsync("[data-testid=login-submit]");
-        await _page.WaitForURLAsync(url => url.EndsWith("/runs"));
+        await landedOnRuns;
 
         await Assertions.Expect(_page.Locator("[data-testid=user-menu-name]")).ToHaveTextAsync("admin");
         await _page.ClickAsync("[data-testid=user-menu] summary");
+        var backOnLogin = _page.WaitForURLAsync(url => url.Contains("/login"), CommitOnly);
         await _page.ClickAsync("[data-testid=logout-button]");
-        await _page.WaitForURLAsync(url => url.Contains("/login"));
+        await backOnLogin;
 
         await _page.GotoAsync($"{BaseUrl}/overview");
         await _page.WaitForURLAsync(url => url.Contains("/login"));

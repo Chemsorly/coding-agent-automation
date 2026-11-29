@@ -118,12 +118,12 @@ public class ReviewSummaryFormatterTests
         result.Should().Contain("Race condition in X");
     }
 
-    // ─── ReviewFindingsFormatter: cost ─────────────────────────────────────────
+    // ─── ReviewFindingsFormatter: footer (model and cost) ──────────────────────
 
     [Theory]
-    [InlineData(AgentBillingModes.Api, "*Cost: $1.23*")]
-    [InlineData(AgentBillingModes.Subscription, "*Cost: ≈ $1.23*")]
-    public void ReviewFindingsFormatter_WhenRunReportedCost_ShouldEndWithCostLine(string billingMode, string expectedLine)
+    [InlineData(AgentBillingModes.Api, "*Cost: $1.23 · Automated code review via pipeline*")]
+    [InlineData(AgentBillingModes.Subscription, "*Cost: ≈ $1.23 · Automated code review via pipeline*")]
+    public void ReviewFindingsFormatter_WhenRunReportedCost_ShouldEndWithCostInFooter(string billingMode, string expectedLine)
     {
         var run = CreateRunWithSummaries("Change.", "Verdict.");
         run.TotalCost = 1.234m;
@@ -142,6 +142,44 @@ public class ReviewSummaryFormatterTests
         var result = ReviewFindingsFormatter.Format(run);
 
         result.Should().NotContain("Cost:");
+    }
+
+    [Fact]
+    public void ReviewFindingsFormatter_WhenRunHasModelAndCost_ShouldEndWithSameFooterAsPrBody()
+    {
+        var run = CreateRunWithSummaries("Change.", "Verdict.");
+        run.ModelName = "claude-opus-5-5";
+        run.TotalCost = 10.01m;
+        run.Metrics.PhaseBreakdown["review_Correctness"] =
+            new PhaseUsage(100, 10.01m) { BillingMode = AgentBillingModes.Subscription };
+
+        var result = ReviewFindingsFormatter.Format(run);
+
+        result.TrimEnd().Should().EndWith(
+            "---" + Environment.NewLine
+            + "*Model: claude-opus-5-5 · Cost: ≈ $10.01 · Automated code review via pipeline*");
+    }
+
+    [Fact]
+    public void ReviewFindingsFormatter_WhenRunHasModelAndNoCost_ShouldShowModelInFooter()
+    {
+        var run = CreateRunWithSummaries("Change.", "Verdict.");
+        run.ModelName = "claude-sonnet-4.6";
+
+        var result = ReviewFindingsFormatter.Format(run);
+
+        result.TrimEnd().Should().EndWith("*Model: claude-sonnet-4.6 · Automated code review via pipeline*");
+    }
+
+    [Fact]
+    public void ReviewFindingsFormatter_WhenRunHasNoModelAndNoCost_ShouldShowGenericFooter()
+    {
+        var run = CreateRunWithSummaries("Change.", "Verdict.");
+
+        var result = ReviewFindingsFormatter.Format(run);
+
+        result.TrimEnd().Should().EndWith("*Automated code review via pipeline*");
+        result.Should().NotContain("Model:");
     }
 
     // ─── Helpers ───────────────────────────────────────────────────────────────

@@ -92,7 +92,7 @@ public sealed class RealWorkerPrReviewTests : HeadlessE2ETestBase
         review.Body.Should().Contain("**Review Agents**: alpha, beta");
         review.Body.Should().Contain("| [CRITICAL] | 1 |");
         review.Body.Should().Contain("| [WARNING] | 1 |");
-        review.Body.Should().Contain($"*Cost: {CostFormatter.FormatCost(0.20m)}*");
+        review.Body.Should().Contain($"Cost: {CostFormatter.FormatCost(0.20m)} · Automated code review via pipeline*");
 
         var comments = KeptComments();
         comments.Should().ContainSingle("line 99 is outside the diff hunk and is dropped");
