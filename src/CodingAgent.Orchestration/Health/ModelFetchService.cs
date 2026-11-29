@@ -11,7 +11,7 @@ using ILogger = Serilog.ILogger;
 namespace CodingAgent.Orchestration.Health;
 
 /// <summary>
-/// Manages "Fetch Models" requests by delegating to a model-fetch agent via <see cref="IAgentCommunication"/>.
+/// Manages the model-fetch requests of model list updates by delegating to a model-fetch agent via <see cref="IAgentCommunication"/>.
 /// Spec 058 F3, DD6: nothing is cached (the stored model list is the cache, every update runs a Job), and a result is
 /// accepted only from the agent the request was sent to.
 ///

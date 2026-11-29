@@ -53,7 +53,7 @@ public sealed class ModelFetchJobService
 
     /// <summary>
     /// True when at least one credential PVC is configured in the pool.
-    /// Used by the UI to proactively disable the Fetch Models button and show a hint
+    /// Lets a caller tell up front that a Kiro model list update cannot run and show a hint
     /// rather than letting the operator discover the requirement after clicking.
     /// </summary>
     public bool IsPvcPoolConfigured => _options.KiroPvcPool.Count > 0;

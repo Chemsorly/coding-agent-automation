@@ -49,7 +49,7 @@ After Spec 045 the system runs as **five distinct processes** (web UI, Pipeline 
 │   JobController)     │     │  Ephemeral K8s Job                          │
 │  ─────────────────── │     │  caa-{8 hex}  (every work-item run type)    │
 │  Reconciliation      │     │  caa-chat-{8 hex}  (chat pods)              │
-│   Service: timeouts, │     │  caa-models-{8 hex}  (model fetch)          │
+│   Service: timeouts, │     │  caa-models-{8 hex}  (model list, any tool) │
 │   K8s Job status     │     │  Connects to API hub                        │
 │   sync, orphan       │     │  GET /api/work-items/{id}/assignment        │
 │   cleanup            │     │  POST /api/work-items/{id}/status           │
@@ -260,14 +260,14 @@ The five processes communicate strictly via defined interfaces:
 | Job Controller | Pipeline API | REST — `GET /api/work-items/active`, `GET`/`POST /api/work-items/{id}/status` (reconciliation) |
 | Agent pod | Pipeline API | REST — `GET /api/work-items/{id}/assignment`, `POST /api/work-items/{id}/status` |
 | Agent pod | Pipeline API | SignalR hub — `ReportOutputLines`, `ReportStepTransition`, `ReportJobCompleted`, `RequestTokenRefresh` (token vending; the hub decides the scope), etc. |
-| Pipeline API | Agent pod | SignalR hub push — `CancelJob`, `CancelChat`, `AssignChatPrompt`, `ForceDisconnect`, `RequestFetchModels` |
+| Pipeline API | Agent pod | SignalR hub push — `CancelJob`, `CancelChat`, `AssignChatPrompt`, `ForceDisconnect`, `RequestFetchModels` (names the tool; only the agent it was sent to may answer) |
 
 There is no direct process-to-process communication between the web UI and the
 Scheduler, the Job Controller or Agent pods.
 
 ## PVC Dispatch Race in Multi-Replica Deployments
 
-Kiro agents mount a credential PVC from the configured pool (`KiroPvcPool`). Every agent start goes through
+Kiro agents mount a credential PVC from the configured pool (`credentialPools.kiro`, `WorkDistribution:CredentialPools:Kiro`). Every agent start goes through
 the agent start gate (`AgentStartGate`): it takes the Postgres advisory lock `dispatch-agents` and lists the
 agent Jobs (`app.kubernetes.io/component=agent-job`) once. That list gives both the running agents, for the
 [agent limits](../deployment.md#agent-capacity-limits), and the PVCs that agent Jobs which have not ended
@@ -293,13 +293,15 @@ The synchronous `POST /api/work-items/dispatch`, which the Run page's re-dispatc
 lock, was removed in spec 051 2.3c. The lock replaced the per-selector lock `dispatch-selector:{selector}`
 (spec 057), which let two Kiro selectors that draw from the same pool, and every chat, race each other.
 
-### Remaining race window
+### Model-fetch Jobs
 
-- **Model-fetch Jobs.** `ModelFetchJobService` picks its PVC outside the lock: the first pool PVC that no
-  agent Job mounts, or the first PVC of the pool when all are taken. Its Jobs carry
-  `app.kubernetes.io/component=model-fetch`, so the gate's Job list does not see them. A run or chat started
-  while a model-fetch Job runs can pick the same PVC; on another node its pod stays `Pending` until that Job
-  ends.
+A model list update starts a model-fetch Job (`caa-models-*`, `app.kubernetes.io/component=model-fetch`) for
+any tool. Only a Kiro fetch mounts a credential PVC; since spec 058 it takes it inside the `dispatch-agents`
+lock, from the PVCs that no unfinished agent Job or model-fetch Job mounts, and creates its Job before the lock
+is released, as a chat does. When every pool PVC is held, the update fails without a Job. The gate lists the
+model-fetch Jobs as well, so the PVC of a running Kiro fetch counts as held for every run, chat and fetch; the
+fetch Jobs are not counted as running agents. Claude Code and OpenCode fetches take neither the lock nor a PVC.
+The race of earlier releases (a run or chat picking the PVC a fetch pod mounts) is closed.
 
 ### Detection and cleanup
 
@@ -314,8 +316,8 @@ A `503` is transient: the item stays `Pending`, and the Scheduler retries it on 
 
 One lock for every agent start closed the cross-selector and chat windows. Work-item dispatch was already
 sequential (one Scheduler leader), so its throughput did not change; a chat launch may wait behind one
-dispatch. Model-fetch Jobs stay outside the lock and the count (spec 057 D4): they are short and started by
-an operator on the settings page.
+dispatch. Model-fetch Jobs stay outside the count and the limits (spec 057 D4, spec 058 D13): they are short,
+started by an operator on the settings page, and only a Kiro fetch takes the lock, for its PVC.
 
 ## Anti-patterns — Don't Do This
 

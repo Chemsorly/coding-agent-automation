@@ -145,7 +145,7 @@ public class BffForwardingTests : IClassFixture<BffWebApplicationFactory>
     public async Task CsrfViolation_Is400_AndNothingIsForwarded(string violation, string? origin, string? fetchSite)
     {
         using var client = await _factory.SignInClientAsync("reader");
-        var request = Get("/api/ui/settings/models", csrf: origin is not null || fetchSite is not null);
+        var request = Get("/api/ui/settings/agent-routing", csrf: origin is not null || fetchSite is not null);
         if (origin is not null)
             request.Headers.Add("Origin", origin);
         if (fetchSite is not null)

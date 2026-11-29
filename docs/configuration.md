@@ -10,7 +10,7 @@ Each setting has one home:
 
 | Scope | What it holds | Where to edit it |
 |-------|---------------|------------------|
-| Global settings | Every setting in the [reference](#settings-reference) below: the pipeline's policy defaults, and the loop, retention and delivery settings | Settings → Global Defaults (the model-fetch timeout is under Settings → Agents → Routing) |
+| Global settings | Every setting in the [reference](#settings-reference) below: the pipeline's policy defaults, and the loop, retention and delivery settings | Settings → Global Defaults (the model update timeout is under Settings → Agents → Routing → Model lists) |
 | Project | Overrides of the settings marked **Project** in the reference, plus secrets, steering and MCP servers | Settings → Projects → (project) |
 | Pipeline job template | The issue tracker and repository it binds, brain and CI providers, the workflow switches (implementation, review, decomposition, triage, housekeeping), `BrainReadOnly`, the housekeeping limit, and the repository's stack labels, agent routing rows, secrets, setup steps, steering and commit blacklist | Pipelines page |
 | Repository provider | The connection: type, owner and repository, base branch, credentials | Settings → Providers → Repository |
@@ -157,11 +157,11 @@ See [Triage](triage.md). Whether the loop picks up `agent:triage` issues is a te
 
 ### Routing
 
-Edited under Settings → Agents → Routing, next to Fetch Models.
+Edited under Settings → Agents → Routing, on the Model lists card ([Model Lists](agent-routing.md#model-lists)).
 
 | Setting | Default | Range | Project | Description |
 |---------|---------|-------|---------|-------------|
-| `modelFetchTimeoutSeconds` | 120 | 30–600 | | Limit for the model-fetch Kubernetes Job (`caa-models-*`); increase where image pulls or pod scheduling are slow |
+| `modelFetchTimeoutSeconds` | 120 | 30–600 | | How long a model list update waits for its model-fetch Kubernetes Job (`caa-models-*`) to connect; the API waits at most 200 s whatever the value. Increase where image pulls or pod scheduling are slow |
 
 <!-- settings-reference:end -->
 
@@ -480,7 +480,7 @@ Agent profiles on a job template with `providerType: claude` run the Claude Code
 
 | Setting | Where | Description |
 |---------|-------|-------------|
-| Model | Route (Settings → Agents → Routing, or the repository's rows) | Full model ID to pin a version (e.g. `claude-opus-5-5`, `claude-opus-4-8`), an alias for the latest of a family (`opus`, `sonnet`, `haiku`, `fable`), or `auto` for the CLI default. The CLI cannot list models, so the routing table suggests a fixed list and accepts any other ID. |
+| Model | Route (Settings → Agents → Routing, or the repository's rows) | Full model ID to pin a version (e.g. `claude-opus-5-5`, `claude-opus-4-8`), an alias for the latest of a family (`opus`, `sonnet`, `haiku`, `fable`), or `auto` for the CLI default. The picker offers Claude Code's model list, which **Update models** reads from the CLI's `initialize` answer for the pod's credential ([Model Lists](agent-routing.md#model-lists)); Custom… takes any other ID. When a restriction makes the CLI run another model than a requested full ID, the agent logs "Claude Code ran … instead of …". |
 | Effort | Route | `low`, `medium`, `high`, `xhigh`, `max` or `auto` — passed as `--effort` |
 | Light model, light effort | Route | Optional, for stages that need little judgement. See [Light Tier](agent-routing.md#light-tier). |
 | Auth Mode | Agent profile | `subscription` (the default; the subscription token, credential "Claude subscription") or `apiKey` (the API key, credential "Claude API key"). Exactly that credential reaches the CLI, because an API key always wins over a subscription token in the CLI's precedence order; a missing one pauses its credential on the first run. Spec 056 removed `auto`; profiles that had it run on `subscription`. |
