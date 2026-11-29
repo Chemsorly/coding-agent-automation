@@ -180,11 +180,8 @@
             }
             else
             {
-                // The API stored the error with the previous list; show it on the row without reloading.
-                var previous = ListOf(tool.Id);
-                ReplaceList((previous ?? new AgentModelList(tool.Id, [], null, null, null, null))
-                    with { LastError = error, LastErrorAt = DateTimeOffset.UtcNow });
                 await OnShowStatus.InvokeAsync((error ?? "The model list update failed.", true));
+                await ReloadListAsync(tool.Id, cts.Token);
             }
         }
         catch (OperationCanceledException) { /* The user pressed Cancel or left the page. */ }
@@ -198,6 +195,24 @@
                 update.Cts.Dispose();
             await StopTimerWhenIdleAsync();
         }
+    }
+
+    // Req 2.8: the API stores an error only for a failed fetch (502), not for 409, 400 or an auth failure. The row
+    // shows what the API stored, with the server's times, so the client clock never hides or invents a failure.
+    private async Task ReloadListAsync(string tool, CancellationToken ct)
+    {
+        UiAgentRoutingPage page;
+        try
+        {
+            page = await SettingsClient.GetAgentRoutingAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return; // The status line already names the failure.
+        }
+
+        if (page.ModelLists.FirstOrDefault(l => string.Equals(l.Tool, tool, StringComparison.Ordinal)) is { } stored)
+            ReplaceList(stored);
     }
 
     private void ReplaceList(AgentModelList list) =>
@@ -226,20 +241,18 @@
     private async Task SaveAsync()
     {
         _saveError = null;
-        var unlisted = RouteTable.Unlisted(_rows, _page!.Profiles, _page.ModelLists);
-        if (unlisted.Count > 0)
-        {
-            _unlisted = unlisted;
-            return;
-        }
-
-        await SaveRoutingAsync();
+        // A clean table clears an earlier confirmation too (PR review: no stale "Save anyway?" next to "saved").
+        _unlisted = RouteTable.StillToConfirm(RouteTable.Unlisted(_rows, _page!.Profiles, _page.ModelLists), null);
+        if (_unlisted is null)
+            await SaveRoutingAsync();
     }
 
+    // "Save anyway" saves only the unlisted models the user saw; a row edited since asks again.
     private async Task ConfirmSaveAsync()
     {
-        _unlisted = null;
-        await SaveRoutingAsync();
+        _unlisted = RouteTable.StillToConfirm(RouteTable.Unlisted(_rows, _page!.Profiles, _page.ModelLists), _unlisted);
+        if (_unlisted is null)
+            await SaveRoutingAsync();
     }
 
     private async Task SaveRoutingAsync()

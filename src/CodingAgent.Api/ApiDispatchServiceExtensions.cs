@@ -81,6 +81,7 @@ public static class ApiDispatchServiceExtensions
         services.AddSingleton(sp => new AgentModelListStore(
             sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<PipelineDbContext>>(),
             Log.Logger));
+        services.AddSingleton(sp => new Ui.UnlistedModelLog(sp.GetRequiredService<AgentModelListStore>(), Log.Logger));
         // Spec 056: the pause of each agent credential, written under its own advisory lock.
         services.AddSingleton(sp => new CredentialPauseStore(
             sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<PipelineDbContext>>(),

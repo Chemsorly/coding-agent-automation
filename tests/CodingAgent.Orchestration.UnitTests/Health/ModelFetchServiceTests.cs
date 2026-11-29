@@ -271,6 +271,40 @@ public class ModelFetchServiceTests
         models.Should().BeEmpty();
     }
 
+    // PR review: the caller cancels after the request reached the agent, while waiting for its answer → Cancelled
+    // (the update stores nothing), not NoAnswer (which would store a failure).
+    [Fact]
+    public async Task WaitAndFetchAsync_CancelledWhileWaitingForTheAnswer_IsCancelled_Spec058S2()
+    {
+        const string prefix = "caa-models-cancel-wait";
+        Register($"{prefix}-pod", "conn-cancel-wait");
+        using var cts = new CancellationTokenSource();
+        _mockComm.Setup(c => c.RequestFetchModelsAsync("conn-cancel-wait", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(() => { cts.CancelAfter(50); return Task.CompletedTask; });
+
+        var (models, error, failure) = await _service.WaitAndFetchAsync(prefix, Tool, 10, 50, cts.Token);
+
+        failure.Should().Be(ModelFetchFailure.Cancelled);
+        error.Should().Be("Fetch models was cancelled.");
+        models.Should().BeEmpty();
+    }
+
+    // The agent got the request but never answered within the response timeout → NoAnswer.
+    [Fact]
+    public async Task WaitAndFetchAsync_NoAnswerWithinTheResponseTimeout_IsNoAnswer_Spec058DD6()
+    {
+        const string prefix = "caa-models-silent";
+        Register($"{prefix}-pod", "conn-silent");
+        _mockComm.Setup(c => c.RequestFetchModelsAsync("conn-silent", It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        var service = new ModelFetchService(_registry, _mockComm.Object, _mockLogger.Object, responseTimeout: TimeSpan.FromMilliseconds(100));
+
+        var (_, error, failure) = await service.WaitAndFetchAsync(prefix, Tool, 10, 50, CancellationToken.None);
+
+        failure.Should().Be(ModelFetchFailure.NoAnswer);
+        error.Should().Be("Request timed out — the agent did not respond in time.");
+    }
+
     [Fact]
     public async Task WaitAndFetchAsync_MultipleAgentsWithPrefix_PicksFirstConnected()
     {

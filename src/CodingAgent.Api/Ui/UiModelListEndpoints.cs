@@ -61,3 +61,18 @@ internal static class UiModelListEndpoints
         }
     }
 }
+
+/// <summary>
+/// Spec 058 req 4.5, 8.3, DD9: the log line of a routing save (global table or a repository's rows) whose models are
+/// not on their tool's list, as a service so the save endpoints log through one place a test can replace.
+/// </summary>
+internal sealed class UnlistedModelLog(AgentModelListStore modelLists, Serilog.ILogger log)
+{
+    /// <summary>Logs the unlisted models of a saved table; <paramref name="templateId"/> names a repository's rows.</summary>
+    public Task LogAsync(
+        Func<Func<string, string?>, IReadOnlyList<AgentModelList>, IReadOnlyList<UnlistedModel>> unlisted,
+        IReadOnlyList<AgentProfile> profiles, JobTemplateStore templates, string? templateId, CancellationToken ct) =>
+        UiModelListEndpoints.LogUnlistedAsync(
+            unlisted, profiles, templates, modelLists,
+            templateId is null ? log : log.ForContext("TemplateId", templateId), ct);
+}

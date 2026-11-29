@@ -680,24 +680,25 @@ else
     {
         _routesError = null;
         _routesSuccess = null;
-        if (PageService.RoutingPage is { } routing)
-        {
-            var unlisted = RouteTable.Unlisted(_routeRows, routing.Profiles, routing.ModelLists);
-            if (unlisted.Count > 0)
-            {
-                _unlistedRoutes = unlisted;
-                return;
-            }
-        }
-
-        await SaveRoutesNowAsync();
+        // A clean table clears an earlier confirmation too (PR review: no stale "Save anyway?" next to "saved").
+        _unlistedRoutes = UnlistedRoutesToConfirm(null);
+        if (_unlistedRoutes is null)
+            await SaveRoutesNowAsync();
     }
 
+    // "Save anyway" saves only the unlisted models the user saw; a row edited since asks again.
     private async Task ConfirmSaveRoutes()
     {
-        _unlistedRoutes = null;
-        await SaveRoutesNowAsync();
+        _unlistedRoutes = UnlistedRoutesToConfirm(_unlistedRoutes);
+        if (_unlistedRoutes is null)
+            await SaveRoutesNowAsync();
     }
+
+    private IReadOnlyList<CodingAgent.Pipeline.Services.UnlistedModel>? UnlistedRoutesToConfirm(
+        IReadOnlyList<CodingAgent.Pipeline.Services.UnlistedModel>? confirmed) =>
+        PageService.RoutingPage is { } routing
+            ? RouteTable.StillToConfirm(RouteTable.Unlisted(_routeRows, routing.Profiles, routing.ModelLists), confirmed)
+            : null;
 
 
 

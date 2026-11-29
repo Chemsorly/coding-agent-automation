@@ -129,7 +129,7 @@ public sealed class ModelFetchJobService
             outcome = result.Failure switch
             {
                 ModelFetchFailure.None => new ModelFetchOutcome(result.Models, null, null, jobName),
-                ModelFetchFailure.NotConnected => await DescribeNotConnectedAsync(jobName, result.Error!),
+                ModelFetchFailure.NotConnected => await DescribeNotConnectedAsync(jobName, result.Error!, ct),
                 ModelFetchFailure.ToolError => ModelFetchOutcome.Failed(ModelFetchReasons.ToolError, result.Error!, jobName),
                 ModelFetchFailure.Cancelled => ModelFetchOutcome.Failed(ModelFetchReasons.Cancelled, result.Error!, jobName),
                 _ => ModelFetchOutcome.Failed(ModelFetchReasons.NoAnswer, result.Error!, jobName),
@@ -176,8 +176,9 @@ public sealed class ModelFetchJobService
 
             return await StartJobAsync(template, jobName, pvc, waitSeconds, ct);
         }
-        catch (TimeoutException ex)
+        catch (Exception ex) when (ex is TimeoutException || (ex is OperationCanceledException && !ct.IsCancellationRequested))
         {
+            // A client timeout surfaces as a cancellation while ct is live: a failure, not the user's cancel.
             Log.Warning(ex, "ModelFetchJobService: the agent start lock was not acquired; no model-fetch Job started");
             return ModelFetchOutcome.Failed(ModelFetchReasons.StartLock, LockBusyText);
         }
@@ -186,7 +187,7 @@ public sealed class ModelFetchJobService
             Log.Warning(ex, "ModelFetchJobService: the agent Jobs could not be listed; no model-fetch Job started");
             return ModelFetchOutcome.Failed(ModelFetchReasons.StartLock, JobsUnlistableText);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             return ModelFetchOutcome.Failed(ModelFetchReasons.Cancelled, CancelledText);
         }
@@ -205,7 +206,7 @@ public sealed class ModelFetchJobService
             Log.Information("ModelFetchJobService: created job {JobName} in namespace {Namespace}",
                 jobName, _options.Namespace);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             return ModelFetchOutcome.Failed(
                 ModelFetchReasons.Cancelled, "Fetch models was cancelled before the job could be created.", jobName);
@@ -277,13 +278,17 @@ public sealed class ModelFetchJobService
     }
 
     // Req 2.13, DD14: when the pod never connected, say why if Kubernetes knows.
-    private async Task<ModelFetchOutcome> DescribeNotConnectedAsync(string jobName, string defaultError)
+    private async Task<ModelFetchOutcome> DescribeNotConnectedAsync(string jobName, string defaultError, CancellationToken ct)
     {
         V1Pod? pod;
         try
         {
-            var pods = await _kubeClient.ListPodsAsync(_options.Namespace, "job-name=" + jobName, CancellationToken.None);
+            var pods = await _kubeClient.ListPodsAsync(_options.Namespace, "job-name=" + jobName, ct);
             pod = pods?.Items?.FirstOrDefault();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return ModelFetchOutcome.Failed(ModelFetchReasons.Cancelled, CancelledText, jobName);
         }
         catch (Exception ex)
         {

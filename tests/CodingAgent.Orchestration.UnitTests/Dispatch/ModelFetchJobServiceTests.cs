@@ -200,18 +200,22 @@ public sealed class ModelFetchJobServiceTests
         SetupConfigStore();
         var templateStore = BuildStoreWith(SampleTemplate);
 
-        // Make CreateJobAsync throw OperationCanceledException (simulates cancellation during create)
+        // The request is cancelled while CreateJobAsync runs (a cancellation with a live token is a client timeout:
+        // see FetchModelsAsync_CreateJobTimesOut_IsJobFailed_NotCancelled_Spec058S2).
+        using var cts = new CancellationTokenSource();
         _kubeClient
             .Setup(k => k.CreateJobAsync(
                 It.IsAny<k8s.Models.V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback(() => cts.Cancel())
             .ThrowsAsync(new OperationCanceledException());
 
         var service = CreateService(templateStore: templateStore);
 
-        var (models, error, _, _) = await service.FetchModelsAsync("opencode", CancellationToken.None);
+        var (models, error, reason, _) = await service.FetchModelsAsync("opencode", cts.Token);
 
         models.Should().BeEmpty();
         error.Should().Contain("cancelled", "cancellation during job create must be surfaced as an error message");
+        reason.Should().Be(ModelFetchReasons.Cancelled);
     }
 
     // ── 5. Happy path — job created, agent reports results ────────────────
@@ -623,17 +627,45 @@ public sealed class ModelFetchJobServiceTests
     [Fact]
     public async Task FetchModelsAsync_CreateJobCancelled_ReturnsSpecificMessage()
     {
-        // OperationCanceledException from CreateJobAsync gets a dedicated error message. The token itself is not
-        // cancelled: since spec 058 a cancelled token stops a Kiro fetch at the start lock, before CreateJobAsync.
+        // The request is cancelled while the Job is being created: a dedicated message and reason Cancelled.
+        using var cts = new CancellationTokenSource();
+        _fakeClient.OnCreateJob = _ => cts.Cancel();
         _fakeClient.FailNextCreateCancelled = true;
-        var service = CreateServiceWithFakeClient();
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore());
 
-        var (models, error, reason, _) = await service.FetchModelsAsync("kiro", CancellationToken.None);
+        var (models, error, reason, _) = await service.FetchModelsAsync("claude", cts.Token);
 
         error.Should().Contain("cancelled before the job could be created");
         reason.Should().Be(ModelFetchReasons.Cancelled);
         models.Should().BeEmpty();
         _fakeClient.DeletedJobCount.Should().Be(0);
+    }
+
+    // PR review: a client timeout surfaces as a cancellation while the request's token is live; it is a failed Job
+    // (502 with the reason), not the user's cancel (which stores nothing and ends the request).
+    [Fact]
+    public async Task FetchModelsAsync_CreateJobTimesOut_IsJobFailed_NotCancelled_Spec058S2()
+    {
+        _fakeClient.FailNextCreateCancelled = true;
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore());
+
+        var outcome = await service.FetchModelsAsync("claude", CancellationToken.None);
+
+        outcome.Reason.Should().Be(ModelFetchReasons.JobFailed);
+        outcome.Error.Should().StartWith("Failed to create fetch-models job: ");
+    }
+
+    [Fact]
+    public async Task FetchModelsAsync_KiroGateTimesOut_IsStartLock_NotCancelled_Spec058S2()
+    {
+        var gate = AgentStartGateFakes.AllowAll(onEnter: _ => throw new TaskCanceledException("Simulated client timeout"));
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore(), gate: gate);
+
+        var outcome = await service.FetchModelsAsync("kiro", CancellationToken.None);
+
+        outcome.Reason.Should().Be(ModelFetchReasons.StartLock);
+        outcome.Error.Should().Be("The agent start lock is busy. Try again.");
+        _fakeClient.CreatedJobCount.Should().Be(0);
     }
 
     [Fact]
@@ -680,14 +712,17 @@ public sealed class ModelFetchJobServiceTests
     [Fact]
     public async Task FetchModelsAsync_Cancellation_ReturnsError_NotThrows()
     {
-        SetupReceiverReturns([], "Fetch models was cancelled.");
+        // A cancelled Kiro fetch stops at the start lock: reason Cancelled (review-1 S2 stores nothing on it), no Job.
         var service = CreateServiceWithFakeClient();
         using var cts = new CancellationTokenSource();
         cts.Cancel();
-        var (models, error, _, _) = await service.FetchModelsAsync("kiro", cts.Token);
+        var (models, error, reason, _) = await service.FetchModelsAsync("kiro", cts.Token);
 
-        error.Should().NotBeNullOrEmpty();
+        reason.Should().Be(ModelFetchReasons.Cancelled);
+        error.Should().Be(ModelFetchJobService.CancelledText);
         models.Should().BeEmpty();
+        _fakeClient.CreatedJobCount.Should().Be(0);
+        _mockReceiver.Verify(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ── Non-kiro provider (no PVC required) ─────────────────────────
@@ -1247,6 +1282,22 @@ public sealed class ModelFetchJobServiceTests
         _fakeClient.DeletedJobCount.Should().Be(1);
     }
 
+    // PR review: a cancel while the pod is read ends the fetch as cancelled instead of waiting for the client timeout.
+    [Fact]
+    public async Task FetchModelsAsync_CancelledWhileReadingThePod_IsCancelled_Spec058S2()
+    {
+        SetupNotConnected();
+        using var cts = new CancellationTokenSource();
+        _fakeClient.OnListPods = cts.Cancel;
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore());
+
+        var outcome = await service.FetchModelsAsync("claude", cts.Token);
+
+        outcome.Reason.Should().Be(ModelFetchReasons.Cancelled);
+        outcome.Error.Should().Be(ModelFetchJobService.CancelledText);
+        _fakeClient.DeletedJobCount.Should().Be(1);
+    }
+
     // ── Test doubles ───
 
     // ── Fake k8s client ─────────────────────────────────────────────
@@ -1292,6 +1343,7 @@ public sealed class ModelFetchJobServiceTests
         public List<V1Secret> CreatedSecrets { get; } = [];
         public List<V1Pod> Pods { get; } = [];
         public bool FailListPods { get; set; }
+        public Action? OnListPods { get; set; }
         public string? LastPodSelector { get; private set; }
 
         public Task CreateJobAsync(V1Job job, string ns, CancellationToken ct = default)
@@ -1398,6 +1450,8 @@ public sealed class ModelFetchJobServiceTests
         public Task<V1PodList> ListPodsAsync(string ns, string labelSelector, CancellationToken ct = default)
         {
             LastPodSelector = labelSelector;
+            OnListPods?.Invoke();
+            ct.ThrowIfCancellationRequested();
             if (FailListPods) throw new InvalidOperationException("Simulated ListPods failure");
             return Task.FromResult(new V1PodList { Items = Pods.ToList() });
         }

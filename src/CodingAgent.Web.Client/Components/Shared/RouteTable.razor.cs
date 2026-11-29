@@ -119,10 +119,6 @@ public partial class RouteTable
         AfterProfileChanged(row);
     }
 
-    /// <summary>
-    /// Req 4.2, DD8: the models and light models of <paramref name="rows"/> that are not on their tool's stored list,
-    /// for the save confirmation.
-    /// </summary>
     /// <summary>Req 4.2: the save confirmation, e.g. "1 model is not on their tool's list: Default: x (Claude Code). Save anyway?".</summary>
     public static string ConfirmText(IReadOnlyList<UnlistedModel> unlisted)
     {
@@ -132,6 +128,24 @@ public partial class RouteTable
         return $"{subject} not on their tool's list: {rows}. Save anyway?";
     }
 
+    /// <summary>
+    /// Req 4.2: what a save still has to ask about. Null when the table may be saved: no unlisted model, or exactly
+    /// the ones the user <paramref name="confirmed"/>. Otherwise the current unlisted models, to ask about again
+    /// (a row edited after the confirmation appeared is never saved unasked).
+    /// </summary>
+    public static IReadOnlyList<UnlistedModel>? StillToConfirm(
+        IReadOnlyList<UnlistedModel> current, IReadOnlyList<UnlistedModel>? confirmed)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        if (current.Count == 0 || (confirmed is not null && current.SequenceEqual(confirmed)))
+            return null;
+        return current;
+    }
+
+    /// <summary>
+    /// Req 4.2, DD8: the models and light models of <paramref name="rows"/> that are not on their tool's stored list,
+    /// for the save confirmation.
+    /// </summary>
     public static IReadOnlyList<UnlistedModel> Unlisted(
         IEnumerable<RouteRow> rows, IReadOnlyList<UiRoutingProfile> profiles, IReadOnlyList<AgentModelList> lists)
     {

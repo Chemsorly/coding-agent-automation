@@ -187,11 +187,13 @@ public class AgentRoutingSectionComponentTests : BunitContext
     }
 
     [Fact]
-    public void AFailedUpdate_ShowsTheError_AndKeepsTheList_Spec058Req2_8()
+    public void AFailedUpdate_ShowsTheStoredError_AndKeepsTheList_Spec058Req2_8()
     {
+        const string error = "The model-fetch pod could not be scheduled: 0/3 nodes are available.";
         UseTemplatesAndLists(List("claude", "sonnet"));
         _modelLists.Setup(m => m.UpdateAsync("claude", It.IsAny<CancellationToken>()))
-            .ReturnsAsync(((AgentModelList?)null, "The model-fetch pod could not be scheduled: 0/3 nodes are available."));
+            .Callback(() => UseTemplatesAndLists(List("claude", "sonnet") with { LastError = error, LastErrorAt = Updated.AddHours(1) }))
+            .ReturnsAsync(((AgentModelList?)null, error));
         var cut = RenderSection();
 
         cut.Find("[data-testid='model-list-update-claude']").Click();
@@ -213,6 +215,23 @@ public class AgentRoutingSectionComponentTests : BunitContext
         cut.Find("[data-testid='model-list-update-claude']").Click();
 
         cut.WaitForAssertion(() => _statuses.Should().Contain(("An update of Claude Code models is running.", true)));
+    }
+
+    // PR review: a failure the API did not store (409, 400, auth) is not shown on the row as "Last update failed".
+    [Fact]
+    public void AnUnstoredFailure_ShowsOnlyTheStatus_NotARowError_Spec058Req2_9()
+    {
+        UseTemplatesAndLists(List("claude", "sonnet"));
+        _modelLists.Setup(m => m.UpdateAsync("claude", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(((AgentModelList?)null, "An update of Claude Code models is running."));
+        var cut = RenderSection();
+
+        cut.Find("[data-testid='model-list-update-claude']").Click();
+
+        cut.WaitForAssertion(() => _statuses.Should().Contain(("An update of Claude Code models is running.", true)));
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-claude']").Should().ContainSingle());
+        cut.FindAll("[data-testid='model-list-error-claude']").Should().BeEmpty();
+        _settings.Verify(s => s.GetAgentRoutingAsync(It.IsAny<CancellationToken>()), Times.Exactly(2), "the row reloads what the API stored");
     }
 
     [Fact]
@@ -288,5 +307,40 @@ public class AgentRoutingSectionComponentTests : BunitContext
 
         cut.FindAll("[data-testid='routing-save-confirm']").Should().BeEmpty();
         _saved.Should().NotBeNull();
+    }
+
+    // PR review: a clean Save after the confirmation appeared removes it.
+    [Fact]
+    public void ACleanSave_RemovesAnEarlierConfirmation_Spec058Req4_2()
+    {
+        UseTemplatesAndLists(List("claude", "sonnet"));
+        var cut = RenderSection();
+        cut.Find("[data-testid='routing-save']").Click();
+        cut.FindAll("[data-testid='routing-save-confirm']").Should().ContainSingle();
+
+        cut.Find("[data-testid='route-model-default']").Change("sonnet");
+        cut.Find("[data-testid='routing-save']").Click();
+
+        _saved!.Default.Should().Be(new AgentRoute(Claude.Id, "sonnet", "auto"));
+        cut.FindAll("[data-testid='routing-save-confirm']").Should().BeEmpty();
+    }
+
+    // PR review: "Save anyway" after another row became unlisted asks again and saves nothing.
+    [Fact]
+    public void SaveAnyway_AfterAnotherUnlistedEdit_AsksAgain_Spec058Req4_2()
+    {
+        UseTemplatesAndLists(List("claude", "sonnet"));
+        var cut = RenderSection();
+        cut.Find("[data-testid='routing-save']").Click();
+        cut.Find("[data-testid='route-set-triage']").Click();
+        cut.Find("[data-testid='route-model-triage']").Change("claude-made-up-2");
+
+        cut.Find("[data-testid='routing-save-confirm-button']").Click();
+
+        _saved.Should().BeNull("the new unlisted model was not confirmed");
+        cut.Find("[data-testid='routing-save-confirm']").TextContent.Should()
+            .Contain("2 models are not on their tool's list").And.Contain("claude-made-up-2");
+        cut.Find("[data-testid='routing-save-confirm-button']").Click();
+        _saved!.ByTaskType[WorkItemTaskType.Triage].Model.Should().Be("claude-made-up-2");
     }
 }

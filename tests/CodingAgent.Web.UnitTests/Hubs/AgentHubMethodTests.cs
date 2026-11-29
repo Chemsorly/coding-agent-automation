@@ -245,6 +245,23 @@ public sealed class AgentHubMethodTests
         _mockConsolidationOps.Verify(c => c.CompleteModelFetchRequestAsync(response, "caa-models-1a2b3c4d"), Times.Once);
     }
 
+    // Spec 058 T5, PR review: without a user or a NameIdentifier claim the caller id is null, so the result is ignored.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReportFetchModelsResult_WithoutTheCallersId_ForwardsNull_Spec058T5(bool userWithoutClaim)
+    {
+        var response = new FetchModelsResponse { RequestId = Guid.NewGuid().ToString(), Models = [] };
+        _hubCallerContext.Setup(c => c.User).Returns(userWithoutClaim
+            ? new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, "someone")], "test"))
+            : null);
+
+        await CreateHub().ReportFetchModelsResult(response);
+
+        _mockConsolidationOps.Verify(c => c.CompleteModelFetchRequestAsync(response, null), Times.Once);
+    }
+
     [Fact]
     public async Task ReportConsolidationComplete_ValidAgent_TransitionsToIdle()
     {

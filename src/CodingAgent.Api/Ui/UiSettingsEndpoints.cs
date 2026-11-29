@@ -124,7 +124,7 @@ internal static class UiSettingsEndpoints
     /// </summary>
     internal static async Task<IResult> SaveAgentRouting( // NOSONAR S107 — minimal API handler; the parameters are bound by the framework
         [FromBody] AgentRouting? routing, AgentRoutingStore store, IAgentProfileStore profiles, JobTemplateStore templates,
-        IDbContextFactory<PipelineDbContext> dbFactory, CredentialPauseStore pauses, AgentModelListStore modelLists,
+        IDbContextFactory<PipelineDbContext> dbFactory, CredentialPauseStore pauses, UnlistedModelLog unlistedLog,
         CancellationToken ct)
     {
         var allProfiles = await profiles.LoadAgentProfilesAsync(ct);
@@ -135,9 +135,8 @@ internal static class UiSettingsEndpoints
         await store.SaveAsync(routing!, ct);
         await ClearOperatorHoldsAsync(dbFactory, pauses, ct);
         // Spec 058 req 4.5: the API refuses no route for its model (D6); it logs the unlisted ones.
-        await UiModelListEndpoints.LogUnlistedAsync(
-            (toolOf, lists) => AgentModelLists.Unlisted(routing!, toolOf, lists), allProfiles, templates, modelLists,
-            Serilog.Log.Logger, ct);
+        await unlistedLog.LogAsync(
+            (toolOf, lists) => AgentModelLists.Unlisted(routing!, toolOf, lists), allProfiles, templates, null, ct);
         return TypedResults.Ok();
     }
 
@@ -264,7 +263,7 @@ internal static class UiSettingsEndpoints
     internal static async Task<IResult> SaveTemplate( // NOSONAR S107 — minimal API handler; the parameters are bound by the framework
         string projectId, [FromBody] PipelineJobTemplate template, IUserAccess access, IProjectStore store,
         IAgentProfileStore profiles, JobTemplateStore jobTemplates, IDbContextFactory<PipelineDbContext> dbFactory,
-        CredentialPauseStore pauses, AgentModelListStore modelLists, CancellationToken ct)
+        CredentialPauseStore pauses, UnlistedModelLog unlistedLog, CancellationToken ct)
     {
         access.DemandAdminister(projectId);
         if (!access.IsGlobalAdmin)
@@ -275,7 +274,7 @@ internal static class UiSettingsEndpoints
             template = ProjectAdminEdits.Apply(stored, template);
         }
 
-        var result = await ConfigEndpoints.SaveTemplate(projectId, template, store, profiles, jobTemplates, modelLists, ct);
+        var result = await ConfigEndpoints.SaveTemplate(projectId, template, store, profiles, jobTemplates, unlistedLog, ct);
         if (result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 })
             await ClearOperatorHoldsAsync(dbFactory, pauses, ct);
         return result;

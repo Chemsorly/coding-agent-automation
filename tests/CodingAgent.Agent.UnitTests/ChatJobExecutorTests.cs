@@ -558,6 +558,64 @@ public class ChatJobExecutorTests : IDisposable
         response.Error.Should().Be("Failed to list models: InvalidOperationException");
     }
 
+    // DD9: the agent's FetchModels span joins the update's trace through TRACEPARENT and carries the tool and count;
+    // a failure sets its error status. Spans are matched by this test's trace id.
+    private static async Task<System.Diagnostics.Activity> FetchModelsSpanAsync(ChatJobExecutor handler, string tool)
+    {
+        var traceId = System.Diagnostics.ActivityTraceId.CreateRandom();
+        var parentSpan = System.Diagnostics.ActivitySpanId.CreateRandom();
+        var spans = new System.Collections.Concurrent.ConcurrentBag<System.Diagnostics.Activity>();
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == CodingAgent.Pipeline.Telemetry.PipelineTelemetry.SourceName,
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = a => { if (a.TraceId == traceId) spans.Add(a); },
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+        var previous = Environment.GetEnvironmentVariable("TRACEPARENT");
+        Environment.SetEnvironmentVariable("TRACEPARENT", $"00-{traceId}-{parentSpan}-01");
+        try
+        {
+            await handler.ListModelsAsync(new FetchModelsRequest { RequestId = "r-span", Tool = tool });
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("TRACEPARENT", previous);
+        }
+
+        var span = spans.Should().ContainSingle(a => a.DisplayName == "FetchModels").Which;
+        span.ParentSpanId.Should().Be(parentSpan, "the span joins the update's ModelList.Update span");
+        span.GetTagItem("gen_ai.provider.name").Should().Be(tool);
+        return span;
+    }
+
+    [Fact]
+    public async Task ListModelsAsync_Succeeding_EmitsAFetchModelsSpanUnderTheTraceParent_WithTheCount_Spec058DD9()
+    {
+        var (handler, _, _) = CreateHandler(
+            modelLister: Returning("sonnet", "claude-sonnet-5-5"), providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.ClaudeCode);
+
+        var span = await FetchModelsSpanAsync(handler, "claude");
+
+        span.GetTagItem("model_list.count").Should().Be(2);
+        span.Status.Should().Be(System.Diagnostics.ActivityStatusCode.Unset);
+    }
+
+    [Fact]
+    public async Task ListModelsAsync_Failing_SetsTheSpansErrorStatus_Spec058DD9()
+    {
+        var (handler, _, _) = CreateHandler(
+            modelLister: new FakeLister(_ => throw new CodingAgent.Pipeline.Interfaces.AgentModelListException("No OpenCode config in the pod")),
+            providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.OpenCode);
+
+        var span = await FetchModelsSpanAsync(handler, "opencode");
+
+        span.Status.Should().Be(System.Diagnostics.ActivityStatusCode.Error);
+        span.StatusDescription.Should().Be("No OpenCode config in the pod");
+        span.GetTagItem("model_list.count").Should().BeNull();
+    }
+
     // Req 1.2, DV2: the agent caps its answer below the hub's 128 KB limit.
     [Fact]
     public async Task ListModelsAsync_400Models_Sends300_Spec058Req1_2()

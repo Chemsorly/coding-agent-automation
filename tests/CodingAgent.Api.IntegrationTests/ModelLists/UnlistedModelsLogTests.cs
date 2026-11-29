@@ -64,6 +64,23 @@ public sealed class UnlistedModelsLogTests
         _events.Should().BeEmpty("sonnet is listed and OpenCode has no list");
     }
 
+    // A failing check never fails the save: it is logged as a warning and swallowed.
+    [Fact]
+    public async Task AFailingCheck_IsAWarning_AndNeverThrows_Spec058Req4_5()
+    {
+        await StoreAsync("claude", "sonnet");
+
+        var act = () => UiModelListEndpoints.LogUnlistedAsync(
+            (_, _) => throw new InvalidOperationException("broken"), Profiles, Templates, _lists,
+            AgentRoutingTestSupport.Logger(_events), CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+        var log = _events.Should().ContainSingle().Which;
+        log.Level.Should().Be(LogEventLevel.Warning);
+        log.MessageTemplate.Text.Should().Be("Could not check the saved routing against the model lists");
+        log.Exception.Should().BeOfType<InvalidOperationException>();
+    }
+
     [Fact]
     public async Task RepositoryRows_LogWithTheTemplateId_Spec058DD9()
     {

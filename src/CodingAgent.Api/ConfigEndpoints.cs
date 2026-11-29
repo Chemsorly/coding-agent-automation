@@ -390,7 +390,7 @@ public static class ConfigEndpoints
         IProjectStore store,
         IAgentProfileStore profiles,
         JobTemplateStore jobTemplates,
-        AgentModelListStore modelLists,
+        Ui.UnlistedModelLog unlistedLog,
         CancellationToken ct)
     {
         if (await store.GetProjectByIdAsync(projectId, ct) is not { } project)
@@ -426,9 +426,9 @@ public static class ConfigEndpoints
         if (bodyNamesRoutes && result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 })
         {
             var saved = template;
-            await Ui.UiModelListEndpoints.LogUnlistedAsync(
+            await unlistedLog.LogAsync(
                 (toolOf, lists) => AgentModelLists.Unlisted(saved.AgentRoutes, toolOf, lists), allProfiles, jobTemplates,
-                modelLists, Log.ForContext("TemplateId", saved.Id), ct);
+                saved.Id, ct);
         }
         return result;
     }
