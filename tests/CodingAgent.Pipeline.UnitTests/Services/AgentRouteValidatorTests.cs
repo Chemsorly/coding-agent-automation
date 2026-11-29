@@ -101,16 +101,26 @@ public class AgentRouteValidatorTests
     [InlineData("claude-opus-4-8")]
     [InlineData("anthropic/claude-sonnet-4.6")]
     [InlineData("gpt_5")]
+    [InlineData("x:free")] // spec 058 req 7.1, DD12
+    [InlineData("openrouter/qwen/qwen3-coder:free")] // spec 058 req 7.1
     public void ValidateModel_ValidModels_HaveNoErrors(string model)
         => AgentRouteValidator.ValidateModel("Default", model).Should().BeEmpty();
+
+    // Spec 058 req 7.1, DD12: ':' is the only character added; spaces and '@' stay refused.
+    [Theory]
+    [InlineData("a b")]
+    [InlineData("a@b")]
+    public void ValidateModel_SpaceOrAt_IsRefused_WithTheMessageNamingColon_Spec058Req7_1(string model)
+        => AgentRouteValidator.ValidateModel("Default", model)
+            .Should().Equal("Default: model may contain only letters, digits, '.', '_', '-', '/' and ':'");
 
     [Theory]
     [InlineData(null, "Default: model is required (auto lets the tool choose)")]
     [InlineData("", "Default: model is required (auto lets the tool choose)")]
     [InlineData("   ", "Default: model is required (auto lets the tool choose)")]
-    [InlineData("opus; rm -rf /", "Default: model may contain only letters, digits, '.', '_', '-' and '/'")]
-    [InlineData("$(whoami)", "Default: model may contain only letters, digits, '.', '_', '-' and '/'")]
-    [InlineData("claude opus", "Default: model may contain only letters, digits, '.', '_', '-' and '/'")]
+    [InlineData("opus; rm -rf /", "Default: model may contain only letters, digits, '.', '_', '-', '/' and ':'")]
+    [InlineData("$(whoami)", "Default: model may contain only letters, digits, '.', '_', '-', '/' and ':'")]
+    [InlineData("claude opus", "Default: model may contain only letters, digits, '.', '_', '-', '/' and ':'")]
     public void ValidateModel_InvalidModels_AreRefused_Req10_5(string? model, string error)
         => AgentRouteValidator.ValidateModel("Default", model).Should().Equal(error);
 
@@ -158,7 +168,7 @@ public class AgentRouteValidatorTests
         var route = AgentRoutingTestData.Route("profile-claude", "opus", "high") with { LightModel = "not a model!" };
 
         AgentRouteValidator.ValidateRoute("Implementation", route, Profiles, Tools)
-            .Should().Equal("Implementation (light): model may contain only letters, digits, '.', '_', '-' and '/'");
+            .Should().Equal("Implementation (light): model may contain only letters, digits, '.', '_', '-', '/' and ':'");
     }
 
     [Fact]
@@ -215,9 +225,9 @@ public class AgentRouteValidatorTests
         var route = AgentRoutingTestData.Route("profile-kiro", "bad model", "xhigh") with { LightModel = "bad light", LightEffort = "xhigh" };
 
         AgentRouteValidator.ValidateRoute("Default", route, Profiles, Tools).Should().Equal(
-            "Default: model may contain only letters, digits, '.', '_', '-' and '/'",
+            "Default: model may contain only letters, digits, '.', '_', '-', '/' and ':'",
             "Default: Kiro does not accept effort 'xhigh' (use auto, low, medium, high, max)",
-            "Default (light): model may contain only letters, digits, '.', '_', '-' and '/'",
+            "Default (light): model may contain only letters, digits, '.', '_', '-', '/' and ':'",
             "Default (light): Kiro does not accept effort 'xhigh' (use auto, low, medium, high, max)");
     }
 
@@ -250,7 +260,7 @@ public class AgentRouteValidatorTests
         table = table with { Default = table.Default! with { LightModel = "bad light" } };
 
         AgentRouteValidator.ValidateImport(table, Profiles, Tools)
-            .Should().Equal("Default (light): model may contain only letters, digits, '.', '_', '-' and '/'");
+            .Should().Equal("Default (light): model may contain only letters, digits, '.', '_', '-', '/' and ':'");
     }
 
     [Fact]

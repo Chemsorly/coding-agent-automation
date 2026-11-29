@@ -632,6 +632,13 @@ public sealed record FetchModelsRequest
 {
     [Key(0)]
     public required string RequestId { get; init; }
+
+    /// <summary>
+    /// Spec 058 req 2.4, DD5: the tool whose models to list (<c>kiro</c>, <c>claude</c>, <c>opencode</c>); null = kiro
+    /// (an API before spec 058).
+    /// </summary>
+    [Key(1)]
+    public string? Tool { get; init; }
 }
 
 /// <summary>

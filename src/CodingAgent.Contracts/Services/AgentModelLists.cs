@@ -1,0 +1,197 @@
+using System.Text;
+using CodingAgent.Pipeline.Models;
+
+namespace CodingAgent.Pipeline.Services;
+
+/// <summary>A route's model that is not on its tool's stored list (spec 058 req 4.2, 8.3).</summary>
+/// <param name="Row">The row label: <c>Default</c>, a task type name, with <c> (light)</c> for the light model.</param>
+/// <param name="Tool">The tool id of the row's profile.</param>
+/// <param name="Model">The model the row names.</param>
+public sealed record UnlistedModel(string Row, string Tool, string Model);
+
+/// <summary>
+/// Spec 058 DD2: the pure rules of the per-tool model lists. The agent and the API apply <see cref="Normalize"/> to a
+/// tool's answer; the web pages and the API's save log use the rest. A list that never updated
+/// (<see cref="AgentModelList.UpdatedAt"/> null) counts as no list.
+/// </summary>
+public static class AgentModelLists
+{
+    private const string Ellipsis = "…";
+
+    /// <summary>
+    /// Req 1.2: the entries of a tool's answer, in the order reported. Names are trimmed; blank names, <c>auto</c>,
+    /// <c>default</c>, names <see cref="AgentRouteValidator.ValidateModel"/> refuses and ordinal duplicates are dropped.
+    /// Labels lose control characters and are cut to <see cref="AgentModelList.MaxLabelLength"/>. At most
+    /// <see cref="AgentModelList.MaxEntries"/> entries and <see cref="AgentModelList.MaxTotalUtf8Bytes"/> bytes of names
+    /// and labels are kept; <paramref name="dropped"/> counts every reported model not kept.
+    /// </summary>
+    public static IReadOnlyList<AgentModelEntry> Normalize(IEnumerable<AgentModelInfo> reported, out int dropped)
+    {
+        ArgumentNullException.ThrowIfNull(reported);
+        var entries = new List<AgentModelEntry>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var bytes = 0;
+        var full = false;
+        dropped = 0;
+        foreach (var info in reported)
+        {
+            var name = info?.ModelId?.Trim() ?? "";
+            if (full || !IsEntryName(name) || seen.Contains(name))
+            {
+                dropped++;
+                continue;
+            }
+
+            var label = CleanLabel(info!.Description);
+            var size = Encoding.UTF8.GetByteCount(name) + (label is null ? 0 : Encoding.UTF8.GetByteCount(label));
+            if (entries.Count >= AgentModelList.MaxEntries || bytes + size > AgentModelList.MaxTotalUtf8Bytes)
+            {
+                full = true;
+                dropped++;
+                continue;
+            }
+
+            seen.Add(name);
+            bytes += size;
+            entries.Add(new AgentModelEntry(name, label));
+        }
+
+        return entries;
+    }
+
+    /// <summary>True when <paramref name="list"/> holds the result of a successful update.</summary>
+    public static bool HasList(AgentModelList? list) => list?.UpdatedAt is not null;
+
+    /// <summary>
+    /// Req 4.1, D6: true when <paramref name="model"/> is blank, <c>auto</c>, or an entry of <paramref name="list"/>
+    /// (ordinal), and when there is no list.
+    /// </summary>
+    public static bool IsListed(AgentModelList? list, string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model) || IsAuto(model) || !HasList(list))
+            return true;
+        return list!.Entries.Any(e => string.Equals(e.Name, model, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Req 4.3: the part after the first <c>/</c> when there is one, lower-cased, letters and digits only
+    /// (<c>claude-sonnet-4-6</c>, <c>claude-sonnet-4.6</c> and <c>anthropic/claude-sonnet-4-6</c> give
+    /// <c>claudesonnet46</c>).
+    /// </summary>
+    public static string ComparisonKey(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        var slash = name.IndexOf('/', StringComparison.Ordinal);
+        var rest = slash >= 0 ? name[(slash + 1)..] : name;
+        var key = new StringBuilder(rest.Length);
+        foreach (var c in rest)
+        {
+            if (char.IsLetterOrDigit(c))
+                key.Append(char.ToLowerInvariant(c));
+        }
+
+        return key.ToString();
+    }
+
+    /// <summary>
+    /// Req 4.3, D7: the one entry of <paramref name="target"/> whose <see cref="ComparisonKey"/> equals
+    /// <paramref name="model"/>'s; null for no list, a blank or <c>auto</c> model, and zero or several matches.
+    /// </summary>
+    public static string? CarryOver(string? model, AgentModelList? target)
+    {
+        if (string.IsNullOrWhiteSpace(model) || IsAuto(model) || !HasList(target))
+            return null;
+        var key = ComparisonKey(model);
+        if (key.Length == 0)
+            return null;
+        var matches = target!.Entries.Where(e => ComparisonKey(e.Name) == key).Take(2).ToList();
+        return matches.Count == 1 ? matches[0].Name : null;
+    }
+
+    /// <summary>
+    /// Req 4.2, 4.5: the models and light models of the global table that are not on the list of their profile's tool.
+    /// <paramref name="toolOfProfile"/> gives a profile id's tool id (null when unknown). A tool without a list adds
+    /// nothing.
+    /// </summary>
+    public static IReadOnlyList<UnlistedModel> Unlisted(
+        AgentRouting routing, Func<string, string?> toolOfProfile, IReadOnlyList<AgentModelList> lists)
+    {
+        ArgumentNullException.ThrowIfNull(routing);
+        var result = new List<UnlistedModel>();
+        if (routing.Default is not null)
+            AddUnlisted(result, AgentRouteLabels.DefaultRow, routing.Default, toolOfProfile, lists);
+        result.AddRange(Unlisted(routing.ByTaskType, toolOfProfile, lists));
+        return result;
+    }
+
+    /// <summary>
+    /// Req 4.2: <see cref="Unlisted(AgentRouting, Func{string, string?}, IReadOnlyList{AgentModelList})"/> for a
+    /// repository's rows, in the order the routing tables list task types.
+    /// </summary>
+    public static IReadOnlyList<UnlistedModel> Unlisted(
+        IReadOnlyDictionary<WorkItemTaskType, AgentRoute>? rows,
+        Func<string, string?> toolOfProfile,
+        IReadOnlyList<AgentModelList> lists)
+    {
+        ArgumentNullException.ThrowIfNull(toolOfProfile);
+        ArgumentNullException.ThrowIfNull(lists);
+        var result = new List<UnlistedModel>();
+        if (rows is null)
+            return result;
+        foreach (var (taskType, route) in rows.OrderBy(r => Order(r.Key)).ThenBy(r => (int)r.Key))
+            AddUnlisted(result, AgentRouteLabels.TaskType(taskType), route, toolOfProfile, lists);
+        return result;
+    }
+
+    private static void AddUnlisted(
+        List<UnlistedModel> result, string label, AgentRoute route, Func<string, string?> toolOfProfile,
+        IReadOnlyList<AgentModelList> lists)
+    {
+        var tool = toolOfProfile(route.ProfileId);
+        if (string.IsNullOrEmpty(tool))
+            return;
+        var list = lists.FirstOrDefault(l => string.Equals(l.Tool, tool, StringComparison.OrdinalIgnoreCase));
+        if (!IsListed(list, route.Model))
+            result.Add(new UnlistedModel(label, tool, route.Model));
+        if (!IsListed(list, route.LightModel))
+            result.Add(new UnlistedModel($"{label} (light)", tool, route.LightModel!));
+    }
+
+    private static int Order(WorkItemTaskType taskType)
+    {
+        for (var i = 0; i < AgentRouteLabels.TaskTypes.Count; i++)
+        {
+            if (AgentRouteLabels.TaskTypes[i] == taskType)
+                return i;
+        }
+
+        return int.MaxValue;
+    }
+
+    private static bool IsAuto(string model) => string.Equals(model.Trim(), AgentToolCatalog.Auto, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsEntryName(string name) =>
+        name.Length > 0
+        && !IsAuto(name)
+        && !string.Equals(name, "default", StringComparison.OrdinalIgnoreCase)
+        && AgentRouteValidator.ValidateModel("", name).Count == 0;
+
+    private static string? CleanLabel(string? description)
+    {
+        if (string.IsNullOrEmpty(description))
+            return null;
+        var text = new StringBuilder(description.Length);
+        foreach (var c in description)
+        {
+            if (!char.IsControl(c))
+                text.Append(c);
+        }
+
+        var label = text.ToString().Trim();
+        if (label.Length == 0)
+            return null;
+        return label.Length > AgentModelList.MaxLabelLength
+            ? label[..(AgentModelList.MaxLabelLength - 1)] + Ellipsis
+            : label;
+    }
+}

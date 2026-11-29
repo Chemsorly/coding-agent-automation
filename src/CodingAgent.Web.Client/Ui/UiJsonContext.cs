@@ -23,6 +23,8 @@ namespace CodingAgent.Web.Ui;
 [JsonSerializable(typeof(AgentProfile))]
 [JsonSerializable(typeof(UiAgentProfilesPage))]
 [JsonSerializable(typeof(UiAgentRoutingPage))]
+[JsonSerializable(typeof(AgentModelList))]
+[JsonSerializable(typeof(AgentModelEntry))]
 [JsonSerializable(typeof(AgentRouting))]
 [JsonSerializable(typeof(UiAgentCapacityPage))]
 [JsonSerializable(typeof(AgentCapacityLimits))]

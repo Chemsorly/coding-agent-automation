@@ -23,7 +23,11 @@ public sealed record UiRoutingProfile(string Id, string Name, string Tool, strin
 public sealed record UiAgentRoutingPage(
     AgentRouting Routing,
     IReadOnlyList<UiRoutingProfile> Profiles,
-    IReadOnlyList<UiJobTemplate> JobTemplates);
+    IReadOnlyList<UiJobTemplate> JobTemplates)
+{
+    /// <summary>Spec 058 req 1.5, DD8: the stored model list of every tool that has one.</summary>
+    public IReadOnlyList<AgentModelList> ModelLists { get; init; } = [];
+}
 
 /// <summary>
 /// The Agent Profiles page (<c>GET /api/ui/settings/agent-profiles</c>, admin): the profiles, MCP server secrets

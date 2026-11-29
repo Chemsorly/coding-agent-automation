@@ -1170,6 +1170,17 @@ public class ClaudeCodeAgentProviderTests : IDisposable
             .Should().NotContain("--model").And.NotContain("--effort");
     }
 
+    // Spec 058 req 7.1, DD12: a model with ':' is one process argument after --model.
+    [Fact]
+    public void BuildArguments_ModelWithColon_IsOneArgument_Spec058Req7_1()
+    {
+        var args = ClaudeCodeAgentProvider.BuildArguments("x:y", AgentEffortLevel.Auto, null, null);
+
+        var index = args.ToList().IndexOf("--model");
+        index.Should().BeGreaterThanOrEqualTo(0);
+        args[index + 1].Should().Be("x:y");
+    }
+
     [Fact]
     public void BuildArguments_AllOptions_InOrder()
     {

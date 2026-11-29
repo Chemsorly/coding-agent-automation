@@ -45,6 +45,12 @@ public sealed class AgentResult
     public decimal? Cost { get; init; }
 
     /// <summary>
+    /// Spec 058 req 6.1, 6.2, DD9: the model the tool reported it ran (Claude Code's <c>system</c>/<c>init</c> event),
+    /// which may differ from the requested one when a restriction applied; null when the tool reports none.
+    /// </summary>
+    public string? ReportedModel { get; init; }
+
+    /// <summary>
     /// Further usage the provider reports for this invocation (turns, billing mode, per-model
     /// breakdown, rate limits), or null when the provider reports none.
     /// </summary>
