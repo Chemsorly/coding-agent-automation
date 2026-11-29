@@ -194,8 +194,10 @@ internal static class UiProviderEndpoints
     /// <summary>GET …/models — the models the agent CLI offers; 502 with the reason as a JSON string when the fetch fails.</summary>
     internal static async Task<IResult> GetModels(ModelFetchJobService fetchService, CancellationToken ct)
     {
-        var (models, error) = await fetchService.FetchModelsAsync(JobTemplateProviderType.Kiro, ct);
-        return error is null ? TypedResults.Ok(models) : TypedResults.Json(error, statusCode: StatusCodes.Status502BadGateway);
+        var outcome = await fetchService.FetchModelsAsync(JobTemplateProviderType.Kiro, ct);
+        return outcome.Error is null
+            ? TypedResults.Ok(outcome.Models)
+            : TypedResults.Json(outcome.Error, statusCode: StatusCodes.Status502BadGateway);
     }
 
     private const string InstallationIdMessage = "Installation ID must be a valid number.";

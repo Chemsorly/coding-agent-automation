@@ -54,6 +54,7 @@ public static class ApiChatDispatchServiceExtensions
                 sp.GetRequiredService<DispatchServiceOptions>(),
                 sp.GetRequiredService<IPipelineConfigStore>(),
                 sp.GetRequiredService<ModelFetchService>(),
+                sp.GetRequiredService<IAgentStartGate>(),
                 Logger: Log.Logger)));
 
         // ── ChatJobDispatcher — on-demand ephemeral chat pod dispatch ────────────────────────

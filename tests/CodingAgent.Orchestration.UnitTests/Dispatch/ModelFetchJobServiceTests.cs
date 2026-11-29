@@ -8,6 +8,8 @@ using CodingAgent.Pipeline.Models;
 using Moq;
 using k8s.Models;
 using Serilog;
+using System.Diagnostics;
+using CodingAgent.Web.TestUtilities;
 
 namespace CodingAgent.Orchestration.UnitTests.Dispatch;
 
@@ -82,6 +84,7 @@ public sealed class ModelFetchJobServiceTests
             Options: options ?? new DispatchServiceOptions { Namespace = "test-ns", AgentApiKeyValue = "test-master-key" },
             ConfigStore: _configStore.Object,
             ModelFetchReceiver: _modelFetchReceiver.Object,
+            Gate: AgentStartGateFakes.AllowAll(_kubeClient.Object, "test-ns"),
             PollTimeoutSecondsOverride: 1,
             PollIntervalMs: 1,
             Logger: Serilog.Log.Logger);
@@ -104,7 +107,7 @@ public sealed class ModelFetchJobServiceTests
         SetupConfigStore();
         var service = CreateService(templateStore: JobTemplateStore.CreateEmpty());
 
-        var (models, error) = await service.FetchModelsAsync("opencode", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("opencode", CancellationToken.None);
 
         models.Should().BeEmpty();
         error.Should().Contain("No job template found", "error message must name the missing template");
@@ -121,7 +124,7 @@ public sealed class ModelFetchJobServiceTests
         SetupConfigStore();
         var service = CreateService(templateStore: JobTemplateStore.CreateEmpty());
 
-        var (_, error) = await service.FetchModelsAsync("kiro", CancellationToken.None);
+        var (_, error, _, _) = await service.FetchModelsAsync("kiro", CancellationToken.None);
 
         error.Should().Contain("kiro");
     }
@@ -141,7 +144,7 @@ public sealed class ModelFetchJobServiceTests
         };
         var service = CreateService(options: options, templateStore: templateStore);
 
-        var (models, error) = await service.FetchModelsAsync("kiro", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("kiro", CancellationToken.None);
 
         models.Should().BeEmpty();
         error.Should().Contain("PVC", "error must explain PVC is required for kiro");
@@ -165,7 +168,7 @@ public sealed class ModelFetchJobServiceTests
 
         var service = CreateService(templateStore: templateStore);
 
-        var (models, error) = await service.FetchModelsAsync("opencode", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("opencode", CancellationToken.None);
 
         models.Should().BeEmpty();
         error.Should().Contain("Failed to create fetch-models job");
@@ -205,7 +208,7 @@ public sealed class ModelFetchJobServiceTests
 
         var service = CreateService(templateStore: templateStore);
 
-        var (models, error) = await service.FetchModelsAsync("opencode", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("opencode", CancellationToken.None);
 
         models.Should().BeEmpty();
         error.Should().Contain("cancelled", "cancellation during job create must be surfaced as an error message");
@@ -237,11 +240,11 @@ public sealed class ModelFetchJobServiceTests
         _modelFetchReceiver
             .Setup(r => r.WaitAndFetchAsync(
                 It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(((IReadOnlyList<AgentModelInfo>)expectedModels, (string?)null));
+            .ReturnsAsync(ModelFetchReceiveResult.Success(expectedModels));
 
         var service = CreateService(templateStore: templateStore);
 
-        var (models, error) = await service.FetchModelsAsync("opencode", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("opencode", CancellationToken.None);
 
         models.Should().HaveCount(2);
         models[0].ModelId.Should().Be("gpt-4o");
@@ -271,7 +274,7 @@ public sealed class ModelFetchJobServiceTests
             .Returns(Task.CompletedTask);
         _modelFetchReceiver
             .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(((IReadOnlyList<AgentModelInfo>)Array.Empty<AgentModelInfo>(), (string?)null));
+            .ReturnsAsync(ModelFetchReceiveResult.Success([]));
 
         var service = CreateService(templateStore: templateStore);
 
@@ -305,7 +308,7 @@ public sealed class ModelFetchJobServiceTests
 
         var service = CreateService(templateStore: templateStore);
 
-        var (models, error) = await service.FetchModelsAsync("opencode", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("opencode", CancellationToken.None);
 
         models.Should().BeEmpty();
         error.Should().Contain("agent key");
@@ -323,7 +326,7 @@ public sealed class ModelFetchJobServiceTests
             options: new DispatchServiceOptions { Namespace = "test-ns" },
             templateStore: BuildStoreWith(SampleTemplate));
 
-        var (models, error) = await service.FetchModelsAsync("opencode", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("opencode", CancellationToken.None);
 
         models.Should().BeEmpty();
         error.Should().Contain("AGENT_API_KEY");
@@ -352,11 +355,11 @@ public sealed class ModelFetchJobServiceTests
         _modelFetchReceiver
             .Setup(r => r.WaitAndFetchAsync(
                 It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(((IReadOnlyList<AgentModelInfo>)[], "Timed out waiting for agent"));
+            .ReturnsAsync(ModelFetchReceiveResult.Failed(ModelFetchFailure.NoAnswer, "Timed out waiting for agent"));
 
         var service = CreateService(templateStore: templateStore);
 
-        var (models, error) = await service.FetchModelsAsync("opencode", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("opencode", CancellationToken.None);
 
         models.Should().BeEmpty();
         error.Should().Be("Timed out waiting for agent");
@@ -384,7 +387,7 @@ public sealed class ModelFetchJobServiceTests
         _modelFetchReceiver
             .Setup(r => r.WaitAndFetchAsync(
                 It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(((IReadOnlyList<AgentModelInfo>)expectedModels, (string?)null));
+            .ReturnsAsync(ModelFetchReceiveResult.Success(expectedModels));
 
         var service = CreateService(templateStore: templateStore);
 
@@ -392,7 +395,7 @@ public sealed class ModelFetchJobServiceTests
 
         await act.Should().NotThrowAsync("cleanup failure must not propagate");
 
-        var (models, error) = await service.FetchModelsAsync("opencode", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("opencode", CancellationToken.None);
         error.Should().BeNull("successful fetch result must survive cleanup failure");
     }
 
@@ -422,7 +425,7 @@ public sealed class ModelFetchJobServiceTests
     {
         SetupReceiverReturns(TwoModels, null);
         var service = CreateServiceWithFakeClient();
-        var (models, error) = await service.FetchModelsAsync("kiro", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("kiro", CancellationToken.None);
 
         error.Should().BeNull();
         models.Should().HaveCount(2);
@@ -593,7 +596,7 @@ public sealed class ModelFetchJobServiceTests
             KiroPvcPool = []
         };
         var service = CreateServiceWithFakeClient(options: options);
-        var (models, error) = await service.FetchModelsAsync("kiro", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("kiro", CancellationToken.None);
 
         error.Should().Contain("credential");
         models.Should().BeEmpty();
@@ -607,7 +610,7 @@ public sealed class ModelFetchJobServiceTests
         // and no delete must be attempted (there's no job to delete).
         _fakeClient.FailNextCreate = new InvalidOperationException("k8s API unavailable");
         var service = CreateServiceWithFakeClient();
-        var (models, error) = await service.FetchModelsAsync("kiro", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("kiro", CancellationToken.None);
 
         error.Should().Contain("Failed to create fetch-models job");
         models.Should().BeEmpty();
@@ -620,15 +623,15 @@ public sealed class ModelFetchJobServiceTests
     [Fact]
     public async Task FetchModelsAsync_CreateJobCancelled_ReturnsSpecificMessage()
     {
-        // OperationCanceledException from CreateJobAsync gets a dedicated error message.
-        using var cts = new CancellationTokenSource();
-        cts.Cancel();
+        // OperationCanceledException from CreateJobAsync gets a dedicated error message. The token itself is not
+        // cancelled: since spec 058 a cancelled token stops a Kiro fetch at the start lock, before CreateJobAsync.
         _fakeClient.FailNextCreateCancelled = true;
         var service = CreateServiceWithFakeClient();
 
-        var (models, error) = await service.FetchModelsAsync("kiro", cts.Token);
+        var (models, error, reason, _) = await service.FetchModelsAsync("kiro", CancellationToken.None);
 
         error.Should().Contain("cancelled before the job could be created");
+        reason.Should().Be(ModelFetchReasons.Cancelled);
         models.Should().BeEmpty();
         _fakeClient.DeletedJobCount.Should().Be(0);
     }
@@ -638,7 +641,7 @@ public sealed class ModelFetchJobServiceTests
     {
         SetupReceiverReturns([], "Agent timed out connecting");
         var service = CreateServiceWithFakeClient();
-        var (models, error) = await service.FetchModelsAsync("kiro", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("kiro", CancellationToken.None);
 
         error.Should().Be("Agent timed out connecting");
         models.Should().BeEmpty();
@@ -654,7 +657,7 @@ public sealed class ModelFetchJobServiceTests
             .ThrowsAsync(new InvalidOperationException("hub transport error"));
         var service = CreateServiceWithFakeClient();
 
-        var (models, error) = await service.FetchModelsAsync("kiro", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("kiro", CancellationToken.None);
 
         error.Should().Contain("Unexpected error");
         error.Should().Contain("hub transport error");
@@ -668,7 +671,7 @@ public sealed class ModelFetchJobServiceTests
         SetupReceiverReturns(TwoModels, null);
         _fakeClient.FailNextDelete = true;
         var service = CreateServiceWithFakeClient();
-        var (models, error) = await service.FetchModelsAsync("kiro", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("kiro", CancellationToken.None);
 
         error.Should().BeNull("cleanup failure must not propagate as a fetch error");
         models.Should().HaveCount(2);
@@ -681,134 +684,10 @@ public sealed class ModelFetchJobServiceTests
         var service = CreateServiceWithFakeClient();
         using var cts = new CancellationTokenSource();
         cts.Cancel();
-        var (models, error) = await service.FetchModelsAsync("kiro", cts.Token);
+        var (models, error, _, _) = await service.FetchModelsAsync("kiro", cts.Token);
 
         error.Should().NotBeNullOrEmpty();
         models.Should().BeEmpty();
-    }
-
-    // ── PVC selection logic ─────────────────────────────────────────
-
-    [Fact]
-    public async Task FetchModelsAsync_AllPvcsClaimedByActiveJobs_FallsBackToFirstPvc()
-    {
-        // When all PVCs are claimed, log a warning and fall back to KiroPvcPool[0].
-        // This is the RWX path (volumes support concurrent access).
-        SetupReceiverReturns(TwoModels, null);
-        _fakeClient.ConfigureRunningJobsWithPvcs(["caa-kiro-data-0", "caa-kiro-data-1"]);
-        var service = CreateServiceWithFakeClient();
-
-        var (models, error) = await service.FetchModelsAsync("kiro", CancellationToken.None);
-
-        error.Should().BeNull("fallback to KiroPvcPool[0] should succeed");
-        var job = _fakeClient.LastCreatedJob!;
-        var vols0 = job.Spec.Template.Spec.Volumes;
-        vols0.Should().Contain(v => v.PersistentVolumeClaim != null && v.PersistentVolumeClaim.ClaimName == "caa-kiro-data-0",
-            "fallback must use the first PVC in the pool");
-    }
-
-    [Fact]
-    public async Task FetchModelsAsync_CompletedJobsDoNotHoldPvc_FirstPvcAvailable()
-    {
-        // Jobs carrying a Complete=True or Failed=True condition (IsTerminal returns true)
-        // do NOT hold their PVC. A pending job (Active=0, no terminal condition) still holds it —
-        // see FetchModelsAsync_PendingJobHoldsPvc_SecondPvcSelected.
-        SetupReceiverReturns(TwoModels, null);
-        _fakeClient.ConfigureInactiveJobsWithPvcs(["caa-kiro-data-0"]);
-        var service = CreateServiceWithFakeClient();
-
-        await service.FetchModelsAsync("kiro", CancellationToken.None);
-
-        var job2 = _fakeClient.LastCreatedJob!;
-        job2.Spec.Template.Spec.Volumes
-            .Should().Contain(v => v.PersistentVolumeClaim != null && v.PersistentVolumeClaim.ClaimName == "caa-kiro-data-0",
-                "completed jobs (with Complete=True condition) must not block PVC selection");
-    }
-
-    [Fact]
-    public async Task FetchModelsAsync_PendingJobHoldsPvc_SecondPvcSelected()
-    {
-        // A job with Active=0 and no Complete/Failed condition (pod pending scheduling)
-        // holds its PVC under the shared AgentJobPvcs IsTerminal rule.
-        // The first PVC is held, so the second must be selected.
-        SetupReceiverReturns(TwoModels, null);
-        _fakeClient.ConfigurePendingJobsWithPvcs(["caa-kiro-data-0"]);
-        var service = CreateServiceWithFakeClient();
-
-        await service.FetchModelsAsync("kiro", CancellationToken.None);
-
-        var job = _fakeClient.LastCreatedJob!;
-        job.Spec.Template.Spec.Volumes
-            .Should().Contain(v => v.PersistentVolumeClaim != null &&
-                                   v.PersistentVolumeClaim.ClaimName == "caa-kiro-data-1",
-                "a Job with Active=0 and no terminal condition holds its PVC; second PVC must be selected");
-    }
-
-    [Fact]
-    public async Task FetchModelsAsync_ListJobsThrowsOce_PropagatesAndNoJobCreated()
-    {
-        // When ListJobsAsync throws OperationCanceledException (e.g. request cancelled before
-        // PVC selection), the exception must propagate — no Job may be created.
-        using var cts = new CancellationTokenSource();
-        cts.Cancel();
-        _fakeClient.FailListJobsCancelled = true;
-        var service = CreateServiceWithFakeClient();
-
-        var act = async () => await service.FetchModelsAsync("kiro", cts.Token);
-
-        await act.Should().ThrowAsync<OperationCanceledException>();
-        _fakeClient.CreatedJobCount.Should().Be(0, "no Job must be created when ListJobs is cancelled");
-    }
-
-    [Fact]
-    public async Task FetchModelsAsync_ListJobsThrows_FallsBackToFirstPvc_NoException()
-    {
-        // ListJobsAsync failure falls back gracefully without propagating.
-        SetupReceiverReturns(TwoModels, null);
-        _fakeClient.FailListJobs = true;
-        var service = CreateServiceWithFakeClient();
-
-        var (models, error) = await service.FetchModelsAsync("kiro", CancellationToken.None);
-
-        error.Should().BeNull("ListJobs failure must use fallback PVC, not fail the whole fetch");
-        var job3 = _fakeClient.LastCreatedJob!;
-        job3.Spec.Template.Spec.Volumes
-            .Should().Contain(v => v.PersistentVolumeClaim != null && v.PersistentVolumeClaim.ClaimName == "caa-kiro-data-0",
-                "fallback to KiroPvcPool[0] when list query fails");
-    }
-
-    // ── Progress reporting ──────────────────────────────────────────
-
-    [Fact]
-    public async Task FetchModelsAsync_Success_ReportsProgressPhases()
-    {
-        SetupReceiverReturns(TwoModels, null);
-        var service = CreateServiceWithFakeClient();
-        var phases = new List<string>();
-        // Use a synchronous IProgress<string> so callbacks fire inline, not on the thread pool.
-        // Progress<T> posts callbacks asynchronously (ThreadPool.QueueUserWorkItem) which makes
-        // Task.Delay-based flushing unreliable in unit tests with no SynchronizationContext.
-        IProgress<string> progress = new SyncProgress<string>(p => phases.Add(p));
-
-        await service.FetchModelsAsync("kiro", CancellationToken.None, progress);
-
-        phases.Should().Contain("Creating job…", "job creation phase must be reported");
-        phases.Should().Contain("Waiting for agent to connect…", "waiting phase must be reported");
-        phases.Should().Contain("Received results…", "success phase must be reported");
-    }
-
-    [Fact]
-    public async Task FetchModelsAsync_Error_DoesNotReportSuccessPhase()
-    {
-        SetupReceiverReturns([], "Agent timed out");
-        var service = CreateServiceWithFakeClient();
-        var phases = new List<string>();
-        IProgress<string> progress = new SyncProgress<string>(p => phases.Add(p));
-
-        await service.FetchModelsAsync("kiro", CancellationToken.None, progress);
-
-        phases.Should().NotContain("Received results…",
-            "success phase must NOT be reported on error");
     }
 
     // ── Non-kiro provider (no PVC required) ─────────────────────────
@@ -853,7 +732,7 @@ public sealed class ModelFetchJobServiceTests
         SetupReceiverReturns(TwoModels, null);
         var service = CreateServiceWithFakeClient(templateStore: store, options: options);
 
-        var (models, error) = await service.FetchModelsAsync("opencode", CancellationToken.None);
+        var (models, error, _, _) = await service.FetchModelsAsync("opencode", CancellationToken.None);
 
         error.Should().BeNull("empty PVC pool must not block non-kiro providers");
         models.Should().HaveCount(2);
@@ -941,18 +820,20 @@ public sealed class ModelFetchJobServiceTests
         _mockReceiver
             .Setup(r => r.WaitAndFetchAsync(
                 It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((models, error));
+            .ReturnsAsync(error is null ? ModelFetchReceiveResult.Success(models) : ModelFetchReceiveResult.Failed(ModelFetchFailure.ToolError, error));
     }
 
     private ModelFetchJobService CreateServiceWithFakeClient(
         DispatchServiceOptions? options = null,
         JobTemplateStore? templateStore = null,
-        int pollTimeoutSecondsOverride = 10,
-        int pollIntervalMs = 50)
+        int? pollTimeoutSecondsOverride = 10,
+        int pollIntervalMs = 50,
+        IAgentStartGate? gate = null,
+        int storedTimeoutSeconds = 120)
     {
         var mockConfigStore = new Mock<IPipelineConfigStore>();
         mockConfigStore.Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
-                       .ReturnsAsync(new PipelineConfiguration());
+                       .ReturnsAsync(new PipelineConfiguration { ModelFetchTimeoutSeconds = storedTimeoutSeconds });
 
         return new ModelFetchJobService(
             new ModelFetchJobDependencies(
@@ -961,6 +842,7 @@ public sealed class ModelFetchJobServiceTests
                 options ?? _options,
                 mockConfigStore.Object,
                 _mockReceiver.Object,
+                gate ?? AgentStartGateFakes.AllowAll(_fakeClient, (options ?? _options).Namespace),
                 PollTimeoutSecondsOverride: pollTimeoutSecondsOverride,
                 PollIntervalMs: pollIntervalMs,
                 Logger: _mockLogger.Object));
@@ -979,18 +861,390 @@ public sealed class ModelFetchJobServiceTests
             """);
     }
 
-    // ── Test doubles ───
+    // ── Spec 058: Job spec per tool (F1, req 2.3, DD4) ───────────────
 
-    /// <summary>
-    /// Synchronous <see cref="IProgress{T}"/> implementation that invokes the callback
-    /// inline on the calling thread. Unlike <see cref="Progress{T}"/>, which posts to
-    /// <see cref="System.Threading.SynchronizationContext"/> (or the ThreadPool when none is
-    /// present), this fires immediately so unit tests do not need Task.Delay-based flushing.
-    /// </summary>
-    private sealed class SyncProgress<T>(Action<T> handler) : IProgress<T>
+    private static JobTemplateStore AllToolsStore(string? resourcesJson = null) => JobTemplateStore.LoadFromJson($$"""
+        [
+          { "labels": "dotnet,kiro", "image": "agent:kiro", "providerType": "kiro"{{(resourcesJson is null ? "" : ", \"resources\": " + resourcesJson)}} },
+          { "labels": "claude", "image": "agent:claude", "providerType": "claude"{{(resourcesJson is null ? "" : ", \"resources\": " + resourcesJson)}} },
+          { "labels": "opencode", "image": "agent:opencode", "providerType": "opencode"{{(resourcesJson is null ? "" : ", \"resources\": " + resourcesJson)}} }
+        ]
+        """);
+
+    private DispatchServiceOptions OptionsWithSecrets() => new()
     {
-        public void Report(T value) => handler(value);
+        Namespace = _options.Namespace,
+        OrchestratorUrl = _options.OrchestratorUrl,
+        AgentApiKeySecretName = _options.AgentApiKeySecretName,
+        AgentApiKeyValue = _options.AgentApiKeyValue,
+        AgentServiceAccountName = _options.AgentServiceAccountName,
+        KiroPvcPool = _options.KiroPvcPool,
+        OpencodeConfigSecretName = "opencode-config",
+        ClaudeAuthSecretName = "claude-auth",
+    };
+
+    private static V1Container Container(V1Job job) => job.Spec.Template.Spec.Containers[0];
+
+    private static IEnumerable<string> SecretRefs(V1Job job) =>
+        Container(job).Env.Where(e => e.ValueFrom?.SecretKeyRef is not null).Select(e => e.Name);
+
+    // F1 regression: without --mode the agent refuses to start.
+    [Theory]
+    [InlineData("kiro")]
+    [InlineData("claude")]
+    [InlineData("opencode")]
+    public async Task FetchModelsAsync_JobStartsTheAgentInChatMode_WithItsTool_Spec058F1(string tool)
+    {
+        SetupReceiverReturns(TwoModels, null);
+        var service = CreateServiceWithFakeClient(options: OptionsWithSecrets(), templateStore: AllToolsStore());
+
+        await service.FetchModelsAsync(tool, CancellationToken.None);
+
+        var container = Container(_fakeClient.LastCreatedJob!);
+        container.Args.Should().Contain(AgentDefaults.CliModeChat);
+        container.Args.Should().NotContain(a => a.StartsWith("--work-item-id", StringComparison.Ordinal));
+        container.Env.Should().ContainSingle(e => e.Name == AgentDefaults.EnvAgentProviderType).Which.Value.Should().Be(tool);
+        container.Env.Should().NotContain(e => e.Name == AgentDefaults.EnvChatMode);
     }
+
+    // Req 2.3 (b): each tool's credentials, as its runs get them.
+    [Fact]
+    public async Task FetchModelsAsync_EachToolGetsItsOwnCredentials_Spec058Req2_3()
+    {
+        SetupReceiverReturns(TwoModels, null);
+        var service = CreateServiceWithFakeClient(options: OptionsWithSecrets(), templateStore: AllToolsStore());
+
+        await service.FetchModelsAsync("opencode", CancellationToken.None);
+        var opencode = _fakeClient.LastCreatedJob!;
+        await service.FetchModelsAsync("claude", CancellationToken.None);
+        var claude = _fakeClient.LastCreatedJob!;
+        await service.FetchModelsAsync("kiro", CancellationToken.None);
+        var kiro = _fakeClient.LastCreatedJob!;
+
+        SecretRefs(opencode).Should().Contain("OPENCODE_CONFIG_CONTENT")
+            .And.NotContain([AgentDefaults.EnvClaudeApiKey, AgentDefaults.EnvClaudeOAuthToken]);
+        SecretRefs(claude).Should().Contain([AgentDefaults.EnvClaudeApiKey, AgentDefaults.EnvClaudeOAuthToken])
+            .And.NotContain("OPENCODE_CONFIG_CONTENT");
+        SecretRefs(kiro).Should().NotContain(
+            ["OPENCODE_CONFIG_CONTENT", AgentDefaults.EnvClaudeApiKey, AgentDefaults.EnvClaudeOAuthToken]);
+    }
+
+    // Req 8.2, DD4: the fetch pod joins the caller's trace.
+    [Fact]
+    public async Task FetchModelsAsync_PassesTheCurrentW3CTraceParent_Spec058Req8_2()
+    {
+        SetupReceiverReturns(TwoModels, null);
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore());
+
+        using (var activity = new Activity("ModelList.Update").SetIdFormat(ActivityIdFormat.W3C).Start())
+        {
+            await service.FetchModelsAsync("claude", CancellationToken.None);
+            Container(_fakeClient.LastCreatedJob!).Env.Should()
+                .ContainSingle(e => e.Name == "TRACEPARENT").Which.Value.Should().Be(activity.Id);
+        }
+
+        var previous = Activity.Current;
+        Activity.Current = null;
+        try
+        {
+            await service.FetchModelsAsync("claude", CancellationToken.None);
+        }
+        finally
+        {
+            Activity.Current = previous;
+        }
+
+        Container(_fakeClient.LastCreatedJob!).Env.Should().NotContain(e => e.Name == "TRACEPARENT");
+    }
+
+    // T6: every fetch Job gets its own derived key, whatever its tool.
+    [Theory]
+    [InlineData("kiro")]
+    [InlineData("claude")]
+    [InlineData("opencode")]
+    public async Task FetchModelsAsync_CreatesThePerJobKeySecret_ForEveryTool_Spec058T6(string tool)
+    {
+        SetupReceiverReturns(TwoModels, null);
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore());
+
+        await service.FetchModelsAsync(tool, CancellationToken.None);
+
+        var jobName = _fakeClient.LastCreatedJobName!;
+        _fakeClient.CreatedSecrets.Should().ContainSingle(s => s.Metadata.Name == $"caa-key-{jobName}")
+            .Which.StringData["agent-api-key"].Should().Be(AgentKeyDerivation.DeriveAgentKey("test-master-key", jobName));
+    }
+
+    // ── Spec 058: Kiro PVC under the start lock (req 2.12, DD14) ─────
+
+    [Fact]
+    public async Task FetchModelsAsync_KiroWithAnEmptyPool_FailsAtOnce_WithoutEnteringTheGate_Spec058Req2_12()
+    {
+        var gate = AgentStartGateFakes.NoLimitChecks(_fakeClient, _options.Namespace);
+        var options = OptionsWithSecrets();
+        options.KiroPvcPool = [];
+        var service = CreateServiceWithFakeClient(options: options, templateStore: AllToolsStore(), gate: gate);
+
+        var outcome = await service.FetchModelsAsync("kiro", CancellationToken.None);
+
+        outcome.Reason.Should().Be(ModelFetchReasons.NoCredentialPvc);
+        outcome.Error.Should().Be(
+            "No credential PVC is configured for Kiro. Add one to credentialPools.kiro (WorkDistribution:CredentialPools:Kiro).");
+        gate.Entered.Should().Be(0);
+        _fakeClient.CreatedJobCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task FetchModelsAsync_KiroWithEveryPvcHeld_FailsWithoutAJob_Spec058Req2_12()
+    {
+        _fakeClient.ConfigureRunningJobsWithPvcs(["caa-kiro-data-0", "caa-kiro-data-1"]);
+        var gate = AgentStartGateFakes.NoLimitChecks(_fakeClient, _options.Namespace);
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore(), gate: gate);
+
+        var outcome = await service.FetchModelsAsync("kiro", CancellationToken.None);
+
+        outcome.Reason.Should().Be(ModelFetchReasons.NoCredentialPvc);
+        outcome.Error.Should().Be("All Kiro credentials are in use by runs or chats. Try again when one is free.");
+        _fakeClient.CreatedJobCount.Should().Be(0);
+        gate.Disposed.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task FetchModelsAsync_Kiro_TakesAFreePvcFromTheLease_CreatesJobAndKeyInsideIt_WaitsAfter_Spec058DD14()
+    {
+        var snapshot = new AgentJobSnapshot(AgentStartGateFakes.EmptySnapshot.Counts,
+            new HashSet<string>(StringComparer.Ordinal) { "caa-kiro-data-0" });
+        var gate = AgentStartGateFakes.NoLimitChecks(snapshot: snapshot);
+        var order = new List<string>();
+        _fakeClient.OnCreateJob = _ => order.Add($"job (released {gate.Disposed})");
+        _fakeClient.OnCreateSecret = _ => order.Add($"key (released {gate.Disposed})");
+        _mockReceiver
+            .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Callback(() => order.Add($"wait (released {gate.Disposed})"))
+            .ReturnsAsync(ModelFetchReceiveResult.Success(TwoModels));
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore(), gate: gate);
+
+        var outcome = await service.FetchModelsAsync("kiro", CancellationToken.None);
+
+        outcome.Error.Should().BeNull();
+        _fakeClient.LastCreatedJob!.Spec.Template.Spec.Volumes
+            .Should().Contain(v => v.PersistentVolumeClaim != null && v.PersistentVolumeClaim.ClaimName == "caa-kiro-data-1");
+        order.Should().Equal("job (released 0)", "key (released 0)", "wait (released 1)");
+        gate.Entered.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task FetchModelsAsync_KiroLockTimeout_IsStartLock_WithoutAJob_Spec058DD14()
+    {
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore(), gate: AgentStartGateFakes.LockTimeout());
+
+        var outcome = await service.FetchModelsAsync("kiro", CancellationToken.None);
+
+        outcome.Reason.Should().Be(ModelFetchReasons.StartLock);
+        outcome.Error.Should().Be("The agent start lock is busy. Try again.");
+        _fakeClient.CreatedJobCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task FetchModelsAsync_KiroJobsUnlistable_IsStartLock_WithoutAJob_Spec058DD14()
+    {
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore(), gate: AgentStartGateFakes.Unavailable());
+
+        var outcome = await service.FetchModelsAsync("kiro", CancellationToken.None);
+
+        outcome.Reason.Should().Be(ModelFetchReasons.StartLock);
+        outcome.Error.Should().Be("Could not list the agent Jobs, so no model-fetch Job was started.");
+        _fakeClient.CreatedJobCount.Should().Be(0);
+    }
+
+    // Req 2.10, review-1 S3: Claude and OpenCode fetches take neither the lock nor a PVC.
+    [Theory]
+    [InlineData("claude")]
+    [InlineData("opencode")]
+    public async Task FetchModelsAsync_ClaudeOrOpenCode_NeverEntersTheGate_AndMountsNoPvc_Spec058Req2_10(string tool)
+    {
+        SetupReceiverReturns(TwoModels, null);
+        var gate = AgentStartGateFakes.NoLimitChecks(_fakeClient, _options.Namespace);
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore(), gate: gate);
+
+        var outcome = await service.FetchModelsAsync(tool, CancellationToken.None);
+
+        outcome.Error.Should().BeNull();
+        gate.Entered.Should().Be(0);
+        (_fakeClient.LastCreatedJob!.Spec.Template.Spec.Volumes ?? [])
+            .Should().NotContain(v => v.PersistentVolumeClaim != null);
+    }
+
+    // ── Spec 058: small fetch pods (req 2.13, DD14) ──────────────────
+
+    [Fact]
+    public async Task FetchModelsAsync_RequestsSmallResources_AndKeepsTheTemplateLimits_Spec058Req2_13()
+    {
+        SetupReceiverReturns(TwoModels, null);
+        var store = AllToolsStore("""{ "requests": { "cpu": "2", "memory": "4Gi" }, "limits": { "cpu": "4", "memory": "8Gi" } }""");
+        var service = CreateServiceWithFakeClient(templateStore: store);
+
+        await service.FetchModelsAsync("claude", CancellationToken.None);
+
+        var resources = Container(_fakeClient.LastCreatedJob!).Resources;
+        resources.Requests["cpu"].ToString().Should().Be("250m");
+        resources.Requests["memory"].ToString().Should().Be("512Mi");
+        resources.Limits["cpu"].ToString().Should().Be("4");
+        resources.Limits["memory"].ToString().Should().Be("8Gi");
+    }
+
+    [Fact]
+    public async Task FetchModelsAsync_ALimitBelowTheRequest_CapsTheRequest_Spec058DD14()
+    {
+        SetupReceiverReturns(TwoModels, null);
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore("""{ "limits": { "memory": "256Mi" } }"""));
+
+        await service.FetchModelsAsync("opencode", CancellationToken.None);
+
+        var resources = Container(_fakeClient.LastCreatedJob!).Resources;
+        resources.Requests["memory"].ToString().Should().Be("256Mi");
+        resources.Requests["cpu"].ToString().Should().Be("250m");
+    }
+
+    [Fact]
+    public async Task FetchModelsAsync_TemplateWithoutResources_SetsRequestsOnly_Spec058DD14()
+    {
+        SetupReceiverReturns(TwoModels, null);
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore());
+
+        await service.FetchModelsAsync("opencode", CancellationToken.None);
+
+        var resources = Container(_fakeClient.LastCreatedJob!).Resources;
+        resources.Requests.Keys.Should().BeEquivalentTo(["cpu", "memory"]);
+        resources.Limits.Should().BeNull();
+    }
+
+    // ── Spec 058: wait cap (req 2.11, DV3) ───────────────────────────
+
+    [Fact]
+    public async Task FetchModelsAsync_StoredTimeoutAbove200_WaitsAtMost200_DeadlinePlus30_Spec058Req2_11()
+    {
+        SetupReceiverReturns(TwoModels, null);
+        var service = CreateServiceWithFakeClient(
+            templateStore: AllToolsStore(), pollTimeoutSecondsOverride: null, storedTimeoutSeconds: 600);
+
+        await service.FetchModelsAsync("claude", CancellationToken.None);
+
+        _mockReceiver.Verify(r => r.WaitAndFetchAsync(It.IsAny<string>(), 200, It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+        _fakeClient.LastCreatedJob!.Spec.ActiveDeadlineSeconds.Should().Be(230);
+    }
+
+    [Fact]
+    public async Task FetchModelsAsync_TestOverride_IsUsedBelowTheCap_Spec058Req2_11()
+    {
+        SetupReceiverReturns(TwoModels, null);
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore(), pollTimeoutSecondsOverride: 1);
+
+        await service.FetchModelsAsync("claude", CancellationToken.None);
+
+        _mockReceiver.Verify(r => r.WaitAndFetchAsync(It.IsAny<string>(), 1, It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // ── Spec 058: failure → reason, pod status (DD6, DD14, req 2.13) ─
+
+    [Theory]
+    [InlineData(ModelFetchFailure.NoAnswer, ModelFetchReasons.NoAnswer)]
+    [InlineData(ModelFetchFailure.ToolError, ModelFetchReasons.ToolError)]
+    [InlineData(ModelFetchFailure.Cancelled, ModelFetchReasons.Cancelled)]
+    [InlineData(ModelFetchFailure.NotConnected, ModelFetchReasons.NotConnected)]
+    public async Task FetchModelsAsync_MapsEachReceiverFailureToItsReason_AndDeletesTheJob_Spec058DD6(
+        ModelFetchFailure failure, string reason)
+    {
+        _mockReceiver
+            .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ModelFetchReceiveResult.Failed(failure, "the receiver's text"));
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore());
+
+        var outcome = await service.FetchModelsAsync("opencode", CancellationToken.None);
+
+        outcome.Reason.Should().Be(reason);
+        outcome.Error.Should().Be("the receiver's text");
+        outcome.JobName.Should().Be(_fakeClient.LastCreatedJobName);
+        _fakeClient.DeletedJobCount.Should().Be(1);
+    }
+
+    private void SetupNotConnected() =>
+        _mockReceiver
+            .Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ModelFetchReceiveResult.Failed(ModelFetchFailure.NotConnected, "did not connect"));
+
+    private static V1Pod PodWaiting(string reason) => new()
+    {
+        Status = new V1PodStatus
+        {
+            Phase = "Pending",
+            ContainerStatuses = [new V1ContainerStatus { Name = "agent", State = new V1ContainerState { Waiting = new V1ContainerStateWaiting { Reason = reason } } }],
+        },
+    };
+
+    [Fact]
+    public async Task FetchModelsAsync_PodNotScheduled_IsNotScheduledWithTheSchedulerMessage_Spec058Req2_13()
+    {
+        SetupNotConnected();
+        _fakeClient.Pods.Add(new V1Pod
+        {
+            Status = new V1PodStatus
+            {
+                Phase = "Pending",
+                Conditions = [new V1PodCondition { Type = "PodScheduled", Status = "False", Message = "0/3 nodes are available: 3 Insufficient memory." }],
+            },
+        });
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore());
+
+        var outcome = await service.FetchModelsAsync("claude", CancellationToken.None);
+
+        outcome.Reason.Should().Be(ModelFetchReasons.NotScheduled);
+        outcome.Error.Should().Be("The model-fetch pod could not be scheduled: 0/3 nodes are available: 3 Insufficient memory.");
+        _fakeClient.LastPodSelector.Should().Be("job-name=" + _fakeClient.LastCreatedJobName);
+        _fakeClient.DeletedJobCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task FetchModelsAsync_PodCannotPullItsImage_SaysSo_Spec058Req2_13()
+    {
+        SetupNotConnected();
+        _fakeClient.Pods.Add(PodWaiting("ImagePullBackOff"));
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore());
+
+        var outcome = await service.FetchModelsAsync("claude", CancellationToken.None);
+
+        outcome.Reason.Should().Be(ModelFetchReasons.NotConnected);
+        outcome.Error.Should().Be("The model-fetch pod cannot pull its image (ImagePullBackOff)");
+        _fakeClient.DeletedJobCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task FetchModelsAsync_PodStillCreatingItsContainer_SaysStillStarting_Spec058N6()
+    {
+        SetupNotConnected();
+        _fakeClient.Pods.Add(PodWaiting("ContainerCreating"));
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore());
+
+        var outcome = await service.FetchModelsAsync("claude", CancellationToken.None);
+
+        outcome.Reason.Should().Be(ModelFetchReasons.NotConnected);
+        outcome.Error.Should().Be("The model-fetch pod is still starting (ContainerCreating)");
+    }
+
+    [Fact]
+    public async Task FetchModelsAsync_PodListFails_KeepsTheDefaultText_Spec058DD14()
+    {
+        SetupNotConnected();
+        _fakeClient.FailListPods = true;
+        var service = CreateServiceWithFakeClient(templateStore: AllToolsStore());
+
+        var outcome = await service.FetchModelsAsync("claude", CancellationToken.None);
+
+        outcome.Reason.Should().Be(ModelFetchReasons.NotConnected);
+        outcome.Error.Should().Be("did not connect");
+        _fakeClient.DeletedJobCount.Should().Be(1);
+    }
+
+    // ── Test doubles ───
 
     // ── Fake k8s client ─────────────────────────────────────────────
 
@@ -1029,8 +1283,17 @@ public sealed class ModelFetchJobServiceTests
         public IReadOnlyList<string> AllCreatedJobNames =>
             _createdJobs.Select(j => j.Metadata.Name).ToList();
 
+        // Spec 058: call-order hooks, created Secrets and the pods ListPodsAsync answers.
+        public Action<V1Job>? OnCreateJob { get; set; }
+        public Action<V1Secret>? OnCreateSecret { get; set; }
+        public List<V1Secret> CreatedSecrets { get; } = [];
+        public List<V1Pod> Pods { get; } = [];
+        public bool FailListPods { get; set; }
+        public string? LastPodSelector { get; private set; }
+
         public Task CreateJobAsync(V1Job job, string ns, CancellationToken ct = default)
         {
+            OnCreateJob?.Invoke(job);
             if (FailNextCreateCancelled)
                 throw new OperationCanceledException("Simulated cancellation during create");
             if (FailNextCreate is not null)
@@ -1121,10 +1384,20 @@ public sealed class ModelFetchJobServiceTests
             return Task.FromResult(new V1JobList { Items = jobs });
         }
 
-        public Task CreateSecretAsync(V1Secret secret, string ns, CancellationToken ct = default) => Task.CompletedTask;
+        public Task CreateSecretAsync(V1Secret secret, string ns, CancellationToken ct = default)
+        {
+            OnCreateSecret?.Invoke(secret);
+            CreatedSecrets.Add(secret);
+            return Task.CompletedTask;
+        }
+
         public Task DeleteSecretAsync(string name, string ns, CancellationToken ct = default) => Task.CompletedTask;
         public Task<V1PodList> ListPodsAsync(string ns, string labelSelector, CancellationToken ct = default)
-            => Task.FromResult(new V1PodList { Items = [] });
+        {
+            LastPodSelector = labelSelector;
+            if (FailListPods) throw new InvalidOperationException("Simulated ListPods failure");
+            return Task.FromResult(new V1PodList { Items = Pods.ToList() });
+        }
         public Task<string> ReadPodLogTailAsync(string podName, string ns, string container, int tailLines, CancellationToken ct = default)
             => Task.FromResult(string.Empty);
     }

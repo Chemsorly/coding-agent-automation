@@ -29,10 +29,11 @@ public class ModelFetchServiceTests
     [Fact]
     public async Task FetchModelsAsync_NoAgents_ReturnsError()
     {
-        var (models, error) = await _service.FetchModelsAsync(CancellationToken.None);
+        var (models, error, failure) = await _service.FetchModelsAsync(CancellationToken.None);
 
         models.Should().BeEmpty();
         error.Should().Contain("No agents available");
+        failure.Should().Be(ModelFetchFailure.NotConnected); // spec 058 DD6
     }
 
     [Fact]
@@ -59,7 +60,7 @@ public class ModelFetchServiceTests
                 });
             });
 
-        var (models, error) = await _service.FetchModelsAsync(CancellationToken.None);
+        var (models, error, failure) = await _service.FetchModelsAsync(CancellationToken.None);
 
         models.Should().HaveCount(1);
         models[0].ModelId.Should().Be("claude-sonnet-4-20250514");
@@ -91,7 +92,7 @@ public class ModelFetchServiceTests
         await _service.FetchModelsAsync(CancellationToken.None);
 
         // Second call should use cache — no additional communication
-        var (models, error) = await _service.FetchModelsAsync(CancellationToken.None);
+        var (models, error, failure) = await _service.FetchModelsAsync(CancellationToken.None);
 
         models.Should().HaveCount(1);
         error.Should().BeNull();
@@ -121,10 +122,11 @@ public class ModelFetchServiceTests
                 });
             });
 
-        var (models, error) = await _service.FetchModelsAsync(CancellationToken.None);
+        var (models, error, failure) = await _service.FetchModelsAsync(CancellationToken.None);
 
         models.Should().BeEmpty();
         error.Should().Be("CLI not configured");
+        failure.Should().Be(ModelFetchFailure.ToolError); // spec 058 DD6
     }
 
     [Fact]
@@ -196,7 +198,7 @@ public class ModelFetchServiceTests
 
         // WaitAndFetchAsync must return the cached value — no polling, no comm call
         var callsBefore = _mockComm.Invocations.Count;
-        var (models, error) = await _service.WaitAndFetchAsync("any-prefix", 2, 50, CancellationToken.None);
+        var (models, error, failure) = await _service.WaitAndFetchAsync("any-prefix", 2, 50, CancellationToken.None);
 
         error.Should().BeNull();
         models.Should().HaveCount(1);
@@ -217,7 +219,7 @@ public class ModelFetchServiceTests
                 await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [new AgentModelInfo { ModelId = "m1" }] });
             });
 
-        var (models, error) = await _service.WaitAndFetchAsync(prefix, 5, 50, CancellationToken.None);
+        var (models, error, failure) = await _service.WaitAndFetchAsync(prefix, 5, 50, CancellationToken.None);
 
         error.Should().BeNull();
         models.Should().HaveCount(1);
@@ -230,9 +232,10 @@ public class ModelFetchServiceTests
         // An agent with a different job name prefix must NOT be picked up.
         _registry.Register(new AgentRegistrationMessage { AgentId = "caa-models-OTHER-xyz", Hostname = "h", Labels = [] }, "conn-other");
 
-        var (models, error) = await _service.WaitAndFetchAsync("caa-models-TARGET", 1, 50, CancellationToken.None);
+        var (models, error, failure) = await _service.WaitAndFetchAsync("caa-models-TARGET", 1, 50, CancellationToken.None);
 
         error.Should().Contain("connect", "wrong-prefix agent must not match; timeout must fire");
+        failure.Should().Be(ModelFetchFailure.NotConnected); // spec 058 DD6
         models.Should().BeEmpty();
     }
 
@@ -255,7 +258,7 @@ public class ModelFetchServiceTests
             _registry.Register(new AgentRegistrationMessage { AgentId = $"{prefix}-pod", Hostname = "h", Labels = [] }, "conn-late");
         });
 
-        var (models, error) = await _service.WaitAndFetchAsync(prefix, 30, 50, CancellationToken.None);
+        var (models, error, failure) = await _service.WaitAndFetchAsync(prefix, 30, 50, CancellationToken.None);
 
         error.Should().BeNull();
         models.Should().HaveCount(1);
@@ -273,9 +276,10 @@ public class ModelFetchServiceTests
                 await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [], Error = "kiro-cli not found" });
             });
 
-        var (models, error) = await _service.WaitAndFetchAsync(prefix, 5, 50, CancellationToken.None);
+        var (models, error, failure) = await _service.WaitAndFetchAsync(prefix, 5, 50, CancellationToken.None);
 
         error.Should().Be("kiro-cli not found");
+        failure.Should().Be(ModelFetchFailure.ToolError); // spec 058 DD6
         models.Should().BeEmpty();
     }
 
@@ -283,9 +287,10 @@ public class ModelFetchServiceTests
     public async Task WaitAndFetchAsync_Timeout_ReturnsTimeoutError()
     {
         // No agent registers — must time out within the specified seconds.
-        var (models, error) = await _service.WaitAndFetchAsync("caa-models-noshow", 1, 50, CancellationToken.None);
+        var (models, error, failure) = await _service.WaitAndFetchAsync("caa-models-noshow", 1, 50, CancellationToken.None);
 
         error.Should().Contain("did not connect within 1s");
+        failure.Should().Be(ModelFetchFailure.NotConnected); // spec 058 DD6
         models.Should().BeEmpty();
     }
 
@@ -295,9 +300,10 @@ public class ModelFetchServiceTests
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
-        var (models, error) = await _service.WaitAndFetchAsync("caa-models-x", 10, 50, cts.Token);
+        var (models, error, failure) = await _service.WaitAndFetchAsync("caa-models-x", 10, 50, cts.Token);
 
         error.Should().Contain("cancelled");
+        failure.Should().Be(ModelFetchFailure.Cancelled); // spec 058 DD6
         models.Should().BeEmpty();
     }
 
@@ -321,7 +327,7 @@ public class ModelFetchServiceTests
                 });
         }
 
-        var (models, error) = await _service.WaitAndFetchAsync(prefix, 5, 50, CancellationToken.None);
+        var (models, error, failure) = await _service.WaitAndFetchAsync(prefix, 5, 50, CancellationToken.None);
 
         error.Should().BeNull("at least one agent responded");
         models.Should().HaveCount(1, "exactly one agent should respond");
@@ -335,9 +341,10 @@ public class ModelFetchServiceTests
         _registry.Register(new AgentRegistrationMessage { AgentId = $"{prefix}-pod", Hostname = "h", Labels = [] }, "conn-dc");
         _registry.TransitionStatus($"{prefix}-pod", AgentStatus.Disconnected);
 
-        var (models, error) = await _service.WaitAndFetchAsync(prefix, 1, 50, CancellationToken.None);
+        var (models, error, failure) = await _service.WaitAndFetchAsync(prefix, 1, 50, CancellationToken.None);
 
         error.Should().Contain("connect", "disconnected agent must not be matched");
+        failure.Should().Be(ModelFetchFailure.NotConnected); // spec 058 DD6
         models.Should().BeEmpty();
     }
 
@@ -354,7 +361,7 @@ public class ModelFetchServiceTests
         _service.ResetCache();
 
         // After reset, no agents → returns error (not cached data)
-        var (models, error) = await _service.FetchModelsAsync(CancellationToken.None);
+        var (models, error, failure) = await _service.FetchModelsAsync(CancellationToken.None);
         error.Should().NotBeNull(); // "No agents available"
     }
 
@@ -459,7 +466,7 @@ public class ModelFetchServiceTests
 
         // WaitAsync(5 s) ensures the test fails (rather than hanging indefinitely)
         // if the blocking callback ever deadlocks the method.
-        var (models, error) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(5));
+        var (models, error, failure) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(5));
 
         error.Should().BeNull("CancelAsync with a blocking callback must not deadlock");
         models.Should().HaveCount(1);
@@ -550,7 +557,7 @@ public class ModelFetchServiceTests
         });
 
         // serviceA must return the models (not time out).
-        var (models, error) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(15));
+        var (models, error, failure) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(15));
 
         error.Should().BeNull("cross-replica delivery must succeed");
         models.Should().HaveCount(1);
@@ -589,7 +596,7 @@ public class ModelFetchServiceTests
                 });
             });
 
-        var (models, error) = await service.FetchModelsAsync(CancellationToken.None);
+        var (models, error, failure) = await service.FetchModelsAsync(CancellationToken.None);
 
         error.Should().BeNull();
         models.Should().HaveCount(1);
@@ -650,12 +657,13 @@ public class ModelFetchServiceTests
         // responseTimeout so it completes quickly in practice, but if the timeout were accidentally
         // removed or extended (e.g. missing constructor override), this test would block CI for up to
         // 30 s. Add .WaitAsync(TimeSpan.FromSeconds(5)) to bound the test like the cross-replica tests do.
-        var (models, error) = await fetchTask;
+        var (models, error, failure) = await fetchTask;
 
         // TODO: [WARNING] The ".Contain("timed out")" assertion is too loose — any message containing
         // "timed out" would pass. Consider asserting the exact contractual message
         // "Request timed out — the agent did not respond in time." to lock in the spec.
         error.Should().Contain("timed out", "without Redis, A cannot receive B's result");
+        failure.Should().Be(ModelFetchFailure.NoAnswer); // spec 058 DD6
         models.Should().BeEmpty();
 
         // serviceB must have logged the warning for the unknown request.
@@ -705,7 +713,7 @@ public class ModelFetchServiceTests
             Models = [new AgentModelInfo { ModelId = "cleanup-model" }]
         });
 
-        var (models, error) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(15));
+        var (models, error, failure) = await fetchTask.WaitAsync(TimeSpan.FromSeconds(15));
 
         error.Should().BeNull("cross-replica fetch must succeed");
         models[0].ModelId.Should().Be("cleanup-model");

@@ -74,17 +74,17 @@ public sealed class ModelFetchService : IModelFetchReceiver
     /// <summary>
     /// Returns cached models if available, otherwise delegates to a connected agent.
     /// </summary>
-    public async Task<(IReadOnlyList<AgentModelInfo> Models, string? Error)> FetchModelsAsync(CancellationToken ct)
+    public async Task<ModelFetchReceiveResult> FetchModelsAsync(CancellationToken ct)
     {
         if (_cachedModels is not null)
-            return (_cachedModels, null);
+            return ModelFetchReceiveResult.Success(_cachedModels);
 
         var agents = (await _registry.GetAllAgentsAsync(ct))
             .Where(a => a.Status == AgentStatus.Idle || a.Status == AgentStatus.Busy)
             .ToList();
 
         if (agents.Count == 0)
-            return ([], "No agents available — connect an agent to fetch models.");
+            return ModelFetchReceiveResult.Failed(ModelFetchFailure.NotConnected, "No agents available — connect an agent to fetch models.");
 
         var agent = agents.FirstOrDefault(a => a.Status == AgentStatus.Idle) ?? agents[0];
         return await SendFetchRequestAsync(agent, ct);
@@ -105,14 +105,14 @@ public sealed class ModelFetchService : IModelFetchReceiver
     /// <param name="timeoutSeconds">Total wall-clock budget for connection + fetch.</param>
     /// <param name="pollIntervalMs">How often to poll the registry while waiting.</param>
     /// <param name="ct">Cancellation token.</param>
-    public async Task<(IReadOnlyList<AgentModelInfo> Models, string? Error)> WaitAndFetchAsync(
+    public async Task<ModelFetchReceiveResult> WaitAndFetchAsync(
         string agentIdPrefix,
         int timeoutSeconds,
         int pollIntervalMs,
         CancellationToken ct)
     {
         if (_cachedModels is not null)
-            return (_cachedModels, null);
+            return ModelFetchReceiveResult.Success(_cachedModels);
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
@@ -137,8 +137,8 @@ public sealed class ModelFetchService : IModelFetchReceiver
         if (agent is null)
         {
             return ct.IsCancellationRequested
-                ? ([], "Fetch models was cancelled.")
-                : ([], $"Fetch models agent did not connect within {timeoutSeconds}s. " +
+                ? ModelFetchReceiveResult.Failed(ModelFetchFailure.Cancelled, "Fetch models was cancelled.")
+                : ModelFetchReceiveResult.Failed(ModelFetchFailure.NotConnected, $"Fetch models agent did not connect within {timeoutSeconds}s. " +
                        "The pod may be slow to start or failing to schedule.");
         }
 
@@ -148,7 +148,7 @@ public sealed class ModelFetchService : IModelFetchReceiver
         return await SendFetchRequestAsync(agent, ct);
     }
 
-    private async Task<(IReadOnlyList<AgentModelInfo> Models, string? Error)> SendFetchRequestAsync(
+    private async Task<ModelFetchReceiveResult> SendFetchRequestAsync(
         AgentEntry agent, CancellationToken ct)
     {
         var requestId = Guid.NewGuid().ToString();
@@ -224,14 +224,16 @@ public sealed class ModelFetchService : IModelFetchReceiver
             }
 
             if (response.Error is not null)
-                return ([], response.Error);
+                return ModelFetchReceiveResult.Failed(ModelFetchFailure.ToolError, response.Error);
 
             _cachedModels = response.Models;
-            return (response.Models, null);
+            return ModelFetchReceiveResult.Success(response.Models);
         }
         catch (OperationCanceledException)
         {
-            return ([], "Request timed out — the agent did not respond in time.");
+            return ct.IsCancellationRequested
+                ? ModelFetchReceiveResult.Failed(ModelFetchFailure.Cancelled, "Fetch models was cancelled.")
+                : ModelFetchReceiveResult.Failed(ModelFetchFailure.NoAnswer, "Request timed out — the agent did not respond in time.");
         }
         finally
         {

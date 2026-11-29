@@ -18,7 +18,9 @@ public sealed record AgentJobCounts(
 /// credential PVCs those Jobs hold. Pipeline, consolidation, triage and chat Jobs all carry
 /// <c>app.kubernetes.io/component=agent-job</c> and <c>caa/agent-selector</c> (the template key with <c>,</c> replaced by
 /// <c>.</c>, <see cref="JobSpecBuilder"/>); model-fetch Jobs are relabelled and not counted. A Job with the
-/// <c>caa/work-item-id</c> label is a run, one without is a chat.
+/// <c>caa/work-item-id</c> label is a run, one without is a chat. Spec 058 DD14: the model-fetch Jobs
+/// (<see cref="AgentJobPvcs.ModelFetchSelector"/>) are listed too, but only for <see cref="HeldPvcs"/>: a Kiro fetch pod
+/// mounts a pool PVC, so no start may pick it while the fetch runs.
 /// </summary>
 public sealed record AgentJobSnapshot(AgentJobCounts Counts, IReadOnlySet<string> HeldPvcs)
 {
@@ -31,7 +33,8 @@ public sealed record AgentJobSnapshot(AgentJobCounts Counts, IReadOnlySet<string
     /// <summary>
     /// Lists the agent Jobs of <paramref name="ns"/> and counts those that have not ended. A Job counts for every key in
     /// <paramref name="templateKeys"/> whose label value equals the Job's <c>caa/agent-selector</c>, else toward
-    /// <see cref="AgentJobCounts.UnknownTemplate"/>. A null list counts as no Jobs. Exceptions of the client propagate.
+    /// <see cref="AgentJobCounts.UnknownTemplate"/>. A null list counts as no Jobs. The model-fetch Jobs are listed
+    /// as well and add only their PVCs to <see cref="HeldPvcs"/> (spec 058 DD14). Exceptions of the client propagate.
     /// </summary>
     public static async Task<AgentJobSnapshot> ReadAsync(
         IKubernetesJobClient client, string ns, IReadOnlyCollection<string> templateKeys, CancellationToken ct)
@@ -39,7 +42,8 @@ public sealed record AgentJobSnapshot(AgentJobCounts Counts, IReadOnlySet<string
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(templateKeys);
         var list = await client.ListJobsAsync(ns, AgentJobPvcs.AgentJobSelector, ct);
-        return From(list?.Items ?? [], templateKeys);
+        var fetchJobs = await client.ListJobsAsync(ns, AgentJobPvcs.ModelFetchSelector, ct);
+        return From(list?.Items ?? [], templateKeys, fetchJobs?.Items);
     }
 
     /// <summary>
@@ -56,7 +60,8 @@ public sealed record AgentJobSnapshot(AgentJobCounts Counts, IReadOnlySet<string
     /// <summary>The <c>caa/agent-selector</c> label value of a template key.</summary>
     public static string LabelValue(string templateKey) => templateKey.Replace(',', '.');
 
-    internal static AgentJobSnapshot From(IEnumerable<V1Job> jobs, IReadOnlyCollection<string> templateKeys)
+    internal static AgentJobSnapshot From(
+        IEnumerable<V1Job> jobs, IReadOnlyCollection<string> templateKeys, IEnumerable<V1Job>? modelFetchJobs = null)
     {
         var running = jobs.Where(j => !KubernetesJobConditions.IsTerminal(j)).ToList();
 
@@ -88,6 +93,6 @@ public sealed record AgentJobSnapshot(AgentJobCounts Counts, IReadOnlySet<string
         }
 
         var counts = new AgentJobCounts(byTemplate, unknown, running.Count);
-        return new AgentJobSnapshot(counts, AgentJobPvcs.HeldBy(running));
+        return new AgentJobSnapshot(counts, AgentJobPvcs.HeldBy(running.Concat(modelFetchJobs ?? [])));
     }
 }
