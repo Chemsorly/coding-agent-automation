@@ -77,6 +77,10 @@ public static class ApiDispatchServiceExtensions
         services.AddSingleton<AgentRoutingStore>();
         // Spec 057: the UI agent capacity limits, read at every agent start.
         services.AddSingleton<AgentCapacityStore>();
+        // Spec 058: the model list of each agent tool, written by the model list update.
+        services.AddSingleton(sp => new AgentModelListStore(
+            sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<PipelineDbContext>>(),
+            Log.Logger));
         // Spec 056: the pause of each agent credential, written under its own advisory lock.
         services.AddSingleton(sp => new CredentialPauseStore(
             sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<PipelineDbContext>>(),

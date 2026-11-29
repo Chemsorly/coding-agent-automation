@@ -103,4 +103,21 @@ public sealed class AgentCapacityImportTests : IClassFixture<AgentCapacityImport
         after.MaxConcurrentAgents.Should().Be(4, "the bundle was refused before anything was cleared");
         after.MaxConcurrentByJobTemplate.Should().BeEquivalentTo(before.MaxConcurrentByJobTemplate);
     }
+
+    // Spec 058 req 1.6, D10: the model lists are operational state, not in the export, and an import keeps them.
+    [Fact]
+    public async Task AStoredModelList_IsNotExported_AndSurvivesAnImport_Spec058Req1_6()
+    {
+        var lists = _factory.Services.GetRequiredService<AgentModelListStore>();
+        await lists.SaveListAsync(
+            "kiro", [new AgentModelEntry("claude-sonnet-4.6", null)], "caa-models-1", DateTimeOffset.UtcNow, CancellationToken.None);
+
+        var exported = await _operator.GetStringAsync("/api/config/export");
+        exported.Should().NotContain(AgentModelList.KeyPrefix).And.NotContain("claude-sonnet-4.6");
+
+        (await ImportAsync(exported)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var kept = await lists.LoadAsync("kiro", CancellationToken.None);
+        kept!.Entries.Select(e => e.Name).Should().Equal("claude-sonnet-4.6");
+    }
 }
