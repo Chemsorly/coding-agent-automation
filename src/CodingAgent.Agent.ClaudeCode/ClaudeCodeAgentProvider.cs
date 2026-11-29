@@ -226,6 +226,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
         var errorCategory = exitCode == ExitCodes.Success ? AgentErrorCategory.None : state.ClassifyFailure();
 
         LogInvocation(state, exitCode, stopwatch.Elapsed, usage, cost, details, errorCategory);
+        WarnOnSubstitution(RequestedModel(request), state.Model);
 
         foreach (var (key, category, error) in state.ToolFailures)
         {
@@ -251,6 +252,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
             OutputLines = lines,
             Usage = usage,
             Cost = cost,
+            ReportedModel = state.Model,
             UsageDetails = details,
             ErrorCategory = errorCategory,
             ProviderFailure = state.ProviderFailure(errorCategory),
@@ -394,7 +396,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
         var mcpConfigPath = File.Exists(_mcpConfigPath) ? _mcpConfigPath : null;
         var light = request.AppliesLightTier;
         var effectiveEffort = request.EffortOverride ?? (light ? _lightEffort : null) ?? _effort;
-        var effectiveModel = light && _lightModel is not null ? _lightModel : _model;
+        var effectiveModel = RequestedModel(request);
         foreach (var arg in BuildArguments(effectiveModel, effectiveEffort, resumeSessionId, mcpConfigPath))
             startInfo.ArgumentList.Add(arg);
 
@@ -750,6 +752,24 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
                 }),
             RateLimits = rateLimits
         };
+    }
+
+    /// <summary>The model the call asks for: the light model when the request applies the light tier and one is set.</summary>
+    private string? RequestedModel(AgentRequest request) =>
+        request.AppliesLightTier && _lightModel is not null ? _lightModel : _model;
+
+    /// <summary>
+    /// Spec 058 req 6.1, F10, DD9: a restricted full model id runs silently as another model; warn when the reported model
+    /// does not start with the requested full id (a dated id for an undated request is no substitution). Aliases and
+    /// <c>auto</c> are not compared.
+    /// </summary>
+    private void WarnOnSubstitution(string? requestedModel, string? reportedModel)
+    {
+        if (requestedModel is null || reportedModel is null
+            || !requestedModel.StartsWith("claude-", StringComparison.Ordinal)
+            || reportedModel.StartsWith(requestedModel, StringComparison.Ordinal))
+            return;
+        _logger.Warning("Claude Code ran {ReportedModel} instead of {RequestedModel}", reportedModel, requestedModel);
     }
 
     private void LogInvocation(

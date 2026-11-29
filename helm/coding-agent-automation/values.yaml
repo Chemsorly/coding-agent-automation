@@ -137,6 +137,8 @@ secrets:
   # When empty (default), the key is omitted from the chart-managed Secret entirely, allowing
   # operators to patch it manually via kubectl without it being overwritten on helm upgrade.
   # When set, this value takes precedence over any live-patched value in the Secret.
+  # The models the config defines under provider.<id>.models are the source of OpenCode's model list: Settings ->
+  # Agents -> Routing -> Model lists -> Update models offers them on OpenCode route rows (spec 058).
   opencodeConfigContent: ""
 
   # Optional: credentials for claude providerType agent jobs (Claude Code CLI). Set one or both;

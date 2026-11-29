@@ -278,6 +278,7 @@ Every agent CLI invocation creates a child span of the current step span:
 | `gen_ai.operation.name` | `invoke_agent` |
 | `gen_ai.provider.name` | `kiro`, `opencode` or `claude` |
 | `gen_ai.request.model` | model name if configured, omitted otherwise |
+| `gen_ai.response.model` | the model the tool reported it ran (Claude Code's `system`/`init` event); omitted for Kiro and OpenCode, which report none |
 | `pipeline.phase` | normalized phase (same value as the metric `phase` tag) |
 | `pipeline.phase_key` | raw phase key (e.g. `review_correctness`), when the caller passes one |
 | `agent.session.resumed` | `true` if `UseResume=true` or `ResumeSessionId` is set |
@@ -381,6 +382,22 @@ strings are replaced) and cut to 300 characters; an operator's note is cut to 20
 ```
 
 No alert rule watches the pauses: the banner on Work and Fleet is the notice, and the work waits rather than failing.
+
+### Model lists
+
+A model list update (spec 058; see [Agent Routing — Model Lists](agent-routing.md#model-lists)) starts a model-fetch
+Job and stores the tool's list. A failed update leaves no run and no work item behind, so these are its only signals:
+
+| Signal | Where |
+|---|---|
+| Updates | `pipeline.model_list.updates` (API, unit `{update}`), tags `tool` (`kiro`, `claude`, `opencode`), `outcome` (`updated`, `failed`) and `reason` (empty on success; `no_template`, `no_credential_pvc`, `start_lock`, `job_failed`, `not_scheduled`, `not_connected`, `no_answer`, `tool_error`, `no_models`, `cancelled`). One increment per update that reaches the tool's Job logic; a `409` (another update of the tool runs) is not counted |
+| Span | `ModelList.Update` (API) with `gen_ai.provider.name`, `k8s.job.name`, `model_list.count`, `model_list.dropped`, `model_list.outcome`, `model_list.reason`, error status with the reason on failure; the fetch pod's `FetchModels` span joins the trace through `TRACEPARENT` |
+| Log, update finished | `Model list update {Outcome}: {Tool} {ModelCount} models ({DroppedCount} dropped) via {JobName}` (Information) or `Model list update {Outcome}: {Tool} via {JobName}: {Reason} {Error}` (Warning) |
+| Log, routing saved with unlisted models | `Routing saved with models not on their tool's list: {@UnlistedModels}`, a structured list of `{ Row, Tool, Model }`; a repository save adds `TemplateId` |
+| Log, Claude ran another model | `Claude Code ran {ReportedModel} instead of {RequestedModel}` (agent, Warning), when the model Claude Code reports does not start with a requested full model ID (a restriction such as `availableModels` applied); the session span carries `gen_ai.response.model` |
+
+The dashboards' "by run type and model" panels group by the routed model, so an alias (`sonnet`) and its full ID
+(`claude-sonnet-5-5`) show as two models.
 
 ## Traces
 

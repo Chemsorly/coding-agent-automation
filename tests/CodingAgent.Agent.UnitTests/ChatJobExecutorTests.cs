@@ -40,7 +40,10 @@ public class ChatJobExecutorTests : IDisposable
             bool isOpenCodeProvider = false,
             bool isChatMode = false,
             TimeSpan? chatGracePeriod = null,
-            Func<System.Diagnostics.ProcessStartInfo, System.Diagnostics.Process?>? processStarter = null)
+            Func<System.Diagnostics.ProcessStartInfo, System.Diagnostics.Process?>? processStarter = null,
+            CodingAgent.Pipeline.Interfaces.IAgentModelLister? modelLister = null,
+            CodingAgent.Pipeline.Interfaces.AgentProviderType? providerType = null,
+            TimeSpan? modelListTimeout = null)
     {
         var mockLogger = logger ?? new Mock<Serilog.ILogger>().Object;
         var mockOrchestrator = orchestrator ?? new Mock<KiroCliLib.Core.IKiroCliOrchestrator>().Object;
@@ -63,7 +66,10 @@ public class ChatJobExecutorTests : IDisposable
             // Defaults to the production 10s. Only "times out when the chat task hangs" tests pass a
             // small value; "waits for the chat task" tests keep the default so the handler stays in
             // its wait when they assert on it.
-            ChatTaskCompletionGracePeriod = chatGracePeriod ?? TimeSpan.FromSeconds(10)
+            ChatTaskCompletionGracePeriod = chatGracePeriod ?? TimeSpan.FromSeconds(10),
+            ModelLister = modelLister,
+            ProviderType = providerType,
+            ModelListTimeout = modelListTimeout ?? TimeSpan.FromSeconds(25)
         };
 
         // Override the process starter seam when provided (e.g. to capture PSI in OTEL tests)
@@ -490,67 +496,216 @@ public class ChatJobExecutorTests : IDisposable
         signalReadyCalled.Should().BeTrue("in non-chat mode, signalAgentReady callback must be called");
     }
 
-    // ── HandleFetchModelsAsync ────────────────────────────────────────────
+    // ── ListModelsAsync / HandleFetchModelsAsync (spec 058 DD7, req 2.4) ──
+
+    private sealed class FakeLister(Func<CancellationToken, Task<IReadOnlyList<AgentModelInfo>>> list)
+        : CodingAgent.Pipeline.Interfaces.IAgentModelLister
+    {
+        public Task<IReadOnlyList<AgentModelInfo>> ListModelsAsync(CancellationToken ct) => list(ct);
+    }
+
+    private static FakeLister Returning(params string[] ids) =>
+        new(_ => Task.FromResult<IReadOnlyList<AgentModelInfo>>(ids.Select(id => new AgentModelInfo { ModelId = id }).ToList()));
 
     [Fact]
-    public async Task HandleFetchModelsAsync_NonZeroExit_CompletesWithoutThrowing()
+    public async Task ListModelsAsync_ARequestForAnotherTool_IsAnError_Spec058Req2_4()
     {
-        var origPath = Environment.GetEnvironmentVariable(AgentDefaults.EnvKiroCliPath);
-        try
-        {
-            Environment.SetEnvironmentVariable(AgentDefaults.EnvKiroCliPath, "/usr/bin/false");
-            var (handler, _, _) = CreateHandler();
-            var request = new FetchModelsRequest { RequestId = "error-req" };
+        var (handler, _, _) = CreateHandler(
+            modelLister: Returning("sonnet"), providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.ClaudeCode);
 
-            var act = async () => await handler.HandleFetchModelsAsync(request);
-            await act.Should().NotThrowAsync("HandleFetchModelsAsync must swallow all errors via ReportFetchModelsError");
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(AgentDefaults.EnvKiroCliPath, origPath);
-        }
+        var response = await handler.ListModelsAsync(new FetchModelsRequest { RequestId = "r-1", Tool = "kiro" });
+
+        response.Error.Should().Be("This pod runs ClaudeCode, not kiro");
+        response.Models.Should().BeEmpty();
+        response.RequestId.Should().Be("r-1");
     }
 
     [Fact]
-    public async Task HandleFetchModelsAsync_ZeroExitWithValidJson_CompletesWithoutThrowing()
+    public async Task ListModelsAsync_TheListerAnswers_TheModelsAreSentWithTheRequestId_Spec058DD7()
     {
-        var scriptPath = Path.Combine(Path.GetTempPath(), $"fake-kiro-handler-{Guid.NewGuid():N}.sh");
+        var (handler, _, _) = CreateHandler(
+            modelLister: Returning("sonnet", "auto", "claude-sonnet-5-5"),
+            providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.ClaudeCode);
+
+        var response = await handler.ListModelsAsync(new FetchModelsRequest { RequestId = "r-2", Tool = "claude" });
+
+        response.Error.Should().BeNull();
+        response.RequestId.Should().Be("r-2");
+        response.Models.Select(m => m.ModelId).Should().Equal("sonnet", "claude-sonnet-5-5");
+    }
+
+    [Fact]
+    public async Task ListModelsAsync_AListerError_IsForwardedAsItsText_Spec058DD7()
+    {
+        var (handler, _, _) = CreateHandler(
+            modelLister: new FakeLister(_ => throw new CodingAgent.Pipeline.Interfaces.AgentModelListException("No OpenCode config in the pod")),
+            providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.OpenCode);
+
+        var response = await handler.ListModelsAsync(new FetchModelsRequest { RequestId = "r-3", Tool = "opencode" });
+
+        response.Error.Should().Be("No OpenCode config in the pod");
+    }
+
+    [Fact]
+    public async Task ListModelsAsync_AnyOtherException_NamesOnlyItsType_Spec058DD7()
+    {
+        var (handler, _, _) = CreateHandler(
+            modelLister: new FakeLister(_ => throw new InvalidOperationException("secret detail " + OpenCode.OpenCodeConfigModelsTests.Canary)),
+            providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.OpenCode);
+
+        var response = await handler.ListModelsAsync(new FetchModelsRequest { RequestId = "r-4", Tool = "opencode" });
+
+        response.Error.Should().Be("Failed to list models: InvalidOperationException");
+    }
+
+    // DD9: the agent's FetchModels span joins the update's trace through TRACEPARENT and carries the tool and count;
+    // a failure sets its error status. Spans are matched by this test's trace id.
+    private static async Task<System.Diagnostics.Activity> FetchModelsSpanAsync(ChatJobExecutor handler, string tool)
+    {
+        var traceId = System.Diagnostics.ActivityTraceId.CreateRandom();
+        var parentSpan = System.Diagnostics.ActivitySpanId.CreateRandom();
+        var spans = new System.Collections.Concurrent.ConcurrentBag<System.Diagnostics.Activity>();
+        using var listener = new System.Diagnostics.ActivityListener
+        {
+            ShouldListenTo = source => source.Name == CodingAgent.Pipeline.Telemetry.PipelineTelemetry.SourceName,
+            Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) =>
+                System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = a => { if (a.TraceId == traceId) spans.Add(a); },
+        };
+        System.Diagnostics.ActivitySource.AddActivityListener(listener);
+        var previous = Environment.GetEnvironmentVariable("TRACEPARENT");
+        Environment.SetEnvironmentVariable("TRACEPARENT", $"00-{traceId}-{parentSpan}-01");
         try
         {
-            var validJson = """{"models":[{"model_id":"test-model","description":"Test","rate_multiplier":1.0}]}""";
-            await File.WriteAllTextAsync(scriptPath, $"#!/bin/sh\necho '{validJson}'\nexit 0\n");
-            using var chmod = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = "chmod",
-                Arguments = $"+x {scriptPath}",
-                UseShellExecute = false
-            });
-            if (chmod is not null) await chmod.WaitForExitAsync();
-
-            var origPath = Environment.GetEnvironmentVariable(AgentDefaults.EnvKiroCliPath);
-            try
-            {
-                Environment.SetEnvironmentVariable(AgentDefaults.EnvKiroCliPath, scriptPath);
-                var (handler, _, _) = CreateHandler();
-                var request = new FetchModelsRequest { RequestId = "success-req" };
-
-                // TODO: Assertion is too weak — only checks that the method doesn't throw. It does not verify
-                // that ReportFetchModelsResult was invoked with the parsed model data (model_id="test-model",
-                // description="Test", rate_multiplier=1.0). If the JSON parsing branch were removed entirely
-                // (returning an empty list), this test would still pass. Add a mock hub connection that captures
-                // the invocation and assert on the parsed payload to guard against JSON parsing regressions.
-                var act = async () => await handler.HandleFetchModelsAsync(request);
-                await act.Should().NotThrowAsync("HandleFetchModelsAsync must complete without throwing even when hub call fails");
-            }
-            finally
-            {
-                Environment.SetEnvironmentVariable(AgentDefaults.EnvKiroCliPath, origPath);
-            }
+            await handler.ListModelsAsync(new FetchModelsRequest { RequestId = "r-span", Tool = tool });
         }
         finally
         {
-            if (File.Exists(scriptPath)) File.Delete(scriptPath);
+            Environment.SetEnvironmentVariable("TRACEPARENT", previous);
         }
+
+        var span = spans.Should().ContainSingle(a => a.DisplayName == "FetchModels").Which;
+        span.ParentSpanId.Should().Be(parentSpan, "the span joins the update's ModelList.Update span");
+        span.GetTagItem("gen_ai.provider.name").Should().Be(tool);
+        return span;
+    }
+
+    [Fact]
+    public async Task ListModelsAsync_Succeeding_EmitsAFetchModelsSpanUnderTheTraceParent_WithTheCount_Spec058DD9()
+    {
+        var (handler, _, _) = CreateHandler(
+            modelLister: Returning("sonnet", "claude-sonnet-5-5"), providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.ClaudeCode);
+
+        var span = await FetchModelsSpanAsync(handler, "claude");
+
+        span.GetTagItem("model_list.count").Should().Be(2);
+        span.Status.Should().Be(System.Diagnostics.ActivityStatusCode.Unset);
+    }
+
+    [Fact]
+    public async Task ListModelsAsync_Failing_SetsTheSpansErrorStatus_Spec058DD9()
+    {
+        var (handler, _, _) = CreateHandler(
+            modelLister: new FakeLister(_ => throw new CodingAgent.Pipeline.Interfaces.AgentModelListException("No OpenCode config in the pod")),
+            providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.OpenCode);
+
+        var span = await FetchModelsSpanAsync(handler, "opencode");
+
+        span.Status.Should().Be(System.Diagnostics.ActivityStatusCode.Error);
+        span.StatusDescription.Should().Be("No OpenCode config in the pod");
+        span.GetTagItem("model_list.count").Should().BeNull();
+    }
+
+    // Req 1.2, DV2: the agent caps its answer below the hub's 128 KB limit.
+    [Fact]
+    public async Task ListModelsAsync_400Models_Sends300_Spec058Req1_2()
+    {
+        var ids = Enumerable.Range(0, 400).Select(i => $"model-{i:D3}").ToArray();
+        var (handler, _, _) = CreateHandler(
+            modelLister: Returning(ids), providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.OpenCode);
+
+        var response = await handler.ListModelsAsync(new FetchModelsRequest { RequestId = "r-5", Tool = "opencode" });
+
+        response.Models.Should().HaveCount(300);
+    }
+
+    [Fact]
+    public async Task ListModelsAsync_AListerPastTheTimeout_IsListingModelsTimedOut_Spec058N23()
+    {
+        var (handler, _, _) = CreateHandler(
+            modelLister: new FakeLister(async ct =>
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+                return [];
+            }),
+            providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.ClaudeCode,
+            modelListTimeout: TimeSpan.FromMilliseconds(50));
+
+        var response = await handler.ListModelsAsync(new FetchModelsRequest { RequestId = "r-6", Tool = "claude" })
+            .WaitAsync(TimeSpan.FromSeconds(10));
+
+        response.Error.Should().Be("Listing models timed out");
+    }
+
+    // DD7: no lister configured (Kiro pods) → the Kiro lister over the executor's process starter; a request without a
+    // tool (an API before spec 058) means kiro.
+    [Fact]
+    public async Task ListModelsAsync_WithoutALister_UsesTheKiroCliOnAKiroPod_Spec058DD5()
+    {
+        System.Diagnostics.ProcessStartInfo? captured = null;
+        var (handler, _, _) = CreateHandler(processStarter: psi => { captured = psi; return null; });
+
+        var response = await handler.ListModelsAsync(new FetchModelsRequest { RequestId = "r-7" });
+
+        captured!.Arguments.Should().Be("chat --list-models --format json");
+        response.Error.Should().Be("Failed to start kiro-cli process.");
+    }
+
+    private sealed class CapturingSink : Serilog.Core.ILogEventSink
+    {
+        public List<Serilog.Events.LogEvent> Events { get; } = [];
+
+        public void Emit(Serilog.Events.LogEvent logEvent)
+        {
+            lock (Events)
+                Events.Add(logEvent);
+        }
+    }
+
+    // Spec 058 req 10.1 T4: the OpenCode config's keys reach neither the answer nor a log event.
+    [Theory]
+    [InlineData(OpenCode.OpenCodeConfigModelsTests.CanaryConfig)]
+    [InlineData("{\"provider\":{\"x\":{\"options\":{\"apiKey\":\"" + OpenCode.OpenCodeConfigModelsTests.Canary + "\"}}}")]
+    [InlineData($$"""{"provider":{"x":{"options":{"apiKey":"{{OpenCode.OpenCodeConfigModelsTests.Canary}}" """)]
+    public async Task ListModelsAsync_OpenCodeCanaryConfig_LeaksTheCanaryNowhere_Spec058T4(string config)
+    {
+        var sink = new CapturingSink();
+        var logger = new Serilog.LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(sink).CreateLogger();
+        var lister = new CodingAgent.Agent.OpenCode.OpenCodeConfigModelLister(
+            name => name == "OPENCODE_CONFIG_CONTENT" ? config : null, _ => null);
+        var (handler, _, _) = CreateHandler(
+            logger: logger, modelLister: lister, providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.OpenCode);
+
+        var request = new FetchModelsRequest { RequestId = "canary", Tool = "opencode" };
+        var response = await handler.ListModelsAsync(request);
+        await handler.HandleFetchModelsAsync(request);
+
+        System.Text.Json.JsonSerializer.Serialize(response).Should().NotContain(OpenCode.OpenCodeConfigModelsTests.Canary);
+        lock (sink.Events)
+            sink.Events.Should().NotContain(e =>
+                e.RenderMessage(null).Contains(OpenCode.OpenCodeConfigModelsTests.Canary)
+                || (e.Exception != null && e.Exception.ToString().Contains(OpenCode.OpenCodeConfigModelsTests.Canary)));
+    }
+
+    [Fact]
+    public async Task HandleFetchModelsAsync_HubUnavailable_CompletesWithoutThrowing()
+    {
+        var (handler, _, _) = CreateHandler(
+            modelLister: Returning("m"), providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.OpenCode);
+
+        var act = () => handler.HandleFetchModelsAsync(new FetchModelsRequest { RequestId = "r-8", Tool = "opencode" });
+
+        await act.Should().NotThrowAsync("the handler swallows hub errors");
     }
 
     // ── ReportChatCompletedAsync ──────────────────────────────────────────
@@ -569,42 +724,6 @@ public class ChatJobExecutorTests : IDisposable
         var (handler, _, _) = CreateHandler();
         var act = async () => await handler.ReportChatCompletedAsync("sess-2", 1, "some error");
         await act.Should().NotThrowAsync("ReportChatCompletedAsync must swallow hub exceptions even with error payload");
-    }
-
-    // ── OTEL env-var stripping ────────────────────────────────────────────
-
-    [Fact]
-    public async Task HandleFetchModelsAsync_DoesNotPassOtelEnvVarsToChildProcess()
-    {
-        // Arrange: set OTEL vars in the parent process so they land in the PSI copy
-        const string otelKey = "OTEL_EXPORTER_OTLP_HEADERS";
-        var previous = Environment.GetEnvironmentVariable(otelKey);
-        Environment.SetEnvironmentVariable(otelKey, "Authorization=Bearer secret-token");
-        try
-        {
-            // Inject a custom process starter delegate that captures the PSI and returns null
-            // (simulating a failed launch — HandleFetchModelsAsync handles null gracefully).
-            System.Diagnostics.ProcessStartInfo? captured = null;
-            Func<System.Diagnostics.ProcessStartInfo, System.Diagnostics.Process?> captureStarter =
-                psi => { captured = psi; return null; };
-
-            var (handler, _, _) = CreateHandler(processStarter: captureStarter);
-            var request = new FetchModelsRequest { RequestId = "otel-test" };
-
-            // Act — must not throw even when process is null
-            await handler.HandleFetchModelsAsync(request);
-
-            // Assert
-            captured.Should().NotBeNull("process starter must have been called");
-            captured!.Environment.ContainsKey(otelKey).Should().BeFalse(
-                "OTEL vars must be stripped from PSI before it reaches the process starter");
-            // Non-telemetry key survives (proves the method ran, not a no-op)
-            captured.Environment.ContainsKey("PATH").Should().BeTrue();
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(otelKey, previous);
-        }
     }
 
     // ── Source-scan: CancellationToken.None with intentional comments ─────

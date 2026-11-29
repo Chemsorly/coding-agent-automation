@@ -131,6 +131,64 @@ public sealed class AgentJobSnapshotTests
         snapshot.HeldPvcs.Should().BeEquivalentTo(["pvc-0", "pvc-1"]);
     }
 
+    private static V1Job FetchJob(string pvc, string? terminal = null)
+    {
+        var job = Job(selectorLabel: null, run: false, pvc: pvc, terminal: terminal);
+        job.Metadata.Labels = new Dictionary<string, string> { ["app.kubernetes.io/component"] = "model-fetch" };
+        return job;
+    }
+
+    private static Mock<IKubernetesJobClient> Client(V1Job[] agentJobs, V1Job[]? fetchJobs)
+    {
+        var client = new Mock<IKubernetesJobClient>();
+        client.Setup(c => c.ListJobsAsync("ns", AgentJobPvcs.AgentJobSelector, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new V1JobList { Items = agentJobs });
+        if (fetchJobs is not null)
+            client.Setup(c => c.ListJobsAsync("ns", AgentJobPvcs.ModelFetchSelector, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new V1JobList { Items = fetchJobs });
+        return client;
+    }
+
+    // Spec 058 DD14, req 2.12: a running model-fetch Job holds its PVC but is not counted.
+    [Fact]
+    public async Task WhenAModelFetchJobRuns_ItsPvcIsHeld_AndTheCountsAreUnchanged_Spec058DD14()
+    {
+        var client = Client([Job("dotnet.dotnet10.kiro", run: true, pvc: "pvc-0")], [FetchJob("pvc-1")]);
+
+        var snapshot = await AgentJobSnapshot.ReadAsync(client.Object, "ns", [Kiro], CancellationToken.None);
+        var held = await AgentJobPvcs.ListHeldAsync(client.Object, "ns", CancellationToken.None);
+
+        snapshot.Counts.Total.Should().Be(1);
+        snapshot.Counts.ByTemplate[Kiro].Should().Be((1, 0));
+        snapshot.Counts.UnknownTemplate.Should().Be((0, 0));
+        snapshot.HeldPvcs.Should().BeEquivalentTo(["pvc-0", "pvc-1"]);
+        held.Should().BeEquivalentTo(["pvc-0", "pvc-1"]);
+    }
+
+    // Spec 058 DD14: a finished model-fetch Job holds nothing.
+    [Fact]
+    public async Task WhenAModelFetchJobHasEnded_ItsPvcIsFree_Spec058DD14()
+    {
+        var client = Client([], [FetchJob("pvc-1", terminal: "Complete")]);
+
+        var snapshot = await AgentJobSnapshot.ReadAsync(client.Object, "ns", [Kiro], CancellationToken.None);
+
+        snapshot.HeldPvcs.Should().BeEmpty();
+        (await AgentJobPvcs.ListHeldAsync(client.Object, "ns", CancellationToken.None)).Should().BeEmpty();
+    }
+
+    // Spec 058 DD14: a client that answers the model-fetch selector with null behaves as before.
+    [Fact]
+    public async Task WhenTheModelFetchListIsNull_TheSnapshotIsAsBefore_Spec058DD14()
+    {
+        var client = Client([Job("dotnet.dotnet10.kiro", run: false, pvc: "pvc-0")], fetchJobs: null);
+
+        var snapshot = await AgentJobSnapshot.ReadAsync(client.Object, "ns", [Kiro], CancellationToken.None);
+
+        snapshot.Counts.ByTemplate[Kiro].Should().Be((0, 1));
+        snapshot.HeldPvcs.Should().BeEquivalentTo(["pvc-0"]);
+    }
+
     [Fact]
     public async Task WhenTheListIsNull_ShouldCountNoJobs()
     {

@@ -224,7 +224,6 @@ public sealed class UiProviderEndpointTests(ProviderChecksApiFactory factory)
         (await client.PostAsJsonAsync("/api/ui/settings/provider-configs/check", GitHubIssue())).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await client.GetAsync($"/api/ui/settings/provider-configs/{IssueId}/agent-labels")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await client.DeleteAsync($"/api/ui/settings/provider-configs/{IssueId}?kind=Issue")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await client.GetAsync("/api/ui/settings/models")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     // ── Reads ───────────────────────────────────────────────────────────
@@ -490,17 +489,5 @@ public sealed class UiProviderEndpointTests(ProviderChecksApiFactory factory)
         (await Providers().EnsureAgentLabelsAsync(IssueId)).Should().BeTrue();
         var unknown = () => Providers().HasAgentLabelsAsync(NewId);
         await unknown.Should().ThrowAsync<InvalidOperationException>();
-    }
-
-    // ── Models ──────────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task Models_AFailedFetch_ReturnsTheReasonAsText()
-    {
-        // The test host has no model-fetch Job template and no agent key, so the fetch fails at once.
-        var (models, error) = await Providers().GetModelsAsync();
-
-        models.Should().BeEmpty();
-        error.Should().NotBeNullOrWhiteSpace().And.NotStartWith("{");
     }
 }

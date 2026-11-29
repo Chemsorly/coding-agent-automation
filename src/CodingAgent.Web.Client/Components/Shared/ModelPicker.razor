@@ -1,0 +1,23 @@
+@using CodingAgent.Pipeline.Models
+
+<select data-testid="@TestId" aria-label="@AriaLabel" class="@Class" value="@SelectedValue" @onchange="OnSelectChanged">
+    @if (EmptyOptionText is not null)
+    {
+        <option value="" selected="@(SelectedValue.Length == 0)">@EmptyOptionText</option>
+    }
+    <option value="@AgentToolCatalog.Auto" selected="@(SelectedValue == AgentToolCatalog.Auto)">auto (the tool chooses)</option>
+    @foreach (var entry in Entries)
+    {
+        <option @key="entry.Name" value="@entry.Name" selected="@(SelectedValue == entry.Name)">@OptionText(entry)</option>
+    }
+    @if (ShowsExtraOption)
+    {
+        <option value="@Value" selected>@Value</option>
+    }
+    <option value="@CustomSentinel" selected="@(SelectedValue == CustomSentinel)">Custom…</option>
+</select>
+@if (ShowsCustomInput)
+{
+    <input type="text" class="@Class" data-testid="@($"{TestId}-custom")" aria-label="@($"{AriaLabel} (custom)")"
+           value="@Value" @onchange="OnCustomChanged" placeholder="any model name" />
+}

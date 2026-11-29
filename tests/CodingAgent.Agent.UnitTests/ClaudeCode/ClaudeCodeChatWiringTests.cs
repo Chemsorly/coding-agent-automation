@@ -31,12 +31,4 @@ public class ClaudeCodeChatWiringTests
     {
         ClaudeCodeAuthModes.Normalize(value).Should().Be(expected);
     }
-
-    [Fact]
-    public void ClaudeCodeModels_HavePinnedIdsAndAliases()
-    {
-        ClaudeCodeModels.All.Select(m => m.ModelId).Should()
-            .Contain(["claude-opus-5-5", "claude-opus-4-8", "claude-sonnet-5-5", "claude-haiku-4-5", "opus"])
-            .And.OnlyHaveUniqueItems();
-    }
 }

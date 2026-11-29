@@ -32,6 +32,9 @@ public sealed class AgentRoutingSettingsFactory : ApiWebApplicationFactory
     public const string OpenCodeTemplate = "opencode,python";
     public const string TemplateWithoutTool = "notool";
 
+    /// <summary>Spec 058 req 4.5: the unlisted-model log lines of the saves, captured.</summary>
+    public List<Serilog.Events.LogEvent> UnlistedLogEvents { get; } = [];
+
     protected override void ConfigureTestServices(IServiceCollection services)
     {
         services.RemoveAll<JobTemplateStore>();
@@ -40,6 +43,9 @@ public sealed class AgentRoutingSettingsFactory : ApiWebApplicationFactory
             (ClaudeTemplate, JobTemplateProviderType.Claude),
             (OpenCodeTemplate, JobTemplateProviderType.Opencode),
             (TemplateWithoutTool, "")));
+        services.RemoveAll<CodingAgent.Api.Ui.UnlistedModelLog>();
+        services.AddSingleton(sp => new CodingAgent.Api.Ui.UnlistedModelLog(
+            sp.GetRequiredService<AgentModelListStore>(), AgentRoutingTestSupport.Logger(UnlistedLogEvents)));
     }
 }
 
@@ -555,5 +561,74 @@ public sealed class AgentRoutingSettingsEndpointTests : IClassFixture<AgentRouti
         (await StoredTemplateAsync()).AgentRoutes.Should().BeNull();
         JsonSerializer.Serialize((await Profiles.LoadAgentProfilesAsync(Ct)).OrderBy(p => p.Id), Json)
             .Should().Be(profilesBefore, "a refused profile body stores no profile");
+    }
+
+    // ── Unlisted models (spec 058 req 4.5, D6, DD9) ─────────────────────────────────
+
+    private Task StoreClaudeListAsync() =>
+        _factory.Services.GetRequiredService<AgentModelListStore>().SaveListAsync(
+            "claude", [new AgentModelEntry("claude-opus-5-5", null)], "caa-models-1", DateTimeOffset.UtcNow, Ct);
+
+    // The log lines that name this test's model (the factory is shared by the class).
+    private List<Serilog.Events.LogEvent> UnlistedLines(string model) =>
+        _factory.UnlistedLogEvents.Where(e => e.Properties.TryGetValue("UnlistedModels", out var v) && v.ToString().Contains(model)).ToList();
+
+    [Fact]
+    public async Task PutRouting_WithAnUnlistedModel_StoresIt_AndLogsIt_Spec058Req4_5()
+    {
+        await SeedAsync();
+        await StoreClaudeListAsync();
+        var routing = AgentRoutingTestData.Routing(ClaudeProfileId, "claude-unlisted-put", "high");
+
+        (await Admin.PutAsJsonAsync(RoutingUrl, routing, Json)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await Routing.LoadAsync(Ct)).Should().BeEquivalentTo(routing, "D6: the API refuses no route for its model");
+        var line = UnlistedLines("claude-unlisted-put").Should().ContainSingle().Which;
+        line.MessageTemplate.Text.Should().Be("Routing saved with models not on their tool's list: {@UnlistedModels}");
+        line.Properties.Should().NotContainKey("TemplateId");
+    }
+
+    [Fact]
+    public async Task PutRouting_Refused_LogsNoUnlistedModel_Spec058Req4_5()
+    {
+        await SeedAsync();
+        await StoreClaudeListAsync();
+        var routing = AgentRoutingTestData.Routing(ClaudeProfileId, "claude-unlisted-refused", "high",
+            (WorkItemTaskType.Triage, AgentRoutingTestData.Route(MissingProfileId)));
+
+        (await Admin.PutAsJsonAsync(RoutingUrl, routing, Json)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        UnlistedLines("claude-unlisted-refused").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TemplateSave_WithUnlistedRows_LogsThemWithTheTemplateId_Spec058DD9()
+    {
+        await SeedAsync();
+        await StoreClaudeListAsync();
+        var template = await StoredTemplateAsync();
+        var rows = Rows(WorkItemTaskType.Review, AgentRoutingTestData.Route(ClaudeProfileId, "claude-unlisted-template", "high"));
+
+        (await Admin.PutAsJsonAsync(TemplatesUrl, template with { AgentRoutes = rows }, Json)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var line = UnlistedLines("claude-unlisted-template").Should().ContainSingle().Which;
+        line.Properties["TemplateId"].ToString().Should().Be($"\"{TemplateId}\"");
+    }
+
+    [Fact]
+    public async Task TemplateSave_WithoutRowsInTheBody_OrRefused_LogsNothing_Spec058Req4_5()
+    {
+        var rows = Rows(WorkItemTaskType.Review, AgentRoutingTestData.Route(ClaudeProfileId, "claude-unlisted-kept", "high"));
+        await SeedAsync(templateRows: rows);
+        await StoreClaudeListAsync();
+        var template = await StoredTemplateAsync();
+
+        // A body without routes keeps the stored rows (spec 053 req 3.6) and logs nothing: the rows were not saved now.
+        (await Admin.PutAsJsonAsync(TemplatesUrl, template with { AgentRoutes = null }, Json)).StatusCode.Should().Be(HttpStatusCode.OK);
+        // A refused body logs nothing either.
+        var refused = Rows(WorkItemTaskType.Review, AgentRoutingTestData.Route(KiroProfileId, "claude-unlisted-kept", "xhigh"));
+        (await Admin.PutAsJsonAsync(TemplatesUrl, template with { AgentRoutes = refused }, Json)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        UnlistedLines("claude-unlisted-kept").Should().BeEmpty();
     }
 }

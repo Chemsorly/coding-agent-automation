@@ -69,6 +69,25 @@ public class AgentSessionSpanTests : IDisposable
         span.GetTagItem("agent.context.end_tokens").Should().Be(70_000L);
     }
 
+    // Spec 058 req 6.2: the model the tool reported is gen_ai.response.model; without one the tag is absent.
+    [Theory]
+    [InlineData("claude-sonnet-5-5")]
+    [InlineData(null)]
+    public async Task ExecuteWithMonitoringAsync_ReportedModel_IsTheResponseModelTag_Spec058Req6_2(string? reported)
+    {
+        var uniquePhase = $"codegen_{_testRunTag}";
+        var agentResult = new AgentResult { ExitCode = 0, OutputLines = [], ReportedModel = reported };
+        var provider = CreateMockProvider(AgentProviderType.ClaudeCode, model: "claude-opus-5-5", result: agentResult);
+
+        await AgentStallMonitor.ExecuteWithMonitoringAsync(
+            new AgentMonitorContext(provider.Object, CreateRun(), CreateConfig(), "Codegen agent", null, Serilog.Log.Logger), CreateRequest(), CancellationToken.None,
+            phase: uniquePhase);
+
+        var span = SpanFor(uniquePhase);
+        span.GetTagItem("gen_ai.request.model").Should().Be("claude-opus-5-5");
+        span.GetTagItem("gen_ai.response.model").Should().Be(reported);
+    }
+
     [Fact]
     public async Task ExecuteWithMonitoringAsync_KiroProvider_CreatesSpanWithGenAiAttributes()
     {

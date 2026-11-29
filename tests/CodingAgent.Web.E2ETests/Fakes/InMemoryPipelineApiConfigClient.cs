@@ -459,10 +459,6 @@ public sealed class InMemoryPipelineApiConfigClient : IPipelineApiConfigClient
         public string? Configuration { get; set; }
     }
 
-    // ── Models ───────────────────────────────────────────────────────────
-    public Task<(IReadOnlyList<AgentModelInfo> Models, string? Error)> GetModelsAsync(CancellationToken ct = default)
-        => Task.FromResult<(IReadOnlyList<AgentModelInfo>, string?)>((Array.Empty<AgentModelInfo>(), null));
-
     /// <summary>Clears key-value state between tests. The backing store resets itself.</summary>
     public void Reset() => _keyValues.Clear();
 }

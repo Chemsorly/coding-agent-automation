@@ -390,6 +390,7 @@ public static class ConfigEndpoints
         IProjectStore store,
         IAgentProfileStore profiles,
         JobTemplateStore jobTemplates,
+        Ui.UnlistedModelLog unlistedLog,
         CancellationToken ct)
     {
         if (await store.GetProjectByIdAsync(projectId, ct) is not { } project)
@@ -401,8 +402,10 @@ public static class ConfigEndpoints
             return TypedResults.NotFound($"Template {template.Id} is not in project {projectId}.");
 
         // Spec 053 req 3.5: repository rows follow the rules of the global rows.
+        var bodyNamesRoutes = template.AgentRoutes is not null;
+        var allProfiles = await profiles.LoadAgentProfilesAsync(ct);
         var routeErrors = AgentRouteValidator.ValidateTemplateRoutes(
-            template.AgentRoutes, await profiles.LoadAgentProfilesAsync(ct), jobTemplates.ToolsByKey());
+            template.AgentRoutes, allProfiles, jobTemplates.ToolsByKey());
         if (routeErrors.Count > 0)
             return TypedResults.BadRequest(string.Join("\n", routeErrors));
 
@@ -418,7 +421,16 @@ public static class ConfigEndpoints
         if (InvalidSecretOrSetupStep(template) is { } invalid)
             return TypedResults.BadRequest(invalid);
 
-        return await SaveAsync(() => store.SaveTemplateAsync(projectId, template, ct));
+        var result = await SaveAsync(() => store.SaveTemplateAsync(projectId, template, ct));
+        // Spec 058 req 4.5: a save that names repository rows logs their models that are not on their tool's list.
+        if (bodyNamesRoutes && result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 })
+        {
+            var saved = template;
+            await unlistedLog.LogAsync(
+                (toolOf, lists) => AgentModelLists.Unlisted(saved.AgentRoutes, toolOf, lists), allProfiles, jobTemplates,
+                saved.Id, ct);
+        }
+        return result;
     }
 
     /// <summary>The first invalid secret name or setup step of <paramref name="template"/>, or null.</summary>

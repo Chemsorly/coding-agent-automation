@@ -32,6 +32,8 @@ public class SettingsPageComponentTests : BunitContext
         _mockStore = new Mock<CodingAgent.Web.Ui.IUiProviderClient>();
         SetupDefaults();
         Services.AddSingleton(_mockStore.Object);
+        // Spec 058 review-1 S7: Settings injects the model list client for the Routing section.
+        Services.AddSingleton(Mock.Of<CodingAgent.Web.Ui.IUiModelListClient>());
         // Spec 051 2.1b/2.1c: Settings reads and writes go through the /api/ui/settings clients.
         var settings = new Mock<CodingAgent.Web.Ui.IUiSettingsClient>();
         settings.Setup(s => s.GetPipelineConfigAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new PipelineConfiguration());

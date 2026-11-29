@@ -62,7 +62,7 @@ public class BffRequestGuardTests
     [InlineData("GET")]
     [InlineData("POST")]
     public void MissingCsrfHeader_Is400_WhateverTheMethod(string method) =>
-        BffRequestGuard.Refusal(Request("/api/ui/settings/models", method, csrf: false)).Should().Be(400);
+        BffRequestGuard.Refusal(Request("/api/ui/settings/agent-routing", method, csrf: false)).Should().Be(400);
 
     [Fact]
     public void WrongCsrfHeaderValue_Is400()

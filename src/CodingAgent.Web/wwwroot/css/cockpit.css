@@ -602,6 +602,8 @@
 .cockpit .route-table td.route-actions { white-space: normal; text-align: right; }
 .cockpit .route-table .route-actions button { white-space: nowrap; margin: 2px 0 2px 6px; }
 .cockpit .route-table .route-light { margin-top: 6px; }
+/* Spec 058 req 4.1: a model that is not on its tool's list, coloured like a paused credential. */
+.cockpit .route-unlisted { display: block; color: var(--warning); }
 /* The select's arrow sits over its right padding; long profile names end in an ellipsis before it. */
 .cockpit .route-table select { padding-right: 28px; text-overflow: ellipsis; }
 /* Below this width the fixed columns split words: the table scrolls in its wrapper instead. */

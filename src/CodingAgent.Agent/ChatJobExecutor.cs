@@ -1,10 +1,13 @@
 using System.Diagnostics;
 using CodingAgent.Agent.ClaudeCode;
+using CodingAgent.Agent.ModelListing;
 using CodingAgent.Agent.OpenCode;
 using CodingAgent.Infrastructure;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Telemetry;
 using KiroCliLib.Core;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Hosting;
@@ -47,7 +50,9 @@ public sealed class ChatJobExecutor : IAsyncDisposable
     private readonly bool _isChatMode;
     private readonly TimeSpan _chatTaskCompletionGracePeriod;
     private readonly Serilog.ILogger _logger;
-    private readonly Func<System.Diagnostics.ProcessStartInfo, System.Diagnostics.Process?> _processStarter;
+    private readonly IAgentModelLister _modelLister;
+
+    private readonly TimeSpan _modelListTimeout;
 
     public ChatJobExecutor(ChatJobExecutorDependencies deps)
     {
@@ -83,7 +88,8 @@ public sealed class ChatJobExecutor : IAsyncDisposable
         _isChatMode = deps.IsChatMode;
         _chatTaskCompletionGracePeriod = deps.ChatTaskCompletionGracePeriod;
         _logger = deps.Logger;
-        _processStarter = deps.ProcessStarter;
+        _modelLister = deps.ModelLister ?? new KiroModelLister(deps.ProcessStarter);
+        _modelListTimeout = deps.ModelListTimeout;
     }
 
     public async Task HandleChatPromptAsync(ChatPromptMessage message)
@@ -503,66 +509,79 @@ public sealed class ChatJobExecutor : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Spec 058 DD7, req 2.4: answers a <c>RequestFetchModels</c> with the models of the tool the request names, which
+    /// must be the pod's own tool. Errors are reported as text, never thrown.
+    /// </summary>
     public async Task HandleFetchModelsAsync(FetchModelsRequest request)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        var response = await ListModelsAsync(request);
         try
         {
-            var psi = new System.Diagnostics.ProcessStartInfo
-            {
-                FileName = Environment.GetEnvironmentVariable(AgentDefaults.EnvKiroCliPath) ?? AgentDefaults.KiroCliPath,
-                Arguments = "chat --list-models --format json",
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            ChildProcessEnvironment.StripTelemetry(psi);
-
-            using var process = _processStarter(psi);
-            if (process is null)
-            {
-                await ReportFetchModelsError(request.RequestId, "Failed to start kiro-cli process.");
-                return;
-            }
-
-            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            var output = await process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-            await process.WaitForExitAsync(timeoutCts.Token);
-
-            if (process.ExitCode != 0)
-            {
-                var stderr = await process.StandardError.ReadToEndAsync(CancellationToken.None); // intentional: process already exited; timeoutCts.Token may be expired
-                await ReportFetchModelsError(request.RequestId, $"kiro-cli exited with code {process.ExitCode}: {stderr}");
-                return;
-            }
-
-            using var doc = System.Text.Json.JsonDocument.Parse(output);
-            var models = new List<AgentModelInfo>();
-            if (doc.RootElement.TryGetProperty("models", out var modelsArray))
-            {
-                foreach (var m in modelsArray.EnumerateArray())
-                {
-                    models.Add(new AgentModelInfo
-                    {
-                        ModelId = m.GetProperty("model_id").GetString() ?? "",
-                        Description = m.TryGetProperty("description", out var d) ? d.GetString() ?? "" : "",
-                        RateMultiplier = m.TryGetProperty("rate_multiplier", out var r) ? r.GetDouble() : 1.0
-                    });
-                }
-            }
-
             await _connectionLifecycle.WaitForRegistrationAsync(CancellationToken.None);
-            await _connectionLifecycle.Connection.InvokeAsync(HubMethodNames.ReportFetchModelsResult, new FetchModelsResponse
-            {
-                RequestId = request.RequestId,
-                Models = models
-            }, CancellationToken.None); // intentional: process already exited successfully; timeoutCts.Token may be expired
+            await _connectionLifecycle.Connection.InvokeAsync(HubMethodNames.ReportFetchModelsResult, response,
+                CancellationToken.None); // intentional: the listing is done; the answer must reach the orchestrator
         }
         catch (Exception ex)
         {
-            _logger.Error(ex, "Failed to fetch models for request {RequestId}", request.RequestId);
-            await ReportFetchModelsError(request.RequestId, $"Failed to fetch models: {ex.Message}");
+            _logger.Warning(ex, "Failed to report FetchModels result for request {RequestId}", request.RequestId);
         }
+    }
+
+    /// <summary>
+    /// Spec 058 DD7: the answer to <paramref name="request"/>, in a <c>FetchModels</c> span joined to the update's trace
+    /// (<c>TRACEPARENT</c>). The models are normalised (caps, shape) so the answer stays below the hub's message limit
+    /// (req 1.2, DV2); a lister gets 25 s.
+    /// </summary>
+    internal async Task<FetchModelsResponse> ListModelsAsync(FetchModelsRequest request)
+    {
+        var traceParent = Environment.GetEnvironmentVariable("TRACEPARENT");
+        var parentContext = string.IsNullOrEmpty(traceParent)
+            ? default
+            : PipelineTelemetry.ExtractTraceContext(new Dictionary<string, string> { ["traceparent"] = traceParent });
+        using var activity = PipelineTelemetry.ActivitySource.StartActivity("FetchModels", ActivityKind.Internal, parentContext);
+        var requested = request.Tool ?? JobTemplateProviderType.Kiro;
+        activity?.SetTag("gen_ai.provider.name", requested);
+
+        string error;
+        if (AgentChatModeRegistration.ResolveChatProviderType(requested) != _providerType)
+        {
+            error = $"This pod runs {_providerType}, not {requested}";
+        }
+        else
+        {
+            using var timeoutCts = new CancellationTokenSource(_modelListTimeout);
+            try
+            {
+                var models = await _modelLister.ListModelsAsync(timeoutCts.Token);
+                var entries = AgentModelLists.Normalize(models, out var dropped);
+                if (dropped > 0)
+                    _logger.Information("Dropped {DroppedCount} of the {ModelCount} reported models before sending", dropped, models.Count);
+                activity?.SetTag("model_list.count", entries.Count);
+                return new FetchModelsResponse
+                {
+                    RequestId = request.RequestId,
+                    Models = entries.Select(e => new AgentModelInfo { ModelId = e.Name, Description = e.Label ?? "" }).ToList(),
+                };
+            }
+            catch (AgentModelListException ex)
+            {
+                error = ex.Message;
+            }
+            catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested)
+            {
+                error = "Listing models timed out";
+            }
+            catch (Exception ex)
+            {
+                _logger.Error(ex, "Failed to fetch models for request {RequestId}", request.RequestId);
+                error = $"Failed to list models: {ex.GetType().Name}";
+            }
+        }
+
+        activity?.SetStatus(ActivityStatusCode.Error, error);
+        return new FetchModelsResponse { RequestId = request.RequestId, Models = [], Error = error };
     }
 
     public async Task ReportFetchModelsError(string requestId, string error)

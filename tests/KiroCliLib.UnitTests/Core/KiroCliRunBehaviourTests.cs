@@ -21,6 +21,14 @@ public class KiroCliRunBehaviourTests
             .Should().Be("chat --agent-engine v2 --no-interactive --model \"claude-sonnet-4.6\" --effort \"max\" --agent \"reviewer\" --resume-id abc --trust-all-tools \"@.agent/p.md\"");
     }
 
+    // Spec 058 req 7.1, DD12: a model with ':' reaches kiro-cli as one quoted argument.
+    [Fact]
+    public void BuildArguments_ModelWithColon_IsOneQuotedArgument_Spec058Req7_1()
+    {
+        ProcessWrapper.BuildArguments(Config("x:y"), null, "@.agent/p.md")
+            .Should().Contain("--model \"x:y\"");
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]
