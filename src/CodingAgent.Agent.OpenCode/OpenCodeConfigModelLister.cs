@@ -26,8 +26,8 @@ public sealed class OpenCodeConfigModelLister(
     /// <summary>Where the OpenCode entrypoint writes the config.</summary>
     public const string ConfigFilePath = "/home/ubuntu/.config/opencode/opencode.json";
 
-    /// <summary>The OpenCode CLI in the agent image.</summary>
-    public const string CliPath = "opencode";
+    /// <summary>The OpenCode CLI in the agent image (<c>dockerfiles/agent.Dockerfile</c> installs it there).</summary>
+    public const string CliPath = "/usr/local/bin/opencode";
 
     internal const string NoConfigText = "No OpenCode config in the pod";
 

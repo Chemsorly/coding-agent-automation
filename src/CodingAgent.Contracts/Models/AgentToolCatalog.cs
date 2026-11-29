@@ -98,14 +98,10 @@ public static class AgentToolCatalog
     /// </summary>
     public static bool IsEffortName(string? effort)
     {
-        if (string.IsNullOrEmpty(effort) || effort.Length > MaxEffortLength || !char.IsAsciiLetterOrDigit(effort[0]))
-            return false;
-        foreach (var c in effort)
-        {
-            if (!char.IsAsciiLetterOrDigit(c) && c is not ('.' or '_' or '-'))
-                return false;
-        }
-        return true;
+        return !string.IsNullOrEmpty(effort)
+            && effort.Length <= MaxEffortLength
+            && char.IsAsciiLetterOrDigit(effort[0])
+            && effort.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
     }
 
     /// <summary>
