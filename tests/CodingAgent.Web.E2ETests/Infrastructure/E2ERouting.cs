@@ -73,6 +73,11 @@ internal static class E2ERouting
         new CodingAgent.Infrastructure.Persistence.Services.AgentModelListStore(fixture.DbContextFactory, Serilog.Core.Logger.None)
             .SaveListAsync(tool, models.Select(m => new AgentModelEntry(m, null)).ToList(), "caa-models-e2e", DateTimeOffset.UtcNow, CancellationToken.None);
 
+    /// <summary>Spec 058 req 2.8: stores a failed update of <paramref name="tool"/> as the API does with its 502.</summary>
+    public static Task RecordModelListFailureAsync(this E2EFixture fixture, string tool, string error) =>
+        new CodingAgent.Infrastructure.Persistence.Services.AgentModelListStore(fixture.DbContextFactory, Serilog.Core.Logger.None)
+            .RecordFailureAsync(tool, error, DateTimeOffset.UtcNow, CancellationToken.None);
+
     /// <summary>A profile as the Agent Profiles page saves it: tool settings present, even when empty.</summary>
     public static AgentProfile Converted(AgentProfile profile) =>
         profile.Settings is null ? profile with { Settings = new Dictionary<string, string>() } : profile;

@@ -1,3 +1,4 @@
+using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.E2ETests.Infrastructure;
 using CodingAgent.Web.E2ETests.PageObjects;
@@ -258,20 +259,23 @@ public sealed class SettingsPersistenceTests : E2ETestBase
     }
 
     /// <summary>
-    /// Spec 058 req 2.8: a failed update (502 with a JSON string body) shows its reason, and Update models is offered
-    /// again.
+    /// Spec 058 req 2.8: a failed update (502 with a JSON string body) shows its reason, the row shows the failure the
+    /// API stored, and Update models is offered again.
     /// </summary>
     [Fact]
     public async Task UpdateModels_ApiRefuses_ShowsTheReason()
     {
-        // Route before navigating
+        const string reason = "No credential PVC is configured for Kiro. Add one to credentialPools.kiro (WorkDistribution:CredentialPools:Kiro).";
+        // Route before navigating. The fake answers as the API does on a failed fetch: it stores the failure (the
+        // row reloads it) and answers 502 with the reason.
         await Page.RouteAsync("**/api/ui/settings/models/kiro/update", async route =>
         {
+            await Fixture.RecordModelListFailureAsync(JobTemplateProviderType.Kiro, reason);
             await route.FulfillAsync(new RouteFulfillOptions
             {
                 Status = 502,
                 ContentType = "application/json",
-                Body = "\"No credential PVC is configured for Kiro. Add one to credentialPools.kiro (WorkDistribution:CredentialPools:Kiro).\"",
+                Body = $"\"{reason}\"",
             });
         });
 
