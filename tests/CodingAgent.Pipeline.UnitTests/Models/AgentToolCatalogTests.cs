@@ -70,14 +70,6 @@ public class AgentToolCatalogTests
     }
 
     [Fact]
-    public void BuiltInModels_OnlyClaudeCodeHasAList_Req2_4()
-    {
-        AgentToolCatalog.ClaudeCode.BuiltInModels.Should().Equal(ClaudeCodeModels.All.Select(m => m.ModelId));
-        AgentToolCatalog.Kiro.BuiltInModels.Should().BeEmpty();
-        AgentToolCatalog.OpenCode.BuiltInModels.Should().BeEmpty();
-    }
-
-    [Fact]
     public void DefaultMcpConfigPath_PerTool()
     {
         AgentToolCatalog.Kiro.DefaultMcpConfigPath.Should().Be("/home/ubuntu/.kiro/settings/mcp.json");

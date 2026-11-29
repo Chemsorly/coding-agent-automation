@@ -10,23 +10,25 @@ namespace CodingAgent.Web.UnitTests.Components;
 
 /// <summary>
 /// Spec 053 req 2.1–2.8: the Routing page edits the global routing table, says that a change applies to work created
-/// after the save, shows the API's refusal line by line, and holds Fetch Models and its timeout (moved from the former
-/// agent provider page).
+/// after the save and shows the API's refusal line by line. Spec 058 req 2.1, 4.2, DD8: the Model lists card updates
+/// each tool's list (one cancellation per tool), and a save with models not on their tool's list asks first.
 /// </summary>
 public class AgentRoutingSectionComponentTests : BunitContext
 {
     private static readonly UiRoutingProfile Kiro = new("p-kiro", "Kiro dotnet", JobTemplateProviderType.Kiro, "dotnet,kiro");
+    private static readonly UiRoutingProfile Claude = new("p-claude", "Claude", JobTemplateProviderType.Claude, "claude");
+    private static readonly DateTimeOffset Updated = DateTimeOffset.UtcNow.AddDays(-3);
 
     private readonly Mock<IUiSettingsClient> _settings = new();
-    private readonly Mock<IUiProviderClient> _providers = new();
+    private readonly Mock<IUiModelListClient> _modelLists = new();
     private readonly List<(string Message, bool IsError)> _statuses = [];
     private AgentRouting? _saved;
     private PipelineConfiguration _config = new() { ModelFetchTimeoutSeconds = 120 };
+    private UiAgentRoutingPage _page = new(new AgentRouting { Default = new AgentRoute(Kiro.Id, "auto", "auto") }, [Kiro], []);
 
     public AgentRoutingSectionComponentTests()
     {
-        _settings.Setup(s => s.GetAgentRoutingAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new UiAgentRoutingPage(new AgentRouting { Default = new AgentRoute(Kiro.Id, "auto", "auto") }, [Kiro], []));
+        _settings.Setup(s => s.GetAgentRoutingAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => _page);
         _settings.Setup(s => s.GetPipelineConfigAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => _config);
         _settings.Setup(s => s.SaveAgentRoutingAsync(It.IsAny<AgentRouting>(), It.IsAny<CancellationToken>()))
             .Callback<AgentRouting, CancellationToken>((r, _) => _saved = r)
@@ -36,10 +38,21 @@ public class AgentRoutingSectionComponentTests : BunitContext
             .Returns(Task.CompletedTask);
     }
 
+    private static AgentModelList List(string tool, params string[] names) =>
+        new(tool, names.Select(n => new AgentModelEntry(n, null)).ToList(), Updated, "caa-models-1", null, null);
+
+    private void UseTemplatesAndLists(params AgentModelList[] lists) =>
+        _page = new UiAgentRoutingPage(
+            new AgentRouting { Default = new AgentRoute(Claude.Id, "claude-opus-9", "auto") }, [Kiro, Claude],
+            [new UiJobTemplate("dotnet,kiro", "kiro"), new UiJobTemplate("claude", "claude"), new UiJobTemplate("claude,python", "claude")])
+        {
+            ModelLists = lists,
+        };
+
     private IRenderedComponent<AgentRoutingSection> RenderSection() =>
         Render<AgentRoutingSection>(p => p
             .Add(s => s.SettingsClient, _settings.Object)
-            .Add(s => s.ProviderClient, _providers.Object)
+            .Add(s => s.ModelListClient, _modelLists.Object)
             .Add(s => s.OnShowStatus, (ValueTuple<string, bool> s) => _statuses.Add(s)));
 
     [Fact]
@@ -85,8 +98,8 @@ public class AgentRoutingSectionComponentTests : BunitContext
 
     private const string SectionLandmarks =
         "[data-testid='route-light-hint'], [data-testid='route-table'], [data-testid='routing-save-error'], [data-testid='routing-save'], "
-        + "[data-testid='kiro-models-section'], [data-testid='routing-fetch-models'], [data-setting='ModelFetchTimeoutSeconds'], "
-        + "[data-testid='kiro-models-save']";
+        + "[data-testid='model-lists-section'], [data-testid='model-lists-table'], [data-setting='ModelFetchTimeoutSeconds'], "
+        + "[data-testid='model-lists-save']";
 
     // The landmarks of the section in document order; querying one selector list returns them in that order.
     private static IReadOnlyList<string> LandmarkNames(IRenderedComponent<AgentRoutingSection> cut) =>
@@ -95,15 +108,15 @@ public class AgentRoutingSectionComponentTests : BunitContext
             .ToList();
 
     [Fact]
-    public void TheLightHint_LeadsTheTable_AndKiroModelsIsACardOfItsOwnBelowTheRoutingSave()
+    public void TheLightHint_LeadsTheTable_AndModelListsIsACardOfItsOwnBelowTheRoutingSave_Spec058Req2_1()
     {
         var cut = RenderSection();
 
         LandmarkNames(cut).Should().Equal(
             "route-light-hint", "route-table", "routing-save",
-            "kiro-models-section", "routing-fetch-models", "ModelFetchTimeoutSeconds", "kiro-models-save");
-        cut.Find("[data-testid='kiro-models-section']").ParentElement!.GetAttribute("data-testid")
-            .Should().NotBe("agent-routing-section", "Kiro models is its own card, not part of the routing card");
+            "model-lists-section", "model-lists-table", "ModelFetchTimeoutSeconds", "model-lists-save");
+        cut.Find("[data-testid='model-lists-section']").ParentElement!.GetAttribute("data-testid")
+            .Should().NotBe("agent-routing-section", "Model lists is its own card, not part of the routing card");
     }
 
     [Fact]
@@ -119,7 +132,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
     }
 
     [Fact]
-    public void TheFetchTimeout_IsSavedByTheKiroModelsSave_NotByTheRoutingSave()
+    public void TheFetchTimeout_IsSavedByTheModelListsSave_NotByTheRoutingSave()
     {
         var cut = RenderSection();
         cut.Find("[data-setting='ModelFetchTimeoutSeconds'] input").Change(300);
@@ -127,22 +140,153 @@ public class AgentRoutingSectionComponentTests : BunitContext
         cut.Find("[data-testid='routing-save']").Click();
         _config.ModelFetchTimeoutSeconds.Should().Be(120, "the routing Save saves the routing only");
 
-        cut.Find("[data-testid='kiro-models-save']").Click();
+        cut.Find("[data-testid='model-lists-save']").Click();
         _config.ModelFetchTimeoutSeconds.Should().Be(300);
-        cut.Find("[data-testid='kiro-models-save']").HasAttribute("disabled").Should().BeTrue("nothing is left to save");
+        cut.Find("[data-testid='model-lists-save']").HasAttribute("disabled").Should().BeTrue("nothing is left to save");
     }
 
     [Fact]
-    public void FetchModels_OffersTheKiroModelsOnKiroRows()
+    public void TheHints_NameTheRealCredentialKey_AndTheWaitCap_Spec058F8()
     {
-        _providers.Setup(p => p.GetModelsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(((IReadOnlyList<AgentModelInfo>)[new() { ModelId = "auto" }, new() { ModelId = "claude-sonnet-4" }], (string?)null));
         var cut = RenderSection();
 
-        cut.Find("[data-testid='routing-fetch-models']").Click();
+        cut.Find("[data-testid='model-lists-hint']").TextContent.Should()
+            .Contain("WorkDistribution:CredentialPools:Kiro").And.NotContain("KiroPvcPool");
+        cut.Find("[data-setting='ModelFetchTimeoutSeconds'] .form-hint").TextContent.Should()
+            .Contain("The API waits at most 200 s for the pod. A Kiro update needs a free credential PVC (credentialPools.kiro).");
+    }
 
-        cut.WaitForAssertion(() => cut.FindAll("#route-models-default option").Select(o => o.GetAttribute("value"))
-            .Should().Equal("auto", "claude-sonnet-4"));
-        _statuses.Should().Contain(("1 model(s) loaded.", false));
+    // ── Model lists card (req 2.1) ─────────────────────────────────────────
+
+    [Fact]
+    public void TheCard_HasOneRowPerToolWithAJobTemplate_WithCountAndUpdateTime_Spec058Req2_1()
+    {
+        UseTemplatesAndLists(List("claude", "sonnet", "opus"));
+        var cut = RenderSection();
+
+        cut.FindAll("[data-testid^='model-list-row-']").Select(r => r.GetAttribute("data-testid"))
+            .Should().Equal("model-list-row-kiro", "model-list-row-claude");
+        cut.Find("[data-testid='model-list-count-claude']").TextContent.Should().Be("2 models");
+        cut.Find("[data-testid='model-list-row-claude']").TextContent.Should().Contain("updated 3d ago");
+        cut.Find("[data-testid='model-list-count-kiro']").TextContent.Should().Be("no list");
+        cut.Find("[data-testid='model-list-row-kiro']").TextContent.Should().Contain("never updated");
+    }
+
+    [Fact]
+    public void ASuccessfulUpdate_ReplacesTheRowsListAndCount_Spec058Req2_1()
+    {
+        UseTemplatesAndLists();
+        _modelLists.Setup(m => m.UpdateAsync("kiro", It.IsAny<CancellationToken>()))
+            .ReturnsAsync((List("kiro", "claude-sonnet-4.6", "claude-opus-4.6", "auto-x"), (string?)null));
+        var cut = RenderSection();
+
+        cut.Find("[data-testid='model-list-update-kiro']").Click();
+
+        cut.WaitForAssertion(() => cut.Find("[data-testid='model-list-count-kiro']").TextContent.Should().Be("3 models"));
+        _statuses.Should().Contain(("3 models for Kiro.", false));
+    }
+
+    [Fact]
+    public void AFailedUpdate_ShowsTheError_AndKeepsTheList_Spec058Req2_8()
+    {
+        UseTemplatesAndLists(List("claude", "sonnet"));
+        _modelLists.Setup(m => m.UpdateAsync("claude", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(((AgentModelList?)null, "The model-fetch pod could not be scheduled: 0/3 nodes are available."));
+        var cut = RenderSection();
+
+        cut.Find("[data-testid='model-list-update-claude']").Click();
+
+        cut.WaitForAssertion(() => cut.Find("[data-testid='model-list-error-claude']").TextContent.Should()
+            .Be("Last update failed: The model-fetch pod could not be scheduled: 0/3 nodes are available."));
+        cut.Find("[data-testid='model-list-count-claude']").TextContent.Should().Be("1 model");
+        _statuses.Should().Contain(("The model-fetch pod could not be scheduled: 0/3 nodes are available.", true));
+    }
+
+    [Fact]
+    public void AnUpdateAlreadyRunning_ShowsThe409Text_Spec058Req2_9()
+    {
+        UseTemplatesAndLists();
+        _modelLists.Setup(m => m.UpdateAsync("claude", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(((AgentModelList?)null, "An update of Claude Code models is running."));
+        var cut = RenderSection();
+
+        cut.Find("[data-testid='model-list-update-claude']").Click();
+
+        cut.WaitForAssertion(() => _statuses.Should().Contain(("An update of Claude Code models is running.", true)));
+    }
+
+    [Fact]
+    public void CancellingOneToolsUpdate_CancelsNeitherAnotherToolsUpdateNorASave_ReviewS7()
+    {
+        UseTemplatesAndLists();
+        var tokens = new Dictionary<string, CancellationToken>();
+        var kiro = new TaskCompletionSource<(AgentModelList?, string?)>();
+        var claude = new TaskCompletionSource<(AgentModelList?, string?)>();
+        _modelLists.Setup(m => m.UpdateAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string tool, CancellationToken ct) =>
+            {
+                tokens[tool] = ct;
+                var source = tool == "kiro" ? kiro : claude;
+                ct.Register(() => source.TrySetCanceled(ct));
+                return source.Task;
+            });
+        var cut = RenderSection();
+
+        cut.Find("[data-testid='model-list-update-kiro']").Click();
+        cut.Find("[data-testid='model-list-update-claude']").Click();
+        cut.Find("[data-testid='model-list-cancel-kiro']").Click();
+
+        tokens["kiro"].IsCancellationRequested.Should().BeTrue();
+        tokens["claude"].IsCancellationRequested.Should().BeFalse();
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-kiro']").Should().ContainSingle());
+        cut.FindAll("[data-testid='model-list-cancel-claude']").Should().ContainSingle("Claude's update goes on");
+
+        cut.Find("[data-testid='route-model-default']").Change("auto");
+        cut.Find("[data-testid='routing-save']").Click();
+        _saved.Should().NotBeNull("a save still works after a cancel");
+        claude.TrySetResult((List("claude", "sonnet"), null));
+    }
+
+    // ── Save confirmation (req 4.2) ────────────────────────────────────────
+
+    [Fact]
+    public void SavingAnUnlistedModel_AsksFirst_AndCancelSavesNothing_Spec058Req4_2()
+    {
+        UseTemplatesAndLists(List("claude", "sonnet"));
+        var cut = RenderSection();
+
+        cut.Find("[data-testid='routing-save']").Click();
+
+        cut.Find("[data-testid='routing-save-confirm']").TextContent.Should()
+            .Contain("1 model is not on their tool's list: Default: claude-opus-9 (Claude Code). Save anyway?");
+        _saved.Should().BeNull();
+        cut.Find("[data-testid='routing-save-cancel-button']").Click();
+        cut.FindAll("[data-testid='routing-save-confirm']").Should().BeEmpty();
+        _saved.Should().BeNull("Cancel saves nothing");
+    }
+
+    [Fact]
+    public void SaveAnyway_SavesTheTable_Spec058Req4_2()
+    {
+        UseTemplatesAndLists(List("claude", "sonnet"));
+        var cut = RenderSection();
+        cut.Find("[data-testid='routing-save']").Click();
+
+        cut.Find("[data-testid='routing-save-confirm-button']").Click();
+
+        _saved!.Default.Should().Be(new AgentRoute(Claude.Id, "claude-opus-9", "auto"));
+        cut.FindAll("[data-testid='routing-save-confirm']").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void SavingOnlyListedModels_SavesAtOnce_Spec058Req4_2()
+    {
+        UseTemplatesAndLists(List("claude", "sonnet", "claude-opus-9"));
+        var cut = RenderSection();
+
+        cut.Find("[data-testid='routing-save']").Click();
+
+        cut.FindAll("[data-testid='routing-save-confirm']").Should().BeEmpty();
+        _saved.Should().NotBeNull();
     }
 }

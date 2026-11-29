@@ -232,7 +232,7 @@ else
                             <p class="form-hint">Which agent profile runs each task type of this repository, with which model and effort. A task type without its own row inherits the global routing. Changes apply to queued work at its next dispatch. Running work keeps its route.</p>
                             @if (PageService.RoutingPage is { } routing)
                             {
-                                <RouteTable Rows="_routeRows" Profiles="routing.Profiles" Inherited="routing.Routing" />
+                                <RouteTable Rows="_routeRows" Profiles="routing.Profiles" Inherited="routing.Routing" ModelLists="routing.ModelLists" />
                                 @if (!string.IsNullOrEmpty(_routesError))
                                 {
                                     <div class="settings-status status-error" data-testid="binding-routing-error" style="white-space: pre-line;">@_routesError</div>
@@ -240,6 +240,16 @@ else
                                 @if (!string.IsNullOrEmpty(_routesSuccess))
                                 {
                                     <div class="settings-status status-success">@_routesSuccess</div>
+                                }
+                                @if (_unlistedRoutes is { Count: > 0 })
+                                {
+                                    <div class="agent-detail-confirm" data-testid="binding-routing-save-confirm">
+                                        <p>@RouteTable.ConfirmText(_unlistedRoutes)</p>
+                                        <div class="confirm-buttons">
+                                            <button class="btn-save" data-testid="binding-routing-save-confirm-button" @onclick="ConfirmSaveRoutes" disabled="@_routesSaving">Save anyway</button>
+                                            <button class="btn-cancel" data-testid="binding-routing-save-cancel-button" @onclick="() => _unlistedRoutes = null">Cancel</button>
+                                        </div>
+                                    </div>
                                 }
                                 <div class="form-buttons">
                                     <button class="btn-save" data-testid="binding-routing-save" @onclick="SaveRoutes" disabled="@_routesSaving">Save routing</button>
@@ -571,6 +581,7 @@ else
     private string? _routesError;
     private string? _routesSuccess;
     private bool _routesSaving;
+    private IReadOnlyList<CodingAgent.Pipeline.Services.UnlistedModel>? _unlistedRoutes;
 
     // Behaviour form state — uses TemplateTableSection.TemplateFormModel for RepositorySettingsEditor compatibility
     private RepositoryPageService.BehaviourFormModel _behaviourForm = new();
@@ -664,10 +675,34 @@ else
         finally { _bindingSaving = false; }
     }
 
+    // Spec 058 req 4.2: rows with models not on their tool's list are saved only after the confirmation.
     private async Task SaveRoutes()
     {
         _routesError = null;
         _routesSuccess = null;
+        if (PageService.RoutingPage is { } routing)
+        {
+            var unlisted = RouteTable.Unlisted(_routeRows, routing.Profiles, routing.ModelLists);
+            if (unlisted.Count > 0)
+            {
+                _unlistedRoutes = unlisted;
+                return;
+            }
+        }
+
+        await SaveRoutesNowAsync();
+    }
+
+    private async Task ConfirmSaveRoutes()
+    {
+        _unlistedRoutes = null;
+        await SaveRoutesNowAsync();
+    }
+
+
+
+    private async Task SaveRoutesNowAsync()
+    {
         _routesSaving = true;
         try
         {

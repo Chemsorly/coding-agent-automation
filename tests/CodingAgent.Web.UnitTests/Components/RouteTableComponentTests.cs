@@ -28,12 +28,21 @@ public class RouteTableComponentTests : BunitContext
 
     private static readonly AgentRoute ClaudeWithLight = new(Claude.Id, "claude-opus-5-5", "high", LightModel, "low");
 
-    private IRenderedComponent<RouteTable> RenderTable(IReadOnlyList<RouteRow> rows, AgentRouting? inherited = null, IReadOnlyList<string>? kiroModels = null) =>
+    private static readonly DateTimeOffset Updated = new(2026, 11, 28, 9, 0, 0, TimeSpan.Zero);
+
+    private static AgentModelList List(string tool, params string[] names) =>
+        new(tool, names.Select(n => new AgentModelEntry(n, null)).ToList(), Updated, "caa-models-1", null, null);
+
+    private IRenderedComponent<RouteTable> RenderTable(
+        IReadOnlyList<RouteRow> rows, AgentRouting? inherited = null, IReadOnlyList<AgentModelList>? modelLists = null) =>
         Render<RouteTable>(p => p
             .Add(s => s.Rows, rows)
             .Add(s => s.Profiles, Profiles)
             .Add(s => s.Inherited, inherited)
-            .Add(s => s.KiroModels, kiroModels ?? []));
+            .Add(s => s.ModelLists, modelLists ?? []));
+
+    private static IEnumerable<string?> OptionValues(IRenderedComponent<RouteTable> cut, string testId) =>
+        cut.FindAll($"[data-testid='{testId}'] option").Select(o => o.GetAttribute("value"));
 
     private static string Text(IRenderedComponent<RouteTable> cut, string testId) => cut.Find($"[data-testid='{testId}']").TextContent.Trim();
 
@@ -104,11 +113,140 @@ public class RouteTableComponentTests : BunitContext
     public void TheModelField_OffersAutoAndTheToolsModels()
     {
         var rows = RouteRow.ForRouting(Global);
-        var cut = RenderTable(rows, kiroModels: ["claude-sonnet-4", "qwen3-coder"]);
+        var cut = RenderTable(rows, modelLists: [List(JobTemplateProviderType.Kiro, "claude-sonnet-4", "qwen3-coder")]);
 
-        cut.Find("#route-models-default option[value='auto']").TextContent.Should().Be("auto (the tool chooses)");
-        cut.FindAll("#route-models-default option").Select(o => o.GetAttribute("value")).Should().Equal("auto", "claude-sonnet-4", "qwen3-coder");
-        cut.FindAll("#route-models-decomposition option").Select(o => o.GetAttribute("value")).Should().Contain("claude-opus-5-5");
+        cut.Find("[data-testid='route-model-default'] option[value='auto']").TextContent.Should().Be("auto (the tool chooses)");
+        OptionValues(cut, "route-model-default").Should().Equal("auto", "claude-sonnet-4", "qwen3-coder", ModelPicker.CustomSentinel);
+        OptionValues(cut, "route-model-decomposition").Should().Contain("claude-opus-5-5");
+    }
+
+    // ── Spec 058: lists, fallback, marks, carry-over (req 3.1–3.4, 4.1, 4.3) ──
+
+    [Fact]
+    public void ARowsPickers_OfferItsToolsList_WithLabels_Spec058Req3_1()
+    {
+        var list = new AgentModelList(JobTemplateProviderType.Claude,
+            [new AgentModelEntry("sonnet", "Sonnet → claude-sonnet-5-5"), new AgentModelEntry("claude-sonnet-5-5", null)], Updated, "j", null, null);
+        var cut = RenderTable(RouteRow.ForRouting(Global), modelLists: [list]);
+
+        cut.FindAll("[data-testid='route-model-decomposition'] option").Select(o => o.TextContent.Trim()).Should()
+            .Contain(["sonnet — Sonnet → claude-sonnet-5-5", "claude-sonnet-5-5", "Custom…"]);
+        OptionValues(cut, "route-light-model-decomposition").Should()
+            .StartWith(["", "auto", "sonnet", "claude-sonnet-5-5"], "the light picker offers 'same as above' first");
+    }
+
+    [Fact]
+    public void AToolWithoutAList_OffersTheModelsTheRowsName_AndSaysSo_Spec058Req3_3()
+    {
+        var rows = RouteRow.ForRouting(Global);
+        rows[1].UseRoute = true;
+        rows[1].ProfileId = Claude.Id;
+        rows[1].Model = "claude-row-model";
+        var cut = RenderTable(rows);
+
+        OptionValues(cut, "route-model-decomposition").Should().Contain(["claude-opus-5-5", "claude-row-model"]);
+        Text(cut, "route-no-list-claude").Should().Be("No model list for Claude Code yet — update it under Model lists");
+        cut.FindAll("[data-testid^='route-unlisted-']").Should().BeEmpty("a tool without a list marks nothing (D6)");
+    }
+
+    [Fact]
+    public void OnTheRepositoryPage_TheNoListHint_HasNoLinkTarget_Spec058Req3_3()
+    {
+        var rows = RouteRow.ForRepository(new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Review] = new(Claude.Id, "sonnet", "auto") });
+        var cut = RenderTable(rows, Global);
+
+        Text(cut, "route-no-list-claude").Should().Be("No model list for Claude Code yet — update it");
+    }
+
+    [Fact]
+    public void AModelNotOnTheList_IsMarked_AndShownAsTheSelectedCustomValue_Spec058Req4_1()
+    {
+        var routing = Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Decomposition] = new(Claude.Id, "claude-opus-9", "max", "sonnet") },
+        };
+        var cut = RenderTable(RouteRow.ForRouting(routing), modelLists: [List(JobTemplateProviderType.Claude, "sonnet")]);
+
+        Text(cut, "route-unlisted-decomposition").Should().Be("Not on Claude Code's model list (updated 2026-11-28)");
+        cut.FindAll("[data-testid='route-light-unlisted-decomposition']").Should().BeEmpty("sonnet is listed");
+        cut.Find("[data-testid='route-model-decomposition']").GetAttribute("value").Should().Be("claude-opus-9");
+        cut.Find("[data-testid='route-model-decomposition-custom']").GetAttribute("value").Should().Be("claude-opus-9");
+        cut.FindAll("[data-testid='route-unlisted-default']").Should().BeEmpty("auto is always listed");
+    }
+
+    [Fact]
+    public void ChoosingAListedModel_RemovesTheMark_Spec058Req4_1()
+    {
+        var rows = RouteRow.ForRouting(Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Decomposition] = new(Claude.Id, "claude-opus-9", "max") },
+        });
+        var cut = RenderTable(rows, modelLists: [List(JobTemplateProviderType.Claude, "sonnet")]);
+
+        cut.Find("[data-testid='route-model-decomposition']").Change("sonnet");
+
+        rows[3].Model.Should().Be("sonnet");
+        cut.FindAll("[data-testid='route-unlisted-decomposition']").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void SwitchingClaudeToKiro_CarriesTheModelToKirosSpelling_Spec058Req4_3()
+    {
+        var rows = RouteRow.ForRouting(Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Decomposition] = new(Claude.Id, "claude-sonnet-4-6", "max", "claude-haiku-4-5") },
+        });
+        var cut = RenderTable(rows, modelLists: [List(JobTemplateProviderType.Kiro, "claude-sonnet-4.6", "claude-haiku-4.5")]);
+
+        cut.Find("[data-testid='route-profile-decomposition']").Change(Kiro.Id);
+
+        rows[3].Model.Should().Be("claude-sonnet-4.6");
+        rows[3].LightModel.Should().Be("claude-haiku-4.5");
+        rows[3].Effort.Should().Be("max", "Kiro takes max");
+        cut.FindAll("[data-testid='route-unlisted-decomposition']").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void SwitchingClaudeToOpenCode_WithoutAMatch_KeepsTheModelAndMarksIt_Spec058Req4_3()
+    {
+        var rows = RouteRow.ForRouting(Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Decomposition] = new(Claude.Id, "claude-sonnet-4-6", "max") },
+        });
+        var cut = RenderTable(rows, modelLists: [List(JobTemplateProviderType.Opencode, "inferx/deepseek-v4.1")]);
+
+        cut.Find("[data-testid='route-profile-decomposition']").Change(OpenCode.Id);
+
+        rows[3].Model.Should().Be("claude-sonnet-4-6");
+        rows[3].Effort.Should().Be("auto", "the effort reset still happens (req 2.5)");
+        Text(cut, "route-unlisted-decomposition").Should().StartWith("Not on OpenCode's model list");
+    }
+
+    [Fact]
+    public void ChoosingCustom_ShowsTheTextField_AndItsValueBecomesTheModel_Spec058Req3_1()
+    {
+        var rows = RouteRow.ForRouting(Global);
+        var cut = RenderTable(rows, modelLists: [List(JobTemplateProviderType.Kiro, "claude-sonnet-4.6")]);
+        cut.FindAll("[data-testid='route-model-default-custom']").Should().BeEmpty("auto is an option");
+
+        cut.Find("[data-testid='route-model-default']").Change(ModelPicker.CustomSentinel);
+        cut.Find("[data-testid='route-model-default-custom']").Change("brand-new-model");
+
+        rows[0].Model.Should().Be("brand-new-model");
+    }
+
+    [Fact]
+    public void Unlisted_ListsTheRowsWhoseModelsAreNotOnTheirToolsList_Spec058Req4_2()
+    {
+        var rows = RouteRow.ForRouting(Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Decomposition] = new(Claude.Id, "claude-opus-9", "max") },
+        });
+
+        var unlisted = RouteTable.Unlisted(rows, Profiles, [List(JobTemplateProviderType.Claude, "sonnet")]);
+
+        unlisted.Should().Equal(new CodingAgent.Pipeline.Services.UnlistedModel("Decomposition", "claude", "claude-opus-9"));
+        RouteTable.ConfirmText(unlisted).Should().Be("1 model is not on their tool's list: Decomposition: claude-opus-9 (Claude Code). Save anyway?");
     }
 
     [Fact]
@@ -216,7 +354,8 @@ public class RouteTableComponentTests : BunitContext
         var cut = RenderTable(RouteRow.ForRouting(routing));
 
         cut.FindAll("[data-testid='route-light-effort-triage']").Should().BeEmpty("OpenCode has no effort, so no light effort");
-        cut.Find("[data-testid='route-light-model-triage']").GetAttribute("list").Should().Be("route-models-triage", "the light model reuses the row's model list");
+        OptionValues(cut, "route-light-model-triage").Should().Equal(OptionValues(cut, "route-model-triage").Prepend(""),
+            "the light model offers the row's models after 'same as above'");
         cut.FindAll("[data-testid='route-light-effort-default'] option").Select(o => o.GetAttribute("value"))
             .Should().Equal("", "auto", "low", "medium", "high", "max");
         cut.FindAll("[data-testid='route-light-effort-decomposition'] option").Select(o => o.GetAttribute("value"))

@@ -22,8 +22,8 @@ public partial class RouteTable
     /// <summary>The global routing table the rows inherit; set on the repository page.</summary>
     [Parameter] public AgentRouting? Inherited { get; set; }
 
-    /// <summary>Kiro models from Fetch Models, offered on the rows of Kiro profiles.</summary>
-    [Parameter] public IReadOnlyList<string> KiroModels { get; set; } = [];
+    /// <summary>Spec 058 DD8: the stored model list of each tool; a row's pickers offer its tool's entries.</summary>
+    [Parameter] public IReadOnlyList<AgentModelList> ModelLists { get; set; } = [];
 
     private bool Repository => Inherited is not null;
 
@@ -48,14 +48,97 @@ public partial class RouteTable
     /// <summary>Spec 056 req 4.6: the pause text of the row's profile's credential; null when it is available.</summary>
     private string? PausedTextOf(string? profileId) => ProfileOf(profileId)?.PausedText;
 
-    /// <summary>The models the model field offers besides <c>auto</c>: the tool's built-in list, or Kiro's fetched models.</summary>
-    private IReadOnlyList<string> ModelsFor(AgentTool? tool) =>
-        tool switch
+    private AgentModelList? ListOf(AgentTool? tool) =>
+        tool is null ? null : ModelLists.FirstOrDefault(l => string.Equals(l.Tool, tool.Id, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Req 3.1, 3.3: the models the pickers offer besides <c>auto</c>: the tool's stored list, or, when it has none,
+    /// the models the rows and the inherited table already name for profiles of the tool (no labels).
+    /// </summary>
+    private IReadOnlyList<AgentModelEntry> EntriesFor(AgentTool? tool)
+    {
+        if (tool is null)
+            return [];
+        if (ListOf(tool) is { } list && AgentModelLists.HasList(list))
+            return list.Entries;
+
+        var inherited = Inherited is null
+            ? []
+            : new[] { Inherited.Default }.Concat(Inherited.ByTaskType?.Values ?? []).OfType<AgentRoute>();
+        return Rows.Where(r => r.UseRoute).Select(r => (r.ProfileId, r.Model, r.LightModel))
+            .Concat(inherited.Select(r => (r.ProfileId, r.Model, LightModel: r.LightModel ?? "")))
+            .Where(r => ToolOf(r.ProfileId)?.Id == tool.Id)
+            .SelectMany(r => new[] { r.Model, r.LightModel })
+            .Select(m => m.Trim())
+            .Where(m => m.Length > 0 && !string.Equals(m, AgentToolCatalog.Auto, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.Ordinal)
+            .Select(m => new AgentModelEntry(m, null))
+            .ToList();
+    }
+
+    /// <summary>Req 4.1: the mark of a model that is not on its tool's stored list; null when listed or there is no list.</summary>
+    private string? UnlistedText(AgentTool? tool, string? model)
+    {
+        var list = ListOf(tool);
+        if (tool is null || AgentModelLists.IsListed(list, model?.Trim()))
+            return null;
+        var updated = list!.UpdatedAt!.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        return $"Not on {tool.DisplayName}'s model list (updated {updated})";
+    }
+
+    /// <summary>Req 3.3: the tools a row uses that have no stored list yet.</summary>
+    private IEnumerable<AgentTool> ToolsWithoutAList() =>
+        Rows.Where(r => r.UseRoute)
+            .Select(r => ToolOf(r.ProfileId))
+            .OfType<AgentTool>()
+            .Distinct()
+            .Where(t => !AgentModelLists.HasList(ListOf(t)));
+
+    private string NoListText(AgentTool tool) => Repository
+        ? $"No model list for {tool.DisplayName} yet — update it"
+        : $"No model list for {tool.DisplayName} yet — update it under Model lists";
+
+    /// <summary>
+    /// Req 4.3, D7: a profile of another tool carries the model and light model over to that tool's spelling when its
+    /// list has exactly one match; otherwise they stay (and are marked). Then the efforts the new tool does not take
+    /// are reset.
+    /// </summary>
+    private void OnProfileChanged(RouteRow row, string? profileId)
+    {
+        var oldTool = ToolOf(row.ProfileId);
+        row.ProfileId = profileId ?? "";
+        var newTool = ToolOf(row.ProfileId);
+        if (newTool is not null && newTool.Id != oldTool?.Id)
         {
-            null => [],
-            _ when tool == AgentToolCatalog.Kiro => KiroModels,
-            _ => tool.BuiltInModels,
-        };
+            var list = ListOf(newTool);
+            row.Model = AgentModelLists.CarryOver(row.Model, list) ?? row.Model;
+            if (row.LightModel.Length > 0)
+                row.LightModel = AgentModelLists.CarryOver(row.LightModel, list) ?? row.LightModel;
+        }
+
+        AfterProfileChanged(row);
+    }
+
+    /// <summary>
+    /// Req 4.2, DD8: the models and light models of <paramref name="rows"/> that are not on their tool's stored list,
+    /// for the save confirmation.
+    /// </summary>
+    /// <summary>Req 4.2: the save confirmation, e.g. "1 model is not on their tool's list: Default: x (Claude Code). Save anyway?".</summary>
+    public static string ConfirmText(IReadOnlyList<UnlistedModel> unlisted)
+    {
+        ArgumentNullException.ThrowIfNull(unlisted);
+        var rows = string.Join(", ", unlisted.Select(u => $"{u.Row}: {u.Model} ({AgentToolCatalog.Find(u.Tool)?.DisplayName ?? u.Tool})"));
+        var subject = unlisted.Count == 1 ? "1 model is" : $"{unlisted.Count} models are";
+        return $"{subject} not on their tool's list: {rows}. Save anyway?";
+    }
+
+    public static IReadOnlyList<UnlistedModel> Unlisted(
+        IEnumerable<RouteRow> rows, IReadOnlyList<UiRoutingProfile> profiles, IReadOnlyList<AgentModelList> lists)
+    {
+        ArgumentNullException.ThrowIfNull(profiles);
+        var toolByProfile = profiles.ToDictionary(p => p.Id, p => AgentToolCatalog.Find(p.Tool)?.Id, StringComparer.Ordinal);
+        return AgentModelLists.Unlisted(RouteRow.ToRouting(rows), id => toolByProfile.GetValueOrDefault(id), lists);
+    }
 
     private static IReadOnlyList<string> EffortsFor(AgentTool? tool) =>
         tool is null ? AgentToolCatalog.AllEfforts : [AgentToolCatalog.Auto, .. tool.Efforts];

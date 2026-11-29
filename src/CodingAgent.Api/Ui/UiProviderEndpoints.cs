@@ -2,7 +2,6 @@ using CodingAgent.Contracts.Ui;
 using CodingAgent.Infrastructure.GitHub;
 using CodingAgent.Infrastructure.GitLab;
 using CodingAgent.Kubernetes;
-using CodingAgent.Orchestration.Dispatch;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
@@ -31,8 +30,6 @@ internal static class UiProviderEndpoints
         settings.MapPost("/provider-configs/initialize", Initialize);
         settings.MapGet("/provider-configs/{id}/agent-labels", HasAgentLabels);
         settings.MapPost("/provider-configs/{id}/agent-labels", EnsureAgentLabels);
-
-        settings.MapGet("/models", GetModels);
         return settings;
     }
 
@@ -191,14 +188,7 @@ internal static class UiProviderEndpoints
             ? await RunIssueProviderAsync(config, providers, async provider => await provider.EnsureAgentLabelsAsync(ct))
             : TypedResults.NotFound();
 
-    /// <summary>GET …/models — the models the agent CLI offers; 502 with the reason as a JSON string when the fetch fails.</summary>
-    internal static async Task<IResult> GetModels(ModelFetchJobService fetchService, CancellationToken ct)
-    {
-        var outcome = await fetchService.FetchModelsAsync(JobTemplateProviderType.Kiro, ct);
-        return outcome.Error is null
-            ? TypedResults.Ok(outcome.Models)
-            : TypedResults.Json(outcome.Error, statusCode: StatusCodes.Status502BadGateway);
-    }
+
 
     private const string InstallationIdMessage = "Installation ID must be a valid number.";
 

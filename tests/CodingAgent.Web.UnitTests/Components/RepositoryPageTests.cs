@@ -332,6 +332,40 @@ public class RepositoryPageTests : BunitContext
         cut.FindAll("[data-testid='binding-routes']").Should().BeEmpty("the admin edits the rows instead");
     }
 
+    // Spec 058 req 3.1, 4.2, DD8: the Binding card offers the stored lists and confirms a save with an unlisted model.
+    [Fact]
+    public void BindingCard_SavingAModelNotOnItsToolsList_AsksFirst_Spec058Req4_2()
+    {
+        Services.AddTestAccess(TestAccess.Global(AccessRole.Admin));
+        var settings = SetupSettingsClient();
+        settings.Setup(s => s.GetAgentRoutingAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new UiAgentRoutingPage(
+            new AgentRouting { Default = new AgentRoute(KiroProfile.Id, "auto", "high") }, [KiroProfile], [])
+        {
+            ModelLists = [new AgentModelList(JobTemplateProviderType.Kiro, [new AgentModelEntry("claude-sonnet-4.6", null)], DateTimeOffset.UtcNow, "j", null, null)],
+        });
+        PipelineJobTemplate? saved = null;
+        settings.Setup(s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
+            .Callback<ProjectId, PipelineJobTemplate, CancellationToken>((_, t, _) => saved = t)
+            .Returns(Task.CompletedTask);
+        RegisterServices(SetupConfigClient(MakePage()), settings);
+        var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
+        cut.Find("[data-testid='route-set-review']").Click();
+        cut.FindAll("[data-testid='route-model-review'] option").Select(o => o.GetAttribute("value")).Should().Contain("claude-sonnet-4.6");
+        cut.Find("[data-testid='route-model-review']").Change("typo-model");
+
+        cut.Find("[data-testid='binding-routing-save']").Click();
+
+        cut.Find("[data-testid='binding-routing-save-confirm']").TextContent.Should()
+            .Contain("1 model is not on their tool's list: PR review: typo-model (Kiro). Save anyway?");
+        saved.Should().BeNull();
+        cut.Find("[data-testid='binding-routing-save-cancel-button']").Click();
+        saved.Should().BeNull("Cancel saves nothing");
+
+        cut.Find("[data-testid='binding-routing-save']").Click();
+        cut.Find("[data-testid='binding-routing-save-confirm-button']").Click();
+        saved!.AgentRoutes![WorkItemTaskType.Review].Model.Should().Be("typo-model");
+    }
+
     [Theory]
     [InlineData(AccessRole.ReadOnly)]
     [InlineData(AccessRole.Operator)]

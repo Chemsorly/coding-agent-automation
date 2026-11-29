@@ -38,8 +38,6 @@ public interface IUiProviderClient
 
     Task<bool> EnsureAgentLabelsAsync(string issueProviderId, CancellationToken ct = default);
 
-    /// <summary>The models the agent CLI offers, or the reason they could not be fetched.</summary>
-    Task<(IReadOnlyList<AgentModelInfo> Models, string? Error)> GetModelsAsync(CancellationToken ct = default);
 }
 
 public sealed class UiProviderClient(HttpClient http, IUiAccessTokenSource tokens) : UiApiClient(http, tokens), IUiProviderClient
@@ -77,14 +75,7 @@ public sealed class UiProviderClient(HttpClient http, IUiAccessTokenSource token
     public Task<bool> EnsureAgentLabelsAsync(string issueProviderId, CancellationToken ct = default) =>
         SendForResultAsync(HttpMethod.Post, $"{Providers}/{Uri.EscapeDataString(issueProviderId)}/agent-labels", null, UiJsonContext.Default.Boolean, ct);
 
-    public async Task<(IReadOnlyList<AgentModelInfo> Models, string? Error)> GetModelsAsync(CancellationToken ct = default)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/ui/settings/models");
-        using var response = await SendAsync(request, ct);
-        if (!response.IsSuccessStatusCode)
-            return ([], await ReadReasonAsync(response, ct));
-        return (await response.Content.ReadFromJsonAsync(UiJsonContext.Default.IReadOnlyListAgentModelInfo, ct) ?? [], null);
-    }
+
 
     private Task<T> PostDraftAsync<T>(string operation, ProviderConfig draft, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> result, CancellationToken ct) =>
         SendForResultAsync(HttpMethod.Post, $"{Providers}/{operation}", JsonContent.Create(draft, UiJsonContext.Default.ProviderConfig), result, ct);

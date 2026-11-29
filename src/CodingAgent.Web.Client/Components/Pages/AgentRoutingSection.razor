@@ -1,5 +1,6 @@
 @using CodingAgent.Pipeline
 @using CodingAgent.Pipeline.Models
+@using CodingAgent.Pipeline.Services
 @implements IAsyncDisposable
 
 <section class="settings-section" data-testid="agent-routing-section">
@@ -28,11 +29,21 @@
             <div class="monitoring-empty">No agent profiles yet. Add one in Agent Profiles, then set the default route here.</div>
         }
 
-        <RouteTable Rows="_rows" Profiles="_page.Profiles" KiroModels="_kiroModels" />
+        <RouteTable Rows="_rows" Profiles="_page.Profiles" ModelLists="_page.ModelLists" />
 
         @if (!string.IsNullOrEmpty(_saveError))
         {
             <div class="settings-status status-error" data-testid="routing-save-error" style="white-space: pre-line;">@_saveError</div>
+        }
+        @if (_unlisted is { Count: > 0 })
+        {
+            <div class="agent-detail-confirm" data-testid="routing-save-confirm">
+                <p>@RouteTable.ConfirmText(_unlisted)</p>
+                <div class="confirm-buttons">
+                    <button class="btn-save" data-testid="routing-save-confirm-button" @onclick="ConfirmSaveAsync" disabled="@_saving">Save anyway</button>
+                    <button class="btn-cancel" data-testid="routing-save-cancel-button" @onclick="() => _unlisted = null">Cancel</button>
+                </div>
+            </div>
         }
         <div class="form-buttons">
             <button class="btn-save" data-testid="routing-save" @onclick="SaveAsync" disabled="@_saving">Save</button>
@@ -42,33 +53,52 @@
 
 @if (_page is not null)
 {
-    <section class="settings-section" data-testid="kiro-models-section">
-        <h2>Kiro models</h2>
-        <div class="form-group">
-            <div class="input-with-action">
-                @if (_loadingModels)
+    <section class="settings-section" data-testid="model-lists-section">
+        <h2>Model lists</h2>
+        <p class="form-hint" data-testid="model-lists-hint">
+            The models a route row offers come from its tool's list. Update models asks the tool in a short-lived
+            Kubernetes Job with the tool's own credentials: Kiro lists the models of the Kiro service (needs a free
+            credential PVC in <code>credentialPools.kiro</code>, <code>WorkDistribution:CredentialPools:Kiro</code>),
+            Claude Code lists its aliases and the models they resolve to, OpenCode lists the models its config defines
+            under <code>provider.&lt;id&gt;.models</code>. A model not on the list can still be entered with Custom….
+        </p>
+        <table class="monitoring-table" data-testid="model-lists-table">
+            <tbody>
+                @foreach (var tool in Tools())
                 {
-                    <button class="btn-edit" disabled>@_fetchPhase (@_fetchElapsedSeconds s…)</button>
-                    <button class="btn-cancel" @onclick="CancelFetch" style="margin-left: 4px;">Cancel</button>
+                    var list = ListOf(tool.Id);
+                    <tr data-testid="model-list-row-@tool.Id">
+                        <td>@tool.DisplayName</td>
+                        <td data-testid="model-list-count-@tool.Id">@CountText(list)</td>
+                        <td>
+                            @UpdatedText(list)
+                            @if (LastErrorOf(list) is { } error)
+                            {
+                                <div class="form-hint status-error" data-testid="model-list-error-@tool.Id">Last update failed: @error</div>
+                            }
+                        </td>
+                        <td class="route-actions">
+                            @if (_updates.ContainsKey(tool.Id))
+                            {
+                                <button class="btn-edit" disabled>Updating (@ElapsedSeconds(tool.Id) s…)</button>
+                                <button class="btn-cancel" data-testid="model-list-cancel-@tool.Id" @onclick="() => CancelUpdateAsync(tool.Id)">Cancel</button>
+                            }
+                            else
+                            {
+                                <button class="btn-edit" data-testid="model-list-update-@tool.Id" @onclick="() => UpdateModelsAsync(tool)">Update models</button>
+                            }
+                        </td>
+                    </tr>
                 }
-                else
-                {
-                    <button class="btn-edit" data-testid="routing-fetch-models" @onclick="FetchModels">Fetch Models</button>
-                }
-            </div>
-            <span class="form-hint">
-                Starts a short-lived Kubernetes Job (~@(_modelFetchTimeoutSeconds)s) that lists the models of the Kiro
-                service, offered on the rows of Kiro profiles. Needs a credential PVC in <code>WorkDistribution:KiroPvcPool</code>.
-                Claude Code rows offer the built-in models; OpenCode takes <code>provider/model</code>. Any model can be typed.
-            </span>
-        </div>
+            </tbody>
+        </table>
         <div class="form-group" data-setting="@nameof(PipelineConfiguration.ModelFetchTimeoutSeconds)">
-            <label>Fetch Models Timeout (seconds)</label>
+            <label>Model update timeout (seconds)</label>
             <input type="number" @bind="_modelFetchTimeoutSeconds" min="@SettingLimits.Min(nameof(PipelineConfiguration.ModelFetchTimeoutSeconds))" max="@SettingLimits.Max(nameof(PipelineConfiguration.ModelFetchTimeoutSeconds))" />
-            <span class="form-hint">How long to wait for the model-fetch job to complete. Increase on slow setups where image pulls or pod scheduling take longer. Default: 120s.</span>
+            <span class="form-hint">How long to wait for the model-fetch pod. The API waits at most 200 s for the pod. A Kiro update needs a free credential PVC (credentialPools.kiro). Default: 120s.</span>
         </div>
         <div class="form-buttons">
-            <button class="btn-save" data-testid="kiro-models-save" @onclick="SaveTimeoutAsync"
+            <button class="btn-save" data-testid="model-lists-save" @onclick="SaveTimeoutAsync"
                     disabled="@(_saving || _modelFetchTimeoutSeconds == _storedModelFetchTimeoutSeconds)">Save</button>
         </div>
     </section>
@@ -76,21 +106,20 @@
 
 @code {
     [Parameter, EditorRequired] public IUiSettingsClient SettingsClient { get; set; } = default!; // NOSONAR S8970 — Razor compiler generates #nullable disable; ! is required here to satisfy C# nullable analysis
-    // Spec 051 2.1c: models through the API as the signed-in admin.
-    [Parameter, EditorRequired] public IUiProviderClient ProviderClient { get; set; } = default!; // NOSONAR S8970 — Razor compiler generates #nullable disable; ! is required here to satisfy C# nullable analysis
+    // Spec 058 DD8: model list updates through the API as the signed-in admin.
+    [Parameter, EditorRequired] public IUiModelListClient ModelListClient { get; set; } = default!; // NOSONAR S8970 — Razor compiler generates #nullable disable; ! is required here to satisfy C# nullable analysis
     [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
 
-    private CancellationTokenSource _cts = new();
+    private readonly CancellationTokenSource _cts = new();
     private UiAgentRoutingPage? _page;
     private List<RouteRow> _rows = [];
     private string? _loadError;
     private string? _saveError;
     private bool _saving;
+    private IReadOnlyList<UnlistedModel>? _unlisted;
 
-    private IReadOnlyList<string> _kiroModels = [];
-    private bool _loadingModels;
-    private string _fetchPhase = "Fetching";
-    private int _fetchElapsedSeconds;
+    // Spec 058 review-1 S7: one update per tool, each with its own cancellation, apart from the page's.
+    private readonly Dictionary<string, (CancellationTokenSource Cts, DateTimeOffset Started)> _updates = new(StringComparer.Ordinal);
     private System.Threading.Timer? _elapsedTimer;
 
     private int _modelFetchTimeoutSeconds = 120;
@@ -112,9 +141,109 @@
         }
     }
 
+    /// <summary>Req 2.1: one row per distinct tool among the deployed job templates, in catalog order.</summary>
+    private IEnumerable<AgentTool> Tools() =>
+        AgentToolCatalog.All.Where(t => _page!.JobTemplates.Any(j => AgentToolCatalog.Find(j.Tool)?.Id == t.Id));
+
+    private AgentModelList? ListOf(string tool) =>
+        _page!.ModelLists.FirstOrDefault(l => string.Equals(l.Tool, tool, StringComparison.Ordinal));
+
+    private static string CountText(AgentModelList? list) =>
+        AgentModelLists.HasList(list) ? ModelCount(list!.Entries.Count) : "no list";
+
+    private static string ModelCount(int count) => count == 1 ? "1 model" : $"{count} models";
+
+    private static string UpdatedText(AgentModelList? list) =>
+        list?.UpdatedAt is { } updated ? $"updated {UiFormatters.FormatTimeAgo(updated)}" : "never updated";
+
+    // The error of the last failed update when it is newer than the list (req 2.1).
+    private static string? LastErrorOf(AgentModelList? list) =>
+        list is { LastError: { } error, LastErrorAt: { } at } && (list.UpdatedAt is null || at > list.UpdatedAt) ? error : null;
+
+    private int ElapsedSeconds(string tool) =>
+        _updates.TryGetValue(tool, out var update) ? (int)(DateTimeOffset.UtcNow - update.Started).TotalSeconds : 0;
+
+
+
+    private async Task UpdateModelsAsync(AgentTool tool)
+    {
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        _updates[tool.Id] = (cts, DateTimeOffset.UtcNow);
+        _elapsedTimer ??= new System.Threading.Timer(_ => InvokeAsync(StateHasChanged), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        try
+        {
+            var (list, error) = await ModelListClient.UpdateAsync(tool.Id, cts.Token);
+            if (list is not null)
+            {
+                ReplaceList(list);
+                await OnShowStatus.InvokeAsync(($"{list.Entries.Count} models for {tool.DisplayName}.", false));
+            }
+            else
+            {
+                // The API stored the error with the previous list; show it on the row without reloading.
+                var previous = ListOf(tool.Id);
+                ReplaceList((previous ?? new AgentModelList(tool.Id, [], null, null, null, null))
+                    with { LastError = error, LastErrorAt = DateTimeOffset.UtcNow });
+                await OnShowStatus.InvokeAsync((error ?? "The model list update failed.", true));
+            }
+        }
+        catch (OperationCanceledException) { /* The user pressed Cancel or left the page. */ }
+        catch (Exception ex)
+        {
+            await OnShowStatus.InvokeAsync(($"Failed to update the {tool.DisplayName} models: {ex.Message}", true));
+        }
+        finally
+        {
+            if (_updates.Remove(tool.Id, out var update))
+                update.Cts.Dispose();
+            await StopTimerWhenIdleAsync();
+        }
+    }
+
+    private void ReplaceList(AgentModelList list) =>
+        _page = _page! with
+        {
+            ModelLists = _page.ModelLists.Where(l => !string.Equals(l.Tool, list.Tool, StringComparison.Ordinal)).Append(list).ToList(),
+        };
+
+    // Cancels this tool's update only; another tool's update and a save go on.
+    private async Task CancelUpdateAsync(string tool)
+    {
+        if (_updates.TryGetValue(tool, out var update))
+            await update.Cts.CancelAsync();
+    }
+
+    private async Task StopTimerWhenIdleAsync()
+    {
+        if (_updates.Count == 0 && _elapsedTimer is not null)
+        {
+            await _elapsedTimer.DisposeAsync();
+            _elapsedTimer = null;
+        }
+    }
+
+    // Req 4.2: a table with models not on their tool's list is saved only after the confirmation.
     private async Task SaveAsync()
     {
         _saveError = null;
+        var unlisted = RouteTable.Unlisted(_rows, _page!.Profiles, _page.ModelLists);
+        if (unlisted.Count > 0)
+        {
+            _unlisted = unlisted;
+            return;
+        }
+
+        await SaveRoutingAsync();
+    }
+
+    private async Task ConfirmSaveAsync()
+    {
+        _unlisted = null;
+        await SaveRoutingAsync();
+    }
+
+    private async Task SaveRoutingAsync()
+    {
         _saving = true;
         try
         {
@@ -141,65 +270,17 @@
             var timeout = _modelFetchTimeoutSeconds;
             await SettingsClient.UpdatePipelineConfigAsync(current => current with { ModelFetchTimeoutSeconds = timeout }, _cts.Token);
             _storedModelFetchTimeoutSeconds = timeout;
-            await OnShowStatus.InvokeAsync(("Fetch Models timeout saved.", false));
+            await OnShowStatus.InvokeAsync(("Model update timeout saved.", false));
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch (Exception ex)
         {
-            await OnShowStatus.InvokeAsync(($"Failed to save the Fetch Models timeout: {ex.Message}", true));
+            await OnShowStatus.InvokeAsync(($"Failed to save the model update timeout: {ex.Message}", true));
         }
         finally
         {
             _saving = false;
         }
-    }
-
-    private async Task FetchModels()
-    {
-        _fetchPhase = "Creating job…";
-        _fetchElapsedSeconds = 0;
-        _loadingModels = true;
-
-        _elapsedTimer = new System.Threading.Timer(_ =>
-            InvokeAsync(() => { _fetchElapsedSeconds++; StateHasChanged(); }),
-            null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
-
-        try
-        {
-            // Spec 045 Req 7a.3: the API dispatches a one-shot Kubernetes Job and returns its result.
-            var (models, error) = await ProviderClient.GetModelsAsync(_cts.Token);
-            if (error is not null)
-            {
-                await OnShowStatus.InvokeAsync((error, true));
-                return;
-            }
-
-            _kiroModels = models
-                .Select(m => m.ModelId)
-                .Where(id => !id.Equals(AgentToolCatalog.Auto, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            await OnShowStatus.InvokeAsync(($"{_kiroModels.Count} model(s) loaded.", false));
-        }
-        catch (OperationCanceledException) { /* Expected on cancellation. */ }
-        catch (Exception ex)
-        {
-            await OnShowStatus.InvokeAsync(($"Failed to fetch models: {ex.Message}", true));
-        }
-        finally
-        {
-            _loadingModels = false;
-            if (_elapsedTimer is not null) { await _elapsedTimer.DisposeAsync(); _elapsedTimer = null; }
-        }
-    }
-
-    // Cancels the in-flight fetch and renews _cts so a later save still works.
-    private async Task CancelFetch()
-    {
-        await _cts.CancelAsync();
-        _cts.Dispose();
-        _cts = new CancellationTokenSource();
-        _loadingModels = false;
-        if (_elapsedTimer is not null) { await _elapsedTimer.DisposeAsync(); _elapsedTimer = null; }
     }
 
     public async ValueTask DisposeAsync()
