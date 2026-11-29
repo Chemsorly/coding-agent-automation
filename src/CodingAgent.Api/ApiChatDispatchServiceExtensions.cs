@@ -57,6 +57,14 @@ public static class ApiChatDispatchServiceExtensions
                 sp.GetRequiredService<IAgentStartGate>(),
                 Logger: Log.Logger)));
 
+        // Spec 058 DD3: the model list update (POST /api/ui/settings/models/{tool}/update) over the fetch Job.
+        services.AddSingleton(sp => new ModelListUpdateService(
+            sp.GetRequiredService<ModelFetchJobService>(),
+            sp.GetRequiredService<CodingAgent.Infrastructure.Persistence.Services.AgentModelListStore>(),
+            sp.GetRequiredService<CodingAgent.Infrastructure.Locking.IDistributedLockProvider>(),
+            sp.GetService<TimeProvider>() ?? TimeProvider.System,
+            Log.Logger));
+
         // ── ChatJobDispatcher — on-demand ephemeral chat pod dispatch ────────────────────────
         // Moved from the Blazor monolith to the API host (Spec 044/045 follow-up).
         // The monolith no longer maps AgentHub, so IHubContext<AgentHub> on the monolith was

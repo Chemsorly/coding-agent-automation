@@ -44,11 +44,13 @@ public sealed class ChatServiceTests
     private readonly List<ChatPromptMessage> _delivered = [];
     private static readonly DateTimeOffset Now = new(2026, 11, 2, 6, 26, 0, TimeSpan.Zero);
     private readonly CredentialPauseStore _pauses;
+    private readonly AgentModelListStore _modelLists;
     private readonly ChatService _sut;
 
     public ChatServiceTests()
     {
         _pauses = new CredentialPauseStore(_db, new AgentRoutingTestSupport.SemaphoreLockProvider(), new CredentialPause.SettableTime(Now), Serilog.Core.Logger.None);
+        _modelLists = new AgentModelListStore(_db, Serilog.Core.Logger.None);
         UseProfiles(Profile(ProfileId, "dotnet,kiro"));
         AgentRoutingTestSupport.SeedRouting(_db, AgentRoutingTestData.Routing(ProfileId, DefaultModel, "high"));
         _dispatcher.Setup(d => d.DispatchChatPodAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -73,7 +75,8 @@ public sealed class ChatServiceTests
             _dispatcher.Object, _sessions, _registry.Object, hub.Object,
             new DispatchServiceOptions { ChatPodConnectTimeoutSeconds = 90 },
             NullLogger<ChatService>.Instance,
-            _pauses);
+            _pauses,
+            _modelLists);
     }
 
     private static AgentProfile Profile(
@@ -129,8 +132,7 @@ public sealed class ChatServiceTests
             Models = new[] { "auto", DefaultModel },
             Efforts = AgentToolCatalog.Kiro.Efforts.Prepend("auto"),
         });
-        options["claude"].Models.Should().Equal(AgentToolCatalog.ClaudeCode.BuiltInModels.Prepend("claude-row-model").Prepend("auto"),
-            "Claude Code also offers its built-in models");
+        options["claude"].Models.Should().Equal("auto", "claude-row-model");
         options["claude"].Efforts.Should().Equal(AgentToolCatalog.ClaudeCode.Efforts.Prepend("auto"));
         options["opencode"].Models.Should().Equal("auto", "openai/gpt-row");
         options["opencode"].Efforts.Should().Equal(["auto"], "OpenCode has no effort");
@@ -222,6 +224,47 @@ public sealed class ChatServiceTests
                 StatusCode = StatusCodes.Status400BadRequest,
                 Message = "Model '--dangerously-skip-permissions' is not offered for agent profile 'chat-profile profile'. Choose one from the list.",
             });
+        _dispatcher.VerifyNoOtherCalls();
+    }
+
+    // ── Spec 058 req 5.1, D9, DD11: the tool's stored model list ─────────────
+
+    private Task StoreClaudeListAsync(params string[] names) =>
+        _modelLists.SaveListAsync(JobTemplateProviderType.Claude, names.Select(n => new AgentModelEntry(n, null)).ToList(),
+            "caa-models-1", Now, CancellationToken.None);
+
+    [Fact]
+    public async Task Options_OfferTheToolsStoredList_AfterTheRoutedModels_Spec058Req5_1()
+    {
+        UseProfiles(Profile("claude", "claude,dotnet"));
+        await UseRoutingAsync(AgentRoutingTestData.Routing("claude", "claude-row-model", "auto"));
+        await StoreClaudeListAsync("sonnet", "claude-sonnet-5-5", "claude-row-model");
+
+        var options = await _sut.GetOptionsAsync([], CancellationToken.None);
+
+        options.Profiles.Single().Models.Should().Equal("auto", "claude-row-model", "sonnet", "claude-sonnet-5-5");
+    }
+
+    [Fact]
+    public async Task Start_AModelOnTheStoredList_Launches_Spec058Req5_1()
+    {
+        UseProfiles(Profile("claude", "claude,dotnet"));
+        await StoreClaudeListAsync("claude-haiku-5-5");
+
+        await StartAsync("claude", model: "claude-haiku-5-5");
+
+        _dispatcher.Verify(d => d.DispatchChatPodAsync(It.IsAny<string>(), "claude-haiku-5-5", It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Start_AModelInNeitherTheListNorTheRoutes_IsStillRefused_Spec058Req5_1()
+    {
+        UseProfiles(Profile("claude", "claude,dotnet"));
+        await StoreClaudeListAsync("sonnet");
+
+        var act = () => StartAsync("claude", model: "claude-opus-5-5");
+
+        (await act.Should().ThrowAsync<ChatRequestException>()).Which.StatusCode.Should().Be(StatusCodes.Status400BadRequest);
         _dispatcher.VerifyNoOtherCalls();
     }
 
