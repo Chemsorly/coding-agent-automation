@@ -13,16 +13,16 @@ public sealed class OpenCodeConfigModelsTests
     internal const string Canary = "sk-test-canary-058";
 
     /// <summary>A made-up config whose secret-bearing fields all carry <see cref="Canary"/> (T4).</summary>
-    internal const string CanaryConfig = """
+    internal const string CanaryConfig = $$"""
         {
           "$schema": "https://opencode.ai/config.json",
           "provider": {
             "inferx": {
               "npm": "@ai-sdk/openai-compatible",
               "options": {
-                "baseURL": "https://sk-test-canary-058.example.invalid/v1",
-                "apiKey": "sk-test-canary-058",
-                "headers": { "Authorization": "Bearer sk-test-canary-058" }
+                "baseURL": "https://{{Canary}}.example.invalid/v1",
+                "apiKey": "{{Canary}}",
+                "headers": { "Authorization": "Bearer {{Canary}}" }
               },
               "models": {
                 "deepseek-v4.1-flash": { "name": "DeepSeek V4.1 Flash" },
@@ -30,7 +30,7 @@ public sealed class OpenCodeConfigModelsTests
               }
             },
             "openrouter": {
-              "options": { "apiKey": "sk-test-canary-058" },
+              "options": { "apiKey": "{{Canary}}" },
               "models": { "qwen/qwen3-coder:free": { "name": "Qwen3 Coder" } }
             }
           }
@@ -59,7 +59,7 @@ public sealed class OpenCodeConfigModelsTests
     [Theory]
     [InlineData("""{"provider":{}}""")]
     [InlineData("""{"model":"inferx/deepseek-v4.1"}""")]
-    [InlineData("""{"provider":{"inferx":{"options":{"apiKey":"sk-test-canary-058"}}}}""")]
+    [InlineData("{\"provider\":{\"inferx\":{\"options\":{\"apiKey\":\"" + Canary + "\"}}}}")]
     [InlineData("""{"provider":{"inferx":{"models":["not","an","object"]}}}""")]
     public void Parse_NoModels_ThrowsTheNoModelsText_Req2_7(string json)
     {
@@ -72,7 +72,7 @@ public sealed class OpenCodeConfigModelsTests
     [Fact]
     public void Parse_InvalidJson_ThrowsWithoutAnExcerpt_T4()
     {
-        var act = () => OpenCodeConfigModels.Parse("""{"provider": {"x": {"options": {"apiKey": "sk-test-canary-058" """);
+        var act = () => OpenCodeConfigModels.Parse($$"""{"provider": {"x": {"options": {"apiKey": "{{Canary}}" """);
 
         act.Should().Throw<AgentModelListException>()
             .Which.Message.Should().Be("The OpenCode config is not valid JSON");

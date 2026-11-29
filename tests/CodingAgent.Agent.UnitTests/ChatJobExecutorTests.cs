@@ -550,7 +550,7 @@ public class ChatJobExecutorTests : IDisposable
     public async Task ListModelsAsync_AnyOtherException_NamesOnlyItsType_Spec058DD7()
     {
         var (handler, _, _) = CreateHandler(
-            modelLister: new FakeLister(_ => throw new InvalidOperationException("secret detail sk-test-canary-058")),
+            modelLister: new FakeLister(_ => throw new InvalidOperationException("secret detail " + OpenCode.OpenCodeConfigModelsTests.Canary)),
             providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.OpenCode);
 
         var response = await handler.ListModelsAsync(new FetchModelsRequest { RequestId = "r-4", Tool = "opencode" });
@@ -617,8 +617,8 @@ public class ChatJobExecutorTests : IDisposable
     // Spec 058 req 10.1 T4: the OpenCode config's keys reach neither the answer nor a log event.
     [Theory]
     [InlineData(OpenCode.OpenCodeConfigModelsTests.CanaryConfig)]
-    [InlineData("""{"provider":{"x":{"options":{"apiKey":"sk-test-canary-058"}}}""")]
-    [InlineData("""{"provider":{"x":{"options":{"apiKey":"sk-test-canary-058" """)]
+    [InlineData("{\"provider\":{\"x\":{\"options\":{\"apiKey\":\"" + OpenCode.OpenCodeConfigModelsTests.Canary + "\"}}}")]
+    [InlineData($$"""{"provider":{"x":{"options":{"apiKey":"{{OpenCode.OpenCodeConfigModelsTests.Canary}}" """)]
     public async Task ListModelsAsync_OpenCodeCanaryConfig_LeaksTheCanaryNowhere_Spec058T4(string config)
     {
         var sink = new CapturingSink();
