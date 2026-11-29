@@ -68,4 +68,16 @@ public sealed record ChatJobExecutorDependencies(
 
     /// <summary>Directory for OpenCode steering instruction files; null means <c>~/.opencode</c>.</summary>
     public string? OpenCodeSteeringDirectory { get; init; }
+
+    /// <summary>
+    /// Spec 058 DD7: lists the pod's tool's models for <see cref="ChatJobExecutor.HandleFetchModelsAsync"/>; null uses
+    /// the Kiro lister over <see cref="ProcessStarter"/>.
+    /// </summary>
+    public IAgentModelLister? ModelLister { get; init; }
+
+    /// <summary>
+    /// Spec 058 review-1 N23: how long a model listing may take, inside the API's 30 s answer wait. Defaults to the
+    /// production 25 s; tests set a small value.
+    /// </summary>
+    public TimeSpan ModelListTimeout { get; init; } = TimeSpan.FromSeconds(25);
 }

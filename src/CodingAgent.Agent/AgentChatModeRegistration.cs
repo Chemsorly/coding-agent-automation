@@ -38,6 +38,19 @@ internal static class AgentChatModeRegistration
         return AgentProviderType.KiroCli;
     }
 
+    /// <summary>
+    /// Spec 058 DD7: the model lister of the pod's tool. Null for Kiro, whose lister the executor builds over its
+    /// process starter.
+    /// </summary>
+    internal static IAgentModelLister? CreateModelLister(AgentProviderType providerType, AgentRuntimeOptions options) =>
+        providerType switch
+        {
+            AgentProviderType.ClaudeCode => new CodingAgent.Agent.ClaudeCode.ClaudeModelLister(
+                options.ClaudeCliPath ?? AgentDefaults.ClaudeCliPath, Environment.GetEnvironmentVariable),
+            AgentProviderType.OpenCode => CodingAgent.Agent.OpenCode.OpenCodeConfigModelLister.ForPod(),
+            _ => null,
+        };
+
     internal static IServiceCollection AddSignalRModeServices(
         this IServiceCollection services,
         ILogger logger)
@@ -91,7 +104,8 @@ internal static class AgentChatModeRegistration
                 ProviderType = providerType,
                 ChatModel = runtimeOpts.ChatModel,
                 ChatEffort = runtimeOpts.ChatEffort,
-                ClaudeCliPath = runtimeOpts.ClaudeCliPath
+                ClaudeCliPath = runtimeOpts.ClaudeCliPath,
+                ModelLister = CreateModelLister(providerType, runtimeOpts)
             });
         });
         services.AddSingleton(sp => new AgentWorkerService(new AgentWorkerServiceDependencies(
