@@ -174,6 +174,8 @@ public sealed class ModelListUpdateServiceTests
         var log = _events.Should().ContainSingle(e => e.MessageTemplate.Text.StartsWith("Model list update {Outcome}: {Tool} via")).Which;
         log.Level.Should().Be(LogEventLevel.Warning);
         log.Properties["Reason"].ToString().Should().Be($"\"{reason}\"");
+        if (scenario is "no-template" or "empty-pool" or "lock-timeout")
+            log.Properties["JobName"].ToString().Should().Be("\"no job\"", "no Job was built");
         if (scenario == "no-models")
             result.Error.Should().Be("The tool reported no models.");
     }

@@ -114,6 +114,6 @@ internal sealed class ModelListUpdateService(
         activity?.SetTag(PipelineTelemetry.ModelListAttributes.Reason, reason);
         activity?.SetStatus(ActivityStatusCode.Error, reason);
         _log.Warning("Model list update {Outcome}: {Tool} via {JobName}: {Reason} {Error}",
-            Failed, tool, jobName, reason, LogSanitizer.SanitizeForLog(error));
+            Failed, tool, jobName ?? "no job", reason, LogSanitizer.SanitizeForLog(error));
     }
 }
