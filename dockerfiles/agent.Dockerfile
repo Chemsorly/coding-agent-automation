@@ -3,7 +3,7 @@
 # Runs the Agent Worker process that executes the full pipeline end-to-end.
 # Every image carries every supported tech stack, so one image serves .NET, Java and Python
 # repositories, polyglot ones included:
-#   .NET 11 and .NET 10 SDKs, JDK 21 + Maven, Python 3.12 (pip, venv, uv), Node.js + npm, git,
+#   .NET 11 and .NET 10 SDKs, JDK 21 + Maven, Python 3.14 (pip, venv, uv), Node.js + npm, git,
 #   user-apt. Base: Ubuntu 26.04 (the .NET 11 SDK image).
 # Pick the agent tool with --target:
 #   claude   — Claude Code CLI
@@ -14,7 +14,7 @@
 
 # Routing labels of the stacks the toolchain stage installs; each target prefixes its agent
 # tool. Keep in sync with the toolchain packages and docs/agent-routing.md.
-ARG STACK_LABELS=dotnet,dotnet10,dotnet11,java,java21,python,python312
+ARG STACK_LABELS=dotnet,dotnet10,dotnet11,java,java21,python,python314
 
 # Stage 1: Build
 # --platform=$BUILDPLATFORM: SDK runs natively on the build host (ARM64 in CI, x64 locally).
@@ -113,13 +113,12 @@ ENV VSTEST_DISABLE_ARTIFACTS_DIRECTORY_VERIFICATION=1
 USER ubuntu
 ENV PATH="/home/ubuntu/.local/bin:${PATH}"
 
-# uv for MCP servers (uvx) AND Python package management (pytest, etc.), and Python 3.12 (the
-# python312 label): Ubuntu 26.04 ships only 3.14. --default puts python, python3 and python3.12
-# into ~/.local/bin, first on PATH. The interpreter carries pip and venv.
+# uv for MCP servers (uvx) AND Python package management (pytest, etc.), and Python 3.14 (the
+# python314 label): uv-managed for a consistent toolchain; --default puts python, python3 and
+# python3.14 into ~/.local/bin, shadowing Ubuntu's system 3.14. The interpreter carries pip and venv.
 RUN curl -LsSf --proto '=https' --tlsv1.2 https://astral.sh/uv/install.sh | sh && \
-    uv python install 3.12 --default && \
-    python3 --version | grep -c '^Python 3\.12\.' >/dev/null && \
-    uv pip install --system "setuptools==78.1.1"
+    uv python install 3.14 --default && \
+    python3 --version | grep -c '^Python 3\.14\.' >/dev/null
 
 WORKDIR /app
 
