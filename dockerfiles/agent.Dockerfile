@@ -67,7 +67,7 @@ COPY --from=dotnet10 /usr/share/dotnet/templates/ /usr/share/dotnet/templates/
 # PID 1 for OpenCode, unzip for the Kiro CLI installer, and gpg/gpgv/jq to verify the Claude
 # Code release manifest. apt-get upgrade picks up Ubuntu security fixes released after the base
 # image was built (the Trivy scan in ci.yml reports them). Ubuntu's python3 (3.14 on 26.04) stays
-# for system tools such as node-gyp; the agent's python3 is the uv-managed 3.12 below.
+# for system tools such as node-gyp; the agent's python3 is the uv-managed 3.14 below.
 RUN apt-get update && \
     DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && \
     apt-get install -y --no-install-recommends \
@@ -118,7 +118,8 @@ ENV PATH="/home/ubuntu/.local/bin:${PATH}"
 # python3.14 into ~/.local/bin, shadowing Ubuntu's system 3.14. The interpreter carries pip and venv.
 RUN curl -LsSf --proto '=https' --tlsv1.2 https://astral.sh/uv/install.sh | sh && \
     uv python install 3.14 --default && \
-    python3 --version | grep -c '^Python 3\.14\.' >/dev/null
+    python3 --version | grep -c '^Python 3\.14\.' >/dev/null && \
+    which python3 | grep -c '\.local/bin' >/dev/null
 
 WORKDIR /app
 

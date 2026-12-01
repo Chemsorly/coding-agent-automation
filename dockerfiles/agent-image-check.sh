@@ -59,6 +59,7 @@ done
 in_container "java -version 2>&1 | grep -c 'version \"21\\.' >/dev/null" || fail "java is not JDK 21"
 in_container 'mvn -v >/dev/null' || fail "mvn does not run"
 in_container "python3 --version | grep -c '^Python 3\\.14\\.' >/dev/null" || fail "python3 is not Python 3.14"
+in_container "which python3 | grep -c '.local/bin' >/dev/null" || fail "python3 is not uv-managed (not under .local/bin)"
 in_container 'python3 -m pip --version >/dev/null' || fail "python3 has no pip"
 in_container 'python3 -m venv /tmp/image-check-venv && rm -rf /tmp/image-check-venv' || fail "python3 cannot create a venv"
 
