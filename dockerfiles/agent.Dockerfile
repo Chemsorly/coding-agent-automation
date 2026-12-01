@@ -118,7 +118,8 @@ ENV PATH="/home/ubuntu/.local/bin:${PATH}"
 # into ~/.local/bin, first on PATH. The interpreter carries pip and venv.
 RUN curl -LsSf --proto '=https' --tlsv1.2 https://astral.sh/uv/install.sh | sh && \
     uv python install 3.12 --default && \
-    python3 --version | grep -c '^Python 3\.12\.' >/dev/null
+    python3 --version | grep -c '^Python 3\.12\.' >/dev/null && \
+    uv pip install --system "setuptools==78.1.1"
 
 WORKDIR /app
 
