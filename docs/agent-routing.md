@@ -210,13 +210,13 @@ next agent call. The thresholds are part of the config export; a bundle without 
 
 ## Agent Images
 
-Each agent tool has one image, built from `dockerfiles/agent.Dockerfile` with `--target`. Every image carries every supported tech stack: .NET 11 and .NET 10 SDKs (the worker runs on 11; repositories on `net10.0` test against the 10 runtime), JDK 21 + Maven, Python 3.12 (pip, venv, uv), Node.js and npm. The base is Ubuntu 26.04, that of the .NET 11 SDK image; Python 3.12 comes from uv because Ubuntu 26.04 ships 3.14.
+Each agent tool has one image, built from `dockerfiles/agent.Dockerfile` with `--target`. Every image carries every supported tech stack: .NET 11 and .NET 10 SDKs (the worker runs on 11; repositories on `net10.0` test against the 10 runtime), JDK 21 + Maven, Python 3.14 (pip, venv, uv), Node.js and npm. The base is Ubuntu 26.04, that of the .NET 11 SDK image; Python 3.14 is uv-managed for a consistent toolchain.
 
 | Image tag | Target | Agent tool | Stacks |
 |-----------|--------|------------|--------|
-| `coding-agent-kiro-latest` | `kiro` | Kiro CLI | .NET 11 + 10, Java 21, Python 3.12 |
-| `coding-agent-opencode-latest` | `opencode` | OpenCode | .NET 11 + 10, Java 21, Python 3.12 |
-| `coding-agent-claude-latest` | `claude` | Claude Code CLI | .NET 11 + 10, Java 21, Python 3.12 |
+| `coding-agent-kiro-latest` | `kiro` | Kiro CLI | .NET 11 + 10, Java 21, Python 3.14 |
+| `coding-agent-opencode-latest` | `opencode` | OpenCode | .NET 11 + 10, Java 21, Python 3.14 |
+| `coding-agent-claude-latest` | `claude` | Claude Code CLI | .NET 11 + 10, Java 21, Python 3.14 |
 
 The image does not route work: the route names a profile, the profile names its job template, and the template names
 the image. One job template per tool is enough; add another template of the same tool only for different capacity or
