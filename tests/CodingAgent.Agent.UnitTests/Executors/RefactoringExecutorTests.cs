@@ -1,4 +1,3 @@
-using System.Globalization;
 using AwesomeAssertions;
 using CodingAgent.Agent.Executors;
 using CodingAgent.Pipeline;
