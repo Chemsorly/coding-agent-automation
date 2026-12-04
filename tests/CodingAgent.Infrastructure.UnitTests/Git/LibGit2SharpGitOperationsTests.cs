@@ -352,6 +352,31 @@ public class LibGit2SharpGitOperationsTests : IDisposable
             "empty directories under .git belong to the repository and must never be pruned");
     }
 
+    [Fact]
+    public void DiscardChangesExcept_KeptPathParentDirectoryContainsOnlyDiscardedFiles_ParentDirectoryPreserved()
+    {
+        // Arrange: subdir/ contains only stray.txt (will be discarded).
+        // The kept file subdir/kept.md does NOT yet exist on disk.
+        // After discarding stray.txt the directory is empty; the fix must prevent its deletion.
+        const string keepPath = "subdir/kept.md";
+        WriteFile(_repoPath, "subdir/stray.txt", "will be discarded");
+
+        // Act
+        _sut.DiscardChangesExcept(_repoPath, keepPath);
+
+        // Assert
+        // Verify the precondition: stray.txt must have been removed by DiscardChangesExcept,
+        // leaving subdir/ empty and triggering TryDeleteEmptyDirectories to attempt deletion.
+        // Without this assertion a future regression in untracked-file deletion would leave
+        // subdir/ non-empty and the directory-existence assertion below could pass vacuously.
+        File.Exists(Path.Combine(_repoPath, "subdir/stray.txt")).Should().BeFalse(
+            "DiscardChangesExcept must have removed the untracked file, leaving subdir/ empty");
+
+        Directory.Exists(Path.Combine(_repoPath, "subdir")).Should().BeTrue(
+            "the directory that is an ancestor of the kept path must be preserved even when " +
+            "it is otherwise empty after the discard, so a caller can subsequently write the kept file into it");
+    }
+
     // ── TryDeleteEmptyDirectories: locked directory is skipped, debug log emitted ──
 
     /// <summary>
