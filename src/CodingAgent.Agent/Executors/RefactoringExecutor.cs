@@ -412,13 +412,9 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
 
         // Phase 1: Parallel Focused Detection — run only the agents of the focus.
         TransitionTo(PipelineStep.DetectingFindings);
-        var phase1Specs = new AgentPhaseSpec[]
-        {
-            new("RefactoringDetection.Phase1.StructuralDebt", RefactoringScanFocus.Structure, "[A] ", "refactoring_structural", ConsolidationPromptBuilder.BuildRefactoringStructuralDebtPrompt),
-            new("RefactoringDetection.Phase1.Correctness", RefactoringScanFocus.Correctness, "[B] ", "refactoring_correctness", ConsolidationPromptBuilder.BuildRefactoringCorrectnessPrompt),
-            new("RefactoringDetection.Phase1.DesignConsistency", RefactoringScanFocus.Design, "[C] ", "refactoring_design", ConsolidationPromptBuilder.BuildRefactoringDesignConsistencyPrompt),
-            new("RefactoringDetection.Phase1.TestGaps", RefactoringScanFocus.Tests, null, "refactoring_test_gaps", ConsolidationPromptBuilder.BuildRefactoringTestGapPrompt),
-        };
+        var phase1Specs = _focusDefinitions
+            .Select(d => new AgentPhaseSpec(d.Phase1SpanName, d.Focus, d.Phase1OutputPrefix, d.Phase1UsagePhase, d.Phase1PromptBuilder))
+            .ToArray();
         var (phase1Results, phase1AllFailed) = await RunParallelAgentPhaseAsync(
             phase1Specs, job.RefactoringFocus, "Phase 1", highEffort: false,
             agentProvider, workspacePath, job, onOutputLine, ct);
@@ -428,13 +424,11 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
 
         // Phase 2a: Parallel per-file scoring
         TransitionTo(PipelineStep.AggregatingProposals);
-        var phase2aSpecs = new AgentPhaseSpec[]
-        {
-            new("RefactoringDetection.Phase2a.Structural", RefactoringScanFocus.Structure, "[2a-A] ", "refactoring_phase2a_structural", () => ConsolidationPromptBuilder.BuildRefactoringPhase2aPrompt(RefactoringScanFocus.Structure)),
-            new("RefactoringDetection.Phase2a.Correctness", RefactoringScanFocus.Correctness, "[2a-B] ", "refactoring_phase2a_correctness", () => ConsolidationPromptBuilder.BuildRefactoringPhase2aPrompt(RefactoringScanFocus.Correctness)),
-            new("RefactoringDetection.Phase2a.Design", RefactoringScanFocus.Design, "[2a-C] ", "refactoring_phase2a_design", () => ConsolidationPromptBuilder.BuildRefactoringPhase2aPrompt(RefactoringScanFocus.Design)),
-            new("RefactoringDetection.Phase2a.TestGaps", RefactoringScanFocus.Tests, null, "refactoring_phase2a_test_gaps", () => ConsolidationPromptBuilder.BuildRefactoringPhase2aPrompt(RefactoringScanFocus.Tests)),
-        };
+        var phase2aSpecs = _focusDefinitions
+            .Select(d => new AgentPhaseSpec(
+                d.Phase2aSpanName, d.Focus, d.Phase2aOutputPrefix, d.Phase2aUsagePhase,
+                () => ConsolidationPromptBuilder.BuildRefactoringPhase2aPrompt(d.Focus)))
+            .ToArray();
         var (_, phase2aAllFailed) = await RunParallelAgentPhaseAsync(
             phase2aSpecs, job.RefactoringFocus, "Phase 2a scoring", highEffort: true,
             agentProvider, workspacePath, job, onOutputLine, ct);
@@ -500,6 +494,93 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
         string? UsagePhase,
         Func<string> BuildPrompt
     );
+
+    /// <summary>
+    /// Canonical per-focus definition that drives both Phase 1 and Phase 2a spec projections
+    /// and the detector-outcome list in <see cref="BuildDetectorOutcomesFromPhase1"/>.
+    /// <para>
+    /// <see cref="DetectorName"/> and <see cref="DetectorFilePath"/> are null for
+    /// <see cref="RefactoringScanFocus.Tests"/>: no detector findings file is written for
+    /// test-gap analysis, so there is no outcome to track.
+    /// </para>
+    /// </summary>
+    private sealed record FocusAgentDefinition(
+        RefactoringScanFocus Focus,
+        // Phase 1 fields
+        string Phase1SpanName,
+        string? Phase1OutputPrefix,
+        string? Phase1UsagePhase,
+        Func<string> Phase1PromptBuilder,
+        // Phase 2a fields
+        string Phase2aSpanName,
+        string? Phase2aOutputPrefix,
+        string? Phase2aUsagePhase,
+        // Phase2aPromptBuilder is derived from Focus in the projection:
+        //   () => ConsolidationPromptBuilder.BuildRefactoringPhase2aPrompt(Focus)
+        // Detector fields (null for Tests — no detector findings file exists)
+        string? DetectorName,
+        string? DetectorFilePath
+    );
+
+    /// <summary>
+    /// Single canonical array of focus definitions.  Every enumeration of <see cref="RefactoringScanFocus"/>
+    /// values in Phase 1, Phase 2a, and detector outcomes is derived from this array so that adding
+    /// a new focus category requires exactly one edit.
+    /// </summary>
+    private static readonly FocusAgentDefinition[] _focusDefinitions =
+    [
+        new(
+            Focus: RefactoringScanFocus.Structure,
+            Phase1SpanName: "RefactoringDetection.Phase1.StructuralDebt",
+            Phase1OutputPrefix: "[A] ",
+            Phase1UsagePhase: "refactoring_structural",
+            Phase1PromptBuilder: ConsolidationPromptBuilder.BuildRefactoringStructuralDebtPrompt,
+            Phase2aSpanName: "RefactoringDetection.Phase2a.Structural",
+            Phase2aOutputPrefix: "[2a-A] ",
+            Phase2aUsagePhase: "refactoring_phase2a_structural",
+            DetectorName: "Structural debt",
+            DetectorFilePath: AgentWorkspacePaths.RefactoringStructuralFindingsFilePath
+        ),
+        new(
+            Focus: RefactoringScanFocus.Correctness,
+            Phase1SpanName: "RefactoringDetection.Phase1.Correctness",
+            Phase1OutputPrefix: "[B] ",
+            Phase1UsagePhase: "refactoring_correctness",
+            Phase1PromptBuilder: ConsolidationPromptBuilder.BuildRefactoringCorrectnessPrompt,
+            Phase2aSpanName: "RefactoringDetection.Phase2a.Correctness",
+            Phase2aOutputPrefix: "[2a-B] ",
+            Phase2aUsagePhase: "refactoring_phase2a_correctness",
+            DetectorName: "Correctness and hygiene",
+            DetectorFilePath: AgentWorkspacePaths.RefactoringCorrectnessFindingsFilePath
+        ),
+        new(
+            Focus: RefactoringScanFocus.Design,
+            Phase1SpanName: "RefactoringDetection.Phase1.DesignConsistency",
+            Phase1OutputPrefix: "[C] ",
+            Phase1UsagePhase: "refactoring_design",
+            Phase1PromptBuilder: ConsolidationPromptBuilder.BuildRefactoringDesignConsistencyPrompt,
+            Phase2aSpanName: "RefactoringDetection.Phase2a.Design",
+            Phase2aOutputPrefix: "[2a-C] ",
+            Phase2aUsagePhase: "refactoring_phase2a_design",
+            DetectorName: "Design consistency",
+            DetectorFilePath: AgentWorkspacePaths.RefactoringDesignFindingsFilePath
+        ),
+        new(
+            Focus: RefactoringScanFocus.Tests,
+            Phase1SpanName: "RefactoringDetection.Phase1.TestGaps",
+            Phase1OutputPrefix: null,
+            Phase1UsagePhase: "refactoring_test_gaps",
+            Phase1PromptBuilder: ConsolidationPromptBuilder.BuildRefactoringTestGapPrompt,
+            Phase2aSpanName: "RefactoringDetection.Phase2a.TestGaps",
+            Phase2aOutputPrefix: null,
+            Phase2aUsagePhase: "refactoring_phase2a_test_gaps",
+            // DetectorName and DetectorFilePath are null: no findings file is written for test-gap
+            // analysis, so there is no detector outcome to track (BuildDetectorOutcomesFromPhase1
+            // filters to non-null DetectorName entries, which intentionally excludes Tests).
+            DetectorName: null,
+            DetectorFilePath: null
+        ),
+    ];
 
     /// <summary>
     /// Dispatches all <paramref name="specs"/> that match <paramref name="focus"/> in parallel,
@@ -585,12 +666,10 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
             .Where(a => focus == RefactoringScanFocus.All || a.Focus == focus)
             .ToArray();
 
-        var detectorDefs = new[]
-        {
-            (Name: "Structural debt", Focus: RefactoringScanFocus.Structure, FilePath: AgentWorkspacePaths.RefactoringStructuralFindingsFilePath),
-            (Name: "Correctness and hygiene", Focus: RefactoringScanFocus.Correctness, FilePath: AgentWorkspacePaths.RefactoringCorrectnessFindingsFilePath),
-            (Name: "Design consistency", Focus: RefactoringScanFocus.Design, FilePath: AgentWorkspacePaths.RefactoringDesignFindingsFilePath),
-        };
+        var detectorDefs = _focusDefinitions
+            .Where(d => d.DetectorName != null)
+            .Select(d => (Name: d.DetectorName!, Focus: d.Focus, FilePath: d.DetectorFilePath!))
+            .ToArray();
         var detectors = new List<RefactoringDetectorOutcome>(detectorDefs.Length);
         for (var di = 0; di < detectorDefs.Length; di++)
         {
