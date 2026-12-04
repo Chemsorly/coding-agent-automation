@@ -77,8 +77,8 @@ public sealed class CreateBranchStep : IPipelineStep
             context.Callbacks.EmitOutputLine($"✅ PR #{prNum} was already merged — skipping checkout, run ends Succeeded");
             context.Logger.Information("Pipeline {RunId} PR #{PrNum} already merged at run start — ending Succeeded",
                 run.RunId, prNum);
-            run.CurrentStep = PipelineStep.PrMerged;
             run.MarkCompleted();
+            run.CurrentStep = PipelineStep.PrMerged;
             context.Callbacks.TransitionTo(PipelineStep.PrMerged);
             return StepResult.Stop;
         }
@@ -89,8 +89,8 @@ public sealed class CreateBranchStep : IPipelineStep
             context.Logger.Information("Pipeline {RunId} PR #{PrNum} closed without merge at run start — ending Cancelled",
                 run.RunId, prNum);
             run.FinalLabel = AgentLabels.Cancelled;
-            run.CurrentStep = PipelineStep.PrClosed;
             run.MarkCompleted();
+            run.CurrentStep = PipelineStep.PrClosed;
             context.Callbacks.TransitionTo(PipelineStep.PrClosed);
             return StepResult.Stop;
         }
