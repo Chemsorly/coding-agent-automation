@@ -52,6 +52,17 @@ public class CreateBranchStepTests
         _repoProvider.Setup(r => r.GetPullRequestStateAsync(prNum, It.IsAny<CancellationToken>()))
             .ReturnsAsync(PullRequestState.Merged);
 
+        // TODO [WARNING] (TestQualityReviewer): A discriminating test that fails before the fix and passes
+        // after is not achievable here via sequential unit testing. In both the broken ordering
+        // (run.CurrentStep = PrMerged; run.MarkCompleted()) and the fixed ordering
+        // (run.MarkCompleted(); run.CurrentStep = PrMerged), MarkCompleted() already precedes
+        // TransitionTo() — there is no callback between CurrentStep and MarkCompleted to intercept.
+        // PipelineRun is sealed, so the CurrentStep setter cannot be overridden.
+        // The discriminating tests (PrMergedMidLoop_CompletedAtIsStampedBeforeTransitionTo and
+        // PrClosedMidLoop_CompletedAtIsStampedBeforeTransitionTo in CiPollingCoordinatorTests) cover
+        // the fix for the CiPollingCoordinator sites, where TransitionTo fired before MarkCompleted
+        // in the broken code and therefore does discriminate.
+
         var step = new CreateBranchStep();
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
@@ -121,6 +132,10 @@ public class CreateBranchStepTests
 
         _repoProvider.Setup(r => r.GetPullRequestStateAsync(prNum, It.IsAny<CancellationToken>()))
             .ReturnsAsync(PullRequestState.Closed);
+
+        // TODO [WARNING] (TestQualityReviewer): Same structural limitation as the PrMerged test above —
+        // a discriminating test for the CreateBranchStep PrClosed ordering is not achievable. See the
+        // comment in WhenPrAlreadyMerged_StopsWithoutCheckout_AndSetsPrMergedStep for the full explanation.
 
         var step = new CreateBranchStep();
         var result = await step.ExecuteAsync(context, CancellationToken.None);
