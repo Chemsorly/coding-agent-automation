@@ -712,6 +712,89 @@ public class CiPollingCoordinatorTests
     }
 
     /// <summary>
+    /// <c>BuildPrMergedStatus</c> must stamp <c>CompletedAt</c> (via <c>MarkCompleted()</c>) before it
+    /// calls <c>callbacks.TransitionTo(PrMerged)</c>. A concurrent reader that observes
+    /// <c>CurrentStep = PrMerged</c> must never see <c>CompletedAt = null</c>.
+    ///
+    /// This test captures <c>run.CompletedAtOffset</c> at the moment <c>TransitionTo</c> fires and
+    /// asserts it is not null.  With the broken ordering (MarkCompleted after TransitionTo), the value
+    /// is null at that point and the assertion fails.
+    /// </summary>
+    [Fact]
+    public async Task PrMergedMidLoop_CompletedAtIsStampedBeforeTransitionTo()
+    {
+        var run = CreateRun();
+        run.PullRequestNumber = "42";
+
+        var context = BuildContext(run, ciNotStartedMaxRetries: 2);
+
+        _mockPipelineProvider.Setup(p => p.GetRunStatusAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineRunStatus { State = PipelineRunState.Pending, Jobs = [] });
+
+        _mockRepoProvider.Setup(r => r.GetPullRequestStateAsync(42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PullRequestState.Merged);
+
+        // Capture run.CompletedAtOffset at the moment TransitionTo(PrMerged) fires.
+        // If MarkCompleted() was called beforehand this will be non-null; if called after it will be null.
+        // TODO [WARNING] (TestQualityReviewer): This hook fires at TransitionTo time, not at the moment
+        // run.CurrentStep is set. A partial regression that ordered CurrentStep; MarkCompleted(); TransitionTo()
+        // would yield a non-null value here and pass, while the race window (CurrentStep visible before CompletedAt
+        // is stamped) would still exist. A fully discriminating test would require intercepting the CurrentStep
+        // setter, which is not possible because PipelineRun is sealed.
+        DateTimeOffset? capturedCompletedAt = null;
+        _mockCallbacks.Setup(c => c.TransitionTo(PipelineStep.PrMerged))
+            .Callback(() => capturedCompletedAt = run.CompletedAtOffset);
+
+        await _executor.AppendExternalCiIfNeededAsync(
+            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+
+        capturedCompletedAt.Should().NotBeNull(
+            "MarkCompleted() must be called before TransitionTo(PrMerged) so CompletedAt is already " +
+            "stamped when concurrent readers observe CurrentStep = PrMerged");
+    }
+
+    /// <summary>
+    /// <c>BuildPrClosedStatus</c> must stamp <c>CompletedAt</c> (via <c>MarkCompleted()</c>) before it
+    /// calls <c>callbacks.TransitionTo(PrClosed)</c>.
+    ///
+    /// This test captures <c>run.CompletedAtOffset</c> at the moment <c>TransitionTo</c> fires and
+    /// asserts it is not null.  With the broken ordering (MarkCompleted after TransitionTo), the value
+    /// is null at that point and the assertion fails.
+    /// </summary>
+    [Fact]
+    public async Task PrClosedMidLoop_CompletedAtIsStampedBeforeTransitionTo()
+    {
+        var run = CreateRun();
+        run.PullRequestNumber = "43";
+
+        var context = BuildContext(run, ciNotStartedMaxRetries: 2);
+
+        _mockPipelineProvider.Setup(p => p.GetRunStatusAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineRunStatus { State = PipelineRunState.Pending, Jobs = [] });
+
+        _mockRepoProvider.Setup(r => r.GetPullRequestStateAsync(43, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PullRequestState.Closed);
+
+        // Capture run.CompletedAtOffset at the moment TransitionTo(PrClosed) fires.
+        // TODO [WARNING] (TestQualityReviewer): Same partial-regression gap as PrMergedMidLoop_CompletedAtIsStampedBeforeTransitionTo:
+        // the check is at TransitionTo time, not at the moment run.CurrentStep is set. A partial regression
+        // ordering CurrentStep; MarkCompleted(); TransitionTo() would still pass. Full discrimination requires
+        // intercepting the CurrentStep setter, which is not possible because PipelineRun is sealed.
+        DateTimeOffset? capturedCompletedAt = null;
+        _mockCallbacks.Setup(c => c.TransitionTo(PipelineStep.PrClosed))
+            .Callback(() => capturedCompletedAt = run.CompletedAtOffset);
+
+        await _executor.AppendExternalCiIfNeededAsync(
+            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+
+        capturedCompletedAt.Should().NotBeNull(
+            "MarkCompleted() must be called before TransitionTo(PrClosed) so CompletedAt is already " +
+            "stamped when concurrent readers observe CurrentStep = PrClosed");
+    }
+
+    /// <summary>
     /// When PR state returns Open, the existing re-push behavior is unchanged.
     /// </summary>
     [Fact]
