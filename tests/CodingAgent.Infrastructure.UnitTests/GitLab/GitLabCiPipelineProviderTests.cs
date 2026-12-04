@@ -390,6 +390,95 @@ public class GitLabCiPipelineProviderTests
             "when GetTraceAsync returns null, LogContent must remain null and not throw");
     }
 
+    /// <summary>
+    /// Regression #4382: pipeline.CreatedAt with Kind=Local must be normalised to UTC in StartedAt
+    /// so that the SatisfiesNotBefore gate in CiPollingCoordinator compares ticks correctly.
+    /// A self-hosted GitLab instance may return Local-kinded timestamps. Without .ToUniversalTime(),
+    /// the raw ticks are off by the UTC offset, allowing stale CI results to pass or valid
+    /// results to be rejected depending on the server's time zone.
+    /// </summary>
+    [Fact]
+    public async Task GetRunStatusAsync_CreatedAtWithLocalKind_StartedAtIsUtc()
+    {
+        // Arrange: pipeline with a Local-kinded CreatedAt — common on self-hosted GitLab
+        var localCreatedAt = DateTime.SpecifyKind(DateTime.UtcNow.AddMinutes(-5), DateTimeKind.Local);
+
+        var mockClient = new Mock<IGitLabClient>(MockBehavior.Loose);
+        var mockPipelineClient = new Mock<IPipelineClient>(MockBehavior.Loose);
+        var pipeline = new PipelineBasic
+        {
+            Status = JobStatus.Success,
+            Id = 100,
+            WebUrl = "https://gitlab.example.com/-/pipelines/100",
+            CreatedAt = localCreatedAt,
+            UpdatedAt = DateTime.UtcNow,
+            Sha = new Sha1(ValidSha)
+        };
+        mockPipelineClient
+            .Setup(p => p.Search(It.IsAny<PipelineQuery>()))
+            .Returns(new[] { pipeline });
+        mockPipelineClient
+            .Setup(p => p.GetJobs(It.IsAny<PipelineJobQuery>()))
+            .Returns(Array.Empty<Job>());
+        mockClient
+            .Setup(c => c.GetPipelines(TestProjectId))
+            .Returns(mockPipelineClient.Object);
+
+        var provider = CreateProvider(mockClient);
+
+        // Act
+        var result = await provider.GetRunStatusAsync("main", null, CancellationToken.None);
+
+        // Assert
+        result.StartedAt.Should().NotBeNull("pipeline.CreatedAt != default, so StartedAt must be set");
+        result.StartedAt!.Value.Kind.Should().Be(DateTimeKind.Utc,
+            "StartedAt must be normalised to UTC so SatisfiesNotBefore tick comparisons are correct");
+    }
+
+    /// <summary>
+    /// Regression #4382 (Unspecified variant): pipeline.CreatedAt with Kind=Unspecified must also be
+    /// normalised to UTC. .NET treats Unspecified as Local in ToUniversalTime(), so the fix handles
+    /// both — this test prevents a future regression such as an explicit Kind==Local guard that would
+    /// pass the Local test while leaving the Unspecified path broken.
+    /// </summary>
+    [Fact]
+    public async Task GetRunStatusAsync_CreatedAtWithUnspecifiedKind_StartedAtIsUtc()
+    {
+        // Arrange: pipeline with an Unspecified-kinded CreatedAt — also common on self-hosted GitLab
+        var unspecifiedCreatedAt = DateTime.SpecifyKind(DateTime.UtcNow.AddMinutes(-5), DateTimeKind.Unspecified);
+
+        var mockClient = new Mock<IGitLabClient>(MockBehavior.Loose);
+        var mockPipelineClient = new Mock<IPipelineClient>(MockBehavior.Loose);
+        var pipeline = new PipelineBasic
+        {
+            Status = JobStatus.Success,
+            Id = 101,
+            WebUrl = "https://gitlab.example.com/-/pipelines/101",
+            CreatedAt = unspecifiedCreatedAt,
+            UpdatedAt = DateTime.UtcNow,
+            Sha = new Sha1(ValidSha)
+        };
+        mockPipelineClient
+            .Setup(p => p.Search(It.IsAny<PipelineQuery>()))
+            .Returns(new[] { pipeline });
+        mockPipelineClient
+            .Setup(p => p.GetJobs(It.IsAny<PipelineJobQuery>()))
+            .Returns(Array.Empty<Job>());
+        mockClient
+            .Setup(c => c.GetPipelines(TestProjectId))
+            .Returns(mockPipelineClient.Object);
+
+        var provider = CreateProvider(mockClient);
+
+        // Act
+        var result = await provider.GetRunStatusAsync("main", null, CancellationToken.None);
+
+        // Assert
+        result.StartedAt.Should().NotBeNull("pipeline.CreatedAt != default, so StartedAt must be set");
+        result.StartedAt!.Value.Kind.Should().Be(DateTimeKind.Utc,
+            "ToUniversalTime() treats Unspecified as Local — StartedAt must be UTC regardless of input Kind");
+    }
+
     #endregion
 }
 
