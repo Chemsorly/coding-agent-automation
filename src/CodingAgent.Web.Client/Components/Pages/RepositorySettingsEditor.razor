@@ -199,7 +199,7 @@
         {
             _secrets = Form.Secrets?.Select(kv => new SecretEntry { Key = kv.Key, Value = kv.Value }).ToList() ?? new();
         }
-        _setupSteps = Form.SetupSteps?.Select(s => new SetupStepEntry { Name = s.Name, Command = s.Command }).ToList() ?? new();
+        _setupSteps = Form.SetupSteps?.Select(s => new SetupStepEntry { Name = s.Name, Command = s.Command, ValidationError = ValidateSetupStep(s.Command) }).ToList() ?? new();
     }
 
     // ── Labels ─────────────────────────────────────────────────────────────
@@ -284,6 +284,11 @@
             ? "Key must start with a letter or underscore and contain only letters, digits and underscores."
             : null;
 
+    private static string? ValidateSetupStep(string command) =>
+        string.IsNullOrWhiteSpace(command)
+            ? "Command is required."
+            : null;
+
     private void UpdateFormSecrets()
     {
         if (SecretsWriteOnly)
@@ -346,7 +351,7 @@
 
     private void UpdateSetupStepCommand(int index, string command)
     {
-        _setupSteps[index] = _setupSteps[index] with { Command = command };
+        _setupSteps[index] = _setupSteps[index] with { Command = command, ValidationError = ValidateSetupStep(command) };
         UpdateFormSetupSteps();
     }
 
