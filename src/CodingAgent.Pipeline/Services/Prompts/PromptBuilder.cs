@@ -716,10 +716,7 @@ public static partial class PromptBuilder
     /// These instructions guide the review agent to output findings in a parseable format
     /// with file:line references for inline comment placement.
     /// </summary>
-    // TODO: Revert visibility to `private` — the only caller is PromptBuilder.cs:326 (same class).
-    // `internal` is wider than required; no sibling builder calls this method (unlike AppendOutputFormatHeading
-    // which IS called cross-class). Widen only if a future caller outside PromptBuilder needs it.
-    internal static void AppendStructuredOutputInstructions(StringBuilder sb)
+    private static void AppendStructuredOutputInstructions(StringBuilder sb)
     {
         AppendOutputFormatHeading(sb);
         sb.AppendLine();
