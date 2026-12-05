@@ -144,6 +144,35 @@ public class ThrowLoggingTests : IDisposable
             It.IsAny<string>()), Times.AtLeastOnce);
     }
 
+    // ─── AgentPhaseExecutor.Analysis: assessment deserialized to null ────────────────
+
+    [Fact]
+    public async Task Analysis_NullJsonContent_LogsWarningBeforeThrow()
+    {
+        // The JSON literal "null" causes Deserialize<AnalysisAssessment> to return null,
+        // triggering the null-deserialization guard which logs a Warning before throwing.
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+            {
+                var agentDir = Path.Combine(_workspacePath, ".agent");
+                Directory.CreateDirectory(agentDir);
+                File.WriteAllText(
+                    Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisFilePath),
+                    new string('x', PipelineConstants.MinAnalysisLength + 100));
+                File.WriteAllText(
+                    Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisAssessmentFilePath),
+                    "null"); // JSON null literal — Deserialize<AnalysisAssessment>("null") returns null
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+        // Should log Warning about null deserialization before throw
+        _mockLogger.Verify(l => l.Warning(
+            It.Is<string>(msg => msg.Contains("deserialized to null")),
+            It.IsAny<string>()), Times.AtLeastOnce);
+    }
+
     // â”€â”€â”€ AgentPhaseExecutor.Analysis: malformed JSON assessment â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     [Fact]

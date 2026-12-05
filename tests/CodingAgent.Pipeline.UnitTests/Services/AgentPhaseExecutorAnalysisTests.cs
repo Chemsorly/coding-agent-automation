@@ -866,6 +866,188 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
             because: "the run cost is the analysis (1.00) plus the review (0.25) and the refinement (0.10)");
     }
 
+    // --- ReadAssessmentAsync error paths ---
+
+    [Fact]
+    public async Task ReadAssessmentAsync_LiteralNullJson_RetriesThenFails()
+    {
+        // The JSON literal "null" causes JsonSerializer.Deserialize<AnalysisAssessment> to return null,
+        // triggering the null-deserialization guard (PATH 1) rather than the missing-recommendation
+        // check (PATH 2). NRT annotations are not enforced at runtime, so Deserialize<T>("null")
+        // returns null even for a non-nullable reference type T.
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+            {
+                var agentDir = Path.Combine(_workspacePath, ".agent");
+                Directory.CreateDirectory(agentDir);
+                File.WriteAllText(
+                    Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisFilePath),
+                    new string('x', PipelineConstants.MinAnalysisLength + 100));
+                File.WriteAllText(
+                    Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisAssessmentFilePath),
+                    "null"); // JSON null literal — deserializes to null AnalysisAssessment
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var result = await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+        result.Should().BeFalse();
+        _run.FailureReason.Should().Contain("Analysis failed");
+        _run.FailureReason.Should().Contain("deserialized to null",
+            because: "PATH 1 produces a distinct failure message from PATH 2 ('recommendation'), confirming the null-object guard fired, not the empty-field guard");
+    }
+
+    [Fact]
+    public async Task ReadAssessmentAsync_MalformedJson_RetriesThenFails()
+    {
+        // Syntactically invalid JSON causes JsonSerializer.Deserialize to throw JsonException,
+        // which is caught and wrapped as AnalysisIncompleteException("... malformed JSON").
+        // With MaxAnalysisRetries = 1 two attempts are made; the Warning fires once per attempt.
+        // Logger Warning assertion intentionally omitted here — it is covered by
+        // ThrowLoggingTests.Analysis_MalformedJsonAssessment_LogsWarningBeforeThrow (MaxAnalysisRetries=0).
+        // This test covers the return-value and FailureReason outcomes not asserted there.
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+            {
+                var agentDir = Path.Combine(_workspacePath, ".agent");
+                Directory.CreateDirectory(agentDir);
+                File.WriteAllText(
+                    Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisFilePath),
+                    new string('x', PipelineConstants.MinAnalysisLength + 100));
+                File.WriteAllText(
+                    Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisAssessmentFilePath),
+                    "not valid json {{{"); // syntactically invalid JSON → JsonException → PATH 3
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var result = await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+        result.Should().BeFalse();
+        _run.FailureReason.Should().Contain("Analysis failed");
+        _run.FailureReason.Should().Contain("malformed JSON");
+    }
+
+    [Fact]
+    public async Task ReadAssessmentAsync_IoException_RetriesThenFails()
+    {
+        // Keep an exclusive FileStream open on the assessment file so that File.ReadAllTextAsync
+        // in ReadAssessmentAsync throws IOException. .NET enforces FileShare within the same process
+        // via an in-process lock table (Unix: backed by flock(LOCK_EX)): FileShare.None held here
+        // conflicts with File.ReadAllTextAsync's default FileShare.Read open of the same file.
+        //
+        // MaxAnalysisRetries = 0 avoids the retry loop's DeleteIfExists unlinking the inode and the
+        // callback creating a new, unlocked file on attempt 2 (which would let the second attempt
+        // succeed and return true instead of false).
+        var assessmentPath = Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisAssessmentFilePath);
+        FileStream? lockStream = null;
+        var context = BuildContext() with { Config = _config with { MaxAnalysisRetries = 0 } };
+
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+            {
+                var agentDir = Path.Combine(_workspacePath, ".agent");
+                Directory.CreateDirectory(agentDir);
+                File.WriteAllText(
+                    Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisFilePath),
+                    new string('x', PipelineConstants.MinAnalysisLength + 100));
+                File.WriteAllText(assessmentPath, """{"recommendation": "ready"}""");
+                // Acquire exclusive lock — prevents File.ReadAllTextAsync from opening the same
+                // file in ReadAssessmentAsync (FileShare.None conflicts with any other accessor).
+                // lockStream intentionally outlives this callback; it is disposed in the finally block.
+                lockStream = new FileStream(assessmentPath, FileMode.Open, FileAccess.Read, FileShare.None);
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        try
+        {
+            var result = await _executor.ExecuteAnalysisPhaseAsync(context, Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+            result.Should().BeFalse();
+            _run.FailureReason.Should().Contain("Analysis failed");
+            _run.FailureReason.Should().Contain("Failed to read analysis-assessment.json");
+        }
+        finally
+        {
+            lockStream?.Dispose();
+        }
+    }
+
+    // --- HandleNotReadyGateAsync: PostCommentAsync failure ---
+
+    [Fact]
+    public async Task HandleNotReadyGate_PostAbortCommentThrows_ReturnsFalseWithoutPropagating()
+    {
+        // HandleNotReadyGateAsync calls PostCommentAsync twice:
+        // (1) the analysis comment (via PostAnalysisCommentAsync) — resolved by the constructor's
+        //     default stub (It.IsAny<string>) → returns null
+        // (2) the abort comment, whose body contains CommentMarkers.GateRejection — resolved by
+        //     the predicate setup below (Moq picks the most recently added matching setup) → throws
+        // The catch block (ex is not OperationCanceledException) absorbs the exception and logs
+        // Warning. The phase must return false, not rethrow.
+        SetupAgentWithValidAnalysis("not_ready", blockingIssues: new[] { "Missing detail" });
+        _mockIssueOps
+            .Setup(o => o.PostCommentAsync(
+                "42",
+                It.Is<string>(body => body.Contains(CommentMarkers.GateRejection)),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new Exception("simulated network failure"));
+
+        var result = await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+        result.Should().BeFalse("the phase must absorb the PostCommentAsync exception and return false, not rethrow it");
+        _mockLogger.Verify(l => l.Warning(
+            It.IsAny<Exception>(),
+            It.Is<string>(t => t.Contains("failed to post not-ready comment")),
+            "test-run-analysis"), Times.Once);
+    }
+
+    // --- PostAnalysisCommentAsync: empty-content guard ---
+
+    [Fact]
+    public async Task PostAnalysisComment_WhitespaceAnalysisContent_LogsWarningAndSkipsPosting()
+    {
+        // TODO [WARNING] AC3 asks for a test where AnalysisContent is null. This test uses whitespace-only content
+        // instead, which covers the same IsNullOrWhiteSpace guard and produces the same logged message.
+        // run.AnalysisContent is never literally null here. A null value is hard to reach through
+        // ExecuteAnalysisPhaseAsync: the retry loop nulls it only before a retry, and a successful attempt
+        // always sets it to the file content. To test the literal-null path, a direct unit test on
+        // PostAnalysisCommentAsync (bypassing ExecuteAnalysisPhaseAsync) would be needed.
+        // Write analysis.md with exactly MinAnalysisLength bytes of whitespace.
+        // ValidateAnalysisFile checks analysisLength < MinAnalysisLength (100 < 100 → false), so it passes.
+        // run.AnalysisContent is then set to the whitespace string; IsNullOrWhiteSpace → true,
+        // causing PostAnalysisCommentAsync to log a Warning and return without calling the comment provider.
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+            {
+                var agentDir = Path.Combine(_workspacePath, ".agent");
+                Directory.CreateDirectory(agentDir);
+                File.WriteAllText(
+                    Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisFilePath),
+                    new string(' ', PipelineConstants.MinAnalysisLength)); // whitespace bytes at the validation boundary
+                File.WriteAllText(
+                    Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisAssessmentFilePath),
+                    JsonSerializer.Serialize(new
+                    {
+                        recommendation = "ready",
+                        reason = "test",
+                        concerns = Array.Empty<string>(),
+                        blockingIssues = Array.Empty<string>()
+                    }));
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var result = await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+        result.Should().BeTrue("ready assessment with whitespace content still returns true from EvaluateAnalysisGateAsync");
+        _mockLogger.Verify(l => l.Warning(
+            It.Is<string>(t => t.Contains("skipping analysis comment")),
+            "test-run-analysis"), Times.Once);
+        _mockIssueOps.Verify(o => o.PostCommentAsync(
+            It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockIssueOps.Verify(o => o.UpdateCommentAsync(
+            It.IsAny<IssueIdentifier>(), It.IsAny<long>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     private static IssueComment MakeAnalysisComment(bool? isVerified, int hoursAgo = 2) => new()
     {
         Id = "42",
