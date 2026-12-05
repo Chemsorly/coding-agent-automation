@@ -1,4 +1,7 @@
 using System.Diagnostics.Metrics;
+using System.Net;
+using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using CodingAgent.Pipeline;
 using AwesomeAssertions;
@@ -10,6 +13,7 @@ using CodingAgent.Pipeline.Services;
 using CodingAgent.Pipeline.Services.Steps;
 using CodingAgent.Pipeline.Telemetry;
 using KiroCliLib.Core;
+using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.SignalR.Client;
 using Moq;
 
@@ -2317,5 +2321,642 @@ public class LocalPipelineExecutorTests : IDisposable
         mcpIndex.Should().BeGreaterThanOrEqualTo(0);
         steeringIndex.Should().BeGreaterThanOrEqualTo(0);
         mcpIndex.Should().BeLessThan(steeringIndex);
+    }
+
+    // ── CompletedOutcome tests (issue #4391) ─────────────────────────────────────────────
+
+    /// <summary>
+    /// Covers the CompletedOutcome branch for PipelineRunType.Review.
+    /// PostReviewFindingsStep early-returns for a non-integer IssueIdentifier, so no hub
+    /// calls are needed after CloneRepositoryStep. Uses the existing disconnected hub.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_ReviewRunType_CompletedOutcome_SetsCompletedStepAndDoneLabel()
+    {
+        // Arrange
+        var (mockFactory, _, _) = CreateCompletedOutcomeMocks();
+
+        var executor = new LocalPipelineExecutor(new LocalPipelineExecutorDependencies(
+            _mockOrchestrator.Object, _mockHttpClientFactory.Object, _defaultConfig,
+            _mockQualityGateValidator.Object, _mockLogger.Object,
+            AgentIdentity: new AgentId("test-agent"),
+            ProviderFactoryOverride: mockFactory.Object));
+
+        var jobId = Guid.NewGuid().ToString();
+        var job = new JobAssignmentMessage
+        {
+            JobId = jobId,
+            IssueIdentifier = "owner/repo#1",
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = "owner/repo#1", Title = "Test Issue", Description = "", Labels = [] },
+            ParsedIssue = new ParsedIssue { RequirementsSection = "", AcceptanceCriteria = [] },
+            RepoProviderConfigId = "",
+            AgentProviderConfigId = "",
+            RunType = PipelineRunType.Review,
+            PipelineConfiguration = new PipelineConfiguration { WorkspaceBaseDirectory = Path.GetTempPath() },
+            ProviderConfigs = [],
+            ReviewerConfigs = [],
+            QualityGateConfigs = [],
+            IssueComments = [],
+            InitiatedBy = "test"
+        };
+
+        var workspaceDir = Path.Combine(Path.GetTempPath(), jobId);
+        try
+        {
+            await using var connection = CreateDisconnectedHubConnection();
+            await using var batcher = new OutputBatcher();
+
+            // Act
+            var result = await executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+
+            // Assert
+            result.FinalStep.Should().Be(PipelineStep.Completed,
+                "CompletedOutcome handler must set run.CurrentStep = Completed for Review runs");
+            result.FinalLabel.Should().Be(AgentLabels.Done,
+                "PostReviewFindingsStep does not set FinalLabel, so the CompletedOutcome ??= applies Done");
+        }
+        finally
+        {
+            if (Directory.Exists(workspaceDir))
+                Directory.Delete(workspaceDir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Covers the CompletedOutcome branch for PipelineRunType.Triage.
+    /// Uses an operator triage (IssueProviderConfigId = "triage") so ReportTriageResultStep
+    /// returns StepResult.Continue after ReportTriageResultAsync without setting FinalLabel,
+    /// letting the CompletedOutcome ??= assign Done. Requires a fake connected hub.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_TriageRunType_CompletedOutcome_SetsCompletedStepAndDoneLabel()
+    {
+        // Arrange
+        var (mockFactory, _, _) = CreateCompletedOutcomeMocks();
+
+        // TriageReviewEnabled=false skips AdversarialReviewHelper inside TriageInvestigationStep
+        // to avoid extra agent calls while still reaching ReportTriageResultStep.
+        var config = new PipelineConfiguration
+        {
+            WorkspaceBaseDirectory = Path.GetTempPath(),
+            TriageReviewEnabled = false
+        };
+
+        var executor = new LocalPipelineExecutor(new LocalPipelineExecutorDependencies(
+            _mockOrchestrator.Object, _mockHttpClientFactory.Object, config,
+            _mockQualityGateValidator.Object, _mockLogger.Object,
+            AgentIdentity: new AgentId("test-agent"),
+            ProviderFactoryOverride: mockFactory.Object));
+
+        var jobId = Guid.NewGuid().ToString();
+        var workspaceDir = Path.Combine(Path.GetTempPath(), jobId);
+
+        // TriageInvestigationStep reads the triage result that the (mocked) agent would have written.
+        // Pre-create a valid file so the step can proceed to ReportTriageResultStep.
+        var triageResultPath = Path.Combine(workspaceDir, AgentWorkspacePaths.TriageResultFilePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(triageResultPath)!);
+        await File.WriteAllTextAsync(triageResultPath,
+            """{"verdict":"inconclusive","summary":"Test triage summary - cannot determine root cause","investigated":[],"drafts":[],"questions":[]}""");
+
+        var job = new JobAssignmentMessage
+        {
+            JobId = jobId,
+            IssueIdentifier = "owner/repo#1",
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = "owner/repo#1", Title = "Test Issue", Description = "Test description", Labels = [] },
+            ParsedIssue = new ParsedIssue { RequirementsSection = "", AcceptanceCriteria = [] },
+            RepoProviderConfigId = "",
+            AgentProviderConfigId = "",
+            // Operator triage sentinel: TriageConstants.IsOperatorTriage returns true →
+            // reportToTracker=false → ReportTriageResultStep returns Continue without setting FinalLabel.
+            IssueProviderConfigId = TriageConstants.ProviderConfigId,
+            RunType = PipelineRunType.Triage,
+            PipelineConfiguration = config,
+            ProviderConfigs = [],
+            ReviewerConfigs = [],
+            QualityGateConfigs = [],
+            IssueComments = [],
+            InitiatedBy = "test"
+        };
+
+        try
+        {
+            // Fake connected hub: ReportTriageResultAsync goes through TryCriticalAsync and must
+            // succeed. The hub returns null (void) for all hub method invocations.
+            await using var connection = await CreateFakeConnectedHubConnectionAsync();
+            await using var batcher = new OutputBatcher();
+
+            // Act
+            var result = await executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+
+            // Assert
+            result.FinalStep.Should().Be(PipelineStep.Completed,
+                "CompletedOutcome handler must set run.CurrentStep = Completed for Triage runs");
+            result.FinalLabel.Should().Be(AgentLabels.Done,
+                "With operator triage, ReportTriageResultStep does not set FinalLabel, so ??= applies Done");
+        }
+        finally
+        {
+            if (Directory.Exists(workspaceDir))
+                Directory.Delete(workspaceDir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Covers the CompletedOutcome branch for PipelineRunType.DecompositionAnalysis.
+    /// <para>
+    /// <b>Note on FinalLabel:</b> The acceptance criterion states "FinalLabel==AgentLabels.Done
+    /// in each case". For DecompositionAnalysis this is not achievable: PostDecompositionPlanStep
+    /// always sets <c>run.FinalLabel = AgentLabels.EpicReview</c> in its success path, which is
+    /// evaluated before the CompletedOutcome handler's <c>??=</c> can apply Done. There is no code
+    /// path in the current production code where DecompositionAnalysis produces both
+    /// FinalStep=Completed and FinalLabel=Done simultaneously — the only paths that bypass
+    /// PostDecompositionPlanStep either call FailRunAsync (setting CurrentStep=Failed so the guard
+    /// fails) or throw (producing FailedOutcome). Asserting EpicReview is therefore the correct
+    /// assertion for the actual production behavior. The acceptance criterion is incorrect for
+    /// this run type and should be corrected to EpicReview.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_DecompositionAnalysisRunType_CompletedOutcome_SetsCompletedStepAndEpicReviewLabel()
+    {
+        // Arrange
+        var (mockFactory, _, _) = CreateCompletedOutcomeMocks();
+
+        var config = new PipelineConfiguration { WorkspaceBaseDirectory = Path.GetTempPath() };
+
+        var executor = new LocalPipelineExecutor(new LocalPipelineExecutorDependencies(
+            _mockOrchestrator.Object, _mockHttpClientFactory.Object, config,
+            _mockQualityGateValidator.Object, _mockLogger.Object,
+            AgentIdentity: new AgentId("test-agent"),
+            ProviderFactoryOverride: mockFactory.Object));
+
+        var jobId = Guid.NewGuid().ToString();
+        var workspaceDir = Path.Combine(Path.GetTempPath(), jobId);
+
+        // DecompositionAnalysisStep validates the plan file exists and is ≥20 chars.
+        // Pre-create it so the step can proceed to PostDecompositionPlanStep.
+        var planPath = Path.Combine(workspaceDir, AgentWorkspacePaths.DecompositionPlanFilePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(planPath)!);
+        await File.WriteAllTextAsync(planPath,
+            "# Test Decomposition Plan\n\nThis plan has well over twenty characters and passes validation.");
+
+        var job = new JobAssignmentMessage
+        {
+            JobId = jobId,
+            IssueIdentifier = "owner/repo#1",
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = "owner/repo#1", Title = "Test Epic", Description = "Test description", Labels = [] },
+            ParsedIssue = new ParsedIssue { RequirementsSection = "", AcceptanceCriteria = [] },
+            RepoProviderConfigId = "",
+            AgentProviderConfigId = "",
+            RunType = PipelineRunType.DecompositionAnalysis,
+            PipelineConfiguration = config,
+            ProviderConfigs = [],
+            ReviewerConfigs = [],
+            QualityGateConfigs = [],
+            IssueComments = [],
+            InitiatedBy = "test"
+        };
+
+        try
+        {
+            // Fake connected hub: PostDecompositionPlanStep calls ListCommentsAsync and
+            // PostCommentAsync/UpdateCommentAsync through TryCriticalAsync — both must succeed.
+            await using var connection = await CreateFakeConnectedHubConnectionAsync();
+            await using var batcher = new OutputBatcher();
+
+            // Act
+            var result = await executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+
+            // Assert
+            result.FinalStep.Should().Be(PipelineStep.Completed,
+                "CompletedOutcome handler must set run.CurrentStep = Completed for DecompositionAnalysis runs");
+            // PostDecompositionPlanStep always sets FinalLabel = EpicReview before returning;
+            // the CompletedOutcome ??= does not override a non-null value.
+            result.FinalLabel.Should().Be(AgentLabels.EpicReview,
+                "PostDecompositionPlanStep explicitly sets FinalLabel = EpicReview; ??= in CompletedOutcome does not override it");
+        }
+        finally
+        {
+            if (Directory.Exists(workspaceDir))
+                Directory.Delete(workspaceDir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Covers the CompletedOutcome branch for PipelineRunType.Decomposition.
+    /// Pre-creates a sub-issue JSON file and returns a successful CreateIssueAsync response
+    /// from the fake hub so PostDecompositionSummaryStep sets FinalLabel = Done.
+    /// Requires a fake connected hub.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_DecompositionRunType_CompletedOutcome_SetsCompletedStepAndDoneLabel()
+    {
+        // Arrange
+        var (mockFactory, _, _) = CreateCompletedOutcomeMocks();
+
+        var config = new PipelineConfiguration { WorkspaceBaseDirectory = Path.GetTempPath() };
+
+        var executor = new LocalPipelineExecutor(new LocalPipelineExecutorDependencies(
+            _mockOrchestrator.Object, _mockHttpClientFactory.Object, config,
+            _mockQualityGateValidator.Object, _mockLogger.Object,
+            AgentIdentity: new AgentId("test-agent"),
+            ProviderFactoryOverride: mockFactory.Object));
+
+        var jobId = Guid.NewGuid().ToString();
+        var workspaceDir = Path.Combine(Path.GetTempPath(), jobId);
+
+        // DecompositionStep reads the sub-issues directory for informational output, and
+        // CreateSubIssuesStep parses .agent/sub-issues/*.json. Pre-create a valid sub-issue
+        // file so CreateSubIssuesStep creates one issue (succeeded=1 → FinalLabel=Done).
+        var subIssuesDir = Path.Combine(workspaceDir, AgentWorkspacePaths.MetadataDirectory, "sub-issues");
+        Directory.CreateDirectory(subIssuesDir);
+        await File.WriteAllTextAsync(Path.Combine(subIssuesDir, "01-test-issue.json"),
+            """{"title":"Test sub-issue","body":"Test body for decomposition test","dependencies":[],"labels":[]}""");
+
+        var job = new JobAssignmentMessage
+        {
+            JobId = jobId,
+            IssueIdentifier = "owner/repo#1",
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = "owner/repo#1", Title = "Test Epic", Description = "Test description", Labels = [] },
+            ParsedIssue = new ParsedIssue { RequirementsSection = "", AcceptanceCriteria = [] },
+            RepoProviderConfigId = "",
+            AgentProviderConfigId = "",
+            RunType = PipelineRunType.Decomposition,
+            PipelineConfiguration = config,
+            ProviderConfigs = [],
+            ReviewerConfigs = [],
+            QualityGateConfigs = [],
+            IssueComments = [],
+            InitiatedBy = "test"
+        };
+
+        try
+        {
+            // Fake connected hub:
+            // - DecompositionStep.ListCommentsAsync returns a comment with the plan marker
+            //   (required; the step calls FailRunAsync if no plan comment is found).
+            // - CreateSubIssuesStep.CreateIssueAsync returns a valid CreatedIssueResult.
+            // - PostDecompositionSummaryStep hub calls are in own try-catch and are non-critical.
+            await using var connection = await CreateFakeConnectedHubConnectionAsync();
+            await using var batcher = new OutputBatcher();
+
+            // Act
+            var result = await executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+
+            // Assert
+            result.FinalStep.Should().Be(PipelineStep.Completed,
+                "CompletedOutcome handler must set run.CurrentStep = Completed for Decomposition runs");
+            // PostDecompositionSummaryStep sets FinalLabel = Done when succeeded > 0.
+            result.FinalLabel.Should().Be(AgentLabels.Done,
+                "With one successful sub-issue creation, PostDecompositionSummaryStep sets FinalLabel = Done");
+        }
+        finally
+        {
+            if (Directory.Exists(workspaceDir))
+                Directory.Delete(workspaceDir, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Covers L257 in ExecutePipelineStepsAsync: when additionalRepoProviders is non-empty,
+    /// stepContext.AdditionalRepoProviders is populated and used by CloneProjectReviewRepositoriesStep.
+    /// Verified directly by confirming the extra repo provider's CloneAsync was called, which can
+    /// only happen if L257's assignment <c>stepContext.AdditionalRepoProviders = additionalRepoProviders</c>
+    /// executed (CloneProjectReviewRepositoriesStep short-circuits when AdditionalRepoProviders is null).
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_NonEmptyAdditionalRepoProviders_PopulatesStepContextAdditionalRepoProviders()
+    {
+        // Arrange — Review run type; PostReviewFindingsStep early-returns so no hub calls needed.
+        var (mockFactory, _, _) = CreateCompletedOutcomeMocks();
+
+        // Additional repo mock for the extra RepositoryTarget
+        var extraRepoMock = new Mock<IRepositoryProvider>();
+        extraRepoMock.Setup(r => r.ValidateAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        extraRepoMock.Setup(r => r.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+
+        // The ProviderFactoryOverride is also used as projectRepoFactory (see LocalPipelineExecutor line
+        // "var projectRepoFactory = _providerFactoryOverride ?? ..."). Routing by Id selects extraRepoMock.
+        const string extraRepoConfigId = "extra-repo-1";
+        mockFactory.Setup(f => f.CreateRepositoryProvider(It.Is<ProviderConfig>(c => c.Id == extraRepoConfigId)))
+            .Returns(extraRepoMock.Object);
+
+        var executor = new LocalPipelineExecutor(new LocalPipelineExecutorDependencies(
+            _mockOrchestrator.Object, _mockHttpClientFactory.Object, _defaultConfig,
+            _mockQualityGateValidator.Object, _mockLogger.Object,
+            AgentIdentity: new AgentId("test-agent"),
+            ProviderFactoryOverride: mockFactory.Object));
+
+        var jobId = Guid.NewGuid().ToString();
+
+        // ProjectContext must be non-null so CloneProjectReviewRepositoriesStep does not short-circuit.
+        // The step checks both context.ProjectContext and context.AdditionalRepoProviders; with
+        // ProjectContext set here, it will reach CloneAsync on the extra provider — directly proving
+        // that L257's assignment was executed (AdditionalRepoProviders was populated from the resolver).
+        var projectContext = new DecompositionProjectContext
+        {
+            ProjectName = "test-project",
+            Repositories =
+            [
+                new RepositoryTarget
+                {
+                    RepoProviderId = extraRepoConfigId,
+                    TemplateName = "extra-template",
+                    Description = "Extra template for L257 test"
+                }
+            ]
+        };
+
+        // ProjectReviewers must be non-empty: AgentProviderResolver.GetAdditionalRepositories uses
+        // job.ProjectReviewRepositories only when job.ProjectReviewers.Count > 0 (Review run type).
+        var job = new JobAssignmentMessage
+        {
+            JobId = jobId,
+            IssueIdentifier = "owner/repo#1",
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = "owner/repo#1", Title = "Test Issue", Description = "", Labels = [] },
+            ParsedIssue = new ParsedIssue { RequirementsSection = "", AcceptanceCriteria = [] },
+            RepoProviderConfigId = "",
+            AgentProviderConfigId = "",
+            RunType = PipelineRunType.Review,
+            PipelineConfiguration = new PipelineConfiguration { WorkspaceBaseDirectory = Path.GetTempPath() },
+            ProjectContext = projectContext,
+            // One project reviewer triggers the ProjectReviewRepositories lookup
+            ProjectReviewers = [new ReviewAgent { Name = "test-reviewer", Prompt = "review this" }],
+            // One extra repo target with a RepoProviderId different from job.RepoProviderConfigId
+            ProjectReviewRepositories = [new RepositoryTarget
+            {
+                RepoProviderId = extraRepoConfigId,
+                TemplateName = "extra-template",
+                Description = "Extra template for L257 test"
+            }],
+            ProviderConfigs = [new ProviderConfig { Id = extraRepoConfigId, Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = "Extra Repo", Settings = new Dictionary<string, string>() }],
+            ReviewerConfigs = [],
+            QualityGateConfigs = [],
+            IssueComments = [],
+            InitiatedBy = "test"
+        };
+
+        var workspaceDir = Path.Combine(Path.GetTempPath(), jobId);
+        try
+        {
+            await using var connection = CreateDisconnectedHubConnection();
+            await using var batcher = new OutputBatcher();
+
+            // Act — pipeline runs; CloneProjectReviewRepositoriesStep sees non-null ProjectContext
+            // AND non-null AdditionalRepoProviders (assigned at L257), so it calls CloneAsync on
+            // the extra provider. This is the direct observable effect of L257 executing.
+            await executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+
+            // Assert — factory was called for the extra config (AgentProviderResolver did its job)
+            mockFactory.Verify(
+                f => f.CreateRepositoryProvider(It.Is<ProviderConfig>(c => c.Id == extraRepoConfigId)),
+                Times.Once(),
+                "factory must have been called for the extra RepositoryTarget, confirming AdditionalRepoProviders was resolved");
+
+            // Direct L257 assertion: CloneProjectReviewRepositoriesStep only calls CloneAsync on
+            // the extra provider when stepContext.AdditionalRepoProviders is non-null. If the
+            // if (additionalRepoProviders is { Count: > 0 }) guard at L257 were removed,
+            // AdditionalRepoProviders would stay null, the step would short-circuit, and this
+            // verification would fail.
+            extraRepoMock.Verify(
+                r => r.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()),
+                Times.Once(),
+                "CloneProjectReviewRepositoriesStep must have cloned the extra provider, " +
+                "proving stepContext.AdditionalRepoProviders was assigned by L257");
+        }
+        finally
+        {
+            if (Directory.Exists(workspaceDir))
+                Directory.Delete(workspaceDir, recursive: true);
+        }
+    }
+
+    // ── CompletedOutcome helper methods ──────────────────────────────────────────────────
+
+    /// <summary>
+    /// Creates mock IProviderFactory, IRepositoryProvider, and IAgentProvider configured to
+    /// allow all pipeline steps to succeed for CompletedOutcome tests. Includes:
+    /// - CloneAsync and CreateBranchAsync returning success
+    /// - ExecuteAsync returning AgentResult { ExitCode = 0 } for all agent phases
+    /// - GetLatestSessionIdAsync returning null (AdversarialReviewHelper's first call)
+    /// </summary>
+    private static (Mock<IProviderFactory> factory, Mock<IRepositoryProvider> repo, Mock<IAgentProvider> agent)
+        CreateCompletedOutcomeMocks()
+    {
+        var mockFactory = new Mock<IProviderFactory>();
+        var mockRepo = new Mock<IRepositoryProvider>();
+        var mockAgent = new Mock<IAgentProvider>();
+
+        // IRepositoryProvider
+        mockRepo.Setup(r => r.ValidateAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        mockRepo.Setup(r => r.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        mockRepo.Setup(r => r.CreateBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("agent/test-branch");
+
+        // IAgentProvider
+        mockAgent.Setup(a => a.ValidateAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        mockAgent.SetupGet(a => a.PipelineInjectedPaths).Returns([]);
+        mockAgent.SetupGet(a => a.ProviderType).Returns(AgentProviderType.KiroCli);
+        // ExecuteAsync is called by AgentStallMonitor for every agent phase
+        // (triage investigation, decomposition analysis/generation, adversarial review).
+        mockAgent.Setup(a => a.ExecuteAsync(
+                It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+        // GetLatestSessionIdAsync is called by AdversarialReviewHelper before dispatching the reviewer
+        mockAgent.Setup(a => a.GetLatestSessionIdAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string?)null);
+
+        // IProviderFactory
+        mockFactory.Setup(f => f.CreateRepositoryProvider(It.IsAny<ProviderConfig>())).Returns(mockRepo.Object);
+        mockFactory.Setup(f => f.CreateAgentProvider(It.IsAny<ProviderConfig>())).Returns(mockAgent.Object);
+
+        return (mockFactory, mockRepo, mockAgent);
+    }
+
+    /// <summary>
+    /// Creates a HubConnection that is fully started using <see cref="FakeSignalRHandler"/>.
+    /// The fake handler returns valid SignalR JSON protocol responses for all hub method
+    /// invocations, allowing TryCriticalAsync-wrapped hub calls to succeed.
+    /// Uses Long Polling transport to avoid WebSocket complexity.
+    /// Caller is responsible for disposing the connection (use 'await using').
+    /// </summary>
+    private static async Task<HubConnection> CreateFakeConnectedHubConnectionAsync()
+    {
+        var connection = new HubConnectionBuilder()
+            .WithUrl($"http://localhost{HubRoutes.Agent}", options =>
+            {
+                options.HttpMessageHandlerFactory = _ => new FakeSignalRHandler();
+                options.Transports = HttpTransportType.LongPolling;
+            })
+            .Build();
+        await connection.StartAsync();
+        return connection;
+    }
+
+    /// <summary>
+    /// Minimal in-process SignalR fake that correctly implements the Long Polling transport
+    /// protocol. The key insight: messages from server→client are delivered via GET poll
+    /// responses, NOT POST response bodies. The handshake ack {}\x1e is queued by the
+    /// handshake POST handler and delivered via the NEXT waiting GET poll.
+    /// Used by CompletedOutcome tests that require hub calls in terminal steps to succeed.
+    /// </summary>
+    private sealed class FakeSignalRHandler : HttpMessageHandler
+    {
+        // ASCII record separator that terminates every SignalR JSON text protocol message
+        private const char Rs = '\x1e';
+
+        private int _getCount;
+        private bool _closeSent;
+
+        // Messages queued by POST handlers, delivered to the next waiting GET poll.
+        // Handshake ack and invocation completions both flow through this channel.
+        private readonly System.Threading.Channels.Channel<string> _outgoing =
+            System.Threading.Channels.Channel.CreateUnbounded<string>();
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+
+            // Connection close (sent by HubConnection.StopAsync)
+            if (request.Method == HttpMethod.Delete)
+                return new HttpResponseMessage(HttpStatusCode.OK);
+
+            // 1. Negotiate: return a minimal negotiate response nominating Long Polling
+            if (path.Contains("negotiate", StringComparison.OrdinalIgnoreCase))
+            {
+                const string json = """{"connectionId":"test-conn","connectionToken":"test-token","negotiateVersion":1,"availableTransports":[{"transport":"LongPolling","transferFormats":["Text","Binary"]}]}""";
+                return OkJson(json);
+            }
+
+            // 2. Long poll (GET):
+            //    GET #1: return empty immediately (establishes the polling loop connection).
+            //    Subsequent GETs: block until a message is queued, then return it.
+            //    After close: return 204 No Content (signals Long Polling transport to stop).
+            if (request.Method == HttpMethod.Get)
+            {
+                var n = Interlocked.Increment(ref _getCount);
+                if (n == 1)
+                {
+                    // First GET: acknowledge the polling connection with an empty body.
+                    // This matches real SignalR server behaviour.
+                    return OkOctet(Array.Empty<byte>());
+                }
+
+                if (_closeSent)
+                {
+                    // After the close message was delivered, signal transport stop with 204.
+                    return new HttpResponseMessage(HttpStatusCode.NoContent);
+                }
+
+                // Wait up to 500 ms for a queued message; return empty if none arrives.
+                using var timeoutSource = new CancellationTokenSource(500);
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(
+                    cancellationToken, timeoutSource.Token);
+                try
+                {
+                    await _outgoing.Reader.WaitToReadAsync(timeoutCts.Token);
+                    if (_outgoing.Reader.TryRead(out var msg))
+                    {
+                        if (msg.Contains("\"type\":7")) _closeSent = true;
+                        return OkOctet(System.Text.Encoding.UTF8.GetBytes(msg));
+                    }
+                }
+                catch (OperationCanceledException) { /* timeout or cancel */ }
+
+                return OkOctet(Array.Empty<byte>());
+            }
+
+            // 3. POST: hub messages (handshake or invocations)
+            if (request.Method == HttpMethod.Post && request.Content != null)
+            {
+                var body = await request.Content.ReadAsStringAsync(cancellationToken);
+
+                // 3a. Handshake: queue the ack so the next waiting GET delivers it
+                if (body.TrimStart().StartsWith("{\"protocol\"", StringComparison.Ordinal))
+                {
+                    _outgoing.Writer.TryWrite($"{{}}{Rs}");
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+                }
+
+                // 3b. CloseMessage (type 7): echo it back via the next GET
+                if (body.Contains("\"type\":7"))
+                {
+                    _outgoing.Writer.TryWrite($"{{\"type\":7}}{Rs}");
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+                }
+
+                // 3c. Hub method invocations: parse invocationId + target, queue completion
+                foreach (var part in body.Split(Rs, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(part);
+                        var root = doc.RootElement;
+                        if (!root.TryGetProperty("invocationId", out var invId)) continue;
+                        var id = invId.GetString() ?? "0";
+                        var target = root.TryGetProperty("target", out var t) ? t.GetString() ?? "" : "";
+                        var result = GetResultForMethod(target);
+                        _outgoing.Writer.TryWrite($"{{\"type\":3,\"invocationId\":\"{id}\",\"result\":{result}}}{Rs}");
+                    }
+                    catch { /* skip malformed messages */ }
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+
+        /// <summary>
+        /// Returns the JSON-serialized result for a given hub method invocation target.
+        /// Methods returning void get null; methods returning typed objects get minimal valid payloads.
+        /// </summary>
+        private static string GetResultForMethod(string target) => target switch
+        {
+            // ListCommentsAsync: return one comment with the decomposition plan marker so
+            // DecompositionStep.FindMostRecentPlanComment succeeds and the step continues.
+            HubMethodNames.RequestListComments => BuildDecompositionPlanCommentList(),
+            // List/page operations: empty page (no items to process)
+            HubMethodNames.RequestListOpenIssues or HubMethodNames.RequestListClosedIssues or
+            HubMethodNames.RequestListOpenIssuesForProvider or HubMethodNames.RequestListClosedIssuesForProvider
+                => """{"items":[],"hasMore":false}""",
+            // GetIssue: return a minimal IssueDetail so WriteEpicContextAsync can build context
+            HubMethodNames.RequestGetIssue => BuildIssueDetail(),
+            // CreateIssue: return a successful creation result for CreateSubIssuesStep
+            HubMethodNames.RequestCreateIssue or HubMethodNames.RequestCreateIssueForProvider
+                => """{"identifier":"test-sub-1","url":"https://example.com/issues/1"}""",
+            // All other methods (void): PostComment, SwapLabel, ReportTriageResult, etc.
+            _ => "null"
+        };
+
+        /// <summary>
+        /// Returns a one-element IssueComment array whose Body contains the decomposition plan
+        /// marker. IsVerified=null satisfies HasVerifiedMarker (null != false → true).
+        /// </summary>
+        private static string BuildDecompositionPlanCommentList()
+        {
+            var marker = CommentMarkers.DecompositionPlan; // "<!-- agent:decomposition-plan -->"
+            // JSON-encode the marker; <, > are safe in JSON but we escape them defensively.
+            var escaped = marker.Replace("<", "\\u003c").Replace(">", "\\u003e");
+            return $"[{{\"id\":\"1\",\"author\":\"bot\",\"body\":\"{escaped}\\n## Plan\",\"createdAt\":\"2026-01-01T00:00:00\",\"isVerified\":null}}]";
+        }
+
+        private static string BuildIssueDetail() =>
+            """{"identifier":"owner/repo#1","title":"Test Issue","description":"Test description","labels":[],"isAuthorVerified":true}""";
+
+        private static HttpResponseMessage OkJson(string body) =>
+            new(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json")
+            };
+
+        private static HttpResponseMessage OkOctet(byte[] bytes)
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Content = new ByteArrayContent(bytes);
+            response.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/octet-stream");
+            return response;
+        }
     }
 }
