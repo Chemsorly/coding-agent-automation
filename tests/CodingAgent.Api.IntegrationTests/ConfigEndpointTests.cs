@@ -524,7 +524,10 @@ public sealed class ConfigEndpointTests
 
         var save = await _admin.PutAsJsonAsync("/api/ui/settings/provider-configs", new ProviderConfig
         {
-            Id = Guid.NewGuid().ToString(), Kind = ProviderKind.Agent, ProviderType = "KiroCli", DisplayName = "From an old tab",
+            Id = Guid.NewGuid().ToString(),
+            Kind = ProviderKind.Agent,
+            ProviderType = "KiroCli",
+            DisplayName = "From an old tab",
         }, PipelineJsonOptions.Default);
 
         save.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -1548,5 +1551,71 @@ public sealed class ConfigEndpointTests
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "a bad ID is the caller's mistake, not a server failure");
         (await response.Content.ReadAsStringAsync()).Should().Contain("Invalid project ID: proj-platform");
+    }
+
+    // ── JsonException catch blocks in bundle validation (#4409) ───────────────────
+
+    /// <summary>
+    /// Covers the JsonException catch at ValidateImportedSettings (PipelineConfig branch).
+    /// POSTing a bundle where pipelineConfig is not parseable as PipelineConfiguration must
+    /// return 400 with an error message that mentions "pipeline settings", not a 500.
+    /// </summary>
+    [Fact]
+    public async Task ImportBundle_WithMalformedPipelineConfig_Returns400MentioningPipelineSettings()
+    {
+        // The pipelineConfig field is a string in ConfigBundle.
+        // Setting it to "{invalid}" means its content is not parseable as PipelineConfiguration.
+        // ValidateImportedSettings catches the JsonException and adds:
+        //   "The pipeline settings cannot be read: ..."
+        // ValidateAndDeserializeBundle returns BadRequest with that message.
+        var bundle = new { pipelineConfig = "{invalid}" };
+        using var content = new MultipartFormDataContent();
+        var file = new ByteArrayContent(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(bundle)));
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        content.Add(file, "file", "config.json");
+
+        var response = await _client.PostAsync("/api/config/import", content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest,
+            "malformed PipelineConfig JSON must be rejected with 400, not cause a 500");
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result.Should().NotBeNull();
+        result!.Message.Should().Contain("pipeline settings",
+            "the error message must mention 'pipeline settings' so the operator knows which field is malformed");
+    }
+
+    /// <summary>
+    /// Covers the JsonException catch at ValidateImportedSettings (per-project Settings branch).
+    /// POSTing a bundle where a project's settings string is not parseable as PipelineProject must
+    /// return 400 with a per-project error message, not a 500.
+    /// </summary>
+    [Fact]
+    public async Task ImportBundle_WithMalformedProjectSettings_Returns400WithPerProjectError()
+    {
+        // A project's Settings field is a string in ProjectDto.
+        // Setting it to "{invalid}" means its content is not parseable as PipelineProject.
+        // ValidateImportedSettings catches the JsonException and adds:
+        //   "Project '{name}': its settings cannot be read: ..."
+        // ValidateAndDeserializeBundle returns BadRequest with that message.
+        const string projectName = "MalformedSettingsProject";
+        var bundle = new
+        {
+            projects = new[] { new { id = Guid.NewGuid(), name = projectName, enabled = true, settings = "{invalid}" } }
+        };
+        using var content = new MultipartFormDataContent();
+        var file = new ByteArrayContent(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(bundle)));
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        content.Add(file, "file", "config.json");
+
+        var response = await _client.PostAsync("/api/config/import", content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest,
+            "malformed project settings JSON must be rejected with 400, not cause a 500");
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result.Should().NotBeNull();
+        result!.Message.Should().Contain(projectName,
+            "the error message must name the project so the operator knows which project has malformed settings");
+        result.Message.Should().Contain("settings cannot be read",
+            "the error message must state that the settings field could not be read");
     }
 }

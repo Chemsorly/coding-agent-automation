@@ -21,14 +21,18 @@ internal static class ApiAuthenticationRegistration
     /// the user-token scheme with the <see cref="UiPolicies"/>, and a fallback policy that denies
     /// every endpoint that declares no policy. Both keys are supplied directly (fast-fail on a
     /// missing key is handled in Program.cs).
+    ///
+    /// When <paramref name="statusApiKey"/> is set, also registers the <c>StatusKey</c> scheme and
+    /// the <see cref="ApiAuthPolicies.StatusReader"/> policy for <c>GET /api/status/summary</c>.
     /// </summary>
     public static IServiceCollection AddApiAuthentication(
         this IServiceCollection services,
         string agentApiKey,
         SecurityKey userTokenSigningKey,
-        ILogger logger)
+        ILogger logger,
+        string? statusApiKey = null)
     {
-        services.AddAuthentication(options =>
+        var authBuilder = services.AddAuthentication(options =>
             {
                 options.DefaultAuthenticateScheme = null;
                 options.DefaultChallengeScheme = null;
@@ -41,6 +45,14 @@ internal static class ApiAuthenticationRegistration
                 options.MapInboundClaims = false;
                 options.TokenValidationParameters = UserTokens.CreateValidationParameters(userTokenSigningKey);
             });
+
+        if (!string.IsNullOrEmpty(statusApiKey))
+        {
+            var key = statusApiKey;
+            authBuilder.AddScheme<StatusKeyAuthOptions, StatusKeyAuthHandler>(
+                StatusKeyAuthHandler.SchemeName,
+                options => options.StatusKey = key);
+        }
 
         var authorization = services.AddAuthorizationBuilder()
             .AddPolicy(ApiAuthPolicies.Agent, policy =>
@@ -61,6 +73,15 @@ internal static class ApiAuthenticationRegistration
             .SetFallbackPolicy(new AuthorizationPolicyBuilder(AgentApiKeyDefaults.AuthenticationScheme)
                 .RequireAssertion(context => context.Resource is HubInvocationContext)
                 .Build());
+
+        if (!string.IsNullOrEmpty(statusApiKey))
+        {
+            authorization.AddPolicy(ApiAuthPolicies.StatusReader, policy =>
+                policy.AddAuthenticationSchemes(StatusKeyAuthHandler.SchemeName)
+                      .RequireAuthenticatedUser()
+                      .RequireClaim("auth_kind", "status"));
+        }
+
         UiPolicies.Register(authorization);
         services.AddSingleton<IAuthorizationHandler, UiAccessAuthorizationHandler>();
 

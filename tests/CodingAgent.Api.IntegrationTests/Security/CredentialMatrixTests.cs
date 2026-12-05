@@ -124,6 +124,8 @@ public sealed class CredentialMatrixTests(AuthOnlyApiFactory factory)
 
     private static int Expected(EndpointAuth endpoint, Principal principal) => endpoint.Class switch
     {
+        // StatusReader endpoints only accept X-Status-Key; no principal in this matrix sends it.
+        EndpointClass.Service when endpoint.Policies.Contains(ApiAuthPolicies.StatusReader) => 401,
         EndpointClass.Service => principal.Kind switch
         {
             Kind.MasterKey => AuthOnlyResultHandler.Passed,

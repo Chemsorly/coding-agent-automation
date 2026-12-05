@@ -30,7 +30,7 @@ internal enum EndpointClass
 /// <summary>One mapped endpoint with the authorization it declares.</summary>
 internal sealed record EndpointAuth(string Method, RoutePattern Pattern, bool AllowAnonymous, IReadOnlyList<string> Policies, bool IsHub)
 {
-    private static readonly HashSet<string> ServicePolicies = new(StringComparer.Ordinal) { ApiAuthPolicies.Agent, ApiAuthPolicies.Operator };
+    private static readonly HashSet<string> ServicePolicies = new(StringComparer.Ordinal) { ApiAuthPolicies.Agent, ApiAuthPolicies.Operator, ApiAuthPolicies.StatusReader };
 
     public string Route => "/" + (Pattern.RawText ?? "").TrimStart('/');
 

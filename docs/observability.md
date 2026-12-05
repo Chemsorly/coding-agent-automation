@@ -806,3 +806,67 @@ See [Configuration — Frontend Observability](configuration.md#frontend-observa
 ### Air-Gapped Deployments
 
 In environments without outbound internet access, the CDN bundles fail to load silently. To use Faro in firewalled deployments: download the pinned bundle files locally, place them in `wwwroot/js/faro/`, and update `SDK_URL` / `TRACING_URL` in `faro-init.js` to relative paths.
+
+
+---
+
+## Status summary for external dashboards
+
+`GET /status/summary` returns a flat JSON object with four aggregate counts, suitable for dashboard widgets such as [gethomepage](https://gethomepage.dev)'s `customapi` widget.
+
+### Response
+
+```json
+{ "queued": 3, "inFlight": 2, "succeededLast24h": 14, "failedLast24h": 1 }
+```
+
+| Field | Meaning |
+|---|---|
+| `queued` | WorkItems with `Status = Pending` (held items included) |
+| `inFlight` | WorkItems with `Status = Dispatched` or `Running` |
+| `succeededLast24h` | `Status = Succeeded` and `CompletedAt >= now − 24 h` |
+| `failedLast24h` | `Status = Failed` and `CompletedAt >= now − 24 h` |
+
+All task types and all projects are included; no filtering is applied.
+
+### Authentication
+
+Requests must carry the `X-Status-Key` header with the value of `STATUS_API_KEY` configured on the API pod.
+The status key is completely independent of `AGENT_API_KEY`; it cannot be used to call any other endpoint.
+
+```
+curl -H "X-Status-Key: $KEY" https://<web-host>/status/summary
+```
+
+### Helm configuration
+
+Set `secrets.statusApiKey` in `values.yaml` (at least 32 characters, never the same value as `secrets.agentApiKey`):
+
+```yaml
+secrets:
+  statusApiKey: "your-random-32+-char-status-key"
+```
+
+Leave it empty (the default) to disable the endpoint — requests return 404.
+
+### Homepage customapi example
+
+```yaml
+- Coding-Agent:
+    href: https://coding-agent.example.com
+    widget:
+      type: customapi
+      url: https://coding-agent.example.com/status/summary
+      refreshInterval: 30000
+      headers:
+        X-Status-Key: "{{HOMEPAGE_VAR_CODING_AGENT_STATUS_KEY}}"
+      mappings:
+        - field: queued
+          label: Queued
+        - field: inFlight
+          label: In flight
+        - field: succeededLast24h
+          label: Done 24h
+        - field: failedLast24h
+          label: Failed 24h
+```

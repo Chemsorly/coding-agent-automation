@@ -45,6 +45,13 @@ internal static class BffForwarding
             .RequireAuthorization(AccessPolicies.AnyAccess);
         app.MapForwarder(HubRoutes.Ui, apiBaseUrl, config, b => b.AddBffTransforms(hub: true))
             .RequireAuthorization(AccessPolicies.AnyAccess);
+
+        // Status summary: anonymous at the web level (the API authenticates via X-Status-Key).
+        // Only GET is forwarded; other methods are rejected by the method constraint.
+        app.MapForwarder("/status/summary", apiBaseUrl, config, b => b.AddStatusTransforms())
+            .AllowAnonymous()
+            .WithMetadata(new Microsoft.AspNetCore.Routing.HttpMethodMetadata(["GET"]));
+
         return app;
     }
 
@@ -73,6 +80,31 @@ internal static class BffForwarding
         builder.AddResponseTransform(context =>
         {
             // API answers are per user: never cached unless the API says otherwise.
+            if (!context.HttpContext.Response.Headers.ContainsKey(HeaderNames.CacheControl))
+                context.HttpContext.Response.Headers.CacheControl = "no-store";
+            return ValueTask.CompletedTask;
+        });
+    }
+
+    /// <summary>
+    /// Transforms for GET /status/summary: rewrite the path to /api/status/summary, strip
+    /// browser credentials but keep X-Status-Key (the API authenticates with it), remove
+    /// Set-Cookie and add Cache-Control: no-store on the response.
+    /// </summary>
+    private static void AddStatusTransforms(this TransformBuilderContext builder)
+    {
+        // Rewrite incoming path /status/summary → /api/status/summary on the upstream.
+        builder.AddPathSet("/api/status/summary");
+
+        // Strip browser credentials — X-Status-Key is intentionally kept.
+        builder.AddRequestHeaderRemove(HeaderNames.Authorization);
+        builder.AddRequestHeaderRemove("X-Api-Key");
+        builder.AddRequestHeaderRemove(HeaderNames.Cookie);
+        builder.AddRequestHeaderRemove(BffRequestGuard.CsrfHeader);
+
+        builder.AddResponseHeaderRemove(HeaderNames.SetCookie, ResponseCondition.Always);
+        builder.AddResponseTransform(context =>
+        {
             if (!context.HttpContext.Response.Headers.ContainsKey(HeaderNames.CacheControl))
                 context.HttpContext.Response.Headers.CacheControl = "no-store";
             return ValueTask.CompletedTask;

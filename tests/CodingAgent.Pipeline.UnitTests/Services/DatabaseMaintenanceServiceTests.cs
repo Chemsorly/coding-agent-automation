@@ -218,27 +218,36 @@ public class DatabaseMaintenanceServiceTests : IDisposable
     [Fact]
     public async Task SweepPipelineRunRetention_CancellationDuringConfigRead_DoesNotThrow()
     {
-        // Arrange: config store throws OperationCanceledException (simulates cancellation
-        // propagating through LoadPipelineConfigAsync). The sweep must NOT propagate it —
-        // OperationCanceledException is re-thrown only if ct.IsCancellationRequested.
+        // Arrange: retentionCount = 10 so the method proceeds past the early-return guard.
+        // With a pre-cancelled token, the InMemory provider throws InvalidOperationException
+        // synchronously (before any CT check), which hits the general Exception catch block.
+        // The method must return 0, not propagate.
+        // TODO: This test name implies the OCE catch path is exercised, but the InMemory
+        // provider throws InvalidOperationException before any CT check, so the general
+        // Exception catch block is what actually fires. The true OCE path is covered by
+        // SweepPipelineRunRetention_OceWithCtCancelled_ReturnsZero. Consider renaming this
+        // test to reflect that it exercises the general Exception path via InMemory.
         _mockConfigStore
             .Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PipelineConfiguration { PipelineRunRetentionCount = 10 });
 
         var service = CreateService();
 
-        // Pre-cancel — the method should hit the OperationCanceledException catch path
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
-        await service.Invoking(s => s.SweepPipelineRunRetentionAsync(cts.Token))
-            .Should().NotThrowAsync();
+        var result = await service.SweepPipelineRunRetentionAsync(cts.Token);
+        result.Should().Be(0, "general Exception catch must return 0");
     }
 
     [Fact]
     public async Task SweepWorkItemRetention_CancellationDuringConfigRead_DoesNotThrow()
     {
-        // Same as above but for the WorkItems sweep.
+        // Same as the PipelineRuns test above: pre-cancelling the token does not reach the
+        // OCE catch — the InMemory provider throws InvalidOperationException first (general
+        // Exception catch). The method must return 0, not propagate.
+        // TODO: Same catch-path note as SweepPipelineRunRetention_CancellationDuringConfigRead_DoesNotThrow.
+        // The true OCE path for WorkItems is covered by SweepWorkItemRetention_OceWithCtCancelled_ReturnsZero.
         _mockConfigStore
             .Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PipelineConfiguration { WorkItemRetentionCount = 10 });
@@ -248,8 +257,8 @@ public class DatabaseMaintenanceServiceTests : IDisposable
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
-        await service.Invoking(s => s.SweepWorkItemRetentionAsync(cts.Token))
-            .Should().NotThrowAsync();
+        var result = await service.SweepWorkItemRetentionAsync(cts.Token);
+        result.Should().Be(0, "general Exception catch must return 0");
     }
 
     // ── CleanupStaleWorkItems — cancellation path ────────────────────────────
@@ -290,8 +299,8 @@ public class DatabaseMaintenanceServiceTests : IDisposable
 
         var service = CreateService();
 
-        await service.Invoking(s => s.SweepPipelineRunRetentionAsync(CancellationToken.None))
-            .Should().NotThrowAsync("non-cancellation exceptions from config read must be caught");
+        var result = await service.SweepPipelineRunRetentionAsync(CancellationToken.None);
+        result.Should().Be(0, "non-cancellation exceptions from config read must be caught and return 0");
     }
 
     [Fact]
@@ -303,8 +312,8 @@ public class DatabaseMaintenanceServiceTests : IDisposable
 
         var service = CreateService();
 
-        await service.Invoking(s => s.SweepWorkItemRetentionAsync(CancellationToken.None))
-            .Should().NotThrowAsync();
+        var result = await service.SweepWorkItemRetentionAsync(CancellationToken.None);
+        result.Should().Be(0, "non-cancellation exceptions from config read must be caught and return 0");
     }
 
     // ── SweepPipelineRunRetention — active path (retentionCount > 0) ─────────
@@ -313,15 +322,15 @@ public class DatabaseMaintenanceServiceTests : IDisposable
     public async Task SweepPipelineRunRetention_ActivePath_InMemoryThrows_HandledGracefully()
     {
         // retentionCount = 5 → method attempts ExecuteSqlRawAsync which InMemory doesn't support
-        // → the catch block for the general exception should swallow it
+        // → the general Exception catch block swallows it and returns 0
         _mockConfigStore
             .Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PipelineConfiguration { PipelineRunRetentionCount = 5 });
 
         var service = CreateService();
 
-        await service.Invoking(s => s.SweepPipelineRunRetentionAsync(CancellationToken.None))
-            .Should().NotThrowAsync("ExecuteSqlRawAsync failure must be caught and logged");
+        var result = await service.SweepPipelineRunRetentionAsync(CancellationToken.None);
+        result.Should().Be(0, "ExecuteSqlRawAsync failure must be caught and return 0");
     }
 
     [Fact]
@@ -333,8 +342,123 @@ public class DatabaseMaintenanceServiceTests : IDisposable
 
         var service = CreateService();
 
-        await service.Invoking(s => s.SweepWorkItemRetentionAsync(CancellationToken.None))
-            .Should().NotThrowAsync("ExecuteSqlRawAsync failure must be caught and logged");
+        var result = await service.SweepWorkItemRetentionAsync(CancellationToken.None);
+        result.Should().Be(0, "ExecuteSqlRawAsync failure must be caught and return 0");
+    }
+
+    // ── SweepPipelineRunRetention / SweepWorkItemRetention — true OCE catch path ──
+
+    [Fact]
+    public async Task SweepPipelineRunRetention_OceWithCtCancelled_ReturnsZero()
+    {
+        // The mock respects the CancellationToken, so ct.ThrowIfCancellationRequested() fires
+        // inside LoadPipelineConfigAsync, throwing OperationCanceledException with
+        // ct.IsCancellationRequested = true. This is the only way to reach the
+        // catch (OperationCanceledException) when (ct.IsCancellationRequested) branch.
+        _mockConfigStore
+            .Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
+            .Returns<CancellationToken>(ct =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult(new PipelineConfiguration { PipelineRunRetentionCount = 10 });
+            });
+
+        var service = CreateService();
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var result = await service.SweepPipelineRunRetentionAsync(cts.Token);
+        result.Should().Be(0, "OperationCanceledException with ct.IsCancellationRequested must return 0");
+    }
+
+    [Fact]
+    public async Task SweepWorkItemRetention_OceWithCtCancelled_ReturnsZero()
+    {
+        // Mirror of the PipelineRuns test above, targeting the WorkItems sweep.
+        _mockConfigStore
+            .Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
+            .Returns<CancellationToken>(ct =>
+            {
+                ct.ThrowIfCancellationRequested();
+                return Task.FromResult(new PipelineConfiguration { WorkItemRetentionCount = 10 });
+            });
+
+        var service = CreateService();
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        var result = await service.SweepWorkItemRetentionAsync(cts.Token);
+        result.Should().Be(0, "OperationCanceledException with ct.IsCancellationRequested must return 0");
+    }
+
+    // ── SweepTriageRetentionAsync ─────────────────────────────────────────────
+
+    [Fact]
+    public async Task SweepTriageRetentionAsync_WithStore_CallsDeleteExpiredWithCorrectCutoff_AndReturnsCount()
+    {
+        // Arrange: mock triage store returns 7 deletions.
+        // TriageRetentionDays is set to a non-default value (7) so the cutoff assertion
+        // confirms the method reads from config rather than falling back to the constant 30.
+        var mockTriageStore = new Mock<ITriageStore>();
+        mockTriageStore
+            .Setup(s => s.DeleteExpiredAsync(It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(7);
+
+        _mockConfigStore
+            .Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineConfiguration { TriageRetentionDays = 7 });
+
+        var service = CreateServiceWithTriageStore(mockTriageStore.Object);
+        var before = DateTimeOffset.UtcNow;
+
+        // Act
+        var result = await service.SweepTriageRetentionAsync(CancellationToken.None);
+
+        var after = DateTimeOffset.UtcNow;
+
+        // Assert: returned count equals the mock count
+        result.Should().Be(7);
+
+        // Assert: DeleteExpiredAsync was called with a cutoff approximately UtcNow - 7 days
+        // (2-second tolerance avoids millisecond-level flakiness)
+        mockTriageStore.Verify(s => s.DeleteExpiredAsync(
+            It.Is<DateTimeOffset>(d =>
+                d >= before.AddDays(-7).AddSeconds(-2) &&
+                d <= after.AddDays(-7).AddSeconds(2)),
+            It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task SweepTriageRetentionAsync_WhenDeleteThrows_ReturnsZero()
+    {
+        // SweepTriageRetentionAsync has no internal try/catch; exceptions propagate to
+        // RunSweepAsync (the private wrapper in RunRetentionSweepAsync) which catches
+        // them and returns 0. This test verifies the non-fatal end-to-end behaviour
+        // by calling the full RunRetentionSweepAsync pipeline.
+        //
+        // Note: AC2 says "SweepTriageRetentionAsync returns 0 rather than propagating".
+        // Testing this directly is impossible without a production try/catch in that method
+        // (which AC4 forbids). Testing through RunRetentionSweepAsync covers the observable
+        // behaviour that the sweep is non-fatal and TriagesDeleted reports 0.
+        //
+        // The class-level _mockConfigStore returns new PipelineConfiguration() so
+        // LoadPipelineConfigAsync succeeds, DeleteExpiredAsync is reached and throws,
+        // and RunSweepAsync converts the exception to result.TriagesDeleted == 0.
+        var mockTriageStore = new Mock<ITriageStore>();
+        mockTriageStore
+            .Setup(s => s.DeleteExpiredAsync(It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("DB failure"));
+
+        var service = CreateServiceWithTriageStore(mockTriageStore.Object);
+
+        // CleanupStale* sweeps will also throw on InMemory (expected); RunSweepAsync
+        // catches all sweep exceptions so the full call completes without propagating.
+        var result = await service.RunRetentionSweepAsync(CancellationToken.None);
+
+        result.TriagesDeleted.Should().Be(0, "exceptions from DeleteExpiredAsync are non-fatal");
     }
 
     // ── ReconcileOrphanedPipelineRunsAsync ───────────────────────────────────
@@ -502,6 +626,9 @@ public class DatabaseMaintenanceServiceTests : IDisposable
             _dbFactory, _configuration,
             _mockConfigStore.Object);
     }
+
+    private DatabaseMaintenanceService CreateServiceWithTriageStore(ITriageStore triageStore) =>
+        new DatabaseMaintenanceService(_dbFactory, _configuration, _mockConfigStore.Object, triageStore);
 
     private sealed class TestPipelineDbContext : PipelineDbContext
     {
