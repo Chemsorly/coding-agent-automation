@@ -24,7 +24,8 @@ public static partial class SecretPatternRedactor
             text = KeyValueSecretRegex().Replace(text, "$1$2***");
             text = BearerTokenRegex().Replace(text, "Bearer ***");
             text = GitHubTokenRegex().Replace(text, "***");
-            return ApiKeyRegex().Replace(text, "***");
+            text = ApiKeyRegex().Replace(text, "***");
+            return AwsAccessKeyIdRegex().Replace(text, "***");
         }
         catch (RegexMatchTimeoutException)
         {
@@ -43,4 +44,7 @@ public static partial class SecretPatternRedactor
 
     [GeneratedRegex(@"\bsk-[A-Za-z0-9_\-]{20,}", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
     private static partial Regex ApiKeyRegex();
+
+    [GeneratedRegex(@"(?i)\bAKIA[A-Z0-9]{16}\b", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex AwsAccessKeyIdRegex();
 }

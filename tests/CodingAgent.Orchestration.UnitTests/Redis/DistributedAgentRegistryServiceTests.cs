@@ -297,6 +297,286 @@ public sealed class DistributedAgentRegistryServiceTests
             "the re-registered entry must not carry the stale 'true' value");
     }
 
+    // ── UpdateHeartbeat — TOCTOU concurrency (issue #4402) ───────────────────
+
+    /// <summary>
+    /// Regression test for issue #4402: two concurrent heartbeat tasks for the same agentId must
+    /// not let the earlier task's stale timestamp overwrite the later task's timestamp in Redis.
+    ///
+    /// <para>
+    /// The <see cref="ArmableHashSetBlockingFakeRedisStore"/> blocks T1's WriteRegistrationAsync
+    /// (the earlier heartbeat) inside <c>HashSetAsync</c> so that T2 (the later heartbeat) can
+    /// proceed concurrently. Without the per-agent semaphore fix, T2 completes first (writing t2),
+    /// then T1 is released and overwrites with the stale t1. With the fix, T2 waits on the
+    /// semaphore while T1 holds it; once T1 completes and releases, T2 re-checks ExistsAsync,
+    /// finds the hash exists, and writes only <c>HashSetFieldAsync(lastHeartbeatAt, t2)</c> — so t2
+    /// wins.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task UpdateHeartbeat_ConcurrentHeartbeatsForExpiredHash_StoredTimestampIsNotEarlierThanLaterCall()
+    {
+        var store = new ArmableHashSetBlockingFakeRedisStore();
+        var sut = new DistributedAgentRegistryService(store, Log.Logger);
+
+        // Register: FakeRedisStore is sync, so Register's fire-and-forget WriteRegistrationAsync
+        // completes before Register() returns. The inner store now has the hash.
+        sut.Register(Msg("agent-1"), "conn-1");
+
+        // Expire the hash so both heartbeats take the slow (re-registration) path.
+        store.Inner.ForceExpire("agent:agent-1");
+
+        // Arm AFTER registration is confirmed complete — the next HashSetAsync call (from T1's
+        // WriteRegistrationAsync) will block. Register's HashSetAsync already fired and must not
+        // be intercepted.
+        store.Arm();
+
+        var t1 = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero); // earlier timestamp
+        var t2 = t1.AddSeconds(1);                                         // later timestamp
+
+        // T1 fires first (earlier timestamp) on a background thread.
+        // UpdateHeartbeat assigns LastHeartbeatTask synchronously, so capturing it inside the
+        // Task.Run closure gives us T1's inner task before T2 overwrites LastHeartbeatTask.
+        Task t1HeartbeatTask = Task.CompletedTask;
+        var t1Wrapper = Task.Run(() =>
+        {
+            sut.UpdateHeartbeat(new AgentId("agent-1"), t1);
+            t1HeartbeatTask = sut.LastHeartbeatTask;
+        });
+
+        // Wait for T1 to be blocked inside WriteRegistrationAsync (blocked on HashSetAsync).
+        await store.HashSetStarted.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // T2 fires second (later timestamp) while T1 is blocked in HashSetAsync.
+        // Without the fix: T2 also sees ExistsAsync==false and calls WriteRegistrationAsync
+        // unimpeded, writes t2 (second HashSetAsync call, unarmed so unblocked), then T1 is
+        // released and overwrites with the stale t1.
+        // With the fix: T2 sees ExistsAsync==false but then waits on the semaphore (T1 holds it);
+        // once T1 completes and releases, T2 re-checks ExistsAsync==true and writes only
+        // HashSetFieldAsync(lastHeartbeatAt, t2).
+        sut.UpdateHeartbeat(new AgentId("agent-1"), t2);
+        var t2HeartbeatTask = sut.LastHeartbeatTask; // captures T2's task (T1 is still blocked)
+
+        // Release T1's HashSetAsync gate and wait for both heartbeats to complete.
+        store.Release();
+        await t1Wrapper;
+        await t1HeartbeatTask;
+        await t2HeartbeatTask;
+
+        var hash = store.Inner.GetHash("agent:agent-1");
+        hash.Should().NotBeNull("both heartbeats must have landed");
+        hash!["lastHeartbeatAt"].Should().Be(t2.ToString("O"),
+            "the later heartbeat's timestamp must not be overwritten by the earlier one's stale write");
+    }
+
+    /// <summary>
+    /// Regression test for issue #4402 — reverse semaphore ordering (T2 acquires first).
+    ///
+    /// <para>
+    /// T1 (earlier timestamp t1) passes the outer <c>ExistsAsync</c> check (returns <c>false</c>)
+    /// and is then blocked before it can acquire the per-agent semaphore. T2 (later timestamp t2)
+    /// also sees <c>ExistsAsync==false</c>, acquires the semaphore first, calls
+    /// <c>WriteRegistrationAsync</c> writing t2, and releases the semaphore. T1 then acquires
+    /// the semaphore, finds the hash now exists (inner double-check), and must NOT overwrite t2
+    /// with the stale t1.
+    /// </para>
+    ///
+    /// <para>
+    /// The <see cref="ExistsAsyncBlockingOnFirstFalseStore"/> blocks T1 after its outer
+    /// <c>ExistsAsync</c> returns <c>false</c>, giving T2 time to complete re-registration.
+    /// T1 then resumes into the double-check path where the production code must skip the
+    /// <c>HashSetFieldAsync</c> call when the stored value is already newer.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task UpdateHeartbeat_ConcurrentHeartbeatsForExpiredHash_ReverseOrdering_StoredTimestampIsNotEarlierThanLaterCall()
+    {
+        var store = new ExistsAsyncBlockingOnFirstFalseStore();
+        var sut = new DistributedAgentRegistryService(store, Log.Logger);
+
+        // Register: FakeRedisStore is sync, so fire-and-forget WriteRegistrationAsync completes
+        // before Register() returns. Arm AFTER registration so the initial hash write is not
+        // intercepted by the ExistsAsync block.
+        sut.Register(Msg("agent-1"), "conn-1");
+        store.Inner.ForceExpire("agent:agent-1");
+        store.Arm(); // arms after registration — only the heartbeat's ExistsAsync(false) blocks
+
+        var t1 = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero); // earlier
+        var t2 = t1.AddSeconds(1);                                         // later
+
+        // T1 fires first (earlier timestamp) on a background thread.
+        // T1's outer ExistsAsync returns false and then blocks, giving T2 the opening to run.
+        Task t1HeartbeatTask = Task.CompletedTask;
+        var t1Wrapper = Task.Run(() =>
+        {
+            sut.UpdateHeartbeat(new AgentId("agent-1"), t1);
+            t1HeartbeatTask = sut.LastHeartbeatTask;
+        });
+
+        // Wait for T1 to be blocked after ExistsAsync returned false (before sem.WaitAsync).
+        await store.ExistsAsyncFalseBlocked.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // T2 fires second (later timestamp) while T1 is blocked.
+        // T2 sees ExistsAsync==false (second call, unarmed so not blocked), acquires the semaphore
+        // (T1 hasn't reached sem.WaitAsync yet), re-registers with t2, releases the semaphore.
+        sut.UpdateHeartbeat(new AgentId("agent-1"), t2);
+        var t2HeartbeatTask = sut.LastHeartbeatTask;
+        await t2HeartbeatTask; // T2 completes fully before T1 is unblocked
+
+        // Release T1. T1 resumes after its outer ExistsAsync returned false, reaches
+        // sem.WaitAsync (semaphore is now free — T2 released it), acquires it, inner
+        // ExistsAsync returns true (T2 wrote the hash), and must NOT overwrite t2 with stale t1.
+        store.Release();
+        await t1Wrapper;
+        await t1HeartbeatTask;
+
+        var hash = store.Inner.GetHash("agent:agent-1");
+        hash.Should().NotBeNull("both heartbeats must have landed");
+        hash!["lastHeartbeatAt"].Should().Be(t2.ToString("O"),
+            "the later timestamp written by T2 must not be overwritten by T1's stale earlier value " +
+            "in the double-check 'hash exists' branch");
+    }
+
+    /// <summary>
+    /// Regression test for issue #4402 (AC2): a <c>WriteRegistrationAsync</c> exception must not
+    /// permanently exhaust the per-agent semaphore. The <c>finally</c> block in
+    /// <see cref="DistributedAgentRegistryService.UpdateHeartbeatAsync"/> must release the semaphore
+    /// even when <c>WriteRegistrationAsync</c> throws, allowing a subsequent heartbeat to proceed.
+    /// </summary>
+    [Fact]
+    public async Task UpdateHeartbeat_WhenWriteRegistrationThrows_SubsequentHeartbeatIsNotBlocked()
+    {
+        var store = new EnableFaultOnceHashSetStore();
+        var sut = new DistributedAgentRegistryService(store, Log.Logger);
+
+        // Register succeeds (fault not yet armed); FakeRedisStore is sync so fire-and-forget
+        // WriteRegistrationAsync completes synchronously before Register() returns.
+        sut.Register(Msg("agent-1"), "conn-1");
+
+        // Expire the hash so both heartbeats take the slow path (WriteRegistrationAsync).
+        store.Inner.ForceExpire("agent:agent-1");
+
+        // Arm the fault AFTER registration completes. The next HashSetAsync call (from the first
+        // heartbeat's WriteRegistrationAsync) will throw.
+        store.EnableFaultOnce();
+
+        // First heartbeat: WriteRegistrationAsync → HashSetAsync throws → heartbeat task faults.
+        // The fire-and-forget error is swallowed by the ContinueWith(OnlyOnFaulted) in
+        // UpdateHeartbeat. With the fix, the per-agent semaphore is released in a finally block.
+        sut.UpdateHeartbeat(new AgentId("agent-1"), DateTimeOffset.UtcNow);
+        // FakeRedisStore is synchronous; the throw inside HashSetAsync propagates synchronously
+        // through UpdateHeartbeatAsync (all awaits resolve to already-completed tasks except the
+        // semaphore). The heartbeat task is already faulted by the time UpdateHeartbeat returns.
+
+        // Assert that the fault injection actually triggered and the first heartbeat is faulted.
+        // If the fault did not fire (e.g. a future refactor routes through HashSetFieldAsync
+        // instead of HashSetAsync), the test would pass trivially without exercising the finally path.
+        sut.LastHeartbeatTask.IsFaulted.Should().BeTrue(
+            "the first heartbeat's WriteRegistrationAsync must have thrown so the test exercises " +
+            "the finally-block semaphore release, not the normal release path");
+
+        // Second heartbeat: must NOT hang. Without the finally block, the per-agent semaphore is
+        // permanently exhausted after the first heartbeat faults inside the try region, and
+        // sem.WaitAsync() would never complete (the Task returned by UpdateHeartbeatAsync stays
+        // pending indefinitely). With the finally block, sem.Release() ran, so the second
+        // heartbeat can acquire the semaphore and proceed.
+        // The inner store still has no hash (HashSetAsync threw before writing), so the second
+        // heartbeat also takes the slow path; this time HashSetAsync succeeds (fault was "once").
+        sut.UpdateHeartbeat(new AgentId("agent-1"), DateTimeOffset.UtcNow.AddSeconds(1));
+        var secondHeartbeatTask = sut.LastHeartbeatTask;
+
+        var completed = await Task.WhenAny(secondHeartbeatTask, Task.Delay(TimeSpan.FromSeconds(5)));
+        completed.Should().Be(secondHeartbeatTask,
+            "the per-agent semaphore must be released in a finally block so a WriteRegistrationAsync " +
+            "exception does not permanently block subsequent heartbeats for the same agent");
+
+        // The second heartbeat must have re-registered the agent successfully.
+        store.Inner.GetHash("agent:agent-1").Should().NotBeNull(
+            "the second heartbeat must have re-registered the agent after the first one's fault");
+    }
+
+    // ── UpdateHeartbeat — existingEntry is null in double-check branch (issue #4402) ─────────────
+
+    /// <summary>
+    /// Regression test for issue #4402: when the hash TTL fires between the inner double-check
+    /// <c>ExistsAsync</c> (which returns <c>true</c>) and <c>HashGetAllAsync</c> in the "hash
+    /// exists" branch, <see cref="DistributedAgentRegistryService"/> used to call
+    /// <c>HashSetFieldAsync(lastHeartbeatAt)</c> unconditionally, creating an orphaned incomplete
+    /// hash key that makes downstream <c>HashToEntry</c> callers silently drop the agent.
+    ///
+    /// <para>
+    /// The fix must call <c>WriteRegistrationAsync</c> from <c>_localSnapshot</c> (mirroring the
+    /// inner <c>ExistsAsync==false</c> path) so the restored hash contains all required fields.
+    /// </para>
+    ///
+    /// <para>
+    /// The <see cref="HashVanishesBetweenExistsAndGetAllStore"/> intercepts the first
+    /// <c>ExistsAsync</c> call (returns <c>false</c> → slow path) and the second (returns
+    /// <c>true</c> → existingEntry branch), then returns <c>[]</c> for all
+    /// <c>HashGetAllAsync</c> calls to simulate the TTL expiry window.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task UpdateHeartbeat_WhenHashVanishesBetweenInnerExistsAndGetAll_ReRegistersFromSnapshotInsteadOfCreatingOrphanedEntry()
+    {
+        var store = new HashVanishesBetweenExistsAndGetAllStore();
+        var sut = new DistributedAgentRegistryService(store, Log.Logger);
+
+        // Register: populates _localSnapshot and writes the full hash to store.Inner.
+        sut.Register(Msg("agent-1"), "conn-1");
+
+        // Clear the inner store's hash so the broken code creates a new orphaned entry with only
+        // lastHeartbeatAt, rather than merging into the existing complete hash (which would hide
+        // the bug by keeping the other fields in place from the earlier HashSetAsync).
+        store.Inner.ForceExpire("agent:agent-1");
+
+        var timestamp = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        sut.UpdateHeartbeat(new AgentId("agent-1"), timestamp);
+        await sut.LastHeartbeatTask;
+
+        // With the fix: existingEntry is null → WriteRegistrationAsync(snapshot) → full hash
+        // With the broken code: HashSetFieldAsync("lastHeartbeatAt") → orphaned hash with
+        //   only lastHeartbeatAt; agentId, connectionId, and registeredAt are absent
+        var hash = store.Inner.GetHash("agent:agent-1");
+        hash.Should().NotBeNull("the heartbeat must have re-registered the agent via WriteRegistrationAsync");
+        hash!.Should().ContainKey("agentId",
+            "WriteRegistrationAsync writes all fields; with the broken code only lastHeartbeatAt is present");
+        hash.Should().ContainKey("connectionId",
+            "WriteRegistrationAsync writes connectionId; with the broken code it is absent");
+        hash.Should().ContainKey("registeredAt",
+            "WriteRegistrationAsync writes registeredAt; with the broken code it is absent");
+        hash.Should().ContainKey("lastHeartbeatAt",
+            "the heartbeat timestamp must be present");
+        hash["lastHeartbeatAt"].Should().Be(timestamp.ToString("O"),
+            "the new registration must carry the heartbeat's timestamp");
+    }
+
+    /// <summary>
+    /// Regression test for issue #4402: when the hash TTL fires between the inner double-check
+    /// <c>ExistsAsync</c> (which returns <c>true</c>) and <c>HashGetAllAsync</c>, and no local
+    /// snapshot is available for the agent, the fix must NOT create an orphaned entry with only
+    /// <c>lastHeartbeatAt</c>. It should log a warning and return without writing any Redis data.
+    /// </summary>
+    [Fact]
+    public async Task UpdateHeartbeat_WhenHashVanishesBetweenInnerExistsAndGetAllAndNoSnapshot_DoesNotCreateOrphanedEntry()
+    {
+        var store = new HashVanishesBetweenExistsAndGetAllStore();
+        var sut = new DistributedAgentRegistryService(store, Log.Logger);
+
+        // Do NOT register — _localSnapshot is empty for "agent-1".
+        // ExistsAsync: call 1 → false (outer check → slow path), call 2 → true (inner double-check)
+        // HashGetAllAsync → [] → HashToEntry → null; no snapshot → must NOT write any hash.
+
+        sut.UpdateHeartbeat(new AgentId("agent-1"), DateTimeOffset.UtcNow);
+        await sut.LastHeartbeatTask;
+
+        // With the fix: warning logged, nothing written → GetHash returns null
+        // With the broken code: HashSetFieldAsync("lastHeartbeatAt") writes an orphaned entry
+        store.Inner.GetHash("agent:agent-1").Should().BeNull(
+            "when snapshot is absent and hash vanishes between inner ExistsAsync and HashGetAllAsync, " +
+            "no orphaned entry with only lastHeartbeatAt should be created");
+    }
+
     // ── CancellationToken forwarding ──────────────────────────────────────────
 
     // TODO (WARNING): All five tests below use a pre-cancelled token, which means cancellation is
@@ -2048,6 +2328,245 @@ internal sealed class RegistrationWriteBlockingFakeRedisStore : IRedisStore
     public Task ListTrimAsync(string key, long start, long stop) => Inner.ListTrimAsync(key, start, stop);
     public Task<string[]> ListRangeAsync(string key, long start, long stop, CancellationToken ct = default) => Inner.ListRangeAsync(key, start, stop, ct);
     public Task<bool> ExistsAsync(string key) => Inner.ExistsAsync(key);
+    public Task<bool> PingAsync() => Inner.PingAsync();
+    public Task<StackExchange.Redis.RedisResult> ScriptEvaluateAsync(string script, StackExchange.Redis.RedisKey[] keys, StackExchange.Redis.RedisValue[] values) => Inner.ScriptEvaluateAsync(script, keys, values);
+}
+
+/// <summary>
+/// An <see cref="IRedisStore"/> decorator that blocks the NEXT <see cref="ExistsAsync"/> call
+/// that returns <c>false</c> after <see cref="Arm"/> is invoked. All other <c>ExistsAsync</c>
+/// calls and all other operations delegate to the inner <see cref="FakeRedisStore"/> immediately.
+/// Used to simulate T1 being preempted after its outer <c>ExistsAsync</c> check returns
+/// <c>false</c> but before it reaches <c>sem.WaitAsync()</c> — the reverse semaphore ordering
+/// scenario for issue #4402.
+///
+/// <para>
+/// Start the decorator unarmed so that <c>Register</c>'s internal Redis calls complete normally.
+/// Call <see cref="Arm"/> after <c>Register()</c> returns.
+/// </para>
+/// </summary>
+internal sealed class ExistsAsyncBlockingOnFirstFalseStore : IRedisStore
+{
+    private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile bool _armed = false;
+
+    public FakeRedisStore Inner { get; } = new();
+
+    /// <summary>Completes once the armed ExistsAsync call has returned false and is blocked.</summary>
+    public Task ExistsAsyncFalseBlocked => _started.Task;
+
+    /// <summary>Arms the decorator: the next ExistsAsync that returns false will block.</summary>
+    public void Arm() => _armed = true;
+
+    /// <summary>Releases the blocked ExistsAsync call so it returns false to the caller.</summary>
+    public void Release() => _release.TrySetResult();
+
+    public async Task<bool> ExistsAsync(string key)
+    {
+        var result = await Inner.ExistsAsync(key);
+        if (_armed && !result)
+        {
+            _armed = false; // block only once
+            _started.TrySetResult();
+            await _release.Task;
+        }
+        return result;
+    }
+
+    // Delegate all other operations to the inner FakeRedisStore.
+    public Task<bool> SetAsync(string key, string value, TimeSpan? expiry = null, StackExchange.Redis.When when = StackExchange.Redis.When.Always) => Inner.SetAsync(key, value, expiry, when);
+    public Task<string?> GetAsync(string key) => Inner.GetAsync(key);
+    public Task<bool> SetIfNotExistsAsync(string key, string value, TimeSpan expiry) => Inner.SetIfNotExistsAsync(key, value, expiry);
+    public Task<bool> DeleteAsync(string key) => Inner.DeleteAsync(key);
+    public Task<bool> ExpireAsync(string key, TimeSpan expiry) => Inner.ExpireAsync(key, expiry);
+    public Task<bool> ExpireAtAsync(string key, DateTimeOffset expiry) => Inner.ExpireAtAsync(key, expiry);
+    public Task<StackExchange.Redis.HashEntry[]> HashGetAllAsync(string key) => Inner.HashGetAllAsync(key);
+    public Task<StackExchange.Redis.HashEntry[]> HashGetAllAsync(string key, CancellationToken ct) => Inner.HashGetAllAsync(key, ct);
+    public Task HashSetAsync(string key, StackExchange.Redis.HashEntry[] fields) => Inner.HashSetAsync(key, fields);
+    public Task<bool> HashSetFieldAsync(string key, string field, string value) => Inner.HashSetFieldAsync(key, field, value);
+    public Task<long> SetAddAsync(string key, string value) => Inner.SetAddAsync(key, value);
+    public Task<long> SetRemoveAsync(string key, string value) => Inner.SetRemoveAsync(key, value);
+    public Task<string[]> SetMembersAsync(string key) => Inner.SetMembersAsync(key);
+    public Task<string[]> SetMembersAsync(string key, CancellationToken ct) => Inner.SetMembersAsync(key, ct);
+    public Task<long> SetCardinalityAsync(string key) => Inner.SetCardinalityAsync(key);
+    public Task<long> ListRightPushAsync(string key, string[] values) => Inner.ListRightPushAsync(key, values);
+    public Task ListTrimAsync(string key, long start, long stop) => Inner.ListTrimAsync(key, start, stop);
+    public Task<string[]> ListRangeAsync(string key, long start, long stop, CancellationToken ct = default) => Inner.ListRangeAsync(key, start, stop, ct);
+    public Task<bool> PingAsync() => Inner.PingAsync();
+    public Task<StackExchange.Redis.RedisResult> ScriptEvaluateAsync(string script, StackExchange.Redis.RedisKey[] keys, StackExchange.Redis.RedisValue[] values) => Inner.ScriptEvaluateAsync(script, keys, values);
+}
+
+/// <summary>
+/// An <see cref="IRedisStore"/> decorator that blocks the NEXT <see cref="HashSetAsync"/> call
+/// after <see cref="Arm"/> is invoked. Wraps a <see cref="FakeRedisStore"/> for all other
+/// operations. Used to simulate T1's <c>WriteRegistrationAsync</c> being in-flight while T2 runs
+/// concurrently — the TOCTOU heartbeat test for issue #4402.
+///
+/// <para>
+/// Start the decorator unarmed so that <c>Register</c>'s fire-and-forget
+/// <c>WriteRegistrationAsync</c> completes normally before the test arms it. Call
+/// <see cref="Arm"/> after <c>Register()</c> returns to target only the heartbeat's
+/// <c>HashSetAsync</c> call.
+/// </para>
+/// </summary>
+internal sealed class ArmableHashSetBlockingFakeRedisStore : IRedisStore
+{
+    private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile bool _armed = false;
+
+    public FakeRedisStore Inner { get; } = new();
+
+    /// <summary>Completes once the armed HashSetAsync call is in-flight and blocked.</summary>
+    public Task HashSetStarted => _started.Task;
+
+    /// <summary>Arms the decorator: the next HashSetAsync call will block until Release() is called.</summary>
+    public void Arm() => _armed = true;
+
+    /// <summary>Releases the blocked HashSetAsync call.</summary>
+    public void Release() => _release.TrySetResult();
+
+    public async Task HashSetAsync(string key, StackExchange.Redis.HashEntry[] fields)
+    {
+        if (_armed)
+        {
+            _armed = false; // block only once
+            _started.TrySetResult();
+            await _release.Task;
+        }
+        await Inner.HashSetAsync(key, fields);
+    }
+
+    // Delegate all other operations to the inner FakeRedisStore.
+    public Task<bool> SetAsync(string key, string value, TimeSpan? expiry = null, StackExchange.Redis.When when = StackExchange.Redis.When.Always) => Inner.SetAsync(key, value, expiry, when);
+    public Task<string?> GetAsync(string key) => Inner.GetAsync(key);
+    public Task<bool> SetIfNotExistsAsync(string key, string value, TimeSpan expiry) => Inner.SetIfNotExistsAsync(key, value, expiry);
+    public Task<bool> DeleteAsync(string key) => Inner.DeleteAsync(key);
+    public Task<bool> ExpireAsync(string key, TimeSpan expiry) => Inner.ExpireAsync(key, expiry);
+    public Task<bool> ExpireAtAsync(string key, DateTimeOffset expiry) => Inner.ExpireAtAsync(key, expiry);
+    public Task<StackExchange.Redis.HashEntry[]> HashGetAllAsync(string key) => Inner.HashGetAllAsync(key);
+    public Task<StackExchange.Redis.HashEntry[]> HashGetAllAsync(string key, CancellationToken ct) => Inner.HashGetAllAsync(key, ct);
+    public Task<bool> HashSetFieldAsync(string key, string field, string value) => Inner.HashSetFieldAsync(key, field, value);
+    public Task<long> SetAddAsync(string key, string value) => Inner.SetAddAsync(key, value);
+    public Task<long> SetRemoveAsync(string key, string value) => Inner.SetRemoveAsync(key, value);
+    public Task<string[]> SetMembersAsync(string key) => Inner.SetMembersAsync(key);
+    public Task<string[]> SetMembersAsync(string key, CancellationToken ct) => Inner.SetMembersAsync(key, ct);
+    public Task<long> SetCardinalityAsync(string key) => Inner.SetCardinalityAsync(key);
+    public Task<long> ListRightPushAsync(string key, string[] values) => Inner.ListRightPushAsync(key, values);
+    public Task ListTrimAsync(string key, long start, long stop) => Inner.ListTrimAsync(key, start, stop);
+    public Task<string[]> ListRangeAsync(string key, long start, long stop, CancellationToken ct = default) => Inner.ListRangeAsync(key, start, stop, ct);
+    public Task<bool> ExistsAsync(string key) => Inner.ExistsAsync(key);
+    public Task<bool> PingAsync() => Inner.PingAsync();
+    public Task<StackExchange.Redis.RedisResult> ScriptEvaluateAsync(string script, StackExchange.Redis.RedisKey[] keys, StackExchange.Redis.RedisValue[] values) => Inner.ScriptEvaluateAsync(script, keys, values);
+}
+
+/// <summary>
+/// An <see cref="IRedisStore"/> decorator whose <see cref="HashSetAsync"/> throws
+/// <see cref="InvalidOperationException"/> exactly once after <see cref="EnableFaultOnce"/> is
+/// called. All other calls delegate to the inner <see cref="FakeRedisStore"/>. Used to verify that
+/// the per-agent <see cref="SemaphoreSlim"/> in
+/// <see cref="DistributedAgentRegistryService.UpdateHeartbeatAsync"/> is released in a
+/// <c>finally</c> block even when <c>WriteRegistrationAsync</c> faults (issue #4402 AC2).
+///
+/// <para>
+/// Start the decorator unarmed so that <c>Register</c>'s fire-and-forget
+/// <c>WriteRegistrationAsync</c> completes normally. Call <see cref="EnableFaultOnce"/> after
+/// <c>Register()</c> returns to target only the heartbeat's <c>HashSetAsync</c> call.
+/// </para>
+/// </summary>
+internal sealed class EnableFaultOnceHashSetStore : IRedisStore
+{
+    private volatile bool _faultArmed = false;
+
+    public FakeRedisStore Inner { get; } = new();
+
+    /// <summary>Arms a one-shot fault: the next HashSetAsync call will throw.</summary>
+    public void EnableFaultOnce() => _faultArmed = true;
+
+    public Task HashSetAsync(string key, StackExchange.Redis.HashEntry[] fields)
+    {
+        if (_faultArmed)
+        {
+            _faultArmed = false;
+            throw new InvalidOperationException("simulated Redis fault in HashSetAsync");
+        }
+        return Inner.HashSetAsync(key, fields);
+    }
+
+    // Delegate all other operations to the inner FakeRedisStore.
+    public Task<bool> SetAsync(string key, string value, TimeSpan? expiry = null, StackExchange.Redis.When when = StackExchange.Redis.When.Always) => Inner.SetAsync(key, value, expiry, when);
+    public Task<string?> GetAsync(string key) => Inner.GetAsync(key);
+    public Task<bool> SetIfNotExistsAsync(string key, string value, TimeSpan expiry) => Inner.SetIfNotExistsAsync(key, value, expiry);
+    public Task<bool> DeleteAsync(string key) => Inner.DeleteAsync(key);
+    public Task<bool> ExpireAsync(string key, TimeSpan expiry) => Inner.ExpireAsync(key, expiry);
+    public Task<bool> ExpireAtAsync(string key, DateTimeOffset expiry) => Inner.ExpireAtAsync(key, expiry);
+    public Task<StackExchange.Redis.HashEntry[]> HashGetAllAsync(string key) => Inner.HashGetAllAsync(key);
+    public Task<StackExchange.Redis.HashEntry[]> HashGetAllAsync(string key, CancellationToken ct) => Inner.HashGetAllAsync(key, ct);
+    public Task<bool> HashSetFieldAsync(string key, string field, string value) => Inner.HashSetFieldAsync(key, field, value);
+    public Task<long> SetAddAsync(string key, string value) => Inner.SetAddAsync(key, value);
+    public Task<long> SetRemoveAsync(string key, string value) => Inner.SetRemoveAsync(key, value);
+    public Task<string[]> SetMembersAsync(string key) => Inner.SetMembersAsync(key);
+    public Task<string[]> SetMembersAsync(string key, CancellationToken ct) => Inner.SetMembersAsync(key, ct);
+    public Task<long> SetCardinalityAsync(string key) => Inner.SetCardinalityAsync(key);
+    public Task<long> ListRightPushAsync(string key, string[] values) => Inner.ListRightPushAsync(key, values);
+    public Task ListTrimAsync(string key, long start, long stop) => Inner.ListTrimAsync(key, start, stop);
+    public Task<string[]> ListRangeAsync(string key, long start, long stop, CancellationToken ct = default) => Inner.ListRangeAsync(key, start, stop, ct);
+    public Task<bool> ExistsAsync(string key) => Inner.ExistsAsync(key);
+    public Task<bool> PingAsync() => Inner.PingAsync();
+    public Task<StackExchange.Redis.RedisResult> ScriptEvaluateAsync(string script, StackExchange.Redis.RedisKey[] keys, StackExchange.Redis.RedisValue[] values) => Inner.ScriptEvaluateAsync(script, keys, values);
+}
+
+/// <summary>
+/// An <see cref="IRedisStore"/> decorator that simulates the hash expiring between the inner
+/// <c>ExistsAsync(true)</c> check and <c>HashGetAllAsync</c> in the double-check branch of
+/// <see cref="DistributedAgentRegistryService.UpdateHeartbeatAsync"/>. Used to verify that the
+/// <c>existingEntry==null</c> case creates a full re-registration rather than an orphaned entry
+/// (issue #4402 Correctness WARNING).
+///
+/// <para>
+/// <c>ExistsAsync</c> returns <c>false</c> on the first call (outer check → slow path), <c>true</c>
+/// on the second call (inner double-check → existingEntry branch), and delegates to inner on all
+/// subsequent calls. <c>HashGetAllAsync</c> always returns <c>[]</c> to simulate the TTL expiry
+/// window between <c>ExistsAsync(true)</c> and the hash read. All writes delegate to the inner
+/// <see cref="FakeRedisStore"/> so assertions can inspect the resulting state.
+/// </para>
+/// </summary>
+internal sealed class HashVanishesBetweenExistsAndGetAllStore : IRedisStore
+{
+    private int _existsCallCount = 0;
+
+    public FakeRedisStore Inner { get; } = new();
+
+    public async Task<bool> ExistsAsync(string key)
+    {
+        var n = Interlocked.Increment(ref _existsCallCount);
+        if (n == 1) return false;  // outer check: hash absent → slow path
+        if (n == 2) return true;   // inner double-check: hash "exists" → existingEntry branch
+        return await Inner.ExistsAsync(key);
+    }
+
+    // Always return empty to simulate the hash expiring between ExistsAsync(true) and the read.
+    public Task<HashEntry[]> HashGetAllAsync(string key) => Task.FromResult(Array.Empty<HashEntry>());
+    public Task<HashEntry[]> HashGetAllAsync(string key, CancellationToken ct) => Task.FromResult(Array.Empty<HashEntry>());
+
+    // All writes delegate to inner FakeRedisStore so the test can inspect the resulting state.
+    public Task HashSetAsync(string key, StackExchange.Redis.HashEntry[] fields) => Inner.HashSetAsync(key, fields);
+    public Task<bool> HashSetFieldAsync(string key, string field, string value) => Inner.HashSetFieldAsync(key, field, value);
+    public Task<bool> SetAsync(string key, string value, TimeSpan? expiry = null, StackExchange.Redis.When when = StackExchange.Redis.When.Always) => Inner.SetAsync(key, value, expiry, when);
+    public Task<string?> GetAsync(string key) => Inner.GetAsync(key);
+    public Task<bool> SetIfNotExistsAsync(string key, string value, TimeSpan expiry) => Inner.SetIfNotExistsAsync(key, value, expiry);
+    public Task<bool> DeleteAsync(string key) => Inner.DeleteAsync(key);
+    public Task<bool> ExpireAsync(string key, TimeSpan expiry) => Inner.ExpireAsync(key, expiry);
+    public Task<bool> ExpireAtAsync(string key, DateTimeOffset expiry) => Inner.ExpireAtAsync(key, expiry);
+    public Task<long> SetAddAsync(string key, string value) => Inner.SetAddAsync(key, value);
+    public Task<long> SetRemoveAsync(string key, string value) => Inner.SetRemoveAsync(key, value);
+    public Task<string[]> SetMembersAsync(string key) => Inner.SetMembersAsync(key);
+    public Task<string[]> SetMembersAsync(string key, CancellationToken ct) => Inner.SetMembersAsync(key, ct);
+    public Task<long> SetCardinalityAsync(string key) => Inner.SetCardinalityAsync(key);
+    public Task<long> ListRightPushAsync(string key, string[] values) => Inner.ListRightPushAsync(key, values);
+    public Task ListTrimAsync(string key, long start, long stop) => Inner.ListTrimAsync(key, start, stop);
+    public Task<string[]> ListRangeAsync(string key, long start, long stop, CancellationToken ct = default) => Inner.ListRangeAsync(key, start, stop, ct);
     public Task<bool> PingAsync() => Inner.PingAsync();
     public Task<StackExchange.Redis.RedisResult> ScriptEvaluateAsync(string script, StackExchange.Redis.RedisKey[] keys, StackExchange.Redis.RedisValue[] values) => Inner.ScriptEvaluateAsync(script, keys, values);
 }
