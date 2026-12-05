@@ -237,12 +237,22 @@ public sealed class LibGit2SharpGitOperations : IGitOperations
 
     private void TryDeleteEmptyDirectories(string repoPath, string keepRelativePath)
     {
+        // Resolve the absolute path of the kept file so we can protect its ancestor directories.
+        var keepAbsolute = Path.GetFullPath(
+            Path.Combine(repoPath, keepRelativePath.Replace('/', Path.DirectorySeparatorChar)));
+
         foreach (var dir in Directory.GetDirectories(repoPath, "*", SearchOption.AllDirectories).OrderByDescending(d => d.Length))
         {
             // Skip .git directory and all its subdirectories
             var relative = dir.Substring(repoPath.Length).TrimStart(Path.DirectorySeparatorChar, '/');
             if (relative.StartsWith(".git", StringComparison.OrdinalIgnoreCase)) continue;
             if (!Directory.Exists(dir)) continue;
+
+            // Skip any directory that is an ancestor of the kept file's path, so the directory
+            // chain leading to that file is never pruned even when it appears empty.
+            if (keepAbsolute.StartsWith(dir + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                continue;
+
             if (!Directory.EnumerateFileSystemEntries(dir).Any())
             {
                 try { Directory.Delete(dir); }
