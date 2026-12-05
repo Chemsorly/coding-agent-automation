@@ -16,4 +16,7 @@ public static class ApiAuthPolicies
 
     /// <summary>Master key or a per-agent derived key.</summary>
     public const string Agent = "AgentApiKey";
+
+    /// <summary>Status key only — read-only summary counts for external dashboards.</summary>
+    public const string StatusReader = "StatusReader";
 }

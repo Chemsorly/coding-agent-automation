@@ -130,6 +130,11 @@ secrets:
   #     -o jsonpath='{.data.agent-api-key}' | base64 -d
   agentApiKey: ""
 
+  # Optional: read-only key for GET /status/summary (external dashboards).
+  # Empty disables the endpoint. Set to at least 32 characters. Never the same value as agentApiKey.
+  # Exposed to the API pod as STATUS_API_KEY.
+  statusApiKey: ""
+
   # Optional: OTEL exporter authorization header (e.g., "Api-Token dt0c01.xxx" for Dynatrace)
   otelHeaders: ""
 
@@ -164,6 +169,7 @@ secrets:
 # opencode-config-content is optional — only required when using opencode providerType agent templates.
 # claude-api-key and claude-oauth-token are optional — used by claude providerType agent templates
 # (e.g. synced by external-secrets next to opencode-config-content).
+# status-api-key is optional — used by the API for GET /status/summary when set.
 existingSecret: ""
 
 # ── User token (spec 051) ─────────────────────────────────────────────────────

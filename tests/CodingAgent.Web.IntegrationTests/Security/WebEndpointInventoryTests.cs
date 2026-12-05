@@ -29,6 +29,7 @@ public sealed partial class WebEndpointInventoryTests : IClassFixture<Production
         "GET /", "GET /login", "POST /login", "HEAD /login",
         "POST /auth/login", "GET /auth/oidc", "POST /auth/logout",
         "GET /healthz", "HEAD /healthz", "GET /readyz", "HEAD /readyz",
+        "GET /status/summary",
     };
 
     /// <summary>The two forwarders, the only endpoints under /api and /hubs.</summary>
