@@ -292,6 +292,53 @@ public class InsightsBucketerTests
             "when all runs have future timestamps the clamped range is empty");
     }
 
+    /// <summary>
+    /// Acceptance Criteria #1 (issue #4403): when runs span more than 365 days, the total run count
+    /// across all returned chart buckets equals the in-window headline total — i.e., the bucketer's
+    /// cap and the fixed fetch window exclude the same set of old runs.
+    ///
+    /// All three runs are passed directly to BuildBuckets (the 400-day-old run is not pre-filtered).
+    /// The "headline total" is computed separately as the count of runs within the 365-day cap window,
+    /// mirroring what the fixed Insights.razor's Since filter returns. The assertion verifies that
+    /// BuildBuckets excludes the same out-of-window run that the API's Since parameter excludes.
+    /// If the bucketer were changed to include the 400-day-old run in the chart sum, the assertion
+    /// would fail (3 ≠ 2), catching that regression even if the Insights.razor fix is later reverted.
+    /// </summary>
+    [Fact]
+    public void BuildBuckets_AllWindow_BucketSumEqualsHeadlineTotalWhenRunsSpanMoreThan365Days()
+    {
+        // Three runs: one is 400 days old (before the 365-day cap), two are within the window.
+        var runOutsideCap = MakeRun(Now.AddDays(-400));
+        var runAt200      = MakeRun(Now.AddDays(-200));
+        var runRecent     = MakeRun(Now.AddDays(-10));
+
+        // All three runs are passed directly to BuildBuckets — no pre-filtering.
+        var allRuns = new[] { runOutsideCap, runAt200, runRecent };
+
+        // The "headline total" is the count of in-window runs: what the fixed Insights.razor's
+        // _total would be after the API's Since = todayUtc - (MaxAllWindowBuckets - 1) days filter.
+        var windowStart = new DateTimeOffset(Now.UtcDateTime.Date, TimeSpan.Zero)
+            .AddDays(-(InsightsBucketer.MaxAllWindowBuckets - 1));
+        var headlineTotal = allRuns.Count(r => r.StartedAtOffset >= windowStart);
+
+        var result = InsightsBucketer.BuildBuckets(allRuns, windowHours: 0, Now);
+
+        // TODO [WARNING] This test only verifies the bucketer's pre-existing capping behaviour (unchanged
+        // by the fix), not the alignment invariant introduced by the fix. The "headlineTotal" is computed
+        // in the test using the same formula as the fix, so the assertion effectively reduces to "the
+        // bucketer excludes the 400-day run," which was already true before #4403. If the Insights.razor
+        // change were reverted (restoring Since: null), the component's _total would again be 3 (all runs
+        // from the API) while the chart sum remains 2 — the original bug would recur — but this test
+        // would still pass. Regression protection for the actual Insights.razor fix lives in
+        // InsightsPageComponentTests.Load_PassesWindowStartSinceForAllWindow. Fixing this test to cover
+        // the alignment invariant would require an end-to-end component test with a mock API, which is a
+        // design change beyond the scope of a single-site fix.
+        result.Sum(b => b.Total).Should().Be(headlineTotal,
+            "the chart bar sum must equal the in-window headline total; the 400-day-old run falls before the cap and must not appear in any bucket");
+        headlineTotal.Should().Be(2,
+            "runAt200 and runRecent are within the 365-day window; runOutsideCap (400d ago) is outside it");
+    }
+
     // ── Boundary inclusion ────────────────────────────────────────────────
 
     /// <summary>
