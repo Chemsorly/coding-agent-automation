@@ -38,6 +38,14 @@ if (string.IsNullOrEmpty(agentApiKey))
     return;
 }
 
+// ── Optional: status API key for GET /api/status/summary ────────────────────
+var statusApiKey = builder.Configuration.GetValue<string>("STATUS_API_KEY");
+if (!string.IsNullOrEmpty(statusApiKey) && statusApiKey.Length < 32)
+{
+    Log.Fatal("STATUS_API_KEY must be at least 32 characters. Exiting.");
+    return;
+}
+
 // ── Fast-fail: user-token signing key required (spec 051, UI surface) ─────────
 Microsoft.IdentityModel.Tokens.SecurityKey userTokenSigningKey;
 try
@@ -74,7 +82,7 @@ builder.Services.AddAgentHubServices();  // shared, from CodingAgent.AgentGatewa
 builder.Services.AddApiSignalR(builder.Configuration, builder.Environment);
 
 // ── Authentication + authorization: API keys (service surface), user token (UI surface) ──
-builder.Services.AddApiAuthentication(agentApiKey, userTokenSigningKey, Log.Logger);
+builder.Services.AddApiAuthentication(agentApiKey, userTokenSigningKey, Log.Logger, statusApiKey);
 
 // ── Readiness drain on SIGTERM ────────────────────────────────────────────────
 // Registered LAST so its StoppingAsync fires FIRST (IHostedLifecycleService fires in reverse order).
@@ -163,6 +171,9 @@ app.MapFeedbackCommentOutboxEndpoints();
 app.MapAgentEndpoints();
 app.MapApiSchedulerEndpoints();
 app.MapUiEndpoints();
+
+if (!string.IsNullOrEmpty(statusApiKey))
+    app.MapStatusSummaryEndpoints();
 
 // ── Startup DI validation ─────────────────────────────────────────────────────
 // AssignmentEnricher is injected as optional [FromServices] in GetAssignment.

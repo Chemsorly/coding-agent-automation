@@ -1,0 +1,100 @@
+# helm unittest suite for the status API key (issue #4416).
+# Run with: helm unittest helm/coding-agent-automation
+#
+# Covers:
+#   1. When secrets.statusApiKey is set, the Secret includes status-api-key
+#   2. When secrets.statusApiKey is set, the API Deployment env has STATUS_API_KEY (optional secretKeyRef)
+#   3. The web Deployment has no STATUS_API_KEY env
+#   4. The scheduler Deployment has no STATUS_API_KEY env
+#   5. The job controller Deployment has no STATUS_API_KEY env
+#   6. When secrets.statusApiKey is empty (default), the Secret has no status-api-key
+
+suite: status API key
+
+templates:
+  - templates/secrets.yaml
+  - templates/api-deployment.yaml
+  - templates/web-deployment.yaml
+  - templates/scheduler-deployment.yaml
+  - templates/jobcontroller-deployment.yaml
+
+# Required values to avoid render failures in dependent templates
+set:
+  database.host: "pg-host"
+  database.auth.existingSecret: "my-secret"
+  signalr.redis.connectionString: "redis:6379"
+  # The scheduler image has no default tag; the chart refuses to render without one.
+  scheduler.image.tag: "test"
+
+tests:
+
+  - it: the Secret includes status-api-key when secrets.statusApiKey is set
+    template: templates/secrets.yaml
+    set:
+      secrets.agentApiKey: "agent-key-value"
+      secrets.statusApiKey: "my-status-api-key-value"
+    release:
+      name: rel
+    asserts:
+      - equal:
+          path: stringData.status-api-key
+          value: "my-status-api-key-value"
+
+  - it: the API Deployment has STATUS_API_KEY env from secretKeyRef when secrets.statusApiKey is set
+    template: templates/api-deployment.yaml
+    set:
+      secrets.statusApiKey: "my-status-api-key-value"
+    release:
+      name: rel
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STATUS_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: rel-coding-agent-automation
+                key: status-api-key
+                optional: true
+
+  - it: the web Deployment has no STATUS_API_KEY env
+    template: templates/web-deployment.yaml
+    set:
+      secrets.statusApiKey: "my-status-api-key-value"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STATUS_API_KEY
+          any: true
+
+  - it: the scheduler Deployment has no STATUS_API_KEY env
+    template: templates/scheduler-deployment.yaml
+    set:
+      secrets.statusApiKey: "my-status-api-key-value"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STATUS_API_KEY
+          any: true
+
+  - it: the job controller Deployment has no STATUS_API_KEY env
+    template: templates/jobcontroller-deployment.yaml
+    set:
+      secrets.statusApiKey: "my-status-api-key-value"
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: STATUS_API_KEY
+          any: true
+
+  - it: the Secret has no status-api-key when secrets.statusApiKey is empty
+    template: templates/secrets.yaml
+    set:
+      secrets.agentApiKey: "agent-key-value"
+      secrets.statusApiKey: ""
+    asserts:
+      - isNull:
+          path: stringData.status-api-key
