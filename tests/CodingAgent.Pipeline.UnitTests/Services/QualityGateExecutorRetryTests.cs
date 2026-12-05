@@ -965,6 +965,138 @@ public class QualityGateExecutorRetryTests
         return fixPrompts;
     }
 
+    // ── RetryErrors Enqueue Gating (issue #4404) ─────────────────────────────
+
+    /// <summary>
+    /// Two consecutive 429 responses followed by one real fix attempt must produce exactly
+    /// one RetryErrors entry from the loop, not three.
+    /// Bug: run.RetryErrors was enqueued unconditionally at the top of every loop iteration,
+    /// including 429 no-op iterations where no fix was attempted.
+    /// Fix: enqueue only when the fix agent actually ran (after ShouldContinue/ShouldBreak guards).
+    /// Total expected = 1 loop entry (real fix) + 1 FinalizeDraftPrAsync entry = 2.
+    /// </summary>
+    [Fact]
+    public async Task TwoConsecutive429Responses_FollowedByOneRealFixAttempt_RetryErrorsContainsTwoEntries()
+    {
+        var config = CreateConfig(maxRetries: 1);
+        SetupValidatorAlwaysFails();
+
+        // Two rate-limited loop iterations before one real fix attempt.
+        // Each rate-limited iteration causes AgentStallMonitor to retry MaxProviderRetries additional times.
+        var rateLimitedCallsTotal = (AgentStallMonitor.MaxProviderRetries + 1) * 2;
+        var callCount = 0;
+
+        _mockAgent.Setup(a => a.ExecuteAsync(
+                It.IsAny<AgentRequest>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<string>?>()))
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                return callCount <= rateLimitedCallsTotal
+                    ? new AgentResult
+                    {
+                        ExitCode = 1,
+                        OutputLines = ["HTTP 429: rate limited"],
+                        ErrorCategory = AgentErrorCategory.ProviderRateLimit
+                    }
+                    : new AgentResult
+                    {
+                        ExitCode = 0,
+                        OutputLines = AgentFixOutputLines,
+                        Usage = new TokenUsage { InputTokens = 100, OutputTokens = 50 }
+                    };
+            });
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(config), CancellationToken.None);
+
+        // TODO [WARNING] This assertion verifies total count = 2 (loop=1 + finalize=1) but cannot
+        // distinguish (loop=0, finalize=2) from the correct (loop=1, finalize=1). A regression that
+        // removes the loop enqueue while FinalizeDraftPrAsync somehow contributed twice would keep
+        // total=2 and evade detection. Isolating the loop-only count requires a mockable/interceptable
+        // queue on PipelineRun — a structural change that is not a quick win. The
+        // SuccessfulRealFixAttempt_RetryErrorsContainsExactlyOneEntry test partially mitigates this
+        // by asserting Be(1) on the success path where FinalizeDraftPrAsync is never called.
+        // Expected: 1 entry from the loop (real fix path) + 1 from FinalizeDraftPrAsync = 2.
+        // Before the fix: 4 entries (2 for the two 429 iterations + 1 real fix + 1 FinalizeDraftPrAsync).
+        _run.RetryErrors.Count.Should().Be(2,
+            "the two 429 iterations must not enqueue RetryErrors; only the real fix attempt should enqueue, plus FinalizeDraftPrAsync adds one more");
+    }
+
+    /// <summary>
+    /// A session-restart iteration (agent returns empty response — 0 tokens, 0 output lines) must
+    /// not increment run.RetryErrors. Only the subsequent real fix attempt should enqueue.
+    /// Bug: run.RetryErrors was enqueued unconditionally at the top of every loop iteration,
+    /// including session-restart iterations where no fix was attempted.
+    /// Fix: enqueue only on the real fix code path (after ShouldContinue/ShouldBreak guards).
+    /// Total expected = 1 loop entry (real fix) + 1 FinalizeDraftPrAsync entry = 2.
+    /// </summary>
+    [Fact]
+    public async Task SessionRestartIteration_DoesNotIncrementRetryErrors()
+    {
+        var config = CreateConfig(maxRetries: 1);
+        SetupValidatorAlwaysFails();
+
+        var callCount = 0;
+        _mockAgent.Setup(a => a.ExecuteAsync(
+                It.IsAny<AgentRequest>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<string>?>()))
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                return callCount == 1
+                    // First call: dead session (ExitCode=0, TotalTokens=0, empty output) → RestartSession outcome
+                    ? new AgentResult
+                    {
+                        ExitCode = 0,
+                        OutputLines = [],
+                        Usage = new TokenUsage()  // TotalTokens = InputTokens + OutputTokens + ReasoningTokens = 0
+                    }
+                    // Subsequent calls: real fix result
+                    : new AgentResult
+                    {
+                        ExitCode = 0,
+                        OutputLines = AgentFixOutputLines,
+                        Usage = new TokenUsage { InputTokens = 100, OutputTokens = 50 }
+                    };
+            });
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(config), CancellationToken.None);
+
+        // Expected: 1 entry from the real fix attempt + 1 from FinalizeDraftPrAsync = 2.
+        // Before the fix: 3 entries (1 session-restart + 1 real fix + 1 FinalizeDraftPrAsync).
+        _run.RetryErrors.Count.Should().Be(2,
+            "the session-restart iteration must not enqueue RetryErrors; only the subsequent real fix attempt should enqueue, plus FinalizeDraftPrAsync adds one more");
+    }
+
+    /// <summary>
+    /// A successful real fix attempt (quality gates pass after one retry) must produce exactly
+    /// one RetryErrors entry. FinalizeDraftPrAsync is not called on the success path, so the
+    /// single entry comes exclusively from the real-fix enqueue in the loop.
+    /// This test guards against regressions that would remove all loop enqueues (count would be 0).
+    /// </summary>
+    [Fact]
+    public async Task SuccessfulRealFixAttempt_RetryErrorsContainsExactlyOneEntry()
+    {
+        var config = CreateConfig(maxRetries: 3);
+
+        // Validator fails on the first call (enters the retry loop), passes on the second (loop exits).
+        var validateCallCount = 0;
+        _mockValidator.Setup(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => ++validateCallCount == 1 ? FailingReport : PassingReport);
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(config), CancellationToken.None);
+
+        // Loop ran exactly once (1 real fix → QG passed). FinalizeDraftPrAsync never called.
+        // Exactly one RetryErrors entry must exist: the one enqueued at the real-fix path.
+        _run.RetryErrors.Count.Should().Be(1,
+            "the real fix attempt ran once and QG passed; the loop must enqueue exactly once at the real-fix path, and FinalizeDraftPrAsync is not called on success");
+    }
+
     // ── Phase Breakdown ──────────────────────────────────────────────────────
 
     [Fact]
