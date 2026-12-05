@@ -262,7 +262,10 @@ public class AgentRoutingSectionComponentTests : BunitContext
 
         cut.Find("[data-testid='route-model-default']").Change("auto");
         cut.Find("[data-testid='routing-save']").Click();
-        _saved.Should().NotBeNull("a save still works after a cancel");
+        // The timer (started by the still-running claude update) dispatches InvokeAsync(StateHasChanged) on a
+        // background thread. In slower CI environments this can race with the save button's async handler. Use
+        // WaitForAssertion (consistent with the kiro-cancel assertion above) to tolerate that timing variation.
+        cut.WaitForAssertion(() => _saved.Should().NotBeNull("a save still works after a cancel"));
         claude.TrySetResult((List("claude", "sonnet"), null));
     }
 
