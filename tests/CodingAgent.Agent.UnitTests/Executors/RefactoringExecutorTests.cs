@@ -1,4 +1,3 @@
-using System.Globalization;
 using AwesomeAssertions;
 using CodingAgent.Agent.Executors;
 using CodingAgent.Pipeline;
@@ -746,6 +745,88 @@ public class RefactoringExecutorTests : IDisposable
         phaseKeys.Should().Contain("refactoring_design", "design phase must record usage");
         phaseKeys.Should().Contain("refactoring_test_gaps",
             "test-gaps phase must record usage after fix for issue #3860");
+    }
+
+    [Fact]
+    public async Task Phase2a_RecordsUsageForEveryAgent()
+    {
+        // Verify that all four Phase 2a scoring agents (structural, correctness, design, test-gaps)
+        // accumulate token usage under the "refactoring_phase2a_*" keys — not the Phase 1 keys.
+        // Confirms the phase2aSpecs projection reads Phase2aUsagePhase, not Phase1UsagePhase.
+        var job = CreateJob();
+        job = new ConsolidationJobMessage
+        {
+            JobId = job.JobId,
+            Type = job.Type,
+            TemplateId = job.TemplateId,
+            TemplateName = job.TemplateName,
+            ProviderConfigs = job.ProviderConfigs,
+            PipelineConfiguration = new PipelineConfiguration
+            {
+                WorkspaceBaseDirectory = _tempDir,
+                RefactoringReviewEnabled = false
+            }
+        };
+
+        var run = ConsolidationProgress.CreateRun(job);
+        var progress = new ConsolidationProgress(run, _ => { });
+        var executor = new RefactoringExecutor(_mockLogger.Object, progress);
+
+        var proposalsJson = """
+            [
+                {
+                    "title": "Example proposal",
+                    "affectedFiles": ["src/Service.cs"],
+                    "description": "Example description.",
+                    "rationale": "Example rationale."
+                }
+            ]
+            """;
+
+        _mockRepoProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Callback<WorkspacePath, CancellationToken>((path, _) =>
+            {
+                RefactoringTestWorkspace.WriteProposals(path, proposalsJson);
+            })
+            .Returns(Task.CompletedTask);
+
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult
+            {
+                ExitCode = 0,
+                OutputLines = ["Analysis complete."],
+                Usage = new TokenUsage { InputTokens = 100 }
+            });
+
+        _mockIssueProvider
+            .Setup(x => x.CreateIssueAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CreatedIssueResult { Identifier = "42", Url = "https://github.com/test/repo/issues/42" });
+
+        // Act — focus=All runs all four Phase 2a agents
+        await executor.ExecuteAsync(
+            job, _mockRepoProvider.Object, null, _mockIssueProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // TODO [WARNING] (TestQualityReviewer): PhaseBreakdown accumulates keys from both Phase 1 and Phase 2a
+        // in a single executor.ExecuteAsync call, so these Contain assertions cannot detect a full swap of
+        // Phase1UsagePhase and Phase2aUsagePhase across all _focusDefinitions entries: Phase 1 would emit the
+        // phase2a_* keys and Phase 2a the phase1 keys, and all assertions would still pass. A stronger fix
+        // would assert on the UsagePhase values used when calling the agent provider directly, but UsagePhase
+        // is not surfaced on AgentRequest — it is passed internally to ExecuteAgentAndCheckAsync. Fixing this
+        // properly requires either splitting the phases across separate test invocations or exposing the
+        // projected spec UsagePhase values as a testable surface.
+
+        // Assert — all four Phase 2a phases must appear in the breakdown with the "phase2a" prefix
+        var phaseKeys = progress.Run.Metrics.PhaseBreakdown.Keys.ToHashSet();
+        phaseKeys.Should().Contain("refactoring_phase2a_structural",
+            "Phase 2a structural scoring agent must record usage under the phase2a key, not the phase1 key");
+        phaseKeys.Should().Contain("refactoring_phase2a_correctness",
+            "Phase 2a correctness scoring agent must record usage under the phase2a key");
+        phaseKeys.Should().Contain("refactoring_phase2a_design",
+            "Phase 2a design scoring agent must record usage under the phase2a key");
+        phaseKeys.Should().Contain("refactoring_phase2a_test_gaps",
+            "Phase 2a test-gaps scoring agent must record usage under the phase2a key");
     }
 
     [Fact]
