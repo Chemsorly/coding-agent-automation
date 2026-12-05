@@ -3489,4 +3489,247 @@ public class PullRequestFinalizationServiceTests
         run.BrainPushFailed.Should().BeTrue();
         run.Feedback.Should().NotBeNull("feedback collection runs after the brain sync, whatever its outcome");
     }
+
+    // ── Draft-leave QG guard logging branches and brain-reflection (issue #4386) ──
+
+    [Fact]
+    public async Task LeaveAsDraftAsync_IsChangedTrue_DraftConfirmed_LogsSpecificWarning()
+    {
+        // Exercises: LeaveAsDraftAsync → if(!readBackFailed && updatedPr?.IsDraft == true) → isChanged=true → Warning B
+        // The guard detects a gate file (Changed status); GetOpenPullRequestAsync confirms the PR is a draft.
+        // Asserts the specific "left PR as draft: it changes quality-gate configuration {Files}" Warning.
+        var sut = new PullRequestFinalizationService(_logger.Object,
+            getChangedFiles: ChangedFiles("src/Foo.cs", "SonarQube.Analysis.xml"));
+        var run = CreateRun();
+        run.PullRequestNumber = "42";
+        run.PullRequestBody = "original body";
+        var repoProvider = new Mock<IRepositoryProvider>();
+        repoProvider.Setup(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MakeDraftPr(42));
+        var emitted = new List<string>();
+
+        await sut.RunPostPrSequenceAsync(CreatePostPrRequest(run, repoProvider.Object, emitted.Add), CancellationToken.None);
+
+        // The specific Warning B message must be emitted exactly once — not Warning D (unconfirmed)
+        _logger.Verify(l => l.Warning(
+            It.Is<string>(s => s.Contains("left PR {PrNumber} as draft: it changes quality-gate configuration")),
+            It.IsAny<string>(),                     // RunId
+            It.IsAny<string>(),                     // PullRequestNumber
+            It.IsAny<IReadOnlyList<string>>()),     // GateFiles
+            Times.Once);
+        emitted.Should().Contain(l => l.Contains("left as draft for review") && l.Contains("SonarQube.Analysis.xml"));
+        run.PrMarkedReadyAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task LeaveAsDraftAsync_IsChangedFalse_DraftConfirmed_LogsSpecificWarning()
+    {
+        // Exercises: LeaveAsDraftAsync → if(!readBackFailed && updatedPr?.IsDraft == true) → isChanged=false → Warning C
+        // The guard is Unverifiable (seam throws) so isChanged=false; GetOpenPullRequestAsync confirms the PR is a draft.
+        // Asserts the specific "left PR as draft: its changed files could not be verified" Warning.
+        var sut = new PullRequestFinalizationService(_logger.Object,
+            getChangedFiles: (_, _, _) => throw new TimeoutException("provider timed out"));
+        var run = CreateRun();
+        run.PullRequestNumber = "42";
+        var repoProvider = new Mock<IRepositoryProvider>();
+        repoProvider.Setup(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MakeDraftPr(42));
+        var emitted = new List<string>();
+
+        await sut.RunPostPrSequenceAsync(CreatePostPrRequest(run, repoProvider.Object, emitted.Add), CancellationToken.None);
+
+        // The specific Warning C message must be emitted exactly once — not Warning E (unconfirmed, unverifiable)
+        _logger.Verify(l => l.Warning(
+            It.Is<string>(s => s.Contains("left PR {PrNumber} as draft: its changed files could not be verified")),
+            It.IsAny<string>(),   // RunId
+            It.IsAny<string>()),  // PullRequestNumber
+            Times.Once);
+        emitted.Should().Contain(l => l.Contains("left as draft for review"));
+        run.PrMarkedReadyAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task LeaveAsDraftAsync_OuterCatch_LogsWarningAndDoesNotPropagate()
+    {
+        // Exercises: LeaveAsDraftAsync outer catch (Warning F).
+        // With a gate file changed (non-Clean guard), CheckGateConfigAsync calls UpdatePullRequestAsync(prNum, null, false)
+        // as part of its draft-conversion attempt, then returns the guard. RunPostPrSequenceAsync then calls
+        // LeaveAsDraftAsync, which calls UpdatePullRequestAsync(prNum, non-null-body, false).
+        // The mock is discriminated by body: null does not match, so the CheckGateConfigAsync call succeeds
+        // silently; non-null matches and throws — the exception is caught by LeaveAsDraftAsync's outer catch.
+        var sut = new PullRequestFinalizationService(_logger.Object,
+            getChangedFiles: ChangedFiles("SonarQube.Analysis.xml"));
+        var run = CreateRun();
+        run.PullRequestNumber = "42";
+        run.PullRequestBody = "original body";
+        var repoProvider = new Mock<IRepositoryProvider>();
+        // Mock discriminates calls by body nullability:
+        //   - CheckGateConfigAsync (non-Clean path) calls UpdatePullRequestAsync(prNum, null, false, ct)
+        //     to convert to draft before LeaveAsDraftAsync runs (see PullRequestFinalizationService.cs
+        //     CheckGateConfigAsync). body=null does NOT match It.Is<string>(b => b != null), so Moq
+        //     returns a completed Task and CheckGateConfigAsync continues normally.
+        //   - LeaveAsDraftAsync then calls UpdatePullRequestAsync(prNum, body, false, ct) where body is
+        //     run.PullRequestBody ?? "" + an appended warning section — never null — so it DOES match and
+        //     throws, triggering the outer catch.
+        repoProvider.Setup(r => r.UpdatePullRequestAsync(
+                42, It.Is<string>(b => b != null), false, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("API error"));
+
+        var act = () => sut.RunPostPrSequenceAsync(
+            CreatePostPrRequest(run, repoProvider.Object, _ => { }), CancellationToken.None);
+
+        // Must not throw — outer catch swallows non-OCE exceptions and logs Warning F
+        await act.Should().NotThrowAsync();
+
+        // Warning F logged exactly once
+        _logger.Verify(l => l.Warning(
+            It.IsAny<Exception>(),
+            It.Is<string>(s => s.Contains("failed to leave PR as draft for quality-gate configuration change")),
+            It.IsAny<string>()),   // RunId
+            Times.Once);
+
+        // GetOpenPullRequestAsync never reached — exception before the inner try
+        repoProvider.Verify(r => r.GetOpenPullRequestAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task RunPostPrSequenceAsync_WhenNotDraft_WithReflectionCandidates_PassesCandidatesToBrainInbox()
+    {
+        // Exercises: brain-reflection branch with valid candidates (AC3, L736-L745 area).
+        // The reflection agent (UseResume=true) writes brain-candidates.md; RunReflectionAsync reads it
+        // and returns non-null text; WriteBrainInboxAsync must compose a text that includes those candidates.
+        // The PR description call (UseResume=false) does not write the file, so it exercises a distinct path.
+        using var tmp = new TempDirectory();
+        var sut = new PullRequestFinalizationService(_logger.Object,
+            getChangedFiles: ChangedFiles("src/Foo.cs"));   // Clean: no gate files → MarkReadyAsync
+        var run = CreateRun();
+        run.PullRequestNumber = "42";
+        run.WorkspacePath = tmp.Path;
+
+        var agentProvider = new Mock<IAgentProvider>();
+        // GetHealthStatus is stubbed so AgentStallMonitor's poll loop does not dereference a null object.
+        agentProvider.Setup(a => a.GetHealthStatus())
+            .Returns(new AgentHealthStatus { IsExecuting = true, ProcessId = 1, IsProcessAlive = true, LastOutputTime = DateTime.UtcNow });
+        // UseResume=true identifies the reflection call; UseResume=false is used by PR description and feedback.
+        agentProvider.Setup(a => a.ExecuteAsync(
+                It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()))
+            .Returns<AgentRequest, CancellationToken, Action<string>>((req, _, _) =>
+            {
+                if (req.UseResume)
+                {
+                    // Reflection call — write the brain candidates file so RunReflectionAsync returns non-null text
+                    var candidatesPath = Path.Combine(tmp.Path, AgentWorkspacePaths.BrainCandidatesFilePath);
+                    Directory.CreateDirectory(Path.GetDirectoryName(candidatesPath)!);
+                    File.WriteAllText(candidatesPath,
+                        "- [repository] For a situation, take the right action (evidence-tag-abc).\n");
+                }
+                return Task.FromResult(new AgentResult
+                {
+                    ExitCode = 0,
+                    OutputLines = ["""{"harness":{"rating":4,"category":"test","comment":"ok"}}"""]
+                });
+            });
+
+        var repoProvider = new Mock<IRepositoryProvider>();
+        var brainSync = new Mock<IBrainSyncService>();
+        var brainProvider = new Mock<IRepositoryProvider>();
+        var historyService = new Mock<IPipelineRunHistoryService>();
+        historyService.Setup(h => h.GetRunHistoryAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<PipelineRunSummary>)[]);
+        var transitions = new List<PipelineStep>();
+
+        await sut.RunPostPrSequenceAsync(
+            new PostPrSequenceRequest
+            {
+                Run = run,
+                IsDraft = false,
+                AgentProvider = agentProvider.Object,
+                RepoProvider = repoProvider.Object,
+                Config = new PipelineConfiguration { AgentTimeout = TimeSpan.FromMinutes(5) },
+                BrainSync = brainSync.Object,
+                BrainProvider = brainProvider.Object,
+                FeedbackService = new FeedbackService(_logger.Object),
+                HistoryService = historyService.Object,
+                EmitOutputLine = _ => { },
+                TransitionCallback = step => { transitions.Add(step); return Task.CompletedTask; }
+            },
+            CancellationToken.None);
+
+        // The candidates text must flow through RunReflectionAsync → WriteBrainInboxAsync → WriteInboxAsync
+        brainSync.Verify(b => b.WriteInboxAsync(
+            run,
+            It.IsAny<IRepositoryProvider>(),
+            It.IsAny<string>(),
+            It.Is<string>(t => t.Contains("evidence-tag-abc")),
+            It.IsAny<CancellationToken>(),
+            It.IsAny<int>()),
+            Times.Once);
+        transitions.Should().ContainInOrder(PipelineStep.ReflectingOnRun, PipelineStep.SyncingBrainRepoPostRun);
+    }
+
+    [Fact]
+    public async Task RunPostPrSequenceAsync_WhenNotDraft_WithoutReflectionCandidates_CallsBrainInboxWithoutCandidateSection()
+    {
+        // Exercises: brain-reflection branch with NO valid candidates (AC3 "without valid candidates",
+        // L736-L745 area). The reflection agent does NOT write brain-candidates.md; RunReflectionAsync
+        // returns null; WriteBrainInboxAsync composes with candidatesText=null, which causes
+        // ResolveCandidates to return ([], 0) and AppendCandidates to emit nothing (no "## Candidates"
+        // section). WriteInboxAsync must still be called exactly once, and its text must not contain
+        // a "## Candidates" section.
+        using var tmp = new TempDirectory();
+        var sut = new PullRequestFinalizationService(_logger.Object,
+            getChangedFiles: ChangedFiles("src/Foo.cs"));   // Clean: no gate files → MarkReadyAsync
+        var run = CreateRun();
+        run.PullRequestNumber = "42";
+        run.WorkspacePath = tmp.Path;
+
+        var agentProvider = new Mock<IAgentProvider>();
+        agentProvider.Setup(a => a.GetHealthStatus())
+            .Returns(new AgentHealthStatus { IsExecuting = true, ProcessId = 1, IsProcessAlive = true, LastOutputTime = DateTime.UtcNow });
+        // No call writes the brain-candidates file — RunReflectionAsync returns null for all calls.
+        agentProvider.Setup(a => a.ExecuteAsync(
+                It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()))
+            .ReturnsAsync(new AgentResult
+            {
+                ExitCode = 0,
+                OutputLines = ["""{"harness":{"rating":4,"category":"test","comment":"ok"}}"""]
+            });
+
+        var repoProvider = new Mock<IRepositoryProvider>();
+        var brainSync = new Mock<IBrainSyncService>();
+        var brainProvider = new Mock<IRepositoryProvider>();
+        var historyService = new Mock<IPipelineRunHistoryService>();
+        historyService.Setup(h => h.GetRunHistoryAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<PipelineRunSummary>)[]);
+        var transitions = new List<PipelineStep>();
+
+        await sut.RunPostPrSequenceAsync(
+            new PostPrSequenceRequest
+            {
+                Run = run,
+                IsDraft = false,
+                AgentProvider = agentProvider.Object,
+                RepoProvider = repoProvider.Object,
+                Config = new PipelineConfiguration { AgentTimeout = TimeSpan.FromMinutes(5) },
+                BrainSync = brainSync.Object,
+                BrainProvider = brainProvider.Object,
+                FeedbackService = new FeedbackService(_logger.Object),
+                HistoryService = historyService.Object,
+                EmitOutputLine = _ => { },
+                TransitionCallback = step => { transitions.Add(step); return Task.CompletedTask; }
+            },
+            CancellationToken.None);
+
+        // WriteInboxAsync must be called once; with no candidates the text must not contain "## Candidates"
+        brainSync.Verify(b => b.WriteInboxAsync(
+            run,
+            It.IsAny<IRepositoryProvider>(),
+            It.IsAny<string>(),
+            It.Is<string>(t => !t.Contains("## Candidates")),
+            It.IsAny<CancellationToken>(),
+            It.IsAny<int>()),
+            Times.Once);
+        transitions.Should().ContainInOrder(PipelineStep.ReflectingOnRun, PipelineStep.SyncingBrainRepoPostRun);
+    }
 }
