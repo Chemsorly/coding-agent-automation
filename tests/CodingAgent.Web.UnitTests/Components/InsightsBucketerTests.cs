@@ -309,8 +309,8 @@ public class InsightsBucketerTests
     {
         // Three runs: one is 400 days old (before the 365-day cap), two are within the window.
         var runOutsideCap = MakeRun(Now.AddDays(-400));
-        var runAt200      = MakeRun(Now.AddDays(-200));
-        var runRecent     = MakeRun(Now.AddDays(-10));
+        var runAt200 = MakeRun(Now.AddDays(-200));
+        var runRecent = MakeRun(Now.AddDays(-10));
 
         // All three runs are passed directly to BuildBuckets — no pre-filtering.
         var allRuns = new[] { runOutsideCap, runAt200, runRecent };
