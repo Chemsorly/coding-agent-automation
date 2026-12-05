@@ -44,6 +44,8 @@ public sealed partial class PipelineRun
     // similar to CreateDecomposition, to prevent callers from accidentally passing the wrong RunType.
     // Pre-refactor, CreateImplementation enforced RunType = Implementation internally; now callers must
     // set it explicitly, and an incorrect value silently produces a mistyped run.
+    // Note: field-level gating for Review-only fields is now done in CreateCore (ternary on RunType),
+    // but the input validation guard (throw on wrong RunType) remains unimplemented.
     public static PipelineRun CreateImplementation(PipelineRunCreationParams p) => CreateCore(p);
 
     /// <summary>
@@ -53,6 +55,8 @@ public sealed partial class PipelineRun
     // similar to CreateDecomposition, to prevent callers from accidentally passing the wrong RunType.
     // Pre-refactor, CreateReview enforced RunType = Review internally; now callers must set it
     // explicitly, and an incorrect value silently produces a mistyped run.
+    // Note: field-level gating for Review-only fields is now done in CreateCore (ternary on RunType),
+    // but the input validation guard (throw on wrong RunType) remains unimplemented.
     public static PipelineRun CreateReview(PipelineRunCreationParams p) => CreateCore(p);
 
     /// <summary>
@@ -93,13 +97,19 @@ public sealed partial class PipelineRun
             AgentId = p.AgentId?.Value,
             AgentProviderConfigId = p.AgentProviderConfigId,
             BrainProviderConfigId = p.BrainProviderConfigId,
-            ReviewPrBranchName = p.ReviewPrBranchName,
-            ReviewPrTargetBranch = p.ReviewPrTargetBranch,
-            ReviewPrUrl = p.ReviewPrUrl,
-            ReviewPrDescription = p.ReviewPrDescription,
-            ReviewPrAuthor = p.ReviewPrAuthor,
-            ReviewPrAuthorVerified = p.ReviewPrAuthorVerified,
-            LinkedIssueContexts = p.LinkedIssueContexts,
+            // Review-only fields: only assigned for Review runs. Gated by ternary because these are
+            // init-only properties in an object initializer (an if block is not legal here).
+            // Three production callers (FromDistributionRequest, PipelineExecutionContextBuilder,
+            // AgentOrphanRecoveryService) set these fields unconditionally for all run types; after
+            // this guard they are silently dropped for non-Review runs. That is safe: all production
+            // readers of these fields already check RunType == Review before using them.
+            ReviewPrBranchName = p.RunType == PipelineRunType.Review ? p.ReviewPrBranchName : null,
+            ReviewPrTargetBranch = p.RunType == PipelineRunType.Review ? p.ReviewPrTargetBranch : null,
+            ReviewPrUrl = p.RunType == PipelineRunType.Review ? p.ReviewPrUrl : null,
+            ReviewPrDescription = p.RunType == PipelineRunType.Review ? p.ReviewPrDescription : null,
+            ReviewPrAuthor = p.RunType == PipelineRunType.Review ? p.ReviewPrAuthor : null,
+            ReviewPrAuthorVerified = p.RunType == PipelineRunType.Review && p.ReviewPrAuthorVerified,
+            LinkedIssueContexts = p.RunType == PipelineRunType.Review ? p.LinkedIssueContexts : null,
             DecompositionSource = p.DecompositionSource
         };
 #pragma warning restore CS0618
