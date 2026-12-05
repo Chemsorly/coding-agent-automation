@@ -330,4 +330,59 @@ public class BffForwardingTests : IClassFixture<BffWebApplicationFactory>
         status.Should().Be(HttpStatusCode.Unauthorized);
         forwarded.Should().BeEmpty();
     }
+
+    /// <summary>
+    /// /status/summary is anonymous at the web level (the API authenticates via X-Status-Key).
+    /// The forwarder must keep X-Status-Key and strip Authorization, X-Api-Key, and Cookie.
+    /// No CSRF header is required because BffRequestGuard only applies to /api/**, /hubs/**, /bff/**.
+    /// </summary>
+    [Fact]
+    public async Task StatusSummary_ForwardsStatusKeyWithoutCredentials()
+    {
+        using var client = _factory.Anonymous();
+        var request = new HttpRequestMessage(HttpMethod.Get, "/status/summary");
+        request.Headers.Add("X-Status-Key", "test-status-key-value");
+        request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "browser-token");
+        request.Headers.Add("X-Api-Key", "browser-api-key");
+        request.Headers.Add("Cookie", "ca_session=leaked");
+
+        var (response, forwarded) = await ObserveAsync(() => client.Http.SendAsync(request));
+
+        // Not a login redirect — the route is AllowAnonymous
+        response.StatusCode.Should().NotBe(HttpStatusCode.Redirect, "anonymous route must not redirect");
+        response.StatusCode.Should().NotBe(HttpStatusCode.Found, "anonymous route must not redirect");
+
+        // The request must have reached the stub at the correct upstream path
+        var upstream = forwarded.Should().ContainSingle().Subject;
+        upstream.PathAndQuery.Should().Be("/api/status/summary");
+
+        // X-Status-Key is preserved, browser credentials are stripped
+        upstream.Headers.Should().ContainKey("X-Status-Key");
+        upstream.Headers["X-Status-Key"].Should().Be("test-status-key-value");
+        upstream.Headers.Should().NotContainKey("Authorization");
+        upstream.Headers.Should().NotContainKey("X-Api-Key");
+        upstream.Headers.Should().NotContainKey("Cookie");
+
+        // Cache-Control: no-store is injected by AddStatusTransforms on the response path
+        response.Headers.CacheControl.Should().NotBeNull("AddStatusTransforms must inject Cache-Control: no-store");
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+    }
+
+    /// <summary>POST /status/summary must not reach the API — only GET is forwarded.</summary>
+    [Fact]
+    public async Task StatusSummary_PostIsNotForwarded()
+    {
+        using var client = _factory.Anonymous();
+        var request = new HttpRequestMessage(HttpMethod.Post, "/status/summary");
+
+        var (response, forwarded) = await ObserveAsync(() => client.Http.SendAsync(request));
+
+        // The web host does not forward POST — it may respond with:
+        //   302: login redirect (cookie fallback policy, path not in /api/hubs/bff)
+        //   404: no matching route
+        //   405: method not allowed
+        // Any of these means the request did not reach the stub API.
+        ((int)response.StatusCode).Should().BeOneOf(302, 404, 405);
+        forwarded.Should().BeEmpty();
+    }
 }

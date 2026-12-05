@@ -146,6 +146,7 @@ The chart deploys:
 | `api.replicas` | Number of Pipeline API replicas (default: `2`). Values > 1 require `signalr.redis.connectionString` to be set — the chart fails at render time otherwise, since without Redis in-memory state cannot be shared across replicas. |
 | `jobTemplates[]` | List of K8s Job templates defining pod specs per label set. Each entry controls which image, resources, securityContext, initContainers, and `maxConcurrent` to use when dispatching work-item pods. `maxConcurrent` is the infrastructure ceiling for the template's agent pods, chats included (0 or no value = no limit). See [Agent Capacity Limits](#agent-capacity-limits). |
 | `secrets.agentApiKey` | HMAC master key for agent auth |
+| `secrets.statusApiKey` | Read-only key for `GET /status/summary` (external dashboards); at least 32 characters; leave empty (default) to disable the endpoint |
 | `userToken.existingSecret` | Existing Secret with `signing-key` and `data-protection-key` (default: empty — the secret-init hook creates `<release>-coding-agent-automation-web-user-token`). See [User Token Secret](#user-token-secret). |
 | `secrets.otelHeaders` | OTLP auth headers |
 | `secrets.opencodeConfigContent` | OpenCode config JSON for opencode agents (Secret key `opencode-config-content`; passed to the pod as `OPENCODE_CONFIG_CONTENT`, which the image's entrypoint writes to `opencode.json`). The models it defines under `provider.<id>.models` are what OpenCode route rows offer after Update models ([Model Lists](agent-routing.md#model-lists)). |

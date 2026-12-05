@@ -40,6 +40,12 @@ public class ApiWebApplicationFactory : WebApplicationFactory<Program>
     public const string ApiKey = "test-api-key";
 
     /// <summary>
+    /// The status API key used in all tests. Set as STATUS_API_KEY before host build;
+    /// enables the status summary endpoint.
+    /// </summary>
+    public const string StatusApiKey = "test-status-api-key-0123456789ab";
+
+    /// <summary>
     /// The user-token signing key used in all tests. Set as UserToken__SigningKey before host build;
     /// <see cref="TestUserTokens"/> signs with it.
     /// </summary>
@@ -97,6 +103,7 @@ public class ApiWebApplicationFactory : WebApplicationFactory<Program>
             Environment.SetEnvironmentVariable("Database__SkipStartupInit", null);
             Environment.SetEnvironmentVariable("AGENT_API_KEY", null);
             Environment.SetEnvironmentVariable("UserToken__SigningKey", null);
+            Environment.SetEnvironmentVariable("STATUS_API_KEY", null);
         }
 
         base.Dispose(disposing);
@@ -116,6 +123,7 @@ public class ApiWebApplicationFactory : WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable("Database__SkipStartupInit", "true");
         Environment.SetEnvironmentVariable("AGENT_API_KEY", ApiKey);
         Environment.SetEnvironmentVariable("UserToken__SigningKey", UserTokenSigningKey);
+        Environment.SetEnvironmentVariable("STATUS_API_KEY", StatusApiKey);
 
         builder.UseEnvironment("Development");
 

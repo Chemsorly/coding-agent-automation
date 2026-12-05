@@ -62,6 +62,7 @@ POST /runs/{RunId} -> Page: (default), Access.Any
 GET /settings -> Page: (default), Access.Admin
 HEAD /settings -> Page: (default), Access.Admin
 POST /settings -> Page: (default), Access.Admin
+GET /status/summary -> Anonymous
 GET /triage -> Page: (default), Access.Any
 HEAD /triage -> Page: (default), Access.Any
 POST /triage -> Page: (default), Access.Any
