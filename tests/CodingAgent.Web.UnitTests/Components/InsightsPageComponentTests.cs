@@ -190,11 +190,12 @@ public class InsightsPageComponentTests : BunitContext
     }
 
     /// <summary>
-    /// For the "All" window (windowHours=0), Insights must pass <c>since = null</c> to the API client.
-    /// Passing DateTimeOffset.MinValue would produce a spurious WHERE StartedAt >= '0001-01-01' clause.
+    /// For the "All" window (windowHours=0), Insights must pass a bounded <c>since</c> value equal to
+    /// todayUtc minus (MaxAllWindowBuckets - 1) days so the headline fetch and the chart buckets cover
+    /// the same date range (issue #4403 fix).
     /// </summary>
     [Fact]
-    public void Load_PassesNullSinceForAllWindow()
+    public void Load_PassesWindowStartSinceForAllWindow()
     {
         DateTimeOffset? capturedSince = DateTimeOffset.MaxValue; // sentinel
         _history
@@ -206,7 +207,15 @@ public class InsightsPageComponentTests : BunitContext
         var cut = Render<Insights>();
         cut.Find("select[aria-label='Time window']").Change("0"); // "All" window
 
-        capturedSince.Should().BeNull("the 'All' window must pass null since — not DateTimeOffset.MinValue");
+        capturedSince.Should().NotBeNull("the 'All' window must pass a bounded since to the API");
+        // Both values are truncated to midnight UTC, so realistic clock drift between the component's
+        // DateTimeOffset.UtcNow call and this assertion is milliseconds. A 5-minute tolerance absorbs
+        // that jitter while still catching a 24-hour off-by-one (e.g., AddDays(-365) instead of
+        // AddDays(-364)), which a 25-hour tolerance would silently accept.
+        var expectedAllWindowStart = new DateTimeOffset(DateTimeOffset.UtcNow.UtcDateTime.Date, TimeSpan.Zero)
+            .AddDays(-(InsightsBucketer.MaxAllWindowBuckets - 1));
+        capturedSince!.Value.Should().BeCloseTo(expectedAllWindowStart, TimeSpan.FromMinutes(5),
+            "the 'All' window since must equal todayUtc minus (MaxAllWindowBuckets - 1) days");
     }
 
     /// <summary>
