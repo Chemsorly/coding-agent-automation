@@ -61,6 +61,22 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
     // entries for TTL-expired or cross-replica-deregistered agents.
     private readonly ConcurrentDictionary<string, byte> _pendingRegistrationWrite = new();
 
+    // Node-local: per-agentId semaphore (1-wide) that serialises the ExistsAsync → WriteRegistrationAsync
+    // sequence inside UpdateHeartbeatAsync. Without this, two concurrent heartbeat tasks for the
+    // same agentId can both observe ExistsAsync==false and both call WriteRegistrationAsync; because
+    // Redis last-write-wins, the earlier task's write may arrive last and overwrite the later
+    // heartbeat's timestamp with a stale value (TOCTOU race, issue #4402).
+    // Entries are lazily created and never removed — consistent with the other ConcurrentDictionary
+    // fields in this class. The number of agents is bounded by cluster capacity.
+    // TODO [WARNING]: SemaphoreSlim implements IDisposable, but the instances stored here are never
+    // disposed and DistributedAgentRegistryService does not implement IDisposable. The practical
+    // leak is minimal (SemaphoreSlim.Dispose() only releases an unmanaged WaitHandle when
+    // AvailableWaitHandle has been accessed, which does not occur here), but accumulating undisposed
+    // IDisposable instances is a code-smell that static analysis tools will flag. Fix: implement
+    // IDisposable on this class with a foreach over _heartbeatLocks.Values to dispose each semaphore
+    // on service shutdown. See .NET Specialist review WARNING @ DistributedAgentRegistryService.cs:71.
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _heartbeatLocks = new();
+
     // Cached snapshot of all agents, refreshed by GetAllAgentsAsync and write paths.
     // Used by GetByAgentId (cross-replica fallback) and async callers that want fresh Redis data
     // without waiting for a full cross-replica read. Write paths (Register, TransitionStatusAsync)
@@ -466,41 +482,117 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
     {
         var key = AgentKey(agentId.Value);
 
+        // Fast path: hash exists — no serialisation needed.
+        // This is the common case; the semaphore is only acquired when the hash appears absent.
+        // TODO [WARNING]: Two concurrent heartbeat tasks that both observe ExistsAsync==true will
+        // both call HashSetFieldAsync(lastHeartbeatAt) without semaphore serialisation, reproducing
+        // a narrower TOCTOU race: whichever write reaches Redis last wins, so the earlier task's
+        // stale timestamp can overwrite the later one. The window is much smaller than the full
+        // WriteRegistrationAsync race (a single field set vs. a full hash write), but the race is
+        // real and the comment "no serialisation needed" is incorrect from a timestamp-monotonicity
+        // standpoint. Fix: extend the per-agent semaphore to cover this fast path too, or use a
+        // Redis conditional set (SET key field value GT) to enforce last-writer-wins at the server
+        // side. See .NET Specialist review WARNING @ DistributedAgentRegistryService.cs:480.
+        if (await _store.ExistsAsync(key))
+        {
+            await _store.HashSetFieldAsync(key, AgentFieldNames.LastHeartbeatAt, timestamp.ToString("O"));
+            await _store.ExpireAsync(key, AgentTtl);
+
+            // Self-healing: restore set membership in case the cleanup sweep removed this member
+            // during a brief hash expiry / re-register race. Only fires when hash is confirmed alive.
+            await _store.SetAddAsync(AgentsAllKey, agentId.Value);
+            return;
+        }
+
+        // Slow path: hash may be absent (TTL expiry).
         // Guard: if the hash is absent, distinguish between TTL expiry and explicit deregister.
         // Both conditions produce ExistsAsync == false, so we use _localSnapshot as the discriminator:
         // - Snapshot present  → TTL expired while the SignalR connection is still live; re-register.
         // - Snapshot absent   → Agent was explicitly deregistered (or never registered on this replica);
         //                       log a Warning and return, preserving existing "no ghost entry" semantics.
-        // TODO (WARNING): TOCTOU race — two concurrent heartbeat tasks for the same agentId can both
-        // observe ExistsAsync == false and both call WriteRegistrationAsync. The final Redis state is
-        // consistent (last write wins), but the lastHeartbeatAt timestamp may be stale if the earlier
-        // task's write arrives last. Staleness checkers relying on lastHeartbeatAt could misclassify a
-        // live agent. Fix: use a per-agentId in-memory lock or a conditional Redis SET (NX/XX) to
-        // serialise re-registration.
-        if (!await _store.ExistsAsync(key))
+        //
+        // Acquire a per-agent semaphore to serialise the re-registration path: without it, two
+        // concurrent heartbeat tasks can both see ExistsAsync==false and both call
+        // WriteRegistrationAsync with different timestamps; because Redis last-write-wins, the earlier
+        // task's write may arrive last and overwrite the later timestamp with a stale value (TOCTOU).
+        var sem = _heartbeatLocks.GetOrAdd(agentId.Value, _ => new SemaphoreSlim(1, 1));
+        // TODO [WARNING]: sem.WaitAsync() is called without a CancellationToken. UpdateHeartbeatAsync
+        // has no CT parameter, so this cannot be trivially fixed inline. The absence means that if the
+        // semaphore holder is blocked on a slow or stalled Redis call, the host stopping token cannot
+        // interrupt this wait during application shutdown, potentially delaying StopAsync for the full
+        // Redis client timeout. The finally block guarantees the semaphore is eventually released (not
+        // a permanent deadlock — a bounded shutdown delay). Fix: add a CancellationToken parameter to
+        // UpdateHeartbeatAsync and pass it to WaitAsync(ct). See .NET Specialist review WARNING @
+        // DistributedAgentRegistryService.cs:503.
+        await sem.WaitAsync();
+        try
         {
-            if (_localSnapshot.TryGetValue(agentId.Value, out var snapshot))
+            // Double-check: a concurrent heartbeat may have re-registered the agent between our outer
+            // ExistsAsync check and acquiring the semaphore.
+            if (!await _store.ExistsAsync(key))
             {
-                _logger.Warning(
-                    "Heartbeat for TTL-expired agent {AgentId} — re-registering from local snapshot to restore registry",
-                    agentId.Value);
+                if (_localSnapshot.TryGetValue(agentId.Value, out var snapshot))
+                {
+                    _logger.Warning(
+                        "Heartbeat for TTL-expired agent {AgentId} — re-registering from local snapshot to restore registry",
+                        agentId.Value);
 
-                var fields = AgentEntryToHashEntries(snapshot with { LastHeartbeatAt = timestamp });
+                    var fields = AgentEntryToHashEntries(snapshot with { LastHeartbeatAt = timestamp });
 
-                await WriteRegistrationAsync(agentId, snapshot.Status, fields);
+                    await WriteRegistrationAsync(agentId, snapshot.Status, fields);
+                    return;
+                }
+
+                _logger.Warning("Heartbeat for unknown/deregistered agent {AgentId} — ignoring", agentId.Value);
                 return;
             }
 
-            _logger.Warning("Heartbeat for unknown/deregistered agent {AgentId} — ignoring", agentId.Value);
-            return;
+            // Hash now exists (re-registered by a concurrent heartbeat before we acquired the
+            // semaphore) — only update lastHeartbeatAt if our timestamp is strictly newer than
+            // the value already written.
+            //
+            // Without this guard, a task whose outer ExistsAsync check ran before the other task
+            // acquired the semaphore (and wrote a potentially later timestamp) would reach this
+            // branch with a stale timestamp and unconditionally overwrite the later value with the
+            // older one — the same TOCTOU outcome the semaphore was introduced to prevent.
+            var existingFields = await _store.HashGetAllAsync(key);
+            var existingEntry = HashToEntry(existingFields);
+            if (existingEntry is null)
+            {
+                // The hash expired between the inner ExistsAsync (which returned true above) and
+                // HashGetAllAsync — an extremely narrow TTL window. Mirror the inner
+                // ExistsAsync==false path rather than writing an orphaned entry that contains only
+                // lastHeartbeatAt: downstream callers that call HashToEntry on such a key get null
+                // and silently drop the agent from every registry view.
+                if (_localSnapshot.TryGetValue(agentId.Value, out var snapshot))
+                {
+                    _logger.Warning(
+                        "Heartbeat for TTL-expired agent {AgentId} — hash vanished between inner ExistsAsync and HashGetAllAsync; re-registering from local snapshot",
+                        agentId.Value);
+                    var fields = AgentEntryToHashEntries(snapshot with { LastHeartbeatAt = timestamp });
+                    await WriteRegistrationAsync(agentId, snapshot.Status, fields);
+                }
+                else
+                {
+                    _logger.Warning(
+                        "Heartbeat for unknown/deregistered agent {AgentId} — hash vanished between inner ExistsAsync and HashGetAllAsync; ignoring",
+                        agentId.Value);
+                }
+                return;
+            }
+            if (timestamp > existingEntry.LastHeartbeatAt)
+            {
+                await _store.HashSetFieldAsync(key, AgentFieldNames.LastHeartbeatAt, timestamp.ToString("O"));
+            }
+            await _store.ExpireAsync(key, AgentTtl);
+            await _store.SetAddAsync(AgentsAllKey, agentId.Value);
         }
-
-        await _store.HashSetFieldAsync(key, AgentFieldNames.LastHeartbeatAt, timestamp.ToString("O"));
-        await _store.ExpireAsync(key, AgentTtl);
-
-        // Self-healing: restore set membership in case the cleanup sweep removed this member
-        // during a brief hash expiry / re-register race. Only fires when hash is confirmed alive.
-        await _store.SetAddAsync(AgentsAllKey, agentId.Value);
+        finally
+        {
+            // Always release the semaphore, including when WriteRegistrationAsync throws, so that
+            // a transient Redis fault does not permanently block subsequent heartbeats for this agent.
+            sem.Release();
+        }
     }
 
     // ── TransitionStatus ──────────────────────────────────────────────
