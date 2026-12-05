@@ -442,13 +442,6 @@ public partial class QualityGateExecutor
         var consecutiveTransientRetries = 0;
         var endedByProviderFailure = false;
 
-        // NOTE: run.RetryErrors accumulates one entry per loop iteration (including transient
-        // provider-error iterations where no fix was attempted). On repeated 429/503 responses, this
-        // produces stale entries in the failure-feedback prompt and draft PR summary that were never
-        // associated with actual fix attempts. Consider gating the enqueue on a "real work was done"
-        // condition, or filtering stale entries before building the failure-feedback prompt.
-        // The retry prompt's history uses attemptFailures instead: one entry per fix attempt, so a
-        // transient or session-restart iteration (same attempt number again) adds nothing to it.
         var attemptFailures = new List<string>();
         var lastRecordedAttempt = 0;
         while (!report.AllPassed && run.RetryCount < config.MaxRetries)
@@ -460,7 +453,6 @@ public partial class QualityGateExecutor
             // includes transient and session-restart iterations that do not consume a retry budget slot).
             var pendingAttemptNum = run.RetryCount + 1;
             var errorSummary = BuildQualityGateErrorSummary(report);
-            run.RetryErrors.Enqueue(errorSummary);
             if (pendingAttemptNum != lastRecordedAttempt)
             {
                 attemptFailures.Add(errorSummary);
@@ -524,6 +516,13 @@ public partial class QualityGateExecutor
                 endedByProviderFailure = decision.EndedByProviderFailure;
                 break;
             }
+
+            // Record the error that triggered this real fix attempt. Enqueuing here (after the
+            // ShouldContinue / ShouldBreak guards) ensures transient 429/503 iterations and
+            // session-restart iterations — which never reach the QG validation below — do not
+            // add entries. Only iterations where the fix agent genuinely ran and QG will be
+            // re-evaluated contribute to run.RetryErrors.
+            run.RetryErrors.Enqueue(errorSummary);
 
             callbacks.TransitionTo(PipelineStep.RunningQualityGates);
             report = await RunQualityGateValidationAsync(context, run.WorkspacePath!, ct);
@@ -615,10 +614,7 @@ public partial class QualityGateExecutor
                 callbacks, ct,
                 resumeSessionId: run.CodegenSessionId);
 
-            // Intentional asymmetry: RetryErrors (incremented above) is NOT rolled back —
-            // the RetryErrors entry (from the prior QG failure) is harmless noise. Only
-            // RetryCount matters for loop exit logic, so that is the only value that must be
-            // accurate.  run.RetryCount is mutated once here — after the handler returns —
+            // run.RetryCount is mutated once here — after the handler returns —
             // via decision.RetryCountDelta, so that all four outcome paths share a single
             // mutation site rather than incrementing independently.
             var outcome = ClassifyRetryOutcome(agentResult);

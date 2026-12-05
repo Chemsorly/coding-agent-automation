@@ -109,16 +109,18 @@ public class QualityGateExecutorRetryDecisionTests
     /// the transient cap (<c>MaxConsecutiveTransientRetries = 10</c>) fires and the
     /// <c>HandleTransientAsync</c> handler returns <c>ShouldBreak: true</c>.
     ///
-    /// Counter mutation (positive value): <c>run.RetryErrors.Count</c> must equal 10 — one entry
-    /// is enqueued per retry-loop iteration regardless of outcome type; 10 transient iterations ran
-    /// before the cap fired. This is the positive-value counter assertion for this outcome path.
+    /// Counter mutation (positive value): <c>run.RetryErrors.Count</c> must equal 1 — transient
+    /// iterations return <c>ShouldContinue: true</c> or <c>ShouldBreak: true</c>, both of which
+    /// exit the loop body before the <c>run.RetryErrors.Enqueue</c> call; only
+    /// <c>FinalizeDraftPrAsync</c> contributes one entry after the cap fires. This is the
+    /// positive-value counter assertion for this outcome path.
     /// <c>run.RetryCount</c> must remain 0 — transient iterations carry <c>RetryCountDelta: 0</c>
     /// and do not consume retry budget; this is a secondary verification, not the positive assertion.
     /// Control-flow decision: loop broke after exactly 10 transient iterations, not after the 100
     /// configured by <c>MaxRetries</c>.
     /// </summary>
     [Fact]
-    public async Task TransientWithCap_RetryErrorsCountIsEleven_AndLoopBreaks()
+    public async Task TransientWithCap_RetryErrorsCountIsOne_AndLoopBreaks()
     {
         // MaxRetries is high so the standard budget never expires; only the transient cap exits the loop.
         var config = CreateConfig(maxRetries: 100);
@@ -136,15 +138,13 @@ public class QualityGateExecutorRetryDecisionTests
 
         await _executor.ProceedToQualityGatesAsync(BuildContext(config), CancellationToken.None);
 
-        // Counter mutation — positive expected value (11):
-        // run.RetryErrors receives one entry per retry-loop iteration at the top of the while loop,
-        // before RunFixAgentIterationAsync is called. All 10 transient iterations each enqueue one
-        // error summary (10 entries). After the loop breaks, FinalizeDraftPrAsync enqueues one
-        // additional entry before calling CollectFailureFeedbackAsync, bringing the total to 11.
-        // This is the observable counter that increases positively on the TransientWait path.
-        _run.RetryErrors.Count.Should().Be(11,
-            "10 RetryErrors entries from the retry loop (one per transient iteration) plus 1 " +
-            "from FinalizeDraftPrAsync after the cap fires = 11 total");
+        // Counter mutation — positive expected value (1):
+        // All 10 transient iterations return ShouldContinue/ShouldBreak, which exits the loop
+        // body before run.RetryErrors.Enqueue is reached. Only FinalizeDraftPrAsync enqueues
+        // one entry after the cap fires, bringing the total to 1.
+        _run.RetryErrors.Count.Should().Be(1,
+            "transient iterations never reach the RetryErrors enqueue (ShouldContinue/ShouldBreak fires first); " +
+            "only FinalizeDraftPrAsync adds 1 entry after the cap = 1 total");
 
         // Secondary verification — no retry budget consumed:
         // Transient iterations carry RetryCountDelta: 0, so run.RetryCount must remain unchanged
