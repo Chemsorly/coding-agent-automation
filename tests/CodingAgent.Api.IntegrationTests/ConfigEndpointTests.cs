@@ -524,7 +524,10 @@ public sealed class ConfigEndpointTests
 
         var save = await _admin.PutAsJsonAsync("/api/ui/settings/provider-configs", new ProviderConfig
         {
-            Id = Guid.NewGuid().ToString(), Kind = ProviderKind.Agent, ProviderType = "KiroCli", DisplayName = "From an old tab",
+            Id = Guid.NewGuid().ToString(),
+            Kind = ProviderKind.Agent,
+            ProviderType = "KiroCli",
+            DisplayName = "From an old tab",
         }, PipelineJsonOptions.Default);
 
         save.StatusCode.Should().Be(HttpStatusCode.BadRequest);
