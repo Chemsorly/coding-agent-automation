@@ -10,7 +10,7 @@ namespace CodingAgent.Web.Components.Pages;
 /// </summary>
 internal static class InsightsBucketer
 {
-    private const int MaxAllWindowBuckets = 365;
+    internal const int MaxAllWindowBuckets = 365;
 
     /// <summary>
     /// Builds a list of <see cref="TimeBucket"/> objects covering the requested time window.
@@ -139,15 +139,10 @@ internal static class InsightsBucketer
     {
         var todayUtc = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
 
-        // TODO: [WARNING] Chart-vs-headline divergence for the "All" window when history spans
-        // >365 days. This method caps at MaxAllWindowBuckets (365) days, so runs older than 365
-        // days have no chart bucket. However, Insights.razor LoadAsync applies no cutoff for the
-        // "All" window (windowStart = DateTimeOffset.MinValue), so _total and all rate metrics
-        // count every fetched run including those older than 365 days. The chart bar sum will be
-        // less than the headline _total. Fix: either increase MaxAllWindowBuckets to match the
-        // fetch page cap, or apply the same 365-day window start to the pre-filter in LoadAsync
-        // when windowHours == 0 (requires passing the computed windowStart back to the caller or
-        // exposing it from this method).
+        // Fixed in #4403: Insights.razor LoadAsync now passes Since = todayUtc - (MaxAllWindowBuckets - 1) days
+        // for the "All" window (WindowStart returns a bounded date instead of DateTimeOffset.MinValue), so the
+        // fetch and the chart buckets cover the same date range. The headline _total and all rate metrics now
+        // reflect only the charted period.
 
         if (items.Count == 0) return [];
 

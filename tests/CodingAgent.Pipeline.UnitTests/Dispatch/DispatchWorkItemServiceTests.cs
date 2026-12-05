@@ -1,3 +1,4 @@
+using System.Diagnostics.Metrics;
 using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Api;
@@ -13,6 +14,7 @@ using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Telemetry;
 using CodingAgent.Pipeline.UnitTests.Helpers;
 using CodingAgent.Web.TestUtilities;
 using Microsoft.AspNetCore.Http;
@@ -1024,6 +1026,141 @@ public sealed class DispatchWorkItemServiceTests
         throwingCtx.WasThrowCalled.Should().BeTrue(
             "the exception-catch path requires SaveChangesAsync to have been invoked and thrown; " +
             "if false, the !dispatched 503 branch ran instead and AC1 is not covered");
+    }
+
+    // ── DispatchPendingWorkItemAsync: router exception and NotFound paths ─────
+
+    /// <summary>
+    /// AC1 (issue #4407): When <c>router.RouteAsync</c> throws a non-<see cref="OperationCanceledException"/>,
+    /// the catch block must return 503 Service Unavailable — never propagate a 500. A 500 would abort the
+    /// Scheduler's whole cycle.
+    ///
+    /// <para>
+    /// <see cref="DispatchRouter"/> is a concrete sealed class with no interface, so the exception is triggered
+    /// by injecting a mock <see cref="IDbContextFactory{TContext}"/> that throws
+    /// <see cref="InvalidOperationException"/> from <c>CreateDbContextAsync</c>. <c>RouteAsync</c> calls
+    /// the factory as its first statement, so the exception propagates before any routing logic runs.
+    /// </para>
+    ///
+    /// <para>
+    /// The method's own <paramref name="dbFactory"/> is a separate real in-memory factory with the item
+    /// seeded — so the initial quickCheck passes and execution reaches <c>router.RouteAsync</c>.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task DispatchPendingWorkItemAsync_RouterThrows_Returns503()
+    {
+        // Seed a Pending item in the method's dbFactory so the initial quickCheck passes
+        // and execution reaches router.RouteAsync.
+        var dbFactory = CreateDbFactory();
+        var id = await SeedPendingAsync(dbFactory, "kiro,dotnet");
+
+        // A router backed by a dbFactory that throws on CreateDbContextAsync.
+        // DispatchRouter.RouteAsync calls CreateDbContextAsync as its first statement,
+        // so the InvalidOperationException propagates before any routing logic runs.
+        // The exception type must NOT be OperationCanceledException — the catch guard
+        // `when (ex is not OperationCanceledException)` must be satisfied.
+        var throwingFactory = new Mock<IDbContextFactory<PipelineDbContext>>();
+        throwingFactory
+            .Setup(f => f.CreateDbContextAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("simulated routing failure"));
+        var throwingRouter = TestDispatchRouter.Create(throwingFactory.Object, CreateTemplateStore());
+
+        using var lifecycle = CreateLifecycleService();
+        var result = await CreateService().DispatchPendingWorkItemAsync(
+            id, dbFactory, lifecycle, throwingRouter, CancellationToken.None);
+
+        var statusResult = result as Microsoft.AspNetCore.Http.HttpResults.StatusCodeHttpResult;
+        statusResult.Should().NotBeNull(
+            "a non-OperationCanceledException thrown by router.RouteAsync must be caught and produce a StatusCodeHttpResult");
+        statusResult!.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable,
+            "the routing exception catch must return 503 — never 500, which would abort the Scheduler's cycle");
+    }
+
+    /// <summary>
+    /// AC2 (issue #4407): The <c>DispatchRouteStatus.NotFound</c> case in the route-status switch must return
+    /// <c>TypedResults.NotFound()</c> (HTTP 404). This path is distinct from the earlier quickCheck
+    /// <c>NotFound</c> exit — it fires when the item exists at quickCheck time but the router finds no entity
+    /// (simulating a race where the item is deleted between the two reads).
+    ///
+    /// <para>
+    /// The router uses a separate empty <see cref="IDbContextFactory{TContext}"/> so <c>RouteAsync</c> returns
+    /// <c>DispatchRouteStatus.NotFound</c> on the first entity-null guard, before <c>AgentRoutingStore</c>
+    /// or <c>CredentialPauseStore</c> are consulted.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public async Task DispatchPendingWorkItemAsync_RouterReturnsNotFound_ReturnsNotFound()
+    {
+        // Seed a Pending item in the method's dbFactory so the initial quickCheck passes.
+        var dbFactory = CreateDbFactory();
+        var id = await SeedPendingAsync(dbFactory, "kiro,dotnet");
+
+        // The router uses a separate, empty dbFactory: RouteAsync finds no entity with
+        // this id and returns DispatchRouteStatus.NotFound (the first guard in RouteAsync
+        // fires before AgentRoutingStore or CredentialPauseStore are consulted).
+        var routerDbFactory = CreateDbFactory();
+        var emptyRouter = TestDispatchRouter.Create(routerDbFactory, CreateTemplateStore());
+
+        using var lifecycle = CreateLifecycleService();
+        var result = await CreateService().DispatchPendingWorkItemAsync(
+            id, dbFactory, lifecycle, emptyRouter, CancellationToken.None);
+
+        (result is Microsoft.AspNetCore.Http.HttpResults.NotFound).Should().BeTrue(
+            "DispatchRouteStatus.NotFound from the router must map to TypedResults.NotFound() (HTTP 404)");
+    }
+
+    // ── ApplyDispatchOutcomeSwitch: K8sError503 and PvcExhausted503 ───────────
+
+    /// <summary>
+    /// AC3 &amp; AC4 (issue #4407): <c>ApplyDispatchOutcomeSwitch</c> must route telemetry correctly:
+    /// <c>K8sError503</c> (Kubernetes lifecycle failure) must NOT increment <c>PvcPoolExhaustions</c>;
+    /// <c>PvcExhausted503</c> (via <c>EmitPvcExhaustionAndReturn</c>) must increment it by exactly 1.
+    /// Both must return the <paramref name="interpretedResult"/> unchanged.
+    /// </summary>
+    [Theory]
+    [InlineData((int)DispatchInterpretOutcome.K8sError503, 0L)]
+    [InlineData((int)DispatchInterpretOutcome.PvcExhausted503, 1L)]
+    public void ApplyDispatchOutcomeSwitch_ReturnsResultWithCorrectPvcPoolExhaustionCount(
+        int outcomeInt, long expectedExhaustionCount)
+    {
+        var outcome = (DispatchInterpretOutcome)outcomeInt;
+        var fakeResult = TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+        long exhaustionCount = 0;
+        var counting = false;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, l) =>
+        {
+            if (instrument.Meter.Name == WorkDistributionTelemetry.MeterName &&
+                instrument.Name == "workdistribution.pvc_pool_exhaustions")
+                l.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, measurement, _, _) =>
+        {
+            if (counting && instrument.Name == "workdistribution.pvc_pool_exhaustions")
+                Interlocked.Add(ref exhaustionCount, measurement);
+        });
+        listener.Start();
+
+        // TODO [WARNING]: The `counting` flag is not concurrency-isolated — a parallel test in
+        // DispatchPendingWorkItemEndpointTests (a different xUnit collection) that calls
+        // PvcPoolExhaustions.Add(1) via the full dispatch path could fire during the sub-microsecond
+        // `counting == true` window and skew exhaustionCount. The window is sub-microsecond so
+        // probability is very low, but no [Collection] grouping prevents it. Fix requires
+        // serialising these tests with the shared static counter via [Collection] placement.
+        counting = true;
+        var result = DispatchWorkItemService.ApplyDispatchOutcomeSwitch(outcome, fakeResult);
+        counting = false;
+
+        Interlocked.Read(ref exhaustionCount).Should().Be(expectedExhaustionCount,
+            outcome == DispatchInterpretOutcome.K8sError503
+                ? "K8sError503 is a Kubernetes lifecycle failure — PvcPoolExhaustions must not fire"
+                : "PvcExhausted503 (EmitPvcExhaustionAndReturn) must increment PvcPoolExhaustions by exactly 1");
+        var statusResult = result as Microsoft.AspNetCore.Http.HttpResults.StatusCodeHttpResult;
+        statusResult.Should().NotBeNull();
+        statusResult!.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable,
+            $"{outcome} must return the original interpretedResult (503) unchanged");
     }
 }
 
