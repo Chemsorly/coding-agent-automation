@@ -1168,6 +1168,68 @@ public class ChatJobDispatcherTests
         neverFinishes.TrySetResult();
     }
 
+    // ─── 24c. CleanupSession — WatcherCts.Dispose() throws (issue #4406) ─────
+
+    /// <summary>
+    /// Regression guard for issue #4406: the <c>try { entry.WatcherCts.Dispose(); } catch { }</c>
+    /// block in <see cref="ChatJobDispatcher.CleanupSession"/> must absorb any exception thrown by
+    /// <c>Dispose()</c> and allow the method to reach its normal return path.
+    ///
+    /// <para>
+    /// Uses <see cref="ThrowingOnFirstDisposeTokenSource"/> (throws only on the first
+    /// <c>Dispose()</c> call) so that the test method itself can exit cleanly — an unconditional
+    /// throw would re-fire outside <c>CleanupSession</c>'s catch on test teardown, failing the test
+    /// even though the production code behaved correctly.
+    /// </para>
+    ///
+    /// <para>
+    /// A mock <see cref="IChatHeartbeatTracker"/> is injected so that
+    /// <c>DeleteRedisHeartbeatAsync</c> — the only statement after the guarded block — can be
+    /// verified, proving the method continued past the absorption site.
+    /// </para>
+    /// </summary>
+    [Fact]
+    public void CleanupSession_WatcherCtsDisposeThrows_ExceptionAbsorbedAndMethodContinues()
+    {
+        // Arrange
+        var heartbeatTrackerMock = new Mock<IChatHeartbeatTracker>();
+        heartbeatTrackerMock
+            .Setup(t => t.DeleteRedisHeartbeatAsync(It.IsAny<AgentId>()))
+            .Returns(Task.CompletedTask);
+
+        var jobClientMock = CreateJobClientMock();
+        var dispatcher = new ChatJobDispatcher(
+            jobClientMock.Object,
+            CreateHubContextMock().Object,
+            CreateTemplateStore(),
+            AgentStartGateFakes.AllowAll(jobClientMock.Object, TestNamespace),
+            CreateRegistry(),
+            CreateOptions(),
+            Mock.Of<ILogger>(),
+            heartbeatTracker: heartbeatTrackerMock.Object,
+            sessionWatcher: null);
+
+        var agentKey = new AgentId("agent-dispose-throws");
+        var cts = new ThrowingOnFirstDisposeTokenSource();
+        var identity = new ChatJobDispatcher.WatcherIdentity(
+            agentKey, "agent-dispose-throws", TestEncodedSelector, null, null);
+        var entry = new ChatJobDispatcher.WatcherEntry(identity, DateTimeOffset.UtcNow, cts);
+
+        // Act — CleanupSession must absorb the exception from WatcherCts.Dispose() and return normally.
+        var act = () => dispatcher.CleanupSession(agentKey, entry, TestEncodedSelector, "completed");
+
+        // Assert 1: the exception from Dispose() is absorbed — no exception propagates.
+        act.Should().NotThrow(
+            "CleanupSession must absorb any exception from WatcherCts.Dispose() — " +
+            "a finalizer-race must not propagate out of CleanupSession");
+
+        // Assert 2: the method reached its final statement (DeleteRedisHeartbeatAsync) after the guarded block.
+        heartbeatTrackerMock.Verify(
+            t => t.DeleteRedisHeartbeatAsync(agentKey),
+            Times.Once,
+            "CleanupSession must continue past WatcherCts.Dispose() and reach the heartbeat deletion call");
+    }
+
     // ─── 25. TerminateChatSessionAsync — zombie watcher cancelled after grace-period expiry (issue #2143) ─
 
     /// <summary>
@@ -1479,6 +1541,29 @@ public class ChatJobDispatcherTests
 
     // Long enough that the watcher would have idle-killed the session had it missed the keepalive.
     private const int PollsPastIdleTimeout = 12;
+
+    /// <summary>
+    /// Test helper: a <see cref="CancellationTokenSource"/> subclass that throws an
+    /// <see cref="InvalidOperationException"/> on the first <see cref="CancellationTokenSource.Dispose()"/>
+    /// call only. Subsequent calls are no-ops (the base class has already released resources).
+    ///
+    /// <para>
+    /// The one-shot design is mandatory: an unconditional throw would cause the test to fail when
+    /// the test method's own <c>using</c>-block exit fires a second <c>Dispose()</c> outside any
+    /// catch block — even though production code absorbed the first exception correctly.
+    /// </para>
+    /// </summary>
+    private sealed class ThrowingOnFirstDisposeTokenSource : CancellationTokenSource
+    {
+        private int _disposeCount;
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (Interlocked.Exchange(ref _disposeCount, 1) == 0)
+                throw new InvalidOperationException("simulated dispose failure");
+        }
+    }
 
     /// <summary>
     /// Fake clock that drives the chat watcher one poll at a time. Only the watcher creates timers on it,
