@@ -7,7 +7,7 @@ namespace CodingAgent.Web.IntegrationTests.Bff;
 /// <summary>A browser-like client of the BFF: its own cookie jar, which a WebSocket can share.</summary>
 public sealed record BffClient(HttpClient Http, CookieContainer Cookies) : IDisposable
 {
-    public void Dispose() => Http.Dispose();
+    public void Dispose() { Http.Dispose(); GC.SuppressFinalize(this); }
 }
 
 /// <summary>

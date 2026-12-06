@@ -52,7 +52,7 @@ public class GitHubApiRequestMetricsTests : IDisposable
         _listener.Start();
     }
 
-    public void Dispose() => _listener.Dispose();
+    public void Dispose() { _listener.Dispose(); GC.SuppressFinalize(this); }
 
     // ── Success ───────────────────────────────────────────────────────────────
 

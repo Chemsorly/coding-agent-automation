@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using AwesomeAssertions;
 using Moq;
 using CodingAgent.Pipeline.Interfaces;
@@ -67,6 +67,7 @@ public class ThrowLoggingTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_workspacePath, recursive: true); } catch { }
+        GC.SuppressFinalize(this);
     }
 
     // â”€â”€â”€ AgentPhaseExecutor.Analysis: analysis.md too short â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€

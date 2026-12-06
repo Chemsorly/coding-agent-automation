@@ -62,6 +62,7 @@ public sealed class WorkItemFallbackTransitionServiceTests : IDisposable
     {
         using var db = new InMemoryPipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
+        GC.SuppressFinalize(this);
     }
 
     // ── Direct transition ────────────────────────────────────────────────

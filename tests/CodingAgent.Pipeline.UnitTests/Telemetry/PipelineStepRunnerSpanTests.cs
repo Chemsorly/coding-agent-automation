@@ -33,7 +33,7 @@ public class PipelineStepRunnerSpanTests : IDisposable
         ActivitySource.AddActivityListener(_listener);
     }
 
-    public void Dispose() => _listener.Dispose();
+    public void Dispose() { _listener.Dispose(); GC.SuppressFinalize(this); }
 
     [Fact]
     public async Task ExecuteAsync_SingleStep_CreatesNamedStepSpan()

@@ -22,7 +22,7 @@ public sealed class PipelineRunEventMetricsTests : IDisposable
 {
     private readonly TestMeterFactory _factory = new();
 
-    public void Dispose() => _factory.Dispose();
+    public void Dispose() { _factory.Dispose(); GC.SuppressFinalize(this); }
 
     // ── pipeline.run.quality_gate.results ────────────────────────────────────
 

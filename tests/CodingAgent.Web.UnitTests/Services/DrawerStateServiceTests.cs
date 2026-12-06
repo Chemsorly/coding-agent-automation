@@ -8,7 +8,7 @@ public class DrawerStateServiceTests : IDisposable
 {
     private readonly DrawerStateService<string> _sut = CreateStringDrawer();
 
-    public void Dispose() => _sut.Dispose();
+    public void Dispose() { _sut.Dispose(); GC.SuppressFinalize(this); }
 
     private static PipelineJobTemplate MakeTemplate(string id = "t-1", string name = "Test") =>
         new() { Id = id, Name = name, IssueProviderId = "ip-1", RepoProviderId = "rp-1" };

@@ -25,6 +25,7 @@ public class WriteSteeringStepTests : IDisposable
     {
         if (Directory.Exists(_tempDir))
             Directory.Delete(_tempDir, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     // ── No-op scenarios ─────────────────────────────────────────────────

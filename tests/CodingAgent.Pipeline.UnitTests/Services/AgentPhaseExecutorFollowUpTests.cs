@@ -59,6 +59,7 @@ public class AgentPhaseExecutorFollowUpTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_workspacePath, recursive: true); } catch { }
+        GC.SuppressFinalize(this);
     }
 
     private AgentPhaseContext BuildContext() => new()

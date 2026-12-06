@@ -46,6 +46,7 @@ public sealed class HostTelemetryTests : IDisposable
     {
         Environment.SetEnvironmentVariable("OTEL_SERVICE_NAME", _originalServiceName);
         Environment.SetEnvironmentVariable("SERVICE_VERSION", _originalServiceVersion);
+        GC.SuppressFinalize(this);
     }
 
     // ── Tracing ───────────────────────────────────────────────────────────────

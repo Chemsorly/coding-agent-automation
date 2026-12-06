@@ -24,6 +24,7 @@ public sealed class AgentSerilogConfigurationTests : IDisposable
     public void Dispose()
     {
         Console.SetOut(_originalOut);
+        GC.SuppressFinalize(this);
     }
 
     // Serilog.Core.Logger (the concrete type returned by LoggerConfiguration.CreateLogger())

@@ -51,7 +51,7 @@ public class VerifyBaselineStepSpanTests : IDisposable
             .Returns(Task.CompletedTask);
     }
 
-    public void Dispose() => _listener.Dispose();
+    public void Dispose() { _listener.Dispose(); GC.SuppressFinalize(this); }
 
     /// <summary>Runs the step and then the wait that follows it in the pipeline, so the span is stopped.</summary>
     private async Task ExecuteAndAwaitBaselineAsync(PipelineStepContext context)

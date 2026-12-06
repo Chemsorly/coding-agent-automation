@@ -36,7 +36,7 @@ public class BrainInboxPoisonedCloneTests : IDisposable
         _sut = new BrainSyncService(_updateService, _logger);
     }
 
-    public void Dispose() => _fixture.Dispose();
+    public void Dispose() { _fixture.Dispose(); GC.SuppressFinalize(this); }
 
     [Theory]
     [InlineData("agent_commit_only")]

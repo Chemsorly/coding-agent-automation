@@ -25,6 +25,7 @@ public class RefactoringProposalValidatorTests : IDisposable
     {
         if (Directory.Exists(_workspace))
             Directory.Delete(_workspace, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     private static RefactoringProposal Proposal(

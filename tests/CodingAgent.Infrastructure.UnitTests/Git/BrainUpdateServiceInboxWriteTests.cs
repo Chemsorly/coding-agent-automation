@@ -29,7 +29,7 @@ public class BrainUpdateServiceInboxWriteTests : IDisposable
         _sut = new BrainUpdateService(new LoggerConfiguration().CreateLogger());
     }
 
-    public void Dispose() => _fixture.Dispose();
+    public void Dispose() { _fixture.Dispose(); GC.SuppressFinalize(this); }
 
     // ── Happy paths ───────────────────────────────────────────────────────────
 

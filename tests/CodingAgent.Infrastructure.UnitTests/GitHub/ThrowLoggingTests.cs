@@ -32,6 +32,7 @@ public class ThrowLoggingTests : IDisposable
     public void Dispose()
     {
         Log.Logger = _previousLogger;
+        GC.SuppressFinalize(this);
     }
 
     #region ParseIssueIdentifier logging
