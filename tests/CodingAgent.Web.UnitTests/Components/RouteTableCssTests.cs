@@ -131,7 +131,19 @@ public partial class RouteTableCssTests
         lines.Should().Be(1);
     }
 
-    // Every declaration of every rule whose selector list names this selector (".cockpit .route-table" has two rules).
+    [Fact]
+    public void TheRouteTableBaseRule_ExistsExactlyOnce()
+    {
+        // Guards against re-introducing the S4666 duplicate-selector violation (issue #4426).
+        // Counts lines where the base selector ".cockpit .route-table {" starts the rule; this
+        // excludes descendant-selector lines such as ".cockpit .route-table th:nth-child(1) {".
+        var lines = RawCss.Value.Split('\n').Count(line =>
+            line.TrimStart().StartsWith(".cockpit .route-table {", StringComparison.Ordinal));
+
+        lines.Should().Be(1, "the two original .cockpit .route-table { } blocks were merged; a second block re-introduces the S4666 violation");
+    }
+
+    // Every declaration of every rule whose selector list names this selector.
     private static Dictionary<string, string> Declarations(string selector)
     {
         var wanted = Normalize(selector);

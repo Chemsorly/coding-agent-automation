@@ -136,7 +136,7 @@ select option { background: var(--surface); color: var(--text); }
     border-radius: var(--radius);
     cursor: pointer;
     font-size: 0.85rem;
-    transition: all 0.2s;
+    transition: background 0.2s, color 0.2s, border-color 0.2s, opacity 0.2s;
     border: none;
     background: transparent;
 }
