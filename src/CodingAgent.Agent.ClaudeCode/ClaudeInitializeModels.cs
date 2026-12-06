@@ -33,18 +33,9 @@ public static class ClaudeInitializeModels
         if (string.IsNullOrWhiteSpace(line) || !line.Contains("control_response", StringComparison.Ordinal))
             return null;
 
-        JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(line);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-
-        using (doc)
-        {
+            using var doc = JsonDocument.Parse(line);
             var root = doc.RootElement;
             if (root.ValueKind != JsonValueKind.Object
                 || Text(root, "type") != "control_response"
@@ -64,6 +55,10 @@ public static class ClaudeInitializeModels
                 throw new AgentModelListException(NoCredentialText);
 
             return Models(answer);
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 

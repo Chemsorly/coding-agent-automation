@@ -71,19 +71,9 @@ public static class SubIssueFileParser
 
     private static SubIssueProposal? ParseAndValidate(string json, string fileName, ILogger logger)
     {
-        JsonDocument doc;
         try
         {
-            doc = JsonDocument.Parse(json);
-        }
-        catch (JsonException ex)
-        {
-            logger.Warning(ex, "Invalid JSON in sub-issue file {FileName}: {Error}", fileName, ex.Message);
-            return null;
-        }
-
-        using (doc)
-        {
+            using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
             if (root.ValueKind != JsonValueKind.Object)
@@ -114,6 +104,11 @@ public static class SubIssueFileParser
                 Labels = labels,
                 TargetRepository = targetRepository
             };
+        }
+        catch (JsonException ex)
+        {
+            logger.Warning(ex, "Invalid JSON in sub-issue file {FileName}: {Error}", fileName, ex.Message);
+            return null;
         }
     }
 

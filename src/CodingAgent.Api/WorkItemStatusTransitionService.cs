@@ -649,7 +649,7 @@ public sealed partial class WorkItemStatusTransitionService
     {
         if (value is null) return null;
         if (Enum.TryParse<FailureReason>(value, ignoreCase: true, out var parsed)
-            && Enum.IsDefined(typeof(FailureReason), parsed))
+            && Enum.IsDefined<FailureReason>(parsed))
             return parsed;
         return null;
     }

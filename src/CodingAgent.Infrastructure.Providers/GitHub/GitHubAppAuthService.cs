@@ -105,7 +105,7 @@ public sealed class GitHubAppAuthService
         }
     }
 
-    private static IGitHubClient DefaultClientFactory(string jwt, Uri apiUri)
+    private static GitHubClient DefaultClientFactory(string jwt, Uri apiUri)
     {
         return new GitHubClient(
             GitHubClientProvider.AppProductHeader,

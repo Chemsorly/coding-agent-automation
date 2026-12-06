@@ -601,7 +601,7 @@ public sealed partial class PipelineRun
 #pragma warning restore CS0618
 
     /// <summary>Flattens a quality-gate report into slim per-gate (name, passed) outcomes for the summary.</summary>
-    private static IReadOnlyList<GateOutcome> FlattenQualityGates(QualityGateReport report)
+    private static List<GateOutcome> FlattenQualityGates(QualityGateReport report)
     {
         var outcomes = new List<GateOutcome>();
         if (report.QgcResults.Count > 0)

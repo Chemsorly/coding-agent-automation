@@ -29,19 +29,10 @@ public static class OpenCodeConfigModels
     public static IReadOnlyList<AgentModelInfo> Parse(string json)
     {
         ArgumentNullException.ThrowIfNull(json);
-        JsonDocument doc;
+        var models = new List<AgentModelInfo>();
         try
         {
-            doc = JsonDocument.Parse(json, ReadOptions);
-        }
-        catch (JsonException)
-        {
-            throw new AgentModelListException(InvalidJsonText);
-        }
-
-        var models = new List<AgentModelInfo>();
-        using (doc)
-        {
+            using var doc = JsonDocument.Parse(json, ReadOptions);
             if (doc.RootElement.ValueKind == JsonValueKind.Object
                 && doc.RootElement.TryGetProperty("provider", out var providers)
                 && providers.ValueKind == JsonValueKind.Object)
@@ -49,6 +40,10 @@ public static class OpenCodeConfigModels
                 foreach (var provider in providers.EnumerateObject())
                     AddModels(models, provider);
             }
+        }
+        catch (JsonException)
+        {
+            throw new AgentModelListException(InvalidJsonText);
         }
 
         if (models.Count == 0)

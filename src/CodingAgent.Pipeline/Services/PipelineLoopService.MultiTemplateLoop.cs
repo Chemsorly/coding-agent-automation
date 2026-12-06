@@ -223,7 +223,8 @@ public sealed partial class PipelineLoopService
     /// </list>
     /// </para>
     /// </summary>
-    internal static IReadOnlyDictionary<string, HashSet<string>> BuildEligibilityMap(
+    // TODO [WARNING] Test code (via InternalsVisibleTo) can now call Add/Remove on the outer map; the previous IReadOnlyDictionary<> compile-time guard against mutation of the returned container is gone.
+    internal static Dictionary<string, HashSet<string>> BuildEligibilityMap(
         IReadOnlyList<PipelineJobTemplate> pollableTemplates,
         Dictionary<string, List<IssueSummary>> issueQueues,
         IReadOnlyDictionary<string, int>? failuresBefore = null,
@@ -253,7 +254,8 @@ public sealed partial class PipelineLoopService
     /// as a genuine empty set, not missing data.
     /// </para>
     /// </summary>
-    internal static IReadOnlyDictionary<string, HashSet<string>> BuildPrEligibilityMap(
+    // TODO [WARNING] Same as BuildEligibilityMap: test code can now Add/Remove on the returned outer map; the IReadOnlyDictionary<> compile-time guard against mutation is gone.
+    internal static Dictionary<string, HashSet<string>> BuildPrEligibilityMap(
         IReadOnlyList<PipelineJobTemplate> pollableTemplates,
         Dictionary<string, List<PullRequestSummary>> prQueues,
         IReadOnlyDictionary<string, int>? failuresBefore = null,
@@ -289,7 +291,7 @@ public sealed partial class PipelineLoopService
     /// redundant but harmless.
     /// </para>
     /// </summary>
-    private static IReadOnlyDictionary<string, HashSet<string>> BuildEligibilityMapCore<T>(
+    private static Dictionary<string, HashSet<string>> BuildEligibilityMapCore<T>(
         IReadOnlyList<PipelineJobTemplate> pollableTemplates,
         Dictionary<string, List<T>> queues,
         Func<T, string> getIdentifier,
@@ -939,7 +941,8 @@ public sealed partial class PipelineLoopService
     /// Skips disabled projects entirely. Skips missing template IDs with a warning.
     /// Only includes templates that are individually enabled.
     /// </summary>
-    internal IReadOnlyList<(PipelineJobTemplate Template, PipelineProject Project)> FlattenTemplates(
+    // TODO [WARNING] Test code (via InternalsVisibleTo) can now append dummy tuples or truncate the returned list; the IReadOnlyList<> compile-time guard against mutation is gone.
+    internal List<(PipelineJobTemplate Template, PipelineProject Project)> FlattenTemplates(
         IReadOnlyList<PipelineProject> projects,
         IReadOnlyList<PipelineJobTemplate> templates)
     {

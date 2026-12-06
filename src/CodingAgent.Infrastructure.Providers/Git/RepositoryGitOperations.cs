@@ -119,7 +119,8 @@ internal static class RepositoryGitOperations
         });
     }
 
-    public static IReadOnlyList<string> CommitAll(
+    // TODO [WARNING] Callers using var inference now receive a mutable List<string> and can call Add/Remove/Clear on the result — operations that were previously a compile error against IReadOnlyList<string>. SharedRepositoryOperations.CommitAllAsync preserves the read-only contract via Task.Run<IReadOnlyList<string>>(...); direct callers of CommitAll lose that guarantee.
+    public static List<string> CommitAll(
         WorkspacePath workspacePath, string message,
         IReadOnlyList<string>? blacklistedPaths, bool allowEmpty,
         IReadOnlyList<string>? pipelineInjectedPaths = null)
@@ -244,7 +245,7 @@ internal static class RepositoryGitOperations
     /// <paramref name="allowEmpty"/> is false, then creates the commit and returns the list
     /// of unstaged (blacklisted) paths.
     /// </summary>
-    private static IReadOnlyList<string> ValidateStagedCountAndCommit(
+    private static List<string> ValidateStagedCountAndCommit(
         Repository repo,
         WorkspacePath workspacePath,
         string message,
@@ -395,7 +396,8 @@ internal static class RepositoryGitOperations
     /// Returns a SHA-256 fingerprint for every changed or untracked file in the working tree,
     /// excluding any path that starts with one of <paramref name="excludedPaths"/>. Spec 054 DD5.
     /// </summary>
-    public static IReadOnlyDictionary<string, string> GetWorkingTreeFingerprint(
+    // TODO [WARNING] Callers using var inference now receive a mutable Dictionary<string,string> and can call Add/Remove on the returned fingerprint map. SharedRepositoryOperations.GetWorkingTreeFingerprintAsync is protected via an explicit Task.Run<IReadOnlyDictionary<string,string>?> type parameter; direct callers of GetWorkingTreeFingerprint lose that compile-time guard.
+    public static Dictionary<string, string> GetWorkingTreeFingerprint(
         string repoPath, IReadOnlyList<string> excludedPaths)
     {
         using var repo = new Repository(repoPath);

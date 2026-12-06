@@ -341,7 +341,7 @@ public partial class KiroCliAgentProvider : IAgentProvider
         return orchestrator.LastRunRateLimited ? AgentErrorCategory.ProviderRateLimit : AgentErrorCategory.None;
     }
 
-    private static IReadOnlyDictionary<string, McpCallCounts>? ToToolCalls(
+    private static Dictionary<string, McpCallCounts>? ToToolCalls(
         IReadOnlyDictionary<string, KiroToolCallCount>? toolCounts)
     {
         if (toolCounts is null || toolCounts.Count == 0) return null;
