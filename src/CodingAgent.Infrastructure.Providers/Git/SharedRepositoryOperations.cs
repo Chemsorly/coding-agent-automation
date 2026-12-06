@@ -26,7 +26,7 @@ internal static class SharedRepositoryOperations
         ArgumentException.ThrowIfNullOrEmpty(workspacePath.Value);
         ArgumentNullException.ThrowIfNull(message);
 
-        return Task.Run(() => RepositoryGitOperations.CommitAll(workspacePath, message, blacklistedPaths, allowEmpty, pipelineInjectedPaths), ct);
+        return Task.Run<IReadOnlyList<string>>(() => RepositoryGitOperations.CommitAll(workspacePath, message, blacklistedPaths, allowEmpty, pipelineInjectedPaths), ct);
     }
 
     [ExcludeFromCodeCoverage]

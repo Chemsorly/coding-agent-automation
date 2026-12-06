@@ -99,7 +99,7 @@ internal static class ApiOrchestrationCoreServiceExtensions
     /// and the resulting <see cref="CodingAgent.Orchestration.Redis.RedisStore"/> instance
     /// is shared across all consumers in the process lifetime.
     /// </remarks>
-    private static IRedisStore? ResolveRedisStoreOrNull(IServiceProvider sp)
+    private static RedisStore? ResolveRedisStoreOrNull(IServiceProvider sp)
     {
         ArgumentNullException.ThrowIfNull(sp);
         var mux = sp.GetService<IConnectionMultiplexer>();

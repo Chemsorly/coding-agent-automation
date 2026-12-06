@@ -395,7 +395,8 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
     /// <see cref="PhaseUsagePayload"/> dictionary suitable for wire serialization.
     /// Returns null when the breakdown is empty.
     /// </summary>
-    internal static IReadOnlyDictionary<string, PhaseUsagePayload>? BuildPhaseBreakdownPayload(
+    // TODO [WARNING] Test code (via InternalsVisibleTo) can now Add/Remove entries on the returned dictionary before serialization, producing a silently wrong payload. The method constructs a fresh copy via ToDictionary so mutations do not corrupt the source ConcurrentDictionary, but the caller-side compile-time guard against mutation is gone.
+    internal static Dictionary<string, PhaseUsagePayload>? BuildPhaseBreakdownPayload(
         System.Collections.Concurrent.ConcurrentDictionary<string, PhaseUsage> breakdown)
     {
         if (breakdown.IsEmpty)

@@ -131,7 +131,7 @@ internal sealed class GitLabClientProvider : IAsyncDisposable
     /// Creates a new <see cref="GitLabClient"/> with retry disabled (Polly is the sole retry controller)
     /// and a custom user agent.
     /// </summary>
-    private static IGitLabClient CreateClient(string apiUrl, string token)
+    private static GitLabClient CreateClient(string apiUrl, string token)
     {
         var options = new RequestOptions(retryCount: 0, retryInterval: TimeSpan.Zero)
         {

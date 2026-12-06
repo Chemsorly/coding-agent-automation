@@ -10,6 +10,7 @@ using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using CodingAgent.Pipeline.Telemetry;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.EntityFrameworkCore;
 using Serilog;
 
@@ -122,7 +123,7 @@ internal sealed class DispatchWorkItemService
     /// <returns>
     /// A non-null <see cref="IResult"/> if the gate fires; <c>null</c> when it passes.
     /// </returns>
-    internal IResult? ApplyGates( // NOSONAR S2325 — instance API: callers and tests use an instance
+    internal StatusCodeHttpResult? ApplyGates( // NOSONAR S2325 — instance API: callers and tests use an instance
         string sanitizedSelector,
         PvcAvailabilityResult pvcResult,
         bool isKiroAgent,
@@ -156,7 +157,7 @@ internal sealed class DispatchWorkItemService
     /// Returns the shared <c>"A live work item already exists for this issue."</c>
     /// <see cref="IResult"/>: <c>POST /api/work-items</c> answers it when the issue already has live work.
     /// </summary>
-    internal static IResult HandleUniqueViolationFallback()
+    internal static Conflict<string> HandleUniqueViolationFallback()
         => TypedResults.Conflict("A live work item already exists for this issue.");
 
     // ── Dispatch lifecycle executor ──────────────────────────────────────────────
@@ -543,7 +544,7 @@ internal sealed class DispatchWorkItemService
         return r;
     }
 
-    private static IResult DispatchSuccessFallThrough()
+    private static Ok<DispatchPendingResponse> DispatchSuccessFallThrough()
     {
         WorkDistributionTelemetry.RecordDispatchAttempt("dispatched", "none");
         return TypedResults.Ok(new DispatchPendingResponse(true, "none"));
