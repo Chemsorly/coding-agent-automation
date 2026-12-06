@@ -156,5 +156,6 @@ public class IntegrationTestBase : IDisposable
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        GC.SuppressFinalize(this);
     }
 }

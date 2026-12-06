@@ -29,6 +29,7 @@ public sealed class BrainUpdateServiceFallbackLogTests : IDisposable
     {
         _logger.Dispose();
         try { Directory.Delete(_tempDir, recursive: true); } catch { /* cleanup best-effort */ }
+        GC.SuppressFinalize(this);
     }
 
     // ── BuildFallbackLogEntry ───────────────────────────────────────────────────

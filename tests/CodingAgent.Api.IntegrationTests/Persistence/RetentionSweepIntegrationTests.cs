@@ -63,6 +63,7 @@ public class RetentionSweepIntegrationTests : IDisposable
     {
         _sqliteConnection.Close();
         _sqliteConnection.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     // ── PipelineRuns ────────────────────────────────────────────────────

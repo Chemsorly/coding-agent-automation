@@ -36,6 +36,7 @@ public class BrainUpdateServicePushRetryTests : IDisposable
     {
         if (Directory.Exists(_repoPath))
             Directory.Delete(_repoPath, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

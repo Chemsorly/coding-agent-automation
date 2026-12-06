@@ -89,6 +89,7 @@ public sealed class DispatchPipelineEndToEndTests : IDisposable
     {
         using var db = new InMemoryPipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
+        GC.SuppressFinalize(this);
     }
 
     private void SetupMocks()

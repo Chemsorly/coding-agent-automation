@@ -23,6 +23,7 @@ public sealed class KiroSessionContextTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_dir, recursive: true); } catch (IOException) { }
+        GC.SuppressFinalize(this);
     }
 
     private static string Number(double? value) =>

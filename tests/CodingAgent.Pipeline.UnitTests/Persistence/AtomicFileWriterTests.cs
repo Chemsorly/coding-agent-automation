@@ -17,6 +17,7 @@ public class AtomicFileWriterTests : IDisposable
     {
         if (Directory.Exists(_testDir))
             Directory.Delete(_testDir, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-﻿using CodingAgent.Pipeline;
+using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
@@ -280,6 +280,7 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
     public void Dispose()
     {
         _lifecycle.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     public ValueTask DisposeAsync()

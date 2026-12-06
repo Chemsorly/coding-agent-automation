@@ -53,6 +53,7 @@ public sealed class ApiTelemetryExportTests : IDisposable
         _factory.Dispose();
         _baseFactory.Dispose();
         Environment.SetEnvironmentVariable(KubernetesHostVariable, _previousKubernetesHost);
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

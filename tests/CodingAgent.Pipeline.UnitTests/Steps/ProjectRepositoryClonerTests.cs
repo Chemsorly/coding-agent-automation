@@ -28,6 +28,7 @@ public class ProjectRepositoryClonerTests : IDisposable
         foreach (var file in Directory.EnumerateFiles(_workspacePath, "*", SearchOption.AllDirectories))
             File.SetAttributes(file, FileAttributes.Normal);
         Directory.Delete(_workspacePath, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>A repository the way a token clone leaves it: the token in the remote URL, FETCH_HEAD and the reflog.</summary>

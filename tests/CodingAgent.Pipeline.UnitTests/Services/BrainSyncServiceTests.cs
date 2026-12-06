@@ -28,7 +28,7 @@ public class BrainSyncServiceTests : IDisposable
         _sut = new BrainSyncService(_brainUpdateService.Object, _logger.Object);
     }
 
-    public void Dispose() { }
+    public void Dispose() { GC.SuppressFinalize(this); }
 
     // ── WriteInboxAsync — run field assignments (spec 054, req 6, T6) ────────
 

@@ -73,6 +73,7 @@ public sealed class DbModeLifecycleEndToEndTests : IDisposable
     {
         using var db = new InMemoryPipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
+        GC.SuppressFinalize(this);
     }
 
     #region Group 1: Full dispatch → completion lifecycle

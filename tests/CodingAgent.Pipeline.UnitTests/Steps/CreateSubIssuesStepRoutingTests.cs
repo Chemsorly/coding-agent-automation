@@ -33,6 +33,7 @@ public class CreateSubIssuesStepRoutingTests : IDisposable
     {
         if (Directory.Exists(_workspacePath))
             Directory.Delete(_workspacePath, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     #region ResolveExecutorIssueProviderId — default target of a project epic's sub-issues

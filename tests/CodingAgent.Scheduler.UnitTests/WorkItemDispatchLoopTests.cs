@@ -58,7 +58,7 @@ public sealed class WorkItemDispatchLoopTests : IDisposable
         ActivitySource.AddActivityListener(_activityListener);
     }
 
-    public void Dispose() => _activityListener.Dispose();
+    public void Dispose() { _activityListener.Dispose(); GC.SuppressFinalize(this); }
 
     private WorkItemDispatchLoop CreatePoller()
         => new WorkItemDispatchLoop(

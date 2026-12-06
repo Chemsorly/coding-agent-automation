@@ -43,6 +43,7 @@ public class WriteBrainSkillsStepTests : IDisposable
         foreach (var f in Directory.GetFiles(_tempRoot, "*", SearchOption.AllDirectories))
             File.SetAttributes(f, FileAttributes.Normal);
         Directory.Delete(_tempRoot, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     private PipelineStepContext BuildContext(AgentProviderType providerType, string? brainSkillsText)

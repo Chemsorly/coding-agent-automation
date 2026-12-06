@@ -65,6 +65,7 @@ public class RunEnvironmentSetupStepTests : IDisposable
     {
         _listener.Dispose();
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
+        GC.SuppressFinalize(this);
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
