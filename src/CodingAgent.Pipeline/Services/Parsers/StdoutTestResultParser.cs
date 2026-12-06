@@ -42,8 +42,8 @@ public static class StdoutTestResultParser
             @"Test summary:.*?failed:\s*(\d+).*?succeeded:\s*(\d+).*?skipped:\s*(\d+)",
             RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
         if (!match.Success) return null;
-        var passed  = int.Parse(match.Groups[2].Value);
-        var failed  = int.Parse(match.Groups[1].Value);
+        var passed = int.Parse(match.Groups[2].Value);
+        var failed = int.Parse(match.Groups[1].Value);
         var skipped = int.Parse(match.Groups[3].Value);
         return (passed, failed, skipped);
     }
