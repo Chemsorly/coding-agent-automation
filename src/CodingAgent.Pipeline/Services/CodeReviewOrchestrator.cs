@@ -80,35 +80,8 @@ internal class CodeReviewOrchestrator
                 var iterationFindingsText = iterationFindings.ToString();
                 run.CodeReviewIterationsCompleted++;
 
-                // All-agents-crashed guard: when every dispatched agent failed (crashed), emit a
-                // distinguishable Warning and exit early. This prevents the all-crash scenario from
-                // being silently treated as legitimately clean code (NoFindingsBreak).
-                // Uses return (not break) to skip remaining iterations — a structural crash is
-                // unlikely to resolve in subsequent iterations.
-                // TODO: [WARNING] The condition `crashedCount == agentsRun.Count` relies on agentsRun being
-                // populated unconditionally (including for failed agents) inside DispatchReviewAgentsAsync.
-                // If a future refactor changes agentsRun to exclude failed agents (to match CodeReviewAgentFindings
-                // semantics), both sides of the comparison would be 0 for an all-crash case and the guard would
-                // never fire. The issue's suggested approach used `!run.CodeReviewAgentFindings.Keys.Any(k =>
-                // agentsRun.Contains(k))` as a more robust discriminator. Consider aligning with that pattern.
-                // TODO: [WARNING] This guard only fires when ALL agents crash. A partial-crash scenario where some
-                // agents crash and some succeed with zero findings still exits via DetermineFixPromptAction →
-                // NoFindingsBreak with no crash signal — indistinguishable from legitimately clean code. This is
-                // within scope per issue #2660 (only "all agents crash" is required), but the silent path for
-                // partial failures remains. Track as a separate improvement.
-                if (crashedCount == agentsRun.Count && agentsRun.Count > 0)
-                {
-                    run.CodeReviewAllAgentsFailed = true;
-                    _logger.Warning(
-                        "Pipeline {RunId} code review iteration {Iteration}: all {AgentCount} agents failed — findings unavailable",
-                        run.RunId, i + 1, agentsRun.Count);
-                    context.Callbacks.EmitOutputLine(
-                        $"⚠️ Code review iteration {i + 1}: all review agents failed — no findings produced");
-                    context.Callbacks.NotifyChange();
-                    if (acceptanceTask is not null && await acceptanceTask is { } unusedAcceptanceResult)
-                        run.AccumulateTokenUsage(unusedAcceptanceResult, phase: "acceptance_criteria");
+                if (await HandleAllAgentsCrashAsync(context, run, i, agentsRun, crashedCount, acceptanceTask))
                     return;
-                }
 
                 // Run acceptance criteria check on every iteration so the report reflects current code state
                 if (config.AcceptanceCriteriaEnabled)
@@ -147,6 +120,49 @@ internal class CodeReviewOrchestrator
                 break;
             }
         }
+    }
+
+    /// <summary>
+    /// Handles the all-agents-crashed guard. When every dispatched agent failed, emits a warning
+    /// and returns true to signal the caller should return early. Otherwise returns false.
+    /// </summary>
+    private async Task<bool> HandleAllAgentsCrashAsync(
+        AgentPhaseContext context,
+        PipelineRun run,
+        int i,
+        List<string> agentsRun,
+        int crashedCount,
+        Task<AgentResult?>? acceptanceTask)
+    {
+        // All-agents-crashed guard: when every dispatched agent failed (crashed), emit a
+        // distinguishable Warning and exit early. This prevents the all-crash scenario from
+        // being silently treated as legitimately clean code (NoFindingsBreak).
+        // Uses return (not break) to skip remaining iterations — a structural crash is
+        // unlikely to resolve in subsequent iterations.
+        // TODO: [WARNING] The condition `crashedCount == agentsRun.Count` relies on agentsRun being
+        // populated unconditionally (including for failed agents) inside DispatchReviewAgentsAsync.
+        // If a future refactor changes agentsRun to exclude failed agents (to match CodeReviewAgentFindings
+        // semantics), both sides of the comparison would be 0 for an all-crash case and the guard would
+        // never fire. The issue's suggested approach used `!run.CodeReviewAgentFindings.Keys.Any(k =>
+        // agentsRun.Contains(k))` as a more robust discriminator. Consider aligning with that pattern.
+        // TODO: [WARNING] This guard only fires when ALL agents crash. A partial-crash scenario where some
+        // agents crash and some succeed with zero findings still exits via DetermineFixPromptAction →
+        // NoFindingsBreak with no crash signal — indistinguishable from legitimately clean code. This is
+        // within scope per issue #2660 (only "all agents crash" is required), but the silent path for
+        // partial failures remains. Track as a separate improvement.
+        if (crashedCount != agentsRun.Count || agentsRun.Count == 0)
+            return false;
+
+        run.CodeReviewAllAgentsFailed = true;
+        _logger.Warning(
+            "Pipeline {RunId} code review iteration {Iteration}: all {AgentCount} agents failed — findings unavailable",
+            run.RunId, i + 1, agentsRun.Count);
+        context.Callbacks.EmitOutputLine(
+            $"⚠️ Code review iteration {i + 1}: all review agents failed — no findings produced");
+        context.Callbacks.NotifyChange();
+        if (acceptanceTask is not null && await acceptanceTask is { } unusedAcceptanceResult)
+            run.AccumulateTokenUsage(unusedAcceptanceResult, phase: "acceptance_criteria");
+        return true;
     }
 
     /// <summary>

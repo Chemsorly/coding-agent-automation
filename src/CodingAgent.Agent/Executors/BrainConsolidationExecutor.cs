@@ -68,124 +68,23 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
 
         return await WrapWithCancellationHandlingAsync(job.JobId, async () =>
         {
-            // 1. Clone brain repo
-            TransitionTo(PipelineStep.CloningRepository);
-            Directory.CreateDirectory(workspacePath);
-            Logger.Information("Cloning brain repo for consolidation run {RunId} into {Workspace}", // NOSONAR S6664 — one progress log per consolidation phase
-                job.JobId, workspacePath);
-
-            await RunWithTracingAsync("BrainConsolidation.Clone", job.JobId, async _ =>
-            {
-                await brainProvider.CloneAsync(workspacePath, ct);
-            });
-
-            // 1b. Archive v1 content (spec 054, Task 7A.2)
-            try
-            {
-                var trackedFiles = (await _brainUpdateService.ListTrackedFilesAsync(workspacePath, ct))
-                    .Select(p =>
-                    {
-                        string? firstLine = null;
-                        var full = Path.Combine(workspacePath, p.Replace('/', Path.DirectorySeparatorChar));
-                        try
-                        {
-                            ct.ThrowIfCancellationRequested();
-                            using var sr = new System.IO.StreamReader(full, new System.Text.UTF8Encoding(false, true));
-                            firstLine = sr.ReadLine();
-                        }
-                        catch (OperationCanceledException) { throw; }
-                        catch (Exception ex) { Logger.Warning(ex, "Failed to read brain file {Path}", full); }
-                        return new CodingAgent.Pipeline.Brain.BrainTrackedFile(p, firstLine);
-                    }).ToList();
-
-                var moves = CodingAgent.Pipeline.Brain.BrainV1Archiver.Plan(trackedFiles);
-                foreach (var move in moves)
-                {
-                    var from = Path.Combine(workspacePath, move.From.Replace('/', Path.DirectorySeparatorChar));
-                    var to = Path.Combine(workspacePath, move.To.Replace('/', Path.DirectorySeparatorChar));
-                    Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-                    File.Move(from, to, overwrite: true);
-                }
-
-                var readmePath = Path.Combine(workspacePath, "README.md");
-                var readmeContent = CodingAgent.Pipeline.Brain.BrainReadmeTemplate.Text;
-                if (!File.Exists(readmePath) || await File.ReadAllTextAsync(readmePath, ct) != readmeContent)
-                    await File.WriteAllTextAsync(readmePath, readmeContent, new System.Text.UTF8Encoding(false), ct);
-
-                if (moves.Count > 0)
-                {
-                    await brainProvider.CommitAllAsync(workspacePath, CodingAgent.Pipeline.Brain.BrainLayout.ArchiveCommitMessage, ct);
-                    Logger.Information("Brain consolidation archived {Count} v1 files for run {RunId}", moves.Count, job.JobId);
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Logger.Warning(ex, "Brain archive step failed for run {RunId}, continuing", job.JobId);
-            }
+            // 1. Clone brain repo and archive v1 content
+            await CloneAndArchiveBrainAsync(job, brainProvider, workspacePath, ct);
 
             // 2. Write review input (spec 054, Task 7A.3)
             var reviewInputWriter = new BrainReviewInputWriter(_brainUpdateService, Logger);
             await reviewInputWriter.WriteAsync(workspacePath, job.BrainGroup, ct);
 
-            // 3. Build prompt
-            TransitionTo(PipelineStep.ConsolidatingKnowledge);
-            var prompt = ConsolidationPromptBuilder.BuildBrainReviewPrompt();
-
             // 3. Execute agent
+            TransitionTo(PipelineStep.ConsolidatingKnowledge);
             Logger.Information("Executing brain consolidation agent for run {RunId}", job.JobId);
-            AgentResult agentResult;
-            ConsolidationJobResult? failure;
-            (agentResult, failure) = await RunWithTracingAsync("BrainConsolidation.AgentExecution", job.JobId, async _ =>
-            {
-                return await ExecuteAgentAndCheckAsync(
-                    agentProvider,
-                    new AgentRequest
-                    {
-                        Prompt = prompt,
-                        WorkspacePath = workspacePath,
-                        Timeout = job.PipelineConfiguration.AgentTimeout
-                    },
-                    job.JobId,
-                    ct,
-                    onOutputLine,
-                    "brain_consolidation",
-                    providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay);
-            });
-
-            if (failure is not null) return failure;
+            var (agentResult, agentFailure) = await RunConsolidationAgentAsync(job, agentProvider, workspacePath, onOutputLine, ct);
+            if (agentFailure is not null) return agentFailure;
 
             // 4. Diff summary and adversarial review
-            AdversarialReviewResult? reviewResult = null;
-
-            // 4a. Diff summary (wrapped for error isolation)
             TransitionTo(PipelineStep.ReviewingBrainChanges);
-            var (skipReview, diffSummaryTokenUsage) = await TryGenerateDiffSummaryAsync(
-                job, agentProvider, workspacePath, onOutputLine, ct);
-
-            // 4b. Review step (only if diff summary succeeded)
-            if (!skipReview)
-            {
-                reviewResult = await RunWithTracingAsync("BrainConsolidation.AdversarialReview", job.JobId, async _ =>
-                {
-                    return await AdversarialReviewHelper.ExecuteReviewAsync(
-                        agentProvider,
-                        workspacePath,
-                        new AdversarialReviewPrompts(
-                            ConsolidationPromptBuilder.BuildBrainConsolidationReviewPrompt(),
-                            ConsolidationPromptBuilder.BuildBrainConsolidationRefinementPrompt(),
-                            AgentWorkspacePaths.BrainConsolidationReviewFilePath),
-                        new AdversarialReviewConfig
-                        {
-                            Enabled = job.PipelineConfiguration.BrainConsolidationReviewEnabled,
-                            AgentTimeout = job.PipelineConfiguration.AgentTimeout
-                        },
-                        onOutputLine,
-                        Logger,
-                        ct,
-                        executeAgent: (r, _, c) => ExecuteWithProviderRetryAsync(
-                            agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, c, onOutputLine));
-                });
-            }
+            var (skipReview, diffSummaryTokenUsage) = await TryGenerateDiffSummaryAsync(job, agentProvider, workspacePath, onOutputLine, ct);
+            var reviewResult = await RunAdversarialReviewPhaseAsync(job, agentProvider, workspacePath, skipReview, onOutputLine, ct);
 
             // 5. Capture token usage (preserved regardless of subsequent step outcomes)
             RecordUsage(diffSummaryTokenUsage, "brain_diff_summary");
@@ -198,57 +97,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             var refinementTokenUsage = reviewResult?.RefinementTokenUsage;
 
             // 6. Validate and record review outcome (spec 054, Task 7B)
-            string? reviewRefusalReason = null;
-            BrainConsolidationOutcome? reviewOutcome = null;
-            try
-            {
-                var summaryPath = Path.Combine(workspacePath, CodingAgent.Pipeline.AgentWorkspacePaths.BrainReviewSummaryFilePath);
-                var summaryJson = File.Exists(summaryPath) ? await File.ReadAllTextAsync(summaryPath, ct) : null;
-                var parseResult = CodingAgent.Pipeline.Brain.BrainReviewSummaryParser.Parse(summaryJson);
-                if (parseResult.Summary is not null)
-                {
-                    reviewOutcome = CodingAgent.Pipeline.Brain.BrainReviewSummaryParser.ToOutcome(parseResult.Summary);
-                    reviewOutcome = CodingAgent.Pipeline.Brain.BrainReviewSummaryParser.Cap(reviewOutcome);
-                }
-
-                // Validate the working-tree changes
-                var changes = _brainUpdateService.GetWorkingTreeChanges(workspacePath);
-                var trackedFiles = await _brainUpdateService.ListTrackedFilesAsync(workspacePath, ct);
-                var headContents = trackedFiles.ToDictionary(
-                    p => p,
-                    p => _brainUpdateService.ReadFileAtHead(workspacePath, p),
-                    StringComparer.Ordinal);
-                var newContents = new Dictionary<string, string?>(StringComparer.Ordinal);
-                foreach (var c in changes)
-                {
-                    if (c.Kind == CodingAgent.Pipeline.Models.BrainPathChangeKind.Deleted)
-                    {
-                        newContents[c.Path] = null;
-                        continue;
-                    }
-                    var fullChangedPath = Path.Combine(workspacePath, c.Path.Replace('/', Path.DirectorySeparatorChar));
-                    newContents[c.Path] = File.Exists(fullChangedPath)
-                        ? await File.ReadAllTextAsync(fullChangedPath, ct)
-                        : null;
-                }
-
-                var validationInput = new CodingAgent.Pipeline.Brain.BrainReviewValidationInput(
-                    changes, headContents, newContents,
-                    GroupRepositoryNames: job.BrainGroup?.Select(m => m.RepositoryShortName).ToList() ?? [],
-                    SummaryJson: summaryJson);
-                var validation = CodingAgent.Pipeline.Brain.BrainReviewValidator.Validate(validationInput);
-                if (!validation.IsValid)
-                {
-                    reviewRefusalReason = validation.Reason;
-                    Logger.Warning("Brain review validation refused for run {RunId}: {Reason} ({Detail})",
-                        job.JobId, validation.Reason, validation.Detail);
-                }
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                Logger.Warning(ex, "Brain review validation failed for run {RunId}, continuing", job.JobId);
-            }
+            var (reviewRefusalReason, reviewOutcome) = await ValidateBrainReviewAsync(job, workspacePath, ct);
 
             // A refused review changes nothing: no commit, no push, and the inbox stays for a later run.
             if (reviewRefusalReason is not null)
@@ -265,74 +114,10 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                 };
             }
 
-            // 7. Commit all changes (AFTER review/refinement completes)
-            TransitionTo(PipelineStep.PushingBrainChanges);
-            Logger.Information("Committing brain consolidation changes for run {RunId}", job.JobId);
-            var commitMessage = CodingAgent.Pipeline.Brain.BrainLayout.ReviewCommitMessage(job.JobId);
-            using (var commitActivity = PipelineTelemetry.ActivitySource.StartActivity("BrainConsolidation.Commit"))
-            {
-                commitActivity?.SetTag("pipeline.run_id", job.JobId);
-                try
-                {
-                    await brainProvider.CommitAllAsync(workspacePath, commitMessage, ct);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    commitActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                    commitActivity?.AddException(ex);
-                    Logger.Error(ex, "Commit failed for brain consolidation run {RunId}: {Message}", job.JobId, ex.Message);
-                    return new ConsolidationJobResult
-                    {
-                        JobId = job.JobId,
-                        Success = false,
-                        ErrorMessage = $"Commit failed: {ex.Message}",
-                        DiffSummaryTokenUsage = diffSummaryTokenUsage,
-                        ReviewTokenUsage = reviewTokenUsage,
-                        RefinementTokenUsage = refinementTokenUsage
-                    };
-                }
-            }
-
-            // 7. Push to base branch. Many repositories feed one brain, so their runs may have pushed
-            //    lessons since the clone; the push then merges those lines in instead of failing.
-            Logger.Information("Pushing brain consolidation changes for run {RunId}", job.JobId);
-            int pushAttempts;
-            using (var pushActivity = PipelineTelemetry.ActivitySource.StartActivity("BrainConsolidation.Push"))
-            {
-                pushActivity?.SetTag("pipeline.run_id", job.JobId);
-                try
-                {
-                    pushAttempts = await _brainUpdateService.PushConsolidationAsync(
-                        workspacePath, commitMessage, brainProvider, ct, job.PipelineConfiguration.BrainPushMaxRetries);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    pushActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
-                    pushActivity?.AddException(ex);
-                    Logger.Error(ex, "Push failed for brain consolidation run {RunId}: {Message}", job.JobId, ex.Message);
-                    return new ConsolidationJobResult
-                    {
-                        JobId = job.JobId,
-                        Success = false,
-                        ErrorMessage = $"Push failed: {ex.Message}",
-                        DiffSummaryTokenUsage = diffSummaryTokenUsage,
-                        ReviewTokenUsage = reviewTokenUsage,
-                        RefinementTokenUsage = refinementTokenUsage
-                    };
-                }
-            }
-
-            // Read the SHA of the commit that was just pushed. Failure here must never fail the run.
-            string? pushedSha = null;
-            try
-            {
-                pushedSha = await brainProvider.GetHeadCommitShaAsync(workspacePath, ct);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Logger.Warning(ex, "Could not read the pushed brain commit for run {RunId}", job.JobId);
-            }
-            if (string.IsNullOrEmpty(pushedSha)) pushedSha = null;
+            // 7. Commit and push
+            var (pushAttempts, pushedSha, pushFailure) = await CommitAndPushBrainAsync(
+                job, brainProvider, workspacePath, diffSummaryTokenUsage, reviewTokenUsage, refinementTokenUsage, ct);
+            if (pushFailure is not null) return pushFailure;
 
             // 8. Parse metrics from agent output
             var responseText = string.Join("\n", agentResult.OutputLines);
@@ -367,6 +152,284 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                 }
             };
         }, ct);
+    }
+
+    /// <summary>
+    /// Step 1: Clones the brain repo and archives any v1 content (spec 054, Task 7A.2).
+    /// Non-fatal for the archive step — failures are logged as warnings and the run continues.
+    /// </summary>
+    private async Task CloneAndArchiveBrainAsync(
+        ConsolidationJobMessage job,
+        IRepositoryProvider brainProvider,
+        string workspacePath,
+        CancellationToken ct)
+    {
+        TransitionTo(PipelineStep.CloningRepository);
+        Directory.CreateDirectory(workspacePath);
+        Logger.Information("Cloning brain repo for consolidation run {RunId} into {Workspace}", // NOSONAR S6664 — one progress log per consolidation phase
+            job.JobId, workspacePath);
+
+        await RunWithTracingAsync("BrainConsolidation.Clone", job.JobId, async _ =>
+        {
+            await brainProvider.CloneAsync(workspacePath, ct);
+        });
+
+        // Archive v1 content
+        try
+        {
+            var trackedFiles = (await _brainUpdateService.ListTrackedFilesAsync(workspacePath, ct))
+                .Select(p =>
+                {
+                    string? firstLine = null;
+                    var full = Path.Combine(workspacePath, p.Replace('/', Path.DirectorySeparatorChar));
+                    try
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        using var sr = new System.IO.StreamReader(full, new System.Text.UTF8Encoding(false, true));
+                        firstLine = sr.ReadLine();
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex) { Logger.Warning(ex, "Failed to read brain file {Path}", full); }
+                    return new CodingAgent.Pipeline.Brain.BrainTrackedFile(p, firstLine);
+                }).ToList();
+
+            var moves = CodingAgent.Pipeline.Brain.BrainV1Archiver.Plan(trackedFiles);
+            foreach (var move in moves)
+            {
+                var from = Path.Combine(workspacePath, move.From.Replace('/', Path.DirectorySeparatorChar));
+                var to = Path.Combine(workspacePath, move.To.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                File.Move(from, to, overwrite: true);
+            }
+
+            var readmePath = Path.Combine(workspacePath, "README.md");
+            var readmeContent = CodingAgent.Pipeline.Brain.BrainReadmeTemplate.Text;
+            if (!File.Exists(readmePath) || await File.ReadAllTextAsync(readmePath, ct) != readmeContent)
+                await File.WriteAllTextAsync(readmePath, readmeContent, new System.Text.UTF8Encoding(false), ct);
+
+            if (moves.Count > 0)
+            {
+                await brainProvider.CommitAllAsync(workspacePath, CodingAgent.Pipeline.Brain.BrainLayout.ArchiveCommitMessage, ct);
+                Logger.Information("Brain consolidation archived {Count} v1 files for run {RunId}", moves.Count, job.JobId);
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "Brain archive step failed for run {RunId}, continuing", job.JobId);
+        }
+    }
+
+    /// <summary>
+    /// Step 3: Executes the consolidation agent and returns the result.
+    /// Returns a non-null failure when the agent step fails so the caller can early-return.
+    /// </summary>
+    private async Task<(AgentResult agentResult, ConsolidationJobResult? failure)> RunConsolidationAgentAsync(
+        ConsolidationJobMessage job,
+        IAgentProvider agentProvider,
+        string workspacePath,
+        Action<string>? onOutputLine,
+        CancellationToken ct)
+    {
+        var prompt = ConsolidationPromptBuilder.BuildBrainReviewPrompt();
+        return await RunWithTracingAsync("BrainConsolidation.AgentExecution", job.JobId, async _ =>
+        {
+            return await ExecuteAgentAndCheckAsync(
+                agentProvider,
+                new AgentRequest
+                {
+                    Prompt = prompt,
+                    WorkspacePath = workspacePath,
+                    Timeout = job.PipelineConfiguration.AgentTimeout
+                },
+                job.JobId,
+                ct,
+                onOutputLine,
+                "brain_consolidation",
+                providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay);
+        });
+    }
+
+    /// <summary>
+    /// Step 4b: Runs the adversarial review phase. Returns null when <paramref name="skipReview"/> is true.
+    /// </summary>
+    private async Task<AdversarialReviewResult?> RunAdversarialReviewPhaseAsync(
+        ConsolidationJobMessage job,
+        IAgentProvider agentProvider,
+        string workspacePath,
+        bool skipReview,
+        Action<string>? onOutputLine,
+        CancellationToken ct)
+    {
+        if (skipReview) return null;
+
+        return await RunWithTracingAsync("BrainConsolidation.AdversarialReview", job.JobId, async _ =>
+        {
+            return await AdversarialReviewHelper.ExecuteReviewAsync(
+                agentProvider,
+                workspacePath,
+                new AdversarialReviewPrompts(
+                    ConsolidationPromptBuilder.BuildBrainConsolidationReviewPrompt(),
+                    ConsolidationPromptBuilder.BuildBrainConsolidationRefinementPrompt(),
+                    AgentWorkspacePaths.BrainConsolidationReviewFilePath),
+                new AdversarialReviewConfig
+                {
+                    Enabled = job.PipelineConfiguration.BrainConsolidationReviewEnabled,
+                    AgentTimeout = job.PipelineConfiguration.AgentTimeout
+                },
+                onOutputLine,
+                Logger,
+                ct,
+                executeAgent: (r, _, c) => ExecuteWithProviderRetryAsync(
+                    agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, c, onOutputLine));
+        });
+    }
+
+    /// <summary>
+    /// Step 6: Reads the review summary file, parses it, validates the working-tree changes, and
+    /// returns the refusal reason and outcome. Non-fatal for validation failures: logs and continues.
+    /// </summary>
+    private async Task<(string? refusalReason, BrainConsolidationOutcome? outcome)> ValidateBrainReviewAsync(
+        ConsolidationJobMessage job,
+        string workspacePath,
+        CancellationToken ct)
+    {
+        try
+        {
+            var summaryPath = Path.Combine(workspacePath, CodingAgent.Pipeline.AgentWorkspacePaths.BrainReviewSummaryFilePath);
+            var summaryJson = File.Exists(summaryPath) ? await File.ReadAllTextAsync(summaryPath, ct) : null;
+            var parseResult = CodingAgent.Pipeline.Brain.BrainReviewSummaryParser.Parse(summaryJson);
+            BrainConsolidationOutcome? reviewOutcome = null;
+            if (parseResult.Summary is not null)
+            {
+                reviewOutcome = CodingAgent.Pipeline.Brain.BrainReviewSummaryParser.ToOutcome(parseResult.Summary);
+                reviewOutcome = CodingAgent.Pipeline.Brain.BrainReviewSummaryParser.Cap(reviewOutcome);
+            }
+
+            var changes = _brainUpdateService.GetWorkingTreeChanges(workspacePath);
+            var trackedFiles = await _brainUpdateService.ListTrackedFilesAsync(workspacePath, ct);
+            var headContents = trackedFiles.ToDictionary(
+                p => p,
+                p => _brainUpdateService.ReadFileAtHead(workspacePath, p),
+                StringComparer.Ordinal);
+            var newContents = new Dictionary<string, string?>(StringComparer.Ordinal);
+            foreach (var c in changes)
+            {
+                if (c.Kind == CodingAgent.Pipeline.Models.BrainPathChangeKind.Deleted)
+                {
+                    newContents[c.Path] = null;
+                    continue;
+                }
+                var fullChangedPath = Path.Combine(workspacePath, c.Path.Replace('/', Path.DirectorySeparatorChar));
+                newContents[c.Path] = File.Exists(fullChangedPath)
+                    ? await File.ReadAllTextAsync(fullChangedPath, ct)
+                    : null;
+            }
+
+            var validationInput = new CodingAgent.Pipeline.Brain.BrainReviewValidationInput(
+                changes, headContents, newContents,
+                GroupRepositoryNames: job.BrainGroup?.Select(m => m.RepositoryShortName).ToList() ?? [],
+                SummaryJson: summaryJson);
+            var validation = CodingAgent.Pipeline.Brain.BrainReviewValidator.Validate(validationInput);
+            if (!validation.IsValid)
+            {
+                Logger.Warning("Brain review validation refused for run {RunId}: {Reason} ({Detail})",
+                    job.JobId, validation.Reason, validation.Detail);
+                return (validation.Reason, reviewOutcome);
+            }
+
+            return (null, reviewOutcome);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            Logger.Warning(ex, "Brain review validation failed for run {RunId}, continuing", job.JobId);
+            return (null, null);
+        }
+    }
+
+    /// <summary>
+    /// Steps 7a and 7b: Commits all changes and pushes to the base branch.
+    /// Returns a non-null failure (with token usages populated) when commit or push fails.
+    /// </summary>
+    private async Task<(int pushAttempts, string? pushedSha, ConsolidationJobResult? failure)> CommitAndPushBrainAsync(
+        ConsolidationJobMessage job,
+        IRepositoryProvider brainProvider,
+        string workspacePath,
+        TokenUsage? diffSummaryTokenUsage,
+        TokenUsage? reviewTokenUsage,
+        TokenUsage? refinementTokenUsage,
+        CancellationToken ct)
+    {
+        TransitionTo(PipelineStep.PushingBrainChanges);
+        Logger.Information("Committing brain consolidation changes for run {RunId}", job.JobId);
+        var commitMessage = CodingAgent.Pipeline.Brain.BrainLayout.ReviewCommitMessage(job.JobId);
+
+        using (var commitActivity = PipelineTelemetry.ActivitySource.StartActivity("BrainConsolidation.Commit"))
+        {
+            commitActivity?.SetTag("pipeline.run_id", job.JobId);
+            try
+            {
+                await brainProvider.CommitAllAsync(workspacePath, commitMessage, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                commitActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+                commitActivity?.AddException(ex);
+                Logger.Error(ex, "Commit failed for brain consolidation run {RunId}: {Message}", job.JobId, ex.Message);
+                return (0, null, new ConsolidationJobResult
+                {
+                    JobId = job.JobId,
+                    Success = false,
+                    ErrorMessage = $"Commit failed: {ex.Message}",
+                    DiffSummaryTokenUsage = diffSummaryTokenUsage,
+                    ReviewTokenUsage = reviewTokenUsage,
+                    RefinementTokenUsage = refinementTokenUsage
+                });
+            }
+        }
+
+        // Push to base branch. Many repositories feed one brain, so their runs may have pushed
+        // lessons since the clone; the push then merges those lines in instead of failing.
+        Logger.Information("Pushing brain consolidation changes for run {RunId}", job.JobId);
+        int pushAttempts;
+        using (var pushActivity = PipelineTelemetry.ActivitySource.StartActivity("BrainConsolidation.Push"))
+        {
+            pushActivity?.SetTag("pipeline.run_id", job.JobId);
+            try
+            {
+                pushAttempts = await _brainUpdateService.PushConsolidationAsync(
+                    workspacePath, commitMessage, brainProvider, ct, job.PipelineConfiguration.BrainPushMaxRetries);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                pushActivity?.SetStatus(ActivityStatusCode.Error, ex.Message);
+                pushActivity?.AddException(ex);
+                Logger.Error(ex, "Push failed for brain consolidation run {RunId}: {Message}", job.JobId, ex.Message);
+                return (0, null, new ConsolidationJobResult
+                {
+                    JobId = job.JobId,
+                    Success = false,
+                    ErrorMessage = $"Push failed: {ex.Message}",
+                    DiffSummaryTokenUsage = diffSummaryTokenUsage,
+                    ReviewTokenUsage = reviewTokenUsage,
+                    RefinementTokenUsage = refinementTokenUsage
+                });
+            }
+        }
+
+        // Read the SHA of the commit that was just pushed. Failure here must never fail the run.
+        string? pushedSha = null;
+        try
+        {
+            pushedSha = await brainProvider.GetHeadCommitShaAsync(workspacePath, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "Could not read the pushed brain commit for run {RunId}", job.JobId);
+        }
+        if (string.IsNullOrEmpty(pushedSha)) pushedSha = null;
+
+        return (pushAttempts, pushedSha, null);
     }
 
     /// <summary>

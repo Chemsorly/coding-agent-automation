@@ -119,27 +119,21 @@ public static partial class BrainLineFormat
 
             if (l.StartsWith("## ", StringComparison.Ordinal))
             {
-                seenH2 = true;
-                if (l == "## Most missed" && seenNonMostMissedH2)
-                    mostMissedFirst = false;
-                else if (l != "## Most missed")
-                    seenNonMostMissedH2 = true;
+                ProcessH2Heading(l, ref seenH2, ref seenNonMostMissedH2, ref mostMissedFirst);
                 continue;
             }
 
             if (l.StartsWith("# ", StringComparison.Ordinal))
             {
-                if (title is not null || seenH2)
-                    return new BrainSkillFileCheck(false, ReasonInvalidLine, null, []);
-                title = l[2..];
+                var h1Error = ProcessH1Heading(l, ref title, seenH2);
+                if (h1Error is not null) return h1Error;
                 continue;
             }
 
             if (l.StartsWith("- ", StringComparison.Ordinal))
             {
-                if (!TryParseSkillLine(l, out var sl))
-                    return new BrainSkillFileCheck(false, ReasonInvalidLine, null, []);
-                skillLines.Add(sl);
+                var entryError = ProcessSkillLineEntry(l, skillLines);
+                if (entryError is not null) return entryError;
                 continue;
             }
 
@@ -150,6 +144,31 @@ public static partial class BrainLineFormat
             return new BrainSkillFileCheck(false, ReasonInvalidLine, null, []);
 
         return new BrainSkillFileCheck(true, null, title, skillLines);
+    }
+
+    private static void ProcessH2Heading(string line, ref bool seenH2, ref bool seenNonMostMissedH2, ref bool mostMissedFirst)
+    {
+        seenH2 = true;
+        if (line == "## Most missed" && seenNonMostMissedH2)
+            mostMissedFirst = false;
+        else if (line != "## Most missed")
+            seenNonMostMissedH2 = true;
+    }
+
+    private static BrainSkillFileCheck? ProcessH1Heading(string line, ref string? title, bool seenH2)
+    {
+        if (title is not null || seenH2)
+            return new BrainSkillFileCheck(false, ReasonInvalidLine, null, []);
+        title = line[2..];
+        return null;
+    }
+
+    private static BrainSkillFileCheck? ProcessSkillLineEntry(string line, List<BrainSkillLine> skillLines)
+    {
+        if (!TryParseSkillLine(line, out var sl))
+            return new BrainSkillFileCheck(false, ReasonInvalidLine, null, []);
+        skillLines.Add(sl);
+        return null;
     }
 
     /// <summary>
