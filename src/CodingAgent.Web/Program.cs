@@ -112,6 +112,3 @@ app.ValidateShutdownBudget();
 app.MapApplicationEndpoints();
 
 await app.RunAsync();
-
-// Make Program class accessible for WebApplicationFactory in tests
-public partial class Program { } // NOSONAR S1118 — required for WebApplicationFactory<Program> in integration tests
