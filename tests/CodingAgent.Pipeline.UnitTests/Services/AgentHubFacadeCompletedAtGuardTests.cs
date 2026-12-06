@@ -62,6 +62,7 @@ public sealed class AgentHubFacadeCompletedAtGuardTests : IDisposable
     {
         using var db = new TestPipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

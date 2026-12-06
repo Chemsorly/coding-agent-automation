@@ -61,6 +61,7 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
     {
         // Reset the override so other test classes are not affected.
         DispatchLifecycleService.TestRetryDelayOverride = null;
+        GC.SuppressFinalize(this);
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────────────────────────

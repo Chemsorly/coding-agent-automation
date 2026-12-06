@@ -166,6 +166,7 @@ public class PostgresLoopStateStoreContractTests : LoopStateStoreContractTests
         using var db = new PipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
         base.Dispose();
+        GC.SuppressFinalize(this);
     }
 }
 

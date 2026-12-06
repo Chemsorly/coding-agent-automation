@@ -44,6 +44,7 @@ public sealed class WorkItemCountsServiceAgentCapacityGaugeTests : IDisposable
     {
         RunningField.SetValue(null, null);
         LimitField.SetValue(null, null);
+        GC.SuppressFinalize(this);
     }
 
     private static readonly AgentCapacityStatus Status = new(

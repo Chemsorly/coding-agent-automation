@@ -485,7 +485,9 @@ public sealed class DistributedAgentRegistryServiceTests
         sut.UpdateHeartbeat(new AgentId("agent-1"), DateTimeOffset.UtcNow.AddSeconds(1));
         var secondHeartbeatTask = sut.LastHeartbeatTask;
 
-        var completed = await Task.WhenAny(secondHeartbeatTask, Task.Delay(TimeSpan.FromSeconds(5)));
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var timeoutTask = Task.Delay(-1, cts.Token);
+        var completed = await Task.WhenAny(secondHeartbeatTask, timeoutTask);
         completed.Should().Be(secondHeartbeatTask,
             "the per-agent semaphore must be released in a finally block so a WriteRegistrationAsync " +
             "exception does not permanently block subsequent heartbeats for the same agent");

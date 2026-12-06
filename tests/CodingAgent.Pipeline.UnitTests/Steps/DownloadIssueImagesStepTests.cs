@@ -448,5 +448,6 @@ public class DownloadIssueImagesStepTests : IDisposable
             cts.Dispose();
         (_logger as IDisposable)?.Dispose();
         _imageHandler.Dispose();
+        GC.SuppressFinalize(this);
     }
 }

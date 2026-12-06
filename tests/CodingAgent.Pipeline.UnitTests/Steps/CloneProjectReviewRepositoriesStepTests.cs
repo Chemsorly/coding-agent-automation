@@ -22,6 +22,7 @@ public class CloneProjectReviewRepositoriesStepTests : IDisposable
     {
         if (Directory.Exists(_workspacePath))
             Directory.Delete(_workspacePath, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     private static readonly ReviewAgent ProjectReviewer = new() { Name = "ProjectReviewer", Prompt = "Check the project." };

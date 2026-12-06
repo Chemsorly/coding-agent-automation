@@ -51,6 +51,7 @@ public class BrainConsolidationExecutorReviewTests : IDisposable
     {
         if (Directory.Exists(_workspaceBaseDirectory))
             Directory.Delete(_workspaceBaseDirectory, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     private BrainConsolidationExecutor CreateExecutor()

@@ -41,6 +41,7 @@ public sealed class PostgresPipelineRunHistoryServiceGhostFilteringTests : IDisp
     {
         using var db = new TestPipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
+        GC.SuppressFinalize(this);
     }
 
     // ── ToEntity: IssueProviderConfigId mapping ─────────────────────────

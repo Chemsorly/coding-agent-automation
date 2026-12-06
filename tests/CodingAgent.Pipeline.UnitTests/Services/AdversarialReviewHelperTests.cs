@@ -44,6 +44,7 @@ public class AdversarialReviewHelperTests : IDisposable
     {
         if (Directory.Exists(_workspacePath))
             Directory.Delete(_workspacePath, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     private Action<string> CaptureOutput => line => _outputLines.Add(line);

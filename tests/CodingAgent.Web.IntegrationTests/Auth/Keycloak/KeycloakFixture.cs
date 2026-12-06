@@ -241,5 +241,6 @@ public sealed partial class OidcFlowDriver : IDisposable
     {
         _keycloak.Dispose();
         App.Dispose();
+        GC.SuppressFinalize(this);
     }
 }

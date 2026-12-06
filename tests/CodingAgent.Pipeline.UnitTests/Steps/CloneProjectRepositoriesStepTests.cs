@@ -27,6 +27,7 @@ public class CloneProjectRepositoriesStepTests : IDisposable
     {
         if (Directory.Exists(_workspacePath))
             Directory.Delete(_workspacePath, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

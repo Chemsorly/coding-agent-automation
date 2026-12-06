@@ -63,7 +63,7 @@ public sealed class WorkDistributionTelemetryCredentialPoolGaugeTests : IDisposa
         _listener.Start();
     }
 
-    public void Dispose() => _listener.Dispose();
+    public void Dispose() { _listener.Dispose(); GC.SuppressFinalize(this); }
 
     /// <summary>
     /// Before <see cref="WorkDistributionTelemetry.RegisterCredentialPoolGaugeCallbacks"/> is called,

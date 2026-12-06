@@ -128,6 +128,7 @@ public class HostBootstrapStartupIdentityTests : IDisposable
     public void Dispose()
     {
         Log.Logger = _previousLogger;
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

@@ -54,7 +54,7 @@ public sealed class WorkDistributionTelemetryPollEpochTests : IDisposable
         _listener.Start();
     }
 
-    public void Dispose() => _listener.Dispose();
+    public void Dispose() { _listener.Dispose(); GC.SuppressFinalize(this); }
 
     /// <summary>
     /// Resets <c>_pollEpochMillis</c> to 0 (the "not-yet-recorded" sentinel) via reflection,

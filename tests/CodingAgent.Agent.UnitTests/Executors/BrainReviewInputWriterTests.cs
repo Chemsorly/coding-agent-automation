@@ -435,5 +435,6 @@ public sealed class BrainReviewInputWriterTests : IDisposable
                 File.SetAttributes(f, FileAttributes.Normal);
             Directory.Delete(_workspace, recursive: true);
         }
+        GC.SuppressFinalize(this);
     }
 }

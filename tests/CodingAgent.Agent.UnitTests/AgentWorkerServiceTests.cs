@@ -34,6 +34,7 @@ public class AgentWorkerServiceTests : IDisposable
         // and may also create per-window workspaces under AgentDefaults.ChatWorkspacesRoot)
         TryDeleteDir(AgentDefaults.ChatWorkspacePath);
         TryDeleteDir(AgentDefaults.ChatWorkspacesRoot);
+        GC.SuppressFinalize(this);
     }
 
     private static void TryDeleteDir(string path)

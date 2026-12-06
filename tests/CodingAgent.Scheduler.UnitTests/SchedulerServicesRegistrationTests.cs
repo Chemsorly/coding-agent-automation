@@ -49,6 +49,7 @@ public sealed class SchedulerServicesRegistrationTests : IDisposable
         TotalConnectionsCallbackField?.SetValue(null, null);
         CredentialPoolAvailableCallbackField?.SetValue(null, null);
         CredentialPoolClaimedCallbackField?.SetValue(null, null);
+        GC.SuppressFinalize(this);
     }
 
     // ── Provider factory ──────────────────────────────────────────────────

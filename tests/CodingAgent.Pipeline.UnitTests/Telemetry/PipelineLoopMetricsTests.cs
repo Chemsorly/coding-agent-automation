@@ -30,7 +30,7 @@ public class PipelineLoopMetricsTests : IDisposable
         _loopCircuitBreakerTrips = _meter.CreateCounter<long>("pipeline.loop.circuit_breaker_trips", "{trip}", "Circuit breaker trip events");
     }
 
-    public void Dispose() => _factory.Dispose();
+    public void Dispose() { _factory.Dispose(); GC.SuppressFinalize(this); }
 
     [Fact]
     public void LoopPolls_EmitsWithResultSuccess()

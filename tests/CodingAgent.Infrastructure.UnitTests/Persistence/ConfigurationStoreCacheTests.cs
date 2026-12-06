@@ -34,6 +34,7 @@ public sealed class ConfigurationStoreCacheTests : IDisposable
     {
         using var db = new CacheTestPipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
+        GC.SuppressFinalize(this);
     }
 
     private PostgresConfigurationStore CreateStore(TimeSpan? ttl = null) =>

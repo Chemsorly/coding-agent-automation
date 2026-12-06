@@ -46,6 +46,7 @@ public sealed class AgentHubFacadeExceptionPathTests : IDisposable
     {
         using var db = new TestPipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
+        GC.SuppressFinalize(this);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────

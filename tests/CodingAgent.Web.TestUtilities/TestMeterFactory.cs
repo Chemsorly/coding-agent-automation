@@ -56,5 +56,6 @@ public sealed class TestMeterFactory : IMeterFactory
                 meter.Dispose();
             _meters.Clear();
         }
+        GC.SuppressFinalize(this);
     }
 }

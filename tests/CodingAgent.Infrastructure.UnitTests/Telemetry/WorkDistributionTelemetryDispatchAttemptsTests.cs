@@ -44,7 +44,7 @@ public sealed class WorkDistributionTelemetryDispatchAttemptsTests : IDisposable
         _listener.Start();
     }
 
-    public void Dispose() => _listener.Dispose();
+    public void Dispose() { _listener.Dispose(); GC.SuppressFinalize(this); }
 
     [Fact]
     public void RecordDispatchAttempt_Dispatched_RecordsResultAndReason()

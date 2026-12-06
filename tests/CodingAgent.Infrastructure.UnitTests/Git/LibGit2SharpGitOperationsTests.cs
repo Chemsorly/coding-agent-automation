@@ -36,6 +36,7 @@ public class LibGit2SharpGitOperationsTests : IDisposable
     {
         DeleteDirectory(_repoPath);
         DeleteDirectory(_remoteRoot);
+        GC.SuppressFinalize(this);
     }
 
     // ── StageAllAndCommit: EmptyCommitException wrapping ─────────────────────

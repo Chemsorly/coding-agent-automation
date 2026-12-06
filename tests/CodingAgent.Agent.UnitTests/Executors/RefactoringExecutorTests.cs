@@ -43,6 +43,7 @@ public class RefactoringExecutorTests : IDisposable
         foreach (var f in Directory.GetFiles(_tempDir, "*", SearchOption.AllDirectories))
             try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
         Directory.Delete(_tempDir, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     private RefactoringExecutor CreateExecutor() => new(_mockLogger.Object);

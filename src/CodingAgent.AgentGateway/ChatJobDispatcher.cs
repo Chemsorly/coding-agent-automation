@@ -461,7 +461,17 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
             throw;
         }
 
-        // Loop exited because timeout fired between iterations — delegate to shared helper
+        // If the caller cancelled between iterations, treat it as caller cancellation (not a connect timeout).
+        if (cancellationToken.IsCancellationRequested)
+        {
+            activity?.SetStatus(ActivityStatusCode.Error, "Cancelled");
+            await KubernetesJobDeleteHelper.TryDeleteJobAsync(
+                _jobClient, jobName, _options.Namespace, _logger,
+                "ChatJobDispatcher: caller-cancel cleanup (between-iteration)", CancellationToken.None);
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
+        // Loop exited because the internal timeout fired between iterations — delegate to shared helper
         await HandleConnectTimeoutAsync(normalized, selectorLabelValue, jobName, activity, cancellationToken);
 
         // HandleConnectTimeoutAsync always throws, so this is unreachable.

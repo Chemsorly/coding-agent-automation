@@ -34,6 +34,7 @@ public sealed class RepositoryGitOperationsRemoteBindingTests : IDisposable
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        GC.SuppressFinalize(this);
     }
 
     // ── Loopback server ───────────────────────────────────────────────────────
@@ -58,7 +59,7 @@ public sealed class RepositoryGitOperationsRemoteBindingTests : IDisposable
             get { lock (_requests) return _requests.ToList(); }
         }
 
-        public void Dispose() => _listener.Stop();
+        public void Dispose() { _listener.Stop(); GC.SuppressFinalize(this); }
 
         private async Task AcceptLoop()
         {

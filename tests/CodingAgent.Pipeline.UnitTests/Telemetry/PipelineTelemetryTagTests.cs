@@ -42,7 +42,7 @@ public class PipelineTelemetryTagTests : IDisposable
         _capturedTags.Clear();
     }
 
-    public void Dispose() => _listener.Dispose();
+    public void Dispose() { _listener.Dispose(); GC.SuppressFinalize(this); }
 
     [Theory]
     [InlineData(PipelineRunType.Implementation, "implementation")]

@@ -74,6 +74,7 @@ public sealed class RunLifecycleIntegrationTests : IDisposable
     {
         using var db = new InMemoryPipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
+        GC.SuppressFinalize(this);
     }
 
     #region Test 1: HeartbeatMonitor_FailsWorkItem_WhenAgentDisconnects
