@@ -31,6 +31,7 @@ public class WriteMcpConfigStepTests : IDisposable
     {
         if (Directory.Exists(_tempDir))
             Directory.Delete(_tempDir, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     // ── ExecuteAsync with zero MCP servers ───────────────────────────────

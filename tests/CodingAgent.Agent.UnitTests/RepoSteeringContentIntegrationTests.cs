@@ -47,7 +47,6 @@ public class RepoSteeringContentIntegrationTests : IDisposable
 
     public void Dispose()
     {
-        GC.SuppressFinalize(this);
         try
         {
             if (Directory.Exists(_tempRoot))
@@ -55,6 +54,7 @@ public class RepoSteeringContentIntegrationTests : IDisposable
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>

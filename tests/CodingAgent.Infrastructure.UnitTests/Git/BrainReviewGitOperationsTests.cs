@@ -33,6 +33,7 @@ public class BrainReviewGitOperationsTests : IDisposable
         foreach (var f in Directory.GetFiles(_repoPath, "*", SearchOption.AllDirectories))
             try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
         try { Directory.Delete(_repoPath, recursive: true); } catch { }
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

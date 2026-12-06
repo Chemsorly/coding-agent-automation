@@ -63,6 +63,7 @@ public sealed class AgentHubFacadeProgressTrackingTests : IDisposable
     {
         using var db = new TestPipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

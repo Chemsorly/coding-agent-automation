@@ -127,7 +127,9 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
 
         // Wait for the service to call StopApplication (signals lifecycle complete).
         // The 30s bound is a hang detector only: a stalled test host must not fail the test.
-        var completed = await Task.WhenAny(stopCalled.Task, Task.Delay(TimeSpan.FromSeconds(30)));
+        using var hangGuardCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var timeoutTask = Task.Delay(-1, hangGuardCts.Token);
+        var completed = await Task.WhenAny(stopCalled.Task, timeoutTask);
         completed.Should().Be(stopCalled.Task, "Service should call StopApplication within timeout");
 
         await service.StopAsync(CancellationToken.None);
@@ -160,7 +162,9 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
         await service.StartAsync(cts.Token);
 
         // Wait for the service to call StopApplication (signals lifecycle complete); 30s is a hang detector only
-        var completed = await Task.WhenAny(stopCalled.Task, Task.Delay(TimeSpan.FromSeconds(30)));
+        using var hangGuardCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var timeoutTask = Task.Delay(-1, hangGuardCts.Token);
+        var completed = await Task.WhenAny(stopCalled.Task, timeoutTask);
         completed.Should().Be(stopCalled.Task, "Service should call StopApplication within timeout");
 
         await service.StopAsync(CancellationToken.None);
@@ -218,7 +222,9 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
             await service.StartAsync(cts.Token);
 
             // Wait for the service to call StopApplication (signals lifecycle complete)
-            var completed = await Task.WhenAny(stopCalled.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+            using var hangGuardCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var timeoutTask = Task.Delay(-1, hangGuardCts.Token);
+            var completed = await Task.WhenAny(stopCalled.Task, timeoutTask);
             completed.Should().Be(stopCalled.Task, "Service should call StopApplication within timeout");
 
             await service.StopAsync(CancellationToken.None);
@@ -469,7 +475,9 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
         // Act: run the full lifecycle (terminates immediately on 410 Gone)
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await service.StartAsync(cts.Token);
-        var completed = await Task.WhenAny(stopCalled.Task, Task.Delay(TimeSpan.FromSeconds(8)));
+        using var hangGuardCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var timeoutTask = Task.Delay(-1, hangGuardCts.Token);
+        var completed = await Task.WhenAny(stopCalled.Task, timeoutTask);
         completed.Should().Be(stopCalled.Task, "Service should call StopApplication within timeout");
         // TODO: StopAsync is called with CancellationToken.None. If ExecuteAsync does not exit
         // (e.g., because AlwaysFailMetricReader.OnCollect blocks for its full timeoutMilliseconds
@@ -601,7 +609,9 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await service.StartAsync(cts.Token);
 
-            var completed = await Task.WhenAny(stopCalled.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+            using var hangGuardCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var timeoutTask = Task.Delay(-1, hangGuardCts.Token);
+            var completed = await Task.WhenAny(stopCalled.Task, timeoutTask);
             completed.Should().Be(stopCalled.Task, "Service should call StopApplication on hub 404");
 
             await service.StopAsync(CancellationToken.None);
@@ -666,7 +676,9 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await service.StartAsync(cts.Token);
 
-            var completed = await Task.WhenAny(stopCalled.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+            using var hangGuardCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var timeoutTask = Task.Delay(-1, hangGuardCts.Token);
+            var completed = await Task.WhenAny(stopCalled.Task, timeoutTask);
             completed.Should().Be(stopCalled.Task, "Service should call StopApplication on connection failure");
 
             await service.StopAsync(CancellationToken.None);
@@ -737,7 +749,9 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
             if (whileRunning is not null)
                 await whileRunning();
 
-            var completed = await Task.WhenAny(exitCode.Task, Task.Delay(TimeSpan.FromSeconds(20)));
+            using var hangGuardCts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            var timeoutTask = Task.Delay(-1, hangGuardCts.Token);
+            var completed = await Task.WhenAny(exitCode.Task, timeoutTask);
             completed.Should().Be(exitCode.Task, "the service must call StopApplication within the timeout");
             await service.StopAsync(CancellationToken.None);
             return await exitCode.Task;

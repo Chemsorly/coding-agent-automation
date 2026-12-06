@@ -54,7 +54,7 @@ public sealed class CredentialMetrics : IDisposable
         Recorded.Count(r => r.Name == name && r.Tags.GetValueOrDefault("credential") == credential
             && (source is null || r.Tags.GetValueOrDefault("source") == source));
 
-    public void Dispose() => _listener.Dispose();
+    public void Dispose() { _listener.Dispose(); GC.SuppressFinalize(this); }
 }
 
 /// <summary>Spec 056 DD5, req 2.1–2.3, 2.5, 8.1, 9.4 (task 2.1, 2.6): the pause store through EF InMemory.</summary>

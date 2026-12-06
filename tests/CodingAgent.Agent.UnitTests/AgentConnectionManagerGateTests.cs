@@ -128,7 +128,9 @@ public class AgentConnectionManagerGateTests
 
         // WaitForRegistrationAsync should be blocking — gate is still open.
         var waitTask = manager.WaitForRegistrationAsync(CancellationToken.None);
-        var completedEarly = await Task.WhenAny(waitTask, Task.Delay(150));
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        var timeoutTask = Task.Delay(-1, cts.Token);
+        var completedEarly = await Task.WhenAny(waitTask, timeoutTask);
         completedEarly.Should().NotBe(waitTask,
             "WaitForRegistrationAsync must block while the registration gate is incomplete");
 
@@ -184,7 +186,9 @@ public class AgentConnectionManagerGateTests
             (conn, ct) => { actionCalled = true; return Task.CompletedTask; },
             CancellationToken.None);
 
-        var completedEarly = await Task.WhenAny(invokeTask, Task.Delay(150));
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        var timeoutTask = Task.Delay(-1, cts.Token);
+        var completedEarly = await Task.WhenAny(invokeTask, timeoutTask);
         completedEarly.Should().NotBe(invokeTask,
             "InvokeAsync must block while the registration gate is incomplete");
         actionCalled.Should().BeFalse("the action must not be called while the gate is open");

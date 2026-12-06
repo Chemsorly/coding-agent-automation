@@ -275,6 +275,7 @@ public class PostgresConfigurationStoreContractTests : ConfigurationStoreContrac
         using var db = new ContractTestPipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
         base.Dispose();
+        GC.SuppressFinalize(this);
     }
 }
 

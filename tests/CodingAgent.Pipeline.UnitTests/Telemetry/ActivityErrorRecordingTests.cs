@@ -26,7 +26,7 @@ public class ActivityErrorRecordingTests : IDisposable
         ActivitySource.AddActivityListener(_listener);
     }
 
-    public void Dispose() => _listener.Dispose();
+    public void Dispose() { _listener.Dispose(); GC.SuppressFinalize(this); }
 
     [Fact]
     public void RecordError_SetsErrorStatusAndAddsException()

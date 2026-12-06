@@ -32,6 +32,7 @@ public sealed class UnverifiedOtherSourcesTests : IDisposable
     {
         if (Directory.Exists(_workspace))
             Directory.Delete(_workspace, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     // ── Open-issue files: decomposition ──────────────────────────────────────

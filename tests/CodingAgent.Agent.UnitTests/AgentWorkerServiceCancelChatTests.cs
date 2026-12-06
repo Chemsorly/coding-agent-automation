@@ -42,13 +42,13 @@ public class AgentWorkerServiceCancelChatTests : IDisposable
 
     public void Dispose()
     {
-        GC.SuppressFinalize(this);
         foreach (var key in _setEnvVars.ToList())
             Environment.SetEnvironmentVariable(key, null);
 
         // Clean up workspace directories created by chat prompt tests
         TryDeleteDir(AgentDefaults.ChatWorkspacePath);
         TryDeleteDir(AgentDefaults.ChatWorkspacesRoot);
+        GC.SuppressFinalize(this);
     }
 
     private static void TryDeleteDir(string path)

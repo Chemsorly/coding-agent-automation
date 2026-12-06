@@ -2418,5 +2418,6 @@ public sealed class AgentHubBehaviorTests : IDisposable
     public void Dispose()
     {
         // No disposable resources to clean up after removing PipelineOrchestrationService dependency
+        GC.SuppressFinalize(this);
     }
 }

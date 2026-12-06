@@ -380,6 +380,7 @@ public class ExtractLinkedIssuesStepTests : IDisposable
         foreach (var cts in _tokenSources)
             cts.Dispose();
         (_logger as IDisposable)?.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

@@ -68,6 +68,7 @@ public sealed class SchedulerRedisCleanupRegistrationTests : IDisposable
         TotalConnectionsCallbackField.SetValue(null, null);
         CredentialPoolAvailableCallbackField.SetValue(null, null);
         CredentialPoolClaimedCallbackField.SetValue(null, null);
+        GC.SuppressFinalize(this);
     }
 
     // ── Provider factories ──────────────────────────────────────────────

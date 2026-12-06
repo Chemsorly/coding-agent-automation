@@ -41,6 +41,7 @@ public sealed class PostgresPipelineRunHistoryServiceTests : IDisposable
     {
         using var db = new InMemoryPipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

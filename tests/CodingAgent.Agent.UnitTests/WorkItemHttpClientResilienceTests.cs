@@ -59,6 +59,7 @@ public class WorkItemHttpClientResilienceTests : IDisposable
         _serviceProvider.Dispose();
         _server.Stop();
         _server.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     // ── Retry Behavior ───────────────────────────────────────────────────
@@ -272,6 +273,7 @@ public class WorkItemHttpClientAttemptTimeoutTests : IDisposable
         _serviceProvider.Dispose();
         _server.Stop();
         _server.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>

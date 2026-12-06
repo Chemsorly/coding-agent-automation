@@ -25,6 +25,7 @@ public class CiLogWriterTests : IDisposable
     {
         if (Directory.Exists(_tempDir))
             Directory.Delete(_tempDir, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     private static PipelineRunStatus CreateStatus(params PipelineJobResult[] jobs) => new()

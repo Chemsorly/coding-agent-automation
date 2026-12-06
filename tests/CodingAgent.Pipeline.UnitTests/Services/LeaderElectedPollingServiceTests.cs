@@ -167,6 +167,33 @@ public class LeaderElectedPollingServiceTests
         ex.ParamName.Should().Be("leaderElection");
     }
 
+    [Fact]
+    public void Dispose_WithoutRateLimiter_DoesNotThrow()
+    {
+        // Arrange
+        var leaderElection = CreateLeaderElection(isLeader: false);
+        var service = new TestPollingService(leaderElection, pollIntervalSeconds: 1);
+
+        // Act + Assert: Dispose() must run without error.
+        // Exercises the Dispose() override in LeaderElectedPollingService, covering
+        // the GC.SuppressFinalize(this) call added for CA1816 compliance.
+        var act = () => service.Dispose();
+        act.Should().NotThrow("Dispose() must complete without error when no RateLimiter is present");
+    }
+
+    [Fact]
+    public void Dispose_WithRateLimiter_DisposesRateLimiterWithoutThrowing()
+    {
+        // Arrange: TestPollingServiceWithRateLimiter passes rateLimitPerSecond to base so
+        // that RateLimiter is non-null, exercising the RateLimiter?.Dispose() branch.
+        var leaderElection = CreateLeaderElection(isLeader: false);
+        var service = new TestPollingServiceWithRateLimiter(leaderElection, rateLimitPerSecond: 10);
+
+        // Act + Assert
+        var act = () => service.Dispose();
+        act.Should().NotThrow("Dispose() must complete without error when a RateLimiter is present");
+    }
+
     // ── Transient exception log-level classification ─────────────────────────
 
     /// <summary>
@@ -520,6 +547,19 @@ public class LeaderElectedPollingServiceTests
                 throw _exceptionOnFirstCall;
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class TestPollingServiceWithRateLimiter : LeaderElectedPollingService
+    {
+        protected override string ServiceName => "TestPollingServiceWithRateLimiter";
+        protected override int PollIntervalSeconds => 1;
+        protected override TimeSpan PollInterval => FastWait;
+        protected override TimeSpan LeaderWaitInterval => FastWait;
+
+        public TestPollingServiceWithRateLimiter(ILeaderElectionService leaderElection, int rateLimitPerSecond)
+            : base(leaderElection, rateLimitPerSecond: rateLimitPerSecond) { }
+
+        protected override Task OnPollCycleAsync(CancellationToken ct) => Task.CompletedTask;
     }
 
     /// <summary>
