@@ -304,6 +304,7 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     public void Dispose()
     {
         _cts.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     // ── Pass 1 (agent:in-progress scan with dual-label detection) ──────────

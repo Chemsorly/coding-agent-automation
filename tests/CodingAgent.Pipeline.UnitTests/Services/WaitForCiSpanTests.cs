@@ -56,7 +56,7 @@ public class WaitForCiSpanTests : IDisposable
         SetupDefaultMocks();
     }
 
-    public void Dispose() => _listener.Dispose();
+    public void Dispose() { _listener.Dispose(); GC.SuppressFinalize(this); }
 
     // ── Pre-PR CI path (AppendExternalCiIfNeededAsync → RunExternalCiPollAsync) ─
 

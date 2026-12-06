@@ -40,6 +40,7 @@ public class SerilogOtlpExtensionsTests : IDisposable
         SetEnvVar("OTEL_SERVICE_NAME", _originalOtelServiceName);
         SetEnvVar("OTEL_RESOURCE_ATTRIBUTES", _originalOtelResourceAttributes);
         SetEnvVar("DOTNET_ENVIRONMENT", _originalDotnetEnv);
+        GC.SuppressFinalize(this);
     }
 
     [Theory]

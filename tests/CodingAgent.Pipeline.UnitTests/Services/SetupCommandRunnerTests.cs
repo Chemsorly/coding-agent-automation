@@ -23,8 +23,8 @@ public class SetupCommandRunnerTests : IDisposable
 
     public void Dispose()
     {
-        GC.SuppressFinalize(this);
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
+        GC.SuppressFinalize(this);
     }
 
     // ── Cross-platform command helpers ──────────────────────────────────

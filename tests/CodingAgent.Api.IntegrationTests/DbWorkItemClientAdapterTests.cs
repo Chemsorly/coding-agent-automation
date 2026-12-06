@@ -36,6 +36,7 @@ public sealed class DbWorkItemClientAdapterTests : IDisposable
     {
         using var ctx = new InMemoryPipelineDbContext(_dbOptions);
         ctx.Database.EnsureDeleted();
+        GC.SuppressFinalize(this);
     }
 
     // ── Constructor ───────────────────────────────────────────────────────

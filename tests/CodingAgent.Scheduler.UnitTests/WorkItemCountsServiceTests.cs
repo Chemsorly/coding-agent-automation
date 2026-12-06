@@ -58,6 +58,7 @@ public sealed class WorkItemCountsServiceTests : IDisposable
     {
         ActiveJobsCallbackField.SetValue(null, null);
         TotalConnectionsCallbackField.SetValue(null, null);
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>

@@ -146,5 +146,6 @@ public sealed class BrainSkillsReaderTests : IDisposable
                 File.SetAttributes(f, FileAttributes.Normal);
             Directory.Delete(_brainPath, recursive: true);
         }
+        GC.SuppressFinalize(this);
     }
 }

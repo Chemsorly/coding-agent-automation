@@ -20,9 +20,9 @@ public class ChatSteeringWriterTests : IDisposable
 
     public void Dispose()
     {
-        GC.SuppressFinalize(this);
         try { Directory.Delete(_tempDir, recursive: true); }
         catch { /* best effort */ }
+        GC.SuppressFinalize(this);
     }
 
     // ── Claude Code provider ──────────────────────────────────────────────────

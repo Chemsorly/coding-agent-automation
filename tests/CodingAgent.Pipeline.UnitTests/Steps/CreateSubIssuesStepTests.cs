@@ -30,6 +30,7 @@ public class CreateSubIssuesStepTests : IDisposable
     {
         if (Directory.Exists(_workspacePath))
             Directory.Delete(_workspacePath, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     private PipelineStepContext BuildContext(PipelineRun run)

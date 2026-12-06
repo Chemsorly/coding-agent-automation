@@ -3238,7 +3238,7 @@ public class PullRequestFinalizationServiceTests
     {
         public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"pr-fin-test-{Guid.NewGuid():N}");
         public TempDirectory() => Directory.CreateDirectory(Path);
-        public void Dispose() { try { Directory.Delete(Path, recursive: true); } catch { /* best-effort */ } }
+        public void Dispose() { try { Directory.Delete(Path, recursive: true); } catch { /* best-effort */ } GC.SuppressFinalize(this); }
     }
 
     // ── WriteBrainInboxAsync — rewrite composes from memory, not from disk ──

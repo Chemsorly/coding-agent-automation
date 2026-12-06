@@ -52,7 +52,7 @@ public sealed class AgentHubFacadeJobIdMethodsTests : IDisposable
             TransitionStore: new PostgresWorkItemTransitionStore(_dbFactory, _transitionService)));
     }
 
-    public void Dispose() { }
+    public void Dispose() { GC.SuppressFinalize(this); }
 
     private async Task<Guid> SeedWorkItem(
         WorkItemStatus initialStatus = WorkItemStatus.Pending,

@@ -37,6 +37,7 @@ public class CreateSubIssuesCrossTrackerDependencyTests : IDisposable
     {
         if (Directory.Exists(_workspacePath))
             Directory.Delete(_workspacePath, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     // ── File helpers ──────────────────────────────────────────────────────────

@@ -41,6 +41,7 @@ public class RunEnvironmentSetupStepIntegrationTests : IDisposable
     {
         if (Directory.Exists(_workspaceDir))
             Directory.Delete(_workspaceDir, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>

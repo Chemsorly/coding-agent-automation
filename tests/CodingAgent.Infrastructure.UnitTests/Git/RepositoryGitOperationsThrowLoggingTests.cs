@@ -34,6 +34,7 @@ public class RepositoryGitOperationsThrowLoggingTests : IDisposable
     {
         Log.Logger = _previousLogger;
         try { Directory.Delete(_tempDir, true); } catch { /* cleanup best-effort */ }
+        GC.SuppressFinalize(this);
     }
 
     #region CheckoutRemoteBranch — remote branch not found

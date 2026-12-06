@@ -42,7 +42,7 @@ public sealed class WorkDistributionTelemetryDispatchLatencyTests : IDisposable
         _listener.Start();
     }
 
-    public void Dispose() => _listener.Dispose();
+    public void Dispose() { _listener.Dispose(); GC.SuppressFinalize(this); }
 
     [Fact]
     public void RecordDispatchLatency_UsesOriginalEnqueuedAt_WhenPresent()

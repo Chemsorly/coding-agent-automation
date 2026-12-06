@@ -121,6 +121,7 @@ public class AgentStartupConfigModeTests
         {
             foreach (var key in _keys)
                 Environment.SetEnvironmentVariable(key, null);
+            GC.SuppressFinalize(this);
         }
     }
 }

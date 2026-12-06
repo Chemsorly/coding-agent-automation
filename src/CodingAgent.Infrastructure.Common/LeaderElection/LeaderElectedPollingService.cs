@@ -79,6 +79,7 @@ public abstract class LeaderElectedPollingService : BackgroundService
     {
         RateLimiter?.Dispose();
         base.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>

@@ -49,6 +49,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
     public void Dispose()
     {
         DispatchLifecycleService.TestRetryDelayOverride = null;
+        GC.SuppressFinalize(this);
     }
 
     // ── DeriveAgentKey ──────────────────────────────────────────────────────────────────────────
