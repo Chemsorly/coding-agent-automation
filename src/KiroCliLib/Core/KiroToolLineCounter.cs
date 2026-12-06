@@ -14,7 +14,7 @@ public sealed class KiroToolLineCounter
     private static readonly Regex McpRunPattern =
         new(@"^\[tool\] Running: @([^/\s]+)/(\S+)$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
-    private readonly object _lock = new();
+    private readonly System.Threading.Lock _lock = new System.Threading.Lock();
     private readonly Dictionary<string, int> _calls = new();
     private readonly Dictionary<string, int> _failed = new();
     private int _outstanding;

@@ -17,7 +17,7 @@ namespace CodingAgent.Agent;
 /// </remarks>
 public sealed class ChatSlotManager
 {
-    private readonly object _busyLock = new();
+    private readonly System.Threading.Lock _busyLock = new System.Threading.Lock();
 
     private volatile CancellationTokenSource? _chatCts;
     private Task? _activeChatTask;
