@@ -91,10 +91,10 @@ public sealed class DecompositionAnalysisStep : IPipelineStep
                     Timeout = config.AgentTimeout,
                     UseResume = false
                 },
-                ct,
                 line => context.Callbacks.EmitOutputLine(line),
                 reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
-                phase: "decomposition");
+                phase: "decomposition",
+                ct: ct);
         }, "Agent execution", ct);
 
         if (execResult == StepResult.Stop)
@@ -154,10 +154,10 @@ public sealed class DecompositionAnalysisStep : IPipelineStep
                     call == AdversarialReviewCall.Review ? "Decomposition review agent" : "Decomposition refinement agent",
                     context.Callbacks.NotifyChange, logger),
                 request,
-                callToken,
                 line => context.Callbacks.EmitOutputLine(line),
                 reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
-                phase: call == AdversarialReviewCall.Review ? "decomposition_review" : "decomposition_refinement"));
+                phase: call == AdversarialReviewCall.Review ? "decomposition_review" : "decomposition_refinement",
+                ct: callToken));
 
         // Accumulate token usage from adversarial review and refinement before checking success.
         // Mirrors the pattern in AgentPhaseExecutor.Analysis.cs — tokens are always recorded

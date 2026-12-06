@@ -465,7 +465,7 @@ public sealed class PipelineRunStepAndRunMetricsTests
 
         var lifecycleManager = new Mock<IRunLifecycleManager>();
         lifecycleManager
-            .Setup(m => m.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(m => m.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             // TODO: [WARNING] CompleteRunAsync returns null to simulate the "race — already terminated"
             // path. The brain counter is recorded on the pre-captured outer `run` reference, which is
             // mutated by JobCompletionMapper.Apply inside strategy.ExecuteAsync. If the production code
@@ -529,7 +529,7 @@ public sealed class PipelineRunStepAndRunMetricsTests
 
         var lifecycleManager = new Mock<IRunLifecycleManager>();
         lifecycleManager
-            .Setup(m => m.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(m => m.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var sut = new AgentJobLifecycleService(
@@ -602,7 +602,7 @@ public sealed class PipelineRunStepAndRunMetricsTests
         // CompleteRunAsync returns null → another path terminated the run first (race path).
         var lifecycleManager = new Mock<IRunLifecycleManager>();
         lifecycleManager
-            .Setup(m => m.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(m => m.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         // Fallback TransitionWorkItemAsync also returns false → runWasAlive=false.
@@ -677,7 +677,7 @@ public sealed class PipelineRunStepAndRunMetricsTests
 
         var lifecycleManager = new Mock<IRunLifecycleManager>();
         lifecycleManager
-            .Setup(m => m.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(m => m.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var sut = new AgentJobLifecycleService(

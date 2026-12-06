@@ -41,14 +41,14 @@ public sealed class ConsolidationJobCompletionStrategyTests
         var payload = new JobCompletionPayload { FinalStep = PipelineStep.Completed, CompletedAt = DateTimeOffset.UtcNow };
 
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), null, null))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var strategy = CreateStrategy();
         await strategy.ExecuteAsync(new JobId("job-1"), run, payload, null, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), null, null), Times.Once);
+            "job-1", WorkItemStatus.Succeeded, null, null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -64,14 +64,14 @@ public sealed class ConsolidationJobCompletionStrategyTests
         };
 
         _lifecycleManager
-            .Setup(l => l.FailRunAsync("job-1", "out of tokens", It.IsAny<CancellationToken>(), FailureReason.AgentError))
+            .Setup(l => l.FailRunAsync("job-1", "out of tokens", FailureReason.AgentError, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var strategy = CreateStrategy();
         await strategy.ExecuteAsync(new JobId("job-1"), run, payload, null, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.FailRunAsync(
-            "job-1", "out of tokens", It.IsAny<CancellationToken>(), FailureReason.AgentError), Times.Once);
+            "job-1", "out of tokens", FailureReason.AgentError, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -87,14 +87,14 @@ public sealed class ConsolidationJobCompletionStrategyTests
         };
 
         _lifecycleManager
-            .Setup(l => l.FailRunAsync("job-1", "Consolidation run failed", It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()))
+            .Setup(l => l.FailRunAsync("job-1", "Consolidation run failed", It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var strategy = CreateStrategy();
         await strategy.ExecuteAsync(new JobId("job-1"), run, payload, null, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.FailRunAsync(
-            "job-1", "Consolidation run failed", It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()), Times.Once);
+            "job-1", "Consolidation run failed", It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -104,16 +104,16 @@ public sealed class ConsolidationJobCompletionStrategyTests
         var payload = new JobCompletionPayload { FinalStep = PipelineStep.Cancelled, CompletedAt = DateTimeOffset.UtcNow };
 
         _lifecycleManager
-            .Setup(l => l.CancelRunAsync("job-1", It.IsAny<CancellationToken>(), null))
+            .Setup(l => l.CancelRunAsync("job-1", null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var strategy = CreateStrategy();
         await strategy.ExecuteAsync(new JobId("job-1"), run, payload, null, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.CancelRunAsync(
-            "job-1", It.IsAny<CancellationToken>(), null), Times.Once);
+            "job-1", null, It.IsAny<CancellationToken>()), Times.Once);
         _lifecycleManager.Verify(l => l.FailRunAsync(
-            It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()), Times.Never);
+            It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Never);
         // TODO: [WARNING] CompleteRunAsync is not verified as Times.Never here. A regression where the
         // Succeeded branch is accidentally entered in addition to the Cancelled branch (e.g. if/else-if
         // chain is refactored to independent if-blocks) would call both CancelRunAsync and CompleteRunAsync
@@ -129,16 +129,16 @@ public sealed class ConsolidationJobCompletionStrategyTests
         var payload = new JobCompletionPayload { FinalStep = PipelineStep.PrClosed, CompletedAt = DateTimeOffset.UtcNow };
 
         _lifecycleManager
-            .Setup(l => l.CancelRunAsync("job-1", It.IsAny<CancellationToken>(), null))
+            .Setup(l => l.CancelRunAsync("job-1", null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var strategy = CreateStrategy();
         await strategy.ExecuteAsync(new JobId("job-1"), run, payload, null, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.CancelRunAsync(
-            "job-1", It.IsAny<CancellationToken>(), null), Times.Once);
+            "job-1", null, It.IsAny<CancellationToken>()), Times.Once);
         _lifecycleManager.Verify(l => l.FailRunAsync(
-            It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()), Times.Never);
+            It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Never);
         // TODO: [WARNING] CompleteRunAsync is not verified as Times.Never here. A regression where the
         // Succeeded branch is accidentally entered in addition to the Cancelled branch (e.g. if/else-if
         // chain is refactored to independent if-blocks) would call both CancelRunAsync and CompleteRunAsync
@@ -158,7 +158,7 @@ public sealed class ConsolidationJobCompletionStrategyTests
         var payload = new JobCompletionPayload { FinalStep = PipelineStep.Completed, CompletedAt = DateTimeOffset.UtcNow };
 
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), null, null))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var strategy = CreateStrategy();
@@ -166,7 +166,7 @@ public sealed class ConsolidationJobCompletionStrategyTests
 
         // Lifecycle manager called (history written inside it)
         _lifecycleManager.Verify(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), null, null), Times.Once);
+            "job-1", WorkItemStatus.Succeeded, null, null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ── Error handling — lifecycle manager exceptions are swallowed ───────
@@ -179,7 +179,7 @@ public sealed class ConsolidationJobCompletionStrategyTests
 
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DB failure"));
 
         var strategy = CreateStrategy();
@@ -197,7 +197,7 @@ public sealed class ConsolidationJobCompletionStrategyTests
 
         _lifecycleManager
             .Setup(l => l.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()))
+                It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DB failure"));
 
         var strategy = CreateStrategy();
@@ -217,7 +217,7 @@ public sealed class ConsolidationJobCompletionStrategyTests
         // to the "no reason string on cancel" invariant and catch a future regression that accidentally passes a
         // non-null reason. Consistent with the null constraint used in Cancelled_step_calls_CancelRunAsync.
         _lifecycleManager
-            .Setup(l => l.CancelRunAsync(It.IsAny<RunId>(), It.IsAny<CancellationToken>(), It.IsAny<string?>()))
+            .Setup(l => l.CancelRunAsync(It.IsAny<RunId>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DB failure"));
 
         var strategy = CreateStrategy();
@@ -236,7 +236,7 @@ public sealed class ConsolidationJobCompletionStrategyTests
 
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var strategy = CreateStrategy();
@@ -264,7 +264,7 @@ public sealed class ConsolidationJobCompletionStrategyTests
 
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         // We don't inject IAgentHubFacade anymore, so TransitionStatus cannot be called.
@@ -274,7 +274,6 @@ public sealed class ConsolidationJobCompletionStrategyTests
 
         // If we got here without exception, the strategy didn't try to call TransitionStatus
         _lifecycleManager.Verify(l => l.CompleteRunAsync(
-            It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>(),
-            It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Once);
+            It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

@@ -514,8 +514,7 @@ public sealed class AgentJobLifecycleServiceTests
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         // CompleteRunAsync must return the run (non-null) so runWasAlive=true → label swap fires
         _lifecycle.Setup(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(),
-            It.IsAny<string?>(), It.IsAny<FailureReason?>())).ReturnsAsync(run);
+            "job-1", WorkItemStatus.Failed, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>())).ReturnsAsync(run);
         _issueOps.Setup(o => o.SwapLabelAsync(run, AgentLabels.Error, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _issueOps.Setup(o => o.PostIssueFeedbackCommentAsync(run, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
@@ -537,8 +536,7 @@ public sealed class AgentJobLifecycleServiceTests
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         // CompleteRunAsync must return the run (non-null) so runWasAlive=true → label swap fires
         _lifecycle.Setup(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(),
-            It.IsAny<string?>(), It.IsAny<FailureReason?>())).ReturnsAsync(run);
+            "job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>())).ReturnsAsync(run);
         _issueOps.Setup(o => o.SwapLabelAsync(run, AgentLabels.Done, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _issueOps.Setup(o => o.PostIssueFeedbackCommentAsync(run, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
@@ -560,8 +558,7 @@ public sealed class AgentJobLifecycleServiceTests
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         // CompleteRunAsync must return the run (non-null) so runWasAlive=true → label swap fires
         _lifecycle.Setup(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Cancelled, It.IsAny<CancellationToken>(),
-            It.IsAny<string?>(), It.IsAny<FailureReason?>())).ReturnsAsync(run);
+            "job-1", WorkItemStatus.Cancelled, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>())).ReturnsAsync(run);
         _issueOps.Setup(o => o.SwapLabelAsync(run, AgentLabels.Cancelled, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _issueOps.Setup(o => o.PostIssueFeedbackCommentAsync(run, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
@@ -583,8 +580,7 @@ public sealed class AgentJobLifecycleServiceTests
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         // CompleteRunAsync must return the run (non-null) so runWasAlive=true → label swap fires
         _lifecycle.Setup(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(),
-            It.IsAny<string?>(), It.IsAny<FailureReason?>())).ReturnsAsync(run);
+            "job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>())).ReturnsAsync(run);
         _issueOps.Setup(o => o.SwapLabelAsync(run, AgentLabels.Done, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _issueOps.Setup(o => o.PostIssueFeedbackCommentAsync(run, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
@@ -608,8 +604,7 @@ public sealed class AgentJobLifecycleServiceTests
         _facade.Setup(f => f.GetRun(jobId)).Returns(run);
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         _lifecycle.Setup(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(),
-            It.IsAny<string?>(), It.IsAny<FailureReason?>())).ReturnsAsync(run);
+            "job-1", WorkItemStatus.Failed, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>())).ReturnsAsync(run);
         _issueOps.Setup(o => o.SwapLabelAsync(run, AgentLabels.NeedsRefinement, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _issueOps.Setup(o => o.PostIssueFeedbackCommentAsync(run, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
@@ -622,7 +617,7 @@ public sealed class AgentJobLifecycleServiceTests
         // (runWasAlive=true, skipLabelSwap=false). If CompleteRunAsync were to return null, SwapLabelAsync
         // would be silently skipped and the Times.Once assertion would never fire, making this test vacuously
         // pass. Consider adding: _lifecycle.Verify(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed,
-        // It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Once)
+        // It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once)
         // to catch a null-return regression. See review findings (TestQualityReviewer).
         _issueOps.Verify(o => o.SwapLabelAsync(run, AgentLabels.NeedsRefinement, It.IsAny<CancellationToken>()), Times.Once);
         _issueOps.Verify(o => o.SwapLabelAsync(run, AgentLabels.Error, It.IsAny<CancellationToken>()), Times.Never);
@@ -639,8 +634,7 @@ public sealed class AgentJobLifecycleServiceTests
         _facade.Setup(f => f.GetRun(jobId)).Returns(run);
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         _lifecycle.Setup(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Cancelled, It.IsAny<CancellationToken>(),
-            It.IsAny<string?>(), It.IsAny<FailureReason?>())).ReturnsAsync(run);
+            "job-1", WorkItemStatus.Cancelled, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>())).ReturnsAsync(run);
         _issueOps.Setup(o => o.SwapLabelAsync(run, AgentLabels.NeedsRefinement, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _issueOps.Setup(o => o.PostIssueFeedbackCommentAsync(run, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
@@ -653,7 +647,7 @@ public sealed class AgentJobLifecycleServiceTests
         // (runWasAlive=true, skipLabelSwap=false). If CompleteRunAsync were to return null, SwapLabelAsync
         // would be silently skipped and the Times.Once assertion would never fire, making this test vacuously
         // pass. Consider adding: _lifecycle.Verify(l => l.CompleteRunAsync("job-1", WorkItemStatus.Cancelled,
-        // It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Once)
+        // It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once)
         // to catch a null-return regression. See review findings (TestQualityReviewer).
         _issueOps.Verify(o => o.SwapLabelAsync(run, AgentLabels.NeedsRefinement, It.IsAny<CancellationToken>()), Times.Once);
         _issueOps.Verify(o => o.SwapLabelAsync(run, AgentLabels.Cancelled, It.IsAny<CancellationToken>()), Times.Never);
@@ -671,8 +665,7 @@ public sealed class AgentJobLifecycleServiceTests
         _facade.Setup(f => f.GetRun(jobId)).Returns(run);
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         _lifecycle.Setup(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(),
-            It.IsAny<string?>(), It.IsAny<FailureReason?>())).ReturnsAsync(run);
+            "job-1", WorkItemStatus.Failed, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>())).ReturnsAsync(run);
         _issueOps.Setup(o => o.SwapLabelAsync(run, AgentLabels.Error, It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
         _issueOps.Setup(o => o.PostIssueFeedbackCommentAsync(run, It.IsAny<CancellationToken>())).ReturnsAsync(true);
 
@@ -684,7 +677,7 @@ public sealed class AgentJobLifecycleServiceTests
         // (runWasAlive=true, skipLabelSwap=false). If CompleteRunAsync were to return null, SwapLabelAsync
         // would be silently skipped and the Times.Once assertion would never fire, making this test vacuously
         // pass. Consider adding: _lifecycle.Verify(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed,
-        // It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Once)
+        // It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once)
         // to catch a null-return regression. See review findings (TestQualityReviewer).
         _issueOps.Verify(o => o.SwapLabelAsync(run, AgentLabels.Error, It.IsAny<CancellationToken>()), Times.Once);
         _issueOps.Verify(o => o.SwapLabelAsync(run, "not-an-agent-label" as string, It.IsAny<CancellationToken>()), Times.Never);
@@ -756,7 +749,7 @@ public sealed class AgentJobLifecycleServiceTests
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycle
             .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed,
-                It.IsAny<CancellationToken>(), "build failed", FailureReason.AgentError))
+                "build failed", FailureReason.AgentError, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         await _sut.HandleJobCompletedAsync(new JobId("job-1"), null, payload, CancellationToken.None);
@@ -778,7 +771,7 @@ public sealed class AgentJobLifecycleServiceTests
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycle
             .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), null, null))
+                null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         await _sut.HandleJobCompletedAsync(new JobId("job-1"), null, payload, CancellationToken.None);
@@ -803,7 +796,7 @@ public sealed class AgentJobLifecycleServiceTests
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycle
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         await _sut.HandleJobCompletedAsync(new JobId("job-1"), null, payload, CancellationToken.None);
@@ -832,7 +825,7 @@ public sealed class AgentJobLifecycleServiceTests
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycle
             .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), null, null))
+                null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
         _issueOps
             .Setup(o => o.SwapLabelAsync(It.IsAny<PipelineRun>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))

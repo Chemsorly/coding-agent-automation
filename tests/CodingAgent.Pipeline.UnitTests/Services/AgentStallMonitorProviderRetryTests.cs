@@ -577,10 +577,10 @@ public class AgentStallMonitorProviderRetryTests : IDisposable
         AgentStallMonitor.ExecuteWithMonitoringAsync(
             new AgentMonitorContext(_mockAgent.Object, _run, config, "Fast agent", null, logger ?? _mockLogger.Object),
             request,
-            ct,
             onOutputLine,
             timeProvider: _fakeTime,
-            phase: phase);
+            phase: phase,
+            ct: ct);
 
     private void VerifyExecuteCalls(Times times) =>
         _mockAgent.Verify(

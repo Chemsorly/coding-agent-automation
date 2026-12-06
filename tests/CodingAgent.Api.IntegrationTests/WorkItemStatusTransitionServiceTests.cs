@@ -286,9 +286,9 @@ public sealed class WorkItemStatusTransitionServiceTests
                 It.IsAny<RunId>(),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
-                It.IsAny<CancellationToken>(),
                 It.IsAny<FailureReason?>(),
-                It.IsAny<IReadOnlyList<string>?>()))
+                It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var svc = CreateService(opts, lifecycleManager.Object);
@@ -305,9 +305,9 @@ public sealed class WorkItemStatusTransitionServiceTests
                 It.Is<RunId>(r => r.Value == item.Id.ToString()),
                 It.IsAny<string>(),
                 (string?)null,
-                It.IsAny<CancellationToken>(),
                 It.Is<FailureReason?>(fr => fr == FailureReason.InfrastructureFailure),
-                It.IsAny<IReadOnlyList<string>?>()),
+                It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>()),
             Times.Once,
             "FailRunWithLabelAsync must be called with resolvedFinalLabel=null when no Result in request");
     }
@@ -323,8 +323,8 @@ public sealed class WorkItemStatusTransitionServiceTests
         lifecycleManager
             .Setup(m => m.CancelRunAsync(
                 It.IsAny<RunId>(),
-                It.IsAny<CancellationToken>(),
-                It.IsAny<string?>()))
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var svc = CreateService(opts, lifecycleManager.Object);
@@ -338,8 +338,8 @@ public sealed class WorkItemStatusTransitionServiceTests
         lifecycleManager.Verify(
             m => m.CancelRunAsync(
                 It.Is<RunId>(r => r.Value == item.Id.ToString()),
-                It.IsAny<CancellationToken>(),
-                It.IsAny<string?>()),
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()),
             Times.Once,
             "CancelRunAsync must be called on terminal Cancelled transition");
     }
@@ -396,7 +396,7 @@ public sealed class WorkItemStatusTransitionServiceTests
         var lifecycleManager = new Mock<IRunLifecycleManager>();
         lifecycleManager
             .Setup(m => m.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()))
+                It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var svc = new WorkItemStatusTransitionService(CreateTransitionService(opts), lifecycleManager.Object, NullLogger<WorkItemStatusTransitionService>.Instance, dbFactory);
@@ -425,7 +425,7 @@ public sealed class WorkItemStatusTransitionServiceTests
         var lifecycleManager = new Mock<IRunLifecycleManager>();
         lifecycleManager
             .Setup(m => m.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()))
+                It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var svc = new WorkItemStatusTransitionService(CreateTransitionService(opts), lifecycleManager.Object, NullLogger<WorkItemStatusTransitionService>.Instance, dbFactory);
@@ -463,10 +463,10 @@ public sealed class WorkItemStatusTransitionServiceTests
                 It.IsAny<RunId>(),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
-                It.IsAny<CancellationToken>(),
                 It.IsAny<FailureReason?>(),
-                It.IsAny<IReadOnlyList<string>?>()))
-            .Callback<RunId, string, string?, CancellationToken, FailureReason?, IReadOnlyList<string>?>(
+                It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<RunId, string, string?, FailureReason?, IReadOnlyList<string>?, CancellationToken>(
                 (_, _, resolvedLabel, _, _, _) => capturedLabel = resolvedLabel)
             .ReturnsAsync((PipelineRun?)null);
 
@@ -591,9 +591,9 @@ public sealed class WorkItemStatusTransitionServiceTests
                 It.IsAny<RunId>(),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
-                It.IsAny<CancellationToken>(),
                 It.IsAny<FailureReason?>(),
-                It.IsAny<IReadOnlyList<string>?>()))
+                It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var svc = new WorkItemStatusTransitionService(
@@ -671,9 +671,9 @@ public sealed class WorkItemStatusTransitionServiceTests
                 It.IsAny<RunId>(),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
-                It.IsAny<CancellationToken>(),
                 It.IsAny<FailureReason?>(),
-                It.IsAny<IReadOnlyList<string>?>()))
+                It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var svc = new WorkItemStatusTransitionService(
@@ -1089,7 +1089,7 @@ public sealed class WorkItemStatusTransitionServiceTests
         var lifecycleManager = new Mock<IRunLifecycleManager>();
         lifecycleManager
             .Setup(m => m.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()))
+                It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var svc = new WorkItemStatusTransitionService(CreateTransitionService(opts), lifecycleManager.Object, NullLogger<WorkItemStatusTransitionService>.Instance, dbFactory);
@@ -1198,7 +1198,7 @@ public sealed class WorkItemStatusTransitionServiceTests
         var lifecycleManager = new Mock<IRunLifecycleManager>();
         lifecycleManager
             .Setup(m => m.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()))
+                It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
         var svc = new WorkItemStatusTransitionService(CreateTransitionService(opts), lifecycleManager.Object, NullLogger<WorkItemStatusTransitionService>.Instance, dbFactory);
         await svc.TransitionAsync(item.Id,
@@ -1294,9 +1294,9 @@ public sealed class WorkItemStatusTransitionServiceTests
                 It.IsAny<RunId>(),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
-                It.IsAny<CancellationToken>(),
                 It.IsAny<FailureReason?>(),
-                It.IsAny<IReadOnlyList<string>?>()))
+                It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var svc = new WorkItemStatusTransitionService(
@@ -1342,11 +1342,11 @@ public sealed class WorkItemStatusTransitionServiceTests
                 It.IsAny<RunId>(),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
-                It.IsAny<CancellationToken>(),
                 It.IsAny<FailureReason?>(),
-                It.IsAny<IReadOnlyList<string>?>()))
-            .Callback<RunId, string, string?, CancellationToken, FailureReason?, IReadOnlyList<string>?>(
-                (_, _, _, _, cat, _) => capturedCategory = cat)
+                It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<RunId, string, string?, FailureReason?, IReadOnlyList<string>?, CancellationToken>(
+                (_, _, _, cat, _, _) => capturedCategory = cat)
             .ReturnsAsync((PipelineRun?)null);
 
         var svc = CreateService(opts, lifecycleManager.Object);
@@ -1370,11 +1370,11 @@ public sealed class WorkItemStatusTransitionServiceTests
                 It.IsAny<RunId>(),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
-                It.IsAny<CancellationToken>(),
                 It.IsAny<FailureReason?>(),
-                It.IsAny<IReadOnlyList<string>?>()))
-            .Callback<RunId, string, string?, CancellationToken, FailureReason?, IReadOnlyList<string>?>(
-                (_, _, _, _, cat, _) => capturedCategory = cat)
+                It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<RunId, string, string?, FailureReason?, IReadOnlyList<string>?, CancellationToken>(
+                (_, _, _, cat, _, _) => capturedCategory = cat)
             .ReturnsAsync((PipelineRun?)null);
 
         var svc = CreateService(opts, lifecycleManager.Object);

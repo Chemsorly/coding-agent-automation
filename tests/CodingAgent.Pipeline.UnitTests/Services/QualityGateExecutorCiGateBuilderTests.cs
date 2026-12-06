@@ -47,7 +47,7 @@ public class QualityGateExecutorCiGateBuilderTests
             .ReturnsAsync(ciStatus);
 
         var result = await executor.AppendExternalCiIfNeededAsync(
-            context, PassingLocalReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingLocalReport, allowEmptyCommit: false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeTrue();
@@ -76,7 +76,7 @@ public class QualityGateExecutorCiGateBuilderTests
             .ReturnsAsync(ciStatus);
 
         var result = await executor.AppendExternalCiIfNeededAsync(
-            context, PassingLocalReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingLocalReport, allowEmptyCommit: false);
 
         var expectedDetails = QualityGateValidator.BuildCiFailureDetails(ciStatus);
 
@@ -111,7 +111,7 @@ public class QualityGateExecutorCiGateBuilderTests
             .ThrowsAsync(new OperationCanceledException(innerCts.Token));
 
         var result = await executor.AppendExternalCiIfNeededAsync(
-            context, PassingLocalReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingLocalReport, allowEmptyCommit: false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeFalse();
@@ -133,7 +133,7 @@ public class QualityGateExecutorCiGateBuilderTests
             .ThrowsAsync(new HttpRequestException(errorMessage));
 
         var result = await executor.AppendExternalCiIfNeededAsync(
-            context, PassingLocalReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingLocalReport, allowEmptyCommit: false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeFalse();
@@ -552,7 +552,7 @@ public class QualityGateExecutorTerminalReportTests
         var (executor, context) = BuildConflictRestartFixture("42");
 
         var result = await executor.AppendExternalCiIfNeededAsync(
-            context, InputReport, allowEmptyCommit: false, CancellationToken.None);
+            context, InputReport, allowEmptyCommit: false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeFalse("conflict restart must mark the gate as failed");
@@ -571,7 +571,7 @@ public class QualityGateExecutorTerminalReportTests
         var (executor, context) = BuildConflictRestartFixture("42");
 
         var result = await executor.AppendExternalCiIfNeededAsync(
-            context, InputReport, allowEmptyCommit: false, CancellationToken.None);
+            context, InputReport, allowEmptyCommit: false);
 
         result.Compilation.Should().BeSameAs(InputReport.Compilation,
             "Compilation must be the same object reference passed through from the input report");
@@ -590,7 +590,7 @@ public class QualityGateExecutorTerminalReportTests
         var (executor, context) = BuildPrMergedFixture("42");
 
         var result = await executor.AppendExternalCiIfNeededAsync(
-            context, InputReport, allowEmptyCommit: false, CancellationToken.None);
+            context, InputReport, allowEmptyCommit: false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeTrue("PR-merged path must mark the gate as passed");
@@ -609,7 +609,7 @@ public class QualityGateExecutorTerminalReportTests
         var (executor, context) = BuildPrMergedFixture("42");
 
         var result = await executor.AppendExternalCiIfNeededAsync(
-            context, InputReport, allowEmptyCommit: false, CancellationToken.None);
+            context, InputReport, allowEmptyCommit: false);
 
         result.Compilation.Should().BeSameAs(InputReport.Compilation,
             "Compilation must be the same object reference passed through from the input report");
@@ -628,7 +628,7 @@ public class QualityGateExecutorTerminalReportTests
         var (executor, context) = BuildPrClosedFixture("42");
 
         var result = await executor.AppendExternalCiIfNeededAsync(
-            context, InputReport, allowEmptyCommit: false, CancellationToken.None);
+            context, InputReport, allowEmptyCommit: false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeFalse("PR-closed path must mark the gate as failed");
@@ -647,7 +647,7 @@ public class QualityGateExecutorTerminalReportTests
         var (executor, context) = BuildPrClosedFixture("42");
 
         var result = await executor.AppendExternalCiIfNeededAsync(
-            context, InputReport, allowEmptyCommit: false, CancellationToken.None);
+            context, InputReport, allowEmptyCommit: false);
 
         result.Compilation.Should().BeSameAs(InputReport.Compilation,
             "Compilation must be the same object reference passed through from the input report");
