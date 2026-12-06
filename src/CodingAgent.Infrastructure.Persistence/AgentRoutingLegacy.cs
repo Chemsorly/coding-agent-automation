@@ -41,6 +41,8 @@ internal static class LegacyProfileJson
 {
     private static readonly string[] LegacyKeys = ["agentProviderConfigId", "matchLabels", "priority"];
 
+    private static readonly JsonSerializerOptions _writeIndentedOptions = new() { WriteIndented = true };
+
     /// <summary>The profile in <paramref name="json"/>, or null when it is not a JSON object with an Id.</summary>
     public static LegacyProfile? Parse(string? json)
     {
@@ -79,7 +81,7 @@ internal static class LegacyProfileJson
             settingsNode[key] = value;
         node["settings"] = settingsNode;
         node["enabled"] = enabled;
-        return node.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        return node.ToJsonString(_writeIndentedOptions);
     }
 
     private static JsonNode? Get(JsonObject node, string name) =>

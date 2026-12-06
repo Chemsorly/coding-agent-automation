@@ -258,7 +258,7 @@ namespace CodingAgent.Infrastructure.Persistence.Migrations
                 name: "IX_PipelineRuns_StartedAt",
                 table: "PipelineRuns",
                 column: "StartedAt",
-                descending: new bool[0]);
+                descending: Array.Empty<bool>());
 
             migrationBuilder.CreateIndex(
                 name: "IX_WorkItems_IssueIdentifier_IssueProviderConfigId",

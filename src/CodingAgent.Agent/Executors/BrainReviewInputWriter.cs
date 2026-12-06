@@ -159,7 +159,7 @@ public sealed class BrainReviewInputWriter
                 .Select(fullName => new BrainGroupMember
                 {
                     RepositoryFullName = fullName!,
-                    RepositoryShortName = fullName!.Split('/').Last(),
+                    RepositoryShortName = fullName!.Split('/')[^1],
                     ProjectName = inboxFiles.FirstOrDefault(f => f.Header?.RepositoryFullName == fullName)?.Header?.ProjectName,
                     StackLabels = inboxFiles.FirstOrDefault(f => f.Header?.RepositoryFullName == fullName)?.Header?.StackLabels ?? []
                 })
