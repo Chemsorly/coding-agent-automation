@@ -56,7 +56,7 @@ internal static class InsightsBucketer
         return BuildAllWindowBuckets(items, now);
     }
 
-    private static IReadOnlyList<TimeBucket> BuildHourlyBuckets(
+    private static List<TimeBucket> BuildHourlyBuckets(
         IReadOnlyList<PipelineRunSummary> items,
         int windowHours,
         DateTimeOffset now)
@@ -115,7 +115,7 @@ internal static class InsightsBucketer
         return buckets;
     }
 
-    private static IReadOnlyList<TimeBucket> BuildDailyBuckets(
+    private static List<TimeBucket> BuildDailyBuckets(
         IReadOnlyList<PipelineRunSummary> items,
         int dayCount,
         DateTimeOffset now)
@@ -165,7 +165,7 @@ internal static class InsightsBucketer
     /// starting at <paramref name="windowStart"/>. Shared by <see cref="BuildDailyBuckets"/> and
     /// <see cref="BuildAllWindowBuckets"/> to avoid duplicating the slot-construction loop.
     /// </summary>
-    private static IReadOnlyList<TimeBucket> BuildDailySlots(
+    private static List<TimeBucket> BuildDailySlots(
         IReadOnlyList<PipelineRunSummary> items,
         DateTimeOffset windowStart,
         int bucketCount)

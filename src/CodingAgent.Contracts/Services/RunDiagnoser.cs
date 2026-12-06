@@ -208,7 +208,7 @@ public static class RunDiagnoser
     ///      When lastPodOrOutputLine is false: omitted
     ///   3. When gateNames is non-null and non-empty: "Failed gates: {names}"
     /// </summary>
-    private static IReadOnlyList<string> BuildEvidence(
+    private static List<string> BuildEvidence(
         PipelineRunSummary run,
         bool? lastPodOrOutputLine,
         IReadOnlyList<string>? gateNames)

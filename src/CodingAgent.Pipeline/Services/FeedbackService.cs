@@ -410,7 +410,7 @@ public sealed class FeedbackService
         return value[..maxLength];
     }
 
-    private IReadOnlyList<string> TruncateList(IReadOnlyList<string> items, int maxItems, int maxStringLength, string fieldName)
+    private List<string> TruncateList(IReadOnlyList<string> items, int maxItems, int maxStringLength, string fieldName)
     {
         if (items.Count > maxItems)
         {

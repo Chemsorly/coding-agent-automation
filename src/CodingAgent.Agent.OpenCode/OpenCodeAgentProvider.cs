@@ -904,7 +904,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     /// Returns the keys of the <c>mcp</c> object, or null if the file cannot be read or parsed.
     /// Never logs the file contents (it holds MCP credentials).
     /// </summary>
-    private static IEnumerable<string>? TryReadConfigFileServerNames(string configPath)
+    private static List<string>? TryReadConfigFileServerNames(string configPath)
     {
         try
         {
