@@ -41,7 +41,7 @@ public class DispatchMetricsRegistrationTests : IDisposable
         _listener.Start();
     }
 
-    public void Dispose() => _listener.Dispose();
+    public void Dispose() { _listener.Dispose(); GC.SuppressFinalize(this); }
 
     // QueueDepth test removed (T18, arch-audit 2026-08-22) — QueueLength and EnqueueJob were dead no-ops.
 

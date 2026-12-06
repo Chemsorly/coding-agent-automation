@@ -23,7 +23,7 @@ public sealed class AgentHubQualityGateMetricsTests : IDisposable
 {
     private readonly TestMeterFactory _factory = new();
 
-    public void Dispose() => _factory.Dispose();
+    public void Dispose() { _factory.Dispose(); GC.SuppressFinalize(this); }
 
     // ── Gate result mapping: RecordQualityGateResultMetrics (static helper via ReportQualityGateResult) ──
 
@@ -86,7 +86,7 @@ public sealed class AgentHubPipelineRunEventMetricsTests : IDisposable
 {
     private readonly TestMeterFactory _factory = new();
 
-    public void Dispose() => _factory.Dispose();
+    public void Dispose() { _factory.Dispose(); GC.SuppressFinalize(this); }
 
     [Fact]
     public void CiNotStartedRetrigger_EventKindMapsToCounter()

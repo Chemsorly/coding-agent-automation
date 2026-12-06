@@ -34,6 +34,7 @@ public class BrainUpdateServiceValidateTests : IDisposable
     {
         if (Directory.Exists(_brainPath))
             Directory.Delete(_brainPath, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>

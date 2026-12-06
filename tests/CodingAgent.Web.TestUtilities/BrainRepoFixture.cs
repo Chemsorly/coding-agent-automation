@@ -230,5 +230,6 @@ public sealed class BrainRepoFixture : IDisposable
         foreach (var file in Directory.EnumerateFiles(_root, "*", SearchOption.AllDirectories))
             File.SetAttributes(file, FileAttributes.Normal);
         Directory.Delete(_root, recursive: true);
+        GC.SuppressFinalize(this);
     }
 }

@@ -55,6 +55,7 @@ public class GitHubRateLimitGaugeTests : IDisposable
     {
         _listener.Dispose();
         GitHubTelemetry.ResetRateLimitStore();
+        GC.SuppressFinalize(this);
     }
 
     // ── No-call state ─────────────────────────────────────────────────────────

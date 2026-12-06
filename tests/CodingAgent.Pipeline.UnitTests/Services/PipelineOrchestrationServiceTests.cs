@@ -3478,5 +3478,6 @@ public class PipelineOrchestrationServiceTests : IDisposable
     public void Dispose()
     {
         _service.Dispose();
+        GC.SuppressFinalize(this);
     }
 }

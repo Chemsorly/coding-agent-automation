@@ -263,5 +263,6 @@ public class ProcessWrapperPropertiesAndKillTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_workspaceDir, recursive: true); } catch { /* best-effort */ }
+        GC.SuppressFinalize(this);
     }
 }

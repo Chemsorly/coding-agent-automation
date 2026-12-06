@@ -27,7 +27,7 @@ public sealed class RepositoryGitOperationsPushLocalTests : IDisposable
         RepositoryGitOperations.CreateBranch(_workPath, FeatureBranch);
     }
 
-    public void Dispose() => _fixture.Dispose();
+    public void Dispose() { _fixture.Dispose(); GC.SuppressFinalize(this); }
 
     [Fact]
     public async Task Push_NewBranch_CreatesBranchOnBareRemote()

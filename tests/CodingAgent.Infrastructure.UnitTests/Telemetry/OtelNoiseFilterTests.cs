@@ -29,6 +29,7 @@ public class OtelNoiseFilterTests : IDisposable
     public void Dispose()
     {
         Environment.SetEnvironmentVariable("KUBERNETES_SERVICE_HOST", _originalK8sHost);
+        GC.SuppressFinalize(this);
     }
 
     // ── FilterAspNetCoreRequest ────────────────────────────────────────────────

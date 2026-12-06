@@ -39,6 +39,7 @@ public class JobTemplateStoreLoggingTests
         public void Dispose()
         {
             Log.Logger = _previousLogger;
+            GC.SuppressFinalize(this);
         }
 
         private sealed class ListSink(List<LogEvent> events) : Serilog.Core.ILogEventSink

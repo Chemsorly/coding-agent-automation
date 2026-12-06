@@ -134,5 +134,5 @@ internal sealed class FakeClaudeProcess(
         _killed.Cancel();
     }
 
-    public void Dispose() => Disposed = true;
+    public void Dispose() { Disposed = true; GC.SuppressFinalize(this); }
 }

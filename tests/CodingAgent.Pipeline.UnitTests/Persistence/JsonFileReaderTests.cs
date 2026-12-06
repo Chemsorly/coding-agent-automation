@@ -29,6 +29,7 @@ public sealed class JsonFileReaderTests : IDisposable
     {
         if (Directory.Exists(_testDir))
             Directory.Delete(_testDir, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     // ── Helpers ────────────────────────────────────────────────────────

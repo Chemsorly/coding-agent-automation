@@ -79,6 +79,7 @@ public class ActiveWorkItemUniquenessPropertyTests : IDisposable
     {
         using var db = new InMemoryPipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>

@@ -114,5 +114,5 @@ public sealed class BrainInboxEndToEndTests : IDisposable
         pushedContent.Should().Contain("***", "masked placeholder must be in the pushed file");
     }
 
-    public void Dispose() => _fixture.Dispose();
+    public void Dispose() { _fixture.Dispose(); GC.SuppressFinalize(this); }
 }

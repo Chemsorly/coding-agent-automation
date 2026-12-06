@@ -30,6 +30,7 @@ public sealed class PersistenceEdgeCaseTests : IDisposable
             try { Directory.Delete(_tempDir, recursive: true); }
             catch { /* best-effort */ }
         }
+        GC.SuppressFinalize(this);
     }
 
     // ── Concurrency guard still works ───────────────────────────────────
