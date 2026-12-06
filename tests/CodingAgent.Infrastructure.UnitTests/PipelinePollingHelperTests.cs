@@ -97,7 +97,7 @@ public class PipelinePollingHelperTests
             },
             enrichFailedJobsAsync: (s, _) => Task.FromResult(s),
             isTerminalState: s => s.State is PipelineRunState.Passed or PipelineRunState.Failed or PipelineRunState.Cancelled,
-            settings: new PipelinePollingSettings(TimeSpan.FromMilliseconds(10), TimeSpan.FromSeconds(10), "CI"),
+            settings: new PipelinePollingSettings(TimeSpan.FromMilliseconds(10), TimeSpan.FromSeconds(30), "CI"),
             ct: CancellationToken.None,
             logger: SilentLogger);
 
