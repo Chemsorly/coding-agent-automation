@@ -116,7 +116,9 @@ public class AgentStallMonitorParallelKillTests
         // poll, but every hop of the monitor loop needs a thread-pool thread: under a loaded
         // CI runner (SonarQube's coverage run) a 3s budget ran out. The wait ends as soon as
         // KillAsync fires, so the long bound only costs time when the test fails.
-        var killCalledInTime = await Task.WhenAny(killCalled.Task, Task.Delay(TimeSpan.FromSeconds(30)));
+        using var killCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var killTimeoutTask = Task.Delay(-1, killCts.Token);
+        var killCalledInTime = await Task.WhenAny(killCalled.Task, killTimeoutTask);
         killCalledInTime.Should().Be(killCalled.Task,
             "the stall monitor should call KillAsync after silence exceeds the kill timeout");
 
@@ -127,7 +129,9 @@ public class AgentStallMonitorParallelKillTests
         // The monitor loop breaks after calling KillAsync, but the ExecuteWithMonitoringAsync
         // awaits agentProvider.ExecuteAsync which is still hanging. The only way it completes
         // is via the CancellationToken (our safety timeout).
-        var completedInTime = await Task.WhenAny(monitorTask, Task.Delay(TimeSpan.FromMilliseconds(500)));
+        using var monitorCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+        var monitorTimeoutTask = Task.Delay(-1, monitorCts.Token);
+        var completedInTime = await Task.WhenAny(monitorTask, monitorTimeoutTask);
 
         // BUG DEMONSTRATION: The task does NOT complete within 500ms after kill,
         // because the ephemeral process is still running (KillAsync was a no-op).
