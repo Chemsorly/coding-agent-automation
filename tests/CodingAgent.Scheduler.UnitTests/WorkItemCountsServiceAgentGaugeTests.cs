@@ -77,7 +77,7 @@ public sealed class WorkItemCountsServiceAgentGaugeTests : IDisposable
     /// callbacks from its service's closures in the static fields, causing subsequent tests
     /// to silently use the wrong leader-gate lambda.
     /// </summary>
-    public void Dispose() => ResetStaticCallbacks();
+    public void Dispose() { ResetStaticCallbacks(); GC.SuppressFinalize(this); }
 
     public WorkItemCountsServiceAgentGaugeTests()
     {

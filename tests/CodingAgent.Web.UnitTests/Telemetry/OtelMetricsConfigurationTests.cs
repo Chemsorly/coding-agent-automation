@@ -68,6 +68,7 @@ public sealed class OtelMetricsConfigurationTests : IDisposable
     {
         _provider.Dispose();
         _meter.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>

@@ -29,6 +29,7 @@ public class CiLogWriterPropertyTests : IDisposable
                 // Best-effort cleanup
             }
         }
+        GC.SuppressFinalize(this);
     }
 
     private string CreateTempWorkspace()

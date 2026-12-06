@@ -23,6 +23,7 @@ public class GitProcessRunnerTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_tempDir, recursive: true); } catch { }
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

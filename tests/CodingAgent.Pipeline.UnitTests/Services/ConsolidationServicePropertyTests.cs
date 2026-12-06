@@ -30,6 +30,7 @@ public class ConsolidationServicePropertyTests : IDisposable
     {
         if (Directory.Exists(_tempDir))
             Directory.Delete(_tempDir, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>

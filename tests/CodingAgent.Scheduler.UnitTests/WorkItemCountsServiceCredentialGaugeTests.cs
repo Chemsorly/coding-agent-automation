@@ -36,7 +36,7 @@ public sealed class WorkItemCountsServiceCredentialGaugeTests : IDisposable
         _client.Setup(c => c.GetAgentCapacityAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException("capacity down"));
     }
 
-    public void Dispose() => CallbackField.SetValue(null, null);
+    public void Dispose() { CallbackField.SetValue(null, null); GC.SuppressFinalize(this); }
 
     private async Task<WorkItemCountsService> PollOnceAsync(Func<IReadOnlyList<AgentCredentialStatus>?> credentials)
     {

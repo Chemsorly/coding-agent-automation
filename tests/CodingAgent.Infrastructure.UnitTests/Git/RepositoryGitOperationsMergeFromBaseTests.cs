@@ -59,6 +59,7 @@ public sealed class RepositoryGitOperationsMergeFromBaseTests : IDisposable
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

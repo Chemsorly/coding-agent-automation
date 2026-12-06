@@ -62,6 +62,7 @@ public sealed class AgentHubFacadeTransitionTests : IDisposable
     public void Dispose()
     {
         // InMemory DB cleaned up when options go out of scope
+        GC.SuppressFinalize(this);
     }
 
     private async Task<Guid> SeedWorkItem(WorkItemStatus initialStatus = WorkItemStatus.Pending)

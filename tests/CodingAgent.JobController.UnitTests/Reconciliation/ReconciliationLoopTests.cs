@@ -68,7 +68,7 @@ public sealed class ReconciliationLoopTests : IDisposable
         ActivitySource.AddActivityListener(_activityListener);
     }
 
-    public void Dispose() => _activityListener.Dispose();
+    public void Dispose() { _activityListener.Dispose(); GC.SuppressFinalize(this); }
 
     private ReconciliationLoop CreateLoop() =>
         new(_workItemClient.Object, _k8sClient.Object, _options);
@@ -4838,6 +4838,7 @@ public sealed class ReconciliationLoopMetricTests : IDisposable
         _listener.Dispose();
         _workDistFactory.Dispose();
         _pipelineFactory.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     private ReconciliationLoop CreateLoop() =>

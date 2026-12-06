@@ -353,10 +353,10 @@ public class PostgresPipelineRunHistoryServiceContractTests : PipelineRunHistory
 
     public override void Dispose()
     {
-        GC.SuppressFinalize(this);
         using var db = new PipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
         base.Dispose();
+        GC.SuppressFinalize(this);
     }
 }
 

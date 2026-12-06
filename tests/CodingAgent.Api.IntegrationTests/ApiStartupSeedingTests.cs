@@ -73,6 +73,7 @@ public sealed class ApiStartupSeedingTests : IDisposable
     {
         using var db = new InMemoryPipelineDbContext(_dbOptions);
         db.Database.EnsureDeleted();
+        GC.SuppressFinalize(this);
     }
 
     // ── AC1: Default project + reviewer configs created on empty database ─────────

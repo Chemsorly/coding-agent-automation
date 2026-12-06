@@ -52,6 +52,7 @@ public sealed class TriageStepsTests : IDisposable
     {
         if (Directory.Exists(_workspace))
             Directory.Delete(_workspace, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     // ── WriteTriageContextStep ───────────────────────────────────────────────

@@ -49,8 +49,8 @@ public class ChatDispatcherObservabilityTests : IDisposable
 
     public void Dispose()
     {
-        GC.SuppressFinalize(this);
         _activityListener.Dispose();
+        GC.SuppressFinalize(this);
     }
 
     // ─── Helpers ─────────────────────────────────────────────────────────────

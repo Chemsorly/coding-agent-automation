@@ -38,6 +38,7 @@ public class RunEnvironmentSetupStepTests : IDisposable
     {
         if (Directory.Exists(_tempDir))
             Directory.Delete(_tempDir, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     // ── Null/Empty secrets and steps → returns Continue immediately ──────

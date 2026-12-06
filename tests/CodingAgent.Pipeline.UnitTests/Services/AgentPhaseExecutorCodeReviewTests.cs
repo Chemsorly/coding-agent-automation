@@ -69,6 +69,7 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
     public void Dispose()
     {
         try { Directory.Delete(_workspacePath, recursive: true); } catch { }
+        GC.SuppressFinalize(this);
     }
 
     [Fact]

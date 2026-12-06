@@ -50,6 +50,7 @@ public sealed class WebTelemetryExportTests : IDisposable
         _baseFactory.Dispose();
         Environment.SetEnvironmentVariable(KubernetesHostVariable, _previousKubernetesHost);
         Environment.SetEnvironmentVariable(ServiceNameVariable, _previousServiceName);
+        GC.SuppressFinalize(this);
     }
 
     // TODO [WARNING]: No test asserts that the Web host starts without seeding github.api.requests or

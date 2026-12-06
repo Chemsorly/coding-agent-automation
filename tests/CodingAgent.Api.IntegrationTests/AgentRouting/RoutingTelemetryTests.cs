@@ -104,7 +104,7 @@ public sealed class RoutingTelemetryTests
             _listener.Start();
         }
 
-        public void Dispose() => _listener.Dispose();
+        public void Dispose() { _listener.Dispose(); GC.SuppressFinalize(this); }
     }
 
     /// <summary>A span of a test-only source, recorded, as <see cref="Activity.Current"/>.</summary>
@@ -131,6 +131,7 @@ public sealed class RoutingTelemetryTests
             Activity.Dispose();
             _listener.Dispose();
             _source.Dispose();
+            GC.SuppressFinalize(this);
         }
     }
 

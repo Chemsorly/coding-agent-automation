@@ -46,6 +46,7 @@ public class RefactoringExecutorReviewTests : IDisposable
     {
         if (Directory.Exists(_tempDir))
             Directory.Delete(_tempDir, recursive: true);
+        GC.SuppressFinalize(this);
     }
 
     private RefactoringExecutor CreateExecutor() => new(_mockLogger.Object);
