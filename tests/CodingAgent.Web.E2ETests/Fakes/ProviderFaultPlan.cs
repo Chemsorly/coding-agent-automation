@@ -54,4 +54,10 @@ public sealed class ProviderFaultPlan
     {
         lock (_lock) { _plans.Clear(); }
     }
+
+    /// <summary>Returns true if at least one fault entry is queued. Used in tests to assert the plan was cleared.</summary>
+    public bool HasPendingFaults
+    {
+        get { lock (_lock) { return _plans.Count > 0; } }
+    }
 }
