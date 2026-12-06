@@ -715,7 +715,7 @@ internal sealed class DispatchWorkItemService
             // Note: the disambiguation relies on the gate-ordering guarantee (PVC gate
             // before K8s lifecycle) being a structural invariant — if that ordering ever changes,
             // this heuristic may misclassify k8s_error as pvc_unavailable or vice versa.
-            if (!pvcResult.AvailablePvcs.Any() && isKiroAgent)
+            if (pvcResult.AvailablePvcs.Count == 0 && isKiroAgent)
             {
                 WorkDistributionTelemetry.RecordDispatchAttempt(TransientResult, "pvc_unavailable");
                 return (rawResult, DispatchInterpretOutcome.PvcExhausted503);
