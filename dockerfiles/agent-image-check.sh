@@ -15,8 +15,8 @@ FAILED=0
 cleanup() { "${ENGINE}" rm -f "${NAME}" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
-fail() { echo "::error::${TARGET}: $1"; FAILED=1; }
-in_container() { "${ENGINE}" exec "${NAME}" sh -c "$1"; }
+fail() { local message="$1"; echo "::error::${TARGET}: ${message}"; FAILED=1; }
+in_container() { local cmd="$1"; "${ENGINE}" exec "${NAME}" sh -c "${cmd}"; }
 
 # Chat mode with an orchestrator that refuses connections keeps the worker alive without any stub: it
 # retries its hub connection for about three minutes (10 attempts, AgentConnectionLifecycle) before it
@@ -36,10 +36,10 @@ for _ in $(seq 1 120); do
     started=true
     break
   fi
-  [ "$("${ENGINE}" inspect -f '{{.State.Running}}' "${NAME}")" = "true" ] || break
+  [[ "$("${ENGINE}" inspect -f '{{.State.Running}}' "${NAME}")" = "true" ]] || break
   sleep 1
 done
-if [ "${started}" != "true" ]; then
+if [[ "${started}" != "true" ]]; then
   "${ENGINE}" logs "${NAME}" 2>&1 | tail -20
   fail "the worker did not start"
   exit 1
@@ -70,13 +70,13 @@ case "${TARGET}" in
     in_container 'printenv DOTNET_EnableDiagnostics >/dev/null' && fail "DOTNET_EnableDiagnostics must not be set in this image: OpenCode and its tools would inherit it"
     ;;
   claude|kiro)
-    [ "$(in_container 'cat /proc/1/comm')" = "dotnet" ] || fail "PID 1 is not dotnet, so the checks below prove nothing"
+    [[ "$(in_container 'cat /proc/1/comm')" = "dotnet" ]] || fail "PID 1 is not dotnet, so the checks below prove nothing"
     in_container 'test -r /proc/1/environ' && fail "/proc/1/environ is readable by the agent user"
     in_container 'test -r /proc/1/mem' && fail "/proc/1/mem is readable by the agent user"
-    [ "$(in_container 'printenv DOTNET_EnableDiagnostics')" = "0" ] || fail "DOTNET_EnableDiagnostics=0 is not set in the image"
-    [ "$(in_container 'ls /tmp/dotnet-diagnostic-1-* 2>/dev/null | wc -l')" = "0" ] || fail "the worker opened a diagnostics socket"
+    [[ "$(in_container 'printenv DOTNET_EnableDiagnostics')" = "0" ]] || fail "DOTNET_EnableDiagnostics=0 is not set in the image"
+    [[ "$(in_container 'ls /tmp/dotnet-diagnostic-1-* 2>/dev/null | wc -l')" = "0" ]] || fail "the worker opened a diagnostics socket"
     # The CLI starts from /app, as the provider's own checks do (--version, whoami, doctor).
-    if [ "${TARGET}" = "claude" ]; then cli=claude; else cli=kiro-cli; fi
+    if [[ "${TARGET}" = "claude" ]]; then cli=claude; else cli=kiro-cli; fi
     in_container "cd /app && ${cli} --version >/dev/null" || fail "${cli} --version failed with cwd /app"
     ;;
   *)
@@ -84,5 +84,5 @@ case "${TARGET}" in
     ;;
 esac
 
-if [ "${FAILED}" = "0" ]; then echo "${TARGET}: image check passed"; fi
+if [[ "${FAILED}" = "0" ]]; then echo "${TARGET}: image check passed"; fi
 exit "${FAILED}"

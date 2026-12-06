@@ -47,6 +47,8 @@ public static class AgentRoutingMove
     private static readonly string[] ToolLabels =
         [JobTemplateProviderType.Kiro, JobTemplateProviderType.Opencode, JobTemplateProviderType.Claude];
 
+    private static readonly JsonSerializerOptions _writeIndentedOptions = new() { WriteIndented = true };
+
     private static readonly HashSet<string> KnownToolSettings = new(StringComparer.Ordinal)
     {
         ProviderSettingKeys.AgentName, ProviderSettingKeys.BaseUrl, ProviderSettingKeys.AuthMode, ProviderSettingKeys.McpConfigPath,
@@ -471,7 +473,7 @@ public static class AgentRoutingMove
             return;
         foreach (var key in keys)
             node.Remove(key);
-        entity.Configuration = node.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+        entity.Configuration = node.ToJsonString(_writeIndentedOptions);
     }
 
     // ── JSON ─────────────────────────────────────────────────────────────────
