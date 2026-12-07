@@ -34,30 +34,9 @@ public static class BrainEvidenceRecorder
 
         var evidence = EnsureEvidence(run);
 
-        // Determine which gate failed first
-        string gate;
-        if (!report.Compilation.Passed)
-            gate = "Compilation";
-        else if (!report.Tests.Passed)
-            gate = "Tests";
-        else if (report.ExternalCi is { Passed: false })
-            gate = evidence.PostPr ? "Post-PR CI" : "External CI";
-        else
-            gate = evidence.PostPr ? "Post-PR CI" : "External CI";
-
-        // Classification
-        string classification;
-        if (gate == "Tests" && report.Tests.IsInfrastructureFailure == true)
-            classification = "infrastructure";
-        else if (gate is "External CI" or "Post-PR CI")
-            classification = evidence.Pending.Classification ?? "unknown";
-        else
-            classification = "code";
-
-        // Failed tests: from the Tests gate
-        IReadOnlyList<string> failedTests = gate == "Tests"
-            ? report.Tests.FailedTestNames ?? []
-            : evidence.Pending.CiFailedTests.Take(BrainLayout.MaxFailedTestNames).ToList();
+        var gate = DetermineFailedGate(report, evidence);
+        var classification = DetermineClassification(gate, report, evidence);
+        var failedTests = SelectFailedTests(gate, report, evidence);
 
         var attempt = new BrainEvidenceAttempt(
             number,
@@ -77,6 +56,33 @@ public static class BrainEvidenceRecorder
         evidence.Pending.CiJobs.Clear();
         evidence.Pending.CiFailedTests.Clear();
         evidence.Pending.Classification = null;
+    }
+
+    private static string DetermineFailedGate(QualityGateReport report, BrainEvidence evidence)
+    {
+        if (!report.Compilation.Passed)
+            return "Compilation";
+        if (!report.Tests.Passed)
+            return "Tests";
+        if (report.ExternalCi is { Passed: false })
+            return evidence.PostPr ? "Post-PR CI" : "External CI";
+        return evidence.PostPr ? "Post-PR CI" : "External CI";
+    }
+
+    private static string DetermineClassification(string gate, QualityGateReport report, BrainEvidence evidence)
+    {
+        if (gate == "Tests" && report.Tests.IsInfrastructureFailure == true)
+            return "infrastructure";
+        if (gate is "External CI" or "Post-PR CI")
+            return evidence.Pending.Classification ?? "unknown";
+        return "code";
+    }
+
+    private static IReadOnlyList<string> SelectFailedTests(string gate, QualityGateReport report, BrainEvidence evidence)
+    {
+        return gate == "Tests"
+            ? report.Tests.FailedTestNames ?? []
+            : evidence.Pending.CiFailedTests.Take(BrainLayout.MaxFailedTestNames).ToList();
     }
 
     /// <summary>Adds an attempt, keeping at most MaxEvidenceAttempts (first + newest 9).</summary>

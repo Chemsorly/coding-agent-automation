@@ -112,14 +112,14 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         {
             _lifecycleManager
                 .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded,
-                    It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                    It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(run);
         }
         else
         {
             _lifecycleManager
                 .Setup(l => l.FailRunAsync("job-1", It.IsAny<string>(),
-                    It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()))
+                    It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(run);
         }
 
@@ -132,15 +132,13 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         if (finalStep == PipelineStep.Completed)
         {
             _lifecycleManager.Verify(l => l.CompleteRunAsync(
-                "job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(),
-                It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Once,
+                "job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once,
                 "consolidation completion (success) must go through RunLifecycleManager.CompleteRunAsync");
         }
         else
         {
             _lifecycleManager.Verify(l => l.FailRunAsync(
-                "job-1", It.IsAny<string>(), It.IsAny<CancellationToken>(),
-                It.IsAny<FailureReason?>()), Times.Once,
+                "job-1", It.IsAny<string>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once,
                 "consolidation completion (failure) must go through RunLifecycleManager.FailRunAsync");
         }
 
@@ -162,7 +160,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var svc = CreateService();
@@ -170,8 +168,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         await svc.HandleJobCompletedAsync(new JobId("job-1"), null, payload, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(),
-            It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Once);
+            "job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -188,7 +185,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
 
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
-            .Setup(l => l.FailRunAsync("job-1", "out of tokens", It.IsAny<CancellationToken>(), FailureReason.AgentError))
+            .Setup(l => l.FailRunAsync("job-1", "out of tokens", FailureReason.AgentError, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var svc = CreateService();
@@ -196,7 +193,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         await svc.HandleJobCompletedAsync(new JobId("job-1"), null, payload, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.FailRunAsync(
-            "job-1", "out of tokens", It.IsAny<CancellationToken>(), FailureReason.AgentError), Times.Once);
+            "job-1", "out of tokens", FailureReason.AgentError, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -213,7 +210,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
 
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
-            .Setup(l => l.FailRunAsync("job-1", "Consolidation run failed", It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()))
+            .Setup(l => l.FailRunAsync("job-1", "Consolidation run failed", It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var svc = CreateService();
@@ -221,7 +218,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         await svc.HandleJobCompletedAsync(new JobId("job-1"), null, payload, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.FailRunAsync(
-            "job-1", "Consolidation run failed", It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()), Times.Once);
+            "job-1", "Consolidation run failed", It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -232,7 +229,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
 
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
-            .Setup(l => l.CancelRunAsync("job-1", It.IsAny<CancellationToken>(), null))
+            .Setup(l => l.CancelRunAsync("job-1", null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var svc = CreateService();
@@ -240,10 +237,10 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         await svc.HandleJobCompletedAsync(new JobId("job-1"), null, payload, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.CancelRunAsync(
-            "job-1", It.IsAny<CancellationToken>(), null), Times.Once,
+            "job-1", null, It.IsAny<CancellationToken>()), Times.Once,
             "cancelled consolidation run must route through RunLifecycleManager.CancelRunAsync");
         _lifecycleManager.Verify(l => l.FailRunAsync(
-            It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()), Times.Never,
+            It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Never,
             "FailRunAsync must never be called for a Cancelled consolidation outcome");
         // TODO: [WARNING] CompleteRunAsync is not verified as Times.Never here. A regression where the Succeeded
         // branch is accidentally entered in addition to the Cancelled branch (calling both CancelRunAsync and
@@ -262,7 +259,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var svc = CreateService();
@@ -283,7 +280,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var svc = CreateService();
@@ -292,8 +289,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
 
         // Lifecycle manager was called — RemoveRun happens inside it
         _lifecycleManager.Verify(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(),
-            It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Once);
+            "job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once);
         // Facade.RemoveRun must NOT be called directly — that is the lifecycle manager's responsibility
         _facade.Verify(f => f.RemoveRun("job-1"), Times.Never,
             "RemoveRun is now called inside RunLifecycleManager, not directly on the facade");
@@ -309,14 +305,14 @@ public sealed class AgentJobLifecycleServiceCompletionTests
 
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), null, null))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var svc = CreateService();
         await svc.HandleJobCompletedAsync(new JobId("job-1"), null, payload, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), null, null), Times.Once);
+            "job-1", WorkItemStatus.Succeeded, null, null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -333,16 +329,14 @@ public sealed class AgentJobLifecycleServiceCompletionTests
 
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(),
-                "build failed", FailureReason.AgentError))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, "build failed", FailureReason.AgentError, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var svc = CreateService();
         await svc.HandleJobCompletedAsync(new JobId("job-1"), null, payload, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(),
-            "build failed", FailureReason.AgentError), Times.Once);
+            "job-1", WorkItemStatus.Failed, "build failed", FailureReason.AgentError, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -353,8 +347,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
 
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(),
-                It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var svc = CreateService();
@@ -378,8 +371,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
 
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(),
-                It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DB failure"));
 
         var svc = CreateService();
@@ -400,7 +392,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DB failure"));
 
         var svc = CreateService();
@@ -477,7 +469,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
 
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), null, null))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var svc = CreateService();
@@ -695,7 +687,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), null, null))
+                null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var svc = CreateService();
@@ -733,8 +725,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         // CompleteRunAsync returns null → run was already terminated
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(
-                "job-1", It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>(),
-                It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                "job-1", It.IsAny<WorkItemStatus>(), It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
         // The fallback TransitionWorkItemAsync is rejected: the HTTP path already moved the item to Failed
         _facade.Setup(f => f.TransitionWorkItemAsync(
@@ -794,8 +785,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(
-                "job-1", It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>(),
-                It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                "job-1", It.IsAny<WorkItemStatus>(), It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
         _facade.Setup(f => f.TransitionWorkItemAsync(
             "job-1", It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>(),
@@ -813,8 +803,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
 
         // Positive assertion: CompleteRunAsync was invoked (so the test isn't vacuous)
         _lifecycleManager.Verify(l => l.CompleteRunAsync(
-            "job-1", It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>(),
-            It.IsAny<string?>(), It.IsAny<FailureReason?>()),
+            "job-1", It.IsAny<WorkItemStatus>(), It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()),
             Times.AtLeast(1));
     }
 
@@ -837,8 +826,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(
-                "job-1", It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>(),
-                It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                "job-1", It.IsAny<WorkItemStatus>(), It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
         _facade.Setup(f => f.TransitionWorkItemAsync(
             "job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(),
@@ -871,7 +859,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), null, null))
+                null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var svc = CreateService();
@@ -984,7 +972,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), null, null))
+                null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         // Outbox throws a transient DB error
@@ -1120,7 +1108,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.GetRun("job-1")).Returns(run);
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), null, null))
+                null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var config = new ProviderConfig { Id = "issue-cfg-1", Kind = ProviderKind.Issue, ProviderType = "GitHub", DisplayName = "Test" };
@@ -1198,7 +1186,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var (listener, bag, skillsBag) = SetupBrainUpdatesListener();
@@ -1242,7 +1230,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var (listener, bag, skillsBag) = SetupBrainUpdatesListener();
@@ -1286,7 +1274,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var (listener, bag, skillsBag) = SetupBrainUpdatesListener();
@@ -1341,7 +1329,7 @@ public sealed class AgentJobLifecycleServiceCompletionTests
         _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), null, null))
+                null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         // Outbox enqueue succeeds — row gets a non-empty Guid

@@ -357,8 +357,8 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
                         OnOutputLine = line => lifecycle.EmitOutputLine(line),
                         IssueReference = providerManager.ActiveIssueProvider?.FormatIssueReference(run.IssueIdentifier)
                     },
-                    ct,
-                    isRework: run.LinkedPullRequest != null);
+                    isRework: run.LinkedPullRequest != null,
+                    ct: ct);
 
                 if (prUrl == null)
                 {

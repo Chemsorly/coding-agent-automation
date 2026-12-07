@@ -157,19 +157,22 @@ public static class BrainInboxComposer
     private static void RenderAttempts(StringBuilder sb, IReadOnlyList<BrainEvidenceAttempt> attempts)
     {
         foreach (var a in attempts)
+            AppendAttempt(sb, a);
+    }
+
+    private static void AppendAttempt(StringBuilder sb, BrainEvidenceAttempt a)
+    {
+        sb.Append($"### Attempt {a.Number} — {a.Gate} ({a.Classification})\n");
+        if (a.CommitSha is not null) sb.Append($"- commit: {a.CommitSha}\n");
+        if (a.FailedTests.Count > 0) sb.Append($"- failed tests: {string.Join(", ", a.FailedTests)}\n");
+        foreach (var job in a.CiJobs)
         {
-            sb.Append($"### Attempt {a.Number} — {a.Gate} ({a.Classification})\n");
-            if (a.CommitSha is not null) sb.Append($"- commit: {a.CommitSha}\n");
-            if (a.FailedTests.Count > 0) sb.Append($"- failed tests: {string.Join(", ", a.FailedTests)}\n");
-            foreach (var job in a.CiJobs)
-            {
-                var steps = job.FailedSteps.Count > 0 ? $"; failed steps: {string.Join(", ", job.FailedSteps)}" : "";
-                sb.Append($"- job {job.Name}{steps}\n");
-                foreach (var l in job.Lines) sb.Append($"  - {l}\n");
-            }
-            if (a.NoCodeChange == true) sb.Append("- next attempt changed no code\n");
-            else if (a.ChangedPaths.Count > 0) sb.Append($"- next attempt changed: {string.Join(", ", a.ChangedPaths)}\n");
+            var steps = job.FailedSteps.Count > 0 ? $"; failed steps: {string.Join(", ", job.FailedSteps)}" : "";
+            sb.Append($"- job {job.Name}{steps}\n");
+            foreach (var l in job.Lines) sb.Append($"  - {l}\n");
         }
+        if (a.NoCodeChange == true) sb.Append("- next attempt changed no code\n");
+        else if (a.ChangedPaths.Count > 0) sb.Append($"- next attempt changed: {string.Join(", ", a.ChangedPaths)}\n");
     }
 
     private static void RenderReview(StringBuilder sb, BrainEvidenceReview? review)

@@ -43,14 +43,14 @@ public sealed class RegularJobCompletionStrategyTests
         var payload = new JobCompletionPayload { FinalStep = PipelineStep.Completed, CompletedAt = DateTimeOffset.UtcNow };
 
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), null, null))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, null, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var strategy = CreateStrategy();
         await strategy.ExecuteAsync(new JobId("job-1"), run, payload, null, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), null, null), Times.Once);
+            "job-1", WorkItemStatus.Succeeded, null, null, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -66,16 +66,14 @@ public sealed class RegularJobCompletionStrategyTests
         };
 
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(),
-                "build failed", FailureReason.AgentError))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, "build failed", FailureReason.AgentError, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var strategy = CreateStrategy();
         await strategy.ExecuteAsync(new JobId("job-1"), run, payload, null, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(),
-            "build failed", FailureReason.AgentError), Times.Once);
+            "job-1", WorkItemStatus.Failed, "build failed", FailureReason.AgentError, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -92,16 +90,14 @@ public sealed class RegularJobCompletionStrategyTests
         };
 
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(),
-                "Agent reported failure", FailureReason.AgentError))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, "Agent reported failure", FailureReason.AgentError, It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var strategy = CreateStrategy();
         await strategy.ExecuteAsync(new JobId("job-1"), run, payload, null, CancellationToken.None);
 
         _lifecycleManager.Verify(l => l.CompleteRunAsync(
-            "job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(),
-            "Agent reported failure", FailureReason.AgentError), Times.Once);
+            "job-1", WorkItemStatus.Failed, "Agent reported failure", FailureReason.AgentError, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ── Race condition (null CompleteRunAsync result) ─────────────────────────
@@ -114,8 +110,7 @@ public sealed class RegularJobCompletionStrategyTests
 
         // CompleteRunAsync returns null — simulates race with RevertFailedDistributionAsync
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(),
-                It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var strategy = CreateStrategy();
@@ -134,8 +129,7 @@ public sealed class RegularJobCompletionStrategyTests
         var run = MakeRun();
         var payload = new JobCompletionPayload { FinalStep = PipelineStep.Completed, CompletedAt = DateTimeOffset.UtcNow };
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(),
-                It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
         _facade
             .Setup(f => f.TransitionWorkItemAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), null, null))
@@ -157,8 +151,7 @@ public sealed class RegularJobCompletionStrategyTests
         var run = MakeRun();
         var payload = new JobCompletionPayload { FinalStep = PipelineStep.Cancelled, CompletedAt = DateTimeOffset.UtcNow };
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Cancelled, It.IsAny<CancellationToken>(),
-                It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Cancelled, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
         // The fallback transition fails (a DB blip); the defensive one runs after the DB recovered.
         _facade
@@ -185,8 +178,7 @@ public sealed class RegularJobCompletionStrategyTests
         };
 
         _lifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(),
-                It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DB failure"));
 
         var strategy = CreateStrategy();
@@ -207,7 +199,7 @@ public sealed class RegularJobCompletionStrategyTests
 
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DB failure"));
 
         var strategy = CreateStrategy();
@@ -230,7 +222,7 @@ public sealed class RegularJobCompletionStrategyTests
 
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var strategy = CreateStrategy();
@@ -264,7 +256,7 @@ public sealed class RegularJobCompletionStrategyTests
 
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run)
             .Callback(() => callOrder.Add("CompleteRunAsync"));
 
@@ -290,7 +282,7 @@ public sealed class RegularJobCompletionStrategyTests
 
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var strategy = CreateStrategy();
@@ -324,7 +316,7 @@ public sealed class RegularJobCompletionStrategyTests
         // shutdown-cancellation scenario), ensuring the defensive path fires for the right reason.
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DB failure"));
 
         var strategy = CreateStrategy();
@@ -350,7 +342,7 @@ public sealed class RegularJobCompletionStrategyTests
 
         _lifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var strategy = CreateStrategy();

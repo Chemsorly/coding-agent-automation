@@ -327,9 +327,9 @@ public sealed class PostStatusIdempotencyTests
                 It.IsAny<RunId>(),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
-                It.IsAny<CancellationToken>(),
                 It.IsAny<FailureReason?>(),
-                It.IsAny<IReadOnlyList<string>?>()))
+                It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var request = new WorkItemStatusRequest { Status = WorkItemStatus.Failed, ErrorMessage = "test error" };
@@ -351,9 +351,9 @@ public sealed class PostStatusIdempotencyTests
                 It.Is<RunId>(r => r.Value == item.Id.ToString()),
                 It.IsAny<string>(),
                 (string?)null,
-                It.IsAny<CancellationToken>(),
                 It.IsAny<FailureReason?>(),
-                It.IsAny<IReadOnlyList<string>?>()),
+                It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>()),
             Times.Once,
             "FailRunAsync must be called exactly once on a real Running→Failed transition");
     }
@@ -370,8 +370,8 @@ public sealed class PostStatusIdempotencyTests
         lifecycleManager
             .Setup(m => m.CancelRunAsync(
                 It.IsAny<RunId>(),
-                It.IsAny<CancellationToken>(),
-                It.IsAny<string?>()))
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var request = new WorkItemStatusRequest { Status = WorkItemStatus.Cancelled };
@@ -388,8 +388,8 @@ public sealed class PostStatusIdempotencyTests
         lifecycleManager.Verify(
             m => m.CancelRunAsync(
                 It.Is<RunId>(r => r.Value == item.Id.ToString()),
-                It.IsAny<CancellationToken>(),
-                It.IsAny<string?>()),
+                It.IsAny<string?>(),
+                It.IsAny<CancellationToken>()),
             Times.Once,
             "CancelRunAsync must be called exactly once on a real Running→Cancelled transition");
     }
@@ -584,8 +584,8 @@ public sealed class PostStatusIdempotencyTests
             .Setup(m => m.FailRunAsync(
                 It.IsAny<RunId>(),
                 It.IsAny<string>(),
-                It.IsAny<CancellationToken>(),
-                It.IsAny<FailureReason?>()))
+                It.IsAny<FailureReason?>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         // Act — pass awaitTelemetry: true so PostStatus awaits EmitTerminalStatusTelemetryAsync.
@@ -656,8 +656,8 @@ public sealed class PostStatusIdempotencyTests
             .Setup(m => m.FailRunAsync(
                 It.IsAny<RunId>(),
                 It.IsAny<string>(),
-                It.IsAny<CancellationToken>(),
-                It.IsAny<FailureReason?>()))
+                It.IsAny<FailureReason?>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         // Act — pass awaitTelemetry: true so PostStatus awaits EmitTerminalStatusTelemetryAsync.
@@ -707,8 +707,8 @@ public sealed class PostStatusIdempotencyTests
             .Setup(m => m.FailRunAsync(
                 It.IsAny<RunId>(),
                 It.IsAny<string>(),
-                It.IsAny<CancellationToken>(),
-                It.IsAny<FailureReason?>()))
+                It.IsAny<FailureReason?>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         // Act — awaitTelemetry: true so the call is fully synchronous before we read the DB.
@@ -759,8 +759,8 @@ public sealed class PostStatusIdempotencyTests
             .Setup(m => m.FailRunAsync(
                 It.IsAny<RunId>(),
                 It.IsAny<string>(),
-                It.IsAny<CancellationToken>(),
-                It.IsAny<FailureReason?>()))
+                It.IsAny<FailureReason?>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         // Act
@@ -1146,9 +1146,9 @@ public sealed class PostStatusIdempotencyTests
                 It.IsAny<RunId>(),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
-                It.IsAny<CancellationToken>(),
                 It.IsAny<FailureReason?>(),
-                It.IsAny<IReadOnlyList<string>?>()))
+                It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var request = new WorkItemStatusRequest { Status = WorkItemStatus.Failed, ErrorMessage = "test error" };
@@ -1166,8 +1166,9 @@ public sealed class PostStatusIdempotencyTests
                 It.Is<RunId>(r => r.Value == item.Id.ToString()),
                 It.IsAny<string>(),
                 It.IsAny<string?>(),
-                It.IsAny<CancellationToken>(),
-                It.IsAny<FailureReason?>()),
+                It.IsAny<FailureReason?>(),
+                It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>()),
             Times.Once);
     }
 

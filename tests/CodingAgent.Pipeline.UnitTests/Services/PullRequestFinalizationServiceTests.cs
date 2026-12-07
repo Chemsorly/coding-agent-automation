@@ -121,7 +121,7 @@ public class PullRequestFinalizationServiceTests
         agentProvider.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()))
             .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = ["""{"harness":{"rating":4,"category":"testing","comment":"good"},"issue":{"rating":5,"category":"feature","comment":"clear"}}"""] });
 
-        await _sut.CollectFeedbackAsync(run, agentProvider.Object, feedbackService, historyService.Object, emitted.Add, CancellationToken.None, new PipelineConfiguration());
+        await _sut.CollectFeedbackAsync(run, agentProvider.Object, feedbackService, historyService.Object, emitted.Add, new PipelineConfiguration(), CancellationToken.None);
 
         run.Feedback.Should().NotBeNull();
         emitted.Should().Contain("📋 Collecting run feedback...");
@@ -137,7 +137,7 @@ public class PullRequestFinalizationServiceTests
         agentProvider.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()))
             .ThrowsAsync(new InvalidOperationException("timeout"));
 
-        await _sut.CollectFeedbackAsync(run, agentProvider.Object, feedbackService, null, _ => { }, CancellationToken.None, new PipelineConfiguration());
+        await _sut.CollectFeedbackAsync(run, agentProvider.Object, feedbackService, null, _ => { }, new PipelineConfiguration(), CancellationToken.None);
 
         run.Feedback.Should().NotBeNull();
         run.Feedback!.Outcome.Should().Be(FeedbackOutcome.Success);
@@ -153,7 +153,7 @@ public class PullRequestFinalizationServiceTests
         agentProvider.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()))
             .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = ["""{"harness":{"rating":3,"category":"infra","comment":"ok"}}"""] });
 
-        await _sut.CollectFeedbackAsync(run, agentProvider.Object, feedbackService, null, _ => { }, CancellationToken.None, new PipelineConfiguration());
+        await _sut.CollectFeedbackAsync(run, agentProvider.Object, feedbackService, null, _ => { }, new PipelineConfiguration(), CancellationToken.None);
 
         run.Feedback.Should().NotBeNull();
     }
@@ -174,7 +174,7 @@ public class PullRequestFinalizationServiceTests
                     ? new AgentResult { ExitCode = 1, OutputLines = ["provider is busy"], ErrorCategory = AgentErrorCategory.ProviderRateLimit }
                     : new AgentResult { ExitCode = 0, OutputLines = ["""{"harness":{"category":"testing","stuckReason":"second attempt"}}"""] }));
 
-        await _sut.CollectFeedbackAsync(run, agentProvider.Object, feedbackService, null, _ => { }, CancellationToken.None, config);
+        await _sut.CollectFeedbackAsync(run, agentProvider.Object, feedbackService, null, _ => { }, config, CancellationToken.None);
 
         agentProvider.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()), Times.Exactly(2));
         run.Feedback.Should().NotBeNull();
@@ -195,7 +195,7 @@ public class PullRequestFinalizationServiceTests
             .Callback<AgentRequest, CancellationToken, Action<string>?>((req, _, _) => capturedRequest = req)
             .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = ["""{"harness":{"rating":4,"category":"testing","comment":"ok"}}"""] });
 
-        await _sut.CollectFeedbackAsync(run, agentProvider.Object, feedbackService, null, _ => { }, CancellationToken.None, config);
+        await _sut.CollectFeedbackAsync(run, agentProvider.Object, feedbackService, null, _ => { }, config, CancellationToken.None);
 
         capturedRequest.Should().NotBeNull();
         capturedRequest!.Timeout.Should().Be(TimeSpan.FromSeconds(180));
@@ -220,7 +220,7 @@ public class PullRequestFinalizationServiceTests
             .Callback<AgentRequest, CancellationToken, Action<string>?>((req, _, _) => capturedRequest = req)
             .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = ["""{"harness":{"rating":4,"category":"testing","comment":"ok"}}"""] });
 
-        await _sut.CollectFeedbackAsync(run, agentProvider.Object, feedbackService, null, _ => { }, CancellationToken.None, config);
+        await _sut.CollectFeedbackAsync(run, agentProvider.Object, feedbackService, null, _ => { }, config, CancellationToken.None);
 
         capturedRequest.Should().NotBeNull();
         capturedRequest!.Timeout.Should().Be(TimeSpan.FromSeconds(60));
@@ -243,7 +243,7 @@ public class PullRequestFinalizationServiceTests
             .ThrowsAsync(new OperationCanceledException("pipeline cancelled"));
 
         var act = async () => await _sut.CollectFeedbackAsync(
-            run, agentProvider.Object, feedbackService, null, _ => { }, cts.Token, new PipelineConfiguration());
+            run, agentProvider.Object, feedbackService, null, _ => { }, new PipelineConfiguration(), cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
         // TODO: Also assert run.Feedback.Should().BeNull() here. If a future change accidentally
@@ -2361,7 +2361,6 @@ public class PullRequestFinalizationServiceTests
                 IssueComments = null,
                 Config = config
             },
-            CancellationToken.None,
             isRework: true);
 
         repoProvider.Verify(r => r.UpdatePullRequestAsync(42, It.IsAny<string>(), (bool?)null, It.IsAny<CancellationToken>()), Times.Once);

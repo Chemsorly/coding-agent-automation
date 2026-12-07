@@ -144,7 +144,7 @@ public sealed class DbModeLifecycleEndToEndTests : IDisposable
 
         // Act: Complete
         var result = await _lifecycleManager.CompleteRunAsync(
-            runId.ToString(), WorkItemStatus.Succeeded, CancellationToken.None);
+            runId.ToString(), WorkItemStatus.Succeeded);
 
         // Assert after complete
         result.Should().NotBeNull();
@@ -202,7 +202,7 @@ public sealed class DbModeLifecycleEndToEndTests : IDisposable
 
         // Act
         var result = await _lifecycleManager.FailRunAsync(
-            runId.ToString(), "Agent crashed", CancellationToken.None);
+            runId.ToString(), "Agent crashed");
 
         // Assert
         result.Should().NotBeNull();
@@ -268,7 +268,7 @@ public sealed class DbModeLifecycleEndToEndTests : IDisposable
 
         // Act
         var result = await _lifecycleManager.CancelRunAsync(
-            runId.ToString(), CancellationToken.None);
+            runId.ToString());
 
         // Assert
         result.Should().NotBeNull();
@@ -549,9 +549,9 @@ public sealed class DbModeLifecycleEndToEndTests : IDisposable
 
         // Act: Call FailRunAsync and CompleteRunAsync concurrently
         var failTask = _lifecycleManager.FailRunAsync(
-            runId.ToString(), "Concurrent fail", CancellationToken.None);
+            runId.ToString(), "Concurrent fail");
         var completeTask = _lifecycleManager.CompleteRunAsync(
-            runId.ToString(), WorkItemStatus.Succeeded, CancellationToken.None);
+            runId.ToString(), WorkItemStatus.Succeeded);
         var results = await Task.WhenAll(failTask, completeTask);
 
         // Assert: Exactly ONE returns non-null (atomic claim via RemoveRun)
@@ -600,9 +600,9 @@ public sealed class DbModeLifecycleEndToEndTests : IDisposable
 
         // Act
         var first = await _lifecycleManager.FailRunAsync(
-            runId.ToString(), "First fail", CancellationToken.None);
+            runId.ToString(), "First fail");
         var second = await _lifecycleManager.FailRunAsync(
-            runId.ToString(), "Second fail", CancellationToken.None);
+            runId.ToString(), "Second fail");
 
         // Assert
         first.Should().NotBeNull();
@@ -753,7 +753,7 @@ public sealed class DbModeLifecycleEndToEndTests : IDisposable
 
         // Act
         var result = await _lifecycleManager.FailRunAsync(
-            runId.ToString(), "Review failed", CancellationToken.None);
+            runId.ToString(), "Review failed");
 
         // Assert: Error label goes to repo provider for review runs
         result.Should().NotBeNull();
@@ -800,7 +800,7 @@ public sealed class DbModeLifecycleEndToEndTests : IDisposable
 
         // Act: CompleteRunAsync triggers two-step fallback (Dispatched → Running → Succeeded)
         var result = await _lifecycleManager.CompleteRunAsync(
-            runId.ToString(), WorkItemStatus.Succeeded, CancellationToken.None);
+            runId.ToString(), WorkItemStatus.Succeeded);
 
         // Assert: WorkItem ends up Succeeded (via intermediate Running step)
         result.Should().NotBeNull();
@@ -845,7 +845,7 @@ public sealed class DbModeLifecycleEndToEndTests : IDisposable
 
         // Act: Pending → Failed is a valid direct transition
         var result = await _lifecycleManager.FailRunAsync(
-            runId.ToString(), "Pre-dispatch failure", CancellationToken.None);
+            runId.ToString(), "Pre-dispatch failure");
 
         // Assert
         result.Should().NotBeNull();
@@ -892,7 +892,7 @@ public sealed class DbModeLifecycleEndToEndTests : IDisposable
 
         // Act: Try to fail an already-Succeeded WorkItem
         var result = await _lifecycleManager.FailRunAsync(
-            runId.ToString(), "Should not overwrite", CancellationToken.None);
+            runId.ToString(), "Should not overwrite");
 
         // Assert: Run is still removed from in-memory (it was claimed),
         // but DB status stays Succeeded (transition rejected gracefully)
@@ -1092,7 +1092,7 @@ public sealed class DbModeLifecycleEndToEndTests : IDisposable
             Times.Once,
             "label must be swapped to agent:in-progress exactly once — at enqueue time, not again at pod assignment");
 
-        await _lifecycleManager.CompleteRunAsync(runId.ToString(), WorkItemStatus.Succeeded, CancellationToken.None);
+        await _lifecycleManager.CompleteRunAsync(runId.ToString(), WorkItemStatus.Succeeded);
 
         await using (var db = await _dbFactory.CreateDbContextAsync())
         {

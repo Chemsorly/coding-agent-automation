@@ -213,13 +213,13 @@ internal sealed class HubConsolidationOperations : IHubConsolidationOperations
             }
             else if (result.Success)
             {
-                await _lifecycleManager.CompleteRunAsync(runId, WorkItemStatus.Succeeded, ct);
+                await _lifecycleManager.CompleteRunAsync(runId, WorkItemStatus.Succeeded, ct: ct);
                 _logger.Information("Consolidation run {JobId} CompleteRunAsync completed", result.JobId);
             }
             else
             {
                 var errorMsg = result.ErrorMessage ?? "Consolidation run failed";
-                await _lifecycleManager.FailRunAsync(runId, errorMsg, ct);
+                await _lifecycleManager.FailRunAsync(runId, errorMsg, ct: ct);
                 _logger.Information("Consolidation run {JobId} FailRunAsync completed", result.JobId);
             }
         }

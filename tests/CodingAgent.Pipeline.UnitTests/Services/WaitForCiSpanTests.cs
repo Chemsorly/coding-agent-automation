@@ -67,7 +67,7 @@ public class WaitForCiSpanTests : IDisposable
         SetupCiPass();
 
         await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         // Filter by run_id to avoid picking up WaitForCi spans emitted by other tests running in parallel.
         _activities.Should().Contain(a => a.DisplayName == "WaitForCi"
@@ -82,7 +82,7 @@ public class WaitForCiSpanTests : IDisposable
         SetupCiPass();
 
         await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         // Filter by run_id to avoid picking up WaitForCi spans emitted by other tests running in parallel.
         var span = _activities.First(a => a.DisplayName == "WaitForCi"
@@ -99,7 +99,7 @@ public class WaitForCiSpanTests : IDisposable
         SetupCiPass();
 
         await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         // Filter by run_id to avoid picking up WaitForCi spans emitted by other tests running in parallel.
         var span = _activities.First(a => a.DisplayName == "WaitForCi"
@@ -114,7 +114,7 @@ public class WaitForCiSpanTests : IDisposable
         SetupCiFail();
 
         await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         // Filter by run_id to avoid picking up WaitForCi spans emitted by other tests running in parallel.
         var span = _activities.First(a => a.DisplayName == "WaitForCi"
@@ -224,7 +224,7 @@ public class WaitForCiSpanTests : IDisposable
 
         // Act: AppendExternalCiIfNeededAsync catches the rethrow and converts it to a gate result.
         await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         // Assert: the WaitForCi span must carry pipeline.ci_infra_retries, matching the post-PR path.
         var span = _activities.FirstOrDefault(a => a.DisplayName == "WaitForCi"

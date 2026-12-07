@@ -30,8 +30,8 @@ public sealed class PullRequestOrchestrator
     /// </param>
     public async Task<string?> CreatePullRequestAsync(
         PullRequestPublishRequest request,
-        CancellationToken ct,
-        bool isRework = false)
+        bool isRework = false,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         var run = request.Run;

@@ -73,10 +73,10 @@ public partial class AgentPhaseExecutor : IAgentPhaseExecutor
                     ResumeSessionId = resumeSessionId,
                     EnvironmentVariables = request.EnvironmentVariables
                 },
-                ct,
                 line => callbacks.EmitOutputLine(line),
                 reportStallEvent: request.ReportStallEvent,
-                phase: request.Phase);
+                phase: request.Phase,
+                ct: ct);
 
             request.Run.AccumulateTokenUsage(agentResult, phase: request.Phase);
 
@@ -136,10 +136,10 @@ public partial class AgentPhaseExecutor : IAgentPhaseExecutor
                 EnvironmentVariables = request.EnvironmentVariables,
                 UseLightTier = request.UseLightTier
             },
-            ct,
             request.OnOutputLine,
             reportStallEvent: request.ReportStallEvent,
-            phase: request.Phase);
+            phase: request.Phase,
+            ct: ct);
 
         request.Run.AccumulateTokenUsage(agentResult, phase: request.Phase);
         return agentResult;
