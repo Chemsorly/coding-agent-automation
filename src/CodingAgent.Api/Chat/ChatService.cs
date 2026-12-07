@@ -15,7 +15,7 @@ using Microsoft.AspNetCore.SignalR;
 namespace CodingAgent.Api.Chat;
 
 /// <summary>A chat request the API refuses; <see cref="StatusCode"/> carries the HTTP status, the message the reason to show.</summary>
-internal sealed class ChatRequestException(int statusCode, string message) : Exception(message)
+internal sealed class ChatRequestException(int statusCode, string message) : Exception(message) // NOSONAR S3871 — intentionally internal sealed; this exception never crosses an assembly boundary
 {
     public int StatusCode { get; } = statusCode;
 }

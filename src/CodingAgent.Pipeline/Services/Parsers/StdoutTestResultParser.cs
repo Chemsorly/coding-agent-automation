@@ -42,8 +42,8 @@ public static class StdoutTestResultParser
             @"Test summary:.*?failed:\s*(\d+).*?succeeded:\s*(\d+).*?skipped:\s*(\d+)",
             RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
         if (!match.Success) return null;
-        var passed  = int.Parse(match.Groups[2].Value);
-        var failed  = int.Parse(match.Groups[1].Value);
+        var passed = int.Parse(match.Groups[2].Value);
+        var failed = int.Parse(match.Groups[1].Value);
         var skipped = int.Parse(match.Groups[3].Value);
         return (passed, failed, skipped);
     }
@@ -74,13 +74,16 @@ public static class StdoutTestResultParser
             RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2)).Cast<Match>().Select(m => m.Groups))
         {
             matched = true;
-            int.TryParse(groups[1].Value, out var run);
-            int.TryParse(groups[2].Value, out var failures);
-            int.TryParse(groups[3].Value, out var errors);
-            int.TryParse(groups[4].Value, out var skip);
-            passed += run - failures - errors - skip;
-            failed += failures + errors;
-            skipped += skip;
+            // TODO [WARNING] StdoutTestResultParserTests — The guarded if short-circuits when any field overflows int (e.g. "Failures: 9999999999999"), skipping the entire accumulation for that line and returning (0,0,0) instead of a partial result. No existing test covers this boundary; add a test for a Maven line where one group value overflows int to pin the behaviour.
+            if (int.TryParse(groups[1].Value, out var run) &&
+                int.TryParse(groups[2].Value, out var failures) &&
+                int.TryParse(groups[3].Value, out var errors) &&
+                int.TryParse(groups[4].Value, out var skip))
+            {
+                passed += run - failures - errors - skip;
+                failed += failures + errors;
+                skipped += skip;
+            }
         }
         return matched ? (passed, failed, skipped) : null;
     }
