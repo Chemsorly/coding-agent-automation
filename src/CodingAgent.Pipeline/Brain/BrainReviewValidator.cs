@@ -81,22 +81,32 @@ public static class BrainReviewValidator
     {
         foreach (var change in changes)
         {
-            if (!BrainLayout.IsSkillPath(change.Path) || change.Kind == BrainPathChangeKind.Deleted) continue;
-            if (!newContents.TryGetValue(change.Path, out var content) || content is null) continue;
-
-            var check = BrainLineFormat.CheckSkillFile(content, BrainLineFormat.MaxLinesFor(change.Path));
-            if (!check.IsValid) return new BrainReviewValidationResult(false, check.Reason!, change.Path);
-
-            if (!change.Path.StartsWith("projects/", StringComparison.Ordinal))
-            {
-                foreach (var sl in check.Lines)
-                {
-                    if (BrainLineFormat.FindSharedContentViolation(sl.Body, groupRepositoryNames) is not null)
-                        return new BrainReviewValidationResult(false, BrainReviewRefusalReasons.SharedLineContent, change.Path);
-                }
-            }
+            var result = CheckSingleSkillChange(change, newContents, groupRepositoryNames);
+            if (result is not null) return result;
         }
         return Valid;
+    }
+
+    private static BrainReviewValidationResult? CheckSingleSkillChange(
+        BrainPathChange change,
+        IReadOnlyDictionary<string, string?> newContents,
+        IReadOnlyCollection<string> groupRepositoryNames)
+    {
+        if (!BrainLayout.IsSkillPath(change.Path) || change.Kind == BrainPathChangeKind.Deleted) return null;
+        if (!newContents.TryGetValue(change.Path, out var content) || content is null) return null;
+
+        var check = BrainLineFormat.CheckSkillFile(content, BrainLineFormat.MaxLinesFor(change.Path));
+        if (!check.IsValid) return new BrainReviewValidationResult(false, check.Reason!, change.Path);
+
+        if (!change.Path.StartsWith("projects/", StringComparison.Ordinal))
+        {
+            foreach (var sl in check.Lines)
+            {
+                if (BrainLineFormat.FindSharedContentViolation(sl.Body, groupRepositoryNames) is not null)
+                    return new BrainReviewValidationResult(false, BrainReviewRefusalReasons.SharedLineContent, change.Path);
+            }
+        }
+        return null;
     }
 
     // ── Shrink check ──────────────────────────────────────────────────
