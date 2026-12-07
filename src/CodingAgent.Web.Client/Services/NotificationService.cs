@@ -11,7 +11,7 @@ public sealed record NotificationEntry(string Message, NotificationSeverity Seve
 public sealed class NotificationService
 {
     private const int MaxEntries = 50;
-    private readonly object _lock = new();
+    private readonly System.Threading.Lock _lock = new System.Threading.Lock();
     private readonly LinkedList<NotificationEntry> _entries = new();
     private int _unreadCount;
 

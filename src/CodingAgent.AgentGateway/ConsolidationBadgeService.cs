@@ -10,7 +10,7 @@ namespace CodingAgent.AgentGateway;
 /// </remarks>
 public sealed class ConsolidationBadgeService
 {
-    private readonly object _lock = new();
+    private readonly System.Threading.Lock _lock = new System.Threading.Lock();
     private int _badgeCount;
     private bool _hasEverBeenIncremented;
 

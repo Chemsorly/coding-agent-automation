@@ -91,10 +91,10 @@ public sealed partial class PipelineRun
     private long _startedAtOffsetTicks;
 
     /// <summary>Lock guarding compound writes to the (StartedAt, StartedAtOffset) pair in <see cref="ResetStartedAt"/>.</summary>
-    private readonly object _startedAtLock = new();
+    private readonly System.Threading.Lock _startedAtLock = new System.Threading.Lock();
 
     /// <summary>Lock guarding compound writes to the (CompletedAt, CompletedAtOffset) pair in <see cref="MarkCompleted()"/>, <see cref="MarkCompleted(DateTimeOffset)"/>, and <see cref="SetCompletedAt"/>.</summary>
-    private readonly object _completedAtLock = new();
+    private readonly System.Threading.Lock _completedAtLock = new System.Threading.Lock();
 
     /// <summary>Timezone-safe shadow of <see cref="CompletedAt"/>. Set alongside the original property.</summary>
     public DateTimeOffset? CompletedAtOffset { get; set; }
