@@ -86,7 +86,7 @@ public class QualityGateExecutorBlacklistTests
         var context = BuildContext(run, config);
 
         // Act
-        var result = await _orchestrator.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _orchestrator.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         // Assert: pipeline continues — blacklisted files recorded but no failure
         _mockCallbacks.Verify(c => c.TransitionTo(PipelineStep.Failed), Times.Never);
@@ -119,7 +119,7 @@ public class QualityGateExecutorBlacklistTests
         var context = BuildContext(run, config);
 
         // Act
-        var result = await _orchestrator.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _orchestrator.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         // Assert: pipeline continues — NotifyChange called, no failure transition
         _mockCallbacks.Verify(c => c.NotifyChange(), Times.AtLeastOnce);
@@ -151,7 +151,7 @@ public class QualityGateExecutorBlacklistTests
         var context = BuildContext(run, config);
 
         // Act
-        var result = await _orchestrator.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _orchestrator.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         // Assert: no blacklist actions taken
         _mockCallbacks.Verify(c => c.TransitionTo(PipelineStep.Failed), Times.Never);

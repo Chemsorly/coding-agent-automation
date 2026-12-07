@@ -59,8 +59,8 @@ internal sealed class ConsolidationJobCompletionStrategy : IJobCompletionStrateg
         {
             try
             {
-                await _lifecycleManager.CompleteRunAsync(jobId.Value, workItemStatus, ct,
-                    consolidationError, consolidationFailureEnum);
+                await _lifecycleManager.CompleteRunAsync(jobId.Value, workItemStatus,
+                    consolidationError, consolidationFailureEnum, ct);
             }
             catch (Exception ex)
             {
@@ -71,7 +71,7 @@ internal sealed class ConsolidationJobCompletionStrategy : IJobCompletionStrateg
         {
             try
             {
-                await _lifecycleManager.CancelRunAsync(jobId.Value, ct, null);
+                await _lifecycleManager.CancelRunAsync(jobId.Value, null, ct);
             }
             catch (Exception ex)
             {
@@ -82,8 +82,8 @@ internal sealed class ConsolidationJobCompletionStrategy : IJobCompletionStrateg
         {
             try
             {
-                await _lifecycleManager.FailRunAsync(jobId.Value, consolidationError ?? "Consolidation run failed", ct,
-                    consolidationFailureEnum);
+                await _lifecycleManager.FailRunAsync(jobId.Value, consolidationError ?? "Consolidation run failed",
+                    consolidationFailureEnum, ct);
             }
             catch (Exception ex)
             {

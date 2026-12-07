@@ -455,7 +455,7 @@ public sealed class HubConsolidationOperationsTests
     {
         _mockLifecycleManager
             .Setup(l => l.CompleteRunAsync(new RunId("crun-lifecycle"), WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var result = new ConsolidationJobResult { JobId = "crun-lifecycle", Success = true };
@@ -465,7 +465,7 @@ public sealed class HubConsolidationOperationsTests
 
         _mockLifecycleManager.Verify(l => l.CompleteRunAsync(
             new RunId("crun-lifecycle"), WorkItemStatus.Succeeded,
-            It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Once,
+            It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once,
             "successful consolidation must call CompleteRunAsync to write pipeline run history");
     }
 
@@ -474,7 +474,7 @@ public sealed class HubConsolidationOperationsTests
     {
         _mockLifecycleManager
             .Setup(l => l.FailRunAsync(new RunId("crun-lc-fail"), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()))
+                It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
 
         var result = new ConsolidationJobResult
@@ -489,7 +489,7 @@ public sealed class HubConsolidationOperationsTests
 
         _mockLifecycleManager.Verify(l => l.FailRunAsync(
             new RunId("crun-lc-fail"), It.IsAny<string>(),
-            It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()), Times.Once,
+            It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once,
             "failed consolidation must call FailRunAsync to write pipeline run history");
     }
 
@@ -498,7 +498,7 @@ public sealed class HubConsolidationOperationsTests
     {
         _mockLifecycleManager
             .Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(),
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("lifecycle manager unavailable"));
 
         var result = new ConsolidationJobResult { JobId = "crun-lc-throws", Success = true };
@@ -538,7 +538,7 @@ public sealed class HubConsolidationOperationsTests
         string? capturedSummary = null;
         _mockLifecycleManager
             .Setup(l => l.CompleteRunAsync(new RunId(jobId), WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .Callback(() => capturedSummary = inMemoryRun.ConsolidationResultSummary)
             .ReturnsAsync((PipelineRun?)null);
 
@@ -581,7 +581,7 @@ public sealed class HubConsolidationOperationsTests
         string? capturedSummary = null;
         _mockLifecycleManager
             .Setup(l => l.FailRunAsync(new RunId(jobId), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()))
+                It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .Callback(() => capturedSummary = inMemoryRun.ConsolidationResultSummary)
             .ReturnsAsync((PipelineRun?)null);
 
@@ -641,7 +641,7 @@ public sealed class HubConsolidationOperationsTests
         // Lifecycle manager must still be called even when the run is not in memory
         _mockLifecycleManager.Verify(l => l.CompleteRunAsync(
             new RunId(jobId), WorkItemStatus.Succeeded,
-            It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Once,
+            It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once,
             "CompleteRunAsync must be called even when the in-memory run is not found");
     }
 
@@ -691,13 +691,13 @@ public sealed class HubConsolidationOperationsTests
         // the run from the store. The returned PipelineRun is what AddRunToHistoryAsync would serialize.
         _mockLifecycleManager
             .Setup(l => l.CompleteRunAsync(new RunId(jobId), WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .Callback(() => removed = runService.RemoveRun(new RunId(jobId)))
             .ReturnsAsync((PipelineRun?)null);
 
         _mockLifecycleManager
             .Setup(l => l.FailRunAsync(new RunId(jobId), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()))
+                It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .Callback(() => removed = runService.RemoveRun(new RunId(jobId)))
             .ReturnsAsync((PipelineRun?)null);
 
@@ -762,7 +762,7 @@ public sealed class HubConsolidationOperationsTests
 
         _mockLifecycleManager
             .Setup(l => l.CompleteRunAsync(new RunId(jobId), WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .Callback(() => removed = runService.RemoveRun(new RunId(jobId)))
             .ReturnsAsync((PipelineRun?)null);
 
@@ -825,7 +825,7 @@ public sealed class HubConsolidationOperationsTests
 
         _mockLifecycleManager
             .Setup(l => l.CompleteRunAsync(new RunId(jobId), WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .Callback(() => removed = runService.RemoveRun(new RunId(jobId)))
             .ReturnsAsync((PipelineRun?)null);
 
@@ -885,7 +885,7 @@ public sealed class HubConsolidationOperationsTests
 
         _mockLifecycleManager
             .Setup(l => l.CompleteRunAsync(new RunId(jobId), WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .Callback(() => removed = runService.RemoveRun(new RunId(jobId)))
             .ReturnsAsync((PipelineRun?)null);
 
@@ -958,7 +958,7 @@ public sealed class HubConsolidationOperationsTests
 
         _mockLifecycleManager
             .Setup(l => l.CompleteRunAsync(new RunId(jobId), WorkItemStatus.Succeeded,
-                It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+                It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .Callback(() => removed = runService.RemoveRun(new RunId(jobId)))
             .ReturnsAsync((PipelineRun?)null);
 

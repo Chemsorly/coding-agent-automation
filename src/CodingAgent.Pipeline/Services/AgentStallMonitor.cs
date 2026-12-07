@@ -68,11 +68,11 @@ internal static class AgentStallMonitor
     public static Task<AgentResult> ExecuteWithMonitoringAsync(
         AgentMonitorContext monitor,
         AgentRequest request,
-        CancellationToken ct,
         Action<string>? onOutputLine = null,
         Action<string, string>? reportStallEvent = null,
         TimeProvider? timeProvider = null,
-        string? phase = null)
+        string? phase = null,
+        CancellationToken ct = default)
     {
         timeProvider ??= TimeProvider.System;
         var delay = monitor.Config.TransientRetryDelay;
@@ -81,7 +81,7 @@ internal static class AgentStallMonitor
         // The wait is outside every monitored call: no stall monitor runs while the provider recovers.
         return ProviderBusyRetry.ExecuteAsync(
             (attemptRequest, retry, c) => ExecuteMonitoredCallAsync(
-                monitor, attemptRequest, c, onOutputLine, reportStallEvent, timeProvider, phase, retry),
+                monitor, attemptRequest, onOutputLine, reportStallEvent, timeProvider, phase, retry, c),
             request,
             delay,
             (result, consecutive, total) =>
@@ -104,12 +104,12 @@ internal static class AgentStallMonitor
     private static async Task<AgentResult> ExecuteMonitoredCallAsync(
         AgentMonitorContext monitor,
         AgentRequest request,
-        CancellationToken ct,
         Action<string>? onOutputLine,
         Action<string, string>? reportStallEvent,
         TimeProvider timeProvider,
         string? phase,
-        int providerRetry)
+        int providerRetry,
+        CancellationToken ct)
     {
         var agentProvider = monitor.AgentProvider;
         var run = monitor.Run;
@@ -246,9 +246,9 @@ internal static class AgentStallMonitor
     public static async Task MonitorAsync(
         AgentMonitorContext monitor,
         Func<Task> agentCall,
-        CancellationToken ct,
         Action<string, string>? reportStallEvent = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        CancellationToken ct = default)
     {
         timeProvider ??= TimeProvider.System;
         using var stallCts = CancellationTokenSource.CreateLinkedTokenSource(ct);

@@ -74,11 +74,11 @@ public sealed class PipelineRunOutcomeMetricsTests
         lifecycleManager
             .Setup(m => m.FailRunAsync(
                 It.IsAny<RunId>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<FailureReason?>()))
+                It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
         lifecycleManager
             .Setup(m => m.CancelRunAsync(
-                It.IsAny<RunId>(), It.IsAny<CancellationToken>(), It.IsAny<string?>()))
+                It.IsAny<RunId>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((PipelineRun?)null);
         return new WorkItemStatusTransitionService(
             CreateTransitionService(opts), lifecycleManager.Object,

@@ -101,10 +101,10 @@ public sealed class DecompositionStep : IPipelineStep
                     Timeout = config.AgentTimeout,
                     UseResume = true
                 },
-                ct,
                 line => context.Callbacks.EmitOutputLine(line),
                 reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
-                phase: "decomposition");
+                phase: "decomposition",
+                ct: ct);
         }
         catch (OperationCanceledException) when (context.Cts?.IsCancellationRequested == true)
         {

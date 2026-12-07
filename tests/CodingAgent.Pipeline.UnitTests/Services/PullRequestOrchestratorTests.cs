@@ -51,7 +51,7 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
         result.Should().BeNull();
         _mockRepo.Verify(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -74,7 +74,7 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
         result.Should().Be("https://github.com/org/repo/pull/99");
         run.PullRequestUrl.Should().Be("https://github.com/org/repo/pull/99");
@@ -99,7 +99,7 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
         _mockRepo.Verify(r => r.CreatePullRequestAsync(
             It.Is<PullRequestInfo>(p => p.Title == "refactor: Test Issue (#42)"), It.IsAny<CancellationToken>()), Times.Once);
@@ -141,7 +141,7 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
         capturedInfo!.IsDraft.Should().BeTrue();
         run.IsDraftPr.Should().BeTrue();
@@ -166,7 +166,7 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("permission denied");
@@ -193,7 +193,7 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
         run.BlacklistedFilesDetected.Should().Contain(".github/workflows/ci.yml");
         run.BlacklistedFilesDetected.Should().Contain(".agent/config.json");
@@ -225,7 +225,7 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
         capturedInfo!.Body.Should().NotContain("## ⚠️ Blacklisted Files Excluded");
     }
@@ -252,7 +252,7 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
         capturedInfo!.Body.Should().Contain("## Issue Context");
     }
@@ -279,8 +279,8 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None,
-            isRework: true);
+            isRework: true,
+            ct: CancellationToken.None);
 
         // After #2735: mark-ready is deferred to RunPostPrSequenceAsync; orchestrator passes null (no state change)
         _mockRepo.Verify(r => r.UpdatePullRequestAsync(55, It.IsAny<string>(), (bool?)null, It.IsAny<CancellationToken>()), Times.Once);
@@ -309,8 +309,8 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None,
-            isRework: true);
+            isRework: true,
+            ct: CancellationToken.None);
 
         // After #2735: mark-ready is deferred to RunPostPrSequenceAsync; orchestrator must NOT pass true
         _mockRepo.Verify(r => r.UpdatePullRequestAsync(55, It.IsAny<string>(), (bool?)null, It.IsAny<CancellationToken>()), Times.Once);
@@ -364,7 +364,7 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
         // TODO: [WARNING] Both `issue` and `issueComments` are null here, so issueTitle falls back to run.IssueTitle
         // ("Test Issue"). The `issue?.Title ?? run.IssueTitle` branch in BuildPrBodyAsync where a real IssueDetail
         // with a *different* title takes precedence over the run title is not exercised. Add a complementary test
@@ -463,7 +463,7 @@ public class PullRequestOrchestratorTests
                 IssueComments = null,
                 Config = CreateConfig()
             },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
         // Run FinalizePullRequestAsync with identical inputs
         var finalizeRun = CreateRun();
