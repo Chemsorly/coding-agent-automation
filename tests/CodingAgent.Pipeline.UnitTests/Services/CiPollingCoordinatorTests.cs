@@ -91,7 +91,7 @@ public class CiPollingCoordinatorTests
             });
 
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         // Must return failed gate — not a timeout or error
         result.ExternalCi.Should().NotBeNull();
@@ -146,7 +146,7 @@ public class CiPollingCoordinatorTests
             });
 
         await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         // One CiNotStartedRetrigger event must be fired per empty-commit push (maxRetries events total)
         var retrigerEvents = reportedEvents
@@ -194,7 +194,7 @@ public class CiPollingCoordinatorTests
             });
 
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeTrue("CI was running and then passed");
@@ -266,7 +266,7 @@ public class CiPollingCoordinatorTests
             .ReturnsAsync(Array.Empty<string>() as IReadOnlyList<string>);
 
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeFalse();
@@ -529,7 +529,7 @@ public class CiPollingCoordinatorTests
             });
 
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeTrue("CI was caught by the last-check race guard and then passed");
@@ -671,7 +671,7 @@ public class CiPollingCoordinatorTests
             .ReturnsAsync(PullRequestState.Merged);
 
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         // Must set terminal state
         run.CurrentStep.Should().Be(PipelineStep.PrMerged);
@@ -705,7 +705,7 @@ public class CiPollingCoordinatorTests
             .ReturnsAsync(PullRequestState.Closed);
 
         await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         run.CurrentStep.Should().Be(PipelineStep.PrClosed);
         run.FinalLabel.Should().Be(AgentLabels.Cancelled);
@@ -747,7 +747,7 @@ public class CiPollingCoordinatorTests
             .Callback(() => capturedCompletedAt = run.CompletedAtOffset);
 
         await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         capturedCompletedAt.Should().NotBeNull(
             "MarkCompleted() must be called before TransitionTo(PrMerged) so CompletedAt is already " +
@@ -787,7 +787,7 @@ public class CiPollingCoordinatorTests
             .Callback(() => capturedCompletedAt = run.CompletedAtOffset);
 
         await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         capturedCompletedAt.Should().NotBeNull(
             "MarkCompleted() must be called before TransitionTo(PrClosed) so CompletedAt is already " +
@@ -814,7 +814,7 @@ public class CiPollingCoordinatorTests
             .ReturnsAsync(PullRequestState.Open);
 
         await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         // Empty commit must still be pushed when PR is open
         _mockRepoProvider.Verify(
@@ -857,7 +857,7 @@ public class CiPollingCoordinatorTests
             .ReturnsAsync(PullRequestState.Merged);
 
         await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         // GetPullRequestStateAsync must be called with 42 (resolved from LinkedPullRequest.Number)
         _mockRepoProvider.Verify(
@@ -898,7 +898,7 @@ public class CiPollingCoordinatorTests
             .ThrowsAsync(new HttpRequestException("connection reset by peer"));
 
         await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         // Loop must continue and push empty commit — fail-open behavior
         _mockRepoProvider.Verify(
@@ -932,7 +932,7 @@ public class CiPollingCoordinatorTests
             .ReturnsAsync(new PipelineRunStatus { State = PipelineRunState.Pending, Jobs = [] });
 
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeFalse();
@@ -1588,7 +1588,7 @@ public class CiPollingCoordinatorTests
             .ReturnsAsync(PullRequestState.Merged);
 
         await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         // Terminal state must be PrMerged.
         run.CurrentStep.Should().Be(PipelineStep.PrMerged,

@@ -189,8 +189,3 @@ _ = app.Services.GetRequiredService<IAgentRegistryService>();
 
 await app.RunAsync();
 
-// Make Program accessible for WebApplicationFactory in integration tests
-public partial class Program // NOSONAR S1118 — required for WebApplicationFactory<Program> in integration tests
-{
-}
-

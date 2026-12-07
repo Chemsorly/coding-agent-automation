@@ -176,11 +176,11 @@ public partial class GitHubRepositoryProvider
                         new ApiOptions { PageSize = PipelineConstants.DefaultPageSize, PageCount = PipelineConstants.MaxPrCommentPages }),
                     "GetAgentPullRequests.ReviewComments", ct);
                 var conversationComments = await ExecuteWithResilienceAsync(
-                    client => client.Issue.Comment.GetAllForIssue(Owner, Repo, item.Number,
+                    client => client.Issue.Comment.GetAllForIssue(Owner, Repo, item.Number, // NOSONAR CA2016 — Octokit.NET 14.0.0 does not expose a CancellationToken overload for this method
                         new ApiOptions { PageSize = PipelineConstants.DefaultPageSize, PageCount = PipelineConstants.MaxPrCommentPages }),
                     "GetAgentPullRequests.ConversationComments", ct);
                 var reviews = await ExecuteWithResilienceAsync(
-                    client => client.PullRequest.Review.GetAll(Owner, Repo, item.Number),
+                    client => client.PullRequest.Review.GetAll(Owner, Repo, item.Number), // NOSONAR CA2016 — Octokit.NET 14.0.0 does not expose a CancellationToken overload for this method
                     "GetAgentPullRequests.Reviews", ct);
 
                 var projected = new List<Pipeline.Models.PullRequestReviewComment>();

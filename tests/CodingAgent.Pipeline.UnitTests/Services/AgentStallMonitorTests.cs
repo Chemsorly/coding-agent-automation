@@ -94,8 +94,8 @@ public class AgentStallMonitorTests
         var task = AgentStallMonitor.ExecuteWithMonitoringAsync(
             new AgentMonitorContext(_mockAgent.Object, _run, config, "Test phase", null, _mockLogger.Object),
             new AgentRequest { Prompt = "test", WorkspacePath = "/ws" },
-            CancellationToken.None,
-            timeProvider: signalingTime);
+            timeProvider: signalingTime,
+            ct: CancellationToken.None);
 
         // Wait until the monitor has registered its timer with FakeTimeProvider, then advance
         await signalingTime.FirstTimerRegistered;
@@ -147,7 +147,8 @@ public class AgentStallMonitorTests
         var task = AgentStallMonitor.ExecuteWithMonitoringAsync(
             new AgentMonitorContext(_mockAgent.Object, _run, config, "Code review agent 'Correctness'", null, _mockLogger.Object),
             new AgentRequest { Prompt = "test", WorkspacePath = "/ws" },
-            CancellationToken.None, timeProvider: signalingTime);
+            timeProvider: signalingTime,
+            ct: CancellationToken.None);
 
         // After one poll tick: silence=3m > StallWarningInterval=2m.
         // lastWarnTime is initialised to fake-now, so timeSinceLastWarn = 1m after advancing.
@@ -201,8 +202,8 @@ public class AgentStallMonitorTests
         var task = AgentStallMonitor.ExecuteWithMonitoringAsync(
             new AgentMonitorContext(_mockAgent.Object, _run, config, "Stuck agent", null, _mockLogger.Object),
             new AgentRequest { Prompt = "test", WorkspacePath = "/ws" },
-            CancellationToken.None,
-            timeProvider: signalingTime);
+            timeProvider: signalingTime,
+            ct: CancellationToken.None);
 
         // Wait until the monitor has registered its timer with FakeTimeProvider, then advance
         await signalingTime.FirstTimerRegistered;
@@ -252,8 +253,8 @@ public class AgentStallMonitorTests
         var result = await AgentStallMonitor.ExecuteWithMonitoringAsync(
             new AgentMonitorContext(_mockAgent.Object, _run, config, "Fast agent", null, _mockLogger.Object),
             new AgentRequest { Prompt = "test", WorkspacePath = "/ws" },
-            CancellationToken.None,
-            timeProvider: fakeTime);
+            timeProvider: fakeTime,
+            ct: CancellationToken.None);
 
         result.ExitCode.Should().Be(0);
         _mockAgent.Verify(a => a.KillAsync(), Times.Never);
@@ -285,8 +286,8 @@ public class AgentStallMonitorTests
         var task = AgentStallMonitor.MonitorAsync(
             new AgentMonitorContext(_mockAgent.Object, _run, config, "Session warm-up", null, _mockLogger.Object),
             () => _mockAgent.Object.EnsureSessionAsync("/ws", CancellationToken.None),
-            CancellationToken.None,
-            timeProvider: signalingTime);
+            timeProvider: signalingTime,
+            ct: CancellationToken.None);
 
         await signalingTime.FirstTimerRegistered;
         fakeTime.Advance(TimeSpan.FromMinutes(1));
@@ -336,8 +337,9 @@ public class AgentStallMonitorTests
         var task = AgentStallMonitor.ExecuteWithMonitoringAsync(
             new AgentMonitorContext(_mockAgent.Object, _run, config, "Quality gate retry agent (attempt 2)", null, _mockLogger.Object),
             new AgentRequest { Prompt = "test", WorkspacePath = "/ws" },
-            CancellationToken.None, reportStallEvent: (phase, kind) => reported.Enqueue((phase, kind)),
-            timeProvider: signalingTime);
+            reportStallEvent: (phase, kind) => reported.Enqueue((phase, kind)),
+            timeProvider: signalingTime,
+            ct: CancellationToken.None);
 
         await signalingTime.FirstTimerRegistered;
         fakeTime.Advance(TimeSpan.FromMinutes(1));
@@ -375,8 +377,9 @@ public class AgentStallMonitorTests
         var task = AgentStallMonitor.ExecuteWithMonitoringAsync(
             new AgentMonitorContext(_mockAgent.Object, _run, config, "Code review agent", null, _mockLogger.Object),
             new AgentRequest { Prompt = "test", WorkspacePath = "/ws" },
-            CancellationToken.None, reportStallEvent: (phase, kind) => reported.Enqueue((phase, kind)),
-            timeProvider: signalingTime, phase: "review_correctness");
+            reportStallEvent: (phase, kind) => reported.Enqueue((phase, kind)),
+            timeProvider: signalingTime, phase: "review_correctness",
+            ct: CancellationToken.None);
 
         await signalingTime.FirstTimerRegistered;
         fakeTime.Advance(TimeSpan.FromMinutes(1));

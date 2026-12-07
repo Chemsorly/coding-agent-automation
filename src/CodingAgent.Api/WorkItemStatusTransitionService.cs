@@ -260,13 +260,13 @@ public sealed partial class WorkItemStatusTransitionService
                 new RunId(id.ToString()),
                 failureReason,
                 resolvedFinalLabel,
-                ct,
                 ParseFailureReason(request.FailureReason) ?? CodingAgent.Pipeline.Models.FailureReason.InfrastructureFailure,
-                SanitizePodLogTail(request.PodLogTail));
+                SanitizePodLogTail(request.PodLogTail),
+                ct);
         }
         else if (request.Status == WorkItemStatus.Cancelled)
         {
-            await _runLifecycleManager.CancelRunAsync(new RunId(id.ToString()), ct);
+            await _runLifecycleManager.CancelRunAsync(new RunId(id.ToString()), ct: ct);
         }
 
         if (request.Status is WorkItemStatus.Succeeded or WorkItemStatus.Failed or WorkItemStatus.Cancelled)

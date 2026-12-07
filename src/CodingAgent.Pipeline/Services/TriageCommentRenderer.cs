@@ -40,6 +40,23 @@ public static class TriageCommentRenderer
         sb.AppendLine("## Triage: root cause analysis");
         sb.AppendLine();
 
+        AppendVerdict(sb, result);
+        AppendCausalChain(sb, result);
+        AppendEvidence(sb, result, detail);
+        AppendHypotheses(sb, result);
+        AppendInvestigated(sb, result, detail);
+        AppendNotChecked(sb, result);
+        AppendQuestions(sb, result);
+        AppendDrafts(sb, result, detail);
+
+        sb.AppendLine("---");
+        sb.AppendLine("_Review, edit and create the proposed issues in Coding Agent → Triage. To ask for another attempt, " +
+                      "comment with your feedback or answers, then replace the status label with `agent:triage`._");
+        return sb.ToString();
+    }
+
+    private static void AppendVerdict(StringBuilder sb, TriageResult result)
+    {
         var reproduced = "no";
         if (result.Reproduced)
             reproduced = result.Reproduction is { } how ? $"yes ({V(how)})" : "yes";
@@ -60,103 +77,105 @@ public static class TriageCommentRenderer
             sb.AppendLine($"**Duplicate of:** {V(duplicate)}");
             sb.AppendLine();
         }
+    }
 
-        if (result.CausalChain.Count > 0)
+    private static void AppendCausalChain(StringBuilder sb, TriageResult result)
+    {
+        if (result.CausalChain.Count == 0) return;
+        sb.AppendLine("### From symptom to cause");
+        sb.AppendLine();
+        var n = 1;
+        foreach (var link in result.CausalChain)
+            sb.AppendLine($"{n++}. {ChainPrefix(link.Kind)}{V(link.Text)}{Refs(link.EvidenceIds)}");
+        sb.AppendLine();
+    }
+
+    private static void AppendEvidence(StringBuilder sb, TriageResult result, Detail detail)
+    {
+        if (result.Evidence.Count == 0) return;
+        var evidence = detail == Detail.ShortEvidence ? result.Evidence.Take(ShortEvidenceCount).ToList() : result.Evidence.ToList();
+        sb.AppendLine("### Evidence");
+        sb.AppendLine();
+        sb.AppendLine("| # | Claim | Source |");
+        sb.AppendLine("|---|---|---|");
+        foreach (var e in evidence)
         {
-            sb.AppendLine("### From symptom to cause");
+            var claim = Cell(e.Claim) + (e.Query is { } q ? $"<br>`{Code(q)}`" : "");
+            var source = Cell(e.Source) + (e.Link is { } link && IsHttpUrl(link) ? $" [link]({link})" : "");
+            sb.AppendLine($"| {Cell(e.Id)} | {claim} | {source} |");
+        }
+        if (evidence.Count < result.Evidence.Count)
+            sb.AppendLine($"| | …and {result.Evidence.Count - evidence.Count} more in the app | |");
+        sb.AppendLine();
+    }
+
+    private static void AppendHypotheses(StringBuilder sb, TriageResult result)
+    {
+        if (result.Hypotheses.Count == 0) return;
+        sb.AppendLine("### Hypotheses");
+        sb.AppendLine();
+        foreach (var h in result.Hypotheses)
+            sb.AppendLine($"- **{V(h.Id)}** {V(h.Text)} — {StateText(h.State)}");
+        sb.AppendLine();
+    }
+
+    private static void AppendInvestigated(StringBuilder sb, TriageResult result, Detail detail)
+    {
+        if (result.Investigated.Count == 0) return;
+        sb.AppendLine($"<details><summary>What I investigated ({result.Investigated.Count} checks)</summary>");
+        sb.AppendLine();
+        var n = 1;
+        foreach (var c in result.Investigated)
+        {
+            var forPart = c.For is { } f ? $" (for {V(f)})" : "";
+            sb.AppendLine(detail >= Detail.ShortInvestigated
+                ? $"{n++}. {V(c.Check)} — {V(c.Where)}"
+                : $"{n++}. {V(c.Check)} — {V(c.Where)}{forPart}: {V(c.Result)}{Refs(c.EvidenceIds)}");
+        }
+        sb.AppendLine();
+        sb.AppendLine("</details>");
+        sb.AppendLine();
+    }
+
+    private static void AppendNotChecked(StringBuilder sb, TriageResult result)
+    {
+        if (result.NotChecked.Count == 0) return;
+        sb.AppendLine("### Not checked");
+        sb.AppendLine();
+        foreach (var g in result.NotChecked)
+            sb.AppendLine($"- **{V(g.What)}**: {V(g.Why)}");
+        sb.AppendLine();
+    }
+
+    private static void AppendQuestions(StringBuilder sb, TriageResult result)
+    {
+        if (result.Questions.Count == 0) return;
+        sb.AppendLine("### Questions");
+        sb.AppendLine();
+        var n = 1;
+        foreach (var q in result.Questions)
+            sb.AppendLine($"{n++}. {V(q.Question)}" + (q.Why is { } why ? $" — {V(why)}" : ""));
+        sb.AppendLine();
+    }
+
+    private static void AppendDrafts(StringBuilder sb, TriageResult result, Detail detail)
+    {
+        if (result.Drafts.Count == 0) return;
+        sb.AppendLine($"<details open><summary>Proposed issues ({result.Drafts.Count}) — created in Coding Agent after review</summary>");
+        sb.AppendLine();
+        var n = 1;
+        foreach (var d in result.Drafts)
+        {
+            sb.AppendLine($"#### {n++}. {KindText(d.Kind)} → {V(d.TargetRepository)}: {V(d.Title)}");
             sb.AppendLine();
-            var n = 1;
-            foreach (var link in result.CausalChain)
-                sb.AppendLine($"{n++}. {ChainPrefix(link.Kind)}{V(link.Text)}{Refs(link.EvidenceIds)}");
+            var body = detail >= Detail.ShortDrafts && d.Body.Length > ShortDraftBodyChars
+                ? d.Body[..ShortDraftBodyChars] + "\n\n…(shortened — the full draft is in the app)"
+                : d.Body;
+            sb.AppendLine(V(body));
             sb.AppendLine();
         }
-
-        if (result.Evidence.Count > 0)
-        {
-            var evidence = detail == Detail.ShortEvidence ? result.Evidence.Take(ShortEvidenceCount).ToList() : result.Evidence.ToList();
-            sb.AppendLine("### Evidence");
-            sb.AppendLine();
-            sb.AppendLine("| # | Claim | Source |");
-            sb.AppendLine("|---|---|---|");
-            foreach (var e in evidence)
-            {
-                var claim = Cell(e.Claim) + (e.Query is { } q ? $"<br>`{Code(q)}`" : "");
-                var source = Cell(e.Source) + (e.Link is { } link && IsHttpUrl(link) ? $" [link]({link})" : "");
-                sb.AppendLine($"| {Cell(e.Id)} | {claim} | {source} |");
-            }
-            if (evidence.Count < result.Evidence.Count)
-                sb.AppendLine($"| | …and {result.Evidence.Count - evidence.Count} more in the app | |");
-            sb.AppendLine();
-        }
-
-        if (result.Hypotheses.Count > 0)
-        {
-            sb.AppendLine("### Hypotheses");
-            sb.AppendLine();
-            foreach (var h in result.Hypotheses)
-                sb.AppendLine($"- **{V(h.Id)}** {V(h.Text)} — {StateText(h.State)}");
-            sb.AppendLine();
-        }
-
-        if (result.Investigated.Count > 0)
-        {
-            sb.AppendLine($"<details><summary>What I investigated ({result.Investigated.Count} checks)</summary>");
-            sb.AppendLine();
-            var n = 1;
-            foreach (var c in result.Investigated)
-            {
-                var forPart = c.For is { } f ? $" (for {V(f)})" : "";
-                sb.AppendLine(detail >= Detail.ShortInvestigated
-                    ? $"{n++}. {V(c.Check)} — {V(c.Where)}"
-                    : $"{n++}. {V(c.Check)} — {V(c.Where)}{forPart}: {V(c.Result)}{Refs(c.EvidenceIds)}");
-            }
-            sb.AppendLine();
-            sb.AppendLine("</details>");
-            sb.AppendLine();
-        }
-
-        if (result.NotChecked.Count > 0)
-        {
-            sb.AppendLine("### Not checked");
-            sb.AppendLine();
-            foreach (var g in result.NotChecked)
-                sb.AppendLine($"- **{V(g.What)}**: {V(g.Why)}");
-            sb.AppendLine();
-        }
-
-        if (result.Questions.Count > 0)
-        {
-            sb.AppendLine("### Questions");
-            sb.AppendLine();
-            var n = 1;
-            foreach (var q in result.Questions)
-                sb.AppendLine($"{n++}. {V(q.Question)}" + (q.Why is { } why ? $" — {V(why)}" : ""));
-            sb.AppendLine();
-        }
-
-        if (result.Drafts.Count > 0)
-        {
-            sb.AppendLine($"<details open><summary>Proposed issues ({result.Drafts.Count}) — created in Coding Agent after review</summary>");
-            sb.AppendLine();
-            var n = 1;
-            foreach (var d in result.Drafts)
-            {
-                sb.AppendLine($"#### {n++}. {KindText(d.Kind)} → {V(d.TargetRepository)}: {V(d.Title)}");
-                sb.AppendLine();
-                var body = detail >= Detail.ShortDrafts && d.Body.Length > ShortDraftBodyChars
-                    ? d.Body[..ShortDraftBodyChars] + "\n\n…(shortened — the full draft is in the app)"
-                    : d.Body;
-                sb.AppendLine(V(body));
-                sb.AppendLine();
-            }
-            sb.AppendLine("</details>");
-            sb.AppendLine();
-        }
-
-        sb.AppendLine("---");
-        sb.AppendLine("_Review, edit and create the proposed issues in Coding Agent → Triage. To ask for another attempt, " +
-                      "comment with your feedback or answers, then replace the status label with `agent:triage`._");
-        return sb.ToString();
+        sb.AppendLine("</details>");
+        sb.AppendLine();
     }
 
     /// <summary>A value the agent wrote, made safe for the markup around it.</summary>

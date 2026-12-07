@@ -65,38 +65,7 @@ public sealed class BrainReviewInputWriter
         var taken = inboxPaths.Take(BrainLayout.MaxInboxFilesPerReview).ToList();
         var inboxFilesLeft = inboxPaths.Count - taken.Count;
 
-        var inboxFiles = new List<InboxFileEntry>();
-        var malformed = new List<MalformedInboxEntry>();
-
-        foreach (var path in taken)
-        {
-            try
-            {
-                var fullPath = Path.Combine(workspacePath, path.Replace('/', Path.DirectorySeparatorChar));
-                var info = new FileInfo(fullPath);
-                if (info.Length > BrainLayout.MaxInboxBytes)
-                {
-                    malformed.Add(new MalformedInboxEntry(path, "over 16 KB"));
-                    continue;
-                }
-
-                string text;
-                try { text = await File.ReadAllTextAsync(fullPath, new System.Text.UTF8Encoding(false, true), ct); }
-                catch { malformed.Add(new MalformedInboxEntry(path, "not UTF-8")); continue; }
-
-                if (!BrainInboxHeaderParser.TryParse(text, out var header, out var error))
-                {
-                    malformed.Add(new MalformedInboxEntry(path, error ?? "broken header"));
-                    continue;
-                }
-
-                inboxFiles.Add(new InboxFileEntry(path, header));
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                malformed.Add(new MalformedInboxEntry(path, ex.Message));
-            }
-        }
+        var (inboxFiles, malformed) = await ReadInboxFilesAsync(workspacePath, taken, ct);
 
         // ── Skills at injected commits (at most 10, newest first) ─────────────
         var injectedCommits = inboxFiles
@@ -106,32 +75,7 @@ public sealed class BrainReviewInputWriter
             .Take(BrainLayout.MaxInjectedCommitsInReview)
             .ToList();
 
-        var skillsAtCommits = new Dictionary<string, IReadOnlyList<SkillFileAtCommit>>(StringComparer.Ordinal);
-        foreach (var sha in injectedCommits)
-        {
-            // Read the files the runs were actually given at this commit: the union of the
-            // "skills injected from" lists of every inbox header that names it.
-            var injectedPaths = inboxFiles
-                .Where(f => f.Header?.SkillsCommit == sha)
-                .SelectMany(f => f.Header!.SkillsFiles)
-                .Where(BrainLayout.IsSkillPath)
-                .Distinct(StringComparer.Ordinal);
-
-            var files = new List<SkillFileAtCommit>();
-            foreach (var skillPath in injectedPaths)
-            {
-                var content = _brainUpdateService.ReadFileAtCommit(workspacePath, sha!, skillPath);
-                if (content is not null)
-                {
-                    var lines = content.Split('\n')
-                        .Where(l => l.TrimStart().StartsWith("- [", StringComparison.Ordinal))
-                        .ToList();
-                    if (lines.Count > 0)
-                        files.Add(new SkillFileAtCommit(skillPath, lines));
-                }
-            }
-            skillsAtCommits[sha!] = files;
-        }
+        var skillsAtCommits = ReadSkillsAtCommits(workspacePath, injectedCommits, inboxFiles);
 
         // ── Current skill files ───────────────────────────────────────────────
         var currentFiles = trackedFiles
@@ -174,5 +118,80 @@ public sealed class BrainReviewInputWriter
             CurrentFiles: currentFiles,
             HumanCommits: humanCommits,
             InboxFilesLeft: inboxFilesLeft);
+    }
+
+    private async Task<(List<InboxFileEntry> inboxFiles, List<MalformedInboxEntry> malformed)> ReadInboxFilesAsync(
+        string workspacePath,
+        IReadOnlyList<string> taken,
+        CancellationToken ct)
+    {
+        var inboxFiles = new List<InboxFileEntry>();
+        var malformed = new List<MalformedInboxEntry>();
+
+        foreach (var path in taken)
+        {
+            try
+            {
+                var fullPath = Path.Combine(workspacePath, path.Replace('/', Path.DirectorySeparatorChar));
+                var info = new FileInfo(fullPath);
+                if (info.Length > BrainLayout.MaxInboxBytes)
+                {
+                    malformed.Add(new MalformedInboxEntry(path, "over 16 KB"));
+                    continue;
+                }
+
+                string text;
+                try { text = await File.ReadAllTextAsync(fullPath, new System.Text.UTF8Encoding(false, true), ct); }
+                catch { malformed.Add(new MalformedInboxEntry(path, "not UTF-8")); continue; }
+
+                if (!BrainInboxHeaderParser.TryParse(text, out var header, out var error))
+                {
+                    malformed.Add(new MalformedInboxEntry(path, error ?? "broken header"));
+                    continue;
+                }
+
+                inboxFiles.Add(new InboxFileEntry(path, header));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                malformed.Add(new MalformedInboxEntry(path, ex.Message));
+            }
+        }
+
+        return (inboxFiles, malformed);
+    }
+
+    private Dictionary<string, IReadOnlyList<SkillFileAtCommit>> ReadSkillsAtCommits(
+        string workspacePath,
+        IEnumerable<string?> injectedCommits,
+        IReadOnlyList<InboxFileEntry> inboxFiles)
+    {
+        var skillsAtCommits = new Dictionary<string, IReadOnlyList<SkillFileAtCommit>>(StringComparer.Ordinal);
+        foreach (var sha in injectedCommits)
+        {
+            // Read the files the runs were actually given at this commit: the union of the
+            // "skills injected from" lists of every inbox header that names it.
+            var injectedPaths = inboxFiles
+                .Where(f => f.Header?.SkillsCommit == sha)
+                .SelectMany(f => f.Header!.SkillsFiles)
+                .Where(BrainLayout.IsSkillPath)
+                .Distinct(StringComparer.Ordinal);
+
+            var files = new List<SkillFileAtCommit>();
+            foreach (var skillPath in injectedPaths)
+            {
+                var content = _brainUpdateService.ReadFileAtCommit(workspacePath, sha!, skillPath);
+                if (content is not null)
+                {
+                    var lines = content.Split('\n')
+                        .Where(l => l.TrimStart().StartsWith("- [", StringComparison.Ordinal))
+                        .ToList();
+                    if (lines.Count > 0)
+                        files.Add(new SkillFileAtCommit(skillPath, lines));
+                }
+            }
+            skillsAtCommits[sha!] = files;
+        }
+        return skillsAtCommits;
     }
 }

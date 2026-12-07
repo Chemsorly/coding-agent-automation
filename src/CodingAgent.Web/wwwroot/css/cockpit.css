@@ -587,7 +587,7 @@
 /* Routing editor (RouteTable on Settings → Routing and the repository Binding card): each select was as wide
    as its longest option and the model field had no input style (only .form-group inputs get one), so the
    table scrolled sideways and hid its buttons. Fixed columns; the fields fill them at the select height. */
-.cockpit .route-table { table-layout: fixed; }
+.cockpit .route-table { table-layout: fixed; min-width: 820px; }
 .cockpit .route-table th:nth-child(1) { width: 14%; }
 .cockpit .route-table th:nth-child(2) { width: 37%; }
 .cockpit .route-table th:nth-child(3) { width: 20%; }
@@ -606,8 +606,6 @@
 .cockpit .route-unlisted { display: block; color: var(--warning); }
 /* The select's arrow sits over its right padding; long profile names end in an ellipsis before it. */
 .cockpit .route-table select { padding-right: 28px; text-overflow: ellipsis; }
-/* Below this width the fixed columns split words: the table scrolls in its wrapper instead. */
-.cockpit .route-table { min-width: 820px; }
 /* Outranks the section list rules (".settings-section .monitoring-table td:not(:last-child)" sets "anywhere", ".settings-content ..." sets "break-word"), so the first column keeps whole words. */
 .cockpit .monitoring-table.route-table td:first-child:not(:last-child) { overflow-wrap: normal; }
 /* The inherited route is information, not an aside. */

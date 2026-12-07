@@ -130,7 +130,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
         await hub.ReportJobCompleted("job-1", payload);
 
         // History + removal now delegated to lifecycle manager's CompleteRunAsync
-        _mockLifecycleManager.Verify(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Once);
+        _mockLifecycleManager.Verify(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -144,7 +144,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
         // CompleteRunAsync must return the run (non-null) so runWasAlive=true → label swap fires
         _mockLifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var hub = CreateHubWithOrchestration();
@@ -164,7 +164,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
         // CompleteRunAsync must return the run (non-null) so runWasAlive=true → label swap fires
         _mockLifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var hub = CreateHubWithOrchestration();
@@ -189,7 +189,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
         // CompleteRunAsync must return the run (non-null) so runWasAlive=true → label swap fires
         _mockLifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var hub = CreateHubWithOrchestration();
@@ -214,7 +214,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
         // CompleteRunAsync must return the run (non-null) so runWasAlive=true → label swap fires
         _mockLifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(run);
 
         var hub = CreateHubWithOrchestration();
@@ -285,8 +285,8 @@ public sealed class AgentHubBehaviorTests : IDisposable
 
         // CompleteRunAsync never called (run not in memory)
         _mockLifecycleManager.Verify(l => l.CompleteRunAsync(
-            It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>(),
-            It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Never);
+            It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<string?>(),
+            It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Never);
 
         // Recovery path: TransitionWorkItemAsync called (will no-op at DB level for terminal state)
         _mockFacade.Verify(f => f.TransitionWorkItemAsync(
@@ -313,7 +313,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
         var hub = CreateHubWithOrchestration();
         await hub.ReportJobCompleted("job-1", payload);
 
-        _mockLifecycleManager.Verify(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Once);
+        _mockLifecycleManager.Verify(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -332,7 +332,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
         // TODO: Use specific matchers for errorMsg and failureReason instead of It.IsAny<>().
         // Current test would not detect a regression where error message or failure reason is
         // accidentally passed as null or with incorrect values for the Failed path.
-        _mockLifecycleManager.Verify(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()), Times.Once);
+        _mockLifecycleManager.Verify(l => l.CompleteRunAsync("job-1", WorkItemStatus.Failed, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     #endregion
@@ -1079,7 +1079,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
 
         _mockLifecycleManager
-            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<CancellationToken>(), It.IsAny<string?>(), It.IsAny<FailureReason?>()))
+            .Setup(l => l.CompleteRunAsync("job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("Simulated DB failure"));
 
         var hub = CreateHubWithOrchestration();

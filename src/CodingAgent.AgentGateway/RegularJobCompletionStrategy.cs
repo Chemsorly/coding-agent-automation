@@ -66,8 +66,8 @@ internal sealed class RegularJobCompletionStrategy : IJobCompletionStrategy
         bool outcomeApplied = true;
         try
         {
-            var completedRun = await _lifecycleManager.CompleteRunAsync(jobId.Value, workItemStatus, ct,
-                errorMsg, failureEnum);
+            var completedRun = await _lifecycleManager.CompleteRunAsync(jobId.Value, workItemStatus,
+                errorMsg, failureEnum, ct);
             if (completedRun is null)
             {
                 // Race: another path (e.g. HTTP Failed POST or RevertFailedDistributionAsync) terminated

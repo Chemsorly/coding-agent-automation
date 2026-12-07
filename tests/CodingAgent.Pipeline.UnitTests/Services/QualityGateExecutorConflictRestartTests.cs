@@ -76,7 +76,7 @@ public class QualityGateExecutorConflictRestartPollTests
         SetupMergeability(42, PrMergeabilityStatus.Conflicted);
 
         var context = BuildContext(run, ciNotStartedMaxRetries: 3);
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         // The gate result must indicate conflict restart
         result.ExternalCi.Should().NotBeNull();
@@ -119,7 +119,7 @@ public class QualityGateExecutorConflictRestartPollTests
             });
 
         var context = BuildContext(run, ciNotStartedMaxRetries: 5);
-        await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         // Exactly conflictOnAttempt empty commits should have been pushed
         _mockRepoProvider.Verify(r => r.CommitAllAsync(
@@ -173,7 +173,7 @@ public class QualityGateExecutorConflictRestartPollTests
             .ReturnsAsync(new PipelineRunStatus { State = PipelineRunState.Passed, Jobs = [] });
 
         var context = BuildContext(run, ciNotStartedMaxRetries: 2);
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         // CheckForMergeConflictAsync must have been called (CI was Pending on attempt 0)
         _mockRepoProvider.Verify(r => r.IsPullRequestBehindBaseAsync(77, It.IsAny<CancellationToken>()),
@@ -219,7 +219,7 @@ public class QualityGateExecutorConflictRestartPollTests
             .ReturnsAsync(new PipelineRunStatus { State = PipelineRunState.Passed, Jobs = [] });
 
         var context = BuildContext(run, ciNotStartedMaxRetries: 2);
-        await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         // IsPullRequestBehindBaseAsync must NEVER be called — null-PR guard in CheckForMergeConflictAsync
         _mockRepoProvider.Verify(r => r.IsPullRequestBehindBaseAsync(
@@ -354,7 +354,7 @@ public class QualityGateExecutorConflictRestartAppendTests
             .ReturnsAsync(PrMergeabilityStatus.Conflicted);
 
         var context = BuildContext(run);
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         // Assert run properties
         run.FinalLabel.Should().Be(AgentLabels.Next, "FinalLabel must be agent:next for conflict restart");

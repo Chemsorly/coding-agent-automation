@@ -264,8 +264,7 @@ public sealed class DbModeEdgeCaseTests : HeadlessE2ETestBase
         var lifecycleManager = Fixture.RunLifecycleManager;
         var failedRun = await lifecycleManager.FailRunAsync(
             assignment.JobId,
-            "Simulated infrastructure failure",
-            CancellationToken.None);
+            "Simulated infrastructure failure");
 
         // Assert: run was processed (not null = first caller won the atomic claim)
         Assert.NotNull(failedRun);
@@ -306,8 +305,8 @@ public sealed class DbModeEdgeCaseTests : HeadlessE2ETestBase
 
         // Act: call FailRunAsync twice for the same runId
         var lifecycleManager = Fixture.RunLifecycleManager;
-        var first = await lifecycleManager.FailRunAsync(assignment.JobId, "First failure", CancellationToken.None);
-        var second = await lifecycleManager.FailRunAsync(assignment.JobId, "Second failure", CancellationToken.None);
+        var first = await lifecycleManager.FailRunAsync(assignment.JobId, "First failure");
+        var second = await lifecycleManager.FailRunAsync(assignment.JobId, "Second failure");
 
         // Assert: first call succeeds, second returns null (atomic RemoveRun pattern)
         Assert.NotNull(first);

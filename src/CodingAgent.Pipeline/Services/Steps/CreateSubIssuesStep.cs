@@ -63,7 +63,21 @@ public sealed class CreateSubIssuesStep : IPipelineStep
             return StepResult.Continue;
         }
 
-        // 3. Enforce MaxDecompositionSubIssues cap (take first N alphabetically — already sorted by parser)
+        // 3. Enforce MaxDecompositionSubIssues cap
+        var cappedProposals = ApplySubIssueCap(context, proposals);
+
+        // 4. Create issues sequentially with dependency resolution
+        return await CreateSubIssuesLoopAsync(context, proposals, cappedProposals, ct);
+    }
+
+    /// <summary>
+    /// Applies the MaxDecompositionSubIssues cap to the proposal list. Logs a warning when the cap
+    /// is non-positive and clamps it to 1. Returns the capped (or full) list.
+    /// </summary>
+    private static IReadOnlyList<SubIssueProposal> ApplySubIssueCap(
+        PipelineStepContext context,
+        IReadOnlyList<SubIssueProposal> proposals)
+    {
         var cap = context.Config.MaxDecompositionSubIssues;
         if (cap <= 0)
         {
@@ -86,23 +100,34 @@ public sealed class CreateSubIssuesStep : IPipelineStep
         // expose .Count so there is no runtime defect, but the implicit type variance makes the
         // two branches less obvious to future readers. Consider using an explicit type annotation
         // or a single .Take(cap).ToList() in both branches for uniformity.
-        var cappedProposals = proposals.Count > cap
-            ? proposals.Take(cap).ToList()
-            : proposals;
-
         if (proposals.Count > cap)
         {
             context.Logger.Information(
                 "Sub-issue cap enforced: {Total} proposals found, processing first {Cap} alphabetically",
                 proposals.Count, cap);
+            return proposals.Take(cap).ToList();
         }
 
-        // 4. Create linked CancellationTokenSource with 5-minute timeout
+        return proposals;
+    }
+
+    /// <summary>
+    /// Creates sub-issues sequentially, records SkippedByCap entries for over-cap proposals,
+    /// commits results, and returns <see cref="StepResult.Continue"/>.
+    /// </summary>
+    private async Task<StepResult> CreateSubIssuesLoopAsync(
+        PipelineStepContext context,
+        IReadOnlyList<SubIssueProposal> allProposals,
+        IReadOnlyList<SubIssueProposal> cappedProposals,
+        CancellationToken ct)
+    {
+        var cap = cappedProposals.Count;
+
+        // Create linked CancellationTokenSource with 5-minute timeout
         using var timeoutCts = new CancellationTokenSource(CreationTimeout);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
         var creationCt = linkedCts.Token;
 
-        // 5-10. Create issues sequentially with dependency resolution
         var resolver = new DependencyResolver();
         var results = new List<SubIssueCreationResult>();
 
@@ -203,9 +228,9 @@ public sealed class CreateSubIssuesStep : IPipelineStep
         }
 
         // Record proposals beyond the cap as SkippedByCap — not counted as failures.
-        if (proposals.Count > cap)
+        if (allProposals.Count > cap)
         {
-            var skippedProposals = proposals.Skip(cap);
+            var skippedProposals = allProposals.Skip(cap);
             foreach (var title in skippedProposals.Select(p => p.Title))
             {
                 context.Logger.Information(
@@ -222,7 +247,7 @@ public sealed class CreateSubIssuesStep : IPipelineStep
             }
         }
 
-        // 12. Store results on context for summary step
+        // Store results on context for summary step
         CommitSubIssueResults(context, results, cappedProposals.Count);
 
         context.Logger.Information(
