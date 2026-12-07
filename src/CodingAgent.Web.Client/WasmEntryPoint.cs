@@ -8,7 +8,7 @@ namespace CodingAgent.Web.Client;
 
 /// <summary>
 /// Spec 052 DD1: the browser app's entry point. A namespaced class, not top-level statements, because
-/// a global <c>Program</c> would clash with the web host's <c>public partial class Program</c> in the
+/// a global <c>Program</c> would clash with the web host's <c>Program</c> in the
 /// test projects that see both. There are no root components: the web host's markers start
 /// <c>Routes</c>.
 /// </summary>
