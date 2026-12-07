@@ -90,8 +90,8 @@ public sealed class PullRequestFinalizationService
                     Config = config,
                     OnOutputLine = emitOutputLine
                 },
-                ct,
-                isRework: run.LinkedPullRequest is not null);
+                isRework: run.LinkedPullRequest is not null,
+                ct: ct);
 
             if (prUrl is null)
             {
@@ -266,7 +266,7 @@ public sealed class PullRequestFinalizationService
         // No step transition for feedback — intentionally matches existing behavior
         if (!isDraft)
         {
-            await CollectFeedbackAsync(run, agentProvider, feedbackService, historyService, emitOutputLine, ct, config);
+            await CollectFeedbackAsync(run, agentProvider, feedbackService, historyService, emitOutputLine, config, ct);
         }
     }
 
@@ -596,9 +596,9 @@ public sealed class PullRequestFinalizationService
                     Timeout = config.AgentTimeout,
                     UseResume = true
                 },
-                ct,
                 line => emitOutputLine(line),
-                phase: "reflection");
+                phase: "reflection",
+                ct: ct);
 
             run.AccumulateTokenUsage(reflectionResult, phase: "reflection");
 
@@ -707,8 +707,9 @@ public sealed class PullRequestFinalizationService
     /// </summary>
     public async Task CollectFeedbackAsync(
         PipelineRun run, IAgentProvider agentProvider, FeedbackService feedbackService,
-        IPipelineRunHistoryService? historyService, Action<string> emitOutputLine, CancellationToken ct,
-        PipelineConfiguration config)
+        IPipelineRunHistoryService? historyService, Action<string> emitOutputLine,
+        PipelineConfiguration config,
+        CancellationToken ct = default)
     {
         using var activity = PipelineTelemetry.ActivitySource.StartActivity("FeedbackCollection");
         activity?.SetTag(PipelineRunIdTag, run.RunId);

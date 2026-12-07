@@ -50,13 +50,13 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
     }
 
     /// <inheritdoc />
-    public async Task<PipelineRun?> FailRunAsync(RunId runId, string failureReason, CancellationToken ct, FailureReason? failureReasonEnum = null)
+    public async Task<PipelineRun?> FailRunAsync(RunId runId, string failureReason, FailureReason? failureReasonEnum = null, CancellationToken ct = default)
     {
         return await FailRunCoreAsync(runId, failureReason, resolvedFinalLabel: null, ct, failureReasonEnum);
     }
 
     /// <inheritdoc />
-    public async Task<PipelineRun?> FailRunWithLabelAsync(RunId runId, string failureReason, string? resolvedFinalLabel, CancellationToken ct, FailureReason? failureReasonEnum = null, IReadOnlyList<string>? podLogTail = null)
+    public async Task<PipelineRun?> FailRunWithLabelAsync(RunId runId, string failureReason, string? resolvedFinalLabel, FailureReason? failureReasonEnum = null, IReadOnlyList<string>? podLogTail = null, CancellationToken ct = default)
     {
         return await FailRunCoreAsync(runId, failureReason, resolvedFinalLabel, ct, failureReasonEnum, podLogTail);
     }
@@ -193,8 +193,8 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
     }
 
     /// <inheritdoc />
-    public async Task<PipelineRun?> CompleteRunAsync(RunId runId, WorkItemStatus terminalStatus, CancellationToken ct,
-        string? errorMessage = null, FailureReason? failureReason = null)
+    public async Task<PipelineRun?> CompleteRunAsync(RunId runId, WorkItemStatus terminalStatus,
+        string? errorMessage = null, FailureReason? failureReason = null, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(runId.Value);
 
@@ -285,7 +285,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
     }
 
     /// <inheritdoc />
-    public async Task<PipelineRun?> CancelRunAsync(RunId runId, CancellationToken ct, string? failureReason = null)
+    public async Task<PipelineRun?> CancelRunAsync(RunId runId, string? failureReason = null, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(runId.Value);
 
@@ -403,8 +403,8 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
     }
 
     /// <inheritdoc />
-    public async Task TransitionWorkItemToFailedAsync(RunId runId, CancellationToken ct,
-        string? errorMessage = null, FailureReason? failureReason = null)
+    public async Task TransitionWorkItemToFailedAsync(RunId runId,
+        string? errorMessage = null, FailureReason? failureReason = null, CancellationToken ct = default)
     {
         await TransitionWorkItemAsync(runId, WorkItemStatus.Failed, ct, errorMessage, failureReason);
     }

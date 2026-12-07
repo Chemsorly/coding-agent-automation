@@ -74,11 +74,11 @@ public sealed class WorkItemTransitionService : IWorkItemQueryService, IWorkItem
         if (_resiliencePipeline is not null)
         {
             return await _resiliencePipeline.ExecuteAsync(
-                async token => await TransitionCoreAsync(workItemId, target, mutate, token, maxRetries),
+                async token => await TransitionCoreAsync(workItemId, target, mutate, maxRetries, token),
                 ct);
         }
 
-        return await TransitionCoreAsync(workItemId, target, mutate, ct, maxRetries);
+        return await TransitionCoreAsync(workItemId, target, mutate, maxRetries, ct);
     }
 
     /// <summary>
@@ -110,7 +110,7 @@ public sealed class WorkItemTransitionService : IWorkItemQueryService, IWorkItem
     private async Task<TransitionResult> TransitionCoreAsync(
         Guid workItemId, WorkItemStatus target,
         Action<WorkItemEntity>? mutate,
-        CancellationToken ct, int maxRetries)
+        int maxRetries, CancellationToken ct)
     {
         for (int attempt = 0; attempt <= maxRetries; attempt++)
         {
@@ -461,8 +461,8 @@ public sealed class WorkItemTransitionService : IWorkItemQueryService, IWorkItem
     public async Task<UpdatePriorityWeightResult> UpdatePriorityWeightAsync(
         Guid workItemId,
         int priorityWeight,
-        CancellationToken ct,
-        int maxRetries = 3)
+        int maxRetries = 3,
+        CancellationToken ct = default)
     {
         Exception? lastConcurrencyEx = null;
 

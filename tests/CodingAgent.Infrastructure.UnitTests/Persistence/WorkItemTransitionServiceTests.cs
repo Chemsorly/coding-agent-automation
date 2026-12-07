@@ -1056,7 +1056,7 @@ public class WorkItemTransitionServiceTests
         ctx.Database.EnsureCreated();
 
         var svc = CreateService(opts);
-        var result = await svc.UpdatePriorityWeightAsync(Guid.NewGuid(), 50, CancellationToken.None);
+        var result = await svc.UpdatePriorityWeightAsync(Guid.NewGuid(), 50);
 
         result.Should().Be(UpdatePriorityWeightResult.NotFound);
     }
@@ -1068,7 +1068,7 @@ public class WorkItemTransitionServiceTests
         var item = await SeedWorkItemAsync(opts, status: WorkItemStatus.Running);
 
         var svc = CreateService(opts);
-        var result = await svc.UpdatePriorityWeightAsync(item.Id, 50, CancellationToken.None);
+        var result = await svc.UpdatePriorityWeightAsync(item.Id, 50);
 
         result.Should().Be(UpdatePriorityWeightResult.NotPending);
     }
@@ -1080,7 +1080,7 @@ public class WorkItemTransitionServiceTests
         var item = await SeedWorkItemAsync(opts, status: WorkItemStatus.Pending);
 
         var svc = CreateService(opts);
-        var result = await svc.UpdatePriorityWeightAsync(item.Id, 250, CancellationToken.None);
+        var result = await svc.UpdatePriorityWeightAsync(item.Id, 250);
 
         result.Should().Be(UpdatePriorityWeightResult.Success);
 
@@ -1100,7 +1100,7 @@ public class WorkItemTransitionServiceTests
         var factory = new ConcurrencyConflictDbContextFactory(opts, [1, 2]); // throw on 1st and 2nd save
         var svc = new WorkItemTransitionService(factory, NullLogger<WorkItemTransitionService>.Instance);
 
-        var result = await svc.UpdatePriorityWeightAsync(item.Id, 50, CancellationToken.None, maxRetries: 1);
+        var result = await svc.UpdatePriorityWeightAsync(item.Id, 50, maxRetries: 1);
 
         result.Should().Be(UpdatePriorityWeightResult.ConcurrencyConflict,
             "exhausting retries due to concurrent saves should return ConcurrencyConflict, not NotFound");
@@ -1120,7 +1120,7 @@ public class WorkItemTransitionServiceTests
         var factory = new ConcurrencyConflictDbContextFactory(opts, [1]); // first save throws, second succeeds
         var svc = new WorkItemTransitionService(factory, NullLogger<WorkItemTransitionService>.Instance);
 
-        var result = await svc.UpdatePriorityWeightAsync(item.Id, 75, CancellationToken.None, maxRetries: 3);
+        var result = await svc.UpdatePriorityWeightAsync(item.Id, 75, maxRetries: 3);
 
         result.Should().Be(UpdatePriorityWeightResult.Success);
 

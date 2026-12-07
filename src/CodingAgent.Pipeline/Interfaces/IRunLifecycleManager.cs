@@ -26,11 +26,11 @@ public interface IRunLifecycleManager
     /// Returns the removed PipelineRun, or null if the run wasn't found (already processed).
     /// Thread-safe: uses RemoveRun as atomic claim to prevent double-processing.
     /// </summary>
-    Task<PipelineRun?> FailRunAsync(RunId runId, string failureReason, CancellationToken ct, FailureReason? failureReasonEnum = null);
+    Task<PipelineRun?> FailRunAsync(RunId runId, string failureReason, FailureReason? failureReasonEnum = null, CancellationToken ct = default);
 
     /// <summary>
     /// Atomically terminates a run as Failed with a pre-resolved terminal label.
-    /// Identical to <see cref="FailRunAsync(RunId,string,CancellationToken,FailureReason?)"/> except
+    /// Identical to <see cref="FailRunAsync(RunId,string,FailureReason?,CancellationToken)"/> except
     /// that <paramref name="resolvedFinalLabel"/> is assigned to <c>run.FinalLabel</c> before the
     /// label computation step, overriding the default <c>agent:error</c> fallback.
     ///
@@ -51,7 +51,7 @@ public interface IRunLifecycleManager
     // avoid this by passing It.IsAny<FailureReason?>() explicitly, but future callers should do the same.
     // Consider converting the optional parameter to a parameter object (e.g., FailRunOptions) in a
     // future cleanup to eliminate the hazard at the interface boundary. See review finding [WARNING] #1.
-    Task<PipelineRun?> FailRunWithLabelAsync(RunId runId, string failureReason, string? resolvedFinalLabel, CancellationToken ct, FailureReason? failureReasonEnum = null, IReadOnlyList<string>? podLogTail = null);
+    Task<PipelineRun?> FailRunWithLabelAsync(RunId runId, string failureReason, string? resolvedFinalLabel, FailureReason? failureReasonEnum = null, IReadOnlyList<string>? podLogTail = null, CancellationToken ct = default);
 
     /// <summary>
     /// Spec 056 DD11 step 3: ends a run whose credential could not be used, after the caller ended its work item (Failed,
@@ -74,8 +74,8 @@ public interface IRunLifecycleManager
     /// not found, or the WorkItem already had a different terminal status. In the second case the run
     /// is still removed, and its history and label follow the WorkItem's status.
     /// </summary>
-    Task<PipelineRun?> CompleteRunAsync(RunId runId, WorkItemStatus terminalStatus, CancellationToken ct,
-        string? errorMessage = null, FailureReason? failureReason = null);
+    Task<PipelineRun?> CompleteRunAsync(RunId runId, WorkItemStatus terminalStatus,
+        string? errorMessage = null, FailureReason? failureReason = null, CancellationToken ct = default);
 
     /// <summary>
     /// Atomically cancels a run. Performs in order:
@@ -89,7 +89,7 @@ public interface IRunLifecycleManager
     ///
     /// Returns the removed PipelineRun, or null if not found.
     /// </summary>
-    Task<PipelineRun?> CancelRunAsync(RunId runId, CancellationToken ct, string? failureReason = null);
+    Task<PipelineRun?> CancelRunAsync(RunId runId, string? failureReason = null, CancellationToken ct = default);
 
     /// <summary>
     /// Signals that an agent has accepted a run. Performs in order:
@@ -110,8 +110,8 @@ public interface IRunLifecycleManager
     /// but the DB row is still in a non-terminal state.
     /// No-op when WorkItemFallbackTransitionService is not registered.
     /// </summary>
-    Task TransitionWorkItemToFailedAsync(RunId runId, CancellationToken ct,
-        string? errorMessage = null, FailureReason? failureReason = null);
+    Task TransitionWorkItemToFailedAsync(RunId runId,
+        string? errorMessage = null, FailureReason? failureReason = null, CancellationToken ct = default);
 }
 
 /// <summary>Spec 056 DD11: what a requeue needs of the ended work item when its in-memory run is gone.</summary>

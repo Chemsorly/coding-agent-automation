@@ -618,10 +618,10 @@ internal class CodeReviewOrchestrator
                     Timeout = config.AgentTimeout,
                     UseResume = false
                 },
-                ct,
                 line => context.Callbacks.EmitOutputLine($"[AcceptanceCriteria] {line}"),
                 reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
-                phase: "code_review");
+                phase: "code_review",
+                ct: ct);
 
             _logger.Information(
                 "Pipeline {RunId} acceptance criteria check completed with exit code {ExitCode}",
@@ -707,10 +707,10 @@ internal class CodeReviewOrchestrator
                     ? context.DownloadedImages?.Select(d => d.LocalPath).ToList()
                     : null
             },
-            ct,
             line => context.Callbacks.EmitOutputLine($"[{agent.Name}] {line}"),
             reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
-            phase: "code_review");
+            phase: "code_review",
+            ct: ct);
 
         if (reviewResult.ExitCode != 0)
         {

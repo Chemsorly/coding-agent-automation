@@ -86,8 +86,8 @@ public partial class QualityGateExecutor
         QualityGateContext context,
         QualityGateReport report,
         bool allowEmptyCommit,
-        CancellationToken ct,
-        bool skipCiIfNoChanges = false)
+        bool skipCiIfNoChanges = false,
+        CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(report);

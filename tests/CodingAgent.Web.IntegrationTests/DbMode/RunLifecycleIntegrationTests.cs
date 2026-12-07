@@ -122,7 +122,7 @@ public sealed class RunLifecycleIntegrationTests : IDisposable
         _registry.TransitionStatus("agent-disconnect", AgentStatus.Busy);
 
         // Act: Call FailRunAsync (same path HeartbeatMonitor takes for disconnected agents)
-        var result = await _lifecycleManager.FailRunAsync(runId.ToString(), "Agent disconnected", CancellationToken.None);
+        var result = await _lifecycleManager.FailRunAsync(runId.ToString(), "Agent disconnected");
 
         // Assert
         result.Should().NotBeNull();
@@ -187,7 +187,7 @@ public sealed class RunLifecycleIntegrationTests : IDisposable
         await _transitionService.TransitionAsync(runId, WorkItemStatus.Running, ct: CancellationToken.None);
 
         // Act: Complete the run via lifecycle manager
-        var result = await _lifecycleManager.CompleteRunAsync(runId.ToString(), WorkItemStatus.Succeeded, CancellationToken.None);
+        var result = await _lifecycleManager.CompleteRunAsync(runId.ToString(), WorkItemStatus.Succeeded);
 
         // Assert
         result.Should().NotBeNull();
@@ -256,7 +256,7 @@ public sealed class RunLifecycleIntegrationTests : IDisposable
         _registry.TransitionStatus("agent-cancel", AgentStatus.Busy);
 
         // Act
-        var result = await _lifecycleManager.CancelRunAsync(runId.ToString(), CancellationToken.None);
+        var result = await _lifecycleManager.CancelRunAsync(runId.ToString());
 
         // Assert
         result.Should().NotBeNull();
@@ -352,7 +352,7 @@ public sealed class RunLifecycleIntegrationTests : IDisposable
                 JobCleanup: new KubernetesJobCleanup(MockApiClientForJobCleanup(runId, k8sJobName), mockJobClient.Object, k8sNamespace, _mockLogger.Object)));
 
         // Act
-        var result = await lifecycleWithK8s.CancelRunAsync(runId.ToString(), CancellationToken.None);
+        var result = await lifecycleWithK8s.CancelRunAsync(runId.ToString());
 
         // Assert
         result.Should().NotBeNull();
@@ -420,7 +420,7 @@ public sealed class RunLifecycleIntegrationTests : IDisposable
                 JobCleanup: new KubernetesJobCleanup(MockApiClientForJobCleanup(runId, null), mockJobClient.Object, k8sNamespace, _mockLogger.Object)));
 
         // Act
-        var result = await lifecycleWithK8s.CancelRunAsync(runId.ToString(), CancellationToken.None);
+        var result = await lifecycleWithK8s.CancelRunAsync(runId.ToString());
 
         // Assert
         result.Should().NotBeNull();
@@ -491,7 +491,7 @@ public sealed class RunLifecycleIntegrationTests : IDisposable
                     NullLogger<WorkItemFallbackTransitionService>.Instance),
                 JobCleanup: new KubernetesJobCleanup(MockApiClientForJobCleanup(runId, k8sJobName), mockJobClient.Object, k8sNamespace, _mockLogger.Object)));
         // Act — should not throw despite 404
-        var result = await lifecycleWithK8s.CancelRunAsync(runId.ToString(), CancellationToken.None);
+        var result = await lifecycleWithK8s.CancelRunAsync(runId.ToString());
 
         // Assert: cancel succeeded
         result.Should().NotBeNull();
@@ -566,7 +566,7 @@ public sealed class RunLifecycleIntegrationTests : IDisposable
                     NullLogger<WorkItemFallbackTransitionService>.Instance),
                 JobCleanup: new KubernetesJobCleanup(MockApiClientForJobCleanup(runId, k8sJobName), mockJobClient.Object, k8sNamespace, _mockLogger.Object)));
         // Act — should not throw despite K8s API failure
-        var result = await lifecycleWithK8s.CancelRunAsync(runId.ToString(), CancellationToken.None);
+        var result = await lifecycleWithK8s.CancelRunAsync(runId.ToString());
 
         // Assert: cancel completed (method returned without exception propagating)
         result.Should().NotBeNull();
@@ -624,7 +624,7 @@ public sealed class RunLifecycleIntegrationTests : IDisposable
         _runService.AddRun(pipelineRun);
 
         // Act
-        var result = await _lifecycleManager.CompleteRunAsync(runId.ToString(), WorkItemStatus.Succeeded, CancellationToken.None);
+        var result = await _lifecycleManager.CompleteRunAsync(runId.ToString(), WorkItemStatus.Succeeded);
 
         // Assert
         result.Should().NotBeNull();
@@ -1016,7 +1016,7 @@ public sealed class RunLifecycleIntegrationTests : IDisposable
 
         // Act
         var result = await lifecycleWithK8s.FailRunAsync(
-            new RunId(runId.ToString()), "Test failure", CancellationToken.None);
+            new RunId(runId.ToString()), "Test failure");
 
         // Assert
         result.Should().NotBeNull();
@@ -1058,7 +1058,7 @@ public sealed class RunLifecycleIntegrationTests : IDisposable
 
         // Act — _lifecycleManager has no IJobCleanupStrategy (null by default)
         var result = await _lifecycleManager.FailRunAsync(
-            new RunId(runId.ToString()), "Test failure", CancellationToken.None);
+            new RunId(runId.ToString()), "Test failure");
 
         result.Should().NotBeNull();
     }

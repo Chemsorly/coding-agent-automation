@@ -623,7 +623,7 @@ public partial class BrainUpdateService : IBrainUpdateService
 
         try
         {
-            for (var attempt = 1; ; attempt++)
+            for (var attempt = 1; ; attempt++) // NOSONAR S1994 — retry loop exits via catch-filter guard (when attempt < maxPushRetries), not the for-header condition
             {
                 try
                 {
