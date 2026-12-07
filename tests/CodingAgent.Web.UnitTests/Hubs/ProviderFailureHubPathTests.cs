@@ -82,8 +82,8 @@ public sealed class ProviderFailureHubPathTests
         await JobService(_handler.Object).HandleJobCompletedAsync(new JobId(WorkItemId.ToString()), agent, Payload(Failure), CancellationToken.None);
 
         _handler.Verify(h => h.HandleAsync(WorkItemId, "agent-job-1", Failure, It.IsAny<CancellationToken>()), Times.Once);
-        _lifecycle.Verify(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>()), Times.Never);
-        _lifecycle.Verify(l => l.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _lifecycle.Verify(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Never);
+        _lifecycle.Verify(l => l.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Never);
         _labels.Verify(l => l.SwapLabelAsync(It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), It.IsAny<string>(),
             It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()), Times.Never);
         agent.ActiveJobId.Should().BeNull("the agent is released either way");
@@ -113,7 +113,7 @@ public sealed class ProviderFailureHubPathTests
         await ConsolidationOps(_handler.Object).HandleConsolidationCompleteAsync(result, Agent(), CancellationToken.None);
 
         _handler.Verify(h => h.HandleAsync(WorkItemId, "agent-job-1", Failure, It.IsAny<CancellationToken>()), Times.Once);
-        _lifecycle.Verify(l => l.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _lifecycle.Verify(l => l.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -124,6 +124,6 @@ public sealed class ProviderFailureHubPathTests
         await ConsolidationOps(_handler.Object).HandleConsolidationCompleteAsync(result, Agent(), CancellationToken.None);
 
         _handler.VerifyNoOtherCalls();
-        _lifecycle.Verify(l => l.FailRunAsync(new RunId(WorkItemId.ToString()), "boom", It.IsAny<CancellationToken>()), Times.Once);
+        _lifecycle.Verify(l => l.FailRunAsync(new RunId(WorkItemId.ToString()), "boom", It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

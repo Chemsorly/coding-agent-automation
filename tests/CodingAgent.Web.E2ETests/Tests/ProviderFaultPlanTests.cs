@@ -73,7 +73,8 @@ public sealed class ProviderFaultPlanTests
         provider.Faults.Reset();
 
         // Must not throw after reset
-        await provider.CreateIssueAsync("t", "b", null, CancellationToken.None);
+        await provider.CreateIssueAsync("t", "b", null, CancellationToken.None); // NOSONAR S2699 — assertion is the postcondition check below
+        Assert.False(provider.Faults.HasPendingFaults);
     }
 
     [Fact]

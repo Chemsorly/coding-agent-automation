@@ -160,7 +160,7 @@ public sealed class RunLifecycleManagerTests
         _registry.TransitionStatus("agent-1", AgentStatus.Busy);
 
         // Act
-        var result = await _sut.FailRunAsync("run-fail", "Something went wrong", CancellationToken.None);
+        var result = await _sut.FailRunAsync("run-fail", "Something went wrong");
 
         // Assert: run returned
         result.Should().NotBeNull();
@@ -190,7 +190,7 @@ public sealed class RunLifecycleManagerTests
     public async Task FailRunAsync_RunDoesNotExist_ReturnsNull()
     {
         // Act: no run was added with this ID
-        var result = await _sut.FailRunAsync("non-existent-run", "reason", CancellationToken.None);
+        var result = await _sut.FailRunAsync("non-existent-run", "reason");
 
         // Assert
         result.Should().BeNull();
@@ -212,7 +212,7 @@ public sealed class RunLifecycleManagerTests
         const string reason = "boom\r\n[ERR] forged entry";
         _runService.AddRun(CreateRun("run-fail-forged", PipelineRunType.Implementation));
 
-        var result = await _sut.FailRunAsync("run-fail-forged", reason, CancellationToken.None);
+        var result = await _sut.FailRunAsync("run-fail-forged", reason);
 
         result!.FailureReason.Should().Be(reason);
         // {Reason} is the fifth property value of the terminal log entry.
@@ -231,7 +231,7 @@ public sealed class RunLifecycleManagerTests
         RegisterAgent("agent-1");
 
         // Act
-        var result = await _sut.FailRunAsync("run-review-fail", "Review failed", CancellationToken.None);
+        var result = await _sut.FailRunAsync("run-review-fail", "Review failed");
 
         // Assert: label swap routes via repo provider for Review runs
         _mockLabelService.Verify(l => l.SwapLabelAsync(
@@ -255,7 +255,7 @@ public sealed class RunLifecycleManagerTests
         _runService.AddRun(run);
 
         // Act
-        var result = await _sut.FailRunAsync("run-finallabel-fail", "Analysis gate: needs refinement", CancellationToken.None);
+        var result = await _sut.FailRunAsync("run-finallabel-fail", "Analysis gate: needs refinement");
 
         // Assert: run was processed
         result.Should().NotBeNull();
@@ -283,7 +283,7 @@ public sealed class RunLifecycleManagerTests
         run.FinalLabel = "not-a-valid-agent-label";
         _runService.AddRun(run);
 
-        await _sut.FailRunAsync("run-invalid-finallabel-fail", "Something went wrong", CancellationToken.None);
+        await _sut.FailRunAsync("run-invalid-finallabel-fail", "Something went wrong");
 
         // Must fall back to agent:error, NOT the invalid label
         _mockLabelService.Verify(l => l.SwapLabelAsync(
@@ -314,7 +314,7 @@ public sealed class RunLifecycleManagerTests
         _runService.AddRun(run);
 
         // Act
-        var result = await _sut.CompleteRunAsync("run-complete", WorkItemStatus.Succeeded, CancellationToken.None);
+        var result = await _sut.CompleteRunAsync("run-complete", WorkItemStatus.Succeeded);
 
         // Assert
         result.Should().NotBeNull();
@@ -364,7 +364,7 @@ public sealed class RunLifecycleManagerTests
             .Returns(Task.CompletedTask);
 
         var before = DateTimeOffset.UtcNow;
-        await _sut.CompleteRunAsync("run-completedAt-fix", WorkItemStatus.Succeeded, CancellationToken.None);
+        await _sut.CompleteRunAsync("run-completedAt-fix", WorkItemStatus.Succeeded);
         var after = DateTimeOffset.UtcNow;
 
         capturedRun.Should().NotBeNull("AddRunToHistoryAsync must be called");
@@ -377,7 +377,7 @@ public sealed class RunLifecycleManagerTests
     [Fact]
     public async Task CompleteRunAsync_RunDoesNotExist_ReturnsNull()
     {
-        var result = await _sut.CompleteRunAsync("ghost", WorkItemStatus.Succeeded, CancellationToken.None);
+        var result = await _sut.CompleteRunAsync("ghost", WorkItemStatus.Succeeded);
         result.Should().BeNull();
     }
 
@@ -390,7 +390,7 @@ public sealed class RunLifecycleManagerTests
         _runService.AddRun(run);
 
         // Act
-        var result = await _sut.CompleteRunAsync("run-nonterminal-fail", WorkItemStatus.Failed, CancellationToken.None);
+        var result = await _sut.CompleteRunAsync("run-nonterminal-fail", WorkItemStatus.Failed);
 
         // Assert: guard maps non-terminal step to Failed
         result.Should().NotBeNull();
@@ -416,7 +416,7 @@ public sealed class RunLifecycleManagerTests
         _runService.AddRun(run);
 
         // Act
-        var result = await _sut.CompleteRunAsync("run-nonterminal-success", WorkItemStatus.Succeeded, CancellationToken.None);
+        var result = await _sut.CompleteRunAsync("run-nonterminal-success", WorkItemStatus.Succeeded);
 
         // Assert: guard maps non-terminal step to Completed
         result.Should().NotBeNull();
@@ -442,7 +442,7 @@ public sealed class RunLifecycleManagerTests
         _runService.AddRun(run);
 
         // Act
-        var result = await _sut.CompleteRunAsync("run-already-terminal", WorkItemStatus.Succeeded, CancellationToken.None);
+        var result = await _sut.CompleteRunAsync("run-already-terminal", WorkItemStatus.Succeeded);
 
         // Assert: step unchanged — guard is a no-op
         result.Should().NotBeNull();
@@ -469,7 +469,7 @@ public sealed class RunLifecycleManagerTests
         _runService.AddRun(run);
 
         // Act: call CompleteRunAsync without calling PostCompletionBookkeepingAsync or any hub method
-        var result = await _sut.CompleteRunAsync("run-hub-crash", WorkItemStatus.Succeeded, CancellationToken.None);
+        var result = await _sut.CompleteRunAsync("run-hub-crash", WorkItemStatus.Succeeded);
 
         // Assert: label was swapped by CompleteRunAsync — issue is not stuck at agent:in-progress
         result.Should().NotBeNull();
@@ -494,7 +494,7 @@ public sealed class RunLifecycleManagerTests
         };
         _runService.AddRun(consolidationRun);
 
-        await _sut.CompleteRunAsync("run-consolidation", WorkItemStatus.Succeeded, CancellationToken.None);
+        await _sut.CompleteRunAsync("run-consolidation", WorkItemStatus.Succeeded);
 
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), It.IsAny<string>(),
@@ -517,7 +517,7 @@ public sealed class RunLifecycleManagerTests
         };
         _runService.AddRun(consolidationRun);
 
-        await _sut.FailRunAsync("run-consolidation-fail", "consolidation agent error", CancellationToken.None);
+        await _sut.FailRunAsync("run-consolidation-fail", "consolidation agent error");
 
         // No label swap — consolidation runs have no GitHub issue label
         _mockLabelService.Verify(l => l.SwapLabelAsync(
@@ -547,7 +547,7 @@ public sealed class RunLifecycleManagerTests
         };
         _runService.AddRun(consolidationRun);
 
-        await _sut.CancelRunAsync("run-consolidation-cancel", CancellationToken.None);
+        await _sut.CancelRunAsync("run-consolidation-cancel");
 
         // No label swap — consolidation runs have no GitHub issue label
         _mockLabelService.Verify(l => l.SwapLabelAsync(
@@ -574,7 +574,7 @@ public sealed class RunLifecycleManagerTests
         _runService.AddRun(run);
 
         // Status says Succeeded but FinalLabel override takes precedence
-        await _sut.CompleteRunAsync("run-finallabel", WorkItemStatus.Succeeded, CancellationToken.None);
+        await _sut.CompleteRunAsync("run-finallabel", WorkItemStatus.Succeeded);
 
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             "ip-1", "org/repo#1", AgentLabels.NeedsRefinement, LabelTargetKind.Issue,
@@ -589,7 +589,7 @@ public sealed class RunLifecycleManagerTests
         run.CurrentStep = PipelineStep.Completed;
         _runService.AddRun(run);
 
-        await _sut.CompleteRunAsync("run-review-complete", WorkItemStatus.Succeeded, CancellationToken.None);
+        await _sut.CompleteRunAsync("run-review-complete", WorkItemStatus.Succeeded);
 
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             "rp-1", "org/repo#1", AgentLabels.Done, LabelTargetKind.PullRequest,
@@ -603,7 +603,7 @@ public sealed class RunLifecycleManagerTests
         run.CurrentStep = PipelineStep.Failed;
         _runService.AddRun(run);
 
-        await _sut.CompleteRunAsync("run-failed-complete", WorkItemStatus.Failed, CancellationToken.None);
+        await _sut.CompleteRunAsync("run-failed-complete", WorkItemStatus.Failed);
 
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             "ip-1", "org/repo#1", AgentLabels.Error, LabelTargetKind.Issue,
@@ -619,7 +619,7 @@ public sealed class RunLifecycleManagerTests
         run.FinalLabel = "some-unknown-label"; // not in AgentLabels.All
         _runService.AddRun(run);
 
-        await _sut.CompleteRunAsync("run-invalid-label", WorkItemStatus.Succeeded, CancellationToken.None);
+        await _sut.CompleteRunAsync("run-invalid-label", WorkItemStatus.Succeeded);
 
         // Must swap to Done (Succeeded-derived), NOT "some-unknown-label"
         _mockLabelService.Verify(l => l.SwapLabelAsync(
@@ -640,7 +640,7 @@ public sealed class RunLifecycleManagerTests
         run.CurrentStep = PipelineStep.Cancelled;
         _runService.AddRun(run);
 
-        await _sut.CompleteRunAsync("run-cancelled-complete", WorkItemStatus.Cancelled, CancellationToken.None);
+        await _sut.CompleteRunAsync("run-cancelled-complete", WorkItemStatus.Cancelled);
 
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             "ip-1", "org/repo#1", AgentLabels.Cancelled, LabelTargetKind.Issue,
@@ -662,7 +662,7 @@ public sealed class RunLifecycleManagerTests
         _registry.TransitionStatus("agent-1", AgentStatus.Busy);
 
         // Act
-        var result = await _sut.CancelRunAsync("run-cancel", CancellationToken.None);
+        var result = await _sut.CancelRunAsync("run-cancel");
 
         // Assert: run returned with Cancelled state
         result.Should().NotBeNull();
@@ -692,7 +692,7 @@ public sealed class RunLifecycleManagerTests
     public async Task CancelRunAsync_RunDoesNotExist_ReturnsNull()
     {
         // Act: no run was added with this ID
-        var result = await _sut.CancelRunAsync("non-existent-run", CancellationToken.None);
+        var result = await _sut.CancelRunAsync("non-existent-run");
 
         // Assert
         result.Should().BeNull();
@@ -716,7 +716,7 @@ public sealed class RunLifecycleManagerTests
         RegisterAgent("agent-1");
 
         // Act
-        var result = await _sut.CancelRunAsync("run-cancel-reason", CancellationToken.None, "Cancelled — agent not available");
+        var result = await _sut.CancelRunAsync("run-cancel-reason", "Cancelled — agent not available");
 
         // Assert
         result.Should().NotBeNull();
@@ -736,7 +736,7 @@ public sealed class RunLifecycleManagerTests
         RegisterAgent("agent-1");
 
         // Act — no failureReason passed (uses default null)
-        var result = await _sut.CancelRunAsync("run-cancel-no-reason", CancellationToken.None);
+        var result = await _sut.CancelRunAsync("run-cancel-no-reason");
 
         // Assert: existing reason preserved
         result.Should().NotBeNull();
@@ -757,8 +757,7 @@ public sealed class RunLifecycleManagerTests
         var result = await _sut.FailRunWithLabelAsync(
             "run-needs-refinement",
             "Analysis gate: issue needs refinement",
-            AgentLabels.NeedsRefinement,
-            CancellationToken.None);
+            AgentLabels.NeedsRefinement);
 
         // Assert: run processed and final label recorded
         result.Should().NotBeNull();
@@ -790,8 +789,7 @@ public sealed class RunLifecycleManagerTests
         var result = await _sut.FailRunWithLabelAsync(
             "run-nulllabel-fail",
             "Infrastructure failure",
-            resolvedFinalLabel: null,
-            CancellationToken.None);
+            resolvedFinalLabel: null);
 
         // Assert
         result.Should().NotBeNull();
@@ -821,8 +819,7 @@ public sealed class RunLifecycleManagerTests
         var result = await _sut.FailRunWithLabelAsync(
             "run-review-nr",
             "Review needs refinement",
-            AgentLabels.NeedsRefinement,
-            CancellationToken.None);
+            AgentLabels.NeedsRefinement);
 
         // Assert: label swap goes to repo provider + PullRequest target for Review runs
         result.Should().NotBeNull();
@@ -851,8 +848,7 @@ public sealed class RunLifecycleManagerTests
         await _sut.FailRunWithLabelAsync(
             "run-history-final-label",
             "needs refinement",
-            AgentLabels.NeedsRefinement,
-            CancellationToken.None);
+            AgentLabels.NeedsRefinement);
 
         // Assert: the run passed to history already has FinalLabel set
         capturedRun.Should().NotBeNull("AddRunToHistoryAsync must be called");
@@ -865,7 +861,7 @@ public sealed class RunLifecycleManagerTests
     {
         // Same null-return contract as FailRunAsync when run is not in memory
         var result = await _sut.FailRunWithLabelAsync(
-            "ghost-run", "reason", AgentLabels.NeedsRefinement, CancellationToken.None);
+            "ghost-run", "reason", AgentLabels.NeedsRefinement);
 
         result.Should().BeNull();
 
@@ -889,7 +885,6 @@ public sealed class RunLifecycleManagerTests
             "run-category-and-log",
             "Pod crashed",
             resolvedFinalLabel: null,
-            CancellationToken.None,
             failureReasonEnum: FailureReason.Timeout,
             podLogTail: podLogTail);
 
@@ -968,7 +963,7 @@ public sealed class RunLifecycleManagerResilienceTests
             .ThrowsAsync(new InvalidOperationException("DB write failed"));
 
         // Act
-        var result = await _sut.FailRunAsync("run-fail-history-err", "test failure", CancellationToken.None);
+        var result = await _sut.FailRunAsync("run-fail-history-err", "test failure");
 
         // Assert: run was still returned (claimed successfully)
         result.Should().NotBeNull();
@@ -992,7 +987,7 @@ public sealed class RunLifecycleManagerResilienceTests
             .ThrowsAsync(new InvalidOperationException("DB write failed"));
 
         // Act
-        var result = await _sut.CompleteRunAsync("run-complete-err", WorkItemStatus.Succeeded, CancellationToken.None);
+        var result = await _sut.CompleteRunAsync("run-complete-err", WorkItemStatus.Succeeded);
 
         // Assert: run still returned despite history exception
         result.Should().NotBeNull();
@@ -1080,7 +1075,7 @@ public sealed class RunLifecycleManagerJobCleanupTests
         RegisterAgent("agent-1");
 
         // Act
-        var result = await _sut.CancelRunAsync(runIdValue, CancellationToken.None);
+        var result = await _sut.CancelRunAsync(runIdValue);
 
         // Assert: run was cancelled
         result.Should().NotBeNull();
@@ -1099,7 +1094,7 @@ public sealed class RunLifecycleManagerJobCleanupTests
     public async Task CancelRunAsync_WhenRunNotFound_DoesNotCallJobCleanup()
     {
         // Act: no run added — CancelRunAsync returns null early
-        var result = await _sut.CancelRunAsync("nonexistent-run", CancellationToken.None);
+        var result = await _sut.CancelRunAsync("nonexistent-run");
 
         // Assert
         result.Should().BeNull();
@@ -1176,7 +1171,7 @@ public sealed class RunLifecycleManagerErrorPathTests
         var run = CreateRun(runId, PipelineRunType.Implementation);
         _runService.AddRun(run);
 
-        await _sut.FailRunAsync(runId, "agent crashed", CancellationToken.None,
+        await _sut.FailRunAsync(runId, "agent crashed",
             FailureReason.AgentError);
 
         _mockFallbackTransition.Verify(f => f.TryFallbackChainAsync(
@@ -1201,7 +1196,7 @@ public sealed class RunLifecycleManagerErrorPathTests
                 It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
 
-        var act = async () => await _sut.FailRunAsync(runId, "reason", CancellationToken.None);
+        var act = async () => await _sut.FailRunAsync(runId, "reason");
 
         await act.Should().NotThrowAsync("rejected transition is non-fatal — run cleanup continues");
 
@@ -1224,7 +1219,7 @@ public sealed class RunLifecycleManagerErrorPathTests
                 It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DB unavailable"));
 
-        var act = async () => await _sut.FailRunAsync(runId, "reason", CancellationToken.None);
+        var act = async () => await _sut.FailRunAsync(runId, "reason");
 
         // Non-OCE exception from fallback is swallowed — run cleanup must not abort
         await act.Should().NotThrowAsync();
@@ -1246,7 +1241,7 @@ public sealed class RunLifecycleManagerErrorPathTests
         _runService.AddRun(run);
         RegisterAgent("agent-1");
 
-        await _sut.FailRunAsync(nonGuidRunId, "reason", CancellationToken.None);
+        await _sut.FailRunAsync(nonGuidRunId, "reason");
 
         // FallbackTransition NOT called (non-GUID runId skips the DB path)
         _mockFallbackTransition.Verify(f => f.TryFallbackChainAsync(
@@ -1288,7 +1283,7 @@ public sealed class RunLifecycleManagerErrorPathTests
         _runService.AddRun(run);
         RejectTransitionWithCurrentStatus(WorkItemStatus.Failed);
 
-        var result = await _sut.CompleteRunAsync(runId, WorkItemStatus.Cancelled, CancellationToken.None);
+        var result = await _sut.CompleteRunAsync(runId, WorkItemStatus.Cancelled);
 
         result.Should().BeNull("the caller must not apply this report's label again");
         _runService.GetRun(runId).Should().BeNull("the run is still removed");
@@ -1311,7 +1306,7 @@ public sealed class RunLifecycleManagerErrorPathTests
         _runService.AddRun(CreateRun(runId, PipelineRunType.Implementation));
         RejectTransitionWithCurrentStatus(WorkItemStatus.Failed);
 
-        await _sut.CancelRunAsync(runId, CancellationToken.None);
+        await _sut.CancelRunAsync(runId);
 
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), AgentLabels.Error,
@@ -1335,7 +1330,7 @@ public sealed class RunLifecycleManagerErrorPathTests
                 It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
 
-        await _sut.CancelRunAsync(runId, CancellationToken.None);
+        await _sut.CancelRunAsync(runId);
 
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), AgentLabels.Cancelled,
@@ -1356,7 +1351,7 @@ public sealed class RunLifecycleManagerErrorPathTests
         _runService.AddRun(run);
         RejectTransitionWithCurrentStatus(WorkItemStatus.Failed);
 
-        var result = await _sut.CompleteRunAsync(runId, WorkItemStatus.Failed, CancellationToken.None);
+        var result = await _sut.CompleteRunAsync(runId, WorkItemStatus.Failed);
 
         result.Should().BeSameAs(run);
         _mockLabelService.Verify(l => l.SwapLabelAsync(
@@ -1375,7 +1370,7 @@ public sealed class RunLifecycleManagerErrorPathTests
         _runService.AddRun(run);
         RejectTransitionWithCurrentStatus(current);
 
-        var result = await _sut.CompleteRunAsync(runId, WorkItemStatus.Succeeded, CancellationToken.None);
+        var result = await _sut.CompleteRunAsync(runId, WorkItemStatus.Succeeded);
 
         result.Should().BeSameAs(run);
         run.CurrentStep.Should().Be(PipelineStep.Completed);
@@ -1393,7 +1388,7 @@ public sealed class RunLifecycleManagerErrorPathTests
         var run = CreateRun(runIdValue, PipelineRunType.Implementation);
         _runService.AddRun(run);
 
-        await _sut.FailRunAsync(runIdValue, "timeout", CancellationToken.None);
+        await _sut.FailRunAsync(runIdValue, "timeout");
 
         _mockJobCleanup.Verify(c => c.TryDeleteJobForRunAsync(
             It.Is<RunId>(r => r.Value == runIdValue),
@@ -1414,7 +1409,7 @@ public sealed class RunLifecycleManagerErrorPathTests
             .Setup(h => h.AddRunToHistoryAsync(It.IsAny<PipelineRun>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DB write failed"));
 
-        await _sut.FailRunAsync("run-history-fail-label", "reason", CancellationToken.None);
+        await _sut.FailRunAsync("run-history-fail-label", "reason");
 
         // Label swap must fire after the history try/catch
         _mockLabelService.Verify(l => l.SwapLabelAsync(
@@ -1433,7 +1428,7 @@ public sealed class RunLifecycleManagerErrorPathTests
         run.FinalLabel = "some-unknown-label"; // not in AgentLabels.All
         _runService.AddRun(run);
 
-        await _sut.FailRunAsync(runId, "reason", CancellationToken.None);
+        await _sut.FailRunAsync(runId, "reason");
 
         // Must swap to agent:error (fallback), NOT the unknown label
         _mockLabelService.Verify(l => l.SwapLabelAsync(
@@ -1453,7 +1448,7 @@ public sealed class RunLifecycleManagerErrorPathTests
         run.FinalLabel = AgentLabels.WontDo;
         _runService.AddRun(run);
 
-        await _sut.FailRunAsync(runId, "Won't do", CancellationToken.None);
+        await _sut.FailRunAsync(runId, "Won't do");
 
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), AgentLabels.WontDo,
@@ -1477,7 +1472,7 @@ public sealed class RunLifecycleManagerErrorPathTests
             .Setup(h => h.AddRunToHistoryAsync(It.IsAny<PipelineRun>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("DB write failed"));
 
-        var result = await _sut.CancelRunAsync("run-cancel-history-err", CancellationToken.None);
+        var result = await _sut.CancelRunAsync("run-cancel-history-err");
 
         // Run still returned
         result.Should().NotBeNull();
@@ -1501,7 +1496,7 @@ public sealed class RunLifecycleManagerErrorPathTests
         _runService.AddRun(run);
         RegisterAgent("agent-1");
 
-        await _sut.CancelRunAsync("run-cancel-review", CancellationToken.None);
+        await _sut.CancelRunAsync("run-cancel-review");
 
         // Review cancelled: label via repo provider + PullRequest target
         _mockLabelService.Verify(l => l.SwapLabelAsync(
@@ -1517,7 +1512,7 @@ public sealed class RunLifecycleManagerErrorPathTests
         // run.AgentId is null — not set
         _runService.AddRun(run);
 
-        var result = await _sut.CancelRunAsync("run-cancel-no-agent", CancellationToken.None);
+        var result = await _sut.CancelRunAsync("run-cancel-no-agent");
 
         result.Should().NotBeNull();
         result!.CurrentStep.Should().Be(PipelineStep.Cancelled);
@@ -1537,7 +1532,7 @@ public sealed class RunLifecycleManagerErrorPathTests
         _runService.AddRun(run);
         // Deliberately NOT registering "ghost-agent" — simulates deregistration
 
-        var act = async () => await _sut.CancelRunAsync("run-cancel-ghost-agent", CancellationToken.None);
+        var act = async () => await _sut.CancelRunAsync("run-cancel-ghost-agent");
 
         await act.Should().NotThrowAsync("missing agent in registry must not abort cancel");
 
@@ -1554,7 +1549,7 @@ public sealed class RunLifecycleManagerErrorPathTests
     {
         var runId = Guid.NewGuid().ToString();
 
-        await _sut.TransitionWorkItemToFailedAsync(runId, CancellationToken.None,
+        await _sut.TransitionWorkItemToFailedAsync(runId,
             errorMessage: "pipeline step failed", failureReason: FailureReason.QualityGateExhausted);
 
         _mockFallbackTransition.Verify(f => f.TryFallbackChainAsync(
@@ -1570,7 +1565,7 @@ public sealed class RunLifecycleManagerErrorPathTests
     {
         // Non-GUID runId is silently skipped — no exception
         var act = async () =>
-            await _sut.TransitionWorkItemToFailedAsync("not-a-guid", CancellationToken.None);
+            await _sut.TransitionWorkItemToFailedAsync("not-a-guid");
 
         await act.Should().NotThrowAsync();
 
@@ -1592,7 +1587,7 @@ public sealed class RunLifecycleManagerErrorPathTests
             .ThrowsAsync(new InvalidOperationException("DB error"));
 
         var act = async () =>
-            await _sut.TransitionWorkItemToFailedAsync(runId, CancellationToken.None);
+            await _sut.TransitionWorkItemToFailedAsync(runId);
 
         await act.Should().NotThrowAsync("non-OCE exception from fallback must be swallowed");
     }
@@ -1674,7 +1669,7 @@ public sealed class RunLifecycleManagerTerminalCleanupCharacterizationTests
         run.CurrentStep = PipelineStep.Completed;
         _runService.AddRun(run);
 
-        await _sut.CompleteRunAsync("run-complete-nocleanup", WorkItemStatus.Succeeded, CancellationToken.None);
+        await _sut.CompleteRunAsync("run-complete-nocleanup", WorkItemStatus.Succeeded);
 
         _mockJobCleanup.Verify(
             c => c.TryDeleteJobForRunAsync(It.IsAny<RunId>(), It.IsAny<CancellationToken>()),
@@ -1707,7 +1702,7 @@ public sealed class RunLifecycleManagerTerminalCleanupCharacterizationTests
         RegisterAgent("agent-1");
         _registry.TransitionStatus("agent-1", AgentStatus.Busy);  // set Busy so ClearAgentState would be observable
 
-        await _sut.CompleteRunAsync("run-complete-noagentclear", WorkItemStatus.Succeeded, CancellationToken.None);
+        await _sut.CompleteRunAsync("run-complete-noagentclear", WorkItemStatus.Succeeded);
 
         // If ClearAgentState had been called, the agent would be transitioned from Busy back to Idle.
         // If not called (correct behaviour), it remains Busy.
@@ -1743,7 +1738,7 @@ public sealed class RunLifecycleManagerTerminalCleanupCharacterizationTests
         var run = CreateRun("run-fail-history", PipelineRunType.Implementation);
         _runService.AddRun(run);
 
-        await _sut.FailRunAsync("run-fail-history", "test", CancellationToken.None);
+        await _sut.FailRunAsync("run-fail-history", "test");
 
         _mockHistoryService.Verify(h => h.AddRunToHistoryAsync(
             It.Is<PipelineRun>(r => r.RunId == "run-fail-history"), It.IsAny<CancellationToken>()),
@@ -1756,7 +1751,7 @@ public sealed class RunLifecycleManagerTerminalCleanupCharacterizationTests
         var run = CreateRun("run-cancel-history", PipelineRunType.Implementation);
         _runService.AddRun(run);
 
-        await _sut.CancelRunAsync("run-cancel-history", CancellationToken.None);
+        await _sut.CancelRunAsync("run-cancel-history");
 
         _mockHistoryService.Verify(h => h.AddRunToHistoryAsync(
             It.Is<PipelineRun>(r => r.RunId == "run-cancel-history"), It.IsAny<CancellationToken>()),
@@ -1770,7 +1765,7 @@ public sealed class RunLifecycleManagerTerminalCleanupCharacterizationTests
         run.CurrentStep = PipelineStep.Completed;
         _runService.AddRun(run);
 
-        await _sut.CompleteRunAsync("run-complete-history", WorkItemStatus.Succeeded, CancellationToken.None);
+        await _sut.CompleteRunAsync("run-complete-history", WorkItemStatus.Succeeded);
 
         _mockHistoryService.Verify(h => h.AddRunToHistoryAsync(
             It.Is<PipelineRun>(r => r.RunId == "run-complete-history"), It.IsAny<CancellationToken>()),

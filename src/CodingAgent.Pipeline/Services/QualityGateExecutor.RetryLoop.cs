@@ -32,7 +32,7 @@ public partial class QualityGateExecutor
             callbacks.EmitOutputLine("🏗️ Running quality gates...");
             var report = await RunQualityGateValidationAsync(context, run.WorkspacePath!, linkedCt);
 
-            report = await AppendExternalCiIfNeededAsync(context, report, allowEmptyCommit: false, linkedCt);
+            report = await AppendExternalCiIfNeededAsync(context, report, allowEmptyCommit: false, ct: linkedCt);
             if (run.CurrentStep.IsQualityGateExitState()) return;
 
             LogAndRecordReport(context, report, "quality gates");
@@ -194,7 +194,7 @@ public partial class QualityGateExecutor
             callbacks.EmitOutputLine("🏗️ Running final quality gates after cleanup...");
             callbacks.TransitionTo(PipelineStep.RunningQualityGates);
             report = await RunQualityGateValidationAsync(context, run.WorkspacePath!, linkedCt);
-            report = await AppendExternalCiIfNeededAsync(context, report, allowEmptyCommit: true, linkedCt, skipCiIfNoChanges: true);
+            report = await AppendExternalCiIfNeededAsync(context, report, allowEmptyCommit: true, skipCiIfNoChanges: true, ct: linkedCt);
             if (run.CurrentStep.IsQualityGateExitState()) return;
 
             LogAndRecordReport(context, report, "final quality gates");
@@ -527,7 +527,7 @@ public partial class QualityGateExecutor
             callbacks.TransitionTo(PipelineStep.RunningQualityGates);
             report = await RunQualityGateValidationAsync(context, run.WorkspacePath!, ct);
 
-            report = await AppendExternalCiIfNeededAsync(context, report, allowEmptyCommit: true, ct);
+            report = await AppendExternalCiIfNeededAsync(context, report, allowEmptyCommit: true, ct: ct);
             if (run.CurrentStep.IsQualityGateExitState()) return (report, false);
 
             LogAndRecordReport(context, report, "retry quality gates");

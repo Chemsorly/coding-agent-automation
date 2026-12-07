@@ -95,6 +95,8 @@ public static class TriageResultValidator
         var valid = new List<TriageDraft>();
         foreach (var draft in drafts)
         {
+            // Blank check runs before the cap check (matches original evaluation order):
+            // a blank draft is always skipped with a specific message, even after the cap is reached.
             if (string.IsNullOrWhiteSpace(draft.Title) || string.IsNullOrWhiteSpace(draft.Body))
             {
                 warnings.Add($"Dropped draft '{draft.Id}': it has no title or no body.");
@@ -107,44 +109,55 @@ public static class TriageResultValidator
                 break;
             }
 
-            string? warning = null;
-            var target = draft.TargetRepository.Trim();
-            if (repositoryNames.Count > 0)
-            {
-                var match = repositoryNames.FirstOrDefault(n => string.Equals(n, target, StringComparison.OrdinalIgnoreCase));
-                if (match is not null)
-                {
-                    target = match;
-                }
-                else if (!string.IsNullOrEmpty(executorRepository))
-                {
-                    warning = string.IsNullOrEmpty(target)
-                        ? $"No repository given; set to {executorRepository}."
-                        : $"Unknown repository '{target}'; set to {executorRepository}.";
-                    warnings.Add($"Draft '{draft.Title}': {warning}");
-                    target = executorRepository;
-                }
-            }
-
-            var body = draft.Body;
-            if (body.Length > TriageConstants.MaxDraftBodyChars)
-            {
-                body = body[..TriageConstants.MaxDraftBodyChars] + "\n\n…(cut)";
-                warnings.Add($"Draft '{draft.Title}': the body was cut to {TriageConstants.MaxDraftBodyChars} characters.");
-            }
-
-            valid.Add(draft with
-            {
-                Id = $"d{valid.Count + 1}",
-                TargetRepository = target,
-                Title = Cut(draft.Title.Trim(), MaxTitleChars),
-                Body = body,
-                Size = CutOrNull(draft.Size, MaxTitleChars),
-                Warning = warning ?? draft.Warning,
-            });
+            var validated = ValidateSingleDraft(draft, valid.Count, repositoryNames, executorRepository, warnings);
+            if (validated is not null) valid.Add(validated);
         }
 
         return valid;
+    }
+
+    private static TriageDraft? ValidateSingleDraft(
+        TriageDraft draft,
+        int currentValidCount,
+        IReadOnlyCollection<string> repositoryNames,
+        string? executorRepository,
+        List<string> warnings)
+    {
+        string? warning = null;
+        var target = draft.TargetRepository.Trim();
+        if (repositoryNames.Count > 0)
+        {
+            var match = repositoryNames.FirstOrDefault(n => string.Equals(n, target, StringComparison.OrdinalIgnoreCase));
+            if (match is not null)
+            {
+                target = match;
+            }
+            else if (!string.IsNullOrEmpty(executorRepository))
+            {
+                warning = string.IsNullOrEmpty(target)
+                    ? $"No repository given; set to {executorRepository}."
+                    : $"Unknown repository '{target}'; set to {executorRepository}.";
+                warnings.Add($"Draft '{draft.Title}': {warning}");
+                target = executorRepository;
+            }
+        }
+
+        var body = draft.Body;
+        if (body.Length > TriageConstants.MaxDraftBodyChars)
+        {
+            body = body[..TriageConstants.MaxDraftBodyChars] + "\n\n…(cut)";
+            warnings.Add($"Draft '{draft.Title}': the body was cut to {TriageConstants.MaxDraftBodyChars} characters.");
+        }
+
+        return draft with
+        {
+            Id = $"d{currentValidCount + 1}",
+            TargetRepository = target,
+            Title = Cut(draft.Title.Trim(), MaxTitleChars),
+            Body = body,
+            Size = CutOrNull(draft.Size, MaxTitleChars),
+            Warning = warning ?? draft.Warning,
+        };
     }
 
     private static IEnumerable<T> Capped<T>(IReadOnlyList<T> items, int max, string what, List<string> warnings)

@@ -72,7 +72,7 @@ public sealed class HubConsolidationOperationsMetricsTests
         var runService = new Mock<IOrchestratorRunService>();
         runService.Setup(s => s.GetRun(new RunId(runId))).Returns(run);
         var lm = new Mock<IRunLifecycleManager>();
-        lm.Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>(), null, null))
+        lm.Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), null, null, It.IsAny<CancellationToken>()))
           .ReturnsAsync((PipelineRun?)null);
 
         var (logger, _) = MakeLogger();
@@ -129,7 +129,7 @@ public sealed class HubConsolidationOperationsMetricsTests
         var runService = new Mock<IOrchestratorRunService>();
         runService.Setup(s => s.GetRun(new RunId(runId))).Returns(run);
         var lm = new Mock<IRunLifecycleManager>();
-        lm.Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), It.IsAny<CancellationToken>(), null, null))
+        lm.Setup(l => l.CompleteRunAsync(It.IsAny<RunId>(), It.IsAny<WorkItemStatus>(), null, null, It.IsAny<CancellationToken>()))
           .ReturnsAsync((PipelineRun?)null);
 
         var (logger, sink) = MakeLogger();
@@ -155,7 +155,7 @@ public sealed class HubConsolidationOperationsMetricsTests
         var runService = new Mock<IOrchestratorRunService>();
         runService.Setup(s => s.GetRun(new RunId(runId))).Returns(run);
         var lm = new Mock<IRunLifecycleManager>();
-        lm.Setup(l => l.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), null))
+        lm.Setup(l => l.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), null, It.IsAny<CancellationToken>()))
           .ReturnsAsync((PipelineRun?)null);
 
         var (logger, _) = MakeLogger();
@@ -192,7 +192,7 @@ public sealed class HubConsolidationOperationsMetricsTests
         var runService = new Mock<IOrchestratorRunService>();
         runService.Setup(s => s.GetRun(new RunId(runId))).Returns(run);
         var lm = new Mock<IRunLifecycleManager>();
-        lm.Setup(l => l.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), null))
+        lm.Setup(l => l.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), null, It.IsAny<CancellationToken>()))
           .ReturnsAsync((PipelineRun?)null);
 
         var (logger, sink) = MakeLogger();

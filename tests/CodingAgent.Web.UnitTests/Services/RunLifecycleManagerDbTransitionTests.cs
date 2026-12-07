@@ -106,7 +106,7 @@ public sealed class RunLifecycleManagerDbTransitionTests
         _runService.AddRun(run);
 
         // Act
-        var result = await _sut.CancelRunAsync(runId.ToString(), CancellationToken.None);
+        var result = await _sut.CancelRunAsync(runId.ToString());
 
         // Assert: run returned and in-memory state is correct
         result.Should().NotBeNull();

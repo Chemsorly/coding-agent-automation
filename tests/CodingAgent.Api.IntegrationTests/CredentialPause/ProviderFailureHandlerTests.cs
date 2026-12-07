@@ -237,7 +237,7 @@ public sealed class ProviderFailureHandlerTests
 
         outcome.Should().Be(StatusTransitionOutcome.Transitioned);
         (await AllAsync()).Should().HaveCount(2);
-        _lifecycle.Verify(l => l.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _lifecycle.Verify(l => l.FailRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

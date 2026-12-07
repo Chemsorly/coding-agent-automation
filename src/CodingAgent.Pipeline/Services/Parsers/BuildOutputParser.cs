@@ -22,12 +22,10 @@ public static class BuildOutputParser
         try
         {
             var errorMatch = Regex.Match(output, @"(\d+)\s+Error\(s\)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
-            if (errorMatch.Success)
-                int.TryParse(errorMatch.Groups[1].Value, out errors);
+            if (errorMatch.Success && int.TryParse(errorMatch.Groups[1].Value, out var e)) errors = e;
 
             var warningMatch = Regex.Match(output, @"(\d+)\s+Warning\(s\)", RegexOptions.IgnoreCase, TimeSpan.FromSeconds(2));
-            if (warningMatch.Success)
-                int.TryParse(warningMatch.Groups[1].Value, out warnings);
+            if (warningMatch.Success && int.TryParse(warningMatch.Groups[1].Value, out var w)) warnings = w;
         }
         catch (RegexMatchTimeoutException) { /* return partial/zero counts */ }
 
