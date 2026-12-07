@@ -107,7 +107,7 @@ public class AgentStallMonitorParallelKillTests
         var monitorTask = AgentStallMonitor.ExecuteWithMonitoringAsync(
             new AgentMonitorContext(_mockAgent.Object, _run, config, "Code review agent 'Correctness'", null, _mockLogger.Object),
             new AgentRequest { Prompt = "review prompt", WorkspacePath = "/ws", Timeout = TimeSpan.FromHours(2) },
-            cts.Token);
+            ct: cts.Token);
 
         // Wait for the agent call to start
         await agentCallStarted.Task;
@@ -194,7 +194,7 @@ public class AgentStallMonitorParallelKillTests
         var task = AgentStallMonitor.ExecuteWithMonitoringAsync(
             new AgentMonitorContext(_mockAgent.Object, _run, config, "Parallel review agent", null, _mockLogger.Object),
             new AgentRequest { Prompt = "test", WorkspacePath = "/ws" },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
         // Give the monitor time to run a few poll cycles
         await Task.Delay(200);
@@ -261,7 +261,7 @@ public class AgentStallMonitorParallelKillTests
         var task = AgentStallMonitor.ExecuteWithMonitoringAsync(
             new AgentMonitorContext(_mockAgent.Object, run, config, "Code review agent 'AcceptanceCriteria'", null, _mockLogger.Object),
             new AgentRequest { Prompt = "review", WorkspacePath = "/ws" },
-            CancellationToken.None);
+            ct: CancellationToken.None);
 
         // The kill should fire almost immediately because:
         // silence = now - run.StartedAt = 90 minutes > killTimeout (60 minutes)

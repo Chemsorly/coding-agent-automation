@@ -42,10 +42,10 @@ public partial class AgentPhaseExecutor
                         : null,
                     EnvironmentVariables = context.InjectedSecrets
                 },
-                ct,
                 line => context.Callbacks.EmitOutputLine(line),
                 reportStallEvent: BuildStallEventReporter(context.ReportPipelineRunEvent),
-                phase: "codegen");
+                phase: "codegen",
+                ct: ct);
 
             run.AccumulateTokenUsage(agentResult, phase: "codegen");
 

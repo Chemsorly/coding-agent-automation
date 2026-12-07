@@ -51,8 +51,8 @@ public class AgentSessionSpanTests : IDisposable
         var provider = CreateMockProvider(AgentProviderType.ClaudeCode, model: "claude-opus-5-5", result: agentResult);
 
         await AgentStallMonitor.ExecuteWithMonitoringAsync(
-            new AgentMonitorContext(provider.Object, CreateRun(), CreateConfig(), "Codegen agent", null, Serilog.Log.Logger), CreateRequest(), CancellationToken.None,
-            phase: uniquePhase);
+            new AgentMonitorContext(provider.Object, CreateRun(), CreateConfig(), "Codegen agent", null, Serilog.Log.Logger), CreateRequest(),
+            phase: uniquePhase, ct: CancellationToken.None);
 
         var span = SpanFor(uniquePhase);
         span.GetTagItem("gen_ai.provider.name").Should().Be("claude");
@@ -80,8 +80,8 @@ public class AgentSessionSpanTests : IDisposable
         var provider = CreateMockProvider(AgentProviderType.ClaudeCode, model: "claude-opus-5-5", result: agentResult);
 
         await AgentStallMonitor.ExecuteWithMonitoringAsync(
-            new AgentMonitorContext(provider.Object, CreateRun(), CreateConfig(), "Codegen agent", null, Serilog.Log.Logger), CreateRequest(), CancellationToken.None,
-            phase: uniquePhase);
+            new AgentMonitorContext(provider.Object, CreateRun(), CreateConfig(), "Codegen agent", null, Serilog.Log.Logger), CreateRequest(),
+            phase: uniquePhase, ct: CancellationToken.None);
 
         var span = SpanFor(uniquePhase);
         span.GetTagItem("gen_ai.request.model").Should().Be("claude-opus-5-5");
@@ -103,8 +103,8 @@ public class AgentSessionSpanTests : IDisposable
         var config = CreateConfig();
 
         await AgentStallMonitor.ExecuteWithMonitoringAsync(
-            new AgentMonitorContext(provider.Object, run, config, "Review agent", null, Serilog.Log.Logger), CreateRequest(), CancellationToken.None,
-            phase: uniquePhase);
+            new AgentMonitorContext(provider.Object, run, config, "Review agent", null, Serilog.Log.Logger), CreateRequest(),
+            phase: uniquePhase, ct: CancellationToken.None);
 
         var span = SpanFor(uniquePhase);
         span.OperationName.Should().Be("invoke_agent review", "the span name carries the normalized phase, not the raw key");
@@ -134,8 +134,8 @@ public class AgentSessionSpanTests : IDisposable
         var provider = CreateMockProvider(AgentProviderType.KiroCli, model: "auto", result: agentResult);
 
         await AgentStallMonitor.ExecuteWithMonitoringAsync(
-            new AgentMonitorContext(provider.Object, CreateRun(), CreateConfig(), "Codegen agent", null, Serilog.Log.Logger), CreateRequest(), CancellationToken.None,
-            phase: uniquePhase);
+            new AgentMonitorContext(provider.Object, CreateRun(), CreateConfig(), "Codegen agent", null, Serilog.Log.Logger), CreateRequest(),
+            phase: uniquePhase, ct: CancellationToken.None);
 
         var span = SpanFor(uniquePhase);
         span.GetTagItem("agent.context.peak_tokens").Should().Be(80_000L);
@@ -156,8 +156,8 @@ public class AgentSessionSpanTests : IDisposable
         var config = CreateConfig();
 
         await AgentStallMonitor.ExecuteWithMonitoringAsync(
-            new AgentMonitorContext(provider.Object, run, config, "Code generation", null, Serilog.Log.Logger), CreateRequest(), CancellationToken.None,
-            phase: uniquePhase);
+            new AgentMonitorContext(provider.Object, run, config, "Code generation", null, Serilog.Log.Logger), CreateRequest(),
+            phase: uniquePhase, ct: CancellationToken.None);
 
         var span = SpanFor(uniquePhase);
         span.GetTagItem("gen_ai.provider.name").Should().Be("opencode");
@@ -178,8 +178,8 @@ public class AgentSessionSpanTests : IDisposable
         };
 
         await AgentStallMonitor.ExecuteWithMonitoringAsync(
-            new AgentMonitorContext(provider.Object, run, config, "QGC retry agent", null, Serilog.Log.Logger), request, CancellationToken.None,
-            phase: uniquePhase);
+            new AgentMonitorContext(provider.Object, run, config, "QGC retry agent", null, Serilog.Log.Logger), request,
+            phase: uniquePhase, ct: CancellationToken.None);
 
         var span = SpanFor(uniquePhase);
         span.GetTagItem("agent.session.resumed").Should().Be(true);
@@ -196,7 +196,7 @@ public class AgentSessionSpanTests : IDisposable
         var config = CreateConfig();
 
         await AgentStallMonitor.ExecuteWithMonitoringAsync(
-            new AgentMonitorContext(provider.Object, run, config, "Code generation", null, Serilog.Log.Logger), CreateRequest(), CancellationToken.None);
+            new AgentMonitorContext(provider.Object, run, config, "Code generation", null, Serilog.Log.Logger), CreateRequest(), ct: CancellationToken.None);
 
         _stoppedActivities.Should().Contain(a => a.OperationName == "invoke_agent codegen"
             && (string?)a.GetTagItem("pipeline.phase") == "codegen");
@@ -211,8 +211,8 @@ public class AgentSessionSpanTests : IDisposable
         var config = CreateConfig();
 
         await AgentStallMonitor.ExecuteWithMonitoringAsync(
-            new AgentMonitorContext(provider.Object, run, config, "Analysis agent", null, Serilog.Log.Logger), CreateRequest(), CancellationToken.None,
-            phase: uniquePhase);
+            new AgentMonitorContext(provider.Object, run, config, "Analysis agent", null, Serilog.Log.Logger), CreateRequest(),
+            phase: uniquePhase, ct: CancellationToken.None);
 
         run.Metrics.PhaseBreakdown.Should().ContainKey(uniquePhase);
         run.Metrics.PhaseBreakdown[uniquePhase].SessionCount.Should().Be(1);
@@ -233,9 +233,9 @@ public class AgentSessionSpanTests : IDisposable
         var config = CreateConfig();
 
         await AgentStallMonitor.ExecuteWithMonitoringAsync(
-            new AgentMonitorContext(provider.Object, run, config, "QGC retry", null, Serilog.Log.Logger), CreateRequest(), CancellationToken.None, phase: uniquePhase);
+            new AgentMonitorContext(provider.Object, run, config, "QGC retry", null, Serilog.Log.Logger), CreateRequest(), phase: uniquePhase, ct: CancellationToken.None);
         await AgentStallMonitor.ExecuteWithMonitoringAsync(
-            new AgentMonitorContext(provider.Object, run, config, "QGC retry", null, Serilog.Log.Logger), CreateRequest(), CancellationToken.None, phase: uniquePhase);
+            new AgentMonitorContext(provider.Object, run, config, "QGC retry", null, Serilog.Log.Logger), CreateRequest(), phase: uniquePhase, ct: CancellationToken.None);
 
         run.Metrics.PhaseBreakdown[uniquePhase].SessionCount.Should().Be(2);
     }
@@ -248,7 +248,7 @@ public class AgentSessionSpanTests : IDisposable
         var config = CreateConfig();
 
         await AgentStallMonitor.ExecuteWithMonitoringAsync(
-            new AgentMonitorContext(provider.Object, run, config, "Code generation", null, Serilog.Log.Logger), CreateRequest(), CancellationToken.None);
+            new AgentMonitorContext(provider.Object, run, config, "Code generation", null, Serilog.Log.Logger), CreateRequest(), ct: CancellationToken.None);
 
         run.Metrics.PhaseBreakdown.Should().BeEmpty("no phase= was specified so no session is accumulated");
     }
@@ -262,8 +262,8 @@ public class AgentSessionSpanTests : IDisposable
         var config = CreateConfig();
 
         await AgentStallMonitor.ExecuteWithMonitoringAsync(
-            new AgentMonitorContext(provider.Object, run, config, "Reflection", null, Serilog.Log.Logger), CreateRequest(), CancellationToken.None,
-            phase: uniquePhase);
+            new AgentMonitorContext(provider.Object, run, config, "Reflection", null, Serilog.Log.Logger), CreateRequest(),
+            phase: uniquePhase, ct: CancellationToken.None);
 
         var span = SpanFor(uniquePhase);
         span.GetTagItem("gen_ai.request.model").Should().BeNull("model tag must be absent when provider.Model is null");
@@ -285,7 +285,7 @@ public class AgentSessionSpanTests : IDisposable
 
         await AgentStallMonitor.ExecuteWithMonitoringAsync(
             new AgentMonitorContext(provider.Object, run, CreateConfig(), "Light call", null, Serilog.Log.Logger),
-            request, CancellationToken.None, phase: uniquePhase);
+            request, phase: uniquePhase, ct: CancellationToken.None);
 
         return (SpanFor(uniquePhase), run.Metrics.PhaseBreakdown[uniquePhase].Model);
     }

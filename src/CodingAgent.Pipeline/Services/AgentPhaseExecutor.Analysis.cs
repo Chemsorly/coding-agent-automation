@@ -136,7 +136,7 @@ public partial class AgentPhaseExecutor
         await AgentStallMonitor.MonitorAsync(
             new AgentMonitorContext(context.AgentProvider, run, config, "Session warm-up", context.Callbacks.NotifyChange, _logger),
             () => context.AgentProvider.EnsureSessionAsync(run.WorkspacePath!, ct),
-            ct);
+            ct: ct);
         context.Callbacks.TransitionTo(PipelineStep.PostingAnalysis);
     }
 
@@ -227,7 +227,7 @@ public partial class AgentPhaseExecutor
         await AgentStallMonitor.MonitorAsync(
             new AgentMonitorContext(context.AgentProvider, run, config, "Session warm-up", context.Callbacks.NotifyChange, _logger),
             () => context.AgentProvider.EnsureSessionAsync(run.WorkspacePath!, ct),
-            ct);
+            ct: ct);
 
         AnalysisReworkContext? reworkContext = null;
         if (run.LinkedPullRequest is not null)
@@ -261,10 +261,10 @@ public partial class AgentPhaseExecutor
                     : null,
                 EnvironmentVariables = context.InjectedSecrets
             },
-            ct,
             line => context.Callbacks.EmitOutputLine(line),
             reportStallEvent: BuildStallEventReporter(context.ReportPipelineRunEvent),
-            phase: AnalysisPhase);
+            phase: AnalysisPhase,
+            ct: ct);
 
         run.AccumulateTokenUsage(analysisResult, phase: AnalysisPhase);
 
@@ -376,10 +376,10 @@ public partial class AgentPhaseExecutor
                     call == AdversarialReviewCall.Review ? "Analysis review agent" : "Analysis refinement agent",
                     context.Callbacks.NotifyChange, _logger),
                 request,
-                callToken,
                 line => context.Callbacks.EmitOutputLine(line),
                 reportStallEvent: BuildStallEventReporter(context.ReportPipelineRunEvent),
-                phase: AnalysisPhase));
+                phase: AnalysisPhase,
+                ct: callToken));
 
         // The reviewer and the refinement are agent calls of their own; count their tokens too.
         // TODO: [WARNING] No test covers this call site: every AgentPhaseExecutor test config sets

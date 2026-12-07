@@ -55,7 +55,7 @@ public class QualityGateExecutorCiPollingTests
 
         var context = BuildContext(run);
 
-        await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         _mockPipelineProvider.Verify(p => p.WaitForCompletionAsync(
             run.BranchName!, "sha-head-abc", It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Once);
@@ -94,7 +94,7 @@ public class QualityGateExecutorCiPollingTests
 
         var context = BuildContext(run);
 
-        await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         // Both initial poll and retry poll should pass the SHA (not null)
         _mockPipelineProvider.Verify(p => p.WaitForCompletionAsync(
@@ -230,7 +230,7 @@ public class QualityGateExecutorCiPollingTests
         // After the fix, pollCt fires after ExternalCiTimeout (500 ms) and the OCE propagates
         // to AppendExternalCiIfNeededAsync's catch (OCE) when (!ct.IsCancellationRequested) handler.
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         // ── Assert ───────────────────────────────────────────────────────────
         result.ExternalCi.Should().NotBeNull(
@@ -264,7 +264,7 @@ public class QualityGateExecutorCiPollingTests
 
         var context = BuildContext(run);
 
-        await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         // Graceful degradation: null SHA means branch-only filtering
         _mockPipelineProvider.Verify(p => p.WaitForCompletionAsync(
@@ -309,7 +309,7 @@ public class QualityGateExecutorCiPollingTests
         // Outer ct = CancellationToken.None — the pipeline CT is NOT cancelled.
         // The when (!ct.IsCancellationRequested) guard must be true → exception is caught and
         // converted to a failing GateResult; it must NOT propagate.
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         result.ExternalCi.Should().NotBeNull("per-poll timeout OCE must be converted to a failing gate, not propagated");
         result.ExternalCi!.Passed.Should().BeFalse("external CI gate must fail when per-poll timeout fires");
@@ -346,7 +346,7 @@ public class QualityGateExecutorCiPollingTests
         var context = BuildContext(run);
 
         // Outer ct = CancellationToken.None — the pipeline CT is NOT cancelled.
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         result.ExternalCi.Should().NotBeNull("OCE from TryReadHeadShaAsync must be converted to a failing gate, not propagated");
         result.ExternalCi!.Passed.Should().BeFalse("external CI gate must fail when TryReadHeadShaAsync throws per-poll OCE");
@@ -379,7 +379,7 @@ public class QualityGateExecutorCiPollingTests
 
         var context = BuildContext(run);
 
-        var act = async () => await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, cts.Token);
+        var act = async () => await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, ct: cts.Token);
         await act.Should().ThrowAsync<OperationCanceledException>(
             "pipeline CT cancellation must propagate out of AppendExternalCiIfNeededAsync");
     }
@@ -411,7 +411,7 @@ public class QualityGateExecutorCiPollingTests
 
         var context = BuildContext(run);
 
-        var act = async () => await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, cts.Token);
+        var act = async () => await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, ct: cts.Token);
         await act.Should().ThrowAsync<OperationCanceledException>(
             "pipeline CT cancellation originating from TryReadHeadShaAsync must propagate out of AppendExternalCiIfNeededAsync");
     }
@@ -442,7 +442,7 @@ public class QualityGateExecutorCiPollingTests
         var context = BuildContext(run);
 
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.IsInfrastructureFailure.Should().NotBe(true,
@@ -471,7 +471,7 @@ public class QualityGateExecutorCiPollingTests
         var context = BuildContext(run);
 
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeFalse("push was refused — gate must fail");
@@ -503,7 +503,7 @@ public class QualityGateExecutorCiPollingTests
         var context = BuildContext(run);
 
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, PassingReport, allowEmptyCommit: false, CancellationToken.None);
+            context, PassingReport, allowEmptyCommit: false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.IsInfrastructureFailure.Should().BeTrue(
@@ -601,7 +601,7 @@ public class QualityGateExecutorCiPollingTests
 
         var context = BuildContextForStatusReadTests(run);
 
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         result.ExternalCi.Should().NotBeNull("gate must be populated after status-read retry succeeds");
         result.ExternalCi!.Passed.Should().BeTrue("gate must pass when the re-poll returns Passed");
@@ -628,7 +628,7 @@ public class QualityGateExecutorCiPollingTests
 
         var context = BuildContextForStatusReadTests(run);
 
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         result.ExternalCi.Should().NotBeNull("exhaustion path must return a gate, not null");
         result.ExternalCi!.Passed.Should().BeFalse("gate must fail on exhaustion");
@@ -661,7 +661,7 @@ public class QualityGateExecutorCiPollingTests
 
         var context = BuildContext(run);
 
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         result.ExternalCi.Should().NotBeNull("CommitAndPush failure must produce a gate result");
         result.ExternalCi!.Passed.Should().BeFalse("gate must fail when CommitAndPush throws");
@@ -722,7 +722,7 @@ public class QualityGateExecutorGuardTests
         };
 
         var context = BuildContext(CreateRun());
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, report, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, report, false);
 
         result.Should().BeSameAs(report, "local gate failure should short-circuit before CI polling");
         _mockPipelineProvider.Verify(p => p.WaitForCompletionAsync(
@@ -740,7 +740,7 @@ public class QualityGateExecutorGuardTests
         };
 
         var context = BuildContext(CreateRun());
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, report, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, report, false);
 
         result.Should().BeSameAs(report, "local test failure should short-circuit before CI polling");
         _mockPipelineProvider.Verify(p => p.WaitForCompletionAsync(
@@ -779,7 +779,7 @@ public class QualityGateExecutorGuardTests
             QualityGateConfigs = new List<QualityGateConfiguration>()
         };
 
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, report, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, report, false);
 
         result.Should().BeSameAs(report, "null PipelineProvider should short-circuit without CI polling");
         _mockPipelineProvider.Verify(p => p.WaitForCompletionAsync(
@@ -805,7 +805,7 @@ public class QualityGateExecutorGuardTests
 
         var context = BuildContext(CreateRun());
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, report, allowEmptyCommit: false, CancellationToken.None, skipCiIfNoChanges: true);
+            context, report, allowEmptyCommit: false, skipCiIfNoChanges: true);
 
         // ExternalCi gate should NOT be appended — CI was skipped
         result.ExternalCi.Should().BeNull("skip-ci-if-no-changes path should return report without ExternalCi gate");
@@ -840,7 +840,7 @@ public class QualityGateExecutorGuardTests
         var context = BuildContext(CreateRun());
         // allowEmptyCommit=true → creates empty commit and runs CI
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, report, allowEmptyCommit: true, CancellationToken.None, skipCiIfNoChanges: false);
+            context, report, allowEmptyCommit: true, skipCiIfNoChanges: false);
 
         result.ExternalCi.Should().NotBeNull("empty commit path should proceed to CI polling");
         result.ExternalCi!.Passed.Should().BeTrue();
@@ -877,7 +877,7 @@ public class QualityGateExecutorGuardTests
         // by AppendExternalCiIfNeededAsync's outer catch (Exception ex), which converts it to a
         // failing gate result — the public method returns normally rather than throwing.
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, report, allowEmptyCommit: false, CancellationToken.None, skipCiIfNoChanges: false);
+            context, report, allowEmptyCommit: false, skipCiIfNoChanges: false);
 
         result.ExternalCi.Should().NotBeNull(
             "the rethrow path must produce a gate error result via the outer catch, not null");
@@ -927,7 +927,7 @@ public class QualityGateExecutorGuardTests
         // Falls through to PushBranchAsync; the constructor default for WaitForCompletionAsync
         // returns Passed immediately so the gate succeeds without timing delays.
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            context, report, allowEmptyCommit: false, CancellationToken.None, skipCiIfNoChanges: false);
+            context, report, allowEmptyCommit: false, skipCiIfNoChanges: false);
 
         result.ExternalCi.Should().NotBeNull(
             "the informational-proceed path must reach CI polling and produce a gate result");
@@ -1076,7 +1076,7 @@ public class QualityGateExecutorBranchMovedCancellationTests
             .ReturnsAsync(PassedStatus);
 
         var context = BuildContext(run);
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeTrue("branch-moved re-poll reached Passed — no outer retry slot consumed");
@@ -1151,7 +1151,7 @@ public class QualityGateExecutorBranchMovedCancellationTests
 
         // CiNotStartedTimeout short so WaitForCiRunsToAppearAsync times out quickly for sha-moved
         var context = BuildContext(run, ciNotStartedTimeout: TimeSpan.FromMilliseconds(50));
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeTrue("not-started re-push on the new SHA triggered CI and it passed");
@@ -1186,7 +1186,7 @@ public class QualityGateExecutorBranchMovedCancellationTests
 
         // MaxInfrastructureRetries = 0 so no infra retry loop runs; gate simply fails
         var context = BuildContext(run, maxInfraRetries: 0);
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeFalse("HEAD unchanged → genuine cancellation → gate failure");
@@ -1245,7 +1245,7 @@ public class QualityGateExecutorBranchMovedCancellationTests
         try
         {
             var context = BuildContext(run, maxInfraRetries: 5);
-            var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+            var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
             result.ExternalCi!.Passed.Should().BeFalse();
             result.ExternalCi.Details.Should().Contain("cancelled before finishing: 'e2e'");
@@ -1300,7 +1300,7 @@ public class QualityGateExecutorBranchMovedCancellationTests
             .ReturnsAsync(CancelledStatus);
 
         var context = BuildContext(run, ciCancelledMoveMaxRetries: maxMoveRetries, maxInfraRetries: 0);
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeFalse("max retries exhausted without CI passing");
@@ -1444,7 +1444,7 @@ public class QualityGateExecutorCiNotStartedPriorShaTests
             });
 
         var context = BuildContext(run);
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         // Gate must pass — CI was detected via prior SHA
         result.ExternalCi.Should().NotBeNull();
@@ -1593,7 +1593,7 @@ public class QualityGateExecutorCiNotStartedExhaustionTests
             .ReturnsAsync(new PipelineRunStatus { State = PipelineRunState.Pending, Jobs = new List<PipelineJobResult>() });
 
         var context = BuildContext(run, ciNotStartedMaxRetries: maxRetries);
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         // Gate must fail
         result.ExternalCi.Should().NotBeNull();
@@ -1691,7 +1691,7 @@ public class QualityGateExecutorCiNotStartedExhaustionTests
             .ReturnsAsync(new PipelineRunStatus { State = PipelineRunState.Pending, Jobs = [] });
 
         var context = BuildContext(run, ciNotStartedMaxRetries: maxRetries);
-        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false, CancellationToken.None);
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, false);
 
         result.ExternalCi.Should().NotBeNull();
         result.ExternalCi!.Passed.Should().BeFalse();
@@ -1790,7 +1790,7 @@ public class QualityGateExecutorExternalCiDurationTelemetryTests
 
         // Act: AppendExternalCiIfNeededAsync absorbs the exception via catch (Exception ex)
         var result = await _executor.AppendExternalCiIfNeededAsync(
-            BuildContext(reportedEvents.Add), PassingLocalReport, allowEmptyCommit: false, CancellationToken.None);
+            BuildContext(reportedEvents.Add), PassingLocalReport, allowEmptyCommit: false);
 
         // Assert: ExternalCi gate is set (confirms the exception path was taken, not a short-circuit)
         result.ExternalCi.Should().NotBeNull(

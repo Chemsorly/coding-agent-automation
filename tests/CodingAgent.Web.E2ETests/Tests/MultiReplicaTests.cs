@@ -936,7 +936,6 @@ public sealed class MultiReplicaTests : MultiReplicaTestBase
             new RunId(runId),
             "Analysis gate: issue needs more detail",
             AgentLabels.NeedsRefinement,
-            CancellationToken.None,
             FailureReason.AgentError);
 
         // Assert: run was found and processed
@@ -1001,7 +1000,6 @@ public sealed class MultiReplicaTests : MultiReplicaTestBase
             new RunId(runId),
             "Analysis gate: needs more detail",
             AgentLabels.NeedsRefinement,
-            CancellationToken.None,
             FailureReason.AgentError);
 
         httpResult.Should().NotBeNull(

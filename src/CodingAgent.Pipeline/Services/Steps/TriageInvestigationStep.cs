@@ -56,10 +56,10 @@ public sealed class TriageInvestigationStep : IPipelineStep
                     Timeout = config.AgentTimeout,
                     UseResume = false
                 },
-                ct,
                 line => context.Callbacks.EmitOutputLine(line),
                 reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
-                phase: "triage");
+                phase: "triage",
+                ct: ct);
         }, "Agent execution", ct);
 
         if (execResult == StepResult.Stop)
@@ -107,10 +107,10 @@ public sealed class TriageInvestigationStep : IPipelineStep
                         call == AdversarialReviewCall.Review ? "Triage review agent" : "Triage refinement agent",
                         context.Callbacks.NotifyChange, logger),
                     request,
-                    callToken,
                     line => context.Callbacks.EmitOutputLine(line),
                     reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
-                    phase: call == AdversarialReviewCall.Review ? "triage_review" : "triage_refinement"));
+                    phase: call == AdversarialReviewCall.Review ? "triage_review" : "triage_refinement",
+                    ct: callToken));
 
             run.AccumulateTokenUsage(review.ReviewAgentResult, phase: "triage_review");
             run.AccumulateTokenUsage(review.RefinementAgentResult, phase: "triage_refinement");

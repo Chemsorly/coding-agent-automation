@@ -219,7 +219,7 @@ public static class WorkItemDispatchEndpoints
         if (request.PriorityWeight < 0 || request.PriorityWeight > 1000)
             return TypedResults.BadRequest("priorityWeight must be between 0 and 1000 (inclusive).");
 
-        var result = await transitionService.UpdatePriorityWeightAsync(id, request.PriorityWeight.Value, ct);
+        var result = await transitionService.UpdatePriorityWeightAsync(id, request.PriorityWeight.Value, ct: ct);
 
         return result switch
         {

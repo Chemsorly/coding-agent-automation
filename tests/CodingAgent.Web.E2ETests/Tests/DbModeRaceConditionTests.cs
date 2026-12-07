@@ -131,9 +131,9 @@ public sealed class DbModeRaceConditionTests : HeadlessE2ETestBase
         var lifecycleManager = Fixture.RunLifecycleManager;
 
         var failTask = Task.Run(() => lifecycleManager.FailRunAsync(
-            assignment.JobId, "Heartbeat timeout", CancellationToken.None));
+            assignment.JobId, "Heartbeat timeout"));
         var completeTask = Task.Run(() => lifecycleManager.CompleteRunAsync(
-            assignment.JobId, WorkItemStatus.Succeeded, CancellationToken.None));
+            assignment.JobId, WorkItemStatus.Succeeded));
 
         var results2 = await Task.WhenAll(failTask, completeTask);
 
@@ -311,7 +311,7 @@ public sealed class DbModeRaceConditionTests : HeadlessE2ETestBase
         // Force-fail the run via lifecycle manager (simulating heartbeat sweep racing)
         var lifecycleManager = Fixture.RunLifecycleManager;
         var failedRun = await lifecycleManager.FailRunAsync(
-            assignment.JobId, "Forced failure by test", CancellationToken.None);
+            assignment.JobId, "Forced failure by test");
         Assert.NotNull(failedRun);
 
         // Verify WorkItem is already Failed

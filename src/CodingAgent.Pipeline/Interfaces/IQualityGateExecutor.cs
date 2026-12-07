@@ -20,6 +20,6 @@ public interface IQualityGateExecutor
         QualityGateContext context,
         QualityGateReport report,
         bool allowEmptyCommit,
-        CancellationToken ct,
-        bool skipCiIfNoChanges = false);
+        bool skipCiIfNoChanges = false,
+        CancellationToken ct = default);
 }
