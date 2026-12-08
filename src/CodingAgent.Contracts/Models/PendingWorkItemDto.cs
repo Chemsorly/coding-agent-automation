@@ -46,6 +46,15 @@ public sealed record PendingWorkItemDto
     /// <summary>Project ID from the <c>WorkItemEntity.ProjectId</c> column. Null when item has no project.</summary>
     public Guid? ProjectId { get; init; }
 
+    /// <summary>Consolidation run type from <c>JobDistributionRequest.ConsolidationRunType</c>. Null when payload is absent or not a consolidation run.</summary>
+    public ConsolidationRunType? ConsolidationType { get; init; }
+
+    /// <summary>Template ID from <c>JobDistributionRequest.ConsolidationTemplateId</c>. Null for global runs or when payload is absent.</summary>
+    public string? ConsolidationTemplateId { get; init; }
+
+    /// <summary>Template display name from <c>JobDistributionRequest.ConsolidationTemplateName</c>. Null when payload is absent or has no name.</summary>
+    public string? ConsolidationTemplateName { get; init; }
+
     /// <summary>
     /// W3C traceparent captured at WorkItem creation time (API span).
     /// Used by the Job Controller to inject TRACEPARENT into the worker K8s Job env so
