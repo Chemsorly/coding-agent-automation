@@ -42,14 +42,7 @@ internal sealed class ConsolidationPageService(
         IReadOnlyList<PipelineJobTemplate> allTemplates,
         PipelineConfiguration config)
     {
-        var templatesById = allTemplates.ToDictionary(t => t.Id, StringComparer.Ordinal);
-        var cards = allProjects
-            .Where(p => p.Enabled)
-            .OrderBy(p => p.Name, StringComparer.Ordinal)
-            .SelectMany(p => p.TemplateIds
-                .Where(templatesById.ContainsKey)
-                .Select(id => (Project: p, Template: templatesById[id])))
-            .Where(x => x.Template.Enabled)
+        var cards = BuildEnabledTemplatePairs(allProjects, allTemplates)
             .Select(x =>
             {
                 var supportsBrain = ConsolidationTemplateFilter.SupportsBrainConsolidation(x.Template);
@@ -67,6 +60,25 @@ internal sealed class ConsolidationPageService(
             .ToDictionary(t => t.Id, t => t.BrainProviderId!, StringComparer.Ordinal);
 
         return new UiConsolidationOverview(cards, brains);
+    }
+
+    /// <summary>
+    /// The enabled templates of enabled projects, in project-name then template-id order. Shared by
+    /// <see cref="BuildOverview"/> and <see cref="GetAutoCountersAsync"/> so both see the same set.
+    /// </summary>
+    private static List<(PipelineProject Project, PipelineJobTemplate Template)> BuildEnabledTemplatePairs(
+        IReadOnlyList<PipelineProject> allProjects,
+        IReadOnlyList<PipelineJobTemplate> allTemplates)
+    {
+        var templatesById = allTemplates.ToDictionary(t => t.Id, StringComparer.Ordinal);
+        return allProjects
+            .Where(p => p.Enabled)
+            .OrderBy(p => p.Name, StringComparer.Ordinal)
+            .SelectMany(p => p.TemplateIds
+                .Where(templatesById.ContainsKey)
+                .Select(id => (Project: p, Template: templatesById[id])))
+            .Where(x => x.Template.Enabled)
+            .ToList();
     }
 
     public async Task<UiRefactoringScanSettings> GetRefactoringScanSettingsAsync(string templateId, CancellationToken ct)
@@ -108,91 +120,116 @@ internal sealed class ConsolidationPageService(
         var allTemplates = await projects.LoadAllTemplatesAsync(ct);
 
         // Enabled templates of enabled projects in the same order as BuildOverview.
-        var templatesById = allTemplates.ToDictionary(t => t.Id, StringComparer.Ordinal);
-        var enabledPairs = allProjects
-            .Where(p => p.Enabled)
-            .OrderBy(p => p.Name, StringComparer.Ordinal)
-            .SelectMany(p => p.TemplateIds
-                .Where(templatesById.ContainsKey)
-                .Select(id => (Project: p, Template: templatesById[id])))
-            .Where(x => x.Template.Enabled)
-            .ToList();
+        var enabledPairs = BuildEnabledTemplatePairs(allProjects, allTemplates);
 
         var brainCounters = new Dictionary<string, UiAutoCounter>(StringComparer.Ordinal);
         var refactoringCounters = new Dictionary<string, UiAutoCounter>(StringComparer.Ordinal);
         if (config.AutoBrainConsolidationAfterRuns <= 0 && config.AutoRefactoringScanAfterClosedIssues <= 0)
             return new UiConsolidationAutoCounters(brainCounters, refactoringCounters);
 
-        // ── Brain counters ────────────────────────────────────────────────────
         if (config.AutoBrainConsolidationAfterRuns > 0)
-        {
-            // Templates that share a brain share the count — compute it once per brain id.
-            // TODO [WARNING]: If CountBrainRunsSinceLastConsolidationAsync succeeds for a brain id
-            // (populating seenBrainCounts) but a later template sharing that brain throws in
-            // IsPausedAsync, the first template's counter was added while the second is silently dropped.
-            // Two templates sharing one brain can then disagree (one shows a counter, one does not),
-            // which contradicts the "share a brain → share the count" invariant. Fix: compute IsPaused
-            // once per brain id alongside the count, or accept that per-template errors are independent.
-            var seenBrainCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (var (_, template) in enabledPairs.Where(x =>
-                ConsolidationTemplateFilter.SupportsBrainConsolidation(x.Template) &&
-                !ConsolidationTemplateFilter.IsBrainReadOnly(x.Template, x.Project, config)))
-            {
-                var brainId = template.BrainProviderId!;
-                var scopeKey = ConsolidationService.ScopeKey(ConsolidationRunType.BrainConsolidation, brainId, null);
-                try
-                {
-                    if (!seenBrainCounts.TryGetValue(brainId, out var count))
-                    {
-                        count = await staleness.CountBrainRunsSinceLastConsolidationAsync(brainId, ct);
-                        seenBrainCounts[brainId] = count;
-                    }
-                    var paused = await staleness.IsPausedAsync(scopeKey, ct);
-                    brainCounters[template.Id] = new UiAutoCounter(
-                        count,
-                        config.AutoBrainConsolidationAfterRuns,
-                        paused ? PausedText : null);
-                }
-                catch (Exception ex)
-                {
-                    Log.Warning(ex, "Consolidation page: failed to load the automatic-start counter for {Scope}", scopeKey);
-                }
-            }
-        }
+            await AddBrainCountersAsync(enabledPairs, config, brainCounters, ct);
 
-        // ── Refactoring counters ──────────────────────────────────────────────
         if (config.AutoRefactoringScanAfterClosedIssues > 0)
-        {
-            foreach (var (project, template) in enabledPairs.Where(x =>
-                ConsolidationTemplateFilter.SupportsRefactoringDetection(x.Template)))
-            {
-                var scopeKey = ConsolidationService.ScopeKey(ConsolidationRunType.RefactoringDetection, null, template.Id);
-                try
-                {
-                    var paused = await staleness.IsPausedAsync(scopeKey, ct);
-                    var blocked = paused ? PausedText : null;
-                    if (blocked is null)
-                    {
-                        // Apply the same project-override logic as AutoConsolidationService.
-                        var limit = project.MaxRefactoringProposals ?? config.MaxRefactoringProposals;
-                        var open = await staleness.CountOpenScanIssuesAsync(template, ct);
-                        if (open >= limit)
-                            blocked = $"auto waiting: {open} scan issues still open";
-                    }
-                    var count = await staleness.CountClosedIssuesSinceLastScanAsync(template, ct);
-                    refactoringCounters[template.Id] = new UiAutoCounter(
-                        count,
-                        config.AutoRefactoringScanAfterClosedIssues,
-                        blocked);
-                }
-                catch (Exception ex)
-                {
-                    Log.Warning(ex, "Consolidation page: failed to load the automatic-start counter for {Scope}", scopeKey);
-                }
-            }
-        }
+            await AddRefactoringCountersAsync(enabledPairs, config, refactoringCounters, ct);
 
         return new UiConsolidationAutoCounters(brainCounters, refactoringCounters);
+    }
+
+    private async Task AddBrainCountersAsync(
+        List<(PipelineProject Project, PipelineJobTemplate Template)> enabledPairs,
+        PipelineConfiguration config,
+        Dictionary<string, UiAutoCounter> brainCounters,
+        CancellationToken ct)
+    {
+        // Templates that share a brain share the count — compute it once per brain id.
+        // TODO [WARNING]: If CountBrainRunsSinceLastConsolidationAsync succeeds for a brain id
+        // (populating seenBrainCounts) but a later template sharing that brain throws in
+        // IsPausedAsync, the first template's counter was added while the second is silently dropped.
+        // Two templates sharing one brain can then disagree (one shows a counter, one does not),
+        // which contradicts the "share a brain → share the count" invariant. Fix: compute IsPaused
+        // once per brain id alongside the count, or accept that per-template errors are independent.
+        var seenBrainCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var (_, template) in enabledPairs.Where(x =>
+            ConsolidationTemplateFilter.SupportsBrainConsolidation(x.Template) &&
+            !ConsolidationTemplateFilter.IsBrainReadOnly(x.Template, x.Project, config)))
+        {
+            await AddBrainCounterForTemplateAsync(
+                template, config.AutoBrainConsolidationAfterRuns, seenBrainCounts, brainCounters, ct);
+        }
+    }
+
+    private async Task AddBrainCounterForTemplateAsync(
+        PipelineJobTemplate template,
+        int threshold,
+        Dictionary<string, int> seenBrainCounts,
+        Dictionary<string, UiAutoCounter> brainCounters,
+        CancellationToken ct)
+    {
+        var brainId = template.BrainProviderId!;
+        var scopeKey = ConsolidationService.ScopeKey(ConsolidationRunType.BrainConsolidation, brainId, null);
+        try
+        {
+            if (!seenBrainCounts.TryGetValue(brainId, out var count))
+            {
+                count = await staleness.CountBrainRunsSinceLastConsolidationAsync(brainId, ct);
+                seenBrainCounts[brainId] = count;
+            }
+            var paused = await staleness.IsPausedAsync(scopeKey, ct);
+            brainCounters[template.Id] = new UiAutoCounter(
+                count,
+                threshold,
+                paused ? PausedText : null);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Consolidation page: failed to load the automatic-start counter for {Scope}", scopeKey);
+        }
+    }
+
+    private async Task AddRefactoringCountersAsync(
+        List<(PipelineProject Project, PipelineJobTemplate Template)> enabledPairs,
+        PipelineConfiguration config,
+        Dictionary<string, UiAutoCounter> refactoringCounters,
+        CancellationToken ct)
+    {
+        foreach (var (project, template) in enabledPairs.Where(x =>
+            ConsolidationTemplateFilter.SupportsRefactoringDetection(x.Template)))
+        {
+            await AddRefactoringCounterForTemplateAsync(project, template, config, refactoringCounters, ct);
+        }
+    }
+
+    private async Task AddRefactoringCounterForTemplateAsync(
+        PipelineProject project,
+        PipelineJobTemplate template,
+        PipelineConfiguration config,
+        Dictionary<string, UiAutoCounter> refactoringCounters,
+        CancellationToken ct)
+    {
+        var scopeKey = ConsolidationService.ScopeKey(ConsolidationRunType.RefactoringDetection, null, template.Id);
+        try
+        {
+            var paused = await staleness.IsPausedAsync(scopeKey, ct);
+            var blocked = paused ? PausedText : null;
+            if (blocked is null)
+            {
+                // Apply the same project-override logic as AutoConsolidationService.
+                var limit = project.MaxRefactoringProposals ?? config.MaxRefactoringProposals;
+                var open = await staleness.CountOpenScanIssuesAsync(template, ct);
+                if (open >= limit)
+                    blocked = $"auto waiting: {open} scan issues still open";
+            }
+            var count = await staleness.CountClosedIssuesSinceLastScanAsync(template, ct);
+            refactoringCounters[template.Id] = new UiAutoCounter(
+                count,
+                config.AutoRefactoringScanAfterClosedIssues,
+                blocked);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Consolidation page: failed to load the automatic-start counter for {Scope}", scopeKey);
+        }
     }
 
     /// <summary>
