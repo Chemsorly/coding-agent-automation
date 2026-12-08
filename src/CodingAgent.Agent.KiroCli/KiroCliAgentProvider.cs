@@ -298,26 +298,10 @@ public partial class KiroCliAgentProvider : IAgentProvider
                     return Task.FromResult(new AgentResult { ExitCode = ExitCodes.Timeout, OutputLines = outputLines.AsReadOnly(), ToolCalls = ToToolCalls(orchestrator.LastRunToolCalls), UsageDetails = ReadContextUsage(normalizedPath, resumeSessionId, callStart) });
                 });
 
-            // A main-conversation run without an ID started a new session, which becomes the main one
-            // unless another call got there first. One whose ID could not be loaded ran in a fresh
-            // session, which replaces it. Any other run continued the known main session: the newest
-            // listed session may then be an isolated call's, so the list is not asked.
             if (result.ToolCalls is not null)
-            {
-                foreach (var (key, counts) in result.ToolCalls)
-                {
-                    var slash = key.IndexOf('/');
-                    var server = slash >= 0 ? key[..slash] : key;
-                    var tool = slash >= 0 ? key[(slash + 1)..] : string.Empty;
-                    for (var i = 0; i < counts.FailedUnknown; i++)
-                        McpCallLog.Failed(_logger, server, tool, McpFailureCategory.Unknown, null, null);
-                }
-            }
+                LogUnknownToolFailures(result.ToolCalls);
 
-            if (onMainConversation && resumeSessionId is null)
-                await TrackMainSessionAsync(request.WorkspacePath, normalizedPath, replace: false, ct);
-            else if (onMainConversation && orchestrator.LastRunStartedFreshSession)
-                await TrackMainSessionAsync(request.WorkspacePath, normalizedPath, replace: true, ct);
+            await TrackSessionAfterRunAsync(onMainConversation, resumeSessionId, orchestrator, request, normalizedPath, ct);
             return result;
         }
         finally
@@ -326,6 +310,39 @@ public partial class KiroCliAgentProvider : IAgentProvider
             if (isIsolatedCall && orchestrator is IDisposable disposable)
                 disposable.Dispose();
         }
+    }
+
+    private void LogUnknownToolFailures(IReadOnlyDictionary<string, McpCallCounts> toolCalls)
+    {
+        foreach (var (key, counts) in toolCalls)
+        {
+            var slash = key.IndexOf('/');
+            var server = slash >= 0 ? key[..slash] : key;
+            var tool = slash >= 0 ? key[(slash + 1)..] : string.Empty;
+            for (var i = 0; i < counts.FailedUnknown; i++)
+                McpCallLog.Failed(_logger, server, tool, McpFailureCategory.Unknown, null, null);
+        }
+    }
+
+    private Task TrackSessionAfterRunAsync(
+        bool onMainConversation,
+        string? resumeSessionId,
+        IKiroCliOrchestrator orchestrator,
+        AgentRequest request,
+        string normalizedPath,
+        CancellationToken ct)
+    {
+        // A main-conversation run without an ID started a new session, which becomes the main one
+        // unless another call got there first. One whose ID could not be loaded ran in a fresh
+        // session, which replaces it. Any other run continued the known main session: the newest
+        // listed session may then be an isolated call's, so the list is not asked.
+        if (onMainConversation && resumeSessionId is null)
+            return TrackMainSessionAsync(request.WorkspacePath, normalizedPath, replace: false, ct);
+
+        if (onMainConversation && orchestrator.LastRunStartedFreshSession)
+            return TrackMainSessionAsync(request.WorkspacePath, normalizedPath, replace: true, ct);
+
+        return Task.CompletedTask;
     }
 
     /// <summary>
