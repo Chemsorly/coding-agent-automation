@@ -58,7 +58,7 @@ internal static class PipelinePollingHelper
         PipelineRunStatus? lastStatus = null;
 
         return await TimeoutHelper.ExecuteWithTimeoutAsync(
-            timeout, ct,
+            timeout,
             async linkedCt =>
             {
                 while (true)
@@ -109,7 +109,8 @@ internal static class PipelinePollingHelper
                     // threading it through to the synthetic Pending status returned here.
                     CommitSha = null
                 });
-            });
+            },
+            ct);
     }
 
     /// <summary>

@@ -10,9 +10,9 @@ public class TimeoutHelperTests
     {
         var result = await TimeoutHelper.ExecuteWithTimeoutAsync(
             TimeSpan.FromSeconds(5),
-            CancellationToken.None,
             async _ => { await Task.Delay(1); return 42; },
-            () => Task.FromResult(-1));
+            () => Task.FromResult(-1),
+            CancellationToken.None);
 
         result.Should().Be(42);
     }
@@ -22,9 +22,9 @@ public class TimeoutHelperTests
     {
         var result = await TimeoutHelper.ExecuteWithTimeoutAsync(
             TimeSpan.FromMilliseconds(1),
-            CancellationToken.None,
             async ct => { await Task.Delay(TimeSpan.FromSeconds(30), ct); return 42; },
-            () => Task.FromResult(-1));
+            () => Task.FromResult(-1),
+            CancellationToken.None);
 
         result.Should().Be(-1);
     }
@@ -37,9 +37,9 @@ public class TimeoutHelperTests
 
         var act = () => TimeoutHelper.ExecuteWithTimeoutAsync(
             TimeSpan.FromSeconds(5),
-            cts.Token,
             async ct => { await Task.Delay(TimeSpan.FromSeconds(30), ct); return 42; },
-            () => Task.FromResult(-1));
+            () => Task.FromResult(-1),
+            cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
@@ -49,9 +49,9 @@ public class TimeoutHelperTests
     {
         var act = () => TimeoutHelper.ExecuteWithTimeoutAsync<int>(
             TimeSpan.FromSeconds(5),
-            CancellationToken.None,
             _ => throw new InvalidOperationException("test error"),
-            () => Task.FromResult(-1));
+            () => Task.FromResult(-1),
+            CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("test error");
@@ -62,9 +62,9 @@ public class TimeoutHelperTests
     {
         var result = await TimeoutHelper.ExecuteWithTimeoutAsync(
             TimeSpan.Zero,
-            CancellationToken.None,
             async ct => { await Task.Delay(TimeSpan.FromSeconds(30), ct); return 42; },
-            () => Task.FromResult(-1));
+            () => Task.FromResult(-1),
+            CancellationToken.None);
 
         result.Should().Be(-1);
     }
@@ -76,9 +76,9 @@ public class TimeoutHelperTests
 
         var result = await TimeoutHelper.ExecuteWithTimeoutAsync(
             TimeSpan.FromMilliseconds(1),
-            CancellationToken.None,
             async ct => { await Task.Delay(TimeSpan.FromSeconds(30), ct); return 42; },
-            async () => { await Task.Delay(1); abortCalled = true; return -1; });
+            async () => { await Task.Delay(1); abortCalled = true; return -1; },
+            CancellationToken.None);
 
         result.Should().Be(-1);
         abortCalled.Should().BeTrue();
