@@ -151,9 +151,14 @@ public class ApiWebApplicationFactory : WebApplicationFactory<Program>
             // By replacing the ILogger registration here (which runs after Program.Main's
             // UseSerilog registration), we bypass the Freeze() code path entirely.
             // See also AgentHubGateKestrelFactory and HubAndDiTests which apply the same fix.
+            // UseSerilog also registers ILoggerFactory through the same frozen-on-resolve RegisteredLogger,
+            // and the host resolves ILoggerFactory at build, so it must be replaced too or Freeze() still
+            // runs (AgentCapacityImportTests failed with "The logger is already frozen" on 2026-12-09).
+            var testLogger = new Serilog.LoggerConfiguration().MinimumLevel.Warning().CreateLogger();
             services.RemoveAll<Serilog.ILogger>();
-            services.AddSingleton<Serilog.ILogger>(
-                new Serilog.LoggerConfiguration().MinimumLevel.Warning().CreateLogger());
+            services.AddSingleton<Serilog.ILogger>(testLogger);
+            services.RemoveAll<Microsoft.Extensions.Logging.ILoggerFactory>();
+            services.AddSingleton<Microsoft.Extensions.Logging.ILoggerFactory>(new Serilog.Extensions.Logging.SerilogLoggerFactory(testLogger));
 
             // Remove all hosted services to prevent background loops in tests
             services.RemoveAll<IHostedService>();
