@@ -221,44 +221,7 @@ internal sealed class PipelineExecutionContextBuilder
         PipelineSignalRReporter reporter,
         CancellationToken ct)
     {
-        var callbacks = new AgentCallbacks(
-            new AgentCallbacksContext(
-                inputs.IssueOps,
-                inputs.Run,
-                inputs.PrOrchestrator,
-                inputs.RepoProvider,
-                inputs.ReportQualityGateResult,
-                (r, isDraft, token) => CreatePullRequestAsync(r, isDraft, inputs.PrContext, token)),
-            inputs.TransitionTo,
-            inputs.EmitOutputLine,
-            async (contextLoaded, fileCount) => await reporter.ReportBrainSyncResultAsync(contextLoaded, fileCount, ct),
-            rewriteBrainInbox: inputs.BrainSync is not null && inputs.BrainProvider is not null
-                ? async (run, token) =>
-                {
-                    if (run.BrainInboxFile is null || inputs.Config.BrainReadOnly) return;
-                    try
-                    {
-                        var finalizationService = new PullRequestFinalizationService(_logger);
-                        await finalizationService.WriteBrainInboxAsync(
-                            run, inputs.BrainSync, inputs.BrainProvider, inputs.Config,
-                            isDraft: false, candidatesText: null,
-                            new Dictionary<string, string>(),
-                            inputs.EmitOutputLine, token);
-                    }
-                    catch (OperationCanceledException) { throw; }
-                    catch (Exception ex) { _logger.Warning(ex, "RewriteBrainInbox failed for {RunId}", run.RunId); }
-                }
-        : null,
-            recheckGateConfig: async (run, token) =>
-            {
-                try
-                {
-                    await new PullRequestFinalizationService(_logger).RecheckGateConfigAfterRetryAsync(
-                        run, inputs.RepoProvider, inputs.EmitOutputLine, token);
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { _logger.Warning(ex, "RecheckGateConfig failed for {RunId}", run.RunId); }
-            });
+        var callbacks = BuildAgentCallbacks(inputs, reporter, ct);
 
         var ctx = PipelineStepContext.ForAgent(
             services: new PipelineStepContextServices
@@ -299,6 +262,62 @@ internal sealed class PipelineExecutionContextBuilder
         ctx.ProjectReviewRepositories = inputs.Job.ProjectReviewRepositories;
 
         return ctx;
+    }
+
+    private AgentCallbacks BuildAgentCallbacks(
+        PipelineExecutionContext inputs, PipelineSignalRReporter reporter, CancellationToken ct) =>
+        new(
+            new AgentCallbacksContext(
+                inputs.IssueOps,
+                inputs.Run,
+                inputs.PrOrchestrator,
+                inputs.RepoProvider,
+                inputs.ReportQualityGateResult,
+                (r, isDraft, token) => CreatePullRequestAsync(r, isDraft, inputs.PrContext, token)),
+            inputs.TransitionTo,
+            inputs.EmitOutputLine,
+            async (contextLoaded, fileCount) => await reporter.ReportBrainSyncResultAsync(contextLoaded, fileCount, ct),
+            rewriteBrainInbox: BuildRewriteBrainInbox(inputs),
+            recheckGateConfig: (run, token) => RecheckGateConfigAsync(inputs, run, token));
+
+    private Func<PipelineRun, CancellationToken, Task>? BuildRewriteBrainInbox(PipelineExecutionContext inputs)
+    {
+        var brainSync = inputs.BrainSync;
+        var brainProvider = inputs.BrainProvider;
+        if (brainSync is null || brainProvider is null)
+            return null;
+
+        return (run, token) => RewriteBrainInboxAsync(inputs, brainSync, brainProvider, run, token);
+    }
+
+    private async Task RewriteBrainInboxAsync(
+        PipelineExecutionContext inputs, BrainSyncService brainSync, IRepositoryProvider brainProvider,
+        PipelineRun run, CancellationToken token)
+    {
+        if (run.BrainInboxFile is null || inputs.Config.BrainReadOnly) return;
+        try
+        {
+            var finalizationService = new PullRequestFinalizationService(_logger);
+            await finalizationService.WriteBrainInboxAsync(
+                run, brainSync, brainProvider, inputs.Config,
+                isDraft: false, candidatesText: null,
+                new Dictionary<string, string>(),
+                inputs.EmitOutputLine, token);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { _logger.Warning(ex, "RewriteBrainInbox failed for {RunId}", run.RunId); }
+    }
+
+    private async Task RecheckGateConfigAsync(
+        PipelineExecutionContext inputs, PipelineRun run, CancellationToken token)
+    {
+        try
+        {
+            await new PullRequestFinalizationService(_logger).RecheckGateConfigAfterRetryAsync(
+                run, inputs.RepoProvider, inputs.EmitOutputLine, token);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { _logger.Warning(ex, "RecheckGateConfig failed for {RunId}", run.RunId); }
     }
 
     private async Task CreatePullRequestAsync(

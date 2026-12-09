@@ -34,40 +34,49 @@ public sealed class KiroToolLineCounter
         lock (_lock)
         {
             if (line.StartsWith("[tool] status:", StringComparison.Ordinal))
-            {
-                // Status line — ends one outstanding call.
-                var statusText = line[(line.IndexOf(':') + 1)..].Trim();
-                if (_outstanding == 1 && _soleKey is not null &&
-                    statusText.Equals("Failed", StringComparison.OrdinalIgnoreCase))
-                {
-                    _failed[_soleKey] = (_failed.TryGetValue(_soleKey, out var f) ? f : 0) + 1;
-                }
-
-                _outstanding = Math.Max(0, _outstanding - 1);
-                if (_outstanding == 0)
-                    _soleKey = null;
-            }
+                RecordStatusLine(line);
             else
-            {
-                // Any other [tool] line starts a call.
-                string? key = null;
-                var match = McpRunPattern.Match(line);
-                if (match.Success)
-                {
-                    key = $"{match.Groups[1].Value}/{match.Groups[2].Value}";
-                }
-                else if (line.Equals("[tool] Searching the web", StringComparison.Ordinal))
-                {
-                    key = "web/search";
-                }
-
-                if (key is not null)
-                    _calls[key] = (_calls.TryGetValue(key, out var c) ? c : 0) + 1;
-
-                _soleKey = _outstanding == 0 ? key : null;
-                _outstanding++;
-            }
+                RecordToolCallLine(line);
         }
+    }
+
+    /// <summary>Records a status line, which ends one outstanding call.</summary>
+    private void RecordStatusLine(string line)
+    {
+        var statusText = line[(line.IndexOf(':') + 1)..].Trim();
+        if (_outstanding == 1 && _soleKey is not null &&
+            statusText.Equals("Failed", StringComparison.OrdinalIgnoreCase))
+        {
+            _failed[_soleKey] = (_failed.TryGetValue(_soleKey, out var f) ? f : 0) + 1;
+        }
+
+        _outstanding = Math.Max(0, _outstanding - 1);
+        if (_outstanding == 0)
+            _soleKey = null;
+    }
+
+    /// <summary>Records a non-status <c>[tool]</c> line, which starts a call.</summary>
+    private void RecordToolCallLine(string line)
+    {
+        var key = TryGetToolKey(line);
+        if (key is not null)
+            _calls[key] = (_calls.TryGetValue(key, out var c) ? c : 0) + 1;
+
+        _soleKey = _outstanding == 0 ? key : null;
+        _outstanding++;
+    }
+
+    /// <summary>Maps a <c>[tool]</c> line to its call key, or null when it is not a counted call.</summary>
+    private static string? TryGetToolKey(string line)
+    {
+        var match = McpRunPattern.Match(line);
+        if (match.Success)
+            return $"{match.Groups[1].Value}/{match.Groups[2].Value}";
+
+        if (line.Equals("[tool] Searching the web", StringComparison.Ordinal))
+            return "web/search";
+
+        return null;
     }
 
     /// <summary>
