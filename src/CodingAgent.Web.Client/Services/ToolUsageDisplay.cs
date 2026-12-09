@@ -19,10 +19,7 @@ public static class ToolUsageDisplay
     public static IReadOnlyList<ServerToolUsage> ByServer(PipelineRunSummary? run, IReadOnlyCollection<string>? phases = null)
     {
         if (run is null) return [];
-
-        var hasAnyData = run.McpServers is { Count: > 0 }
-            || run.PhaseBreakdown?.Values.Any(p => p.ToolCalls?.Count > 0 || p.UnavailableMcpServers?.Count > 0) == true;
-        if (!hasAnyData) return [];
+        if (!HasAnyData(run)) return [];
 
         var phaseFilter = phases is not null
             ? new HashSet<string>(phases, StringComparer.OrdinalIgnoreCase)
@@ -34,85 +31,133 @@ public static class ToolUsageDisplay
         var serverTools = new Dictionary<string, Dictionary<string, McpCallCounts>>(StringComparer.OrdinalIgnoreCase);
         var serverUnavailable = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        // Seed from configured servers (sets display casing and ensures zero-call entries appear).
-        if (run.McpServers is not null)
-        {
-            foreach (var name in run.McpServers)
-            {
-                if (!serverCasing.ContainsKey(name))
-                    serverCasing[name] = name;
-                serverTotals.TryAdd(name, new McpCallCounts());
-                serverTools.TryAdd(name, new Dictionary<string, McpCallCounts>(StringComparer.OrdinalIgnoreCase));
-            }
-        }
+        SeedConfiguredServers(run, serverCasing, serverTotals, serverTools);
 
         if (run.PhaseBreakdown is not null)
         {
             foreach (var (phaseKey, phaseUsage) in run.PhaseBreakdown)
-            {
-                if (phaseFilter is not null && !phaseFilter.Contains(phaseKey))
-                    continue;
-
-                if (phaseUsage.ToolCalls is not null)
-                {
-                    foreach (var (toolKey, counts) in phaseUsage.ToolCalls)
-                    {
-                        var server = McpToolKeys.ServerOf(toolKey);
-                        var tool = toolKey.Length > server.Length + 1
-                            ? toolKey[(server.Length + 1)..]
-                            : toolKey;
-
-                        if (!serverCasing.ContainsKey(server))
-                            serverCasing[server] = server;
-                        serverTotals.TryAdd(server, new McpCallCounts());
-                        serverTools.TryAdd(server, new Dictionary<string, McpCallCounts>(StringComparer.OrdinalIgnoreCase));
-
-                        serverTotals[server] = serverTotals[server].Add(counts);
-
-                        var toolMap = serverTools[server];
-                        toolMap.TryAdd(tool, new McpCallCounts());
-                        toolMap[tool] = toolMap[tool].Add(counts);
-                    }
-                }
-
-                if (phaseUsage.UnavailableMcpServers is not null)
-                {
-                    foreach (var (server, status) in phaseUsage.UnavailableMcpServers)
-                    {
-                        if (!serverCasing.ContainsKey(server))
-                            serverCasing[server] = server;
-                        serverTotals.TryAdd(server, new McpCallCounts());
-                        serverTools.TryAdd(server, new Dictionary<string, McpCallCounts>(StringComparer.OrdinalIgnoreCase));
-
-                        // needs-auth wins over failed when phases disagree.
-                        if (!serverUnavailable.TryGetValue(server, out var existing)
-                            || existing != McpServerStatuses.NeedsAuth)
-                        {
-                            serverUnavailable[server] = status;
-                        }
-                    }
-                }
-            }
+                AccumulatePhase(phaseUsage, phaseKey, phaseFilter, serverCasing, serverTotals, serverTools, serverUnavailable);
         }
 
         return serverCasing.Values
-            .Select(displayName =>
-            {
-                var totals = serverTotals.TryGetValue(displayName, out var t) ? t : new McpCallCounts();
-                var unavailable = serverUnavailable.TryGetValue(displayName, out var u) ? u : null;
-
-                IReadOnlyList<(string Tool, McpCallCounts Counts)> tools = serverTools.TryGetValue(displayName, out var toolMap)
-                    ? toolMap.OrderByDescending(kv => kv.Value.Calls)
-                              .ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
-                              .Select(kv => (Tool: kv.Key, Counts: kv.Value))
-                              .ToList()
-                    : [];
-
-                return new ServerToolUsage(displayName, totals, unavailable, tools);
-            })
+            .Select(displayName => ProjectServer(displayName, serverTotals, serverUnavailable, serverTools))
             .OrderByDescending(s => s.Totals.Calls)
             .ThenBy(s => s.Server, StringComparer.OrdinalIgnoreCase)
             .ToList();
+    }
+
+    private static bool HasAnyData(PipelineRunSummary run) =>
+        run.McpServers is { Count: > 0 }
+        || run.PhaseBreakdown?.Values.Any(p => p.ToolCalls?.Count > 0 || p.UnavailableMcpServers?.Count > 0) == true;
+
+    /// <summary>Seeds the casing, totals and tools maps from the run's configured servers.</summary>
+    private static void SeedConfiguredServers(
+        PipelineRunSummary run,
+        Dictionary<string, string> serverCasing,
+        Dictionary<string, McpCallCounts> serverTotals,
+        Dictionary<string, Dictionary<string, McpCallCounts>> serverTools)
+    {
+        if (run.McpServers is null) return;
+
+        foreach (var name in run.McpServers)
+            EnsureServer(serverCasing, serverTotals, serverTools, name);
+    }
+
+    /// <summary>Seeds all three maps for a server name on first encounter.</summary>
+    private static void EnsureServer(
+        Dictionary<string, string> casing,
+        Dictionary<string, McpCallCounts> totals,
+        Dictionary<string, Dictionary<string, McpCallCounts>> tools,
+        string name)
+    {
+        if (!casing.ContainsKey(name))
+            casing[name] = name;
+        totals.TryAdd(name, new McpCallCounts());
+        tools.TryAdd(name, new Dictionary<string, McpCallCounts>(StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary>Adds one phase's tool calls and unavailability, when the phase is selected.</summary>
+    private static void AccumulatePhase(
+        PhaseUsage phaseUsage,
+        string phaseKey,
+        HashSet<string>? phaseFilter,
+        Dictionary<string, string> serverCasing,
+        Dictionary<string, McpCallCounts> serverTotals,
+        Dictionary<string, Dictionary<string, McpCallCounts>> serverTools,
+        Dictionary<string, string> serverUnavailable)
+    {
+        if (phaseFilter is not null && !phaseFilter.Contains(phaseKey))
+            return;
+
+        if (phaseUsage.ToolCalls is not null)
+            AccumulateToolCalls(phaseUsage.ToolCalls, serverCasing, serverTotals, serverTools);
+
+        if (phaseUsage.UnavailableMcpServers is not null)
+            AccumulateUnavailable(phaseUsage.UnavailableMcpServers, serverCasing, serverTotals, serverTools, serverUnavailable);
+    }
+
+    /// <summary>Adds each tool call's counts to its server and tool totals.</summary>
+    private static void AccumulateToolCalls(
+        IReadOnlyDictionary<string, McpCallCounts> toolCalls,
+        Dictionary<string, string> serverCasing,
+        Dictionary<string, McpCallCounts> serverTotals,
+        Dictionary<string, Dictionary<string, McpCallCounts>> serverTools)
+    {
+        foreach (var (toolKey, counts) in toolCalls)
+        {
+            var server = McpToolKeys.ServerOf(toolKey);
+            var tool = toolKey.Length > server.Length + 1
+                ? toolKey[(server.Length + 1)..]
+                : toolKey;
+
+            EnsureServer(serverCasing, serverTotals, serverTools, server);
+
+            serverTotals[server] = serverTotals[server].Add(counts);
+
+            var toolMap = serverTools[server];
+            toolMap.TryAdd(tool, new McpCallCounts());
+            toolMap[tool] = toolMap[tool].Add(counts);
+        }
+    }
+
+    /// <summary>Records unavailable servers; needs-auth wins over failed when phases disagree.</summary>
+    private static void AccumulateUnavailable(
+        IReadOnlyDictionary<string, string> unavailable,
+        Dictionary<string, string> serverCasing,
+        Dictionary<string, McpCallCounts> serverTotals,
+        Dictionary<string, Dictionary<string, McpCallCounts>> serverTools,
+        Dictionary<string, string> serverUnavailable)
+    {
+        foreach (var (server, status) in unavailable)
+        {
+            EnsureServer(serverCasing, serverTotals, serverTools, server);
+
+            if (!serverUnavailable.TryGetValue(server, out var existing)
+                || existing != McpServerStatuses.NeedsAuth)
+            {
+                serverUnavailable[server] = status;
+            }
+        }
+    }
+
+    /// <summary>Builds one server's usage row from the accumulated maps.</summary>
+    private static ServerToolUsage ProjectServer(
+        string displayName,
+        Dictionary<string, McpCallCounts> serverTotals,
+        Dictionary<string, string> serverUnavailable,
+        Dictionary<string, Dictionary<string, McpCallCounts>> serverTools)
+    {
+        var totals = serverTotals.TryGetValue(displayName, out var t) ? t : new McpCallCounts();
+        var unavailable = serverUnavailable.TryGetValue(displayName, out var u) ? u : null;
+
+        IReadOnlyList<(string Tool, McpCallCounts Counts)> tools = serverTools.TryGetValue(displayName, out var toolMap)
+            ? toolMap.OrderByDescending(kv => kv.Value.Calls)
+                      .ThenBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                      .Select(kv => (Tool: kv.Key, Counts: kv.Value))
+                      .ToList()
+            : [];
+
+        return new ServerToolUsage(displayName, totals, unavailable, tools);
     }
 
     /// <summary>"sonarqube 20 · web 2" for one phase's ToolCalls, servers by calls; "" when none.</summary>
