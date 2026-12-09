@@ -396,43 +396,54 @@ internal sealed class TemplatePoller
         {
             if (ct.IsCancellationRequested) break;
 
-            var tracker = project.EpicIssueProviderId!;
-            if (!claimed.Add(tracker))
-                continue;
+            await TryAddProjectTriagesAsync(project, templateLookup, maxPagesToFetch, triageQueues, claimed, ct);
+        }
+    }
 
-            var executor = SelectTriageTemplate(project, templateLookup);
-            if (executor is null)
-                continue; // no template of the project triages: the epic tracker is not polled for triage
+    private async Task TryAddProjectTriagesAsync(
+        PipelineProject project,
+        IReadOnlyDictionary<string, PipelineJobTemplate> templateLookup,
+        int maxPagesToFetch,
+        Dictionary<string, List<TriageCandidate>> triageQueues,
+        HashSet<string> claimed,
+        CancellationToken ct)
+    {
+        var tracker = project.EpicIssueProviderId!;
+        if (!claimed.Add(tracker))
+            return;
 
-            if (!_cacheManager.IssueProviders.TryGetValue(tracker, out var provider))
-            {
-                _logger.Warning("Project '{ProjectName}': epic tracker '{EpicProviderId}' not found in provider cache, skipping triage polling",
-                    project.Name, tracker);
-                continue;
-            }
+        var executor = SelectTriageTemplate(project, templateLookup);
+        if (executor is null)
+            return; // no template of the project triages: the epic tracker is not polled for triage
 
-            // The epic tracker may also be a template's own tracker: its issues are triaged once, by the executor
-            foreach (var queue in triageQueues.Values)
-                queue.RemoveAll(c => c.IssueProviderId == tracker);
+        if (!_cacheManager.IssueProviders.TryGetValue(tracker, out var provider))
+        {
+            _logger.Warning("Project '{ProjectName}': epic tracker '{EpicProviderId}' not found in provider cache, skipping triage polling",
+                project.Name, tracker);
+            return;
+        }
 
-            if (!triageQueues.TryGetValue(executor.Id, out var executorQueue))
-            {
-                _logger.Information("Project '{ProjectName}': triage executor '{TemplateName}' was not polled this cycle, project triages wait",
-                    project.Name, executor.Name);
-                continue;
-            }
+        // The epic tracker may also be a template's own tracker: its issues are triaged once, by the executor
+        foreach (var queue in triageQueues.Values)
+            queue.RemoveAll(c => c.IssueProviderId == tracker);
 
-            try
-            {
-                foreach (var issue in await FetchTriageIssuesAsync(provider, maxPagesToFetch, ct))
-                    executorQueue.Add(new TriageCandidate(issue, tracker));
-                executorQueue.SortByCreatedAtFifo();
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                _logger.Warning(ex, "Project '{ProjectName}' triage polling of the epic tracker failed: {Error}", project.Name, ex.Message);
-            }
+        if (!triageQueues.TryGetValue(executor.Id, out var executorQueue))
+        {
+            _logger.Information("Project '{ProjectName}': triage executor '{TemplateName}' was not polled this cycle, project triages wait",
+                project.Name, executor.Name);
+            return;
+        }
+
+        try
+        {
+            foreach (var issue in await FetchTriageIssuesAsync(provider, maxPagesToFetch, ct))
+                executorQueue.Add(new TriageCandidate(issue, tracker));
+            executorQueue.SortByCreatedAtFifo();
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            _logger.Warning(ex, "Project '{ProjectName}' triage polling of the epic tracker failed: {Error}", project.Name, ex.Message);
         }
     }
 

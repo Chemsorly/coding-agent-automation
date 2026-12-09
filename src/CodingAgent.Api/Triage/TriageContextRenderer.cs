@@ -80,89 +80,105 @@ public static class TriageContextRenderer
         sb.AppendLine();
 
         var earlier = triage?.Attempts.Where(a => a.WorkItemId != currentWorkItemId && a.Result is not null).ToList() ?? [];
+        AppendEarlierAttempts(sb, earlier);
+
+        var current = triage?.Attempts.FirstOrDefault(a => a.WorkItemId == currentWorkItemId);
+        AppendCurrentFeedback(sb, current);
+
+        AppendOtherTriages(sb, others, reportToTracker);
+
+        return sb.ToString();
+    }
+
+    private static void AppendEarlierAttempts(StringBuilder sb, IReadOnlyList<TriageAttempt> earlier)
+    {
         sb.AppendLine("## Earlier attempts of this triage");
         sb.AppendLine();
         if (earlier.Count == 0)
         {
             sb.AppendLine("None: this is the first attempt.");
             sb.AppendLine();
-        }
-        else
-        {
-            var n = 1;
-            foreach (var attempt in earlier)
-            {
-                var result = attempt.Result!;
-                sb.AppendLine($"### Attempt {n++} · {Time(attempt.CompletedAt ?? attempt.StartedAt)} · {Verdict(result.Verdict)}");
-                sb.AppendLine();
-                sb.AppendLine(Cut(result.Summary));
-                if (result.Questions.Count > 0)
-                {
-                    sb.AppendLine();
-                    sb.AppendLine("Questions it asked:");
-                    foreach (var q in result.Questions)
-                        sb.AppendLine($"- {q.Question}");
-                }
-                if (result.Investigated.Count > 0)
-                {
-                    sb.AppendLine();
-                    sb.AppendLine($"It checked {result.Investigated.Count} things, among them: " +
-                                  string.Join("; ", result.Investigated.Take(8).Select(c => $"{c.Check} ({c.Where})")));
-                }
-                sb.AppendLine();
-            }
+            return;
         }
 
-        var current = triage?.Attempts.FirstOrDefault(a => a.WorkItemId == currentWorkItemId);
-        if (current?.Feedback is { } feedback)
+        var n = 1;
+        foreach (var attempt in earlier)
         {
-            sb.AppendLine("## Feedback for this attempt");
+            var result = attempt.Result!;
+            sb.AppendLine($"### Attempt {n++} · {Time(attempt.CompletedAt ?? attempt.StartedAt)} · {Verdict(result.Verdict)}");
             sb.AppendLine();
-            sb.AppendLine($"From {feedback.Author ?? "a person"} — take it into account; it may correct an earlier attempt.");
-            sb.AppendLine();
-            if (!string.IsNullOrWhiteSpace(feedback.Text))
+            sb.AppendLine(Cut(result.Summary));
+            if (result.Questions.Count > 0)
             {
-                sb.AppendLine(feedback.Text.Trim());
                 sb.AppendLine();
+                sb.AppendLine("Questions it asked:");
+                foreach (var q in result.Questions)
+                    sb.AppendLine($"- {q.Question}");
             }
-            foreach (var answer in feedback.Answers)
+            if (result.Investigated.Count > 0)
             {
-                sb.AppendLine($"- **Q:** {answer.Question}");
-                sb.AppendLine($"  **A:** {answer.Answer}");
+                sb.AppendLine();
+                sb.AppendLine($"It checked {result.Investigated.Count} things, among them: " +
+                              string.Join("; ", result.Investigated.Take(8).Select(c => $"{c.Check} ({c.Where})")));
             }
             sb.AppendLine();
         }
+    }
 
+    private static void AppendCurrentFeedback(StringBuilder sb, TriageAttempt? current)
+    {
+        if (current?.Feedback is not { } feedback)
+            return;
+
+        sb.AppendLine("## Feedback for this attempt");
+        sb.AppendLine();
+        sb.AppendLine($"From {feedback.Author ?? "a person"} — take it into account; it may correct an earlier attempt.");
+        sb.AppendLine();
+        if (!string.IsNullOrWhiteSpace(feedback.Text))
+        {
+            sb.AppendLine(feedback.Text.Trim());
+            sb.AppendLine();
+        }
+        foreach (var answer in feedback.Answers)
+        {
+            sb.AppendLine($"- **Q:** {answer.Question}");
+            sb.AppendLine($"  **A:** {answer.Answer}");
+        }
+        sb.AppendLine();
+    }
+
+    private static void AppendOtherTriages(
+        StringBuilder sb, IReadOnlyList<TriageRecord> others, bool reportToTracker)
+    {
         sb.AppendLine("## Other recent triages of this project");
         sb.AppendLine();
         if (others.Count == 0)
         {
             sb.AppendLine("None.");
-        }
-        else
-        {
-            if (reportToTracker)
-                sb.AppendLine("Use these to detect duplicates. Do not quote them in your result; name a duplicate only by its issue link.");
-            else
-                sb.AppendLine("Use these to detect duplicates.");
-            sb.AppendLine();
-            foreach (var other in others)
-            {
-                var latest = other.LatestResult;
-                var verdict = latest is null ? "no result yet" : Verdict(latest.Verdict);
-                var issues = other.CreatedIssues.Count > 0
-                    ? " — created " + string.Join(", ", other.CreatedIssues.Select(i => i.Url ?? $"#{i.Identifier}"))
-                    : "";
-                var source = other.Source == TriageSource.Issue && other.IssueUrl is not null ? $" ({other.IssueUrl})" : "";
-                // An operator triage's title is private text; a result posted on a tracker must not be able to quote it
-                var title = reportToTracker && other.Source == TriageSource.Operator ? "(an operator triage)" : other.Title;
-                sb.AppendLine($"- **{title}**{source} · {Time(other.UpdatedAt)} · {verdict}{issues}");
-                if (!reportToTracker && latest is not null)
-                    sb.AppendLine($"  {Cut(latest.Summary)}");
-            }
+            return;
         }
 
-        return sb.ToString();
+        sb.AppendLine(reportToTracker
+            ? "Use these to detect duplicates. Do not quote them in your result; name a duplicate only by its issue link."
+            : "Use these to detect duplicates.");
+        sb.AppendLine();
+        foreach (var other in others)
+            AppendOtherTriage(sb, other, reportToTracker);
+    }
+
+    private static void AppendOtherTriage(StringBuilder sb, TriageRecord other, bool reportToTracker)
+    {
+        var latest = other.LatestResult;
+        var verdict = latest is null ? "no result yet" : Verdict(latest.Verdict);
+        var issues = other.CreatedIssues.Count > 0
+            ? " — created " + string.Join(", ", other.CreatedIssues.Select(i => i.Url ?? $"#{i.Identifier}"))
+            : "";
+        var source = other.Source == TriageSource.Issue && other.IssueUrl is not null ? $" ({other.IssueUrl})" : "";
+        // An operator triage's title is private text; a result posted on a tracker must not be able to quote it
+        var title = reportToTracker && other.Source == TriageSource.Operator ? "(an operator triage)" : other.Title;
+        sb.AppendLine($"- **{title}**{source} · {Time(other.UpdatedAt)} · {verdict}{issues}");
+        if (!reportToTracker && latest is not null)
+            sb.AppendLine($"  {Cut(latest.Summary)}");
     }
 
     private static string Verdict(TriageVerdict verdict) => verdict switch
