@@ -372,7 +372,7 @@ public sealed class FakeJobController : IAsyncDisposable
     /// equivalent choice to make: it starts one pod per work item rather than choosing among a
     /// standing pool.
     /// </summary>
-    private AgentEntry? FindIdleAgentFor(string selector, IReadOnlySet<string>? eligibleAgentIds = null)
+    private AgentEntry? FindIdleAgentFor(string selector, HashSet<string>? eligibleAgentIds = null)
     {
         // Live Idle status is still checked, so an agent that became Busy mid-pass is excluded.
         var idle = _registry.GetIdleAgents()
