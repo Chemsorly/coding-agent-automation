@@ -209,68 +209,93 @@
                 <span class="monitoring-mono" style="user-select:all">@ProjectId</span>
                 <span class="form-hint">Use this ID for role bindings (auth.rbac.bindings[].projectId). It never changes when the project is renamed.</span>
             </div>
-            <div class="form-group">
-                <label>Name</label>
-                @if (Access.CanAdminister(ProjectId))
-                {
-                    <input type="text" @bind="_name" maxlength="128" data-testid="project-name-input" />
-                }
-                else
-                {
-                    <span>@_name</span>
-                }
-            </div>
-            <div class="form-group">
-                <label>Description</label>
-                @if (Access.CanAdminister(ProjectId))
-                {
-                    <textarea @bind="_description" rows="3" maxlength="512" data-testid="project-description-input"></textarea>
-                }
-                else
-                {
-                    <span>@(_description is { Length: > 0 } ? _description : "—")</span>
-                }
-            </div>
-            <div class="form-group form-checkbox">
-                <label>
-                    @if (Access.IsAdmin)
-                    {
-                        <input type="checkbox" @bind="_enabled" />
-                    }
-                    else
-                    {
-                        <input type="checkbox" checked="@_enabled" disabled />
-                    }
-                    Enabled
-                </label>
-            </div>
-            <div class="form-group">
-                <div class="label-with-hint">
-                    <label>Epic Issue Provider</label>
-                    <span class="form-hint-icon" aria-hidden="true" title="Optional centralized issue tracker for cross-repo epic decomposition. When set, the loop polls this provider for agent:epic issues.">?</span>
-                </div>
-                @if (Access.IsAdmin)
-                {
-                    <select @bind="_epicIssueProviderId" data-testid="project-epic-provider-select">
-                        <option value="">— None —</option>
-                        @foreach (var provider in _issueProviders)
-                        {
-                            <option value="@provider.Id">@provider.DisplayName</option>
-                        }
-                    </select>
-                }
-                else
-                {
-                    <span>@(_issueProviders.FirstOrDefault(p => p.Id == _epicIssueProviderId)?.DisplayName ?? (string.IsNullOrEmpty(_epicIssueProviderId) ? "— None —" : _epicIssueProviderId))</span>
-                }
-            </div>
+            @RenderOverviewNameField()
+            @RenderOverviewDescriptionField()
+            @RenderOverviewEnabledField()
+            @RenderOverviewEpicProviderField()
+            @RenderOverviewActions()
+        </div>
+    };
+
+    private RenderFragment RenderOverviewNameField() => __builder =>
+    {
+        <div class="form-group">
+            <label>Name</label>
             @if (Access.CanAdminister(ProjectId))
             {
-                <div class="pipeline-form-actions">
-                    <button class="btn-save" @onclick="SaveOverviewAsync" data-testid="project-save-overview">Save Overview</button>
-                </div>
+                <input type="text" @bind="_name" maxlength="128" data-testid="project-name-input" />
+            }
+            else
+            {
+                <span>@_name</span>
             }
         </div>
+    };
+
+    private RenderFragment RenderOverviewDescriptionField() => __builder =>
+    {
+        <div class="form-group">
+            <label>Description</label>
+            @if (Access.CanAdminister(ProjectId))
+            {
+                <textarea @bind="_description" rows="3" maxlength="512" data-testid="project-description-input"></textarea>
+            }
+            else
+            {
+                <span>@(_description is { Length: > 0 } ? _description : "—")</span>
+            }
+        </div>
+    };
+
+    private RenderFragment RenderOverviewEnabledField() => __builder =>
+    {
+        <div class="form-group form-checkbox">
+            <label>
+                @if (Access.IsAdmin)
+                {
+                    <input type="checkbox" @bind="_enabled" />
+                }
+                else
+                {
+                    <input type="checkbox" checked="@_enabled" disabled />
+                }
+                Enabled
+            </label>
+        </div>
+    };
+
+    private RenderFragment RenderOverviewEpicProviderField() => __builder =>
+    {
+        <div class="form-group">
+            <div class="label-with-hint">
+                <label>Epic Issue Provider</label>
+                <span class="form-hint-icon" aria-hidden="true" title="Optional centralized issue tracker for cross-repo epic decomposition. When set, the loop polls this provider for agent:epic issues.">?</span>
+            </div>
+            @if (Access.IsAdmin)
+            {
+                <select @bind="_epicIssueProviderId" data-testid="project-epic-provider-select">
+                    <option value="">— None —</option>
+                    @foreach (var provider in _issueProviders)
+                    {
+                        <option value="@provider.Id">@provider.DisplayName</option>
+                    }
+                </select>
+            }
+            else
+            {
+                <span>@(_issueProviders.FirstOrDefault(p => p.Id == _epicIssueProviderId)?.DisplayName ?? (string.IsNullOrEmpty(_epicIssueProviderId) ? "— None —" : _epicIssueProviderId))</span>
+            }
+        </div>
+    };
+
+    private RenderFragment RenderOverviewActions() => __builder =>
+    {
+        @if (Access.CanAdminister(ProjectId))
+        {
+            <div class="pipeline-form-actions">
+                <button class="btn-save" @onclick="SaveOverviewAsync" data-testid="project-save-overview">Save Overview</button>
+            </div>
+        }
     };
 
     private RenderFragment RenderTemplatesTab() => __builder =>
@@ -342,55 +367,69 @@
             <p class="form-hint">Environment variables injected into every run for this project. Merged with repo-level secrets (repo wins on key collision).</p>
             @if (Access.CanAdminister(ProjectId))
             {
-                <div class="secrets-section-body">
-                    @for (var i = 0; i < _secrets.Count; i++)
-                    {
-                        var index = i;
-                        var secret = _secrets[index];
-                        var isRevealed = _revealedSecrets.Contains(index);
-                        <div class="secret-row">
-                            <input type="text"
-                                   class="secret-key-input"
-                                   value="@secret.Key"
-                                   @onchange="e => UpdateSecretKey(index, e.Value?.ToString() ?? string.Empty)"
-                                   placeholder="ENV_VAR_NAME" />
-                            <input type="@(isRevealed ? "text" : "password")"
-                                   class="secret-value-input"
-                                   value="@secret.Value"
-                                   @onchange="e => UpdateSecretValue(index, e.Value?.ToString() ?? string.Empty)"
-                                   placeholder="secret value" />
-                            <button type="button" class="btn-icon" title="@(isRevealed ? "Hide" : "Reveal")" @onclick="() => ToggleSecretVisibility(index)">@(isRevealed ? "🙈" : "👁")</button>
-                            <button type="button" class="btn-icon btn-icon-danger" title="Remove" @onclick="() => RemoveSecret(index)">🗑</button>
-                        </div>
-                        @if (!string.IsNullOrEmpty(secret.ValidationError))
-                        {
-                            <div class="secret-validation-error">@secret.ValidationError</div>
-                        }
-                    }
-                    <button type="button" class="btn-add-inline" @onclick="AddSecret">+ Add Secret</button>
-                </div>
-                <div class="pipeline-form-actions">
-                    <button class="btn-save" @onclick="SaveSecretsAsync">Save Secrets</button>
-                </div>
+                @RenderSecretsEditableBody()
             }
             else
             {
-                <div class="secrets-section-body">
-                    @if (_secrets.Count == 0)
-                    {
-                        <p class="form-hint">No secrets configured.</p>
-                    }
-                    else
-                    {
-                        @foreach (var secret in _secrets)
-                        {
-                            <div class="secret-row">
-                                <span class="secret-key-input monitoring-mono">@secret.Key</span>
-                                <span class="monitoring-muted" style="font-size:0.8rem;">••••••••</span>
-                            </div>
-                        }
-                    }
-                </div>
+                @RenderSecretsReadOnlyBody()
+            }
+        </div>
+    };
+
+    private RenderFragment RenderSecretsEditableBody() => __builder =>
+    {
+        <div class="secrets-section-body">
+            @for (var i = 0; i < _secrets.Count; i++)
+            {
+                @RenderSecretRow(i)
+            }
+            <button type="button" class="btn-add-inline" @onclick="AddSecret">+ Add Secret</button>
+        </div>
+        <div class="pipeline-form-actions">
+            <button class="btn-save" @onclick="SaveSecretsAsync">Save Secrets</button>
+        </div>
+    };
+
+    private RenderFragment RenderSecretRow(int index) => __builder =>
+    {
+        var secret = _secrets[index];
+        var isRevealed = _revealedSecrets.Contains(index);
+        <div class="secret-row">
+            <input type="text"
+                   class="secret-key-input"
+                   value="@secret.Key"
+                   @onchange="e => UpdateSecretKey(index, e.Value?.ToString() ?? string.Empty)"
+                   placeholder="ENV_VAR_NAME" />
+            <input type="@(isRevealed ? "text" : "password")"
+                   class="secret-value-input"
+                   value="@secret.Value"
+                   @onchange="e => UpdateSecretValue(index, e.Value?.ToString() ?? string.Empty)"
+                   placeholder="secret value" />
+            <button type="button" class="btn-icon" title="@(isRevealed ? "Hide" : "Reveal")" @onclick="() => ToggleSecretVisibility(index)">@(isRevealed ? "🙈" : "👁")</button>
+            <button type="button" class="btn-icon btn-icon-danger" title="Remove" @onclick="() => RemoveSecret(index)">🗑</button>
+        </div>
+        @if (!string.IsNullOrEmpty(secret.ValidationError))
+        {
+            <div class="secret-validation-error">@secret.ValidationError</div>
+        }
+    };
+
+    private RenderFragment RenderSecretsReadOnlyBody() => __builder =>
+    {
+        <div class="secrets-section-body">
+            @if (_secrets.Count == 0)
+            {
+                <p class="form-hint">No secrets configured.</p>
+            }
+            else
+            {
+                @foreach (var secret in _secrets)
+                {
+                    <div class="secret-row">
+                        <span class="secret-key-input monitoring-mono">@secret.Key</span>
+                        <span class="monitoring-muted" style="font-size:0.8rem;">••••••••</span>
+                    </div>
+                }
             }
         </div>
     };
@@ -1294,45 +1333,21 @@
         {
             await Guard.DemandAsync(AccessRole.Admin, ProjectId, "SaveMcpServers");
 
-            var servers = _mcpServers.Select(s =>
-            {
-                string? command;
-                if (s.Type == "http") command = null;
-                else if (string.IsNullOrWhiteSpace(s.Command)) command = null;
-                else command = s.Command.Trim();
-                return new McpServerConfig
-                {
-                    Name = s.Name.Trim(),
-                    Type = s.Type,
-                    Command = command,
-                    Args = string.IsNullOrWhiteSpace(s.Args) ? [] : s.Args.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList(),
-                    Url = s.Type == "http" ? s.Url.Trim() : null,  // TODO [WARNING]: s.Url could be null if a future McpServerFormModel is constructed without enforcing the "" default; consider s.Url?.Trim() ?? "" for defensive safety.
-                    Env = ParseMcpEnvVars(s.EnvVars),
-                    Headers = s.Type == "http" ? ParseMcpEnvVars(s.Headers) : new Dictionary<string, string>(),
-                    Disabled = !s.Enabled,
-                    AutoApprove = []
-                };
-            }).ToList();
+            var servers = _mcpServers.Select(ToMcpServerConfig).ToList();
 
             var toSave = _project with { McpServers = servers.Count > 0 ? servers : null };
 
             // Preserve operator-only fields when the caller is a project admin (not a global admin).
             if (!Access.IsAdmin)
             {
-                var stored = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None);
-                if (stored is null)
+                var preserved = await ApplyProjectAdminPreservationAsync(toSave);
+                if (preserved is null)
                 {
                     await OnShowStatus.InvokeAsync(("Failed to save: project no longer exists.", true));
                     return;
                 }
 
-                toSave = toSave with
-                {
-                    Enabled = stored.Enabled,
-                    EpicIssueProviderId = stored.EpicIssueProviderId,
-                    BrainReadOnly = stored.BrainReadOnly,
-                    BrainConsolidationReviewEnabled = stored.BrainConsolidationReviewEnabled,
-                };
+                toSave = preserved;
             }
 
             _project = toSave;
@@ -1348,6 +1363,45 @@
         {
             await OnShowStatus.InvokeAsync(($"Failed to save: {ex.Message}", true));
         }
+    }
+
+    private static McpServerConfig ToMcpServerConfig(McpServerFormModel s)
+    {
+        string? command;
+        if (s.Type == "http") command = null;
+        else if (string.IsNullOrWhiteSpace(s.Command)) command = null;
+        else command = s.Command.Trim();
+        return new McpServerConfig
+        {
+            Name = s.Name.Trim(),
+            Type = s.Type,
+            Command = command,
+            Args = string.IsNullOrWhiteSpace(s.Args) ? [] : s.Args.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList(),
+            Url = s.Type == "http" ? s.Url.Trim() : null,  // TODO [WARNING]: s.Url could be null if a future McpServerFormModel is constructed without enforcing the "" default; consider s.Url?.Trim() ?? "" for defensive safety.
+            Env = ParseMcpEnvVars(s.EnvVars),
+            Headers = s.Type == "http" ? ParseMcpEnvVars(s.Headers) : new Dictionary<string, string>(),
+            Disabled = !s.Enabled,
+            AutoApprove = []
+        };
+    }
+
+    /// <summary>
+    /// Re-applies the stored operator-only fields for a project admin (not a global admin).
+    /// Returns null when the project no longer exists.
+    /// </summary>
+    private async Task<PipelineProject?> ApplyProjectAdminPreservationAsync(PipelineProject toSave)
+    {
+        var stored = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None);
+        if (stored is null)
+            return null;
+
+        return toSave with
+        {
+            Enabled = stored.Enabled,
+            EpicIssueProviderId = stored.EpicIssueProviderId,
+            BrainReadOnly = stored.BrainReadOnly,
+            BrainConsolidationReviewEnabled = stored.BrainConsolidationReviewEnabled,
+        };
     }
 
     private static IReadOnlyDictionary<string, string> ParseMcpEnvVars(string? input)

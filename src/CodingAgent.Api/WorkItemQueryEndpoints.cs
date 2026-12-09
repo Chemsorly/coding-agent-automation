@@ -66,7 +66,7 @@ public static class WorkItemQueryEndpoints
         int maxResults = 50,
         string? projectId = null,
         CancellationToken ct = default) =>
-        QueryPendingWorkItemsAsync(dbFactory, configStore, maxResults, projectId, derive: null, ct);
+        QueryPendingWorkItemsAsync(dbFactory, configStore, maxResults, projectId, taskType: null, derive: null, ct);
 
     /// <summary>
     /// The pending query of <see cref="GetPendingWorkItems"/>. With <paramref name="derive"/> (the Work page), an item
@@ -78,6 +78,7 @@ public static class WorkItemQueryEndpoints
         IPipelineConfigStore configStore,
         int maxResults,
         string? projectId,
+        WorkItemTaskType? taskType,
         PendingHoldSources? derive,
         CancellationToken ct)
     {
@@ -102,6 +103,11 @@ public static class WorkItemQueryEndpoints
                 return TypedResults.Ok(Array.Empty<PendingWorkItemDto>());
             pending = pending.Where(w => w.ProjectId == scopeProjectId);
         }
+
+        // Optional task-type scope. Applied before the take so a task type that sorts last in the
+        // dispatch order still fills the page (issue #4435).
+        if (taskType is not null)
+            pending = pending.Where(w => w.TaskType == taskType.Value);
 
         var raw = await pending
             .ApplyDispatchOrder(dispatchOrder)
@@ -149,6 +155,9 @@ public static class WorkItemQueryEndpoints
                 InitiatedBy = req?.InitiatedBy,
                 ProjectName = req?.ProjectName,
                 ProjectId = w.ProjectId,
+                ConsolidationType = req?.ConsolidationRunType,
+                ConsolidationTemplateId = req?.ConsolidationTemplateId,
+                ConsolidationTemplateName = req?.ConsolidationTemplateName,
                 TraceParent = w.TraceParent,
                 HoldReason = w.HoldReason,
                 HoldText = w.HoldText,

@@ -84,49 +84,83 @@ internal sealed class ConsolidationProviderResolver
         ConsolidationJobMessage job, OrchestratorProxy? orchestratorProxy, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(job);
-        return ResolveAsync<RefactoringProviders>(job, orchestratorProxy, async (factory, disposables) =>
-        {
-            var repoConfig = FindRequiredConfig(job, ProviderKind.Repository, RepositoryRole.Work);
-            if (repoConfig is null)
-                return ProviderResolutionResult<RefactoringProviders>.Fail(job.JobId,
-                    "No code repository provider configuration found in job");
-
-            var agentConfig = FindRequiredConfig(job, ProviderKind.Agent);
-            if (agentConfig is null)
-                return ProviderResolutionResult<RefactoringProviders>.Fail(job.JobId,
-                    NoAgentProviderConfigMessage);
-
-            var issueConfig = FindRequiredConfig(job, ProviderKind.Issue);
-            if (issueConfig is null)
-                return ProviderResolutionResult<RefactoringProviders>.Fail(job.JobId,
-                    "No issue provider configuration found in job");
-
-            var brainConfig = job.ProviderConfigs.FirstOrDefault(c =>
-                c.Kind == ProviderKind.Repository && c.RepositoryRole == RepositoryRole.Brain);
-
-            var repoProvider = factory.CreateRepositoryProvider(repoConfig);
-            if (repoProvider is IAsyncDisposable rd) disposables.Add(rd);
-
-            var agentProvider = factory.CreateAgentProvider(agentConfig);
-            if (agentProvider is IAsyncDisposable ad) disposables.Add(ad);
-
-            var issueProvider = _providerFactoryOverride is not null
-                ? _providerFactoryOverride.CreateIssueProvider(issueConfig)
-                : CreateIssueProviderForConsolidation(issueConfig, orchestratorProxy);
-            if (issueProvider is IAsyncDisposable id) disposables.Add(id);
-
-            var brainProvider = brainConfig is not null
-                ? await TryCreateAndValidateBrainProviderAsync(factory, brainConfig, disposables, job.JobId, ct)
-                : null;
-
-            await repoProvider.ValidateAsync(ct);
-            await agentProvider.ValidateAsync(ct);
-            await issueProvider.ValidateAsync(ct);
-
-            return ProviderResolutionResult<RefactoringProviders>.Succeed(
-                new RefactoringProviders(repoProvider, agentProvider, issueProvider, brainProvider));
-        });
+        return ResolveAsync<RefactoringProviders>(job, orchestratorProxy,
+            (factory, disposables) => ResolveRefactoringProvidersCoreAsync(factory, disposables, job, orchestratorProxy, ct));
     }
+
+    private async Task<ProviderResolutionResult<RefactoringProviders>> ResolveRefactoringProvidersCoreAsync(
+        IProviderFactory factory,
+        List<IAsyncDisposable> disposables,
+        ConsolidationJobMessage job,
+        OrchestratorProxy? orchestratorProxy,
+        CancellationToken ct)
+    {
+        if (ValidateRefactoringConfigs(job, out var repoConfig, out var agentConfig, out var issueConfig, out var brainConfig)
+            is { } failure)
+            return failure;
+
+        var repoProvider = factory.CreateRepositoryProvider(repoConfig);
+        if (repoProvider is IAsyncDisposable rd) disposables.Add(rd);
+
+        var agentProvider = factory.CreateAgentProvider(agentConfig);
+        if (agentProvider is IAsyncDisposable ad) disposables.Add(ad);
+
+        var issueProvider = ResolveRefactoringIssueProvider(issueConfig, orchestratorProxy);
+        if (issueProvider is IAsyncDisposable id) disposables.Add(id);
+
+        var brainProvider = brainConfig is not null
+            ? await TryCreateAndValidateBrainProviderAsync(factory, brainConfig, disposables, job.JobId, ct)
+            : null;
+
+        await repoProvider.ValidateAsync(ct);
+        await agentProvider.ValidateAsync(ct);
+        await issueProvider.ValidateAsync(ct);
+
+        return ProviderResolutionResult<RefactoringProviders>.Succeed(
+            new RefactoringProviders(repoProvider, agentProvider, issueProvider, brainProvider));
+    }
+
+    /// <summary>
+    /// Looks up the configs a refactoring run needs. Returns the first failure, or null with the
+    /// configs assigned via <c>out</c> when every required config was found.
+    /// </summary>
+    private static ProviderResolutionResult<RefactoringProviders>? ValidateRefactoringConfigs(
+        ConsolidationJobMessage job,
+        out ProviderConfig repoConfig,
+        out ProviderConfig agentConfig,
+        out ProviderConfig issueConfig,
+        out ProviderConfig? brainConfig)
+    {
+        var repo = FindRequiredConfig(job, ProviderKind.Repository, RepositoryRole.Work);
+        var agent = FindRequiredConfig(job, ProviderKind.Agent);
+        var issue = FindRequiredConfig(job, ProviderKind.Issue);
+        brainConfig = job.ProviderConfigs.FirstOrDefault(c =>
+            c.Kind == ProviderKind.Repository && c.RepositoryRole == RepositoryRole.Brain);
+
+        repoConfig = repo!;
+        agentConfig = agent!;
+        issueConfig = issue!;
+
+        if (repo is null)
+            return ProviderResolutionResult<RefactoringProviders>.Fail(job.JobId,
+                "No code repository provider configuration found in job");
+
+        if (agent is null)
+            return ProviderResolutionResult<RefactoringProviders>.Fail(job.JobId,
+                NoAgentProviderConfigMessage);
+
+        if (issue is null)
+            return ProviderResolutionResult<RefactoringProviders>.Fail(job.JobId,
+                "No issue provider configuration found in job");
+
+        return null;
+    }
+
+    private IIssueProvider ResolveRefactoringIssueProvider(
+        ProviderConfig issueConfig, OrchestratorProxy? orchestratorProxy) =>
+        _providerFactoryOverride is not null
+            ? _providerFactoryOverride.CreateIssueProvider(issueConfig)
+            : CreateIssueProviderForConsolidation(issueConfig, orchestratorProxy);
 
     /// <summary>
     /// Creates and validates a brain repository provider, registering it in <paramref name="disposables"/>.

@@ -143,52 +143,62 @@ public static class AttentionAggregator
 
         foreach (var server in allServers)
         {
-            PipelineRunSummary? lastProblemRun = null;
-            int problemRunsInARow = 0;
-            bool foundFirstNonNeutral = false;
-
-            foreach (var run in sortedRuns)
-            {
-                var outcome = ClassifyServer(run, server);
-
-                if (outcome == ServerOutcome.Neutral) continue;
-
-                if (!foundFirstNonNeutral)
-                {
-                    foundFirstNonNeutral = true;
-                    if (outcome == ServerOutcome.Ok)
-                    {
-                        // Most recent non-neutral run is OK → not listed.
-                        break;
-                    }
-
-                    // Most recent non-neutral run is a problem → start counting.
-                    lastProblemRun = run;
-                    problemRunsInARow = 1;
-                }
-                else
-                {
-                    if (outcome == ServerOutcome.Ok)
-                    {
-                        // Hit an OK run → stop counting consecutive problems.
-                        break;
-                    }
-
-                    problemRunsInARow++;
-                }
-            }
-
-            if (lastProblemRun is not null)
-            {
-                var reason = BuildReason(lastProblemRun, server);
-                result.Add(new McpServerProblem(server, reason, problemRunsInARow, lastProblemRun));
-            }
+            var problem = FindProblemForServer(sortedRuns, server);
+            if (problem is not null)
+                result.Add(problem);
         }
 
         // Sort by LastProblemRun.StartedAtOffset, newest first.
         return result
             .OrderByDescending(p => p.LastProblemRun.StartedAtOffset)
             .ToList();
+    }
+
+    /// <summary>
+    /// Finds one server's problem when its newest non-neutral run is a problem:
+    /// the last problem run and the number of problem runs in a row ending there.
+    /// </summary>
+    private static McpServerProblem? FindProblemForServer(IReadOnlyList<PipelineRunSummary> sortedRuns, string server)
+    {
+        PipelineRunSummary? lastProblemRun = null;
+        int problemRunsInARow = 0;
+        bool foundFirstNonNeutral = false;
+
+        foreach (var run in sortedRuns)
+        {
+            var outcome = ClassifyServer(run, server);
+
+            if (outcome == ServerOutcome.Neutral) continue;
+
+            if (!foundFirstNonNeutral)
+            {
+                foundFirstNonNeutral = true;
+                if (outcome == ServerOutcome.Ok)
+                {
+                    // Most recent non-neutral run is OK → not listed.
+                    break;
+                }
+
+                // Most recent non-neutral run is a problem → start counting.
+                lastProblemRun = run;
+                problemRunsInARow = 1;
+            }
+            else
+            {
+                if (outcome == ServerOutcome.Ok)
+                {
+                    // Hit an OK run → stop counting consecutive problems.
+                    break;
+                }
+
+                problemRunsInARow++;
+            }
+        }
+
+        if (lastProblemRun is null)
+            return null;
+
+        return new McpServerProblem(server, BuildReason(lastProblemRun, server), problemRunsInARow, lastProblemRun);
     }
 
     /// <summary>Most triages Attention lists; the Triage page shows the rest.</summary>
@@ -247,56 +257,86 @@ public static class AttentionAggregator
         McpCallCounts TotalCalls);
 
     /// <summary>
-    /// Produces a <see cref="ServerRunSummary"/> for <paramref name="server"/> in a single pass
-    /// over <see cref="PipelineRunSummary.PhaseBreakdown"/>. Iteration order of the dictionary is
-    /// preserved (insertion order for <see cref="Dictionary{TKey,TValue}"/>), which is relevant
-    /// for <see cref="UnavailabilityStatus"/>: the status from the first-iterated phase wins.
+    /// Produces a <see cref="ServerRunSummary"/> for <paramref name="server"/> by combining the
+    /// focused helpers over <see cref="PipelineRunSummary.PhaseBreakdown"/>. Iteration order of the
+    /// dictionary is preserved (insertion order for <see cref="Dictionary{TKey,TValue}"/>), which is
+    /// relevant for <see cref="UnavailabilityStatus"/>: the status from the first-iterated phase wins.
     /// </summary>
     private static ServerRunSummary SummarizeForServer(PipelineRunSummary run, string server)
     {
-        bool appearsInRun = run.McpServers?.Any(
-            s => string.Equals(s, server, StringComparison.OrdinalIgnoreCase)) == true;
+        var unavailable = FindUnavailability(run, server);
+        var calls = SumToolCalls(run, server);
+
+        bool appearsInRun = AppearsInConfiguredServers(run, server)
+            || unavailable.Appears
+            || calls.Appears;
+
+        return new ServerRunSummary(appearsInRun, unavailable.IsUnavailable, unavailable.Status, calls.HasCalls, calls.Total);
+    }
+
+    /// <summary>True when the server is configured on the run.</summary>
+    private static bool AppearsInConfiguredServers(PipelineRunSummary run, string server) =>
+        run.McpServers?.Any(s => string.Equals(s, server, StringComparison.OrdinalIgnoreCase)) == true;
+
+    /// <summary>
+    /// Whether the server appears in any phase's unavailable map, with the status from the
+    /// first phase where it does (insertion order of <see cref="PipelineRunSummary.PhaseBreakdown"/>).
+    /// </summary>
+    private static (bool Appears, bool IsUnavailable, string? Status) FindUnavailability(
+        PipelineRunSummary run, string server)
+    {
+        if (run.PhaseBreakdown is null)
+            return (false, false, null);
+
+        bool appears = false;
         bool isUnavailable = false;
-        string? unavailabilityStatus = null;
-        bool hasCalls = false;
-        var total = new McpCallCounts();
+        string? status = null;
 
-        if (run.PhaseBreakdown is not null)
+        foreach (var phase in run.PhaseBreakdown.Values)
         {
-            foreach (var phase in run.PhaseBreakdown.Values)
-            {
-                if (phase.UnavailableMcpServers is not null)
-                {
-                    foreach (var (name, status) in phase.UnavailableMcpServers)
-                    {
-                        if (string.Equals(name, server, StringComparison.OrdinalIgnoreCase))
-                        {
-                            appearsInRun = true;
-                            if (!isUnavailable)          // capture first-found status only
-                            {
-                                isUnavailable = true;
-                                unavailabilityStatus = status;
-                            }
-                        }
-                    }
-                }
+            if (phase.UnavailableMcpServers is null) continue;
 
-                if (phase.ToolCalls is not null)
-                {
-                    foreach (var (key, counts) in phase.ToolCalls)
-                    {
-                        if (string.Equals(McpToolKeys.ServerOf(key), server, StringComparison.OrdinalIgnoreCase))
-                        {
-                            hasCalls = true;
-                            appearsInRun = true;
-                            total = total.Add(counts);
-                        }
-                    }
-                }
+            foreach (var (name, phaseStatus) in phase.UnavailableMcpServers)
+            {
+                if (!string.Equals(name, server, StringComparison.OrdinalIgnoreCase)) continue;
+
+                appears = true;
+                if (isUnavailable) continue;          // capture first-found status only
+
+                isUnavailable = true;
+                status = phaseStatus;
             }
         }
 
-        return new ServerRunSummary(appearsInRun, isUnavailable, unavailabilityStatus, hasCalls, total);
+        return (appears, isUnavailable, status);
+    }
+
+    /// <summary>Whether the server was called in any phase, and its calls summed over phases.</summary>
+    private static (bool Appears, bool HasCalls, McpCallCounts Total) SumToolCalls(
+        PipelineRunSummary run, string server)
+    {
+        if (run.PhaseBreakdown is null)
+            return (false, false, new McpCallCounts());
+
+        bool appears = false;
+        bool hasCalls = false;
+        var total = new McpCallCounts();
+
+        foreach (var phase in run.PhaseBreakdown.Values)
+        {
+            if (phase.ToolCalls is null) continue;
+
+            foreach (var (key, counts) in phase.ToolCalls)
+            {
+                if (!string.Equals(McpToolKeys.ServerOf(key), server, StringComparison.OrdinalIgnoreCase)) continue;
+
+                hasCalls = true;
+                appears = true;
+                total = total.Add(counts);
+            }
+        }
+
+        return (appears, hasCalls, total);
     }
 
     /// <summary>Adds all server names mentioned by <paramref name="run"/> to <paramref name="servers"/>.</summary>

@@ -545,30 +545,9 @@
             if (_detail is null) return;
             ResetSelection();
 
-            if (_detail.Record.LatestResultAttempt?.WorkItemId is { } runIdStr
-                && Guid.TryParse(runIdStr, out var runId))
-            {
-                try
-                {
-                    _resultRun = (await RunHistory.GetRunAsync(runId, _cts.Token))?.Run;
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { Logger.LogDebug(ex, "TriagePage: failed to load the run for MCP call display"); }
-            }
-
-            if (_retentionDays is null)
-            {
-                try { _retentionDays = (await UiConfig.GetPipelineSettingsAsync(_cts.Token)).TriageRetentionDays; }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { Logger.LogDebug(ex, "TriageDetail: failed to load the retention setting"); }
-            }
-            try
-            {
-                _templates = await UiConfig.GetTemplatesAsync(_detail.Record.ProjectId, _cts.Token);
-                _repositories = TemplateOrder.ByName(_templates.Where(t => t.Enabled), t => t.Name, t => t.Id).Select(t => t.Name).ToList();
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex) { Logger.LogDebug(ex, "TriageDetail: failed to load the project's repositories"); }
+            await LoadResultRunAsync(_detail);
+            await LoadRetentionDaysAsync();
+            await LoadRepositoriesAsync(_detail);
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch (Exception ex)
@@ -576,6 +555,40 @@
             _detail = null;
             _error = $"Failed to load the triage: {ex.Message}";
         }
+    }
+
+    private async Task LoadResultRunAsync(TriageDetail detail)
+    {
+        if (detail.Record.LatestResultAttempt?.WorkItemId is { } runIdStr
+            && Guid.TryParse(runIdStr, out var runId))
+        {
+            try
+            {
+                _resultRun = (await RunHistory.GetRunAsync(runId, _cts.Token))?.Run;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { Logger.LogDebug(ex, "TriagePage: failed to load the run for MCP call display"); }
+        }
+    }
+
+    private async Task LoadRetentionDaysAsync()
+    {
+        if (_retentionDays is not null) return;
+
+        try { _retentionDays = (await UiConfig.GetPipelineSettingsAsync(_cts.Token)).TriageRetentionDays; }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { Logger.LogDebug(ex, "TriageDetail: failed to load the retention setting"); }
+    }
+
+    private async Task LoadRepositoriesAsync(TriageDetail detail)
+    {
+        try
+        {
+            _templates = await UiConfig.GetTemplatesAsync(detail.Record.ProjectId, _cts.Token);
+            _repositories = TemplateOrder.ByName(_templates.Where(t => t.Enabled), t => t.Name, t => t.Id).Select(t => t.Name).ToList();
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { Logger.LogDebug(ex, "TriageDetail: failed to load the project's repositories"); }
     }
 
     /// <summary>Polls while an attempt runs; keeps the page as it is on a transient error.</summary>
