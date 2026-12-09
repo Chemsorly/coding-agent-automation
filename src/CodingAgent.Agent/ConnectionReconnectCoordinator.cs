@@ -206,81 +206,13 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
 
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
+            // Calculate the jittered delay once so the logged value is the one that is awaited.
             var delay = delayOverride?.Invoke(attempt) ?? ReconnectionHelper.CalculateReconnectionDelay(attempt);
             _logger.Information("Reconnection attempt {Attempt}/{Max} after {Delay:F1}s",
                 attempt, maxAttempts, delay.TotalSeconds);
 
-            IHubConnectionManager? newManager = null;
-            try
-            {
-                await Task.Delay(delay, appStoppingToken);
-
-                var oldManager = _hubManager;
-                if (oldManager is null) return; // Already disposed
-
-                newManager = _factory.Create();
-                _wireHandlers(newManager);
-                await newManager.StartAsync(appStoppingToken);
-
-                // Register BEFORE transferring ownership — if registration fails,
-                // newManager is still non-null and the catch block disposes it correctly.
-                await _registerAgent(newManager, appStoppingToken);
-
-                // CAS: atomically transfer ownership.
-                // If DisposeAsync ran concurrently and exchanged _hubManager to null,
-                // oldManager will no longer match — the CAS fails and we dispose the orphan.
-#pragma warning disable 0420 // volatile field passed by ref to Interlocked — safe by design
-                if (Interlocked.CompareExchange(ref _hubManager, newManager, oldManager) != oldManager)
-#pragma warning restore 0420
-                {
-                    // Concurrent DisposeAsync won the CAS. Unwire newManager before disposing so its
-                    // OnClosed delegate cannot trigger a spurious HandleTerminalClosedAsync.
-                    _unwireHandlers?.Invoke(newManager);
-                    await SafeDisposeAsync(newManager);
-                    newManager = null;
-                    // Gate was already cancelled by DisposeAsync — leave it as-is
-                    return;
-                }
-                newManager = null; // Ownership transferred — skip disposal in catch
-
-                // Unwire event handlers from old manager before disposing to prevent
-                // stale closures from forwarding events and to release GC references.
-                _unwireHandlers?.Invoke(oldManager);
-                // Dispose old manager after successful swap.
-                await SafeDisposeAsync(oldManager);
-
-                _logger.Information("Agent {AgentId} reconnected and re-registered after terminal close", _agentId);
-                // Unblock waiters now that re-registration succeeded
-                CompleteRegistrationGate();
-
-                if (_afterSuccessfulReconnect is not null)
-                    await _afterSuccessfulReconnect();
-
+            if (await TryReconnectAttemptAsync(attempt, delay, appStoppingToken))
                 return;
-            }
-            catch (OperationCanceledException) when (appStoppingToken.IsCancellationRequested)
-            {
-                // TODO [WARNING]: Behavioral difference from old AgentConnectionManager on this path.
-                // Pre-refactor, AgentConnectionManager used CancellationToken.None for Task.Delay/StartAsync
-                // and had no OCE-specific catch, so ApplicationStopping mid-reconnect fell into the generic
-                // catch, logged a failure, and the loop continued (eventually completing the gate via
-                // CompleteRegistrationGate and calling StopApplication on exhaustion).
-                // Now, when ApplicationStopping fires, this clause returns early WITHOUT calling
-                // CompleteRegistrationGate(). A concurrent caller blocked in WaitForRegistrationAsync
-                // will remain blocked until either its own SignalR timeout fires or DisposeAsync cancels
-                // the gate. The hang is bounded (not indefinite) and now matches AgentConnectionLifecycle
-                // behaviour — confirm this deviation is intentional.
-                // (Correctness review — see review-findings.md)
-                if (newManager is not null) _unwireHandlers?.Invoke(newManager);
-                await SafeDisposeAsync(newManager);
-                return;
-            }
-            catch (Exception ex)
-            {
-                if (newManager is not null) _unwireHandlers?.Invoke(newManager);
-                await SafeDisposeAsync(newManager);
-                _logger.Warning(ex, "Reconnection attempt {Attempt} failed", attempt);
-            }
         }
 
         _logger.Error("All {MaxAttempts} reconnection attempts exhausted, shutting down agent", maxAttempts);
@@ -291,6 +223,93 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
         // Complete the gate so callers don't hang forever when giving up
         CompleteRegistrationGate();
         _lifetime?.StopApplication();
+    }
+
+    /// <summary>
+    /// Runs one reconnection attempt with the already-computed <paramref name="delay"/>.
+    /// Returns <see langword="true"/> when the loop should stop (success, already disposed, or
+    /// cancellation) and <see langword="false"/> to retry.
+    /// </summary>
+    private async Task<bool> TryReconnectAttemptAsync(int attempt, TimeSpan delay, CancellationToken appStoppingToken)
+    {
+        IHubConnectionManager? newManager = null;
+        try
+        {
+            await Task.Delay(delay, appStoppingToken);
+
+            var oldManager = _hubManager;
+            if (oldManager is null) return true; // Already disposed
+
+            newManager = _factory.Create();
+            _wireHandlers(newManager);
+            await newManager.StartAsync(appStoppingToken);
+
+            // Register BEFORE transferring ownership — if registration fails,
+            // newManager is still non-null and the catch block disposes it correctly.
+            await _registerAgent(newManager, appStoppingToken);
+
+            // CAS: atomically transfer ownership.
+            // If DisposeAsync ran concurrently and exchanged _hubManager to null,
+            // oldManager will no longer match — the CAS fails and we dispose the orphan.
+            if (!TryTransferOwnership(newManager, oldManager))
+            {
+                // Concurrent DisposeAsync won the CAS. Unwire newManager before disposing so its
+                // OnClosed delegate cannot trigger a spurious HandleTerminalClosedAsync.
+                _unwireHandlers?.Invoke(newManager);
+                await SafeDisposeAsync(newManager);
+                newManager = null;
+                // Gate was already cancelled by DisposeAsync — leave it as-is
+                return true;
+            }
+            newManager = null; // Ownership transferred — skip disposal in catch
+
+            // Unwire event handlers from old manager before disposing to prevent
+            // stale closures from forwarding events and to release GC references.
+            _unwireHandlers?.Invoke(oldManager);
+            // Dispose old manager after successful swap.
+            await SafeDisposeAsync(oldManager);
+
+            _logger.Information("Agent {AgentId} reconnected and re-registered after terminal close", _agentId);
+            // Unblock waiters now that re-registration succeeded
+            CompleteRegistrationGate();
+
+            if (_afterSuccessfulReconnect is not null)
+                await _afterSuccessfulReconnect();
+
+            return true;
+        }
+        catch (OperationCanceledException) when (appStoppingToken.IsCancellationRequested)
+        {
+            // TODO [WARNING]: Behavioral difference from old AgentConnectionManager on this path.
+            // Pre-refactor, AgentConnectionManager used CancellationToken.None for Task.Delay/StartAsync
+            // and had no OCE-specific catch, so ApplicationStopping mid-reconnect fell into the generic
+            // catch, logged a failure, and the loop continued (eventually completing the gate via
+            // CompleteRegistrationGate and calling StopApplication on exhaustion).
+            // Now, when ApplicationStopping fires, this clause returns early WITHOUT calling
+            // CompleteRegistrationGate(). A concurrent caller blocked in WaitForRegistrationAsync
+            // will remain blocked until either its own SignalR timeout fires or DisposeAsync cancels
+            // the gate. The hang is bounded (not indefinite) and now matches AgentConnectionLifecycle
+            // behaviour — confirm this deviation is intentional.
+            // (Correctness review — see review-findings.md)
+            if (newManager is not null) _unwireHandlers?.Invoke(newManager);
+            await SafeDisposeAsync(newManager);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            if (newManager is not null) _unwireHandlers?.Invoke(newManager);
+            await SafeDisposeAsync(newManager);
+            _logger.Warning(ex, "Reconnection attempt {Attempt} failed", attempt);
+            return false;
+        }
+    }
+
+    /// <summary>Atomically transfers ownership of the hub manager if it still matches.</summary>
+    private bool TryTransferOwnership(IHubConnectionManager newManager, IHubConnectionManager oldManager)
+    {
+#pragma warning disable 0420 // volatile field passed by ref to Interlocked — safe by design
+        return Interlocked.CompareExchange(ref _hubManager, newManager, oldManager) == oldManager;
+#pragma warning restore 0420
     }
 
     // ── IAsyncDisposable ─────────────────────────────────────────────────

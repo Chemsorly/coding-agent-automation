@@ -59,13 +59,29 @@ internal static class RefactoringHotspotAnalyzer
         Func<string, bool>? isExcludedCommit = null)
     {
         var now = referenceTime ?? DateTime.UtcNow;
+        var entries = BuildHotspotEntries(gitLogOutput, now, isExcludedCommit, out var excludedCommitCount);
+
+        if (entries.Count == 0)
+            return new HotspotParseResult(null, excludedCommitCount);
+
+        var hotspots = BuildHotspots(entries, fileExists);
+
+        if (hotspots.Count == 0)
+            return new HotspotParseResult(null, excludedCommitCount);
+
+        return new HotspotParseResult(FormatSummary(hotspots, lookback), excludedCommitCount);
+    }
+
+    private static List<(string File, double RecencyFactor, double DaysSince)> BuildHotspotEntries(
+        string gitLogOutput, DateTime now, Func<string, bool>? isExcludedCommit, out int excludedCommitCount)
+    {
         var entries = new List<(string File, double RecencyFactor, double DaysSince)>();
         // Note: files appearing before any COMMIT_DATE: marker receive max recency weight (1.0).
         // In practice, git --format always emits the date line before file names per commit.
-        DateTime currentCommitDate = now;
-        bool dateParseFailedForCurrentCommit = false;
-        bool currentCommitExcluded = false;
-        int excludedCommitCount = 0;
+        var currentCommitDate = now;
+        var dateParseFailedForCurrentCommit = false;
+        var currentCommitExcluded = false;
+        excludedCommitCount = 0;
 
         foreach (var line in gitLogOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -75,17 +91,10 @@ internal static class RefactoringHotspotAnalyzer
 
             if (trimmed.StartsWith("COMMIT_DATE:", StringComparison.Ordinal))
             {
-                var dateStr = trimmed[CommitDatePrefixLength..];
-                if (DateTimeOffset.TryParse(dateStr, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
-                {
-                    currentCommitDate = parsed.UtcDateTime;
-                    dateParseFailedForCurrentCommit = false;
-                }
-                else
-                {
-                    // Graceful degradation: neutral weight (0.5 → equivalent to 30 days old)
-                    dateParseFailedForCurrentCommit = true;
-                }
+                var (parsedDate, parseFailed) = ParseCommitDate(trimmed);
+                if (!parseFailed)
+                    currentCommitDate = parsedDate;
+                dateParseFailedForCurrentCommit = parseFailed;
                 // Reset excluded state; subject line (if present) will update it
                 // NOTE (issue #3540): currentCommitExcluded is reset to false here (on COMMIT_DATE:) and then
                 // updated by the subsequent COMMIT_SUBJECT: line. This relies on git always emitting date
@@ -100,8 +109,7 @@ internal static class RefactoringHotspotAnalyzer
 
             if (trimmed.StartsWith("COMMIT_SUBJECT:", StringComparison.Ordinal))
             {
-                var subject = trimmed[CommitSubjectPrefixLength..];
-                currentCommitExcluded = isExcludedCommit is not null && isExcludedCommit(subject);
+                currentCommitExcluded = IsExcludedCommit(trimmed, isExcludedCommit);
                 if (currentCommitExcluded)
                     excludedCommitCount++;
                 continue;
@@ -111,27 +119,42 @@ internal static class RefactoringHotspotAnalyzer
             if (currentCommitExcluded)
                 continue;
 
-            double daysSince;
-            double recencyFactor;
-
-            if (dateParseFailedForCurrentCommit)
-            {
-                daysSince = 30.0;
-                recencyFactor = 0.5;
-            }
-            else
-            {
-                daysSince = Math.Max(0, (now - currentCommitDate).TotalDays);
-                recencyFactor = 1.0 / (1.0 + daysSince / 30.0);
-            }
-
+            var (daysSince, recencyFactor) = ComputeRecency(now, currentCommitDate, dateParseFailedForCurrentCommit);
             entries.Add((trimmed, recencyFactor, daysSince));
         }
 
-        if (entries.Count == 0)
-            return new HotspotParseResult(null, excludedCommitCount);
+        return entries;
+    }
 
-        var hotspots = entries
+    private static (DateTime Date, bool Failed) ParseCommitDate(string trimmed)
+    {
+        var dateStr = trimmed[CommitDatePrefixLength..];
+        if (DateTimeOffset.TryParse(dateStr, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+            return (parsed.UtcDateTime, false);
+
+        // Graceful degradation: neutral weight (0.5 → equivalent to 30 days old)
+        return (default, true);
+    }
+
+    private static bool IsExcludedCommit(string trimmed, Func<string, bool>? isExcludedCommit)
+    {
+        var subject = trimmed[CommitSubjectPrefixLength..];
+        return isExcludedCommit is not null && isExcludedCommit(subject);
+    }
+
+    private static (double DaysSince, double RecencyFactor) ComputeRecency(
+        DateTime now, DateTime currentCommitDate, bool dateParseFailedForCurrentCommit)
+    {
+        if (dateParseFailedForCurrentCommit)
+            return (30.0, 0.5);
+
+        var daysSince = Math.Max(0, (now - currentCommitDate).TotalDays);
+        return (daysSince, 1.0 / (1.0 + daysSince / 30.0));
+    }
+
+    private static List<(string File, double Score, int Count, int AvgDaysAgo)> BuildHotspots(
+        List<(string File, double RecencyFactor, double DaysSince)> entries, Func<string, bool>? fileExists) =>
+        entries
             .Where(e => IsHotspotCandidate(e.File))
             .GroupBy(e => e.File)
             .Where(g => fileExists is null || fileExists(g.Key))
@@ -144,9 +167,9 @@ internal static class RefactoringHotspotAnalyzer
             .Take(30)
             .ToList();
 
-        if (hotspots.Count == 0)
-            return new HotspotParseResult(null, excludedCommitCount);
-
+    private static string FormatSummary(
+        List<(string File, double Score, int Count, int AvgDaysAgo)> hotspots, TimeSpan lookback)
+    {
         var sb = new StringBuilder();
         sb.AppendLine($"# Git Hotspot Analysis (last {lookback.Days} days, time-decay weighted)");
         sb.AppendLine("# Score = sum of recency factors (1/(1+days/30) per change — recent changes weighted higher)");
@@ -154,6 +177,6 @@ internal static class RefactoringHotspotAnalyzer
         foreach (var (file, score, count, avgDaysAgo) in hotspots)
             sb.AppendLine($"{score.ToString("F1", CultureInfo.InvariantCulture)} — {file} ({count} changes, avg {avgDaysAgo} days ago)");
 
-        return new HotspotParseResult(sb.ToString(), excludedCommitCount);
+        return sb.ToString();
     }
 }

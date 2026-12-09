@@ -673,52 +673,9 @@
 
         try
         {
-            // Spec 049 Req 8.5: a run of a project the user cannot read looks exactly like a missing one.
-            // The API answers 404 for it (051 D3); the page checks the run's project as well.
-            var detail = await RunHistory.GetRunAsync(id, _cts.Token);
-            if (detail is not null && Access.CanRead(detail.Run.ProjectId))
-            {
-                _run = detail.Run;
-                _agent = detail.Agent;
-            }
-            if (_run?.RunType == PipelineRunType.Triage)
-            {
-                try { _triageId = await Triages.FindByRunAsync(_run.RunId, _cts.Token); }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex) { Logger.LogDebug(ex, "RunPage: failed to look up the triage of run {RunId}", _run.RunId); }
-            }
-            _isLive = _run is not null && IsActive(_run);
-
-            // Seed the sidebar view model from the summary. For active runs the RunStateSnapshot
-            // pushed on SubscribeToRun refines it with live pipeline detail (quality gates, PR, review).
-            if (_run is not null && _model is null)
-                _model = BuildRunModelFromSummary(_run);
-
-            try
-            {
-                var config = await UiConfig.GetPipelineSettingsAsync(_cts.Token);
-                _maxRetries = config.MaxRetries;
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex) { Logger.LogDebug(ex, "RunPage: failed to load the pipeline settings for MaxRetries; using default"); }
-
-            if (_run?.FinalStep == PipelineStep.Failed)
-            {
-                IReadOnlyList<PipelineRunSummary> recentFailed = [];
-                try
-                {
-                    var hist = await RunHistory.GetRunHistoryAsync(
-                        new RunHistoryQuery(Page: 1, PageSize: 100, FinalStep: PipelineStep.Failed,
-                            Since: _run.StartedAtOffset.AddHours(-24)), _cts.Token);
-                    recentFailed = hist?.Items ?? [];
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    Logger.LogWarning(ex, "RunPage: failed to load recent failed runs for the diagnosis of {RunId}", RunGuid);
-                }
-                _diagnosis = RunDiagnoser.Diagnose(_run, recentFailed);
-            }
+            await LoadRunDetailAsync(id);
+            await LoadMaxRetriesAsync();
+            await LoadDiagnosisAsync();
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch (Exception ex)
@@ -728,6 +685,62 @@
         finally
         {
             _loading = false;
+        }
+    }
+
+    private async Task LoadRunDetailAsync(Guid id)
+    {
+        // Spec 049 Req 8.5: a run of a project the user cannot read looks exactly like a missing one.
+        // The API answers 404 for it (051 D3); the page checks the run's project as well.
+        var detail = await RunHistory.GetRunAsync(id, _cts.Token);
+        if (detail is not null && Access.CanRead(detail.Run.ProjectId))
+        {
+            _run = detail.Run;
+            _agent = detail.Agent;
+        }
+        if (_run?.RunType == PipelineRunType.Triage)
+        {
+            try { _triageId = await Triages.FindByRunAsync(_run.RunId, _cts.Token); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { Logger.LogDebug(ex, "RunPage: failed to look up the triage of run {RunId}", _run.RunId); }
+        }
+        _isLive = _run is not null && IsActive(_run);
+
+        // Seed the sidebar view model from the summary. For active runs the RunStateSnapshot
+        // pushed on SubscribeToRun refines it with live pipeline detail (quality gates, PR, review).
+        if (_run is not null && _model is null)
+            _model = BuildRunModelFromSummary(_run);
+    }
+
+    private async Task LoadMaxRetriesAsync()
+    {
+        try
+        {
+            var config = await UiConfig.GetPipelineSettingsAsync(_cts.Token);
+            _maxRetries = config.MaxRetries;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex) { Logger.LogDebug(ex, "RunPage: failed to load the pipeline settings for MaxRetries; using default"); }
+    }
+
+    private async Task LoadDiagnosisAsync()
+    {
+        if (_run?.FinalStep == PipelineStep.Failed)
+        {
+            IReadOnlyList<PipelineRunSummary> recentFailed = [];
+            try
+            {
+                var hist = await RunHistory.GetRunHistoryAsync(
+                    new RunHistoryQuery(Page: 1, PageSize: 100, FinalStep: PipelineStep.Failed,
+                        Since: _run.StartedAtOffset.AddHours(-24)), _cts.Token);
+                recentFailed = hist?.Items ?? [];
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Logger.LogWarning(ex, "RunPage: failed to load recent failed runs for the diagnosis of {RunId}", RunGuid);
+            }
+            _diagnosis = RunDiagnoser.Diagnose(_run, recentFailed);
         }
     }
 

@@ -819,27 +819,33 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     {
         // --- server names from GET /mcp (primary) or config-file fallback ---
         var mcpStatus = await GetMcpStatusAsync(workspacePath, ct);
+        var serverNames = ResolveServerNames(mcpStatus);
 
-        IEnumerable<string> serverNames;
+        var toolCalls = BuildToolCalls(sseState, serverNames, request);
+        var unavailableMcpServers = BuildUnavailableServers(mcpStatus);
+
+        return (
+            toolCalls is { Count: > 0 } ? toolCalls : null,
+            unavailableMcpServers is { Count: > 0 } ? unavailableMcpServers : null
+        );
+    }
+
+    private IEnumerable<string> ResolveServerNames(IReadOnlyDictionary<string, string>? mcpStatus)
+    {
         if (mcpStatus is not null)
-        {
-            serverNames = mcpStatus.Keys;
-        }
-        else
-        {
-            var configNames = TryReadConfigFileServerNames(McpConfigPathOverride ?? McpConfigPath);
-            if (configNames is null)
-            {
-                serverNames = [];
-                _logger.Warning("OpenCode MCP server names unavailable; MCP calls of this invocation are not counted");
-            }
-            else
-            {
-                serverNames = configNames;
-            }
-        }
+            return mcpStatus.Keys;
 
-        // --- ToolCalls ---
+        var configNames = TryReadConfigFileServerNames(McpConfigPathOverride ?? McpConfigPath);
+        if (configNames is not null)
+            return configNames;
+
+        _logger.Warning("OpenCode MCP server names unavailable; MCP calls of this invocation are not counted");
+        return [];
+    }
+
+    private Dictionary<string, McpCallCounts>? BuildToolCalls(
+        SseCallState sseState, IEnumerable<string> serverNames, AgentRequest request)
+    {
         Dictionary<string, McpCallCounts>? toolCalls = null;
         foreach (var (callId, toolName) in sseState.ToolCallNames)
         {
@@ -852,52 +858,56 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             var delta = new McpCallCounts { Calls = 1 };
 
             if (sseState.ToolCallErrors.TryGetValue(callId, out var error))
-            {
-                var category = McpFailureClassifier.Classify(error);
-                var server = McpToolKeys.ServerOf(key);
-                // ToolKey always returns slash-containing keys (web/fetch, web/search, or server/tool),
-                // so server.Length + 1 < key.Length is guaranteed. Guard defensively against a future
-                // ToolKey variant that might return a slash-free string.
-                var tool = server.Length + 1 < key.Length ? key[(server.Length + 1)..] : key;
-                McpCallLog.Failed(_logger, server, tool, category, error, request.EnvironmentVariables);
-                delta = delta.Add(category switch
-                {
-                    McpFailureCategory.Auth => new McpCallCounts { FailedAuth = 1 },
-                    McpFailureCategory.Connection => new McpCallCounts { FailedConnection = 1 },
-                    McpFailureCategory.Other => new McpCallCounts { FailedOther = 1 },
-                    _ => new McpCallCounts { FailedUnknown = 1 }
-                });
-            }
+                delta = delta.Add(BuildFailureDelta(key, error, request));
 
             toolCalls[key] = existing.Add(delta);
         }
 
-        // --- UnavailableMcpServers ---
-        Dictionary<string, string>? unavailableMcpServers = null;
-        if (mcpStatus is not null)
-        {
-            foreach (var (name, status) in mcpStatus)
-            {
-                var mapped = status switch
-                {
-                    "failed" => McpServerStatuses.Failed,
-                    "needs_auth" => McpServerStatuses.NeedsAuth,
-                    "needs_client_registration" => McpServerStatuses.NeedsAuth,
-                    _ => null
-                };
-                if (mapped is null)
-                    continue;
+        return toolCalls;
+    }
 
-                unavailableMcpServers ??= new Dictionary<string, string>(StringComparer.Ordinal);
-                unavailableMcpServers[name] = mapped;
-                McpCallLog.Unavailable(_logger, name, mapped);
-            }
+    private McpCallCounts BuildFailureDelta(string key, string error, AgentRequest request)
+    {
+        var category = McpFailureClassifier.Classify(error);
+        var server = McpToolKeys.ServerOf(key);
+        // ToolKey always returns slash-containing keys (web/fetch, web/search, or server/tool),
+        // so server.Length + 1 < key.Length is guaranteed. Guard defensively against a future
+        // ToolKey variant that might return a slash-free string.
+        var tool = server.Length + 1 < key.Length ? key[(server.Length + 1)..] : key;
+        McpCallLog.Failed(_logger, server, tool, category, error, request.EnvironmentVariables);
+        return category switch
+        {
+            McpFailureCategory.Auth => new McpCallCounts { FailedAuth = 1 },
+            McpFailureCategory.Connection => new McpCallCounts { FailedConnection = 1 },
+            McpFailureCategory.Other => new McpCallCounts { FailedOther = 1 },
+            _ => new McpCallCounts { FailedUnknown = 1 }
+        };
+    }
+
+    private Dictionary<string, string>? BuildUnavailableServers(IReadOnlyDictionary<string, string>? mcpStatus)
+    {
+        if (mcpStatus is null)
+            return null;
+
+        Dictionary<string, string>? unavailableMcpServers = null;
+        foreach (var (name, status) in mcpStatus)
+        {
+            var mapped = status switch
+            {
+                "failed" => McpServerStatuses.Failed,
+                "needs_auth" => McpServerStatuses.NeedsAuth,
+                "needs_client_registration" => McpServerStatuses.NeedsAuth,
+                _ => null
+            };
+            if (mapped is null)
+                continue;
+
+            unavailableMcpServers ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            unavailableMcpServers[name] = mapped;
+            McpCallLog.Unavailable(_logger, name, mapped);
         }
 
-        return (
-            toolCalls is { Count: > 0 } ? toolCalls : null,
-            unavailableMcpServers is { Count: > 0 } ? unavailableMcpServers : null
-        );
+        return unavailableMcpServers;
     }
 
     /// <summary>

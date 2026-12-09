@@ -302,36 +302,49 @@ internal static class ClaudeStreamJsonParser
         switch (GetString(root, "subtype"))
         {
             case "init":
-                state.TurnInProgress = true;
-                state.SessionId = GetString(root, "session_id") ?? state.SessionId;
-                state.Model = GetString(root, "model") ?? state.Model;
-                if (root.TryGetProperty("mcp_servers", out var mcpServers) && mcpServers.ValueKind == JsonValueKind.Array)
-                {
-                    foreach (var server in mcpServers.EnumerateArray())
-                    {
-                        var serverName = GetString(server, "name");
-                        var serverStatus = GetString(server, "status");
-                        if (serverName is null) continue;
-                        if (serverStatus == "failed")
-                            state.UnavailableMcpServers[serverName] = McpServerStatuses.Failed;
-                        else if (serverStatus == "needs-auth")
-                            state.UnavailableMcpServers[serverName] = McpServerStatuses.NeedsAuth;
-                    }
-                }
+                ProcessInit(root, state);
                 return [];
 
             case "api_retry":
-                var error = GetString(root, "error");
-                var status = GetInt(root, "error_status");
-                state.LastErrorCategory = error ?? state.LastErrorCategory;
-                state.LastErrorStatus = status ?? state.LastErrorStatus;
-                var attempt = GetInt(root, "attempt");
-                var maxRetries = GetInt(root, "max_retries");
-                return [$"⚠ Claude API retry {attempt}/{maxRetries}: {error ?? "unknown"}{(status is null ? "" : $" (HTTP {status})")}"];
+                return ProcessApiRetry(root, state);
 
             default:
                 return [];
         }
+    }
+
+    private static void ProcessInit(JsonElement root, ClaudeStreamState state)
+    {
+        state.TurnInProgress = true;
+        state.SessionId = GetString(root, "session_id") ?? state.SessionId;
+        state.Model = GetString(root, "model") ?? state.Model;
+        if (root.TryGetProperty("mcp_servers", out var mcpServers) && mcpServers.ValueKind == JsonValueKind.Array)
+            RecordUnavailableMcpServers(mcpServers, state);
+    }
+
+    private static void RecordUnavailableMcpServers(JsonElement mcpServers, ClaudeStreamState state)
+    {
+        foreach (var server in mcpServers.EnumerateArray())
+        {
+            var serverName = GetString(server, "name");
+            var serverStatus = GetString(server, "status");
+            if (serverName is null) continue;
+            if (serverStatus == "failed")
+                state.UnavailableMcpServers[serverName] = McpServerStatuses.Failed;
+            else if (serverStatus == "needs-auth")
+                state.UnavailableMcpServers[serverName] = McpServerStatuses.NeedsAuth;
+        }
+    }
+
+    private static IReadOnlyList<string> ProcessApiRetry(JsonElement root, ClaudeStreamState state)
+    {
+        var error = GetString(root, "error");
+        var status = GetInt(root, "error_status");
+        state.LastErrorCategory = error ?? state.LastErrorCategory;
+        state.LastErrorStatus = status ?? state.LastErrorStatus;
+        var attempt = GetInt(root, "attempt");
+        var maxRetries = GetInt(root, "max_retries");
+        return [$"⚠ Claude API retry {attempt}/{maxRetries}: {error ?? "unknown"}{(status is null ? "" : $" (HTTP {status})")}"];
     }
 
     private static List<string> ProcessAssistant(JsonElement root, ClaudeStreamState state)
@@ -357,32 +370,47 @@ internal static class ClaudeStreamJsonParser
 
         var indent = isSubagent ? "  " : "";
         var lines = new List<string>();
+        AppendAssistantContentBlocks(lines, content, indent, state);
+
+        return lines;
+    }
+
+    private static void AppendAssistantContentBlocks(
+        List<string> lines, JsonElement content, string indent, ClaudeStreamState state)
+    {
         foreach (var block in content.EnumerateArray())
         {
             switch (GetString(block, "type"))
             {
                 case "text" when GetString(block, "text") is { } text:
-                    lines.AddRange(text.ReplaceLineEndings("\n").Split('\n').Select(l => indent + l));
+                    AppendTextBlock(lines, text, indent);
                     break;
 
                 case "tool_use":
-                    var name = GetString(block, "name") ?? "tool";
-                    var summary = block.TryGetProperty("input", out var input) ? SummarizeToolInput(name, input) : null;
-                    lines.Add(string.IsNullOrEmpty(summary) ? $"{indent}▶ {name}" : $"{indent}▶ {name}: {summary}");
-                    var key = ToolKey(name);
-                    if (key is not null)
-                    {
-                        state.ToolCalls[key] = state.ToolCalls.TryGetValue(key, out var existing)
-                            ? existing with { Calls = existing.Calls + 1 }
-                            : new McpCallCounts { Calls = 1 };
-                        if (GetString(block, "id") is { } toolUseId)
-                            state.CountedToolUseIds[toolUseId] = key;
-                    }
+                    AppendToolUseBlock(lines, block, indent, state);
                     break;
             }
         }
+    }
 
-        return lines;
+    private static void AppendTextBlock(List<string> lines, string text, string indent) =>
+        lines.AddRange(text.ReplaceLineEndings("\n").Split('\n').Select(l => indent + l));
+
+    private static void AppendToolUseBlock(
+        List<string> lines, JsonElement block, string indent, ClaudeStreamState state)
+    {
+        var name = GetString(block, "name") ?? "tool";
+        var summary = block.TryGetProperty("input", out var input) ? SummarizeToolInput(name, input) : null;
+        lines.Add(string.IsNullOrEmpty(summary) ? $"{indent}▶ {name}" : $"{indent}▶ {name}: {summary}");
+        var key = ToolKey(name);
+        if (key is not null)
+        {
+            state.ToolCalls[key] = state.ToolCalls.TryGetValue(key, out var existing)
+                ? existing with { Calls = existing.Calls + 1 }
+                : new McpCallCounts { Calls = 1 };
+            if (GetString(block, "id") is { } toolUseId)
+                state.CountedToolUseIds[toolUseId] = key;
+        }
     }
 
     /// <summary>
@@ -651,35 +679,53 @@ internal static class ClaudeStreamJsonParser
 
         foreach (var block in content.EnumerateArray())
         {
-            if (GetString(block, "type") != "tool_result") continue;
-            if (!block.TryGetProperty("is_error", out var isErr) || isErr.ValueKind != JsonValueKind.True) continue;
-            var toolUseId = GetString(block, "tool_use_id");
-            if (toolUseId is null || !state.CountedToolUseIds.TryGetValue(toolUseId, out var key)) continue;
+            if (!TryGetFailedToolResult(block, state, out var key, out var errorText))
+                continue;
 
-            string errorText;
-            if (block.TryGetProperty(ContentProperty, out var c))
-            {
-                if (c.ValueKind == JsonValueKind.String)
-                    errorText = c.GetString() ?? string.Empty;
-                else if (c.ValueKind == JsonValueKind.Array)
-                    errorText = string.Join("\n", c.EnumerateArray()
-                        .Where(b => GetString(b, "type") == "text")
-                        .Select(b => GetString(b, "text") ?? string.Empty));
-                else
-                    errorText = string.Empty;
-            }
-            else
-            {
-                errorText = string.Empty;
-            }
-
-            var category = McpFailureClassifier.Classify(errorText);
-            state.ToolCalls[key] = state.ToolCalls.TryGetValue(key, out var counts)
-                ? IncrementFailure(counts, category)
-                : IncrementFailure(new McpCallCounts(), category);
-            state.ToolFailures.Add((key, category, errorText));
+            RecordToolFailure(state, key, errorText);
         }
         return [];
+    }
+
+    private static bool TryGetFailedToolResult(
+        JsonElement block, ClaudeStreamState state, out string key, out string errorText)
+    {
+        key = string.Empty;
+        errorText = string.Empty;
+
+        if (GetString(block, "type") != "tool_result") return false;
+        if (!block.TryGetProperty("is_error", out var isErr) || isErr.ValueKind != JsonValueKind.True) return false;
+        var toolUseId = GetString(block, "tool_use_id");
+        if (toolUseId is null || !state.CountedToolUseIds.TryGetValue(toolUseId, out var countedKey)) return false;
+
+        key = countedKey;
+        errorText = ExtractToolResultErrorText(block);
+        return true;
+    }
+
+    private static string ExtractToolResultErrorText(JsonElement block)
+    {
+        if (!block.TryGetProperty(ContentProperty, out var c))
+            return string.Empty;
+
+        if (c.ValueKind == JsonValueKind.String)
+            return c.GetString() ?? string.Empty;
+
+        if (c.ValueKind == JsonValueKind.Array)
+            return string.Join("\n", c.EnumerateArray()
+                .Where(b => GetString(b, "type") == "text")
+                .Select(b => GetString(b, "text") ?? string.Empty));
+
+        return string.Empty;
+    }
+
+    private static void RecordToolFailure(ClaudeStreamState state, string key, string errorText)
+    {
+        var category = McpFailureClassifier.Classify(errorText);
+        state.ToolCalls[key] = state.ToolCalls.TryGetValue(key, out var counts)
+            ? IncrementFailure(counts, category)
+            : IncrementFailure(new McpCallCounts(), category);
+        state.ToolFailures.Add((key, category, errorText));
     }
 
     private static McpCallCounts IncrementFailure(McpCallCounts counts, McpFailureCategory category) =>

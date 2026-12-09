@@ -167,64 +167,21 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
         // (contents:read) so a misbehaving agent cannot push to a read-only brain.
         if (targetConfig.Settings.ContainsKey(ProviderSettingKeys.PrivateKeyBase64))
         {
-            (string token, DateTimeOffset expiresAt) vendResult;
-            if (brainReadOnly && providerKind == ProviderKind.Brain)
-            {
-                // Use the internal read-only path via PrepareAgentConfigsAsync with a single-item
-                // readOnlyConfigIds set, which calls GenerateTokenAsync(readOnly: true).
-                // NOTE (issue #3573): passing targetConfig.Id as repoConfigId is an accidental coupling —
-                // repoConfigId controls the critical-provider error path inside PrepareAgentConfigsAsync
-                // (a failure for the config whose Id == repoConfigId throws instead of degrading). Here
-                // it happens to be correct because we only pass a single config, but if PrepareAgentConfigsAsync
-                // is ever changed to use repoConfigId for permission scoping the brain config would be
-                // treated as the work repo. Consider introducing a dedicated low-level API that does not
-                // overload repoConfigId with this dual meaning.
-                var readOnlySet = new HashSet<string>(StringComparer.Ordinal) { targetConfig.Id };
-                var prepared = await _tokenVending.PrepareAgentConfigsAsync(
-                    [targetConfig], targetConfig.Id, ct, readOnlyConfigIds: readOnlySet);
-                if (prepared.Count == 0)
-                {
-                    _logger.Warning("Read-only brain token vending produced no token for job {JobId}; refusing the refresh", jobId);
-                    throw new HubException("read-only brain token unavailable");
-                }
-                var prepared0 = prepared[0];
-                if (!prepared0.Settings.TryGetValue(ProviderSettingKeys.Token, out var roToken)
-                    || string.IsNullOrEmpty(roToken))
-                {
-                    _logger.Warning("Read-only brain token vending produced no token for job {JobId}; refusing the refresh", jobId);
-                    throw new HubException("read-only brain token unavailable");
-                }
-                else
-                {
-                    var expiresAtStr = prepared0.Settings.TryGetValue(ProviderSettingKeys.TokenExpiresAt, out var ea) ? ea : null;
-                    vendResult = (roToken,
-                        expiresAtStr is not null && DateTimeOffset.TryParse(expiresAtStr, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out var parsed)
-                            ? parsed
-                            : DateTimeOffset.UtcNow.AddHours(1));
-                }
-            }
-            else
-            {
-                vendResult = await _tokenVending.GenerateAgentTokenAsync(targetConfig, ct, includeIssuePermission);
-            }
+            var (token, expiresAt) = await VendGitHubAppTokenAsync(
+                jobId, providerKind, targetConfig, ct, includeIssuePermission, brainReadOnly);
 
             _logger.Information("Token refreshed for job {JobId} (kind: {ProviderKind}), expires at {ExpiresAt}",
-                jobId, providerKind, vendResult.expiresAt);
+                jobId, providerKind, expiresAt);
 
-            return new TokenRefreshResponse { Token = vendResult.token, ExpiresAt = vendResult.expiresAt };
+            return new TokenRefreshResponse { Token = token, ExpiresAt = expiresAt };
         }
 
         // GitLab PAT / static token: return the access token directly (no vending needed)
         // Static tokens have no real expiry — fabricate a far-future sentinel so the
         // agent never attempts to refresh them.
-        if (targetConfig.Settings.TryGetValue(ProviderSettingKeys.AccessToken, out var accessToken)
-            && !string.IsNullOrWhiteSpace(accessToken))
-        {
-            _logger.Information("Returning static access token for job {JobId} (kind: {ProviderKind})",
-                jobId, providerKind);
-
-            return new TokenRefreshResponse { Token = accessToken, ExpiresAt = DateTimeOffset.UtcNow.AddHours(24) };
-        }
+        var staticAccessTokenResponse = TryBuildStaticAccessTokenResponse(jobId, providerKind, targetConfig);
+        if (staticAccessTokenResponse is not null)
+            return staticAccessTokenResponse;
 
         // Fallback: check if a pre-vended token already exists in settings.
         // This path is used for GitHub App short-lived tokens written into the 'token' setting
@@ -232,39 +189,124 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
         // agent can detect proximity to expiry and request a fresh token before the push.
         // Do NOT return a stale GitHub App token — throw so the agent gets an auth error
         // immediately (fail loud) instead of retrying with a token that will never work.
-        if (targetConfig.Settings.TryGetValue(ProviderSettingKeys.Token, out var existingToken)
-            && !string.IsNullOrWhiteSpace(existingToken))
-        {
-            // Check whether the token is already expired (or will expire within the renewal buffer).
-            // If so, this fallback branch cannot produce a valid token — throw so callers are forced
-            // to acquire a fresh one rather than silently retrying with a stale credential.
-            //
-            // IMPORTANT: The TryGetValue and TryParse checks are intentionally separated.
-            // If the key is present but the value is unparseable (e.g. a Unix-epoch integer,
-            // empty/whitespace, or locale-formatted date), we must throw rather than fall through
-            // to the "no expiry metadata" static-token branch — otherwise an already-expired
-            // GitHub App token would be returned with a fabricated 24 h sentinel, silently
-            // reintroducing the stale-token bug this fix was designed to eliminate. (CRITICAL fix)
-            if (targetConfig.Settings.TryGetValue(ProviderSettingKeys.TokenExpiresAt, out var expiresAtStr))
-                return ValidatePreVendedToken(jobId, providerKind, existingToken, expiresAtStr);
-
-            // No expiry metadata — this is a genuinely static token (e.g., a personal access
-            // token stored directly in the provider config). Return it with a far-future sentinel.
-            // TODO [WARNING]: This branch is also reachable for GitHub App dispatch tokens written by
-            // older dispatch code that does not include 'tokenExpiresAt'. In that case, an already-stale
-            // short-lived GitHub App token would be returned with a 24h far-future sentinel, silently
-            // reintroducing the original bug for in-flight jobs dispatched before this fix was deployed.
-            // Mitigation: check the provider type (GitHub App vs. static) when TokenExpiresAt is absent
-            // and throw for GitHub App-typed providers instead of returning a sentinel. (SecurityReviewer)
-            _logger.Information("Returning static token for job {JobId} (kind: {ProviderKind}) (no expiry metadata)",
-                jobId, providerKind);
-
-            return new TokenRefreshResponse { Token = existingToken, ExpiresAt = DateTimeOffset.UtcNow.AddHours(24) };
-        }
+        var preVendedResponse = TryBuildPreVendedTokenResponse(jobId, providerKind, targetConfig);
+        if (preVendedResponse is not null)
+            return preVendedResponse;
 
         _logger.Warning("Provider config for job {JobId} (kind: {ProviderKind}) has no supported authentication method", jobId, providerKind);
         throw new HubException($"Provider config for job {jobId} (kind: {providerKind}) has no supported authentication method. " +
             "Expected 'privateKeyBase64' (GitHub App), 'accessToken' (GitLab PAT), or 'token'.");
+    }
+
+    private async Task<(string token, DateTimeOffset expiresAt)> VendGitHubAppTokenAsync(
+        string jobId, ProviderKind providerKind, ProviderConfig targetConfig, CancellationToken ct,
+        bool includeIssuePermission, bool brainReadOnly)
+    {
+        if (brainReadOnly && providerKind == ProviderKind.Brain)
+            return await VendReadOnlyBrainTokenAsync(jobId, targetConfig, ct);
+
+        return await _tokenVending.GenerateAgentTokenAsync(targetConfig, ct, includeIssuePermission);
+    }
+
+    /// <summary>
+    /// Vends a <c>contents:read</c> token for a read-only brain through
+    /// <c>PrepareAgentConfigsAsync</c>'s single-item <c>readOnlyConfigIds</c> path.
+    /// </summary>
+    private async Task<(string token, DateTimeOffset expiresAt)> VendReadOnlyBrainTokenAsync(
+        string jobId, ProviderConfig targetConfig, CancellationToken ct)
+    {
+        // Use the internal read-only path via PrepareAgentConfigsAsync with a single-item
+        // readOnlyConfigIds set, which calls GenerateTokenAsync(readOnly: true).
+        // NOTE (issue #3573): passing targetConfig.Id as repoConfigId is an accidental coupling —
+        // repoConfigId controls the critical-provider error path inside PrepareAgentConfigsAsync
+        // (a failure for the config whose Id == repoConfigId throws instead of degrading). Here
+        // it happens to be correct because we only pass a single config, but if PrepareAgentConfigsAsync
+        // is ever changed to use repoConfigId for permission scoping the brain config would be
+        // treated as the work repo. Consider introducing a dedicated low-level API that does not
+        // overload repoConfigId with this dual meaning.
+        var readOnlySet = new HashSet<string>(StringComparer.Ordinal) { targetConfig.Id };
+        var prepared = await _tokenVending.PrepareAgentConfigsAsync(
+            [targetConfig], targetConfig.Id, ct, readOnlyConfigIds: readOnlySet);
+        if (prepared.Count == 0)
+        {
+            _logger.Warning("Read-only brain token vending produced no token for job {JobId}; refusing the refresh", jobId);
+            throw new HubException("read-only brain token unavailable");
+        }
+
+        var prepared0 = prepared[0];
+        if (!prepared0.Settings.TryGetValue(ProviderSettingKeys.Token, out var roToken)
+            || string.IsNullOrEmpty(roToken))
+        {
+            _logger.Warning("Read-only brain token vending produced no token for job {JobId}; refusing the refresh", jobId);
+            throw new HubException("read-only brain token unavailable");
+        }
+
+        var expiresAtStr = prepared0.Settings.TryGetValue(ProviderSettingKeys.TokenExpiresAt, out var ea) ? ea : null;
+        var expiresAt = expiresAtStr is not null
+            && DateTimeOffset.TryParse(expiresAtStr, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
+                ? parsed
+                : DateTimeOffset.UtcNow.AddHours(1);
+
+        return (roToken, expiresAt);
+    }
+
+    /// <summary>
+    /// Returns a 24 h-sentinel response for a static GitLab PAT / personal access token stored under
+    /// <c>accessToken</c>, or null when there is none.
+    /// </summary>
+    private TokenRefreshResponse? TryBuildStaticAccessTokenResponse(
+        string jobId, ProviderKind providerKind, ProviderConfig targetConfig)
+    {
+        if (!targetConfig.Settings.TryGetValue(ProviderSettingKeys.AccessToken, out var accessToken)
+            || string.IsNullOrWhiteSpace(accessToken))
+        {
+            return null;
+        }
+
+        _logger.Information("Returning static access token for job {JobId} (kind: {ProviderKind})",
+            jobId, providerKind);
+
+        return new TokenRefreshResponse { Token = accessToken, ExpiresAt = DateTimeOffset.UtcNow.AddHours(24) };
+    }
+
+    /// <summary>
+    /// Returns a response for a pre-vended <c>token</c> setting (validating a known expiry), or null
+    /// when there is no token. Throws when a present expiry is malformed or the token is expired.
+    /// </summary>
+    private TokenRefreshResponse? TryBuildPreVendedTokenResponse(
+        string jobId, ProviderKind providerKind, ProviderConfig targetConfig)
+    {
+        if (!targetConfig.Settings.TryGetValue(ProviderSettingKeys.Token, out var existingToken)
+            || string.IsNullOrWhiteSpace(existingToken))
+        {
+            return null;
+        }
+
+        // Check whether the token is already expired (or will expire within the renewal buffer).
+        // If so, this fallback branch cannot produce a valid token — throw so callers are forced
+        // to acquire a fresh one rather than silently retrying with a stale credential.
+        //
+        // IMPORTANT: The TryGetValue and TryParse checks are intentionally separated.
+        // If the key is present but the value is unparseable (e.g. a Unix-epoch integer,
+        // empty/whitespace, or locale-formatted date), we must throw rather than fall through
+        // to the "no expiry metadata" static-token branch — otherwise an already-expired
+        // GitHub App token would be returned with a fabricated 24 h sentinel, silently
+        // reintroducing the stale-token bug this fix was designed to eliminate. (CRITICAL fix)
+        if (targetConfig.Settings.TryGetValue(ProviderSettingKeys.TokenExpiresAt, out var expiresAtStr))
+            return ValidatePreVendedToken(jobId, providerKind, existingToken, expiresAtStr);
+
+        // No expiry metadata — this is a genuinely static token (e.g., a personal access
+        // token stored directly in the provider config). Return it with a far-future sentinel.
+        // TODO [WARNING]: This branch is also reachable for GitHub App dispatch tokens written by
+        // older dispatch code that does not include 'tokenExpiresAt'. In that case, an already-stale
+        // short-lived GitHub App token would be returned with a 24h far-future sentinel, silently
+        // reintroducing the original bug for in-flight jobs dispatched before this fix was deployed.
+        // Mitigation: check the provider type (GitHub App vs. static) when TokenExpiresAt is absent
+        // and throw for GitHub App-typed providers instead of returning a sentinel. (SecurityReviewer)
+        _logger.Information("Returning static token for job {JobId} (kind: {ProviderKind}) (no expiry metadata)",
+            jobId, providerKind);
+
+        return new TokenRefreshResponse { Token = existingToken, ExpiresAt = DateTimeOffset.UtcNow.AddHours(24) };
     }
 
     /// <summary>

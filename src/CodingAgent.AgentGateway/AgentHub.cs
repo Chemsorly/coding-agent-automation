@@ -198,14 +198,7 @@ public sealed partial class AgentHub : Hub<IAgentHubClient>, IAgentHub
         ArgumentNullException.ThrowIfNull(message);
 
         // Security: verify caller owns this agentId (prevents heartbeat spoofing)
-        var callerAgent = _facade.GetByConnectionId(Context.ConnectionId);
-        if (callerAgent is null || !string.Equals(callerAgent.AgentId.Value, message.AgentId.Value, StringComparison.Ordinal))
-        {
-            _logger.Warning(
-                "Heartbeat rejected — caller connection {ConnectionId} does not own agent {AgentId}",
-                Context.ConnectionId, SanitizeForLog(message.AgentId.Value));
-            return;
-        }
+        if (!IsCallerOwner(message)) return;
 
         _facade.UpdateHeartbeat(message.AgentId, message.Timestamp);
 
@@ -213,55 +206,111 @@ public sealed partial class AgentHub : Hub<IAgentHubClient>, IAgentHub
         // When CurrentStep is null the agent considers itself idle (job done locally) —
         // don't reset the clock so the progress timeout can still detect stuck-in-Busy (#788).
         if (message.CurrentStep is not null)
+            await HandleReportedStepAsync(message);
+    }
+
+    /// <summary>
+    /// True when the caller connection owns <paramref name="message"/>'s agent id; logs and returns
+    /// false otherwise. Rejects heartbeat spoofing.
+    /// </summary>
+    private bool IsCallerOwner(HeartbeatMessage message)
+    {
+        var callerAgent = _facade.GetByConnectionId(Context.ConnectionId);
+        if (callerAgent is not null
+            && string.Equals(callerAgent.AgentId.Value, message.AgentId.Value, StringComparison.Ordinal))
         {
-            var agent = await _facade.GetByAgentIdAsync(message.AgentId, Context.ConnectionAborted);
-            if (agent?.ActiveJobId is not null)
-            {
-                var run = _facade.GetRun(agent.ActiveJobId);
-
-                // The agent is mid-run but the API has no run record for it — Redis lost its data while
-                // the agent stayed connected. Nothing rebuilds the run except the agent registering
-                // again with its active job, so close the connection to make it do so. A terminal step
-                // is left alone: a finishing agent must not get its run recreated.
-                if (run is null
-                    && !message.CurrentStep.Value.IsTerminal()
-                    && await IsRestorableRunAsync(agent, Context.ConnectionAborted))
-                {
-                    _logger.Warning(
-                        "Heartbeat from agent {AgentId}: active job {JobId} has no run record, closing the connection so the agent re-registers and the run is restored",
-                        message.AgentId.Value, agent.ActiveJobId);
-                    CloseConnectionSoAgentReRegisters();
-                    return;
-                }
-
-                // A step report sent while the hub was disconnected is lost, and a restored run starts at the step it registered
-                // with. The heartbeat carries the agent's real step, so correct the run here.
-                if (run is not null
-                    && run.CurrentStep != message.CurrentStep
-                    && !message.CurrentStep.Value.IsTerminal()
-                    && !run.CurrentStep.IsTerminal())
-                {
-                    _logger.Information(
-                        "Heartbeat from agent {AgentId}: job {JobId} is at {RunStep} but the agent reports {AgentStep}, correcting the run",
-                        message.AgentId.Value, agent.ActiveJobId, run.CurrentStep, message.CurrentStep.Value);
-                    var correctedAt = message.Timestamp <= DateTimeOffset.UtcNow ? message.Timestamp : DateTimeOffset.UtcNow;
-                    _lifecycleService.HandleStepTransition((JobId)agent.ActiveJobId, message.CurrentStep.Value, correctedAt, null);
-                    return;
-                }
-
-                if (run is not null && run.CurrentStep == message.CurrentStep)
-                {
-                    // Clamp to server time to prevent a misbehaving agent from sending far-future timestamps
-                    var clampedTimestamp = message.Timestamp <= DateTimeOffset.UtcNow
-                        ? message.Timestamp
-                        : DateTimeOffset.UtcNow;
-                    run.LastStepChangeAt = clampedTimestamp;
-
-                    // Persist progress to DB for cross-replica timeout enforcement (throttled)
-                    _ = _facade.TouchLastProgressAsync(agent.ActiveJobId, clampedTimestamp, CancellationToken.None);
-                }
-            }
+            return true;
         }
+
+        _logger.Warning(
+            "Heartbeat rejected — caller connection {ConnectionId} does not own agent {AgentId}",
+            Context.ConnectionId, SanitizeForLog(message.AgentId.Value));
+        return false;
+    }
+
+    /// <summary>
+    /// Applies a reported pipeline step to the agent's active run: restores a missing run by closing
+    /// the connection, corrects a mismatched non-terminal step, or refreshes the progress clock.
+    /// </summary>
+    private async Task HandleReportedStepAsync(HeartbeatMessage message)
+    {
+        var agent = await _facade.GetByAgentIdAsync(message.AgentId, Context.ConnectionAborted);
+        if (agent is null || agent.ActiveJobId is null) return;
+
+        var jobId = agent.ActiveJobId;
+        var run = _facade.GetRun(jobId);
+
+        if (await TryRestoreRunIfMissingAsync(agent, jobId, run, message)) return;
+        if (TryCorrectRunStep(jobId, run, message)) return;
+        if (run is not null && run.CurrentStep == message.CurrentStep)
+            RefreshStepProgress(jobId, run, message);
+    }
+
+    /// <summary>
+    /// When the agent is mid-run but the API has no run record, closes the connection so the agent
+    /// re-registers and the run is rebuilt. Returns true when the connection was closed.
+    /// </summary>
+    private async Task<bool> TryRestoreRunIfMissingAsync(
+        AgentEntry agent, string jobId, PipelineRun? run, HeartbeatMessage message)
+    {
+        // The agent is mid-run but the API has no run record for it — Redis lost its data while
+        // the agent stayed connected. Nothing rebuilds the run except the agent registering
+        // again with its active job, so close the connection to make it do so. A terminal step
+        // is left alone: a finishing agent must not get its run recreated.
+        if (run is not null || message.CurrentStep!.Value.IsTerminal())
+            return false;
+
+        if (!await IsRestorableRunAsync(agent, Context.ConnectionAborted))
+            return false;
+
+        _logger.Warning(
+            "Heartbeat from agent {AgentId}: active job {JobId} has no run record, closing the connection so the agent re-registers and the run is restored",
+            message.AgentId.Value, jobId);
+        CloseConnectionSoAgentReRegisters();
+        return true;
+    }
+
+    /// <summary>
+    /// Corrects the run's current step when the agent reports a different non-terminal step while the
+    /// run is not already terminal. Returns true when the run step was corrected.
+    /// </summary>
+    private bool TryCorrectRunStep(
+        string jobId, PipelineRun? run, HeartbeatMessage message)
+    {
+        // A step report sent while the hub was disconnected is lost, and a restored run starts at the step it registered
+        // with. The heartbeat carries the agent's real step, so correct the run here.
+        if (run is null) return false;
+
+        var reportedStep = message.CurrentStep!.Value;
+        if (run.CurrentStep == reportedStep
+            || reportedStep.IsTerminal()
+            || run.CurrentStep.IsTerminal())
+        {
+            return false;
+        }
+
+        _logger.Information(
+            "Heartbeat from agent {AgentId}: job {JobId} is at {RunStep} but the agent reports {AgentStep}, correcting the run",
+            message.AgentId.Value, jobId, run.CurrentStep, reportedStep);
+        var correctedAt = message.Timestamp <= DateTimeOffset.UtcNow ? message.Timestamp : DateTimeOffset.UtcNow;
+        _lifecycleService.HandleStepTransition((JobId)jobId, reportedStep, correctedAt, null);
+        return true;
+    }
+
+    /// <summary>
+    /// Refreshes the run's last-step-change clock and persists progress for cross-replica timeout
+    /// enforcement, clamping a far-future agent timestamp to server time.
+    /// </summary>
+    private void RefreshStepProgress(string jobId, PipelineRun run, HeartbeatMessage message)
+    {
+        // Clamp to server time to prevent a misbehaving agent from sending far-future timestamps
+        var clampedTimestamp = message.Timestamp <= DateTimeOffset.UtcNow
+            ? message.Timestamp
+            : DateTimeOffset.UtcNow;
+        run.LastStepChangeAt = clampedTimestamp;
+
+        // Persist progress to DB for cross-replica timeout enforcement (throttled)
+        _ = _facade.TouchLastProgressAsync(jobId, clampedTimestamp, CancellationToken.None);
     }
 
     // ── Shared private helpers ──────────────────────────────────────────
