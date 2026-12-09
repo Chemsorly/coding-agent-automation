@@ -1,5 +1,6 @@
 using CodingAgent.Api.Dispatch;
 using CodingAgent.Infrastructure.Persistence;
+using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Orchestration;
 using CodingAgent.Pipeline;
@@ -194,23 +195,7 @@ public static class WorkItemQueryEndpoints
         var cutoff = DateTimeOffset.UtcNow.AddSeconds(-olderThanSeconds);
 
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var active = db.WorkItems
-            .AsNoTracking()
-            .Where(w => (w.Status == WorkItemStatus.Dispatched || w.Status == WorkItemStatus.Running)
-                     && (w.DispatchedAt < cutoff
-                         // Fallback for items where DispatchedAt is null (e.g., claim write failed):
-                         // use CreatedAt so they are not permanently invisible to timeout enforcement.
-                         // 1C-001: NULL < cutoff evaluates to NULL (falsy) in SQL, excluding these rows.
-                         // TODO [WARNING]: This fallback uses olderThanSeconds (TimeoutCanaryMinAgeSeconds=60s)
-                         // as the CreatedAt cutoff, but the reconciliation loop's grace window is
-                         // NullDispatchedAtGraceWindowSeconds (default 3600s). The query therefore
-                         // over-fetches null-DispatchedAt items (those aged 60s–3600s are returned but
-                         // immediately skipped by the loop's grace-window check), creating up to 60× more
-                         // API traffic than necessary. The fallback cutoff should use
-                         // NullDispatchedAtGraceWindowSeconds rather than olderThanSeconds, or the loop
-                         // should explicitly document that it expects and discards within-grace items.
-                         // (Correctness review [WARNING])
-                         || (w.DispatchedAt == null && w.CreatedAt < cutoff)));
+        var active = FilterActiveOlderThan(db.WorkItems.AsNoTracking(), cutoff);
         // Optional project scope (not passed by reconciliation). ProjectId is a uuid column; parse the
         // switcher's Guid-string id before comparing. A scope that is not a GUID matches nothing.
         if (!string.IsNullOrEmpty(projectId))
@@ -268,34 +253,67 @@ public static class WorkItemQueryEndpoints
 
         // Enrich with live pipeline step from the in-memory run service when available.
         // runService may be null in test scenarios that construct the handler directly without DI.
-        if (runService is not null)
-        {
-            try
-            {
-                for (var i = 0; i < dtos.Count; i++)
-                {
-                    // TODO: The explicit cast (RunId) calls ArgumentException.ThrowIfNullOrEmpty internally.
-                    // Guid.ToString() is always non-null/non-empty, so this is safe in practice, but if
-                    // ActiveWorkItemDto.Id ever becomes nullable (Guid?) the cast would throw instead of
-                    // skipping enrichment. Consider using new RunId(dtos[i].Id.ToString()) for clarity.
-                    var liveRun = runService.GetRun((RunId)dtos[i].Id.ToString());
-                    if (liveRun is not null)
-                        dtos[i] = dtos[i] with { CurrentStep = liveRun.CurrentStep };
-                }
-            }
-            catch (RedisException ex)
-            {
-                // The rows come from Postgres; the live step is optional, so Redis being down must not fail this read.
-                Log.Warning(ex, "GetActiveWorkItems: Redis unavailable, returning {Count} work items without the live step", dtos.Count);
-            }
-            catch (RedisTimeoutException ex)
-            {
-                // RedisTimeoutException derives from TimeoutException, not RedisException: a stalled Redis needs its own catch.
-                Log.Warning(ex, "GetActiveWorkItems: Redis timed out, returning {Count} work items without the live step", dtos.Count);
-            }
-        }
+        EnrichWithCurrentStep(dtos, runService);
 
         return TypedResults.Ok((IReadOnlyList<ActiveWorkItemDto>)dtos);
+    }
+
+    /// <summary>
+    /// The active WorkItems (Dispatched/Running) whose dispatch is older than <paramref name="cutoff"/>.
+    /// Kept as one EF-translatable expression tree; items with a null <c>DispatchedAt</c> fall back to
+    /// <c>CreatedAt</c> so they are not permanently invisible to timeout enforcement.
+    /// </summary>
+    private static IQueryable<WorkItemEntity> FilterActiveOlderThan(IQueryable<WorkItemEntity> query, DateTimeOffset cutoff)
+    {
+        // Fallback for items where DispatchedAt is null (e.g., claim write failed): use CreatedAt so they
+        // are not permanently invisible to timeout enforcement.
+        // 1C-001: NULL < cutoff evaluates to NULL (falsy) in SQL, excluding these rows.
+        // TODO [WARNING]: This fallback uses olderThanSeconds (TimeoutCanaryMinAgeSeconds=60s)
+        // as the CreatedAt cutoff, but the reconciliation loop's grace window is
+        // NullDispatchedAtGraceWindowSeconds (default 3600s). The query therefore
+        // over-fetches null-DispatchedAt items (those aged 60s–3600s are returned but
+        // immediately skipped by the loop's grace-window check), creating up to 60× more
+        // API traffic than necessary. The fallback cutoff should use
+        // NullDispatchedAtGraceWindowSeconds rather than olderThanSeconds, or the loop
+        // should explicitly document that it expects and discards within-grace items.
+        // (Correctness review [WARNING])
+        return query.Where(w => (w.Status == WorkItemStatus.Dispatched || w.Status == WorkItemStatus.Running)
+                     && (w.DispatchedAt < cutoff
+                         || (w.DispatchedAt == null && w.CreatedAt < cutoff)));
+    }
+
+    /// <summary>
+    /// Replaces each row with its live pipeline step when the in-memory run service is available.
+    /// Redis being unavailable must not fail this read: the rows come from Postgres and the step is
+    /// optional, so a Redis failure stops enrichment and returns the rows without the live step.
+    /// </summary>
+    private static void EnrichWithCurrentStep(List<ActiveWorkItemDto> dtos, IOrchestratorRunService? runService)
+    {
+        if (runService is null) return;
+
+        try
+        {
+            for (var i = 0; i < dtos.Count; i++)
+            {
+                // TODO: The explicit cast (RunId) calls ArgumentException.ThrowIfNullOrEmpty internally.
+                // Guid.ToString() is always non-null/non-empty, so this is safe in practice, but if
+                // ActiveWorkItemDto.Id ever becomes nullable (Guid?) the cast would throw instead of
+                // skipping enrichment. Consider using new RunId(dtos[i].Id.ToString()) for clarity.
+                var liveRun = runService.GetRun((RunId)dtos[i].Id.ToString());
+                if (liveRun is not null)
+                    dtos[i] = dtos[i] with { CurrentStep = liveRun.CurrentStep };
+            }
+        }
+        catch (RedisException ex)
+        {
+            // The rows come from Postgres; the live step is optional, so Redis being down must not fail this read.
+            Log.Warning(ex, "GetActiveWorkItems: Redis unavailable, returning {Count} work items without the live step", dtos.Count);
+        }
+        catch (RedisTimeoutException ex)
+        {
+            // RedisTimeoutException derives from TimeoutException, not RedisException: a stalled Redis needs its own catch.
+            Log.Warning(ex, "GetActiveWorkItems: Redis timed out, returning {Count} work items without the live step", dtos.Count);
+        }
     }
 
     // ── GET /staleness ─────────────────────────────────────────────────────

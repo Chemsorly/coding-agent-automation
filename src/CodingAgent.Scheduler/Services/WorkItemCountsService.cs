@@ -72,10 +72,7 @@ public sealed class WorkItemCountsService : BackgroundService
         // Only the first-registered callback wins (Interlocked.CompareExchange guard in
         // RegisterWorkItemsByStatusCallback), which is correct: regardless of which replica registered
         // first, its callback will return empty measurements when that replica is not the leader.
-        WorkDistributionTelemetry.RegisterWorkItemsByStatusCallback(
-            () => _leaderGate is null || _leaderGate.IsLeader
-                ? Volatile.Read(ref _cachedMeasurements)
-                : Enumerable.Empty<Measurement<long>>());
+        WorkDistributionTelemetry.RegisterWorkItemsByStatusCallback(WorkItemsByStatusMeasurements);
 
         // Register agent gauge callbacks.
         // Only the first-registered callback wins (Interlocked.CompareExchange guard in
@@ -84,40 +81,55 @@ public sealed class WorkItemCountsService : BackgroundService
         // The sentinel-field pattern: emit nothing before the first successful poll (null cached
         // value) and nothing when not the leader.
         PipelineTelemetry.RegisterAgentGaugeCallbacks(
-            activeJobsCallback: () =>
-            {
-                if (!(_leaderGate is null || _leaderGate.IsLeader)) return [];
-                var counts = Volatile.Read(ref _cachedAgentCounts);
-                return counts is null ? [] : [new Measurement<long>(counts.Busy)];
-            },
-            totalConnectionsCallback: () =>
-            {
-                if (!(_leaderGate is null || _leaderGate.IsLeader)) return [];
-                var counts = Volatile.Read(ref _cachedAgentCounts);
-                return counts is null ? [] : [new Measurement<long>(counts.Total)];
-            });
+            activeJobsCallback: ActiveJobsMeasurements,
+            totalConnectionsCallback: TotalConnectionsMeasurements);
 
         WorkDistributionTelemetry.RegisterCredentialPoolGaugeCallbacks(
-            availableCallback: () =>
-            {
-                if (!(_leaderGate is null || _leaderGate.IsLeader)) return [];
-                var counts = Volatile.Read(ref _cachedCredentialPoolCounts);
-                return counts is null ? [] : [new Measurement<int>(counts.Available,
-                    new KeyValuePair<string, object?>("pool", "kiro"))];
-            },
-            claimedCallback: () =>
-            {
-                if (!(_leaderGate is null || _leaderGate.IsLeader)) return [];
-                var counts = Volatile.Read(ref _cachedCredentialPoolCounts);
-                return counts is null ? [] : [new Measurement<int>(counts.Claimed,
-                    new KeyValuePair<string, object?>("pool", "kiro"))];
-            });
+            availableCallback: CredentialPoolAvailableMeasurements,
+            claimedCallback: CredentialPoolClaimedMeasurements);
 
         // Spec 057: the agent capacity gauges (leader-gated inside the callbacks).
         WorkDistributionTelemetry.RegisterAgentCapacityCallbacks(RunningMeasurements, LimitMeasurements);
 
         // Spec 056: the paused-credential gauge (leader-gated inside the callback).
         PipelineTelemetry.RegisterAgentCredentialCallbacks(CredentialPausedMeasurements);
+    }
+
+    private bool CurrentReplicaIsLeader() => _leaderGate is null || _leaderGate.IsLeader;
+
+    private IEnumerable<Measurement<long>> WorkItemsByStatusMeasurements() =>
+        CurrentReplicaIsLeader()
+            ? Volatile.Read(ref _cachedMeasurements)
+            : Enumerable.Empty<Measurement<long>>();
+
+    private IEnumerable<Measurement<long>> ActiveJobsMeasurements()
+    {
+        if (!CurrentReplicaIsLeader()) return [];
+        var counts = Volatile.Read(ref _cachedAgentCounts);
+        return counts is null ? [] : [new Measurement<long>(counts.Busy)];
+    }
+
+    private IEnumerable<Measurement<long>> TotalConnectionsMeasurements()
+    {
+        if (!CurrentReplicaIsLeader()) return [];
+        var counts = Volatile.Read(ref _cachedAgentCounts);
+        return counts is null ? [] : [new Measurement<long>(counts.Total)];
+    }
+
+    private IEnumerable<Measurement<int>> CredentialPoolAvailableMeasurements()
+    {
+        if (!CurrentReplicaIsLeader()) return [];
+        var counts = Volatile.Read(ref _cachedCredentialPoolCounts);
+        return counts is null ? [] : [new Measurement<int>(counts.Available,
+            new KeyValuePair<string, object?>("pool", "kiro"))];
+    }
+
+    private IEnumerable<Measurement<int>> CredentialPoolClaimedMeasurements()
+    {
+        if (!CurrentReplicaIsLeader()) return [];
+        var counts = Volatile.Read(ref _cachedCredentialPoolCounts);
+        return counts is null ? [] : [new Measurement<int>(counts.Claimed,
+            new KeyValuePair<string, object?>("pool", "kiro"))];
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)

@@ -378,80 +378,124 @@ public sealed partial class TokenVendingService : ITokenVendingService
         var result = new List<ProviderConfig>(configs.Count);
 
         foreach (var config in configs)
-        {
-            // Any config with privateKeyBase64 needs a short-lived token replacement
-            // (repo, brain repo, pipeline provider — all may use GitHub App auth)
-            if (config.Settings.ContainsKey(ProviderSettingKeys.PrivateKeyBase64))
-            {
-                try
-                {
-                    // A config listed in readOnlyConfigIds gets a contents:read token (e.g. a
-                    // read-only brain). Everything else about the config is unchanged — it is NOT
-                    // marked clone-only; secrets and setup steps are preserved.
-                    var isReadOnly = readOnlyConfigIds is not null && readOnlyConfigIds.Contains(config.Id);
-                    var (token, expiresAt) = isReadOnly
-                        ? await GenerateTokenAsync(config, readOnly: true, includeIssuePermission: false, ct)
-                        : await GenerateAgentTokenAsync(config, ct, includeIssuePermission);
-
-                    var clonedSettings = new Dictionary<string, string>(config.Settings);
-                    clonedSettings.Remove(ProviderSettingKeys.PrivateKeyBase64);
-                    clonedSettings[ProviderSettingKeys.Token] = token;
-                    clonedSettings[ProviderSettingKeys.TokenExpiresAt] = expiresAt.ToString("O");
-
-                    result.Add(CloneWithSettings(config, clonedSettings));
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    // Critical provider: primary work repo must have valid credentials.
-                    // OperationCanceledException is excluded from this catch so that a
-                    // caller cancellation is not laundered into an "Aborting dispatch" error —
-                    // a client timeout is not a token-generation failure.
-                    // TODO: Issue provider configs are not passed to this method (handled separately in PrepareIssueContextAsync).
-                    //       If issue provider configs are ever added to this path, extend this check to treat them as critical.
-                    if (config.Id == repoConfigId)
-                    {
-                        _logger.Error(ex, "Token generation failed for critical provider {ConfigId} ({DisplayName}). Aborting dispatch.",
-                            config.Id, config.DisplayName);
-                        throw new InvalidOperationException(
-                            $"Token generation failed for critical provider '{config.DisplayName}' (ID: {config.Id}): {ex.Message}", ex);
-                    }
-
-                    // Non-critical provider (brain, pipeline, additional repos): degrade gracefully
-                    // on genuine token-generation failures (invalid PEM, network error, HTTP 5xx).
-                    // OperationCanceledException is NOT caught here — cancellation propagates so that
-                    // a torn-down request does not yield a partial config list.
-                    _logger.Warning(ex, "Failed to generate token for config {ConfigId} ({DisplayName}), stripping private key only",
-                        config.Id, config.DisplayName);
-
-                    var clonedSettings = new Dictionary<string, string>(config.Settings);
-                    clonedSettings.Remove(ProviderSettingKeys.PrivateKeyBase64);
-
-                    result.Add(CloneWithSettings(config, clonedSettings));
-                }
-            }
-            else
-            {
-                // Clone non-GitHub-App configs as-is (strip any private keys)
-                var clonedSettings = new Dictionary<string, string>(config.Settings);
-                clonedSettings.Remove(ProviderSettingKeys.PrivateKeyBase64);
-
-                // GitLab: copy AccessToken to standard token key for agent consumption.
-                // KNOWN LIMITATION: The GitLab access token is passed through in plaintext.
-                // Unlike GitHub App tokens (which are short-lived and scoped), GitLab PATs are
-                // long-lived. Recommend using short-lived project access tokens (max 1-day expiry)
-                // to minimize exposure if an agent is compromised.
-                if (clonedSettings.TryGetValue(ProviderSettingKeys.AccessToken, out var accessToken)
-                    && !string.IsNullOrWhiteSpace(accessToken))
-                {
-                    clonedSettings[ProviderSettingKeys.Token] = accessToken;
-                    clonedSettings.Remove(ProviderSettingKeys.AccessToken);
-                }
-
-                result.Add(CloneWithSettings(config, clonedSettings));
-            }
-        }
+            result.Add(await PrepareOneConfigAsync(config, repoConfigId, includeIssuePermission, readOnlyConfigIds, ct));
 
         return result.AsReadOnly();
+    }
+
+    /// <summary>
+    /// Prepares one config: a GitHub App config gets a short-lived token, everything else is passed through.
+    /// </summary>
+    private async Task<ProviderConfig> PrepareOneConfigAsync(
+        ProviderConfig config,
+        string repoConfigId,
+        bool includeIssuePermission,
+        IReadOnlySet<string>? readOnlyConfigIds,
+        CancellationToken ct)
+    {
+        // Any config with privateKeyBase64 needs a short-lived token replacement
+        // (repo, brain repo, pipeline provider — all may use GitHub App auth)
+        if (!config.Settings.ContainsKey(ProviderSettingKeys.PrivateKeyBase64))
+            return PreparePassThroughConfig(config);
+
+        return await PrepareGitHubAppConfigAsync(config, repoConfigId, includeIssuePermission, readOnlyConfigIds, ct);
+    }
+
+    private async Task<ProviderConfig> PrepareGitHubAppConfigAsync(
+        ProviderConfig config,
+        string repoConfigId,
+        bool includeIssuePermission,
+        IReadOnlySet<string>? readOnlyConfigIds,
+        CancellationToken ct)
+    {
+        try
+        {
+            // A config listed in readOnlyConfigIds gets a contents:read token (e.g. a
+            // read-only brain). Everything else about the config is unchanged — it is NOT
+            // marked clone-only; secrets and setup steps are preserved.
+            var isReadOnly = readOnlyConfigIds is not null && readOnlyConfigIds.Contains(config.Id);
+            var (token, expiresAt) = await VendConfigTokenAsync(config, isReadOnly, includeIssuePermission, ct);
+
+            var clonedSettings = new Dictionary<string, string>(config.Settings);
+            clonedSettings.Remove(ProviderSettingKeys.PrivateKeyBase64);
+            clonedSettings[ProviderSettingKeys.Token] = token;
+            clonedSettings[ProviderSettingKeys.TokenExpiresAt] = expiresAt.ToString("O");
+
+            return CloneWithSettings(config, clonedSettings);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Critical provider: primary work repo must have valid credentials.
+            // OperationCanceledException is excluded from this catch so that a
+            // caller cancellation is not laundered into an "Aborting dispatch" error —
+            // a client timeout is not a token-generation failure.
+            // TODO: Issue provider configs are not passed to this method (handled separately in PrepareIssueContextAsync).
+            //       If issue provider configs are ever added to this path, extend this check to treat them as critical.
+            if (config.Id == repoConfigId)
+            {
+                _logger.Error(ex, "Token generation failed for critical provider {ConfigId} ({DisplayName}). Aborting dispatch.",
+                    config.Id, config.DisplayName);
+                throw new InvalidOperationException(
+                    $"Token generation failed for critical provider '{config.DisplayName}' (ID: {config.Id}): {ex.Message}", ex);
+            }
+
+            // Non-critical provider (brain, pipeline, additional repos): degrade gracefully
+            // on genuine token-generation failures (invalid PEM, network error, HTTP 5xx).
+            // OperationCanceledException is NOT caught here — cancellation propagates so that
+            // a torn-down request does not yield a partial config list.
+            _logger.Warning(ex, "Failed to generate token for config {ConfigId} ({DisplayName}), stripping private key only",
+                config.Id, config.DisplayName);
+
+            var degradedSettings = new Dictionary<string, string>(config.Settings);
+            degradedSettings.Remove(ProviderSettingKeys.PrivateKeyBase64);
+
+            return CloneWithSettings(config, degradedSettings);
+        }
+    }
+
+    private async Task<(string token, DateTimeOffset expiresAt)> VendConfigTokenAsync(
+        ProviderConfig config,
+        bool isReadOnly,
+        bool includeIssuePermission,
+        CancellationToken ct)
+    {
+        return isReadOnly
+            ? await GenerateTokenAsync(config, readOnly: true, includeIssuePermission: false, ct)
+            : await GenerateAgentTokenAsync(config, ct, includeIssuePermission);
+    }
+
+    /// <summary>
+    /// Clones a non-GitHub-App config (GitLab PAT / static token), stripping any private key and
+    /// copying a GitLab access token to the standard token key.
+    /// </summary>
+    private static ProviderConfig PreparePassThroughConfig(ProviderConfig config)
+    {
+        // Clone non-GitHub-App configs as-is (strip any private keys)
+        var clonedSettings = new Dictionary<string, string>(config.Settings);
+        clonedSettings.Remove(ProviderSettingKeys.PrivateKeyBase64);
+
+        // GitLab: copy AccessToken to standard token key for agent consumption.
+        // KNOWN LIMITATION: The GitLab access token is passed through in plaintext.
+        // Unlike GitHub App tokens (which are short-lived and scoped), GitLab PATs are
+        // long-lived. Recommend using short-lived project access tokens (max 1-day expiry)
+        // to minimize exposure if an agent is compromised.
+        CopyAccessTokenToTokenKey(clonedSettings);
+
+        return CloneWithSettings(config, clonedSettings);
+    }
+
+    /// <summary>
+    /// Copies a GitLab <c>accessToken</c> to the standard <c>token</c> key and removes the former.
+    /// Used by both the write-token and the read-only-clone preparation paths.
+    /// </summary>
+    private static void CopyAccessTokenToTokenKey(Dictionary<string, string> settings)
+    {
+        if (settings.TryGetValue(ProviderSettingKeys.AccessToken, out var accessToken)
+            && !string.IsNullOrWhiteSpace(accessToken))
+        {
+            settings[ProviderSettingKeys.Token] = accessToken;
+            settings.Remove(ProviderSettingKeys.AccessToken);
+        }
     }
 
     /// <inheritdoc />
@@ -471,12 +515,7 @@ public sealed partial class TokenVendingService : ITokenVendingService
             if (!config.Settings.ContainsKey(ProviderSettingKeys.PrivateKeyBase64))
             {
                 var ownSettings = new Dictionary<string, string>(config.Settings);
-                if (ownSettings.TryGetValue(ProviderSettingKeys.AccessToken, out var accessToken)
-                    && !string.IsNullOrWhiteSpace(accessToken))
-                {
-                    ownSettings[ProviderSettingKeys.Token] = accessToken;
-                    ownSettings.Remove(ProviderSettingKeys.AccessToken);
-                }
+                CopyAccessTokenToTokenKey(ownSettings);
 
                 result.Add(CloneWithSettings(config, ownSettings, cloneOnly: true));
                 continue;
