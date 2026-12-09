@@ -115,7 +115,7 @@ public class BasepathNavigationTests : BunitContext
             .ReturnsAsync(new List<AgentEntryDto>());
 
         var mockWorkItems = new Mock<CodingAgent.Web.Ui.IUiWorkItemClient>();
-        mockWorkItems.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+        mockWorkItems.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<PendingWorkItemDto>());
         mockWorkItems.Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActiveWorkItemDto>());
@@ -148,7 +148,7 @@ public class BasepathNavigationTests : BunitContext
     public void Work_DoesNotRenderAbsoluteInternalHrefs()
     {
         var mockWorkItems = new Mock<CodingAgent.Web.Ui.IUiWorkItemClient>();
-        mockWorkItems.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+        mockWorkItems.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<PendingWorkItemDto>());
         mockWorkItems.Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActiveWorkItemDto>());

@@ -72,7 +72,7 @@ public class OverviewComponentTests : BunitContext
     private static Mock<CodingAgent.Web.Ui.IUiWorkItemClient> BuildEmptyWorkItemsMock()
     {
         var mock = new Mock<CodingAgent.Web.Ui.IUiWorkItemClient>();
-        mock.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+        mock.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<PendingWorkItemDto>());
         mock.Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ActiveWorkItemDto>());
