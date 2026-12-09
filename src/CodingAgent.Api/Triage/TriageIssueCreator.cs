@@ -71,78 +71,14 @@ public sealed class TriageIssueCreator
 
         foreach (var draftId in request.DraftIds.Distinct(StringComparer.Ordinal))
         {
-            var editable = triage.Drafts.FirstOrDefault(d => d.Current.Id == draftId);
-            if (editable is null)
+            var outcome = await ProcessSingleDraftAsync(
+                draftId, triage, secrets, templates, attemptNumber, request.Queue, request.CreatedBy, errors, ct);
+            triage = outcome.Triage;
+            if (outcome.Created is { } token)
             {
-                errors.Add(new TriageDraftError { DraftId = draftId, Message = "No such draft" });
-                continue;
-            }
-
-            if (triage.CreatedIssues.FirstOrDefault(c => c.DraftId == draftId) is { } existing)
-            {
-                created.Add(existing);
-                continue;
-            }
-
-            var draft = editable.Current;
-            if (!templates.TryGetValue(draft.TargetRepository, out var template))
-            {
-                errors.Add(new TriageDraftError
-                {
-                    DraftId = draftId,
-                    Message = $"'{draft.TargetRepository}' is not an enabled repository of the project",
-                });
-                continue;
-            }
-
-            ct.ThrowIfCancellationRequested();
-            CreatedIssueResult issue;
-            try
-            {
-                // Not cancellable from here on: an issue created on the tracker must also be recorded
-                issue = await CreateIssueAsync(triage, secrets, template, draft, attemptNumber, request.Queue, CancellationToken.None);
-            }
-            catch (Exception ex)
-            {
-                _logger.Error(ex, "Could not create the issue of draft {DraftId} of triage {TriageId}", draftId, triageId);
-                errors.Add(new TriageDraftError { DraftId = draftId, Message = $"The issue could not be created: {ex.Message}" });
-                continue;
-            }
-
-            try
-            {
-                var record = new TriageCreatedIssue
-                {
-                    DraftId = draftId,
-                    Repository = template.Name,
-                    IssueProviderConfigId = template.IssueProviderId,
-                    Identifier = issue.Identifier,
-                    Url = issue.Url,
-                    CreatedAt = DateTimeOffset.UtcNow,
-                    CreatedBy = request.CreatedBy,
-                };
-
-                // Record it before the next one: a retry after a crash must not create it again
-                triage = await _store.UpdateAsync(triageId, r => r with
-                {
-                    CreatedIssues = [.. r.CreatedIssues, record],
-                    State = TriageState.IssuesCreated,
-                }, CancellationToken.None) ?? triage;
-                created.Add(record);
-                createdNow++;
-
-                _logger.Information("Created issue {Identifier} in {Repository} from draft {DraftId} of triage {TriageId}",
-                    issue.Identifier, template.Name, draftId, triageId);
-            }
-            catch (Exception ex)
-            {
-                _logger.Error(ex, "Created issue {Identifier} from draft {DraftId} of triage {TriageId}, but could not record it",
-                    issue.Identifier, draftId, triageId);
-                errors.Add(new TriageDraftError
-                {
-                    DraftId = draftId,
-                    Message = $"Issue #{issue.Identifier} was created ({issue.Url}) but could not be recorded: do not create this draft again",
-                });
+                created.Add(token);
+                if (outcome.CreatedNow)
+                    createdNow++;
             }
         }
 
@@ -150,6 +86,90 @@ public sealed class TriageIssueCreator
             await _tracker.ReportCreatedAsync(triage, triage.CreatedIssues, ct);
 
         return new CreateTriageIssuesResult { Created = created, Errors = errors };
+    }
+
+    private async Task<(TriageCreatedIssue? Created, TriageRecord Triage, bool CreatedNow)> ProcessSingleDraftAsync(
+        string draftId,
+        TriageRecord triage,
+        IReadOnlyCollection<KeyValuePair<string, string>> secrets,
+        IReadOnlyDictionary<string, PipelineJobTemplate> templates,
+        int attemptNumber,
+        bool queue,
+        string createdBy,
+        List<TriageDraftError> errors,
+        CancellationToken ct)
+    {
+        var editable = triage.Drafts.FirstOrDefault(d => d.Current.Id == draftId);
+        if (editable is null)
+        {
+            errors.Add(new TriageDraftError { DraftId = draftId, Message = "No such draft" });
+            return (null, triage, false);
+        }
+
+        if (triage.CreatedIssues.FirstOrDefault(c => c.DraftId == draftId) is { } existing)
+            return (existing, triage, false);
+
+        var draft = editable.Current;
+        if (!templates.TryGetValue(draft.TargetRepository, out var template))
+        {
+            errors.Add(new TriageDraftError
+            {
+                DraftId = draftId,
+                Message = $"'{draft.TargetRepository}' is not an enabled repository of the project",
+            });
+            return (null, triage, false);
+        }
+
+        ct.ThrowIfCancellationRequested();
+        CreatedIssueResult issue;
+        try
+        {
+            // Not cancellable from here on: an issue created on the tracker must also be recorded
+            issue = await CreateIssueAsync(triage, secrets, template, draft, attemptNumber, queue, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, "Could not create the issue of draft {DraftId} of triage {TriageId}", draftId, triage.Id);
+            errors.Add(new TriageDraftError { DraftId = draftId, Message = $"The issue could not be created: {ex.Message}" });
+            return (null, triage, false);
+        }
+
+        try
+        {
+            var record = new TriageCreatedIssue
+            {
+                DraftId = draftId,
+                Repository = template.Name,
+                IssueProviderConfigId = template.IssueProviderId,
+                Identifier = issue.Identifier,
+                Url = issue.Url,
+                CreatedAt = DateTimeOffset.UtcNow,
+                CreatedBy = createdBy,
+            };
+
+            // Record it before the next one: a retry after a crash must not create it again
+            var updated = await _store.UpdateAsync(triage.Id, r => r with
+            {
+                CreatedIssues = [.. r.CreatedIssues, record],
+                State = TriageState.IssuesCreated,
+            }, CancellationToken.None) ?? triage;
+
+            _logger.Information("Created issue {Identifier} in {Repository} from draft {DraftId} of triage {TriageId}",
+                issue.Identifier, template.Name, draftId, triage.Id);
+
+            return (record, updated, true);
+        }
+        catch (Exception ex)
+        {
+            _logger.Error(ex, "Created issue {Identifier} from draft {DraftId} of triage {TriageId}, but could not record it",
+                issue.Identifier, draftId, triage.Id);
+            errors.Add(new TriageDraftError
+            {
+                DraftId = draftId,
+                Message = $"Issue #{issue.Identifier} was created ({issue.Url}) but could not be recorded: do not create this draft again",
+            });
+            return (null, triage, false);
+        }
     }
 
     private async Task<CreatedIssueResult> CreateIssueAsync(

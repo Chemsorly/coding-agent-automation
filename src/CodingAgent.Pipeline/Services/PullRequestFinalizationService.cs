@@ -316,45 +316,55 @@ public sealed class PullRequestFinalizationService
 
         for (var attempt = 1; attempt <= GuardHeadAttempts; attempt++)
         {
-            PullRequestChangedFiles? changed;
-            try
-            {
-                changed = await _getChangedFiles(repoProvider, prNum, ct);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.Warning(ex, "Pipeline {RunId} could not list PR {PrNumber}'s changed files from the provider", run.RunId, prNum);
-                return unverifiable;
-            }
-
-            if (changed is null)
-            {
-                _logger.Warning("Pipeline {RunId} provider does not report PR {PrNumber}'s changed files", run.RunId, prNum);
-                return unverifiable;
-            }
-
-            if (!string.IsNullOrEmpty(expectedHead)
-                && !string.IsNullOrEmpty(changed.HeadSha)
-                && !string.Equals(changed.HeadSha, expectedHead, StringComparison.OrdinalIgnoreCase))
-            {
-                if (attempt < GuardHeadAttempts)
-                    await _delay(GuardHeadDelay, ct);
-                continue;
-            }
-
-            var gateFiles = GateConfigGuard.FindGateConfigFiles(changed.Files);
-            if (gateFiles.Count > 0)
-                return new GateConfigGuardResult(GateConfigGuardStatus.Changed, gateFiles);
-            if (!changed.IsComplete)
-            {
-                _logger.Warning("Pipeline {RunId} PR {PrNumber}'s changed files are incomplete", run.RunId, prNum);
-                return unverifiable;
-            }
-            return new GateConfigGuardResult(GateConfigGuardStatus.Clean, []);
+            var result = await EvaluateChangedFilesAttemptAsync(run, prNum, expectedHead, attempt, repoProvider, ct);
+            if (result is not null)
+                return result;
         }
 
         _logger.Warning("Pipeline {RunId} PR {PrNumber}'s head never matched the pushed commit", run.RunId, prNum);
         return unverifiable;
+    }
+
+    private async Task<GateConfigGuardResult?> EvaluateChangedFilesAttemptAsync(
+        PipelineRun run, int prNum, string? expectedHead, int attempt, IRepositoryProvider repoProvider, CancellationToken ct)
+    {
+        PullRequestChangedFiles? changed;
+        try
+        {
+            changed = await _getChangedFiles(repoProvider, prNum, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.Warning(ex, "Pipeline {RunId} could not list PR {PrNumber}'s changed files from the provider", run.RunId, prNum);
+            return new GateConfigGuardResult(GateConfigGuardStatus.Unverifiable, []);
+        }
+
+        if (changed is null)
+        {
+            _logger.Warning("Pipeline {RunId} provider does not report PR {PrNumber}'s changed files", run.RunId, prNum);
+            return new GateConfigGuardResult(GateConfigGuardStatus.Unverifiable, []);
+        }
+
+        if (!string.IsNullOrEmpty(expectedHead)
+            && !string.IsNullOrEmpty(changed.HeadSha)
+            && !string.Equals(changed.HeadSha, expectedHead, StringComparison.OrdinalIgnoreCase))
+        {
+            // Retry on every mismatch, including the last: the loop wrapper then logs
+            // "head never matched" exactly as before.
+            if (attempt < GuardHeadAttempts)
+                await _delay(GuardHeadDelay, ct);
+            return null;
+        }
+
+        var gateFiles = GateConfigGuard.FindGateConfigFiles(changed.Files);
+        if (gateFiles.Count > 0)
+            return new GateConfigGuardResult(GateConfigGuardStatus.Changed, gateFiles);
+        if (!changed.IsComplete)
+        {
+            _logger.Warning("Pipeline {RunId} PR {PrNumber}'s changed files are incomplete", run.RunId, prNum);
+            return new GateConfigGuardResult(GateConfigGuardStatus.Unverifiable, []);
+        }
+        return new GateConfigGuardResult(GateConfigGuardStatus.Clean, []);
     }
 
     private async Task MarkReadyAsync(
@@ -392,66 +402,81 @@ public sealed class PullRequestFinalizationService
     {
         try
         {
-            var isChanged = guard.Status == GateConfigGuardStatus.Changed;
-            var body = run.PullRequestBody ?? "";
-            if (!body.Contains(isChanged ? GateConfigGuard.WarningHeading : GateConfigGuard.UnverifiableHeading, StringComparison.Ordinal))
-            {
-                body = isChanged
-                    ? GateConfigGuard.AppendWarningSection(body, guard.GateFiles)
-                    : GateConfigGuard.AppendUnverifiableSection(body);
-            }
-
-            await repoProvider.UpdatePullRequestAsync(prNum, body, false, ct);
-            run.PullRequestBody = body;
-            // Read back the PR to verify the draft conversion actually took effect.
-            // The GitHub provider swallows conversion failures and returns normally (non-fatal design),
-            // so the only way to confirm the PR is actually a draft is to re-fetch its current state.
-            // Three outcomes are all handled non-fatally:
-            //   (a) IsDraft == true  → conversion confirmed
-            //   (b) IsDraft == false → conversion silently failed; PR is still ready for review
-            //   (c) null             → PR closed or not found; cannot confirm draft state
-            // The catch also handles NotSupportedException from the default IPullRequestProvider
-            // implementation and any other non-OCE provider failure.
-            PullRequestSummary? updatedPr = null;
-            var readBackFailed = false;
-            try
-            {
-                updatedPr = await repoProvider.GetOpenPullRequestAsync(prNum, ct);
-            }
-            catch (Exception readEx) when (readEx is not OperationCanceledException)
-            {
-                readBackFailed = true;
-                _logger.Warning(readEx, "Pipeline {RunId} could not read back PR {PrNumber} to confirm draft state", run.RunId, run.PullRequestNumber);
-            }
-
-            var what = isChanged
-                ? $"changes quality-gate configuration ({string.Join(", ", guard.GateFiles)})"
-                : "could not have its changed files verified";
-
-            if (!readBackFailed && updatedPr?.IsDraft == true)
-            {
-                emitOutputLine($"⚠️ PR #{run.PullRequestNumber} {what} — left as draft for review");
-                if (isChanged)
-                    _logger.Warning("Pipeline {RunId} left PR {PrNumber} as draft: it changes quality-gate configuration {Files}",
-                        run.RunId, run.PullRequestNumber, guard.GateFiles);
-                else
-                    _logger.Warning("Pipeline {RunId} left PR {PrNumber} as draft: its changed files could not be verified",
-                        run.RunId, run.PullRequestNumber);
-            }
-            else
-            {
-                emitOutputLine($"⚠️ PR #{run.PullRequestNumber} {what} — draft conversion could not be confirmed; the PR must be reviewed before merging");
-                if (isChanged)
-                    _logger.Warning("Pipeline {RunId} PR {PrNumber} draft state unconfirmed: changes quality-gate configuration {Files} but draft conversion result could not be verified",
-                        run.RunId, run.PullRequestNumber, guard.GateFiles);
-                else
-                    _logger.Warning("Pipeline {RunId} PR {PrNumber} draft state unconfirmed: its changed files could not be verified",
-                        run.RunId, run.PullRequestNumber);
-            }
+            var (readBackFailed, updatedPr) = await ApplyDraftConversionAsync(run, prNum, guard, repoProvider, ct);
+            LogDraftConversionOutcome(run, readBackFailed, updatedPr, guard, emitOutputLine, _logger);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.Warning(ex, "Pipeline {RunId} failed to leave PR as draft for quality-gate configuration change, continuing", run.RunId);
+        }
+    }
+
+    private async Task<(bool readBackFailed, PullRequestSummary? updatedPr)> ApplyDraftConversionAsync(
+        PipelineRun run, int prNum, GateConfigGuardResult guard, IRepositoryProvider repoProvider, CancellationToken ct)
+    {
+        var isChanged = guard.Status == GateConfigGuardStatus.Changed;
+        var body = run.PullRequestBody ?? "";
+        if (!body.Contains(isChanged ? GateConfigGuard.WarningHeading : GateConfigGuard.UnverifiableHeading, StringComparison.Ordinal))
+        {
+            body = isChanged
+                ? GateConfigGuard.AppendWarningSection(body, guard.GateFiles)
+                : GateConfigGuard.AppendUnverifiableSection(body);
+        }
+
+        await repoProvider.UpdatePullRequestAsync(prNum, body, false, ct);
+        run.PullRequestBody = body;
+        // Read back the PR to verify the draft conversion actually took effect.
+        // The GitHub provider swallows conversion failures and returns normally (non-fatal design),
+        // so the only way to confirm the PR is actually a draft is to re-fetch its current state.
+        // Three outcomes are all handled non-fatally:
+        //   (a) IsDraft == true  → conversion confirmed
+        //   (b) IsDraft == false → conversion silently failed; PR is still ready for review
+        //   (c) null             → PR closed or not found; cannot confirm draft state
+        // The catch also handles NotSupportedException from the default IPullRequestProvider
+        // implementation and any other non-OCE provider failure.
+        PullRequestSummary? updatedPr = null;
+        var readBackFailed = false;
+        try
+        {
+            updatedPr = await repoProvider.GetOpenPullRequestAsync(prNum, ct);
+        }
+        catch (Exception readEx) when (readEx is not OperationCanceledException)
+        {
+            readBackFailed = true;
+            _logger.Warning(readEx, "Pipeline {RunId} could not read back PR {PrNumber} to confirm draft state", run.RunId, run.PullRequestNumber);
+        }
+
+        return (readBackFailed, updatedPr);
+    }
+
+    private static void LogDraftConversionOutcome(
+        PipelineRun run, bool readBackFailed, PullRequestSummary? updatedPr, GateConfigGuardResult guard,
+        Action<string> emitOutputLine, Serilog.ILogger logger)
+    {
+        var isChanged = guard.Status == GateConfigGuardStatus.Changed;
+        var what = isChanged
+            ? $"changes quality-gate configuration ({string.Join(", ", guard.GateFiles)})"
+            : "could not have its changed files verified";
+
+        if (!readBackFailed && updatedPr?.IsDraft == true)
+        {
+            emitOutputLine($"⚠️ PR #{run.PullRequestNumber} {what} — left as draft for review");
+            if (isChanged)
+                logger.Warning("Pipeline {RunId} left PR {PrNumber} as draft: it changes quality-gate configuration {Files}",
+                    run.RunId, run.PullRequestNumber, guard.GateFiles);
+            else
+                logger.Warning("Pipeline {RunId} left PR {PrNumber} as draft: its changed files could not be verified",
+                    run.RunId, run.PullRequestNumber);
+        }
+        else
+        {
+            emitOutputLine($"⚠️ PR #{run.PullRequestNumber} {what} — draft conversion could not be confirmed; the PR must be reviewed before merging");
+            if (isChanged)
+                logger.Warning("Pipeline {RunId} PR {PrNumber} draft state unconfirmed: changes quality-gate configuration {Files} but draft conversion result could not be verified",
+                    run.RunId, run.PullRequestNumber, guard.GateFiles);
+            else
+                logger.Warning("Pipeline {RunId} PR {PrNumber} draft state unconfirmed: its changed files could not be verified",
+                    run.RunId, run.PullRequestNumber);
         }
     }
 
