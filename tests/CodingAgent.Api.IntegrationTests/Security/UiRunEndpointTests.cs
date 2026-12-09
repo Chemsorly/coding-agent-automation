@@ -103,6 +103,43 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
         return entity.Id;
     }
 
+    private Guid SeedConsolidationWorkItem(string? projectId, WorkItemStatus status)
+    {
+        var issue = $"BrainConsolidation:{Guid.NewGuid():N}";
+        var request = new JobDistributionRequest
+        {
+            IssueIdentifier = new IssueIdentifier(issue),
+            IssueProviderConfigId = "prov-1",
+            RepoProviderConfigId = "repo-1",
+            InitiatedBy = "test",
+            TaskType = WorkItemTaskType.Consolidation,
+            AgentSelector = "",
+            TimeoutSeconds = 3600,
+            ConsolidationRunType = ConsolidationRunType.BrainConsolidation,
+            ConsolidationTemplateId = "tpl-x",
+            ConsolidationTemplateName = "Tpl X",
+            ProjectId = projectId is null ? null : Guid.Parse(projectId),
+        };
+        using var db = factory.CreateDbContext();
+        var entity = new WorkItemEntity
+        {
+            Id = Guid.NewGuid(),
+            TaskType = WorkItemTaskType.Consolidation,
+            IssueIdentifier = issue,
+            IssueProviderConfigId = "prov-1",
+            Status = status,
+            Payload = JsonSerializer.Serialize(request, PipelineJsonOptions.Default),
+            AgentSelector = "",
+            TimeoutSeconds = 3600,
+            CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-10),
+            DispatchedAt = status == WorkItemStatus.Pending ? null : DateTimeOffset.UtcNow.AddMinutes(-5),
+            ProjectId = projectId is null ? null : Guid.Parse(projectId),
+        };
+        db.WorkItems.Add(entity);
+        db.SaveChanges();
+        return entity.Id;
+    }
+
     // ── D3 rule 3: lists ────────────────────────────────────────────────
 
     [Fact]
@@ -160,6 +197,23 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
 
         (await WorkItems(GlobalReader).GetPendingAsync(100, "not-a-guid")).Should().BeEmpty();
         (await WorkItems(GlobalReader).GetActiveAsync(0, "not-a-guid")).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PendingList_TaskTypeConsolidation_ReturnsOnlyConsolidationItems_WithTemplateFields()
+    {
+        var implementation = SeedWorkItem(projectId: null, WorkItemStatus.Pending);
+        var consolidation = SeedConsolidationWorkItem(projectId: null, WorkItemStatus.Pending);
+
+        var result = await WorkItems(GlobalReader).GetPendingAsync(maxResults: 500, taskType: WorkItemTaskType.Consolidation);
+
+        result.Should().OnlyContain(i => i.TaskType == WorkItemTaskType.Consolidation);
+        result.Select(i => i.Id).Should().Contain(consolidation).And.NotContain(implementation);
+
+        var dto = result.Single(i => i.Id == consolidation);
+        dto.ConsolidationType.Should().Be(ConsolidationRunType.BrainConsolidation);
+        dto.ConsolidationTemplateId.Should().Be("tpl-x");
+        dto.ConsolidationTemplateName.Should().Be("Tpl X");
     }
 
     // ── Run detail ──────────────────────────────────────────────────────

@@ -53,7 +53,7 @@ public class WorkComponentTests : BunitContext
         Services.AddNoCredentials();
         // Spec 051 2.2a: the lists come from /api/ui (IUiWorkItemClient); cancel and priority still use the API key client.
         _mockLists
-            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
         _mockLists
             .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -82,7 +82,7 @@ public class WorkComponentTests : BunitContext
     {
         var itemId = Guid.NewGuid();
         _mockLists
-            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([MakePendingItem(itemId)]);
 
         var cut = Render<Work>();
@@ -105,7 +105,7 @@ public class WorkComponentTests : BunitContext
         var c = MakePendingItem(Guid.NewGuid()) with { HoldReason = HoldReasons.NoRoute, HoldText = "No agent route for task type Triage." };
         var free = MakePendingItem(Guid.NewGuid());
         _mockLists
-            .Setup(l => l.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(l => l.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([a, b, c, free]);
 
         var cut = Render<Work>();
@@ -127,7 +127,7 @@ public class WorkComponentTests : BunitContext
     {
         var itemId = Guid.NewGuid();
         _mockLists
-            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([MakePendingItem(itemId, priorityWeight: 450)]);
 
         var cut = Render<Work>();
@@ -150,7 +150,7 @@ public class WorkComponentTests : BunitContext
     {
         var itemId = Guid.NewGuid();
         _mockLists
-            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([MakePendingItem(itemId)]);
         _mockLists
             .Setup(c => c.SetPriorityAsync(itemId, 750, It.IsAny<CancellationToken>()))
@@ -184,7 +184,7 @@ public class WorkComponentTests : BunitContext
     {
         var itemId = Guid.NewGuid();
         _mockLists
-            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([MakePendingItem(itemId)]);
 
         var cut = Render<Work>();
@@ -208,7 +208,7 @@ public class WorkComponentTests : BunitContext
     {
         var itemId = Guid.NewGuid();
         _mockLists
-            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([MakePendingItem(itemId)]);
         _mockLists
             .Setup(c => c.SetPriorityAsync(itemId, 100, It.IsAny<CancellationToken>()))
@@ -234,7 +234,7 @@ public class WorkComponentTests : BunitContext
         var itemId = Guid.NewGuid();
         var pendingCallCount = 0;
         _mockLists
-            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(() =>
             {
                 pendingCallCount++;
@@ -272,7 +272,7 @@ public class WorkComponentTests : BunitContext
     {
         var itemId = Guid.NewGuid();
         _mockLists
-            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([MakePendingItem(itemId)]);
         _mockLists
             .Setup(c => c.SetPriorityAsync(itemId, 300, It.IsAny<CancellationToken>()))
@@ -887,7 +887,7 @@ public class WorkComponentTests : BunitContext
         });
 
         _mockLists
-            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { MakePendingItem(Guid.NewGuid()) });
         _mockLists
             .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -975,7 +975,7 @@ public class WorkComponentTests : BunitContext
         });
 
         _mockLists
-            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             // TODO: [WARNING] MakePendingItem hardcodes IssueIdentifier = "42" (a shared constant in the
             //   helper). This test relies on that implicit coupling: issue "42" is the pending one and "43"
             //   is the ready one. If MakePendingItem's constant ever changes, the identifier match in
@@ -1068,7 +1068,7 @@ public class WorkComponentTests : BunitContext
     private void SetupItemsOfBothProjects(Guid pendingP, Guid pendingQ, Guid activeP, Guid activeQ)
     {
         _mockLists
-            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([
                 MakePendingItem(pendingP, 10) with { ProjectId = Guid.Parse(AccessProjectP) },
                 MakePendingItem(pendingQ, 20) with { ProjectId = Guid.Parse(AccessProjectQ) },
