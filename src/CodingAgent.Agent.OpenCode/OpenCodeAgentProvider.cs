@@ -309,7 +309,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
         CancellationToken ct)
     {
         return await TimeoutHelper.ExecuteWithTimeoutAsync(
-            request.Timeout, ct,
+            request.Timeout,
             async linkedCt =>
             {
                 using var client = CreateDirectoryClientForPath(workspacePath);
@@ -347,7 +347,8 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
                     ExitCode = ExitCodes.Timeout,
                     OutputLines = ["Execution timed out"]
                 };
-            });
+            },
+            ct);
     }
 
     /// <summary>Builds the initial message parts list containing only the text prompt.</summary>
