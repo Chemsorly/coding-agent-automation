@@ -379,8 +379,8 @@ public sealed class MonitoringInteractionTests : E2ETestBase
         }
 
         // Resolve GUIDs from the API now (before any agent connects). The API returns items in
-        // PriorityWeight DESC, CreatedAt ASC order; all three are weight 0 so they appear in
-        // creation order: A=93, B=94, C=95.
+        // PriorityWeight DESC, CreatedAt ASC order; all three are UI-dispatched (weight 100) so they
+        // appear in creation order: A=93, B=94, C=95.
         var pendingItems = await Fixture.WorkItems.GetPendingAsync(ct: CancellationToken.None);
         var guidA = pendingItems.First(p => p.IssueIdentifier == "93").Id;
         var guidC = pendingItems.First(p => p.IssueIdentifier == "95").Id;
