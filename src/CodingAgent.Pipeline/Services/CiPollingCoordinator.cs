@@ -680,57 +680,20 @@ internal sealed class CiPollingCoordinator
             using var timeoutCts = new CancellationTokenSource(config.ExternalCiTimeout);
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
 
-            // Re-poll loop: when PollAndHandleInfraRetryAsync throws a transient exception (e.g.
-            // provider API 5xx), retry up to MaxInfrastructureRetries times before returning an
-            // infra-failure gate. OperationCanceledException propagates unconditionally so the
-            // ExternalCiTimeout and pipeline cancellation are not swallowed.
-            (bool ciPassed, PipelineRunStatus ciStatus, IReadOnlyDictionary<long, string>? ciLogPaths)? pollResult = null;
-            var localRetry = 0;
-            Exception? lastEx = null;
-            while (true)
-            {
-                try
-                {
-                    pollResult = await PollAndHandleInfraRetryAsync(
-                        context, commitSha, config, callbacks, notBefore, linkedCts.Token);
-                    break;
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    lastEx = ex;
-                    if (localRetry >= config.MaxInfrastructureRetries)
-                        break; // exhausted — produce infra-failure gate below
-                    localRetry++;
-                    run.InfrastructureRetryCount++;
-                    _logger.Warning(ex,
-                        "Pipeline {RunId} could not read the CI status ({Error}), polling again ({Attempt}/{Max})",
-                        run.RunId, ex.Message, localRetry, config.MaxInfrastructureRetries);
-                    callbacks.EmitOutputLine(
-                        $"⚠️ Could not read the CI status — polling again ({localRetry}/{config.MaxInfrastructureRetries})...");
-                    await Task.Delay(config.ExternalCiPollInterval, linkedCts.Token);
-                }
-            }
+            var poll = await PollWithInfraRetryAsync(context, commitSha, config, callbacks, notBefore, linkedCts.Token);
+            var pollResult = poll.Result;
 
-            if (pollResult is null && localRetry > 0)
+            if (pollResult is null && poll.LocalRetry > 0)
             {
                 // Re-poll attempts exhausted: classify as infrastructure failure so the
                 // retry loop short-circuit in RunRetryLoopAsync skips the LLM invocation.
-                var errorGate = BuildCiErrorGateResult(
-                    PostPrCiPrefix, "CI status unavailable — " + lastEx!.Message);
-                ciGate = new GateResult
-                {
-                    GateName = errorGate.GateName,
-                    Passed = errorGate.Passed,
-                    Details = errorGate.Details,
-                    IsInfrastructureFailure = true
-                };
+                ciGate = BuildInfraPollFailureGate(poll.LastException);
             }
             else if (pollResult is null)
             {
                 // MaxInfrastructureRetries = 0: no retries configured — re-throw so the outer
                 // catch (Exception ex) handles this with the original pre-fix behaviour.
-                throw lastEx!;
+                throw poll.LastException!;
             }
             else
             {
@@ -778,6 +741,71 @@ internal sealed class CiPollingCoordinator
         }
 
         return ciGate;
+    }
+
+    private sealed record CiPollOutcome(
+        (bool ciPassed, PipelineRunStatus ciStatus, IReadOnlyDictionary<long, string>? ciLogPaths)? Result,
+        int LocalRetry,
+        Exception? LastException);
+
+    /// <summary>
+    /// Polls post-PR CI, retrying transient provider failures up to
+    /// <see cref="PipelineConfiguration.MaxInfrastructureRetries"/>. Each retry increments
+    /// <see cref="PipelineRun.InfrastructureRetryCount"/>; the caller restores the prior count in
+    /// its finally. OperationCanceledException propagates unconditionally so the ExternalCiTimeout
+    /// and pipeline cancellation are not swallowed.
+    /// </summary>
+    private async Task<CiPollOutcome> PollWithInfraRetryAsync(
+        QualityGateContext context,
+        string? commitSha,
+        PipelineConfiguration config,
+        IPipelineCallbacks callbacks,
+        DateTime? notBefore,
+        CancellationToken linkedToken)
+    {
+        var run = context.Run;
+        (bool ciPassed, PipelineRunStatus ciStatus, IReadOnlyDictionary<long, string>? ciLogPaths)? pollResult = null;
+        var localRetry = 0;
+        Exception? lastEx = null;
+        while (true)
+        {
+            try
+            {
+                pollResult = await PollAndHandleInfraRetryAsync(
+                    context, commitSha, config, callbacks, notBefore, linkedToken);
+                break;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                lastEx = ex;
+                if (localRetry >= config.MaxInfrastructureRetries)
+                    break; // exhausted — produce infra-failure gate below
+                localRetry++;
+                run.InfrastructureRetryCount++;
+                _logger.Warning(ex,
+                    "Pipeline {RunId} could not read the CI status ({Error}), polling again ({Attempt}/{Max})",
+                    run.RunId, ex.Message, localRetry, config.MaxInfrastructureRetries);
+                callbacks.EmitOutputLine(
+                    $"⚠️ Could not read the CI status — polling again ({localRetry}/{config.MaxInfrastructureRetries})...");
+                await Task.Delay(config.ExternalCiPollInterval, linkedToken);
+            }
+        }
+
+        return new CiPollOutcome(pollResult, localRetry, lastEx);
+    }
+
+    private GateResult BuildInfraPollFailureGate(Exception? lastEx)
+    {
+        var errorGate = BuildCiErrorGateResult(
+            PostPrCiPrefix, "CI status unavailable — " + lastEx!.Message);
+        return new GateResult
+        {
+            GateName = errorGate.GateName,
+            Passed = errorGate.Passed,
+            Details = errorGate.Details,
+            IsInfrastructureFailure = true
+        };
     }
 
     // ── Private helper: CheckForMergeConflictAsync ────────────────────────────

@@ -401,10 +401,10 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
                     Timeout = job.PipelineConfiguration.AgentTimeout
                 },
                 job.JobId,
-                ct,
                 onOutputLine,
                 "refactoring_conventions",
-                providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay);
+                providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay,
+                ct: ct);
         });
 
         if (failure is not null) return (failure, []);
@@ -456,10 +456,10 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
                         EffortOverride = AgentEffortLevel.High
                     },
                     job.JobId,
-                    ct,
                     onOutputLine,
                     "refactoring_aggregation",
-                    providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay);
+                    providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay,
+                    ct: ct);
             });
             return aggregationFailure;
         }
@@ -621,10 +621,10 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
                         EffortOverride = highEffort ? AgentEffortLevel.High : null
                     },
                     job.JobId,
-                    ct,
                     agentOnOutputLine,
                     a.UsagePhase,
-                    providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay);
+                    providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay,
+                    ct: ct);
             })).ToArray();
 
         var results = await Task.WhenAll(phaseTasks);
