@@ -2,6 +2,7 @@ using CodingAgent.Web.UnitTests.Auth;
 using AwesomeAssertions;
 using Bunit;
 using CodingAgent.Api.Client;
+using CodingAgent.Contracts.Auth;
 using CodingAgent.Web.Ui;
 using CodingAgent.Contracts.Ui;
 using CodingAgent.Pipeline.Models;
@@ -23,6 +24,7 @@ public class ConsolidationActionsColumnTests : BunitContext
 {
     private readonly Mock<IUiConsolidationClient> _mockConsolidationClient = new();
     private readonly Mock<IUiRunClient> _mockRunHistoryClient = new();
+    private readonly Mock<IUiWorkItemClient> _mockWorkItemClient = new();
 
     public ConsolidationActionsColumnTests()
     {
@@ -41,9 +43,14 @@ public class ConsolidationActionsColumnTests : BunitContext
                 HasMore = false
             });
 
+        // Default queue: empty
+        _mockWorkItemClient
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<PendingWorkItemDto>());
+
         Services.AddSingleton(_mockConsolidationClient.Object);
         Services.AddSingleton(_mockRunHistoryClient.Object);
-        Services.AddSingleton(new Mock<IUiWorkItemClient>().Object);
+        Services.AddSingleton(_mockWorkItemClient.Object);
     }
 
     /// <summary>
@@ -92,6 +99,41 @@ public class ConsolidationActionsColumnTests : BunitContext
                 PageSize = 200,
                 HasMore = false
             });
+    }
+
+    private static PendingWorkItemDto MakeQueuedItem(
+        Guid id,
+        ConsolidationRunType type = ConsolidationRunType.BrainConsolidation,
+        string? templateId = "t1",
+        string? templateName = "Test Template") => new()
+    {
+        Id = id,
+        IssueIdentifier = $"{type}:{templateId ?? "global"}",
+        IssueProviderConfigId = "prov-1",
+        TaskType = WorkItemTaskType.Consolidation,
+        CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-1),
+        AgentSelector = "",
+        RetryCount = 0,
+        TimeoutSeconds = 3600,
+        ConsolidationType = type,
+        ConsolidationTemplateId = templateId,
+        ConsolidationTemplateName = templateName,
+    };
+
+    private void SetupQueued(params PendingWorkItemDto[] items)
+    {
+        _mockWorkItemClient
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(items);
+    }
+
+    private void SetupTemplates()
+    {
+        _mockConsolidationClient
+            .Setup(s => s.GetOverviewAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiConsolidationOverview(
+                [new UiConsolidationTemplate("t1", "Test Template", SupportsBrainConsolidation: true, SupportsRefactoringDetection: false, BrainReadOnly: false)],
+                new Dictionary<string, string> { ["t1"] = "brain-1" }));
     }
 
     [Fact]
@@ -163,5 +205,115 @@ public class ConsolidationActionsColumnTests : BunitContext
 
         var cancelButtons = cut.FindAll(".btn-cancel-run");
         cancelButtons.Should().HaveCount(1, "only the active run with a WorkItemId must have a Cancel button");
+    }
+
+    // ── Queued consolidation runs come from the work-item queue (issue #4435) ─────
+
+    [Fact]
+    public void QueuedItem_IsRenderedAsQueued_WithCancelButton()
+    {
+        SetupQueued(MakeQueuedItem(Guid.NewGuid()));
+
+        var cut = Render<Consolidation>();
+
+        var rows = cut.FindAll(".monitoring-table tbody tr");
+        rows.Should().ContainSingle();
+        rows[0].TextContent.Should().Contain("Queued");
+        rows[0].QuerySelector(".consolidation-status-queued").Should().NotBeNull();
+        cut.FindAll(".btn-cancel-run").Should().ContainSingle();
+        _mockWorkItemClient.Verify(
+            c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), WorkItemTaskType.Consolidation, It.IsAny<CancellationToken>()),
+            Times.Once,
+            "the page must load only consolidation items from the queue");
+    }
+
+    [Fact]
+    public void QueuedItem_AlsoInRunHistory_IsRenderedOnce()
+    {
+        var queuedId = Guid.NewGuid();
+        SetupQueued(MakeQueuedItem(queuedId));
+        SetupRunHistory(new List<PipelineRunSummary> { MakeActiveRun(workItemId: queuedId) });
+
+        var cut = Render<Consolidation>();
+
+        var rows = cut.FindAll(".monitoring-table tbody tr");
+        rows.Should().ContainSingle("a run whose WorkItemId is already shown as queued must not be rendered again");
+        rows[0].TextContent.Should().Contain("Queued");
+        rows[0].TextContent.Should().NotContain("Running");
+    }
+
+    [Fact]
+    public void CancelOnQueuedRow_CancelsTheWorkItem()
+    {
+        var queuedId = Guid.NewGuid();
+        SetupQueued(MakeQueuedItem(queuedId));
+        _mockWorkItemClient
+            .Setup(c => c.CancelAsync(queuedId, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var cut = Render<Consolidation>();
+
+        cut.Find(".btn-cancel-run").Click();
+
+        _mockWorkItemClient.Verify(c => c.CancelAsync(queuedId, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public void RunHistoryHeader_CountsQueuedRowsPlusNonHiddenRunRows()
+    {
+        var queuedId = Guid.NewGuid();
+        SetupQueued(MakeQueuedItem(queuedId));
+        SetupRunHistory(new List<PipelineRunSummary>
+        {
+            MakeTerminalRun(PipelineStep.Completed),
+            MakeActiveRun(workItemId: queuedId)
+        });
+
+        var cut = Render<Consolidation>();
+
+        var header = cut.FindAll(".cockpit-card-header h2").Single(h => h.TextContent.Contains("Run History"));
+        header.TextContent.Should().Contain("(2)",
+            "the count is the queued row plus the run row; the duplicate run row is hidden");
+        cut.FindAll(".monitoring-table tbody tr").Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void QueuedItem_DisablesTheMatchingTriggerButton()
+    {
+        SetupTemplates();
+        SetupQueued(MakeQueuedItem(Guid.NewGuid()));
+
+        var cut = Render<Consolidation>();
+
+        var brainButton = cut.FindAll(".consolidation-card .btn-trigger")
+            .Single(b => b.TextContent.Contains("Brain Consolidation"));
+        brainButton.HasAttribute("disabled").Should().BeTrue("a queued run of the same type and scope keeps the trigger disabled");
+    }
+
+    [Fact]
+    public void QueuedItem_IsShownAsTheTemplatesLastRun()
+    {
+        SetupTemplates();
+        SetupQueued(MakeQueuedItem(Guid.NewGuid()));
+
+        var cut = Render<Consolidation>();
+
+        var brainRow = cut.FindAll(".consolidation-card-row")
+            .Single(r => r.TextContent.Contains("Brain Consolidation:"));
+        brainRow.TextContent.Should().Contain("Queued");
+        brainRow.TextContent.Should().NotContain("Never run");
+    }
+
+    [Fact]
+    public void QueuedItem_WithReadOnlyAccess_HasNoCancelButton()
+    {
+        Services.AddTestAccess(TestAccess.Global(AccessRole.ReadOnly));
+        SetupQueued(MakeQueuedItem(Guid.NewGuid()));
+
+        var cut = Render<Consolidation>();
+
+        cut.FindAll(".btn-cancel-run").Should().BeEmpty("only a global operator may cancel a queued run");
+        var headers = cut.FindAll(".monitoring-table thead th").Select(e => e.TextContent.Trim());
+        headers.Should().NotContain("Actions");
     }
 }

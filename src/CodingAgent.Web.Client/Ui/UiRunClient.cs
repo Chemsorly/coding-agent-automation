@@ -54,7 +54,7 @@ public sealed class UiRunClient(HttpClient http, IUiAccessTokenSource tokens) : 
 /// </summary>
 public interface IUiWorkItemClient
 {
-    Task<IReadOnlyList<PendingWorkItemDto>> GetPendingAsync(int maxResults = 50, string? projectId = null, CancellationToken ct = default);
+    Task<IReadOnlyList<PendingWorkItemDto>> GetPendingAsync(int maxResults = 50, string? projectId = null, WorkItemTaskType? taskType = null, CancellationToken ct = default);
 
     Task<IReadOnlyList<ActiveWorkItemDto>> GetActiveAsync(int olderThanSeconds = 0, string? projectId = null, CancellationToken ct = default);
 
@@ -67,8 +67,8 @@ public interface IUiWorkItemClient
 
 public sealed class UiWorkItemClient(HttpClient http, IUiAccessTokenSource tokens) : UiApiClient(http, tokens), IUiWorkItemClient
 {
-    public Task<IReadOnlyList<PendingWorkItemDto>> GetPendingAsync(int maxResults = 50, string? projectId = null, CancellationToken ct = default) =>
-        GetAsync($"/api/ui/work-items/pending?maxResults={maxResults}{ProjectScope(projectId)}", UiJsonContext.Default.IReadOnlyListPendingWorkItemDto, ct);
+    public Task<IReadOnlyList<PendingWorkItemDto>> GetPendingAsync(int maxResults = 50, string? projectId = null, WorkItemTaskType? taskType = null, CancellationToken ct = default) =>
+        GetAsync($"/api/ui/work-items/pending?maxResults={maxResults}{ProjectScope(projectId)}{TaskTypeScope(taskType)}", UiJsonContext.Default.IReadOnlyListPendingWorkItemDto, ct);
 
     public Task<IReadOnlyList<ActiveWorkItemDto>> GetActiveAsync(int olderThanSeconds = 0, string? projectId = null, CancellationToken ct = default) =>
         GetAsync($"/api/ui/work-items/active?olderThanSeconds={olderThanSeconds}{ProjectScope(projectId)}", UiJsonContext.Default.IReadOnlyListActiveWorkItemDto, ct);
@@ -81,4 +81,7 @@ public sealed class UiWorkItemClient(HttpClient http, IUiAccessTokenSource token
 
     private static string ProjectScope(string? projectId) =>
         string.IsNullOrEmpty(projectId) ? "" : $"&projectId={Uri.EscapeDataString(projectId)}";
+
+    private static string TaskTypeScope(WorkItemTaskType? taskType) =>
+        taskType is null ? "" : $"&taskType={taskType}";
 }
