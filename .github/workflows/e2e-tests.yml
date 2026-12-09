@@ -114,7 +114,7 @@ jobs:
           ASPNETCORE_ENVIRONMENT: Development
 
       - name: Generate coverage report
-        uses: danielpalme/ReportGenerator-GitHub-Action@bda4c92e3cde8c572c3ab830ed5caf08ed157460 # v5.6.2
+        uses: danielpalme/ReportGenerator-GitHub-Action@fd404d06b34ea07a99ad9bf691bfc0b2cb9fcdb4 # v5.6.3
         with:
           reports: TestResults/**/coverage.cobertura.xml
           targetdir: CoverageReport

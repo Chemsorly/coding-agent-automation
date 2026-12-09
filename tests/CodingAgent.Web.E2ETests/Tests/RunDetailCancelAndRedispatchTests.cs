@@ -206,7 +206,10 @@ public sealed class RunDetailCancelAndRedispatchTests : E2ETestBase
             () => Fixture.IssueProvider.Issues.FirstOrDefault(i => i.Identifier == issueId)?.Labels.Contains(AgentLabels.Cancelled) == true,
             timeout: TimeSpan.FromSeconds(10));
 
-        // Assert: K8s job was deleted
+        // Assert: K8s job was deleted. CancelRunAsync deletes the Job after the label swap awaited
+        // above (with its own DB lookup in between), so wait for it rather than asserting at once.
+        await WaitUntilAsync(() => Fixture.K8sClient.DeletedJobs.Contains(fakeJobName),
+            timeout: TimeSpan.FromSeconds(10));
         Assert.Contains(fakeJobName, Fixture.K8sClient.DeletedJobs);
 
         // Assert: page shows Cancelled badge (navigate again for a fresh render of the terminal state)
