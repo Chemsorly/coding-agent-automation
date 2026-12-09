@@ -37,31 +37,13 @@ public sealed class TriageInvestigationStep : IPipelineStep
 
         var run = context.Run;
         var config = context.Config;
-        var logger = context.Logger;
         var resultPath = Path.Combine(run.WorkspacePath!, AgentWorkspacePaths.TriageResultFilePath);
 
         context.Callbacks.TransitionTo(PipelineStep.Investigating);
         context.Callbacks.EmitOutputLine("🔎 Investigating the reported problem...");
 
         // 1. The investigation
-        AgentResult? agentResult = null;
-        var execResult = await context.TryCriticalAsync(async () =>
-        {
-            agentResult = await AgentStallMonitor.ExecuteWithMonitoringAsync(
-                new AgentMonitorContext(context.AgentProvider, run, config, "Triage agent", context.Callbacks.NotifyChange, logger),
-                new AgentRequest
-                {
-                    Prompt = TriagePromptBuilder.BuildInvestigationPrompt(_reportToTracker, context.ProjectContext, _mcpServers),
-                    WorkspacePath = run.WorkspacePath!,
-                    Timeout = config.AgentTimeout,
-                    UseResume = false
-                },
-                line => context.Callbacks.EmitOutputLine(line),
-                reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
-                phase: "triage",
-                ct: ct);
-        }, "Agent execution", ct);
-
+        var (agentResult, execResult) = await RunInvestigationAgentAsync(context, ct);
         if (execResult == StepResult.Stop)
             return StepResult.Stop;
 
@@ -89,55 +71,10 @@ public sealed class TriageInvestigationStep : IPipelineStep
         var result = parsed.Result;
         if (config.TriageReviewEnabled)
         {
-            context.Callbacks.TransitionTo(PipelineStep.ReviewingRca);
-
-            var review = await AdversarialReviewHelper.ExecuteReviewAsync(
-                context.AgentProvider,
-                run.WorkspacePath!,
-                new AdversarialReviewPrompts(
-                    TriagePromptBuilder.BuildReviewPrompt(_reportToTracker),
-                    TriagePromptBuilder.BuildRefinementPrompt(),
-                    AgentWorkspacePaths.TriageReviewFilePath),
-                new AdversarialReviewConfig { Enabled = true, AgentTimeout = config.AgentTimeout },
-                line => context.Callbacks.EmitOutputLine(line),
-                logger,
-                ct,
-                (request, call, callToken) => AgentStallMonitor.ExecuteWithMonitoringAsync(
-                    new AgentMonitorContext(context.AgentProvider, run, config,
-                        call == AdversarialReviewCall.Review ? "Triage review agent" : "Triage refinement agent",
-                        context.Callbacks.NotifyChange, logger),
-                    request,
-                    line => context.Callbacks.EmitOutputLine(line),
-                    reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
-                    phase: call == AdversarialReviewCall.Review ? "triage_review" : "triage_refinement",
-                    ct: callToken));
-
-            run.AccumulateTokenUsage(review.ReviewAgentResult, phase: "triage_review");
-            run.AccumulateTokenUsage(review.RefinementAgentResult, phase: "triage_refinement");
-
-            if (!review.ReviewExecuted)
-            {
-                context.Callbacks.EmitOutputLine("❌ The review of the root cause analysis failed to execute");
-                await context.FailRunAsync("Adversarial review failed to execute", ct);
+            var (reviewStop, reviewed) = await RunReviewAsync(context, result, resultPath, ct);
+            if (reviewStop)
                 return StepResult.Stop;
-            }
-
-            if (review.RefinementTriggered)
-            {
-                var refined = await ReadResultAsync(resultPath, ct);
-                if (refined.Result is not null)
-                {
-                    LogWarnings(context, refined.Warnings);
-                    result = refined.Result;
-                }
-                else
-                {
-                    // Keep the reviewed result rather than lose the investigation over a broken rewrite
-                    logger.Warning("Pipeline {RunId}: the refined triage result could not be read ({Error}); keeping the first result",
-                        run.RunId, refined.Error);
-                    context.Callbacks.EmitOutputLine($"⚠️ The refined result could not be read ({refined.Error}); keeping the first result");
-                }
-            }
+            result = reviewed;
         }
 
         // 3. Deterministic validation
@@ -155,6 +92,91 @@ public sealed class TriageInvestigationStep : IPipelineStep
         await File.WriteAllTextAsync(resultPath, JsonSerializer.Serialize(validated.Result, TriageResultParser.WriteOptions), ct);
         context.Callbacks.EmitOutputLine("✅ Triage investigation complete");
         return StepResult.Continue;
+    }
+
+    private async Task<(AgentResult? agentResult, StepResult stepResult)> RunInvestigationAgentAsync(
+        PipelineStepContext context, CancellationToken ct)
+    {
+        var run = context.Run;
+        var config = context.Config;
+        var logger = context.Logger;
+
+        AgentResult? agentResult = null;
+        var execResult = await context.TryCriticalAsync(async () =>
+        {
+            agentResult = await AgentStallMonitor.ExecuteWithMonitoringAsync(
+                new AgentMonitorContext(context.AgentProvider, run, config, "Triage agent", context.Callbacks.NotifyChange, logger),
+                new AgentRequest
+                {
+                    Prompt = TriagePromptBuilder.BuildInvestigationPrompt(_reportToTracker, context.ProjectContext, _mcpServers),
+                    WorkspacePath = run.WorkspacePath!,
+                    Timeout = config.AgentTimeout,
+                    UseResume = false
+                },
+                line => context.Callbacks.EmitOutputLine(line),
+                reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
+                phase: "triage",
+                ct: ct);
+        }, "Agent execution", ct);
+
+        return (agentResult, execResult);
+    }
+
+    private async Task<(bool stop, TriageResult result)> RunReviewAsync(
+        PipelineStepContext context, TriageResult result, string resultPath, CancellationToken ct)
+    {
+        var run = context.Run;
+        var config = context.Config;
+        var logger = context.Logger;
+
+        context.Callbacks.TransitionTo(PipelineStep.ReviewingRca);
+
+        var review = await AdversarialReviewHelper.ExecuteReviewAsync(
+            context.AgentProvider,
+            run.WorkspacePath!,
+            new AdversarialReviewPrompts(
+                TriagePromptBuilder.BuildReviewPrompt(_reportToTracker),
+                TriagePromptBuilder.BuildRefinementPrompt(),
+                AgentWorkspacePaths.TriageReviewFilePath),
+            new AdversarialReviewConfig { Enabled = true, AgentTimeout = config.AgentTimeout },
+            line => context.Callbacks.EmitOutputLine(line),
+            logger,
+            ct,
+            (request, call, callToken) => AgentStallMonitor.ExecuteWithMonitoringAsync(
+                new AgentMonitorContext(context.AgentProvider, run, config,
+                    call == AdversarialReviewCall.Review ? "Triage review agent" : "Triage refinement agent",
+                    context.Callbacks.NotifyChange, logger),
+                request,
+                line => context.Callbacks.EmitOutputLine(line),
+                reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
+                phase: call == AdversarialReviewCall.Review ? "triage_review" : "triage_refinement",
+                ct: callToken));
+
+        run.AccumulateTokenUsage(review.ReviewAgentResult, phase: "triage_review");
+        run.AccumulateTokenUsage(review.RefinementAgentResult, phase: "triage_refinement");
+
+        if (!review.ReviewExecuted)
+        {
+            context.Callbacks.EmitOutputLine("❌ The review of the root cause analysis failed to execute");
+            await context.FailRunAsync("Adversarial review failed to execute", ct);
+            return (true, result);
+        }
+
+        if (!review.RefinementTriggered)
+            return (false, result);
+
+        var refined = await ReadResultAsync(resultPath, ct);
+        if (refined.Result is not null)
+        {
+            LogWarnings(context, refined.Warnings);
+            return (false, refined.Result);
+        }
+
+        // Keep the reviewed result rather than lose the investigation over a broken rewrite
+        logger.Warning("Pipeline {RunId}: the refined triage result could not be read ({Error}); keeping the first result",
+            run.RunId, refined.Error);
+        context.Callbacks.EmitOutputLine($"⚠️ The refined result could not be read ({refined.Error}); keeping the first result");
+        return (false, result);
     }
 
     /// <summary>Reads and parses the result file, refusing one over <see cref="TriageConstants.MaxResultBytes"/>.</summary>

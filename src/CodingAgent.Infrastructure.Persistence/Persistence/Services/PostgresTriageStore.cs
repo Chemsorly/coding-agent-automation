@@ -315,19 +315,12 @@ public sealed class PostgresTriageStore : ITriageStore
             var entity = await LockByKeyAsync(db, start.IssueProviderConfigId, start.IssueIdentifier, token);
             var now = _time.GetUtcNow();
 
-            TriageRecord current;
-            if (entity is null)
-            {
-                current = NewIssueTriage(start.ProjectId, start.IssueProviderConfigId, start.IssueIdentifier, start.IssueTitle, start.IssueUrl, now);
-            }
-            else
-            {
-                if (!string.Equals(entity.ProjectId.ToString("D"), start.ProjectId, StringComparison.OrdinalIgnoreCase))
-                    return null;
-                current = TriageEntityMapper.ToRecord(entity);
-                if (current.Attempts.Any(a => a.WorkItemId == start.WorkItemId))
-                    return current;
-            }
+            var current = ResolveCurrentRecord(start, entity, now);
+            if (current is null)
+                return null;
+
+            if (current.Attempts.Any(a => a.WorkItemId == start.WorkItemId))
+                return current;
 
             var updated = current with
             {
@@ -343,6 +336,22 @@ public sealed class PostgresTriageStore : ITriageStore
             await db.SaveChangesAsync(token);
             return updated;
         }, ct));
+    }
+
+    /// <summary>
+    /// The stored triage for the attempt, or a new one for a tracker issue's first attempt.
+    /// Null when the stored triage belongs to another project.
+    /// </summary>
+    private static TriageRecord? ResolveCurrentRecord(
+        TriageAttemptStart start, TriageEntity? entity, DateTimeOffset now)
+    {
+        if (entity is null)
+            return NewIssueTriage(start.ProjectId, start.IssueProviderConfigId, start.IssueIdentifier, start.IssueTitle, start.IssueUrl, now);
+
+        if (!string.Equals(entity.ProjectId.ToString("D"), start.ProjectId, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        return TriageEntityMapper.ToRecord(entity);
     }
 
     /// <inheritdoc/>

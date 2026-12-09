@@ -385,25 +385,13 @@ public sealed class DatabaseStartupService
             if (provider is null)
                 continue;
 
-            var hasSettings = provider.RequiredLabels is { Count: > 0 }
-                || provider.Secrets is { Count: > 0 }
-                || provider.SetupSteps is { Count: > 0 }
-                || !string.IsNullOrEmpty(provider.SteeringContent)
-                || provider.BlacklistedPaths is { Count: > 0 };
-
-            if (!hasSettings)
+            if (!HasRepositorySettings(provider))
                 continue;
 
             // Match templates by the provider's Id field in the JSON (the logical identifier
             // used in the template's RepoProviderId field), not by the entity's GUID key.
             var referencingEntities = allTemplateEntities
-                .Where(t =>
-                {
-                    if (string.IsNullOrEmpty(t.Configuration)) return false;
-                    var tmpl = JsonSerializer.Deserialize<PipelineJobTemplate>(
-                        t.Configuration, PipelineJsonOptions.Lenient);
-                    return tmpl?.RepoProviderId == provider.Id;
-                })
+                .Where(t => ReferencesProvider(t, provider.Id))
                 .ToList();
 
             if (referencingEntities.Count == 0)
@@ -417,43 +405,8 @@ public sealed class DatabaseStartupService
 
             // Copy fields onto each referencing template whose own value is null/empty.
             // Track whether every template was successfully updated before clearing the provider.
-            var allUpdated = true;
-            foreach (var templateEntity in referencingEntities)
-            {
-                var template = JsonSerializer.Deserialize<PipelineJobTemplate>(
-                    templateEntity.Configuration!, PipelineJsonOptions.Lenient);
-                if (template is null)
-                {
-                    allUpdated = false;
-                    continue;
-                }
-
-                var needsUpdate =
-                    (provider.RequiredLabels is { Count: > 0 } && template.RequiredLabels is not { Count: > 0 })
-                    || (provider.Secrets is { Count: > 0 } && template.Secrets is not { Count: > 0 })
-                    || (provider.SetupSteps is { Count: > 0 } && template.SetupSteps is not { Count: > 0 })
-                    || (!string.IsNullOrEmpty(provider.SteeringContent) && string.IsNullOrEmpty(template.SteeringContent))
-                    || (provider.BlacklistedPaths is { Count: > 0 } && template.BlacklistedPaths is not { Count: > 0 });
-
-                if (!needsUpdate)
-                    continue;
-
-                var updated = template with
-                {
-                    RequiredLabels = template.RequiredLabels is { Count: > 0 } ? template.RequiredLabels : provider.RequiredLabels,
-                    Secrets = template.Secrets is { Count: > 0 } ? template.Secrets : provider.Secrets,
-                    SetupSteps = template.SetupSteps is { Count: > 0 } ? template.SetupSteps : provider.SetupSteps,
-                    SteeringContent = !string.IsNullOrEmpty(template.SteeringContent) ? template.SteeringContent : provider.SteeringContent,
-                    BlacklistedPaths = template.BlacklistedPaths is { Count: > 0 } ? template.BlacklistedPaths : provider.BlacklistedPaths,
-                };
-
-                templateEntity.Configuration = SerializeToJson(updated);
-                anyChanged = true;
-
-                logger.Information(
-                    "ApplyRepositorySettingsMigration: copied repository settings from provider '{ProviderDisplayName}' ({ProviderId}) to template '{TemplateName}' ({TemplateId})",
-                    provider.DisplayName, provider.Id, template.Name, template.Id);
-            }
+            var (allUpdated, templatesChanged) = UpdateReferencingTemplates(referencingEntities, provider, logger);
+            anyChanged |= templatesChanged;
 
             if (!allUpdated)
             {
@@ -488,6 +441,71 @@ public sealed class DatabaseStartupService
 
         if (anyChanged)
             await db.SaveChangesAsync(ct);
+    }
+
+    private static bool ReferencesProvider(PipelineJobTemplateEntity templateEntity, string? providerId)
+    {
+        if (string.IsNullOrEmpty(templateEntity.Configuration))
+            return false;
+        var tmpl = JsonSerializer.Deserialize<PipelineJobTemplate>(
+            templateEntity.Configuration, PipelineJsonOptions.Lenient);
+        return tmpl?.RepoProviderId == providerId;
+    }
+
+    private static bool HasRepositorySettings(ProviderConfig provider) =>
+        provider.RequiredLabels is { Count: > 0 }
+        || provider.Secrets is { Count: > 0 }
+        || provider.SetupSteps is { Count: > 0 }
+        || !string.IsNullOrEmpty(provider.SteeringContent)
+        || provider.BlacklistedPaths is { Count: > 0 };
+
+    private static bool NeedsSettingsMerge(ProviderConfig provider, PipelineJobTemplate template) =>
+        (provider.RequiredLabels is { Count: > 0 } && template.RequiredLabels is not { Count: > 0 })
+        || (provider.Secrets is { Count: > 0 } && template.Secrets is not { Count: > 0 })
+        || (provider.SetupSteps is { Count: > 0 } && template.SetupSteps is not { Count: > 0 })
+        || (!string.IsNullOrEmpty(provider.SteeringContent) && string.IsNullOrEmpty(template.SteeringContent))
+        || (provider.BlacklistedPaths is { Count: > 0 } && template.BlacklistedPaths is not { Count: > 0 });
+
+    private static PipelineJobTemplate MergeSettings(ProviderConfig provider, PipelineJobTemplate template) => template with
+    {
+        RequiredLabels = template.RequiredLabels is { Count: > 0 } ? template.RequiredLabels : provider.RequiredLabels,
+        Secrets = template.Secrets is { Count: > 0 } ? template.Secrets : provider.Secrets,
+        SetupSteps = template.SetupSteps is { Count: > 0 } ? template.SetupSteps : provider.SetupSteps,
+        SteeringContent = !string.IsNullOrEmpty(template.SteeringContent) ? template.SteeringContent : provider.SteeringContent,
+        BlacklistedPaths = template.BlacklistedPaths is { Count: > 0 } ? template.BlacklistedPaths : provider.BlacklistedPaths,
+    };
+
+    private static (bool allUpdated, bool anyChanged) UpdateReferencingTemplates(
+        IReadOnlyList<PipelineJobTemplateEntity> referencingEntities,
+        ProviderConfig provider,
+        Serilog.ILogger logger)
+    {
+        var allUpdated = true;
+        var anyChanged = false;
+        foreach (var templateEntity in referencingEntities)
+        {
+            var template = JsonSerializer.Deserialize<PipelineJobTemplate>(
+                templateEntity.Configuration!, PipelineJsonOptions.Lenient);
+            if (template is null)
+            {
+                allUpdated = false;
+                continue;
+            }
+
+            if (!NeedsSettingsMerge(provider, template))
+                continue;
+
+            var updated = MergeSettings(provider, template);
+
+            templateEntity.Configuration = SerializeToJson(updated);
+            anyChanged = true;
+
+            logger.Information(
+                "ApplyRepositorySettingsMigration: copied repository settings from provider '{ProviderDisplayName}' ({ProviderId}) to template '{TemplateName}' ({TemplateId})",
+                provider.DisplayName, provider.Id, template.Name, template.Id);
+        }
+
+        return (allUpdated, anyChanged);
     }
 }
 
