@@ -123,16 +123,17 @@ public sealed class ConsolidationEnqueueEndpointTests : IClassFixture<Consolidat
     }
 
     /// <summary>
-    /// Regression test for issue #3088: a Pending consolidation WorkItem registered as an active run
-    /// MUST appear in the includeActive=true merge, even though it is Pending. The Consolidation page
-    /// needs to see Pending consolidation items to render the Cancel button.
+    /// Regression test for issue #2528: a Pending consolidation WorkItem registered as an active run
+    /// MUST NOT appear in the includeActive=true merge. Queued work belongs to the work-item queue
+    /// (the Consolidation page reads it from there via GET /api/ui/work-items/pending?taskType=Consolidation,
+    /// issue #4435); the run list starts at dispatch. This is the same rule as every other run type.
     /// Contrast with <c>PipelineRunEndpointTests.GetRunHistory_IncludeActive_PendingWorkItem_IsExcludedFromMerge</c>
-    /// which asserts that Pending NON-consolidation items are still excluded.
+    /// which asserts the identical rule for a Pending non-consolidation item.
     /// Moved here from <c>PipelineRunEndpointTests</c> (issue #3642): it enqueues through the real
     /// POST /api/work-items, which now needs a job template for the selector.
     /// </summary>
     [Fact]
-    public async Task GetRunHistory_IncludeActive_PendingConsolidationWorkItem_IsIncluded()
+    public async Task GetRunHistory_IncludeActive_PendingConsolidationWorkItem_IsExcludedFromMerge()
     {
         // Create a consolidation work item via the API (inserts as Status=Pending + calls AddRun).
         var pendingRequest = MakeConsolidationRequest("kiro,dotnet");
@@ -144,17 +145,16 @@ public sealed class ConsolidationEnqueueEndpointTests : IClassFixture<Consolidat
         var runService = _factory.Services.GetRequiredService<IOrchestratorRunService>();
         try
         {
-            // The Consolidation page queries with runType=Consolidation; the carve-out applies
-            // regardless of that filter (it is in the .Where predicate, not the runType filter).
+            // The Consolidation page queries with runType=Consolidation; the exclusion applies
+            // regardless of that filter (it is in the pendingIds predicate, not the runType filter).
             var response = await _client.GetAsync(
                 "/api/pipeline-runs?includeActive=true&runType=Consolidation&pageSize=500");
             response.StatusCode.Should().Be(HttpStatusCode.OK);
 
             var body = await response.Content.ReadFromJsonAsync<PagedResult<PipelineRunSummary>>(PipelineJsonOptions.Default);
             body.Should().NotBeNull();
-            body!.Items.Should().Contain(r => r.RunId == pendingRunId.ToString(),
-                "a Pending consolidation WorkItem must appear in the includeActive merge so the " +
-                "Consolidation page can show the Cancel button (issue #3088)");
+            body!.Items.Should().NotContain(r => r.RunId == pendingRunId.ToString(),
+                "a queued consolidation run belongs to the queue, not the run list");
         }
         finally
         {
