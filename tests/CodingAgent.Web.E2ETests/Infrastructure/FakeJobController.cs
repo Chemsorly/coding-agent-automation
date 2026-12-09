@@ -141,7 +141,15 @@ public sealed class FakeJobController : IAsyncDisposable
         // outcome in process: the API's own Pending→Dispatched compare-and-swap and label service.
         // Routing writes the row (spec 056), so it runs only when an idle fake agent could take the item; otherwise a test
         // that drives POST /dispatch itself (ProductionDispatchE2ETests) would race this pass on the same rows.
-        var pending = _registry.GetIdleAgents().Any(a => !a.Disabled)
+        // The queue is read once per pass, so only agents idle at that moment may take items from it.
+        // An agent that connects mid-pass would otherwise take a later item after an earlier one was
+        // skipped for lack of capacity, breaking queue order (Work_Priority_ChangesClaimOrder flake).
+        // It gets work on the next pass, which re-reads the queue.
+        var idleAtPassStart = _registry.GetIdleAgents()
+            .Where(a => !a.Disabled)
+            .Select(a => a.AgentId.Value)
+            .ToHashSet(StringComparer.Ordinal);
+        var pending = idleAtPassStart.Count > 0
             ? await _workItems.GetPendingAsync(50, ct: ct)
             : [];
         foreach (var item in pending)
@@ -150,7 +158,7 @@ public sealed class FakeJobController : IAsyncDisposable
             var route = await _router.RouteAsync(item.Id, ct);
             if (route.Status != CodingAgent.Api.Dispatch.DispatchRouteStatus.Routed) continue;
 
-            var agent = FindIdleAgentFor(route.TemplateKey!);
+            var agent = FindIdleAgentFor(route.TemplateKey!, idleAtPassStart);
             if (agent is null) continue; // no capacity — the item stays Pending, as in production
 
             var dispatched = await _transitions.TransitionIfAsync(item.Id, WorkItemStatus.Pending, WorkItemStatus.Dispatched,
@@ -364,10 +372,12 @@ public sealed class FakeJobController : IAsyncDisposable
     /// equivalent choice to make: it starts one pod per work item rather than choosing among a
     /// standing pool.
     /// </summary>
-    private AgentEntry? FindIdleAgentFor(string selector)
+    private AgentEntry? FindIdleAgentFor(string selector, HashSet<string>? eligibleAgentIds = null)
     {
+        // Live Idle status is still checked, so an agent that became Busy mid-pass is excluded.
         var idle = _registry.GetIdleAgents()
             .Where(a => !a.Disabled)
+            .Where(a => eligibleAgentIds is null || eligibleAgentIds.Contains(a.AgentId.Value))
             .OrderBy(a => a.LastJobCompletedAt ?? a.RegisteredAt)
             .ToList();
 
