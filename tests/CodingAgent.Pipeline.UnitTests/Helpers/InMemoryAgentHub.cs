@@ -70,7 +70,7 @@ internal sealed class InMemoryAgentHub : IConnectionFactory, IAsyncDisposable
         builder.Services.AddSingleton<IConnectionFactory>(this);
         builder.Services.AddSingleton<EndPoint>(new UriEndPoint(new Uri($"http://in-memory{HubRoutes.Agent}")));
         var connection = builder.Build();
-        await connection.StartAsync();
+        await connection.StartAsync(CancellationToken.None);
         return connection;
     }
 
@@ -117,7 +117,7 @@ internal sealed class InMemoryAgentHub : IConnectionFactory, IAsyncDisposable
 
         while (true)
         {
-            var result = await transport.Input.ReadAsync();
+            var result = await transport.Input.ReadAsync(CancellationToken.None);
             var buffer = result.Buffer;
             if (result.IsCanceled)
             {
@@ -138,13 +138,13 @@ internal sealed class InMemoryAgentHub : IConnectionFactory, IAsyncDisposable
     {
         while (true)
         {
-            var result = await transport.Input.ReadAsync();
+            var result = await transport.Input.ReadAsync(CancellationToken.None);
             var buffer = result.Buffer;
             if (!result.IsCanceled && HandshakeProtocol.TryParseRequestMessage(ref buffer, out _))
             {
                 transport.Input.AdvanceTo(buffer.Start);
                 HandshakeProtocol.WriteResponseMessage(HandshakeResponseMessage.Empty, transport.Output);
-                await transport.Output.FlushAsync();
+                await transport.Output.FlushAsync(CancellationToken.None);
                 return true;
             }
 
@@ -166,7 +166,7 @@ internal sealed class InMemoryAgentHub : IConnectionFactory, IAsyncDisposable
             return;
 
         _protocol.WriteMessage(reply, output);
-        await output.FlushAsync();
+        await output.FlushAsync(CancellationToken.None);
     }
 
     private CompletionMessage? Reject(InvocationBindingFailureMessage failure)

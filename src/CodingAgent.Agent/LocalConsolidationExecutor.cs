@@ -136,7 +136,7 @@ public sealed class LocalConsolidationExecutor : IConsolidationExecutor
         try
         {
             result = await TimeoutHelper.ExecuteWithTimeoutAsync(
-                job.PipelineConfiguration.AgentTimeout, ct,
+                job.PipelineConfiguration.AgentTimeout,
                 async linkedCt => job.Type switch
                 {
                     ConsolidationRunType.BrainConsolidation => await ExecuteBrainConsolidationAsync(job, orchestratorProxy, progress, emitOutputLine, linkedCt),
@@ -158,7 +158,8 @@ public sealed class LocalConsolidationExecutor : IConsolidationExecutor
                         Success = false,
                         ErrorMessage = $"Consolidation run timed out after {job.PipelineConfiguration.AgentTimeout}"
                     });
-                });
+                },
+                ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

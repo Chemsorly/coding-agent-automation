@@ -15,9 +15,9 @@ public static class TimeoutHelper
     /// </summary>
     public static async Task<T> ExecuteWithTimeoutAsync<T>(
         TimeSpan timeout,
-        CancellationToken ct,
         Func<CancellationToken, Task<T>> work,
-        Func<Task<T>> onTimeout)
+        Func<Task<T>> onTimeout,
+        CancellationToken ct = default)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeout);

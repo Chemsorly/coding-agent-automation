@@ -447,7 +447,7 @@ public class ConsolidationExecutorBaseTests
         public Task<(AgentResult Result, ConsolidationJobResult? Failure)> InvokeExecuteAgentAndCheckAsync(
             IAgentProvider agentProvider, AgentRequest request, string jobId, CancellationToken ct,
             Action<string>? onOutputLine = null, TimeSpan? providerRetryDelay = null)
-            => ExecuteAgentAndCheckAsync(agentProvider, request, jobId, ct, onOutputLine, providerRetryDelay: providerRetryDelay);
+            => ExecuteAgentAndCheckAsync(agentProvider, request, jobId, onOutputLine, providerRetryDelay: providerRetryDelay, ct: ct);
 
         public Task<AgentResult> InvokeExecuteWithProviderRetryAsync(
             IAgentProvider agentProvider, AgentRequest request, TimeSpan retryDelay, string jobId,

@@ -196,7 +196,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
         var stopwatch = Stopwatch.StartNew();
 
         var exitCode = await TimeoutHelper.ExecuteWithTimeoutAsync(
-            request.Timeout, ct,
+            request.Timeout,
             linkedCt => RunProcessAsync(startInfo, BuildPrompt(request), state, Emit, stderrLines, linkedCt),
             () =>
             {
@@ -208,7 +208,8 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
                 }
                 _logger.Warning("Claude Code execution timed out after {Timeout}", request.Timeout);
                 return Task.FromResult(ExitCodes.Timeout);
-            });
+            },
+            ct);
 
         if (exitCode == ExitCodes.Success && state.ResultIsError)
             exitCode = ExitCodes.GeneralFailure;

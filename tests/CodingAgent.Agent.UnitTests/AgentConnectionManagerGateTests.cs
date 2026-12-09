@@ -124,7 +124,7 @@ public class AgentConnectionManagerGateTests
 
         // Wait until StartAsync is actually executing (gate is reset and we are inside the blocking call).
         // This replaces the previous fixed Task.Delay(200) which was flaky on loaded CI runners.
-        await startEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await startEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
 
         // WaitForRegistrationAsync should be blocking — gate is still open.
         var waitTask = manager.WaitForRegistrationAsync(CancellationToken.None);
@@ -139,7 +139,7 @@ public class AgentConnectionManagerGateTests
 
         // Now WaitForRegistrationAsync must unblock. The release runs through several thread-pool hops,
         // so the 30s bound is only a hang detector: a stalled test host must not fail the test.
-        await waitTask.WaitAsync(TimeSpan.FromSeconds(30));
+        await waitTask.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
 
         // Await the background task so it doesn't leak into subsequent tests.
         await terminalCloseTask.ContinueWith(_ => { });
@@ -178,7 +178,7 @@ public class AgentConnectionManagerGateTests
 
         // Wait until StartAsync is actually executing (gate is reset and we are inside the blocking call).
         // This replaces the previous fixed Task.Delay(200) which was flaky on loaded CI runners.
-        await startEntered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await startEntered.Task.WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None);
 
         // InvokeAsync should block — gate is still open
         var actionCalled = false;
@@ -198,7 +198,7 @@ public class AgentConnectionManagerGateTests
 
         // InvokeAsync should now unblock (action may throw since FakeHub isn't started — that's fine).
         // The 30s bound is only a hang detector, as in the test above.
-        await invokeTask.ContinueWith(_ => { }).WaitAsync(TimeSpan.FromSeconds(30)); // swallow action failure
+        await invokeTask.ContinueWith(_ => { }).WaitAsync(TimeSpan.FromSeconds(30), CancellationToken.None); // swallow action failure
 
         await terminalCloseTask.ContinueWith(_ => { });
     }
