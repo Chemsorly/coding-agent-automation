@@ -173,10 +173,11 @@ public partial class KiroCliAgentProvider : IAgentProvider
         {
             var warmUpLines = new List<string>();
             var exitCode = await TimeoutHelper.ExecuteWithTimeoutAsync(
-                WarmUpTimeout, ct,
+                WarmUpTimeout,
                 linkedCt => _orchestrator.ExecutePromptAsync(WarmUpPrompt, workspacePath, useResume: false, linkedCt,
                     onOutputLine: line => { warmUpLines.Add(AnsiStripper.Strip(line)); return Task.CompletedTask; }),
-                () => Task.FromResult(ExitCodes.Timeout));
+                () => Task.FromResult(ExitCodes.Timeout),
+                ct);
 
             if (exitCode != ExitCodes.Success)
             {
@@ -255,7 +256,7 @@ public partial class KiroCliAgentProvider : IAgentProvider
         try
         {
             var result = await TimeoutHelper.ExecuteWithTimeoutAsync(
-                request.Timeout, ct,
+                request.Timeout,
                 async linkedCt =>
                 {
                     try
@@ -296,7 +297,8 @@ public partial class KiroCliAgentProvider : IAgentProvider
                 {
                     _logger.Warning("Agent execution timed out after {Timeout}", request.Timeout);
                     return Task.FromResult(new AgentResult { ExitCode = ExitCodes.Timeout, OutputLines = outputLines.AsReadOnly(), ToolCalls = ToToolCalls(orchestrator.LastRunToolCalls), UsageDetails = ReadContextUsage(normalizedPath, resumeSessionId, callStart) });
-                });
+                },
+                ct);
 
             // A main-conversation run without an ID started a new session, which becomes the main one
             // unless another call got there first. One whose ID could not be loaded ran in a fresh

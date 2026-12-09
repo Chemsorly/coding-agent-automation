@@ -242,10 +242,10 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                     Timeout = job.PipelineConfiguration.AgentTimeout
                 },
                 job.JobId,
-                ct,
                 onOutputLine,
                 "brain_consolidation",
-                providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay);
+                providerRetryDelay: job.PipelineConfiguration.TransientRetryDelay,
+                ct: ct);
         });
     }
 

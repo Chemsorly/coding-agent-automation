@@ -88,10 +88,10 @@ public abstract class ConsolidationExecutorBase
         IAgentProvider agentProvider,
         AgentRequest request,
         string jobId,
-        CancellationToken ct,
         Action<string>? onOutputLine = null,
         string? usagePhase = null,
-        TimeSpan? providerRetryDelay = null)
+        TimeSpan? providerRetryDelay = null,
+        CancellationToken ct = default)
     {
         var agentResult = await ExecuteWithProviderRetryAsync(agentProvider, request, providerRetryDelay ?? TimeSpan.FromSeconds(30), jobId, ct, onOutputLine);
 
