@@ -439,7 +439,7 @@ public class AdversarialReviewHelperTests : IDisposable
                 _enabledConfig,
                 CaptureOutput,
                 _mockLogger.Object),
-            
+
             cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
