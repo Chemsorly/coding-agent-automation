@@ -19,7 +19,7 @@ ARG STACK_LABELS=dotnet,dotnet10,dotnet11,java,java21,python,python314
 # Stage 1: Build
 # --platform=$BUILDPLATFORM: SDK runs natively on the build host (ARM64 in CI, x64 locally).
 # Cross-compiles to the target platform via -a $TARGETARCH.
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0.100 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0.101 AS build
 ARG TARGETARCH
 WORKDIR /src
 
@@ -46,7 +46,7 @@ RUN dotnet publish src/CodingAgent.Agent/CodingAgent.Agent.csproj \
 
 # The .NET 10 SDK and runtimes, copied into the toolchain below. Target platform, not the build
 # host's: these binaries run in the agent pod.
-FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS dotnet10
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS dotnet10
 
 # Stage 2: Toolchain shared by every agent tool. Full SDK, not the ASP.NET runtime: the quality
 # gates run dotnet build/test, mvn and pytest inside the agent pod.
@@ -56,7 +56,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0.404 AS dotnet10
 # when its global.json pins it. The .NET 10 directories are copied next to the 11.0 ones; the
 # dotnet muxer and host/fxr stay those of .NET 11, which serve both SDKs. Not Ubuntu's
 # dotnet-sdk-10.0 package: it installs to /usr/lib/dotnet, which this muxer does not search.
-FROM mcr.microsoft.com/dotnet/sdk:11.0.100 AS toolchain
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101 AS toolchain
 COPY --from=dotnet10 /usr/share/dotnet/sdk/ /usr/share/dotnet/sdk/
 COPY --from=dotnet10 /usr/share/dotnet/sdk-manifests/ /usr/share/dotnet/sdk-manifests/
 COPY --from=dotnet10 /usr/share/dotnet/shared/ /usr/share/dotnet/shared/
