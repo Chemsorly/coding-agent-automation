@@ -16,6 +16,8 @@
   <!-- Source packages -->
   <ItemGroup>
     <PackageVersion Include="LibGit2Sharp" Version="0.32.0" />
+    <!-- MessagePack stays on 3.x: Microsoft's SignalR MessagePack protocol and Redis backplane are built against the
+         v2/v3 API that v4 removed (see the Renovate rule and AgentHubProtocolCompatibilityTests). -->
     <PackageVersion Include="MessagePack" Version="3.1.10" />
     <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.0" />
     <PackageVersion Include="Microsoft.AspNetCore.Components.Web" Version="11.0.0" />
