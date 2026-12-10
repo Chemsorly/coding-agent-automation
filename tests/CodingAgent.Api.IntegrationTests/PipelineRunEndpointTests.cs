@@ -642,7 +642,7 @@ public sealed class PipelineRunEndpointTests
         }
     }
 
-    // GetRunHistory_IncludeActive_PendingConsolidationWorkItem_IsIncluded (issue #3088) moved to
+    // GetRunHistory_IncludeActive_PendingConsolidationWorkItem_IsExcludedFromMerge (issue #4436) moved to
     // ConsolidationEnqueueEndpointTests: POST /api/work-items now refuses a consolidation run whose selector has
     // no job template (issue #3642), and this class's shared host has an empty template store.
 
