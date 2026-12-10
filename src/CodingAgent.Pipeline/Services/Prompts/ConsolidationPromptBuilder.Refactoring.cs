@@ -483,7 +483,7 @@ $"""
     /// <param name="appendExploration">Action that writes the exploration section body.</param>
     /// <param name="spec">Per-agent findings output spec (output path, categories, evidence hints).</param>
     /// <param name="appendQualityBar">Action that writes the "## Quality Bar" section body.</param>
-    private static string BuildSubAgentScaffold(
+    private static string BuildSubAgentScaffold( // NOSONAR S107 — private builder; params are independent prompt sections
         string agentTitle,
         string focusKeyword,
         string focusDescription,
