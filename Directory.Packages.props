@@ -16,27 +16,30 @@
   <!-- Source packages -->
   <ItemGroup>
     <PackageVersion Include="LibGit2Sharp" Version="0.32.0" />
+    <!-- MessagePack stays on 3.x: Microsoft's SignalR MessagePack protocol and Redis backplane are built against the
+         v2/v3 API that v4 removed (see the Renovate rule and AgentHubProtocolCompatibilityTests). -->
     <PackageVersion Include="MessagePack" Version="3.1.10" />
-    <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.AspNetCore.Components.Web" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.AspNetCore.Components.Authorization" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.AspNetCore.SignalR.Protocols.MessagePack" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.Web" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.Authorization" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.SignalR.Protocols.MessagePack" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="11.0.1" />
     <!-- No Microsoft.Extensions.DependencyInjection.Abstractions or Hosting.Abstractions entries: .NET 11
          ships them (and seven more *.Abstractions/Options/Primitives libraries) in the shared framework,
          and a PackageReference to them is warning NU1510, an error under TreatWarningsAsErrors. -->
-    <PackageVersion Include="Microsoft.Extensions.Http" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Resilience" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.Extensions.Http" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Resilience" Version="11.0.1" />
+    <!-- Pin Microsoft.Bcl.Cryptography to 11.0.1 to resolve GHSA-jhxf-6qff-p2jg / CVE-2026-128145 (high
+         severity denial of service in 10.0.0 to 10.0.15 and 11.0.0, fixed in 10.0.16 and 11.0.1). It is a
+         transitive dependency of Microsoft.IdentityModel.Tokens 8.23.0 (10.0.2, via
+         Microsoft.IdentityModel.JsonWebTokens); pinning via CentralPackageTransitivePinningEnabled. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.23.0" />
-    <!-- Microsoft.IdentityModel.Tokens 8.23.0 pulls Microsoft.Bcl.Cryptography 10.0.2 transitively,
-         which is affected by GHSA-jhxf-6qff-p2jg (high severity denial of service, fixed in 10.0.16).
-         Central transitive pinning keeps the patched version without changing the identity-model packages. -->
-    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="NetVips" Version="3.2.0" />
     <PackageVersion Include="NGitLab" Version="13.0.0" />
     <PackageVersion Include="Octokit" Version="14.0.0" />
@@ -52,17 +55,17 @@
     <PackageVersion Include="Polly.Core" Version="8.8.0" />
     <PackageVersion Include="Yarp.ReverseProxy" Version="2.3.0" />
     <!-- EF Core and its Npgsql provider move together: the provider's major version must match EF Core's. -->
-    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.InMemory" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="11.0.0" />
     <PackageVersion Include="KubernetesClient" Version="21.0.8" />
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" />
     <!-- At least 10.0.15: resolves GHSA-wr8v-9x5q-ggcm (high severity denial of service, fixed in 10.0.15). -->
-    <PackageVersion Include="Microsoft.AspNetCore.SignalR.StackExchangeRedis" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.AspNetCore.SignalR.StackExchangeRedis" Version="11.0.1" />
     <PackageVersion Include="StackExchange.Redis" Version="3.3.1" />
     <PackageVersion Include="Npgsql.OpenTelemetry" Version="11.0.0" />
     <PackageVersion Include="Serilog" Version="4.4.0" />
@@ -84,14 +87,14 @@
     <PackageVersion Include="coverlet.collector" Version="10.0.1" />
     <PackageVersion Include="FsCheck" Version="3.4.0" />
     <PackageVersion Include="FsCheck.Xunit" Version="3.4.0" />
-    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.0" />
-    <!-- Pin Microsoft.AspNetCore.WebUtilities (11.0.0, past the 2.3.14 fix) to resolve GHSA-6527-9fp8-r4x6 (moderate
+    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
+    <!-- Pin Microsoft.AspNetCore.WebUtilities (11.0.1, past the 2.3.14 fix) to resolve GHSA-6527-9fp8-r4x6 (moderate
          severity denial of service in 2.3.0 to 2.3.13, fixed in 2.3.14). It is a transitive
          dependency of WireMock.Net (via Microsoft.AspNetCore.Http 2.3.9); pinning via
          CentralPackageTransitivePinningEnabled. -->
-    <PackageVersion Include="Microsoft.AspNetCore.WebUtilities" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.Diagnostics.Testing" Version="11.0.0" />
-    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.0" />
+    <PackageVersion Include="Microsoft.AspNetCore.WebUtilities" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Diagnostics.Testing" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.1" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
     <PackageVersion Include="Microsoft.Playwright" Version="1.63.0" />
     <PackageVersion Include="Moq" Version="4.20.72" />
