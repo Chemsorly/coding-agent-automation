@@ -71,12 +71,13 @@ public class AdversarialReviewHelperTests : IDisposable
         var config = new AdversarialReviewConfig { Enabled = false, AgentTimeout = TimeSpan.FromMinutes(5) };
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            config,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                config,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         result.Should().BeSameAs(AdversarialReviewResult.Skipped);
@@ -92,12 +93,13 @@ public class AdversarialReviewHelperTests : IDisposable
             .ReturnsAsync(FailureResult(exitCode: 2, usage: reviewUsage));
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         result.ReviewExecuted.Should().BeTrue();
@@ -115,12 +117,13 @@ public class AdversarialReviewHelperTests : IDisposable
             .ReturnsAsync(SuccessResult());
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         result.ReviewExecuted.Should().BeTrue();
@@ -147,12 +150,13 @@ public class AdversarialReviewHelperTests : IDisposable
             });
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         result.ReviewExecuted.Should().BeTrue();
@@ -185,12 +189,13 @@ public class AdversarialReviewHelperTests : IDisposable
             });
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         result.RefinementTriggered.Should().BeTrue();
@@ -216,12 +221,13 @@ public class AdversarialReviewHelperTests : IDisposable
             });
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         result.ReviewExecuted.Should().BeTrue();
@@ -241,12 +247,13 @@ public class AdversarialReviewHelperTests : IDisposable
             });
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         result.ReviewExecuted.Should().BeTrue();
@@ -265,12 +272,13 @@ public class AdversarialReviewHelperTests : IDisposable
             .ThrowsAsync(new InvalidOperationException("Agent crashed"));
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         result.ReviewExecuted.Should().BeFalse();
@@ -298,12 +306,13 @@ public class AdversarialReviewHelperTests : IDisposable
             });
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         result.ReviewExecuted.Should().BeTrue();
@@ -333,12 +342,13 @@ public class AdversarialReviewHelperTests : IDisposable
             });
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         // With inner try-catch, refinement exception is caught and review usage is preserved
@@ -368,12 +378,13 @@ public class AdversarialReviewHelperTests : IDisposable
             });
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         result.ReviewTokenUsage.Should().Be(reviewUsage);
@@ -395,12 +406,13 @@ public class AdversarialReviewHelperTests : IDisposable
             });
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         // Since the stale file was deleted and discriminator didn't write a new one,
@@ -420,12 +432,14 @@ public class AdversarialReviewHelperTests : IDisposable
             .ThrowsAsync(new OperationCanceledException());
 
         var act = () => AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
+            
             cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
@@ -448,12 +462,13 @@ public class AdversarialReviewHelperTests : IDisposable
             });
 
         await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         // Should have output lines for: dispatching, review complete (with counts), refinement triggered, refinement complete
@@ -475,12 +490,13 @@ public class AdversarialReviewHelperTests : IDisposable
             });
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         // Both [critical] and [WARNING] should be detected (case-insensitive)
@@ -497,20 +513,21 @@ public class AdversarialReviewHelperTests : IDisposable
         var calls = new List<(AdversarialReviewCall Call, AgentRequest Request)>();
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
-            CancellationToken.None,
-            (request, call, _) =>
-            {
-                calls.Add((call, request));
-                if (call == AdversarialReviewCall.Review)
-                    File.WriteAllText(AbsoluteReviewPath, "[CRITICAL] Major issue found");
-                return Task.FromResult(SuccessResult());
-            });
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object,
+                ExecuteAgent: (request, call, _) =>
+                {
+                    calls.Add((call, request));
+                    if (call == AdversarialReviewCall.Review)
+                        File.WriteAllText(AbsoluteReviewPath, "[CRITICAL] Major issue found");
+                    return Task.FromResult(SuccessResult());
+                }),
+            CancellationToken.None);
 
         result.ReviewExecuted.Should().BeTrue();
         result.RefinementTriggered.Should().BeTrue();
@@ -530,17 +547,27 @@ public class AdversarialReviewHelperTests : IDisposable
             .ReturnsAsync(SuccessResult());
 
         var result = await AdversarialReviewHelper.ExecuteReviewAsync(
-            _mockAgent.Object,
-            _workspacePath,
-            new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
-            _enabledConfig,
-            CaptureOutput,
-            _mockLogger.Object,
+            new AdversarialReviewRequest(
+                _mockAgent.Object,
+                _workspacePath,
+                new AdversarialReviewPrompts("review prompt", "refinement prompt", _reviewFilePath),
+                _enabledConfig,
+                CaptureOutput,
+                _mockLogger.Object),
             CancellationToken.None);
 
         result.ReviewExecuted.Should().BeTrue();
         _mockAgent.Verify(a => a.ExecuteAsync(
             It.Is<AgentRequest>(r => r.Prompt == "review prompt" && !r.UseResume),
             It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ExecuteReviewAsync_NullRequest_ThrowsArgumentNullException()
+    {
+        var act = () => AdversarialReviewHelper.ExecuteReviewAsync(null!, CancellationToken.None);
+
+        var ex = await act.Should().ThrowAsync<ArgumentNullException>();
+        ex.Which.ParamName.Should().Be("request");
     }
 }

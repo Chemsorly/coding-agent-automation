@@ -265,22 +265,23 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
         return await RunWithTracingAsync("BrainConsolidation.AdversarialReview", job.JobId, async _ =>
         {
             return await AdversarialReviewHelper.ExecuteReviewAsync(
-                agentProvider,
-                workspacePath,
-                new AdversarialReviewPrompts(
-                    ConsolidationPromptBuilder.BuildBrainConsolidationReviewPrompt(),
-                    ConsolidationPromptBuilder.BuildBrainConsolidationRefinementPrompt(),
-                    AgentWorkspacePaths.BrainConsolidationReviewFilePath),
-                new AdversarialReviewConfig
-                {
-                    Enabled = job.PipelineConfiguration.BrainConsolidationReviewEnabled,
-                    AgentTimeout = job.PipelineConfiguration.AgentTimeout
-                },
-                onOutputLine,
-                Logger,
-                ct,
-                executeAgent: (r, _, c) => ExecuteWithProviderRetryAsync(
-                    agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, c, onOutputLine));
+                new AdversarialReviewRequest(
+                    agentProvider,
+                    workspacePath,
+                    new AdversarialReviewPrompts(
+                        ConsolidationPromptBuilder.BuildBrainConsolidationReviewPrompt(),
+                        ConsolidationPromptBuilder.BuildBrainConsolidationRefinementPrompt(),
+                        AgentWorkspacePaths.BrainConsolidationReviewFilePath),
+                    new AdversarialReviewConfig
+                    {
+                        Enabled = job.PipelineConfiguration.BrainConsolidationReviewEnabled,
+                        AgentTimeout = job.PipelineConfiguration.AgentTimeout
+                    },
+                    onOutputLine,
+                    Logger,
+                    ExecuteAgent: (r, _, c) => ExecuteWithProviderRetryAsync(
+                        agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, c, onOutputLine)),
+                ct);
         });
     }
 
