@@ -1121,6 +1121,110 @@ public class QualityGateExecutorRetryTests
             "the cleanup agent in RunPostRetryCleanupAndFinalizeAsync must record the cleanup phase key in PhaseBreakdown");
     }
 
+    // ── Defensive Catch (issue #4384) ────────────────────────────────────────
+
+    /// <summary>
+    /// The defensive catch in RunFixAgentIterationAsync must not skip quality-gate validation:
+    /// it returns ShouldContinue=false/ShouldBreak=false, records a System entry, and does not
+    /// consume a retry-budget slot. The negative TransientRetryDelay makes HandleTransientAsync's
+    /// Task.Delay throw, which is the only way to reach the catch without touching production code.
+    /// </summary>
+    [Fact]
+    public async Task DefensiveCatch_NonOceExceptionInFixIteration_ProceedsToQualityGateValidation()
+    {
+        var config = CreateConfig(maxRetries: 2) with { TransientRetryDelay = TimeSpan.FromMilliseconds(-5) };
+
+        var agentCalls = 0;
+        _mockAgent.Setup(a => a.ExecuteAsync(
+                It.IsAny<AgentRequest>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<string>?>()))
+            .ReturnsAsync(() => ++agentCalls == 1
+                ? new AgentResult
+                {
+                    ExitCode = 1,
+                    OutputLines = ["HTTP 429: rate limited"],
+                    ErrorCategory = AgentErrorCategory.ProviderRateLimit
+                }
+                : new AgentResult
+                {
+                    ExitCode = 0,
+                    OutputLines = AgentFixOutputLines,
+                    Usage = new TokenUsage { InputTokens = 100, OutputTokens = 50 }
+                });
+
+        // The catch does not increment RetryCount, so an always-failing validator would loop forever.
+        // Pass after the first call; the counter (not a two-value sequence) also covers the third
+        // validation that runs after cleanup when the tree state is unknown.
+        var validateCalls = 0;
+        _mockValidator.Setup(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<PipelineRunEventReport>?>()))
+            .ReturnsAsync(() => ++validateCalls == 1 ? FailingReport : PassingReport);
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(config), CancellationToken.None);
+
+        _run.ChatHistory.Should().Contain(e =>
+            e.Role == ChatRole.System && e.Content.StartsWith("Agent error during retry fix: "),
+            "the defensive catch must record the swallowed exception in ChatHistory");
+
+        _mockValidator.Verify(v => v.ValidateAsync(
+            It.IsAny<WorkspacePath>(),
+            It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+            It.IsAny<CancellationToken>(),
+            It.IsAny<Action<PipelineRunEventReport>?>()), Times.AtLeast(2));
+
+        _run.RetryErrors.Count.Should().Be(1,
+            "only the non-continue, non-break path enqueues RetryErrors");
+        _run.RetryCount.Should().Be(0,
+            "the defensive catch returns RetryCountDelta: 0");
+    }
+
+    // ── Cleanup Success Path (issue #4384) ───────────────────────────────────
+
+    /// <summary>
+    /// The cleanup-agent success path records the agent's output tail and runs the static
+    /// PreComputeDiffArtifactsAsync. The workspace is not a git repository, so the pre-compute
+    /// step proves it ran by logging at Debug level.
+    /// </summary>
+    [Fact]
+    public async Task CleanupAgentSuccess_RecordsAgentOutputAndPrecomputesDiffArtifacts()
+    {
+        _mockValidator.Setup(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<PipelineRunEventReport>?>()))
+            .ReturnsAsync(PassingReport);
+
+        _mockAgent.Setup(a => a.ExecuteAsync(
+                It.Is<AgentRequest>(r => r.Prompt == PromptBuilder.BuildCleanupPrompt()),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult
+            {
+                ExitCode = 0,
+                OutputLines = ["cleanup line 1", "cleanup line 2"],
+                Usage = new TokenUsage { InputTokens = 10, OutputTokens = 5 }
+            });
+
+        await _executor.ProceedToQualityGatesAsync(
+            BuildContext(CreateConfig(maxRetries: 1)), CancellationToken.None);
+
+        _run.ChatHistory.Should().Contain(e =>
+            e.Role == ChatRole.Agent && e.Content.Contains("cleanup line 2"),
+            "the cleanup agent's output summary must be recorded in ChatHistory");
+
+        _mockLogger.Verify(l => l.Debug(
+            It.Is<string>(m => m.Contains("not a git repository")),
+            It.IsAny<string>()), Times.Once);
+
+        _run.ChatHistory.Should().NotContain(e =>
+            e.Role == ChatRole.System && e.Content.StartsWith("Agent error during cleanup: "));
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     /// <summary>
