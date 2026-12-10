@@ -1971,7 +1971,8 @@ public class QualityGateExecutorFinalizeDraftPrCategoryTests
                 }
             });
 
-        var context = BuildContext();
+        // CI starts on the first poll; a 1 ms not-started budget could expire before that poll.
+        var context = BuildContext(ciNotStartedTimeout: TimeSpan.FromMinutes(1));
         await _executor.ProceedToQualityGatesAsync(context, CancellationToken.None);
 
         // FailureCategory must be QualityGateExhausted — code failures are agent failures
@@ -2044,7 +2045,7 @@ public class QualityGateExecutorFinalizeDraftPrCategoryTests
             });
     }
 
-    private QualityGateContext BuildContext(int ciNotStartedMaxRetries = 0) => new()
+    private QualityGateContext BuildContext(int ciNotStartedMaxRetries = 0, TimeSpan? ciNotStartedTimeout = null) => new()
     {
         Run = _run,
         Config = new PipelineConfiguration
@@ -2053,8 +2054,11 @@ public class QualityGateExecutorFinalizeDraftPrCategoryTests
             MaxRetries = 0,
             MaxInfrastructureRetries = 0,
             CiCancelledMoveMaxRetries = 0,
-            // Very short timeout so WaitForCiRunsToAppearAsync exits quickly on Pending
-            CiNotStartedTimeout = TimeSpan.FromMilliseconds(1),
+            // Default: very short timeout so WaitForCiRunsToAppearAsync exits quickly on Pending.
+            // Tests where CI does start must pass a realistic value: WaitForCiRunsToAppearAsync checks
+            // the elapsed time before its first poll, so a 1 ms budget can expire before CI is ever
+            // polled on a slow runner and the run is misread as "CI never started".
+            CiNotStartedTimeout = ciNotStartedTimeout ?? TimeSpan.FromMilliseconds(1),
             CiNotStartedMaxRetries = ciNotStartedMaxRetries,
             ExternalCiPollInterval = TimeSpan.FromMilliseconds(5),
             // Large budget — must never be reached if the never-started path is exercised
