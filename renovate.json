@@ -18,6 +18,12 @@
       "allowedVersions": "/^10\\./"
     },
     {
+      "description": "Hold MessagePack on 3.x: Microsoft.AspNetCore.SignalR.Protocols.MessagePack and Microsoft.AspNetCore.SignalR.StackExchangeRedis (11.0.0) are compiled against the MessagePack v2/v3 API, which v4 removed (MessagePackWriter ctor/Write/Flush, resolvers, IMessagePackFormatter<T>), so v4 fails at runtime in the agent hub protocol and the Redis backplane. Lift this once Microsoft ships SignalR packages built on v4 (PR #4453)",
+      "matchManagers": ["nuget"],
+      "matchPackageNames": ["MessagePack", "MessagePack.Annotations"],
+      "allowedVersions": "<4.0.0"
+    },
+    {
       "description": "Group GitHub Actions updates",
       "matchManagers": ["github-actions"],
       "groupName": "GitHub Actions updates"

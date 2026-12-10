@@ -10,7 +10,7 @@
 
 # --platform=$BUILDPLATFORM: SDK runs natively on the build host (ARM64 in CI, x64 locally).
 # Ubuntu 26.04, the only base of the .NET 11 images.
-FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0.100 AS build
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:11.0.101 AS build
 WORKDIR /src
 
 # Restore into a world-readable location instead of the build user's ~/.nuget. The generated
