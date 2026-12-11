@@ -28,7 +28,7 @@ public sealed class GitHubAppProviderFormTests : E2ETestBase
     // ── Private helpers ───────────────────────────────────────────────────
 
     /// <summary>
-    /// Navigates to Settings and opens the "Add Issue Provider" form (GitHub type by default).
+    /// Navigates to Settings and opens the "Add issue tracker" form (GitHub type by default).
     /// </summary>
     private async Task OpenAddFormAsync()
     {
@@ -205,7 +205,7 @@ public sealed class GitHubAppProviderFormTests : E2ETestBase
         // Assert: the Settings page shows its save confirmation
         var sp = new SettingsPage(Page, BaseUrl);
         await WaitUntilAsync(
-            async () => await sp.IsStatusMessageVisibleAsync("Issue provider saved."),
+            async () => await sp.IsStatusMessageVisibleAsync("Issue tracker saved."),
             TimeSpan.FromSeconds(10));
 
         // Dismiss any modal that opens after a successful issue-provider save

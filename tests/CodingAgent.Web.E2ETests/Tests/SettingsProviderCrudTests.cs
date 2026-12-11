@@ -9,7 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace CodingAgent.Web.E2ETests.Tests;
 
 /// <summary>
-/// E2E tests for provider settings CRUD (Issue, Repository, Pipeline), the Initialize Provider
+/// E2E tests for provider settings CRUD (Issue, Repository, Pipeline), the Create labels
 /// button, and the path from repository setup-steps/secrets through the UI save to the dispatch
 /// assignment (Scenario 4).
 ///
@@ -32,7 +32,7 @@ public sealed class SettingsProviderCrudTests : E2ETestBase
     {
         var page = new SettingsPage(Page, BaseUrl);
         await page.NavigateAsync();
-        await page.SelectTreeNodeAsync("Issue");
+        await page.SelectTreeNodeAsync("Issue trackers");
 
         // Assert: pre-seeded "E2E Issue Provider" is present
         var initial = await page.GetProviderNamesAsync();
@@ -110,7 +110,7 @@ public sealed class SettingsProviderCrudTests : E2ETestBase
     {
         var page = new SettingsPage(Page, BaseUrl);
         await page.NavigateAsync();
-        await page.SelectTreeNodeAsync("Repository");
+        await page.SelectTreeNodeAsync("Repositories");
 
         // Assert: pre-seeded "E2E Repo Provider" is present
         var initial = await page.GetProviderNamesAsync();
@@ -164,7 +164,7 @@ public sealed class SettingsProviderCrudTests : E2ETestBase
     {
         var page = new SettingsPage(Page, BaseUrl);
         await page.NavigateAsync();
-        await page.SelectTreeNodeAsync("Pipeline");
+        await page.SelectTreeNodeAsync("CI");
 
         // Act: Add a GitLab pipeline provider (no pre-seeded provider on this section)
         await page.ClickAddProviderAsync();
@@ -206,20 +206,20 @@ public sealed class SettingsProviderCrudTests : E2ETestBase
         Assert.DoesNotContain("My GitLab CI Renamed", afterDelete);
     }
 
-    // ── Scenario 3: Initialize Provider button ──────────────────────────
+    // ── Scenario 3: Create labels button ──────────────────────────
 
     [Fact]
     public async Task Settings_IssueProvider_InitializeProvider_Success()
     {
         var page = new SettingsPage(Page, BaseUrl);
         await page.NavigateAsync();
-        await page.SelectTreeNodeAsync("Issue");
+        await page.SelectTreeNodeAsync("Issue trackers");
 
         // Assert: pre-seeded "E2E Issue Provider" is visible
         var providers = await page.GetProviderNamesAsync();
         Assert.Contains("E2E Issue Provider", providers);
 
-        // Act: Click the Initialize Provider button
+        // Act: Click the Create labels button
         await page.ClickInitializeProviderAsync("E2E Issue Provider");
 
         // Assert: Success status appears with the expected message
@@ -240,7 +240,7 @@ public sealed class SettingsProviderCrudTests : E2ETestBase
 
         var page = new SettingsPage(Page, BaseUrl);
         await page.NavigateAsync();
-        await page.SelectTreeNodeAsync("Issue");
+        await page.SelectTreeNodeAsync("Issue trackers");
 
         // Assert: pre-seeded provider is visible
         var providers = await page.GetProviderNamesAsync();

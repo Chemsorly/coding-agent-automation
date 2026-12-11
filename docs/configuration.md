@@ -10,10 +10,10 @@ Each setting has one home:
 
 | Scope | What it holds | Where to edit it |
 |-------|---------------|------------------|
-| Global settings | Every setting in the [reference](#settings-reference) below: the pipeline's policy defaults, and the loop, retention and delivery settings | Settings → Global Defaults (the model update timeout is under Settings → Agents → Routing → Model lists) |
+| Global settings | Every setting in the [reference](#settings-reference) below: the pipeline's policy defaults, and the loop, retention and delivery settings | Settings → Pipeline defaults, and Settings → System for the loop, issue images, retention and delivery (the model update timeout is under Settings → Agents → Routing → Model lists) |
 | Project | Overrides of the settings marked **Project** in the reference, plus secrets, steering and MCP servers | Settings → Projects → (project) |
 | Pipeline job template | The issue tracker and repository it binds, brain and CI providers, the workflow switches (implementation, review, decomposition, triage, housekeeping), `BrainReadOnly`, the housekeeping limit, and the repository's stack labels, agent routing rows, secrets, setup steps, steering and commit blacklist | Pipelines page |
-| Repository provider | The connection: type, owner and repository, base branch, credentials | Settings → Providers → Repository |
+| Repository provider | The connection: type, owner and repository, base branch, credentials | Settings → Connections → Repositories |
 | Agents | Agent profiles (job template, tool settings, MCP servers), the global routing table (profile, model and effort per task type), the UI agent limits (see [Agent Capacity](#agent-capacity)) and the pause of each agent credential (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)) | Settings → Agents (the limits under Capacity, the pauses under Credentials; global operators also pause and resume from Fleet) |
 | Quality catalogs | Quality gate configs and reviewer configs, each chosen by the repository's stack labels | Settings → Quality |
 | Deployment | Images, concurrency ceilings per job template and in total, chat pod lifetimes, age-based retention | Helm `values.yaml` and environment variables |
@@ -35,7 +35,7 @@ Every number and duration has a range, listed in the reference. Saving global se
 <!-- settings-reference:start -->
 ## Settings Reference
 
-Settings are listed by their page under Settings → Global Defaults. The **Project** column marks the settings a project can override. Durations are written as `[d.]hh:mm:ss`.
+Settings are listed by their page: General to Prompts are under Settings → Pipeline defaults, Pipeline Loop, Issue Images and Retention & Delivery under Settings → System. The **Project** column marks the settings a project can override. Durations are written as `[d.]hh:mm:ss`.
 
 ### General
 
@@ -54,41 +54,6 @@ Settings are listed by their page under Settings → Global Defaults. The **Proj
 | `feedbackTimeoutSeconds` | 60 | 10–600 | ✓ | Limit for the agent call that collects feedback after the PR is opened or after the retries are used up |
 | `baselineHealthCheckEnabled` | true | | ✓ | Run a baseline health check (build + tests) after branch creation, next to the analysis and before code generation; flags broken base branches early |
 | `blacklistedPaths` | .agent, .brain | | ✓ | Paths excluded from agent commits; the pipeline job template's list replaces it |
-
-### Pipeline Loop
-
-The pipeline loop polls for `agent:next` issues, PRs and epics and dispatches them. Start and stop it with the loop controls on the Pipelines page. See also: [Issue Workflows — Closed-Loop Mode](github-issue-workflows.md#closed-loop-mode).
-
-| Setting | Default | Range | Project | Description |
-|---------|---------|-------|---------|-------------|
-| `closedLoopPollInterval` | 00:01:00 | 10 s–10 min | | How often the loop checks for new work when idle |
-| `closedLoopMaxRunsPerCycle` | 0 | 0–1000 | | Max dispatches per cycle; 0 = unlimited |
-| `minIssueSlots` | 1 | 0–100 | | Slots per cycle held back for implementation issues when PRs and other higher-priority work would take them all. Applies when `closedLoopMaxRunsPerCycle` is 0 or at least 2; 0 = strict priority |
-| `dispatchOrder` | Triage, Review, Decomposition, Implementation, Consolidation | | | Order in which work goes to agents, first type first, for all projects. Within a type, higher priority weight goes first, then the oldest. A stored list missing a type gets it appended in default order |
-| `closedLoopMaxPagesToFetch` | 10 | 1–100 | | Max pages of issues fetched per poll (100 issues per page) |
-| `closedLoopMaxConsecutivePollFailures` | 5 | 1–50 | | Consecutive poll failures before the circuit breaker pauses the loop |
-| `closedLoopCircuitBreakerCooldown` | 00:05:00 | 30 s–1 h | | Pause before the circuit breaker resumes polling |
-| `orphanedLabelSweepIntervalMinutes` | 30 | 5–1440 | | Minutes between sweeps for issues stuck with an agent label and no active run |
-| `queueSweepEnabled` | true | | | After each dispatch pass, cancel Pending work items whose issue or PR is no longer eligible (closed, label removed, or terminal) |
-
-### Prompts
-
-| Setting | Default | Range | Project | Description |
-|---------|---------|-------|---------|-------------|
-| `analysisPrompt` | *(built in)* | | ✓ | Prompt for the analysis phase |
-| `implementationPrompt` | *(built in)* | | ✓ | Prompt for the implementation phase |
-| `analysisReviewEnabled` | true | | ✓ | Adversarial analysis review: a second agent reviews the analysis in an isolated session and feeds its findings back before implementation begins |
-| `analysisReviewPrompt` | *(built in)* | | ✓ | Prompt for the analysis reviewer |
-| `analysisRefinementPrompt` | *(built in)* | | ✓ | Prompt that asks the analysis agent to refine the analysis from the review |
-
-### Decomposition
-
-| Setting | Default | Range | Project | Description |
-|---------|---------|-------|---------|-------------|
-| `maxDecompositionSubIssues` | 10 | 1–20 | ✓ | Max sub-issues the decomposition agent may propose per epic |
-| `maxDecompositionSubIssueFiles` | 12 | 1–30 | ✓ | Max files one sub-issue may create or modify, to keep each within one agent's capacity |
-| `maxConcurrentDecompositions` | 2 | 1–10 | | Max decomposition runs at the same time, across all projects |
-| `maxOpenIssuesForContext` | 50 | 1–200 | ✓ | Max open issues downloaded as de-duplication context |
 
 ### External CI
 
@@ -118,6 +83,15 @@ Implementation runs review their changes before the pull request is opened. PR r
 | `acceptanceCriteriaEnabled` | true | | ✓ | Acceptance criteria check, next to the reviewers when they run in parallel and after them otherwise, reporting criterion by criterion |
 | `acceptanceCriteriaPrompt` | *(built in)* | | | Prompt for the acceptance criteria check |
 
+### Decomposition
+
+| Setting | Default | Range | Project | Description |
+|---------|---------|-------|---------|-------------|
+| `maxDecompositionSubIssues` | 10 | 1–20 | ✓ | Max sub-issues the decomposition agent may propose per epic |
+| `maxDecompositionSubIssueFiles` | 12 | 1–30 | ✓ | Max files one sub-issue may create or modify, to keep each within one agent's capacity |
+| `maxConcurrentDecompositions` | 2 | 1–10 | | Max decomposition runs at the same time, across all projects |
+| `maxOpenIssuesForContext` | 50 | 1–200 | ✓ | Max open issues downloaded as de-duplication context |
+
 ### Consolidation
 
 | Setting | Default | Range | Project | Description |
@@ -129,6 +103,8 @@ Implementation runs review their changes before the pull request is opened. PR r
 | `refactoringOutcomeLookback` | 90.00:00:00 | 7–365 days | | Window of closed refactoring issues used as feedback |
 | `autoBrainConsolidationAfterRuns` | 0 | 0–100 | | Start brain consolidation once this many runs have pushed lessons to the brain since its last consolidation. 0 = off |
 | `autoRefactoringScanAfterClosedIssues` | 0 | 0–100 | | Start a refactoring scan of a template once this many issues it did not create were closed since its last scan. Automatic scans never add agent:next. 0 = off |
+| `brainReadOnly` | false | | ✓ | Runs read the brain but never write to it, and brain consolidation does not run. A project or template can also turn it on (see [Brain Consolidation](feedback-and-consolidation.md#brain-consolidation-per-brain)) |
+| `brainPushMaxRetries` | 3 | 0–10 | | Attempts to push brain changes, by runs and by brain consolidation |
 
 ### Triage
 
@@ -139,18 +115,47 @@ See [Triage](triage.md). Whether the loop picks up `agent:triage` issues is a te
 | `triageReviewEnabled` | true | | ✓ | Discriminator review of a triage's root cause analysis and drafts before the result is reported |
 | `triageRetentionDays` | 30 | 1–365 | | Days a triage is kept after its last change; created issues and tracker comments are not affected |
 
-### Advanced
+### Prompts
 
 | Setting | Default | Range | Project | Description |
 |---------|---------|-------|---------|-------------|
-| `brainReadOnly` | false | | ✓ | Runs read the brain but never write to it, and brain consolidation does not run. A project or template can also turn it on (see [Brain Consolidation](feedback-and-consolidation.md#brain-consolidation-per-brain)) |
-| `brainPushMaxRetries` | 3 | 0–10 | | Attempts to push brain changes, by runs and by brain consolidation |
+| `analysisPrompt` | *(built in)* | | ✓ | Prompt for the analysis phase |
+| `implementationPrompt` | *(built in)* | | ✓ | Prompt for the implementation phase |
+| `analysisReviewEnabled` | true | | ✓ | Adversarial analysis review: a second agent reviews the analysis in an isolated session and feeds its findings back before implementation begins |
+| `analysisReviewPrompt` | *(built in)* | | ✓ | Prompt for the analysis reviewer |
+| `analysisRefinementPrompt` | *(built in)* | | ✓ | Prompt that asks the analysis agent to refine the analysis from the review |
+
+### Pipeline Loop
+
+The pipeline loop polls for `agent:next` issues, PRs and epics and dispatches them. Start and stop it with the loop controls on the Pipelines page. See also: [Issue Workflows — Closed-Loop Mode](github-issue-workflows.md#closed-loop-mode).
+
+| Setting | Default | Range | Project | Description |
+|---------|---------|-------|---------|-------------|
+| `closedLoopPollInterval` | 00:01:00 | 10 s–10 min | | How often the loop checks for new work when idle |
+| `closedLoopMaxRunsPerCycle` | 0 | 0–1000 | | Max dispatches per cycle; 0 = unlimited |
+| `minIssueSlots` | 1 | 0–100 | | Slots per cycle held back for implementation issues when PRs and other higher-priority work would take them all. Applies when `closedLoopMaxRunsPerCycle` is 0 or at least 2; 0 = strict priority |
+| `dispatchOrder` | Triage, Review, Decomposition, Implementation, Consolidation | | | Order in which work goes to agents, first type first, for all projects. Within a type, higher priority weight goes first, then the oldest. A stored list missing a type gets it appended in default order |
+| `closedLoopMaxPagesToFetch` | 10 | 1–100 | | Max pages of issues fetched per poll (100 issues per page) |
+| `closedLoopMaxConsecutivePollFailures` | 5 | 1–50 | | Consecutive poll failures before the circuit breaker pauses the loop |
+| `closedLoopCircuitBreakerCooldown` | 00:05:00 | 30 s–1 h | | Pause before the circuit breaker resumes polling |
+| `orphanedLabelSweepIntervalMinutes` | 30 | 5–1440 | | Minutes between sweeps for issues stuck with an agent label and no active run |
+| `queueSweepEnabled` | true | | | After each dispatch pass, cancel Pending work items whose issue or PR is no longer eligible (closed, label removed, or terminal) |
+
+### Issue Images
+
+| Setting | Default | Range | Project | Description |
+|---------|---------|-------|---------|-------------|
 | `enableIssueImageExtraction` | true | | | Download images from issue and PR bodies and give them to the agent |
 | `enableNativeImageParts` | true | | | Send downloaded images to the agent as images; when off, the prompt still references the downloaded files |
 | `maxIssueImages` | 10 | 0–50 | | Max images per issue or PR |
 | `maxImageSizeBytes` | 5242880 | 1–50 MB | | Larger images are skipped (default 5 MB) |
 | `maxTotalImageSizeBytes` | 20971520 | 1–200 MB | | Download stops once one issue's images reach this size (default 20 MB) |
 | `totalImageDownloadTimeoutSeconds` | 60 | 5–600 | | Time budget for downloading one issue's images |
+
+### Retention & Delivery
+
+| Setting | Default | Range | Project | Description |
+|---------|---------|-------|---------|-------------|
 | `pipelineRunRetentionCount` | -1 | -1–1000000 | | Completed pipeline runs kept per project by the hourly retention sweep; 0 or -1 keeps all (see [Database Maintenance](#database-maintenance)) |
 | `workItemRetentionCount` | -1 | -1–1000000 | | Finished work items kept per project; 0 or -1 keeps all |
 | `feedbackCommentOutboxMaxAttempts` | 5 | 1–100 | | Attempts to post a run's feedback comment before giving up on it |
@@ -311,7 +316,7 @@ These environment variables are used by the Kubernetes deployment.
 
 ### Config Import/Export
 
-Pipeline configuration is managed via **Settings → Data Management**:
+Pipeline configuration is managed via **Settings → System → Import / Export**:
 
 - **Export** — Downloads the full configuration as a single JSON bundle (providers, profiles, quality gates, reviewers, projects, templates, the agent routing table, the agent capacity limits and the usage thresholds)
 - **Import** — Uploads a JSON bundle, clears existing config, and inserts from the bundle. Cache is invalidated immediately; UI refreshes automatically.
@@ -377,8 +382,8 @@ The Scheduler triggers a retention sweep every hour (`POST /api/scheduler/mainte
 
 | Setting | Default | Where | Description |
 |---------|---------|-------|-------------|
-| `pipelineRunRetentionCount` | `-1` (keep all) | Settings → Global Defaults → Advanced | Completed `PipelineRuns` kept per project; 0 or -1 keeps all |
-| `workItemRetentionCount` | `-1` (keep all) | Settings → Global Defaults → Advanced | Terminal `WorkItems` kept per project; 0 or -1 keeps all |
+| `pipelineRunRetentionCount` | `-1` (keep all) | Settings → System → Retention & delivery | Completed `PipelineRuns` kept per project; 0 or -1 keeps all |
+| `workItemRetentionCount` | `-1` (keep all) | Settings → System → Retention & delivery | Terminal `WorkItems` kept per project; 0 or -1 keeps all |
 | `WorkDistribution:Reconciliation:StaleRetentionDays` | `7` | Helm `workDistribution.reconciliation.staleRetentionDays` | Days to keep terminal `WorkItems` (`Succeeded`, `Failed`, `Cancelled`) |
 | `WorkDistribution:Reconciliation:PipelineRunRetentionDays` | `30` | environment variable | Days to keep completed `PipelineRuns`, which includes consolidation run history |
 

@@ -3,7 +3,7 @@
 @using CodingAgent.Pipeline.Models
 
 <section class="settings-section">
-    <h2>Pipeline Providers</h2>
+    <h2>CI</h2>
     <p class="section-description">External CI/CD integrations used to validate PRs. The pipeline polls for check status before merging.</p>
     <div class="provider-list">
         @foreach (var p in Providers)
@@ -25,7 +25,7 @@
     @if (_showDeleteConfirm && _deletingProviderId != null)
     {
         <div class="agent-detail-confirm" style="margin-top: 12px;">
-            <p>Delete this pipeline provider?</p>
+            <p>Delete this CI connection?</p>
             <div class="confirm-buttons">
                 <button class="btn-delete" @onclick="ConfirmDeleteAsync">Delete</button>
                 <button class="btn-cancel" @onclick="() => { _showDeleteConfirm = false; _deletingProviderId = null; }">Cancel</button>
@@ -38,7 +38,7 @@
         @if (_form.ProviderType == "GitLab")
         {
             <GitLabProviderForm
-                SectionTitle="Pipeline Provider"
+                SectionTitle="CI connection"
                 DisplayNamePlaceholder="My GitLab CI"
                 IsEditing="@(_editingProvider is not null)"
                 ProviderType="@_form.ProviderType" ProviderTypeChanged="OnProviderTypeChanged"
@@ -65,7 +65,7 @@
         else
         {
             <GitHubAppProviderForm
-                SectionTitle="Pipeline Provider"
+                SectionTitle="CI connection"
                 DisplayNamePlaceholder="My GitHub CI"
                 IsEditing="@(_editingProvider is not null)"
                 ProviderType="@_form.ProviderType" ProviderTypeChanged="OnProviderTypeChanged"
@@ -99,7 +99,7 @@
     }
     else
     {
-        <button class="btn-add" @onclick="ShowAddForm">+ Add Pipeline Provider</button>
+        <button class="btn-add" @onclick="ShowAddForm">+ Add CI connection</button>
     }
 </section>
 

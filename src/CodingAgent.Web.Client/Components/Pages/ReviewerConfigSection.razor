@@ -1,7 +1,7 @@
 @using CodingAgent.Pipeline.Models
 
 <section class="settings-section">
-    <h2>Reviewer Configurations</h2>
+    <h2>Reviewers</h2>
     <p class="section-description">Define specialized review agents that run after code generation. Configs with matching labels apply together — use empty labels for reviewers that should run on every job.</p>
 
     @if (!_loaded)
@@ -17,7 +17,7 @@
     }
     else if (_configs.Count == 0)
     {
-        <div class="monitoring-empty">No reviewer configurations. Add one to enable label-based review agent routing.</div>
+        <div class="monitoring-empty">No reviewers yet. Add one to choose review agents by stack label.</div>
     }
     else
     {
@@ -76,7 +76,7 @@
     @if (_showForm)
     {
         <div class="provider-form" style="margin-top: 12px;">
-            <h3>@(_editingConfig != null ? "Edit" : "Create") Reviewer Configuration</h3>
+            <h3>@(_editingConfig != null ? "Edit" : "Add") reviewer</h3>
 
             @if (!string.IsNullOrEmpty(_formError))
             {
@@ -134,7 +134,7 @@
     }
     else if (_loaded)
     {
-        <button class="btn-add" style="margin-top: 12px;" @onclick="ShowAddForm">+ Add Reviewer Configuration</button>
+        <button class="btn-add" style="margin-top: 12px;" @onclick="ShowAddForm">+ Add reviewer</button>
         <button class="btn-revert" style="margin-top: 12px; margin-left: 8px;" @onclick="() => _showResetConfirm = true">Reset collection to defaults</button>
     }
 

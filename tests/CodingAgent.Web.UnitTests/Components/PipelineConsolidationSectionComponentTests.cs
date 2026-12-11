@@ -121,4 +121,39 @@ public class PipelineConsolidationSectionComponentTests : BunitContext
         Assert.True(saved.RefactoringReviewEnabled);
         Assert.True(saved.BrainConsolidationReviewEnabled);
     }
+
+    [Fact]
+    public void WhenRendered_ShouldShowTheBrainRepositorySettings_FormerlyUnderAdvanced()
+    {
+        _mockStore.Setup(s => s.GetPipelineConfigAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineConfiguration { BrainReadOnly = true, BrainPushMaxRetries = 6 });
+
+        var cut = Render<PipelineConsolidationSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+
+        Assert.Contains("Brain Repository", cut.Markup);
+        Assert.True(cut.Find($"[data-setting='{nameof(PipelineConfiguration.BrainReadOnly)}'] input").HasAttribute("checked"));
+        Assert.Equal("6", cut.Find($"[data-setting='{nameof(PipelineConfiguration.BrainPushMaxRetries)}'] input").GetAttribute("value"));
+    }
+
+    [Fact]
+    public async Task WhenSaved_ShouldKeepTheLoadedBrainSettings()
+    {
+        PipelineConfiguration? saved = null;
+        _mockStore.Setup(s => s.GetPipelineConfigAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineConfiguration { BrainReadOnly = true, BrainPushMaxRetries = 6 });
+        _mockStore.Setup(s => s.UpdatePipelineConfigAsync(It.IsAny<Func<PipelineConfiguration, PipelineConfiguration>>(), It.IsAny<CancellationToken>()))
+            .Returns<Func<PipelineConfiguration, PipelineConfiguration>, CancellationToken>((transform, _) =>
+            {
+                saved = transform(new PipelineConfiguration());
+                return Task.CompletedTask;
+            });
+        var cut = Render<PipelineConsolidationSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+
+        await cut.FindAll("button").First(b => b.TextContent.Contains("Save Consolidation"))
+            .ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+
+        Assert.NotNull(saved);
+        Assert.True(saved!.BrainReadOnly);
+        Assert.Equal(6, saved.BrainPushMaxRetries);
+    }
 }

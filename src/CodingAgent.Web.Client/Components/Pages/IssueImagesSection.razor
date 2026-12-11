@@ -1,0 +1,99 @@
+@using CodingAgent.Pipeline.Models
+
+<section class="settings-section">
+    <h2>Issue images</h2>
+    <p class="section-description">Images in issues and pull requests: whether runs download them, how many and how large, and how the agent gets them.</p>
+    <div class="provider-form">
+        <div class="form-group form-checkbox" data-setting="@nameof(PipelineConfiguration.EnableIssueImageExtraction)">
+            <label>
+                <input type="checkbox" @bind="_enableIssueImageExtraction" />
+                Download Images from Issues and PRs
+            </label>
+        </div>
+        <div class="form-group form-checkbox" data-setting="@nameof(PipelineConfiguration.EnableNativeImageParts)">
+            <label>
+                <input type="checkbox" @bind="_enableNativeImageParts" disabled="@(!_enableIssueImageExtraction)" />
+                Send Images to the Agent as Images
+            </label>
+            <span class="form-hint">Turn off for models without image input; the prompt still references the downloaded files.</span>
+        </div>
+        <div class="form-group" data-setting="@nameof(PipelineConfiguration.MaxIssueImages)">
+            <div class="label-with-hint">
+                <label>Max Images per Issue</label>
+                <span class="form-hint-icon" aria-hidden="true" title="Maximum images downloaded per issue or PR. Default: 10">?</span>
+            </div>
+            <input type="number" @bind="_maxIssueImages" min="@SettingLimits.Min(nameof(PipelineConfiguration.MaxIssueImages))" max="@SettingLimits.Max(nameof(PipelineConfiguration.MaxIssueImages))" disabled="@(!_enableIssueImageExtraction)" />
+        </div>
+        <div class="form-group" data-setting="@nameof(PipelineConfiguration.MaxImageSizeBytes)">
+            <div class="label-with-hint">
+                <label>Max Image Size (MB)</label>
+                <span class="form-hint-icon" aria-hidden="true" title="Larger images are skipped. Default: 5 MB">?</span>
+            </div>
+            <input type="number" @bind="_maxImageSizeMegabytes" min="@SettingLimits.Min(nameof(PipelineConfiguration.MaxImageSizeBytes), SettingUnit.Megabytes)" max="@SettingLimits.Max(nameof(PipelineConfiguration.MaxImageSizeBytes), SettingUnit.Megabytes)" disabled="@(!_enableIssueImageExtraction)" />
+        </div>
+        <div class="form-group" data-setting="@nameof(PipelineConfiguration.MaxTotalImageSizeBytes)">
+            <div class="label-with-hint">
+                <label>Max Total Image Size (MB)</label>
+                <span class="form-hint-icon" aria-hidden="true" title="Download stops once the images of one issue reach this size. Default: 20 MB">?</span>
+            </div>
+            <input type="number" @bind="_maxTotalImageSizeMegabytes" min="@SettingLimits.Min(nameof(PipelineConfiguration.MaxTotalImageSizeBytes), SettingUnit.Megabytes)" max="@SettingLimits.Max(nameof(PipelineConfiguration.MaxTotalImageSizeBytes), SettingUnit.Megabytes)" disabled="@(!_enableIssueImageExtraction)" />
+        </div>
+        <div class="form-group" data-setting="@nameof(PipelineConfiguration.TotalImageDownloadTimeoutSeconds)">
+            <div class="label-with-hint">
+                <label>Image Download Time Budget (seconds)</label>
+                <span class="form-hint-icon" aria-hidden="true" title="Total time for downloading the images of one issue or PR. Default: 60s">?</span>
+            </div>
+            <input type="number" @bind="_totalImageDownloadTimeoutSeconds" min="@SettingLimits.Min(nameof(PipelineConfiguration.TotalImageDownloadTimeoutSeconds))" max="@SettingLimits.Max(nameof(PipelineConfiguration.TotalImageDownloadTimeoutSeconds))" disabled="@(!_enableIssueImageExtraction)" />
+        </div>
+
+        <div class="pipeline-form-actions">
+            <button class="btn-save" @onclick="SaveAsync">Save Issue Image Settings</button>
+        </div>
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public IUiSettingsClient ConfigClient { get; set; } = default!;
+    [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
+
+    private bool _enableIssueImageExtraction = true;
+    private bool _enableNativeImageParts = true;
+    private int _maxIssueImages = 10;
+    private int _maxImageSizeMegabytes = 5;
+    private int _maxTotalImageSizeMegabytes = 20;
+    private int _totalImageDownloadTimeoutSeconds = 60;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var config = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
+        _enableIssueImageExtraction = config.EnableIssueImageExtraction;
+        _enableNativeImageParts = config.EnableNativeImageParts;
+        _maxIssueImages = config.MaxIssueImages;
+        _maxImageSizeMegabytes = SettingLimits.ToMegabytes(config.MaxImageSizeBytes);
+        _maxTotalImageSizeMegabytes = SettingLimits.ToMegabytes(config.MaxTotalImageSizeBytes);
+        _totalImageDownloadTimeoutSeconds = config.TotalImageDownloadTimeoutSeconds;
+    }
+
+    private async Task SaveAsync()
+    {
+        try
+        {
+            await ConfigClient.UpdatePipelineConfigAsync(
+                current => current with
+                {
+                    EnableIssueImageExtraction = _enableIssueImageExtraction,
+                    EnableNativeImageParts = _enableNativeImageParts,
+                    MaxIssueImages = _maxIssueImages,
+                    MaxImageSizeBytes = SettingLimits.FromMegabytes(_maxImageSizeMegabytes),
+                    MaxTotalImageSizeBytes = SettingLimits.FromMegabytes(_maxTotalImageSizeMegabytes),
+                    TotalImageDownloadTimeoutSeconds = _totalImageDownloadTimeoutSeconds
+                },
+                CancellationToken.None);
+            await OnShowStatus.InvokeAsync(("Issue image settings saved.", false));
+        }
+        catch (Exception ex)
+        {
+            await OnShowStatus.InvokeAsync(($"Failed to save: {ex.Message}", true));
+        }
+    }
+}

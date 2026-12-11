@@ -31,7 +31,7 @@ How to set up a fresh Kubernetes deployment or migrate configuration from an exi
    > **First-startup seeding:** On first boot against an empty database, the API automatically creates the Default project and seeds the default reviewer configurations. No manual action is required.
 
 4. Configure the two areas:
-   - Go to **Settings** and configure: Providers (Issue, Repository, optionally Pipeline/CI), Agents → Agent Profiles (the job template and the tool's settings), Agents → Routing (the default route: profile, model and effort), Quality Gate Configs, Reviewer Configs
+   - Go to **Settings** and configure, in this order: Connections (issue tracker, repository, optionally CI), Agents → Profiles (the job template and the tool's settings), Agents → Routing (the default route: profile, model and effort), Quality → Quality gates and Reviewers
    - Go to **Pipelines** and configure: Pipeline Job Templates (use the **+ Add** button)
 
    Until the default route is set, work is queued but waits ("No agent route for Implementation — set it in Settings → Agents → Routing" on the Work page); it starts once the route is saved. See [Agent Routing](agent-routing.md).

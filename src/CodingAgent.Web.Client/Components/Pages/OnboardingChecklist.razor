@@ -21,11 +21,11 @@
         <ol class="onboarding-steps">
             <li class="@StepClass(HasIssueProvider, ref foundCurrent)">
                 @if (HasIssueProvider) { <Icon Name="check-circle" Size="16" Class="step-check-done" /> } else { <Icon Name="circle" Size="16" Class="step-check-pending" /> }
-                <a href="settings?section=providers-issue">Create an Issue Provider</a>
+                <a href="settings?section=providers-issue">Connect an issue tracker</a>
             </li>
             <li class="@StepClass(HasRepoProvider, ref foundCurrent)">
                 @if (HasRepoProvider) { <Icon Name="check-circle" Size="16" Class="step-check-done" /> } else { <Icon Name="circle" Size="16" Class="step-check-pending" /> }
-                <a href="settings?section=providers-repository">Create a Repository Provider</a>
+                <a href="settings?section=providers-repository">Connect a repository</a>
             </li>
             <li class="@StepClass(HasProject, ref foundCurrent)">
                 @if (HasProject) { <Icon Name="check-circle" Size="16" Class="step-check-done" /> } else { <Icon Name="circle" Size="16" Class="step-check-pending" /> }

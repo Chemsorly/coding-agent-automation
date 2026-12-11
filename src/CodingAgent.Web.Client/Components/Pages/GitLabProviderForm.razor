@@ -6,7 +6,7 @@
     <div class="provider-form">
         <h3>@(IsEditing ? "Edit" : "Add") @SectionTitle</h3>
         <div class="form-group">
-            <label>Provider Type</label>
+            <label>Platform</label>
             <select @bind="ProviderType" @bind:after="() => ProviderTypeChanged.InvokeAsync(ProviderType)">
                 <option value="GitHub">GitHub</option>
                 <option value="GitLab">GitLab</option>

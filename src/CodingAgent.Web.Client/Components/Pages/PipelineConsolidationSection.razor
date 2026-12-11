@@ -2,7 +2,7 @@
 
 <section class="settings-section">
     <h2>Consolidation</h2>
-    <p class="section-description">Controls for the consolidation loops: refactoring detection and brain consolidation.</p>
+    <p class="section-description">Controls for the consolidation loops: refactoring detection, brain consolidation and the brain repository.</p>
     <div class="provider-form">
         <div class="form-group" data-setting="@nameof(PipelineConfiguration.MaxRefactoringProposals)">
             <div class="label-with-hint">
@@ -68,6 +68,23 @@
                 <input type="number" @bind="_autoRefactoringScanAfterClosedIssues" min="@SettingLimits.Min(nameof(PipelineConfiguration.AutoRefactoringScanAfterClosedIssues))" max="@SettingLimits.Max(nameof(PipelineConfiguration.AutoRefactoringScanAfterClosedIssues))" />
             </div>
         </div>
+        <div class="config-sub-fields" style="margin-top: 1rem;">
+            <h3>Brain Repository</h3>
+            <div class="form-group form-checkbox" data-setting="@nameof(PipelineConfiguration.BrainReadOnly)">
+                <label>
+                    <input type="checkbox" @bind="_brainReadOnly" />
+                    Brain Read-Only
+                </label>
+                <span class="form-hint">Runs get the brain skills but write no inbox file, and the brain review does not run. A project or template can also turn this on.</span>
+            </div>
+            <div class="form-group" data-setting="@nameof(PipelineConfiguration.BrainPushMaxRetries)">
+                <div class="label-with-hint">
+                    <label>Brain Push Max Retries</label>
+                    <span class="form-hint-icon" aria-hidden="true" title="Retry attempts when an inbox or review push is rejected because others pushed first. Each retry fetches and re-applies the commits. Default: 3">?</span>
+                </div>
+                <input type="number" @bind="_brainPushMaxRetries" min="@SettingLimits.Min(nameof(PipelineConfiguration.BrainPushMaxRetries))" max="@SettingLimits.Max(nameof(PipelineConfiguration.BrainPushMaxRetries))" />
+            </div>
+        </div>
         <div class="pipeline-form-actions">
             <button class="btn-save" @onclick="SaveAsync">Save Consolidation Settings</button>
         </div>
@@ -86,6 +103,8 @@
     private bool _showAdvanced;
     private int _autoBrainConsolidationAfterRuns;
     private int _autoRefactoringScanAfterClosedIssues;
+    private bool _brainReadOnly;
+    private int _brainPushMaxRetries = 3;
 
     protected override async Task OnInitializedAsync()
     {
@@ -97,6 +116,8 @@
         _brainConsolidationReviewEnabled = config.BrainConsolidationReviewEnabled;
         _autoBrainConsolidationAfterRuns = config.AutoBrainConsolidationAfterRuns;
         _autoRefactoringScanAfterClosedIssues = config.AutoRefactoringScanAfterClosedIssues;
+        _brainReadOnly = config.BrainReadOnly;
+        _brainPushMaxRetries = config.BrainPushMaxRetries;
     }
 
     private async Task SaveAsync()
@@ -112,7 +133,9 @@
                     RefactoringReviewEnabled = _refactoringReviewEnabled,
                     BrainConsolidationReviewEnabled = _brainConsolidationReviewEnabled,
                     AutoBrainConsolidationAfterRuns = _autoBrainConsolidationAfterRuns,
-                    AutoRefactoringScanAfterClosedIssues = _autoRefactoringScanAfterClosedIssues
+                    AutoRefactoringScanAfterClosedIssues = _autoRefactoringScanAfterClosedIssues,
+                    BrainReadOnly = _brainReadOnly,
+                    BrainPushMaxRetries = _brainPushMaxRetries
                 },
                 CancellationToken.None);
             await OnShowStatus.InvokeAsync(("Consolidation settings saved.", false));

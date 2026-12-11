@@ -101,7 +101,7 @@ public static class RunDiagnoser
             RunDiagnosisVerdict.Configuration,
             "The agent lost access to the providers",
             "The agent could not refresh its token for the issue tracker or the repository.",
-            "Check the run's providers under Settings → Providers, for example an expired token or an app missing permissions.",
+            "Check the run's providers under Settings → Connections, for example an expired token or an app missing permissions.",
             BuildEvidence(run, null, null));
     }
 

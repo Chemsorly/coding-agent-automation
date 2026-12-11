@@ -64,7 +64,7 @@ tests:
           pattern: "no job template matches an agent selector"
       - matchRegex:
           path: spec.groups[0].rules[?(@.alert == "WorkItemNoJobTemplate")].annotations.summary
-          pattern: "Settings → Agents → Agent Profiles"
+          pattern: "Settings → Agents → Profiles"
       - matchRegex:
           path: spec.groups[0].rules[?(@.alert == "WorkItemNoJobTemplate")].annotations.summary
           pattern: "Settings → Agents → Routing"

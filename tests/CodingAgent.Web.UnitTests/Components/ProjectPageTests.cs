@@ -102,6 +102,37 @@ public class ProjectPageTests : BunitContext
     }
 
     [Fact]
+    public void GlobalAdmin_SeesTheSettingsTree_WithThisProjectActive()
+    {
+        // The tree's project nodes open this page; keeping the tree here means a click does not leave Settings.
+        var project = new PipelineProject { Id = TestProjectId, Name = "My Project" };
+        _configClient.Setup(c => c.GetProjectByIdAsync(TestProjectId, It.IsAny<CancellationToken>())).ReturnsAsync(project);
+        _configClient.Setup(c => c.GetProjectsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new[] { project });
+        Services.AddTestAccess(TestAccess.Global(AccessRole.Admin));
+
+        var cut = Render<ProjectPage>(p => p.Add(x => x.ProjectId, TestProjectId));
+
+        Assert.Equal("Settings", cut.Find("h1").TextContent);
+        var active = Assert.Single(cut.FindAll(".settings-tree a.tree-node.active"));
+        Assert.Equal($"/projects/{TestProjectId}", active.GetAttribute("href"));
+    }
+
+    [Fact]
+    public void ProjectAdmin_SeesNoSettingsTree()
+    {
+        // The tree's other nodes are global admin pages, so a project admin gets the project alone.
+        _configClient.Setup(c => c.GetProjectByIdAsync(TestProjectId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineProject { Id = TestProjectId, Name = "Team Project" });
+        Services.AddTestAccess(TestAccess.Scoped((TestProjectId, AccessRole.Admin)));
+
+        var cut = Render<ProjectPage>(p => p.Add(x => x.ProjectId, TestProjectId));
+
+        Assert.Equal("Project settings", cut.Find("h1").TextContent);
+        Assert.Empty(cut.FindAll(".settings-tree"));
+        _configClient.Verify(c => c.GetProjectsAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public void ProjectAdmin_CanSeeProject()
     {
         var project = new PipelineProject { Id = TestProjectId, Name = "Team Project" };
