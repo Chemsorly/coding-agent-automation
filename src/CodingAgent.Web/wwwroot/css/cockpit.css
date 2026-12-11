@@ -635,7 +635,7 @@
 .cockpit .settings-content .monitoring-table th { white-space: normal; text-overflow: clip; }
 .cockpit .settings-content .monitoring-table :is(th, td) { padding-left: 8px; padding-right: 8px; }
 .cockpit .settings-content .monitoring-table code.monitoring-mono { vertical-align: middle; }
-.cockpit .settings-content .monitoring-table .sidebar-label[data-testid="profile-tool"] { vertical-align: middle; margin-left: 6px; }
+.cockpit .settings-content .monitoring-table .sidebar-label:is([data-testid="profile-tool"], [data-testid="capacity-tool"]) { vertical-align: middle; margin-left: 6px; }
 .cockpit .settings-content .monitoring-table th.th-has-hint { white-space: nowrap; }
 
 /* ---- Settings re-shell (scoped tweaks so it sits cleanly in the new frame) -- */
@@ -1070,3 +1070,10 @@ textarea.triage-input.is-md { font-family: var(--font-mono); font-size: 12.5px; 
 .cockpit .credential-thresholds .form-buttons { margin-top: 14px; }
 .cockpit .work-waiting-counts { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 16px 10px; }
 .cockpit .work-waiting { color: var(--text-muted); font-size: 12px; max-width: 320px; }
+/* Capacity: the per-row limit fields sit in table cells, not a .form-group, so they took no field style and
+   rendered as bare browser inputs. Same look as the form-group fields, sized to a table row. */
+.cockpit .settings-section .capacity-limit-input {
+    width: 90px; padding: 4px 8px; border: 1px solid var(--input-border); border-radius: var(--radius);
+    background: var(--surface); color: var(--text); font-size: 0.82rem; outline: none;
+}
+.cockpit .settings-section .capacity-limit-input:focus { border-color: var(--accent); }

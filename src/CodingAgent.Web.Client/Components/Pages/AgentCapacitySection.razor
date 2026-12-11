@@ -63,7 +63,7 @@
                                     <code class="monitoring-mono">@(key.Length == 0 ? "(no labels)" : key)</code>
                                     @if (AgentToolCatalog.Find(row.Tool) is { } tool)
                                     {
-                                        <span class="sidebar-label">@tool.DisplayName</span>
+                                        <span class="sidebar-label" data-testid="capacity-tool">@tool.DisplayName</span>
                                     }
                                     @if (!string.IsNullOrEmpty(row.CredentialPausedText))
                                     {
@@ -75,8 +75,8 @@
                             <td data-testid="capacity-running">@RunningText(row)</td>
                             <td data-testid="capacity-helm">@(row.HelmLimit > 0 ? row.HelmLimit.ToString() : "none")</td>
                             <td>
-                                <input type="number" min="@AgentCapacityLimits.MinLimit" max="@AgentCapacityLimits.MaxLimit"
-                                       data-capacity-key="@(key ?? AllKey)" style="width: 80px;"
+                                <input type="number" class="capacity-limit-input" min="@AgentCapacityLimits.MinLimit" max="@AgentCapacityLimits.MaxLimit"
+                                       data-capacity-key="@(key ?? AllKey)"
                                        value="@InputValue(key)" @onchange="e => SetInput(key, e.Value?.ToString())" />
                             </td>
                             <td data-testid="capacity-applies">
