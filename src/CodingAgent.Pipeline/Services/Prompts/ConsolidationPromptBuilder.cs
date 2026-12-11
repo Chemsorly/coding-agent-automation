@@ -1,4 +1,5 @@
 using System.Text;
+using CodingAgent.Pipeline.Brain;
 using CodingAgent.Pipeline.Models;
 
 namespace CodingAgent.Pipeline.Services.Prompts;
@@ -341,6 +342,8 @@ public static partial class ConsolidationPromptBuilder
                 "Fix incorrect merges",
                 "Correct factual errors",
                 $"Update `{AgentWorkspacePaths.BrainConsolidationDiffFilePath}` with a note about what was revised",
+                "Every skill-file line you add or change keeps this format:",
+                ..BrainLineFormat.SkillFileFormatRules,
             ]);
     }
 

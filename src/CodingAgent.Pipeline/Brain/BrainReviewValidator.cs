@@ -96,18 +96,22 @@ public static class BrainReviewValidator
         if (!newContents.TryGetValue(change.Path, out var content) || content is null) return null;
 
         var check = BrainLineFormat.CheckSkillFile(content, BrainLineFormat.MaxLinesFor(change.Path));
-        if (!check.IsValid) return new BrainReviewValidationResult(false, check.Reason!, change.Path);
+        if (!check.IsValid)
+            return new BrainReviewValidationResult(false, check.Reason!,
+                check.InvalidLineNumber is int n ? $"{change.Path} line {n}: {Shorten(check.InvalidLineText ?? "")}" : change.Path);
 
         if (!change.Path.StartsWith("projects/", StringComparison.Ordinal))
         {
             foreach (var sl in check.Lines)
             {
                 if (BrainLineFormat.FindSharedContentViolation(sl.Body, groupRepositoryNames) is not null)
-                    return new BrainReviewValidationResult(false, BrainReviewRefusalReasons.SharedLineContent, change.Path);
+                    return new BrainReviewValidationResult(false, BrainReviewRefusalReasons.SharedLineContent, $"{change.Path}: {Shorten(sl.Body)}");
             }
         }
         return null;
     }
+
+    private static string Shorten(string text) => text.Length > 200 ? text[..200] + "…" : text;
 
     // ── Shrink check ──────────────────────────────────────────────────
 

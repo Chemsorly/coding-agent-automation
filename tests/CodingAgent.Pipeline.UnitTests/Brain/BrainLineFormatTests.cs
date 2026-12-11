@@ -153,6 +153,58 @@ public class BrainLineFormatTests
         result.Reason.Should().Be("invalid_line");
     }
 
+    [Fact]
+    public void CheckSkillFile_SecondTitle_ReportsLineNumberAndText()
+    {
+        var content = "<!-- brain:v2 skill -->\n# Title1\n# Title2\n";
+        var result = BrainLineFormat.CheckSkillFile(content, 40);
+        result.IsValid.Should().BeFalse();
+        result.Reason.Should().Be("invalid_line");
+        result.InvalidLineNumber.Should().Be(3);
+        result.InvalidLineText.Should().Be("# Title2");
+    }
+
+    [Fact]
+    public void CheckSkillFile_InvalidListLine_ReportsLineNumberAndText()
+    {
+        var content = "<!-- brain:v2 skill -->\n# T\n- [2+] For a, b (#1).\n- [1] For c, d (#2).\n";
+        var result = BrainLineFormat.CheckSkillFile(content, 40);
+        result.IsValid.Should().BeFalse();
+        result.Reason.Should().Be("invalid_line");
+        result.InvalidLineNumber.Should().Be(4);
+        result.InvalidLineText.Should().Be("- [1] For c, d (#2).");
+    }
+
+    [Fact]
+    public void CheckSkillFile_StrayText_ReportsLineNumber()
+    {
+        var content = "<!-- brain:v2 skill -->\n## Notes\nplain text\n";
+        var result = BrainLineFormat.CheckSkillFile(content, 40);
+        result.IsValid.Should().BeFalse();
+        result.Reason.Should().Be("invalid_line");
+        result.InvalidLineNumber.Should().Be(3);
+    }
+
+    [Fact]
+    public void CheckSkillFile_MostMissedNotFirst_ReportsItsLine()
+    {
+        var content = "<!-- brain:v2 skill -->\n## Other\n- [2+] For a, b (#1).\n## Most missed\n";
+        var result = BrainLineFormat.CheckSkillFile(content, 40);
+        result.IsValid.Should().BeFalse();
+        result.Reason.Should().Be("invalid_line");
+        result.InvalidLineNumber.Should().Be(4);
+    }
+
+    [Fact]
+    public void CheckSkillFile_MissingMarker_HasNoLineNumber()
+    {
+        var content = "# T\n";
+        var result = BrainLineFormat.CheckSkillFile(content, 40);
+        result.IsValid.Should().BeFalse();
+        result.Reason.Should().Be("missing_marker");
+        result.InvalidLineNumber.Should().BeNull();
+    }
+
     // ── FindSharedContentViolation ────────────────────────────────────
 
     [Theory]

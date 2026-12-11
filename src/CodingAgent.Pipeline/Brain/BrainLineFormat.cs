@@ -33,6 +33,18 @@ public static partial class BrainLineFormat
     [GeneratedRegex(@"\.[a-z]+$", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 5000)]
     private static partial Regex FileExtPattern();
 
+    /// <summary>The skill-file format rules, for prompts. Each entry is one markdown bullet without the leading "- ".</summary>
+    public static readonly IReadOnlyList<string> SkillFileFormatRules =
+    [
+        "Every list line in a skill file has exactly this form: `- [2+] For <situation>, <what to do> (#123, #456).`",
+        "The tag is `[2+]` or `[user]`. No other tag (such as `[1]`) is allowed in a skill file.",
+        "The text after the tag starts with `For ` and has a comma followed by a space between the situation and what to do.",
+        "The references come last, in one pair of parentheses, separated by `, `. Each is `#123` or `owner/repo#123`. Nothing else goes inside these parentheses.",
+        "The line ends with `).` To mark a line missed again, append ` missed again #789` (same reference form) after the `).`",
+        $"One line per lesson, at most {BrainLayout.MaxLineLength} characters, with no line break.",
+        $"Besides list lines, a skill file holds only the marker `{BrainLayout.SkillMarker}` on its first line, at most one `# ` title before the first `## ` heading, `## ` headings and blank lines. No `### ` or deeper headings, no other text, comments or code blocks. If there is a `## Most missed` heading, it is the first `## ` heading.",
+    ];
+
     // ── Public API ────────────────────────────────────────────────────
 
     /// <summary>
@@ -110,6 +122,8 @@ public static partial class BrainLineFormat
         bool seenH2 = false;
         bool mostMissedFirst = true;
         bool seenNonMostMissedH2 = false;
+        int? mostMissedLine = null;
+        string? mostMissedText = null;
         var skillLines = new List<BrainSkillLine>();
 
         for (int i = 1; i < lines.Length; i++)
@@ -119,54 +133,70 @@ public static partial class BrainLineFormat
 
             if (l.StartsWith("## ", StringComparison.Ordinal))
             {
-                ProcessH2Heading(l, ref seenH2, ref seenNonMostMissedH2, ref mostMissedFirst);
+                ProcessH2Heading(l, i + 1, ref seenH2, ref seenNonMostMissedH2, ref mostMissedFirst, ref mostMissedLine, ref mostMissedText);
                 continue;
             }
 
             if (l.StartsWith("# ", StringComparison.Ordinal))
             {
-                var h1Error = ProcessH1Heading(l, ref title, seenH2);
+                var h1Error = ProcessH1Heading(l, i + 1, ref title, seenH2);
                 if (h1Error is not null) return h1Error;
                 continue;
             }
 
             if (l.StartsWith("- ", StringComparison.Ordinal))
             {
-                var entryError = ProcessSkillLineEntry(l, skillLines);
+                var entryError = ProcessSkillLineEntry(l, i + 1, skillLines);
                 if (entryError is not null) return entryError;
                 continue;
             }
 
-            return new BrainSkillFileCheck(false, ReasonInvalidLine, null, []);
+            return new BrainSkillFileCheck(false, ReasonInvalidLine, null, [], i + 1, l);
         }
 
         if (!mostMissedFirst)
-            return new BrainSkillFileCheck(false, ReasonInvalidLine, null, []);
+            return new BrainSkillFileCheck(false, ReasonInvalidLine, null, [], mostMissedLine, mostMissedText);
 
         return new BrainSkillFileCheck(true, null, title, skillLines);
     }
 
-    private static void ProcessH2Heading(string line, ref bool seenH2, ref bool seenNonMostMissedH2, ref bool mostMissedFirst)
+    private static void ProcessH2Heading(
+        string line,
+        int lineNumber,
+        ref bool seenH2,
+        ref bool seenNonMostMissedH2,
+        ref bool mostMissedFirst,
+        ref int? mostMissedLine,
+        ref string? mostMissedText)
     {
         seenH2 = true;
         if (line == "## Most missed" && seenNonMostMissedH2)
+        {
             mostMissedFirst = false;
+            if (mostMissedLine is null)
+            {
+                mostMissedLine = lineNumber;
+                mostMissedText = line;
+            }
+        }
         else if (line != "## Most missed")
+        {
             seenNonMostMissedH2 = true;
+        }
     }
 
-    private static BrainSkillFileCheck? ProcessH1Heading(string line, ref string? title, bool seenH2)
+    private static BrainSkillFileCheck? ProcessH1Heading(string line, int lineNumber, ref string? title, bool seenH2)
     {
         if (title is not null || seenH2)
-            return new BrainSkillFileCheck(false, ReasonInvalidLine, null, []);
+            return new BrainSkillFileCheck(false, ReasonInvalidLine, null, [], lineNumber, line);
         title = line[2..];
         return null;
     }
 
-    private static BrainSkillFileCheck? ProcessSkillLineEntry(string line, List<BrainSkillLine> skillLines)
+    private static BrainSkillFileCheck? ProcessSkillLineEntry(string line, int lineNumber, List<BrainSkillLine> skillLines)
     {
         if (!TryParseSkillLine(line, out var sl))
-            return new BrainSkillFileCheck(false, ReasonInvalidLine, null, []);
+            return new BrainSkillFileCheck(false, ReasonInvalidLine, null, [], lineNumber, line);
         skillLines.Add(sl);
         return null;
     }
@@ -252,4 +282,6 @@ public sealed record BrainSkillFileCheck(
     bool IsValid,
     string? Reason,
     string? Title,
-    IReadOnlyList<BrainSkillLine> Lines);
+    IReadOnlyList<BrainSkillLine> Lines,
+    int? InvalidLineNumber = null,
+    string? InvalidLineText = null);
