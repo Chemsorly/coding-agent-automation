@@ -111,8 +111,8 @@ public sealed class RealGitRepositoryProvider : IRepositoryProvider
 
     public Task PushBranchAsync(WorkspacePath workspacePath, BranchName branchName, bool forcePush, CancellationToken ct) =>
         RepositoryGitOperations.Push(
-            workspacePath, _remotePath, branchName, forcePush, TokenUsername,
-            _ => Task.FromResult(Token), ResiliencePipeline.Empty, ct);
+            new GitPushRequest(workspacePath, _remotePath, branchName, forcePush, TokenUsername,
+                _ => Task.FromResult(Token), ResiliencePipeline.Empty), ct);
 
     public Task<string> GetHeadCommitShaAsync(WorkspacePath workspacePath, CancellationToken ct) =>
         SharedRepositoryOperations.GetHeadCommitShaAsync(workspacePath, ct);

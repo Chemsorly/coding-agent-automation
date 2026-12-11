@@ -177,8 +177,9 @@ public partial class GitLabRepositoryProvider : GitLabProviderBase, IRepositoryP
             var canonicalCloneUrl = await GetCanonicalCloneUrlAsync(ct);
             try
             {
-                await RepositoryGitOperations.Push(workspacePath, canonicalCloneUrl, branchName, forcePush,
-                    GitConstants.GitLabTokenUsername, tokenFactory: GetTokenAsync, _gitPipeline, ct);
+                await RepositoryGitOperations.Push(
+                    new GitPushRequest(workspacePath, canonicalCloneUrl, branchName, forcePush,
+                        GitConstants.GitLabTokenUsername, GetTokenAsync, _gitPipeline), ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException and not InvalidOperationException)
             {

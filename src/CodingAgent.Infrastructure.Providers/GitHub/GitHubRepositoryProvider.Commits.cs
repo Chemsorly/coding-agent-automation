@@ -41,8 +41,9 @@ public partial class GitHubRepositoryProvider
         ArgumentException.ThrowIfNullOrEmpty(branchName.Value);
 
         return Task.Run(() =>
-            RepositoryGitOperations.Push(workspacePath, CanonicalCloneUrl, branchName, forcePush,
-                GitConstants.TokenUsername, tokenFactory: GetTokenAsync, _gitPipeline, ct), ct);
+            RepositoryGitOperations.Push(
+                new GitPushRequest(workspacePath, CanonicalCloneUrl, branchName, forcePush,
+                    GitConstants.TokenUsername, GetTokenAsync, _gitPipeline), ct), ct);
     }
 
     /// <inheritdoc />

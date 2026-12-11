@@ -26,7 +26,7 @@ internal sealed class ChatRequestException(int statusCode, string message) : Exc
 /// session record, so the project's secrets never pass through the web host. The caller checks ownership before
 /// prompting, keeping alive or ending a session.
 /// </summary>
-internal sealed class ChatService(
+internal sealed class ChatService( // NOSONAR S107 — DI primary constructor; each dependency is one injected service
     IAgentProfileStore profiles,
     AgentRoutingStore routing,
     IProjectStore projects,
