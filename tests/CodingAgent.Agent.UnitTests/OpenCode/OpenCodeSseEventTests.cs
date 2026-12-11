@@ -94,6 +94,36 @@ public class OpenCodeSseEventTests
         lines.Should().Equal("▶ bash: Run tests", "✖ edit: file not found");
     }
 
+    [Fact]
+    public async Task ToolPart_WithoutTitle_ShowsItsArguments()
+    {
+        var sse = ToolPart("c1", "github_issue_read", new { status = "running", input = new { method = "get", owner = "o", repo = "r", issue_number = 4477 }, time = new { start = 1 } });
+
+        var (lines, _) = await ProcessAsync(sse);
+
+        lines.Should().Equal("▶ github_issue_read: method=get, owner=o, repo=r, issue_number=4477");
+    }
+
+    [Fact]
+    public async Task ToolPart_WithoutTitle_AlreadyCompleted_ShowsItsArguments()
+    {
+        var sse = ToolPart("c1", "github_issue_read", new { status = "completed", input = new { method = "get", owner = "o", repo = "r", issue_number = 4477 }, output = "ok", time = new { start = 1, end = 2 } });
+
+        var (lines, _) = await ProcessAsync(sse);
+
+        lines.Should().Equal("▶ github_issue_read: method=get, owner=o, repo=r, issue_number=4477");
+    }
+
+    [Fact]
+    public async Task ToolPart_WithoutTitleOrArguments_ShowsNameOnly()
+    {
+        var sse = ToolPart("c1", "github_issue_read", new { status = "running", input = new { }, time = new { start = 1 } });
+
+        var (lines, _) = await ProcessAsync(sse);
+
+        lines.Should().Equal("▶ github_issue_read");
+    }
+
     // ── Requests the agent cannot wait for ──────────────────────────────
 
     [Fact]

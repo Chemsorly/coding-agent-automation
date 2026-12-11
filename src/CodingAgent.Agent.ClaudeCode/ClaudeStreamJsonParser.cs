@@ -743,6 +743,10 @@ internal static class ClaudeStreamJsonParser
         if (input.ValueKind != JsonValueKind.Object)
             return null;
 
+        // MCP tools: every scalar argument, so the line shows what the call looked up (e.g. issue_number=4477).
+        if (toolName.StartsWith("mcp__", StringComparison.Ordinal))
+            return ToolCallSummary.FormatArguments(input);
+
         string[] preferredKeys = toolName switch
         {
             "Bash" or "PowerShell" => ["command"],
