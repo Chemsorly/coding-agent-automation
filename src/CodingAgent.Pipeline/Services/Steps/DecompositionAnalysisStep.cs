@@ -134,7 +134,7 @@ public sealed class DecompositionAnalysisStep : IPipelineStep
         context.Callbacks.TransitionTo(PipelineStep.ReviewingPlan);
 
         // 8. Execute adversarial review via AdversarialReviewHelper.ExecuteReviewAsync
-        var reviewResult = await AdversarialReviewHelper.ExecuteReviewAsync(
+        var reviewResult = await AdversarialReviewHelper.ExecuteReviewAsync(new AdversarialReviewRequest(
             context.AgentProvider,
             run.WorkspacePath!,
             new AdversarialReviewPrompts(
@@ -148,7 +148,6 @@ public sealed class DecompositionAnalysisStep : IPipelineStep
             },
             line => context.Callbacks.EmitOutputLine(line),
             logger,
-            ct,
             (request, call, callToken) => AgentStallMonitor.ExecuteWithMonitoringAsync(
                 new AgentMonitorContext(context.AgentProvider, run, config,
                     call == AdversarialReviewCall.Review ? "Decomposition review agent" : "Decomposition refinement agent",
@@ -157,7 +156,7 @@ public sealed class DecompositionAnalysisStep : IPipelineStep
                 line => context.Callbacks.EmitOutputLine(line),
                 reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
                 phase: call == AdversarialReviewCall.Review ? "decomposition_review" : "decomposition_refinement",
-                ct: callToken));
+                ct: callToken)), ct);
 
         // Accumulate token usage from adversarial review and refinement before checking success.
         // Mirrors the pattern in AgentPhaseExecutor.Analysis.cs — tokens are always recorded

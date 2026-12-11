@@ -361,25 +361,26 @@ public partial class AgentPhaseExecutor
         var refinementPrompt = PromptBuilder.BuildAnalysisRefinementPrompt(config.AnalysisRefinementPrompt);
 
         var reviewResult = await AdversarialReviewHelper.ExecuteReviewAsync(
-            context.AgentProvider,
-            run.WorkspacePath!,
-            new AdversarialReviewPrompts(
-                reviewPrompt,
-                refinementPrompt,
-                AgentWorkspacePaths.AnalysisReviewFilePath),
-            reviewConfig,
-            line => context.Callbacks.EmitOutputLine(line),
-            _logger,
-            ct,
-            (request, call, callToken) => AgentStallMonitor.ExecuteWithMonitoringAsync(
-                new AgentMonitorContext(context.AgentProvider, run, config,
-                    call == AdversarialReviewCall.Review ? "Analysis review agent" : "Analysis refinement agent",
-                    context.Callbacks.NotifyChange, _logger),
-                request,
+            new AdversarialReviewRequest(
+                context.AgentProvider,
+                run.WorkspacePath!,
+                new AdversarialReviewPrompts(
+                    reviewPrompt,
+                    refinementPrompt,
+                    AgentWorkspacePaths.AnalysisReviewFilePath),
+                reviewConfig,
                 line => context.Callbacks.EmitOutputLine(line),
-                reportStallEvent: BuildStallEventReporter(context.ReportPipelineRunEvent),
-                phase: AnalysisPhase,
-                ct: callToken));
+                _logger,
+                (request, call, callToken) => AgentStallMonitor.ExecuteWithMonitoringAsync(
+                    new AgentMonitorContext(context.AgentProvider, run, config,
+                        call == AdversarialReviewCall.Review ? "Analysis review agent" : "Analysis refinement agent",
+                        context.Callbacks.NotifyChange, _logger),
+                    request,
+                    line => context.Callbacks.EmitOutputLine(line),
+                    reportStallEvent: BuildStallEventReporter(context.ReportPipelineRunEvent),
+                    phase: AnalysisPhase,
+                    ct: callToken)),
+            ct);
 
         // The reviewer and the refinement are agent calls of their own; count their tokens too.
         // TODO: [WARNING] No test covers this call site: every AgentPhaseExecutor test config sets
