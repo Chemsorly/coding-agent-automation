@@ -35,7 +35,8 @@ public sealed class UiPreferencesAndInfoPagesTests : E2ETestBase
         bool brainUpdatesPushed = false,
         int? brainSkillsBytes = null,
         string? brainInboxFile = null,
-        DateTimeOffset? startedAt = null) => new PipelineRunSummary
+        DateTimeOffset? startedAt = null,
+        string? brainProviderConfigId = null) => new PipelineRunSummary
         {
             RunId = Guid.NewGuid().ToString(),
             IssueIdentifier = new IssueIdentifier(issueId),
@@ -52,6 +53,7 @@ public sealed class UiPreferencesAndInfoPagesTests : E2ETestBase
             BrainUpdatesPushed = brainUpdatesPushed,
             BrainSkillsBytes = brainSkillsBytes,
             BrainInboxFile = brainInboxFile,
+            BrainProviderConfigId = brainProviderConfigId,
         };
 
     // ── Scenario 1: Prompt reset ──────────────────────────────────────────
@@ -467,15 +469,18 @@ public sealed class UiPreferencesAndInfoPagesTests : E2ETestBase
         // Seed: 3 brain runs with skills injected + inbox pushed, 2 non-brain runs (failed)
         // v2 tiles: Skills injected = BrainSkillsBytes > 0, Inbox pushed = BrainUpdatesPushed && BrainInboxFile set
         await Fixture.HistoryService.AddRunSummaryAsync(MakeRun(PipelineStep.Completed, "3112-k1",
-            brainRepoUsed: true, brainSkillsBytes: 4096, brainUpdatesPushed: true, brainInboxFile: "inbox/2026-10-29_k1.md"));
+            brainRepoUsed: true, brainSkillsBytes: 4096, brainUpdatesPushed: true, brainInboxFile: "inbox/2026-10-29_k1.md",
+            brainProviderConfigId: "brain-e2e"));
         await Fixture.HistoryService.AddRunSummaryAsync(MakeRun(PipelineStep.Completed, "3112-k2",
-            brainRepoUsed: true, brainSkillsBytes: 4096, brainUpdatesPushed: true, brainInboxFile: "inbox/2026-10-29_k2.md"));
+            brainRepoUsed: true, brainSkillsBytes: 4096, brainUpdatesPushed: true, brainInboxFile: "inbox/2026-10-29_k2.md",
+            brainProviderConfigId: "brain-e2e"));
         await Fixture.HistoryService.AddRunSummaryAsync(MakeRun(PipelineStep.Completed, "3112-k3",
-            brainRepoUsed: true, brainSkillsBytes: 4096, brainUpdatesPushed: true, brainInboxFile: "inbox/2026-10-29_k3.md"));
+            brainRepoUsed: true, brainSkillsBytes: 4096, brainUpdatesPushed: true, brainInboxFile: "inbox/2026-10-29_k3.md",
+            brainProviderConfigId: "brain-e2e"));
         await Fixture.HistoryService.AddRunSummaryAsync(MakeRun(PipelineStep.Failed, "3112-k4",
-            brainRepoUsed: false));
+            brainRepoUsed: false, brainProviderConfigId: "brain-e2e"));
         await Fixture.HistoryService.AddRunSummaryAsync(MakeRun(PipelineStep.Failed, "3112-k5",
-            brainRepoUsed: false));
+            brainRepoUsed: false, brainProviderConfigId: "brain-e2e"));
 
         var knowledge = new KnowledgePage(Page, BaseUrl);
         await knowledge.NavigateAsync();

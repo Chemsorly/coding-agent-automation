@@ -38,6 +38,7 @@ public sealed class ApiFailureUiTests : E2ETestBase
             IssueTitle = "Load error run",
             FinalStep = PipelineStep.Failed,
             RunType = PipelineRunType.Implementation,
+            BrainProviderConfigId = "brain-e2e",
             StartedAtOffset = now.AddHours(-1),
             CompletedAtOffset = now.AddMinutes(-50),
 #pragma warning disable CS0618

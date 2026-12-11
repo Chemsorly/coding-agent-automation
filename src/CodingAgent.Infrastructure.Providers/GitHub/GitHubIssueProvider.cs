@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using Octokit;
 using Serilog;
 using CodingAgent.Infrastructure.Git;
@@ -337,6 +338,64 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
         };
     }
 
+    /// <inheritdoc />
+    public async Task<bool> AddSubIssueAsync(IssueIdentifier parentIdentifier, string subIssueUrl, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(parentIdentifier.Value);
+        ArgumentException.ThrowIfNullOrEmpty(subIssueUrl);
+        var parentNumber = ParseIdentifier(parentIdentifier);
+
+        if (!TryParseIssueHtmlUrl(subIssueUrl, out var subOwner, out var subRepo, out var subNumber))
+        {
+            Log.Information("Sub-issue {SubIssueUrl} is not a GitHub issue URL (https://<host>/<owner>/<repo>/issues/<number>); not linked", subIssueUrl);
+            return false;
+        }
+
+        var subIssue = await ExecuteWithResilienceAsync(
+            async client =>
+            {
+                var uri = new Uri(client.Connection.BaseAddress, $"repos/{subOwner}/{subRepo}/issues/{subNumber}");
+                var response = await client.Connection.Get<GitHubIssueDto>(uri, null, "application/vnd.github+json", ct);
+                return response.Body;
+            },
+            "GetIssue", ct);
+
+        var payload = new Dictionary<string, object?> { ["sub_issue_id"] = subIssue.Id };
+        await ExecuteWithResilienceAsync(
+            async client =>
+            {
+                var uri = new Uri($"repos/{Owner}/{Repo}/issues/{parentNumber}/sub_issues", UriKind.Relative);
+                await client.Connection.Post<object>(uri, payload, "application/json", null); // NOSONAR S8949 — Octokit IConnection.Post has no CancellationToken overload
+                return true;
+            },
+            "AddSubIssue", ct);
+
+        return true;
+    }
+
+    /// <summary>
+    /// Parses an issue web URL of the form <c>https://&lt;host&gt;/&lt;owner&gt;/&lt;repo&gt;/issues/&lt;number&gt;</c>
+    /// (github.com and GitHub Enterprise Server). Returns false for anything else.
+    /// </summary>
+    internal static bool TryParseIssueHtmlUrl(string url, out string owner, out string repo, out int number)
+    {
+        owner = string.Empty;
+        repo = string.Empty;
+        number = 0;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return false;
+
+        var segments = uri.AbsolutePath.Trim('/').Split('/');
+        if (segments.Length != 4 || !string.Equals(segments[2], "issues", StringComparison.Ordinal))
+            return false;
+        if (!int.TryParse(segments[3], NumberStyles.None, CultureInfo.InvariantCulture, out number) || number <= 0)
+            return false;
+
+        owner = segments[0];
+        repo = segments[1];
+        return true;
+    }
+
     #region Private Helpers
 
     /// <summary>
@@ -412,6 +471,7 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
     [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)]
     private sealed class GitHubIssueDto
     {
+        public long Id { get; set; }
         public int Number { get; set; }
         public string? Title { get; set; }
         public string? Body { get; set; }

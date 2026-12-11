@@ -117,6 +117,15 @@ public interface IIssueProvider : IAsyncDisposable
         => Task.FromResult<IssueDetail?>(null);
 
     /// <summary>
+    /// Makes the issue at <paramref name="subIssueUrl"/> a native sub-issue of <paramref name="parentIdentifier"/>
+    /// (an issue of this provider's tracker). The sub-issue may live in another repository of the same platform.
+    /// Returns true when the link was made, false when the platform has no native sub-issues. Throws when the
+    /// platform refused the link. Returns false by default so existing implementations don't break.
+    /// </summary>
+    Task<bool> AddSubIssueAsync(IssueIdentifier parentIdentifier, string subIssueUrl, CancellationToken ct)
+        => Task.FromResult(false);
+
+    /// <summary>
     /// Lists closed issues with optional label filtering and date cutoff.
     /// The <paramref name="since"/> parameter filters by last-updated date (Octokit semantics),
     /// not close date. Returns empty results by default so existing implementations don't break.
