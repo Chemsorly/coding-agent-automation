@@ -7,14 +7,17 @@
 @using CodingAgent.Web.Services
 @using CodingAgent.Web.Components.Shared
 @inject IUiRunClient RunHistory
+@inject IUiConfigClient UiConfig
 @inject CockpitState State
 @inject CurrentAccess Access
 
 @*
-    Knowledge — brain skills and inbox metrics across the fetched run window.
+    Knowledge — brain skills and inbox metrics for one selected brain across the fetched run window.
+    The select above the tiles lists the brains the window's runs used; the tiles, the comparison and
+    "Runs · recent" count only that brain's runs, and runs without a brain are not counted.
     Uses per-run fields: BrainSkillsBytes, BrainInboxFile, BrainPushFailed, BrainUpdatesPushed.
     For global readers: fetches the last brain consolidation run per brain provider and shows the
-    review summary card.
+    review summary card for the selected brain.
 *@
 
 <PageTitle>Knowledge - Coding Agent</PageTitle>
@@ -35,12 +38,29 @@
     {
         <div class="cockpit-card"><div class="cockpit-empty">@_error</div></div>
     }
-    else if (_total == 0)
+    else if (!_hasRunsInWindow)
     {
         <div class="cockpit-card"><div class="cockpit-empty">No runs in the recent window yet.</div></div>
     }
+    else if (_brainOptions.Count == 0)
+    {
+        <div class="cockpit-card"><div class="cockpit-empty">No runs with a brain in the recent window.</div></div>
+    }
     else
     {
+        <div style="margin-bottom: 12px;">
+            <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--text-muted);">
+                Brain
+                <select data-testid="knowledge-brain-select" class="time-window-select refresh-bar-select"
+                        @bind="_selectedBrainId" @bind:after="Recompute" aria-label="Brain">
+                    @foreach (var option in _brainOptions)
+                    {
+                        <option value="@option.Id">@option.Text</option>
+                    }
+                </select>
+            </label>
+        </div>
+
         <div class="cockpit-stat-strip">
             <div class="cockpit-stat"><span class="cockpit-stat-l">Runs · recent</span><span class="cockpit-stat-v">@_total</span></div>
             <div class="cockpit-stat"><span class="cockpit-stat-l">Skills injected</span><span class="cockpit-stat-v">@_skillsInjected</span></div>
@@ -76,42 +96,37 @@
             </div>
         </div>
 
-        @if (Access.HasGlobalRead && _lastReviews is { Count: > 0 })
+        @if (Access.HasGlobalRead && SelectedReview is { } _review && _review.BrainConsolidationOutcome is { } _brain)
         {
-            @foreach (var _review in _lastReviews)
-            {
-                @if (_review.BrainConsolidationOutcome is { } _brain)
+            <div class="cockpit-card cockpit-card-pad" data-testid="last-brain-review">
+                <h2 style="margin: 0 0 8px; font-size: 15px; font-weight: 700;">Last brain review</h2>
+                <div data-testid="last-brain-review-brain" class="monitoring-muted">@BrainText(_selectedBrainId)</div>
+                <div style="font-size:13.5px; margin-bottom:6px;">
+                    @_review.StartedAtOffset.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                    · @_brain.Promoted promoted · @_brain.Appended appended · @_brain.Retired retired · @_brain.MissedAgain missed again
+                </div>
+                @if (_brain.Checks.Count > 0)
                 {
-                    <div class="cockpit-card cockpit-card-pad" data-testid="last-brain-review">
-                        <h2 style="margin: 0 0 8px; font-size: 15px; font-weight: 700;">Last brain review</h2>
-                        <div style="font-size:13.5px; margin-bottom:6px;">
-                            @_review.StartedAtOffset.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
-                            · @_brain.Promoted promoted · @_brain.Appended appended · @_brain.Retired retired · @_brain.MissedAgain missed again
-                        </div>
-                        @if (_brain.Checks.Count > 0)
+                    <div style="margin-top:8px; font-size:13px;">
+                        @foreach (var _check in _brain.Checks)
                         {
-                            <div style="margin-top:8px; font-size:13px;">
-                                @foreach (var _check in _brain.Checks)
-                                {
-                                    <div style="margin-top:3px;">@_check.Cause — <span class="monitoring-muted">@_check.SuggestedHome</span></div>
-                                }
-                            </div>
+                            <div style="margin-top:3px;">@_check.Cause — <span class="monitoring-muted">@_check.SuggestedHome</span></div>
                         }
-                        @if (_brain.FlakyTests.Count > 0)
-                        {
-                            <div style="margin-top:8px; font-size:13px;">
-                                @foreach (var _ft in _brain.FlakyTests)
-                                {
-                                    <div style="margin-top:2px;">@_ft.Name (@_ft.Count)</div>
-                                }
-                            </div>
-                        }
-                        <div style="margin-top:10px;">
-                            <a href="/runs/@_review.RunId" class="cockpit-link-chip">Open run →</a>
-                        </div>
                     </div>
                 }
-            }
+                @if (_brain.FlakyTests.Count > 0)
+                {
+                    <div style="margin-top:8px; font-size:13px;">
+                        @foreach (var _ft in _brain.FlakyTests)
+                        {
+                            <div style="margin-top:2px;">@_ft.Name (@_ft.Count)</div>
+                        }
+                    </div>
+                }
+                <div style="margin-top:10px;">
+                    <a href="/runs/@_review.RunId" class="cockpit-link-chip">Open run →</a>
+                </div>
+            </div>
         }
 
         <div class="cockpit-card cockpit-card-pad" style="display: flex; gap: 12px; align-items: flex-start; font-size: 12.5px; color: var(--text-muted); line-height: 1.55;">
@@ -133,6 +148,16 @@
     private int _withSkillsRuns, _withoutSkillsRuns, _withSkillsSuccess, _withoutSkillsSuccess;
     private List<PipelineRunSummary>? _lastReviews;
 
+    private List<PipelineRunSummary> _windowItems = [];
+    private bool _hasRunsInWindow;
+    private string? _selectedBrainId;
+    private List<(string Id, string Text)> _brainOptions = [];
+
+    private PipelineRunSummary? SelectedReview =>
+        _selectedBrainId is null
+            ? null
+            : _lastReviews?.FirstOrDefault(r => r.BrainProviderConfigId == _selectedBrainId);
+
     protected override void OnInitialized() => State.OnProjectChanged += HandleProjectChanged;
 
     protected override async Task OnInitializedAsync() => await LoadAsync();
@@ -147,10 +172,9 @@
     {
         _loading = true;
         _error = null;
-        _total = _skillsInjected = _inboxPushed = _inboxFailed = 0;
-        _avgSkillsKb = 0;
-        _withSkillsRuns = _withoutSkillsRuns = _withSkillsSuccess = _withoutSkillsSuccess = 0;
+        ResetMetrics();
         _lastReviews = null;
+        _brainOptions = [];
         try
         {
             var runs = await RunHistory.GetRunHistoryAsync(
@@ -158,27 +182,27 @@
                 _cts.Token);
 
             // Exclude consolidation runs from the tiles and comparison (spec 054 8B.2).
-            var items = runs.Items.Where(r => r.RunType != PipelineRunType.Consolidation).ToList();
-            _total = items.Count;
-            if (_total == 0) { _loading = false; return; }
+            _windowItems = runs.Items.Where(r => r.RunType != PipelineRunType.Consolidation).ToList();
+            _hasRunsInWindow = _windowItems.Count > 0;
+            if (!_hasRunsInWindow) { _selectedBrainId = null; return; }
 
-            _skillsInjected = items.Count(r => r.BrainSkillsBytes > 0);
-            var skillsRuns = items.Where(r => r.BrainSkillsBytes > 0).ToList();
-            _avgSkillsKb = skillsRuns.Count > 0 ? skillsRuns.Average(r => r.BrainSkillsBytes!.Value) / 1024.0 : 0.0;
-            _inboxPushed = items.Count(r => r.BrainUpdatesPushed && !string.IsNullOrEmpty(r.BrainInboxFile));
-            _inboxFailed = items.Count(r => r.BrainPushFailed == true);
+            var brainNames = await LoadBrainNamesAsync();
+            _brainOptions = _windowItems
+                .Where(r => r.BrainProviderConfigId is not null)
+                .Select(r => r.BrainProviderConfigId!)
+                .Distinct(StringComparer.Ordinal)
+                .Select(id => (Id: id, Text: brainNames.TryGetValue(id, out var name) ? name : id))
+                .OrderBy(o => o.Text, StringComparer.Ordinal)
+                .ToList();
+            if (_brainOptions.Count == 0) { _selectedBrainId = null; return; }
 
-            // "Does the brain help?": with skills = BrainSkillsBytes > 0.
-            var withSkills = items.Where(r => r.BrainSkillsBytes > 0).ToList();
-            var withoutSkills = items.Where(r => !(r.BrainSkillsBytes > 0)).ToList();
-            _withSkillsRuns = withSkills.Count;
-            _withoutSkillsRuns = withoutSkills.Count;
-            _withSkillsSuccess = _withSkillsRuns > 0
-                ? (int)Math.Round(100.0 * withSkills.Count(r => r.FinalStep == PipelineStep.Completed) / _withSkillsRuns)
-                : 0;
-            _withoutSkillsSuccess = _withoutSkillsRuns > 0
-                ? (int)Math.Round(100.0 * withoutSkills.Count(r => r.FinalStep == PipelineStep.Completed) / _withoutSkillsRuns)
-                : 0;
+            // Keep the selected brain across project changes when it is still among the options.
+            if (_selectedBrainId is null || !_brainOptions.Any(o => o.Id == _selectedBrainId))
+            {
+                _selectedBrainId = ChooseDefaultBrain();
+            }
+
+            Recompute();
 
             // Last brain review card: global readers only, no project scope (would 403).
             if (Access.HasGlobalRead)
@@ -204,6 +228,72 @@
         {
             _loading = false;
         }
+    }
+
+    private async Task<Dictionary<string, string>> LoadBrainNamesAsync()
+    {
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            var page = await UiConfig.GetPipelinesPageAsync(_cts.Token);
+            foreach (var provider in page.RepoProviders.Where(p => p.RepositoryRole == RepositoryRole.Brain))
+            {
+                names[provider.Id] = provider.DisplayName;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The names are optional: a failed or forbidden config read falls back to the brain ids.
+        }
+        return names;
+    }
+
+    private string ChooseDefaultBrain() =>
+        _windowItems
+            .Where(r => r.BrainProviderConfigId is not null)
+            .GroupBy(r => r.BrainProviderConfigId!)
+            .OrderByDescending(g => g.Count())
+            .ThenBy(g => BrainText(g.Key), StringComparer.Ordinal)
+            .First().Key;
+
+    private void Recompute()
+    {
+        var selected = _windowItems.Where(r => r.BrainProviderConfigId == _selectedBrainId).ToList();
+        _total = selected.Count;
+        _skillsInjected = selected.Count(r => r.BrainSkillsBytes > 0);
+        var skillsRuns = selected.Where(r => r.BrainSkillsBytes > 0).ToList();
+        _avgSkillsKb = skillsRuns.Count > 0 ? skillsRuns.Average(r => r.BrainSkillsBytes!.Value) / 1024.0 : 0.0;
+        _inboxPushed = selected.Count(r => r.BrainUpdatesPushed && !string.IsNullOrEmpty(r.BrainInboxFile));
+        _inboxFailed = selected.Count(r => r.BrainPushFailed == true);
+
+        // "Does the brain help?": with skills = BrainSkillsBytes > 0.
+        var withSkills = selected.Where(r => r.BrainSkillsBytes > 0).ToList();
+        var withoutSkills = selected.Where(r => !(r.BrainSkillsBytes > 0)).ToList();
+        _withSkillsRuns = withSkills.Count;
+        _withoutSkillsRuns = withoutSkills.Count;
+        _withSkillsSuccess = _withSkillsRuns > 0
+            ? (int)Math.Round(100.0 * withSkills.Count(r => r.FinalStep == PipelineStep.Completed) / _withSkillsRuns)
+            : 0;
+        _withoutSkillsSuccess = _withoutSkillsRuns > 0
+            ? (int)Math.Round(100.0 * withoutSkills.Count(r => r.FinalStep == PipelineStep.Completed) / _withoutSkillsRuns)
+            : 0;
+    }
+
+    private void ResetMetrics()
+    {
+        _total = _skillsInjected = _inboxPushed = _inboxFailed = 0;
+        _avgSkillsKb = 0;
+        _withSkillsRuns = _withoutSkillsRuns = _withSkillsSuccess = _withoutSkillsSuccess = 0;
+    }
+
+    private string BrainText(string? id)
+    {
+        if (id is null) return "";
+        foreach (var option in _brainOptions)
+        {
+            if (option.Id == id) return option.Text;
+        }
+        return id;
     }
 
     public void Dispose()
