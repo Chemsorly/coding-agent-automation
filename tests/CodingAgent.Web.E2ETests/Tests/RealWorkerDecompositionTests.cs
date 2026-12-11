@@ -319,6 +319,55 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
         await AssertAgentLabelsAsync(issueId, AgentLabels.Done);
     }
 
+    /// <summary>Phase 2 links each created sub-issue to the epic as a native sub-issue, in creation order.</summary>
+    [Fact]
+    public async Task WhenPhase2Runs_ShouldLinkCreatedSubIssuesToTheEpic()
+    {
+        const string issueId = "7608";
+        await SeedRepoEpicAsync(issueId, AgentLabels.EpicApproved);
+        SeedPlanComment(issueId);
+        Fixture.AgentProvider.EnqueueSubIssues(
+            new SubIssueFile("First child", "Body one"),
+            new SubIssueFile("Second child", "Body two", Dependencies: ["First child"]));
+
+        var workItemId = await RunWorkerAsync(issueId, PipelineRunType.Decomposition, DefaultProject);
+
+        await WaitForWorkItemStatusAsync(workItemId, WorkItemStatus.Succeeded, TimeSpan.FromSeconds(10));
+
+        // The fake numbers created issues from the issues it holds: the seeded epic is "1", so the children are "2" and "3".
+        Fixture.IssueProvider.AddedSubIssues.Should().Equal(
+            ("7608", "https://github.com/test/repo/issues/2"),
+            ("7608", "https://github.com/test/repo/issues/3"));
+
+        await AssertAgentLabelsAsync(issueId, AgentLabels.Done);
+    }
+
+    /// <summary>A failed native sub-issue link is logged and swallowed: the issues are still created and the epic done.</summary>
+    [Fact]
+    public async Task WhenSubIssueLinkFails_ShouldStillCreateIssuesAndSetDone()
+    {
+        const string issueId = "7609";
+        await SeedRepoEpicAsync(issueId, AgentLabels.EpicApproved);
+        SeedPlanComment(issueId);
+        Fixture.AgentProvider.EnqueueSubIssues(
+            new SubIssueFile("First child", "Body one"),
+            new SubIssueFile("Second child", "Body two", Dependencies: ["First child"]));
+        Fixture.IssueProvider.AddSubIssueShouldFail = true;
+
+        var workItemId = await RunWorkerAsync(issueId, PipelineRunType.Decomposition, DefaultProject);
+
+        await WaitForWorkItemStatusAsync(workItemId, WorkItemStatus.Succeeded, TimeSpan.FromSeconds(10));
+
+        Fixture.IssueProvider.CreatedIssues.Select(c => c.Title).Should().Equal("First child", "Second child");
+        Fixture.IssueProvider.AddedSubIssues.Should().BeEmpty();
+
+        var summaries = SummaryComments(issueId);
+        summaries.Should().ContainSingle();
+        summaries[0].Should().Contain("**Created:** 2/2 sub-issues");
+
+        await AssertAgentLabelsAsync(issueId, AgentLabels.Done);
+    }
+
     /// <summary>Phase 2 without a plan comment on the epic fails before any agent call and creates nothing.</summary>
     [Fact]
     public async Task WhenNoPlanCommentExists_Phase2ShouldFail()

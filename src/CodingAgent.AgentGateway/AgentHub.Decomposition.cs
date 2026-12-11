@@ -26,8 +26,17 @@ public sealed partial class AgentHub
         await RefuseIssueCreationForTriageAsync(jobId);
 
         var filteredLabels = FilterLabelsForIssueCreation(labels, jobId.Value);
+        var run = _facade.GetRun(jobId);
+        if (run is null)
+            _logger.Debug("No in-memory run for job {JobId}; a created issue is not linked to an epic", jobId.Value);
         return await ExecuteWithIssueProviderAsync<CreatedIssueResult>(jobId.Value, "create issue",
-            (provider, ct) => provider.CreateIssueAsync(title, body, filteredLabels, ct));
+            async (provider, ct) =>
+            {
+                var created = await provider.CreateIssueAsync(title, body, filteredLabels, ct);
+                // Same tracker as the epic: the provider that created the issue also links it.
+                await TryLinkSubIssueToEpicAsync(run, provider, created, jobId);
+                return created;
+            });
     }
 
     /// <summary>
@@ -49,7 +58,7 @@ public sealed partial class AgentHub
 
         await RefuseIssueCreationForTriageAsync(jobId);
 
-        var (_, issueConfig) = await LoadProviderForCrossRepoAsync(jobId, issueProviderConfigId, "routing");
+        var (run, issueConfig) = await LoadProviderForCrossRepoAsync(jobId, issueProviderConfigId, "routing");
 
         var filteredLabels = FilterLabelsForIssueCreation(labels, jobId.Value);
         await using var issueProvider = _facade.CreateIssueProvider(issueConfig);
@@ -57,13 +66,71 @@ public sealed partial class AgentHub
         {
             // TODO: Thread a SignalR connection-lifetime CancellationToken here instead of CancellationToken.None.
             // A SignalR disconnect will not be observed until this await completes. Tracked in LoadProviderForCrossRepoAsync.
-            return await issueProvider.CreateIssueAsync(title, body, filteredLabels, CancellationToken.None);
+            var created = await issueProvider.CreateIssueAsync(title, body, filteredLabels, CancellationToken.None);
+            // The epic's tracker may differ from the tracker the issue was created in (project epic).
+            var epicProvider = issueProviderConfigId == run.IssueProviderConfigId ? issueProvider : null;
+            await TryLinkSubIssueToEpicAsync(run, epicProvider, created, jobId);
+            return created;
         }
         catch (Exception ex)
         {
             _logger.Error(ex, "RequestCreateIssueForProvider failed for job {JobId}, provider {ProviderId}",
                 jobId.Value, issueProviderConfigId);
             throw new HubException($"Failed to create issue for job {jobId.Value} via provider {issueProviderConfigId}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Best-effort: links an issue that a decomposition run just created to the run's epic as a native sub-issue
+    /// (<see cref="IIssueProvider.AddSubIssueAsync"/>). Never throws: a failed link must not fail the creation,
+    /// because the agent would retry it and create a duplicate. Only <see cref="PipelineRunType.Decomposition"/>
+    /// runs link.
+    /// </summary>
+    /// <param name="epicProvider">A provider for the epic's tracker, or null to create one from the run's issue provider config.</param>
+    private async Task TryLinkSubIssueToEpicAsync(
+        PipelineRun? run, IIssueProvider? epicProvider, CreatedIssueResult created, JobId jobId)
+    {
+        if (run is null || run.RunType != PipelineRunType.Decomposition || string.IsNullOrEmpty(created.Url))
+            return;
+
+        // A local copy: the local function below cannot see that run is not null here (CS8602).
+        var epicIdentifier = run.IssueIdentifier;
+
+        try
+        {
+            if (epicProvider is not null)
+            {
+                await LinkAsync(epicProvider);
+                return;
+            }
+
+            var epicConfig = await _facade.GetProviderConfigByIdAsync(
+                run.IssueProviderConfigId, ProviderKind.Issue, CancellationToken.None);
+            if (epicConfig is null)
+            {
+                _logger.Warning("Epic tracker config {ProviderId} not found; sub-issue {SubIssueUrl} not linked (job {JobId})",
+                    run.IssueProviderConfigId, created.Url, jobId.Value);
+                return;
+            }
+
+            await using var ownedProvider = _facade.CreateIssueProvider(epicConfig);
+            await LinkAsync(ownedProvider);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning(ex, "Could not link sub-issue {SubIssueUrl} to epic {EpicIdentifier} (job {JobId}); the sub-issue is kept",
+                created.Url, epicIdentifier.Value, jobId.Value);
+        }
+
+        async Task LinkAsync(IIssueProvider provider)
+        {
+            var linked = await provider.AddSubIssueAsync(epicIdentifier, created.Url, CancellationToken.None);
+            if (linked)
+                _logger.Information("Linked sub-issue {SubIssueUrl} to epic {EpicIdentifier} (job {JobId})",
+                    created.Url, epicIdentifier.Value, jobId.Value);
+            else
+                _logger.Debug("Issue provider has no native sub-issues; {SubIssueUrl} not linked (job {JobId})",
+                    created.Url, jobId.Value);
         }
     }
 

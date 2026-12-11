@@ -8,7 +8,7 @@ The pipeline can decompose high-level epics into implementation-ready sub-issues
 2. **Phase 1 (Analysis)** — The pipeline picks up the epic, explores the codebase, and posts a decomposition plan as a comment on the epic
 3. **Review the plan** — The epic transitions to `agent:epic-review`. Review the proposed sub-issues on GitHub
 4. **Approve or reject** — To approve, swap the label to `agent:epic-approved`. To request changes, post a comment with feedback and swap back to `agent:epic`
-5. **Phase 2 (Creation)** — After approval, the pipeline creates implementation-ready sub-issues with dependencies resolved
+5. **Phase 2 (Creation)** — After approval, the pipeline creates implementation-ready sub-issues with dependencies resolved On GitHub each sub-issue is also linked to the epic as a native sub-issue (best-effort).
 
 ## Two-Phase Workflow
 
