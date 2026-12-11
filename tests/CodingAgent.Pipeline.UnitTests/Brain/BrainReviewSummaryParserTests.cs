@@ -167,4 +167,97 @@ public class BrainReviewSummaryParserTests
         capped.Lines.Should().BeEmpty();
         capped.LinesTruncated.Should().BeTrue();
     }
+
+    // ── Reconcile ─────────────────────────────────────────────────────
+
+    [Fact]
+    public void Reconcile_AppendedToNewFile_CountsAsPromoted()
+    {
+        var summary = Summary(
+            promoted: [],
+            appended: [Line("projects/new/SKILL.md", "- [2+] For X, do Y (#1, #2, #3).")]);
+
+        var reconciled = BrainReviewSummaryParser.Reconcile(summary, new Dictionary<string, string?>());
+
+        reconciled.Appended.Should().BeEmpty();
+        reconciled.Promoted.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Reconcile_AppendedToExistingLine_StaysAppended()
+    {
+        var summary = Summary(
+            promoted: [],
+            appended: [Line("projects/repo/SKILL.md", "- [2+] For X, do Y (#1, #2, #3).")]);
+        var headContents = new Dictionary<string, string?>
+        {
+            ["projects/repo/SKILL.md"] = "<!-- brain:v2 skill -->\n# Repo\n- [2+] For X, do Y (#1, #2).\n"
+        };
+
+        var reconciled = BrainReviewSummaryParser.Reconcile(summary, headContents);
+
+        reconciled.Promoted.Should().BeEmpty();
+        reconciled.Appended.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Reconcile_AppendedToQualifiedRefLine_StaysAppended()
+    {
+        var summary = Summary(
+            promoted: [],
+            appended: [Line("projects/repo/SKILL.md", "For X, do Y (owner/a#1, owner/b#4).")]);
+        var headContents = new Dictionary<string, string?>
+        {
+            ["projects/repo/SKILL.md"] = "<!-- brain:v2 skill -->\n# Repo\n- [2+] For X, do Y (owner/a#1).\n"
+        };
+
+        var reconciled = BrainReviewSummaryParser.Reconcile(summary, headContents);
+
+        reconciled.Promoted.Should().BeEmpty();
+        reconciled.Appended.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Reconcile_AppendedWithUnknownStem_CountsAsPromoted()
+    {
+        var summary = Summary(
+            promoted: [],
+            appended: [Line("projects/repo/SKILL.md", "- [2+] For X, do Y (#2).")]);
+        var headContents = new Dictionary<string, string?>
+        {
+            ["projects/repo/SKILL.md"] = "<!-- brain:v2 skill -->\n# Repo\n- [2+] For A, do B (#1).\n"
+        };
+
+        var reconciled = BrainReviewSummaryParser.Reconcile(summary, headContents);
+
+        reconciled.Appended.Should().BeEmpty();
+        reconciled.Promoted.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void Reconcile_PendingEntries_AreDropped()
+    {
+        var summary = Summary(
+            promoted: [Line("review/pending.md", "- [2+] For X, do Y (#1).")],
+            appended: [Line("review/pending.md", "- [2+] For Z, do W (#2).")],
+            retired: [Line("review/pending.md", "- [2+] For V, do U (#5).")],
+            missedAgain: [Line("review/pending.md", "- [2+] For T, do S (#6).")]);
+
+        var reconciled = BrainReviewSummaryParser.Reconcile(summary, new Dictionary<string, string?>());
+
+        reconciled.Promoted.Should().BeEmpty();
+        reconciled.Appended.Should().BeEmpty();
+        reconciled.Retired.Should().BeEmpty();
+        reconciled.MissedAgain.Should().BeEmpty();
+    }
+
+    private static BrainReviewSummary Summary(
+        BrainReviewSummaryLine[] promoted,
+        BrainReviewSummaryLine[] appended,
+        BrainReviewSummaryLine[]? retired = null,
+        BrainReviewSummaryLine[]? missedAgain = null)
+        => new(promoted, appended, retired ?? [], missedAgain ?? [], [], [], 0, 0, 0);
+
+    private static BrainReviewSummaryLine Line(string file, string text)
+        => new("repository", file, text, null);
 }

@@ -63,7 +63,7 @@ public sealed class RealWorkerBrainConsolidationTests : HeadlessE2ETestBase
             File.Delete(Path.Combine(workspacePath, "inbox", "2026-10-01_old.md"));
             var summary = Path.Combine(workspacePath, AgentWorkspacePaths.BrainReviewSummaryFilePath);
             Directory.CreateDirectory(Path.GetDirectoryName(summary)!);
-            File.WriteAllText(summary, """{"appended":[{"scope":"general","file":"general/SKILL.md","text":"For flaky gates, rerun them once"}]}""");
+            File.WriteAllText(summary, """{"promoted":[{"scope":"general","file":"general/SKILL.md","text":"For flaky gates, rerun them once"}]}""");
         }
     }
 
@@ -109,7 +109,7 @@ public sealed class RealWorkerBrainConsolidationTests : HeadlessE2ETestBase
         // expected and observed values. Restore the assertions if the product exposes push details for review runs.
         var run = await WaitForHistoryAsync(r => r.IssueIdentifier == ScopeKey);
         run.BrainConsolidationOutcome.Should().NotBeNull();
-        run.BrainConsolidationOutcome!.Appended.Should().Be(1);
+        run.BrainConsolidationOutcome!.Promoted.Should().Be(1);
     }
 
     // ── 2: another run pushed meanwhile ─────────────────────────────────────────────
