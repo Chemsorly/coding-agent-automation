@@ -587,7 +587,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
     /// abort the phase. Returns the per-agent results and, when all agents failed, a failure result.
     /// </summary>
     private async Task<((AgentResult Result, ConsolidationJobResult? Failure)[] Results, ConsolidationJobResult? AllFailedResult)>
-        RunParallelAgentPhaseAsync(
+        RunParallelAgentPhaseAsync( // NOSONAR S107 — private helper; params are independent phase inputs
             AgentPhaseSpec[] specs,
             RefactoringScanFocus focus,
             string phaseName,
@@ -695,7 +695,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
     /// Shared finalization: parse proposals → adversarial review → create GitHub issues.
     /// Used by both phased and legacy paths.
     /// </summary>
-    private async Task<ConsolidationJobResult> FinalizeProposalsAsync(
+    private async Task<ConsolidationJobResult> FinalizeProposalsAsync( // NOSONAR S107 — private helper; params are independent finalization inputs
         ConsolidationJobMessage job,
         IAgentProvider agentProvider,
         IIssueProvider issueProvider,

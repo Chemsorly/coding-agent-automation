@@ -77,7 +77,7 @@ public partial class KiroCliAgentProvider : IAgentProvider
     {
     }
 
-    internal KiroCliAgentProvider(
+    internal KiroCliAgentProvider( // NOSONAR S107 — test seam; the public constructor delegates here
         IKiroCliOrchestrator orchestrator, ILogger? logger, string? model, string executablePath, AgentEffortLevel effort,
         IProcessStarter? processStarter, string? agentName = null, string? lightModel = null, AgentEffortLevel? lightEffort = null)
     {

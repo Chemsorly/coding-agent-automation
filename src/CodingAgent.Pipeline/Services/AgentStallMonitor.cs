@@ -101,7 +101,7 @@ internal static class AgentStallMonitor
     /// run's phase breakdown. <paramref name="providerRetry"/> is 0 for the first attempt and the retry
     /// number (1 for the first retry) for a call sent again after a provider rate limit or overload.
     /// </summary>
-    private static async Task<AgentResult> ExecuteMonitoredCallAsync(
+    private static async Task<AgentResult> ExecuteMonitoredCallAsync( // NOSONAR S107 — private helper; params are independent monitor and retry inputs
         AgentMonitorContext monitor,
         AgentRequest request,
         Action<string>? onOutputLine,
