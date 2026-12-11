@@ -1077,3 +1077,7 @@ textarea.triage-input.is-md { font-family: var(--font-mono); font-size: 12.5px; 
     background: var(--surface); color: var(--text); font-size: 0.82rem; outline: none;
 }
 .cockpit .settings-section .capacity-limit-input:focus { border-color: var(--accent); }
+/* The colgroup widths only apply in fixed layout; in auto layout the 100% table spread its spare width by content,
+   so Applies got the slack and Job template stayed cramped. Fixed layout: numbers keep their set widths, Job
+   template takes the rest, and narrow screens scroll the wrap instead of squeezing the columns. */
+.cockpit .settings-section .capacity-table { table-layout: fixed; min-width: 830px; }
