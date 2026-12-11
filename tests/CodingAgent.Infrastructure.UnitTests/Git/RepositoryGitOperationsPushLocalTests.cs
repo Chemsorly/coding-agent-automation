@@ -56,8 +56,8 @@ public sealed class RepositoryGitOperationsPushLocalTests : IDisposable
 
     private Task PushAsync(bool forcePush) =>
         RepositoryGitOperations.Push(
-            _workPath, _fixture.RemotePath, FeatureBranch, forcePush,
-            "user", _ => Task.FromResult("token"), ResiliencePipeline.Empty, CancellationToken.None);
+            new GitPushRequest(_workPath, _fixture.RemotePath, FeatureBranch, forcePush,
+                "user", _ => Task.FromResult("token"), ResiliencePipeline.Empty), CancellationToken.None);
 
     /// <summary>Writes, stages and commits one file on the checked-out branch. Returns the new HEAD SHA.</summary>
     private string CommitFile(string name, string content)

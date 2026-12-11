@@ -3298,8 +3298,8 @@ public class PullRequestFinalizationServiceTests
 
         // First write: one real candidate (exact format from BrainInboxComposerTests)
         var candidate = "- [repository] For a situation, take the right action (evidence-tag-abc).";
-        await _sut.WriteBrainInboxAsync(run, brainSync, brainProvider.Object, config, isDraft: false,
-            candidate, new Dictionary<string, string>(), _ => { }, CancellationToken.None);
+        await _sut.WriteBrainInboxAsync(new BrainInboxWriteRequest(run, brainSync, brainProvider.Object, config, IsDraft: false,
+            candidate, new Dictionary<string, string>(), _ => { }), CancellationToken.None);
 
         // Forge a different file on disk at .brain/<run.BrainInboxFile>
         var brainPath = System.IO.Path.Combine(dir.Path, ".brain");
@@ -3309,8 +3309,8 @@ public class PullRequestFinalizationServiceTests
             $"{BrainLayout.InboxMarker}\n## Candidates\n- [repository] For a forged scenario, do forged thing (forged-xyz).");
 
         // Second write: null candidates → should reuse in-memory text (run.BrainInboxText)
-        await _sut.WriteBrainInboxAsync(run, brainSync, brainProvider.Object, config, isDraft: false,
-            null, new Dictionary<string, string>(), _ => { }, CancellationToken.None);
+        await _sut.WriteBrainInboxAsync(new BrainInboxWriteRequest(run, brainSync, brainProvider.Object, config, IsDraft: false,
+            null, new Dictionary<string, string>(), _ => { }), CancellationToken.None);
 
         captured.Should().HaveCount(2, "two writes should have occurred");
         var secondText = captured[1].Text;
@@ -3346,15 +3346,15 @@ public class PullRequestFinalizationServiceTests
         var candidate = "- [repository] For a failed scenario, do recovery (evidence-tag-def).";
 
         // First write: fails
-        await _sut.WriteBrainInboxAsync(run, brainSync, brainProvider.Object, config, isDraft: false,
-            candidate, new Dictionary<string, string>(), _ => { }, CancellationToken.None);
+        await _sut.WriteBrainInboxAsync(new BrainInboxWriteRequest(run, brainSync, brainProvider.Object, config, IsDraft: false,
+            candidate, new Dictionary<string, string>(), _ => { }), CancellationToken.None);
 
         // run.BrainInboxText must be set even on failure (BrainSyncService sets it before writing)
         run.BrainInboxText.Should().NotBeNullOrEmpty("text must be preserved even on failure (DD8)");
 
         // Second write: null candidates → should use run.BrainInboxText from first write
-        await _sut.WriteBrainInboxAsync(run, brainSync, brainProvider.Object, config, isDraft: false,
-            null, new Dictionary<string, string>(), _ => { }, CancellationToken.None);
+        await _sut.WriteBrainInboxAsync(new BrainInboxWriteRequest(run, brainSync, brainProvider.Object, config, IsDraft: false,
+            null, new Dictionary<string, string>(), _ => { }), CancellationToken.None);
 
         captured.Should().HaveCount(2);
         captured[1].Text.Should().Contain("evidence-tag-def", "second write must include candidates from in-memory first write");
@@ -3394,12 +3394,20 @@ public class PullRequestFinalizationServiceTests
         var config = new PipelineConfiguration();
 
         var candidate = "- [repository] For a real scenario, take real action (evidence-tag-ghi).";
-        await _sut.WriteBrainInboxAsync(run, brainSync, brainProvider.Object, config, isDraft: false,
-            candidate, new Dictionary<string, string>(), _ => { }, CancellationToken.None);
+        await _sut.WriteBrainInboxAsync(new BrainInboxWriteRequest(run, brainSync, brainProvider.Object, config, IsDraft: false,
+            candidate, new Dictionary<string, string>(), _ => { }), CancellationToken.None);
 
         captured.Should().HaveCount(1);
         captured[0].Text.Should().NotContain("forged-xyz-99", "first write must not read existing file from disk (BrainInboxFile was null)");
         captured[0].Text.Should().Contain("evidence-tag-ghi", "first write must include the provided candidate");
+    }
+
+    [Fact]
+    public async Task WriteBrainInboxAsync_NullRequest_ThrowsArgumentNullException()
+    {
+        var act = async () => await _sut.WriteBrainInboxAsync(null!, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<ArgumentNullException>()).Which.ParamName.Should().Be("request");
     }
 
     // ── WriteBrainInboxAsync — exception path (issue #4259) ──
@@ -3433,8 +3441,8 @@ public class PullRequestFinalizationServiceTests
         var brainSync = CreateThrowingBrainSync(new InvalidOperationException("brain push exploded"));
 
         var act = () => _sut.WriteBrainInboxAsync(
-            run, brainSync.Object, Mock.Of<IRepositoryProvider>(), new PipelineConfiguration(), isDraft,
-            candidatesText: null, new Dictionary<string, string>(), _ => { }, CancellationToken.None);
+            new BrainInboxWriteRequest(run, brainSync.Object, Mock.Of<IRepositoryProvider>(), new PipelineConfiguration(), isDraft,
+                CandidatesText: null, new Dictionary<string, string>(), _ => { }), CancellationToken.None);
 
         await act.Should().NotThrowAsync();
         VerifyInboxWriteAttempted(brainSync); // the throw path was actually reached
@@ -3457,8 +3465,8 @@ public class PullRequestFinalizationServiceTests
         var brainSync = CreateThrowingBrainSync(new OperationCanceledException("pipeline cancelled"));
 
         var act = () => _sut.WriteBrainInboxAsync(
-            run, brainSync.Object, Mock.Of<IRepositoryProvider>(), new PipelineConfiguration(), isDraft: false,
-            candidatesText: null, new Dictionary<string, string>(), _ => { }, CancellationToken.None);
+            new BrainInboxWriteRequest(run, brainSync.Object, Mock.Of<IRepositoryProvider>(), new PipelineConfiguration(), IsDraft: false,
+                CandidatesText: null, new Dictionary<string, string>(), _ => { }), CancellationToken.None);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
         VerifyInboxWriteAttempted(brainSync);

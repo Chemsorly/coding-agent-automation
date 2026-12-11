@@ -25,6 +25,29 @@ public sealed record AdversarialReviewConfig
 public sealed record AdversarialReviewPrompts(string ReviewPrompt, string RefinementPrompt, string ReviewFilePath);
 
 /// <summary>
+/// Inputs for <see cref="AdversarialReviewHelper.ExecuteReviewAsync"/> (S107 parameter object).
+/// </summary>
+/// <param name="AgentProvider">Agent provider used to dispatch the review and refinement calls.</param>
+/// <param name="WorkspacePath">Absolute workspace path the review reads from and writes findings to.</param>
+/// <param name="Prompts">Prompts and findings file for this review pass.</param>
+/// <param name="Config">Whether the review is enabled and its agent timeout.</param>
+/// <param name="OnOutputLine">Receives progress output lines; may be null.</param>
+/// <param name="Logger">Logger for review and refinement warnings.</param>
+/// <param name="ExecuteAgent">
+/// Runs each agent call of the review. Null calls <c>agentProvider.ExecuteAsync</c> directly.
+/// Pipeline callers pass a delegate that goes through <c>AgentStallMonitor.ExecuteWithMonitoringAsync</c>,
+/// so the calls get the provider retry and stall monitoring.
+/// </param>
+public sealed record AdversarialReviewRequest(
+    IAgentProvider AgentProvider,
+    string WorkspacePath,
+    AdversarialReviewPrompts Prompts,
+    AdversarialReviewConfig Config,
+    Action<string>? OnOutputLine,
+    ILogger Logger,
+    Func<AgentRequest, AdversarialReviewCall, CancellationToken, Task<AgentResult>>? ExecuteAgent = null);
+
+/// <summary>
 /// Result of an adversarial review pass, including whether review ran,
 /// whether refinement was triggered, and the agent results (tokens, cost) of both calls.
 /// </summary>
@@ -82,21 +105,14 @@ public static class AdversarialReviewHelper
     /// All failures are caught (except OperationCanceledException) and logged.
     /// On failure, returns a result indicating review did not complete.
     /// </summary>
-    /// <param name="executeAgent">
-    /// Runs each agent call of the review. Null calls <c>agentProvider.ExecuteAsync</c> directly.
-    /// Pipeline callers pass a delegate that goes through <c>AgentStallMonitor.ExecuteWithMonitoringAsync</c>,
-    /// so the calls get the provider retry and stall monitoring.
-    /// </param>
+    /// <param name="request">The review inputs.</param>
+    /// <param name="ct">Cancellation token for the review and refinement agent calls.</param>
     public static async Task<AdversarialReviewResult> ExecuteReviewAsync(
-        IAgentProvider agentProvider,
-        string workspacePath,
-        AdversarialReviewPrompts prompts,
-        AdversarialReviewConfig config,
-        Action<string>? onOutputLine,
-        ILogger logger,
-        CancellationToken ct,
-        Func<AgentRequest, AdversarialReviewCall, CancellationToken, Task<AgentResult>>? executeAgent = null)
+        AdversarialReviewRequest request,
+        CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        var (agentProvider, workspacePath, prompts, config, onOutputLine, logger, executeAgent) = request;
         ArgumentNullException.ThrowIfNull(agentProvider);
         ArgumentNullException.ThrowIfNull(workspacePath);
         ArgumentNullException.ThrowIfNull(prompts);

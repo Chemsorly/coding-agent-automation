@@ -109,6 +109,14 @@ public interface IIssueProvider : IAsyncDisposable
         => Task.FromResult(false);
 
     /// <summary>
+    /// Returns the issue's native parent issue (on GitHub: the issue this one is a sub-issue of), or null when
+    /// the issue has no parent or the platform has no native parent for issues. The parent may live in another
+    /// repository. Returns null by default so existing implementations don't break.
+    /// </summary>
+    Task<IssueDetail?> GetParentIssueAsync(IssueIdentifier identifier, CancellationToken ct)
+        => Task.FromResult<IssueDetail?>(null);
+
+    /// <summary>
     /// Lists closed issues with optional label filtering and date cutoff.
     /// The <paramref name="since"/> parameter filters by last-updated date (Octokit semantics),
     /// not close date. Returns empty results by default so existing implementations don't break.
