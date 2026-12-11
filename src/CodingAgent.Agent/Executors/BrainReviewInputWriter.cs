@@ -27,14 +27,14 @@ public sealed class BrainReviewInputWriter
     /// Builds and writes the review input file to the brain workspace.
     /// Non-fatal (T6).
     /// </summary>
-    public async Task WriteAsync(
+    public async Task<IReadOnlyList<string>> WriteAsync(
         string workspacePath,
         IReadOnlyList<BrainGroupMember>? group,
         CancellationToken ct)
     {
         try
         {
-            var model = await BuildModelAsync(workspacePath, group, ct);
+            var (model, taken) = await BuildModelAsync(workspacePath, group, ct);
             var content = BrainReviewInputRenderer.Render(model);
             var outputPath = Path.Combine(workspacePath, AgentWorkspacePaths.BrainReviewInputFilePath);
             Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
@@ -42,15 +42,17 @@ public sealed class BrainReviewInputWriter
                 new System.Text.UTF8Encoding(false), ct);
             _logger.Information("Brain review input written: {InboxFiles} inbox files, {InboxFilesLeft} left",
                 model.InboxFiles.Count, model.InboxFilesLeft);
+            return taken;
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             _logger.Warning(ex, "Failed to write brain review input: {Error}", ex.Message);
+            return [];
         }
     }
 
-    private async Task<BrainReviewInputModel> BuildModelAsync(
+    private async Task<(BrainReviewInputModel Model, IReadOnlyList<string> Taken)> BuildModelAsync(
         string workspacePath,
         IReadOnlyList<BrainGroupMember>? group,
         CancellationToken ct)
@@ -110,14 +112,16 @@ public sealed class BrainReviewInputWriter
                 .ToList();
         }
 
-        return new BrainReviewInputModel(
-            Group: effectiveGroup,
-            InboxFiles: inboxFiles,
-            MalformedInbox: malformed,
-            SkillsAtCommits: skillsAtCommits,
-            CurrentFiles: currentFiles,
-            HumanCommits: humanCommits,
-            InboxFilesLeft: inboxFilesLeft);
+        return (
+            new BrainReviewInputModel(
+                Group: effectiveGroup,
+                InboxFiles: inboxFiles,
+                MalformedInbox: malformed,
+                SkillsAtCommits: skillsAtCommits,
+                CurrentFiles: currentFiles,
+                HumanCommits: humanCommits,
+                InboxFilesLeft: inboxFilesLeft),
+            taken);
     }
 
     private async Task<(List<InboxFileEntry> inboxFiles, List<MalformedInboxEntry> malformed)> ReadInboxFilesAsync(

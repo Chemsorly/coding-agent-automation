@@ -73,7 +73,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
 
             // 2. Write review input (spec 054, Task 7A.3)
             var reviewInputWriter = new BrainReviewInputWriter(_brainUpdateService, Logger);
-            await reviewInputWriter.WriteAsync(workspacePath, job.BrainGroup, ct);
+            var reviewedInboxFiles = await reviewInputWriter.WriteAsync(workspacePath, job.BrainGroup, ct);
 
             // 3. Execute agent
             TransitionTo(PipelineStep.ConsolidatingKnowledge);
@@ -97,7 +97,8 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             var refinementTokenUsage = reviewResult?.RefinementTokenUsage;
 
             // 6. Validate and record review outcome (spec 054, Task 7B)
-            var (reviewRefusalReason, reviewOutcome) = await ValidateBrainReviewAsync(job, workspacePath, ct);
+            var (reviewRefusalReason, reviewOutcome, reviewValidated) =
+                await ValidateBrainReviewAsync(job, workspacePath, ct);
 
             // A refused review changes nothing: no commit, no push, and the inbox stays for a later run.
             if (reviewRefusalReason is not null)
@@ -112,6 +113,32 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                     ReviewTokenUsage = reviewTokenUsage,
                     RefinementTokenUsage = refinementTokenUsage
                 };
+            }
+
+            // Delete the inbox files the review was given (spec 054, req 7.8) so every review reads new
+            // evidence. Only the returned list is touched: files another run pushed after the clone are
+            // not in it and stay for a later review.
+            if (reviewValidated)
+            {
+                foreach (var inboxPath in reviewedInboxFiles)
+                {
+                    try
+                    {
+                        File.Delete(Path.Combine(workspacePath, inboxPath.Replace('/', Path.DirectorySeparatorChar)));
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        // An undeletable inbox file must not abort an otherwise valid, accepted review.
+                        Logger.Warning(ex, "Failed to delete reviewed inbox file {InboxFile} for run {RunId}, continuing",
+                            inboxPath, job.JobId);
+                    }
+                }
+                Logger.Information("Brain review deleted {InboxFiles} reviewed inbox files for run {RunId}",
+                    reviewedInboxFiles.Count, job.JobId);
+            }
+            else
+            {
+                Logger.Warning("Brain review kept the inbox for run {RunId}: validation did not complete", job.JobId);
             }
 
             // 7. Commit and push
@@ -289,11 +316,12 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
     /// Step 6: Reads the review summary file, parses it, validates the working-tree changes, and
     /// returns the refusal reason and outcome. Non-fatal for validation failures: logs and continues.
     /// </summary>
-    private async Task<(string? refusalReason, BrainConsolidationOutcome? outcome)> ValidateBrainReviewAsync(
+    private async Task<(string? refusalReason, BrainConsolidationOutcome? outcome, bool validated)> ValidateBrainReviewAsync(
         ConsolidationJobMessage job,
         string workspacePath,
         CancellationToken ct)
     {
+        var reviewValidated = false;
         try
         {
             var summaryPath = Path.Combine(workspacePath, CodingAgent.Pipeline.AgentWorkspacePaths.BrainReviewSummaryFilePath);
@@ -335,16 +363,17 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             {
                 Logger.Warning("Brain review validation refused for run {RunId}: {Reason} ({Detail})",
                     job.JobId, validation.Reason, validation.Detail);
-                return (validation.Reason, reviewOutcome);
+                return (validation.Reason, reviewOutcome, reviewValidated);
             }
 
-            return (null, reviewOutcome);
+            reviewValidated = true;
+            return (null, reviewOutcome, reviewValidated);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             Logger.Warning(ex, "Brain review validation failed for run {RunId}, continuing", job.JobId);
-            return (null, null);
+            return (null, null, reviewValidated);
         }
     }
 
