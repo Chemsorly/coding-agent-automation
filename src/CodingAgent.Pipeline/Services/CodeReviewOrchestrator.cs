@@ -607,7 +607,7 @@ internal class CodeReviewOrchestrator
             _logger.Information("Pipeline {RunId} launching acceptance criteria compliance check", run.RunId);
             context.Callbacks.EmitOutputLine("📋 Launching acceptance criteria compliance check...");
 
-            var prompt = PromptBuilder.BuildAcceptanceCriteriaPrompt(config.AcceptanceCriteriaPrompt);
+            var prompt = PromptBuilder.BuildAcceptanceCriteriaPrompt(config.AcceptanceCriteriaPrompt, linkedIssuesAreContext: run.RunType == PipelineRunType.Implementation && run.LinkedIssueContexts is { Count: > 0 });
 
             var agentResult = await AgentStallMonitor.ExecuteWithMonitoringAsync(
                 new AgentMonitorContext(context.AgentProvider, run, config, "Acceptance criteria compliance", context.Callbacks.NotifyChange, _logger),
