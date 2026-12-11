@@ -30,7 +30,7 @@ public class QualityGateConfigSectionComponentTests : BunitContext
     {
         var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        Assert.Contains("Quality Gate Configurations", cut.Markup);
+        Assert.Contains(cut.FindAll("h2"), h => h.TextContent == "Quality gates");
     }
 
     [Fact]

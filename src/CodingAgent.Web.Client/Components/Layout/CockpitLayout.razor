@@ -76,11 +76,12 @@
             }
             @if (Access.IsAdmin)
             {
-                <NavLink class="cockpit-nav-link" href="settings" Match="NavLinkMatch.Prefix" aria-label="Settings" title="Settings">
+                @* A plain link: Settings also owns the project pages its tree opens, which a NavLink prefix cannot express. *@
+                <a class="cockpit-nav-link @(IsSettingsActive ? "active" : null)" href="settings" aria-label="Settings" title="Settings" aria-current="@(IsSettingsActive ? "page" : null)">
                     <span class="cockpit-nav-icon"><Icon Name="settings" Size="18" /></span><span class="cockpit-nav-text">Settings</span>
-                </NavLink>
+                </a>
             }
-            @if (!string.IsNullOrEmpty(State.SelectedProjectId) && Access.CanAdminister(State.SelectedProjectId))
+            @if (ScopedProjectId is not null)
             {
                 <NavLink class="cockpit-nav-link" href="@($"projects/{State.SelectedProjectId}")" Match="NavLinkMatch.Prefix" aria-label="Project settings" title="Project settings">
                     <span class="cockpit-nav-icon"><Icon Name="sliders" Size="18" /></span><span class="cockpit-nav-text">Project settings</span>
@@ -397,6 +398,26 @@
     }
 
     private static string PathOf(string uri) => new Uri(uri).AbsolutePath;
+
+    /// <summary>The project the "Project settings" item links to, when the item is shown.</summary>
+    private string? ScopedProjectId =>
+        !string.IsNullOrEmpty(State.SelectedProjectId) && Access.CanAdminister(State.SelectedProjectId) ? State.SelectedProjectId : null;
+
+    /// <summary>
+    /// Settings is active on its own page and on the project pages its tree opens, except the scoped project's page,
+    /// which the "Project settings" item marks.
+    /// </summary>
+    private bool IsSettingsActive
+    {
+        get
+        {
+            var path = Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0];
+            if (path == "settings" || path.StartsWith("settings/", StringComparison.Ordinal))
+                return true;
+            return path.StartsWith("projects/", StringComparison.Ordinal)
+                   && (ScopedProjectId is null || !path.StartsWith($"projects/{ScopedProjectId}", StringComparison.Ordinal));
+        }
+    }
 
     private async Task ScrollToTopAsync()
     {

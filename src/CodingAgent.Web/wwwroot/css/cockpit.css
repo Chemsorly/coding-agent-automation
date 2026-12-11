@@ -664,6 +664,20 @@
 /* The content column starts level with the tree; app.css pads it 20px on every side. */
 .cockpit .settings-content { padding: 0; min-width: 0; }
 
+/* Pipeline defaults: the fields a project can override carry a small "per project" pill after their label.
+   ProjectOverrideMarks sets --override-mark on those fields only; elsewhere content stays unset and no pill renders. */
+.cockpit .settings-content [data-setting] > label::after,
+.cockpit .settings-content [data-setting] > .label-with-hint > label::after { content: var(--override-mark); }
+.cockpit .settings-content [data-setting] > label::after,
+.cockpit .settings-content [data-setting] > .label-with-hint > label::after,
+.cockpit .override-legend .override-mark {
+    display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; line-height: 16px; vertical-align: 1px;
+    color: var(--nav-active-fg); background: var(--bg-active);
+}
+.cockpit .override-legend .override-mark { margin-left: 2px; margin-right: 2px; }
+.cockpit .override-legend { margin: 0 0 12px; font-size: 13px; color: var(--text-muted); }
+
 /* Section cards match .cockpit-card: 14px radius, faint shadow, plain-text titles. */
 .cockpit .settings-section { padding: 18px 20px; border-radius: 14px; box-shadow: 0 1px 2px rgba(15, 19, 32, .04); }
 .cockpit .settings-section h2 { font-size: 15px; font-weight: 700; color: var(--text); }

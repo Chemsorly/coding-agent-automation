@@ -24,7 +24,7 @@ The pipeline dispatches work via Kubernetes Jobs. `DispatchOrchestrationService`
 
 ### Dispatch Priority
 
-When multiple WorkItems are pending and an agent becomes available, the Scheduler's `WorkItemDispatchLoop` selects the highest-priority item first. The Pipeline API sorts pending items by the `dispatchOrder` setting (Settings → Global Defaults → Pipeline Loop; `WorkItemDispatchOrderExtensions.ApplyDispatchOrder`) when the Scheduler fetches them. The default order:
+When multiple WorkItems are pending and an agent becomes available, the Scheduler's `WorkItemDispatchLoop` selects the highest-priority item first. The Pipeline API sorts pending items by the `dispatchOrder` setting (Settings → System → Pipeline loop; `WorkItemDispatchOrderExtensions.ApplyDispatchOrder`) when the Scheduler fetches them. The default order:
 
 | Dispatch Order | Run Type | Notes |
 |----------------|----------|-------|
@@ -510,7 +510,7 @@ Settings are read at the start of each poll cycle, allowing runtime changes via 
 
 ### Poll-Cycle Scheduler Priority
 
-When multiple work types are queued in the same poll cycle, the loop uses a priority order — not round-robin — to decide which queue to serve first. The poll-cycle queue selection uses the same `PipelineConfiguration.DispatchOrder` setting as the Scheduler's `WorkItemDispatchLoop` (Settings → Global Defaults → Pipeline Loop); by default both order work as Triage > Review > Decomposition > Implementation > Consolidation:
+When multiple work types are queued in the same poll cycle, the loop uses a priority order — not round-robin — to decide which queue to serve first. The poll-cycle queue selection uses the same `PipelineConfiguration.DispatchOrder` setting as the Scheduler's `WorkItemDispatchLoop` (Settings → System → Pipeline loop); by default both order work as Triage > Review > Decomposition > Implementation > Consolidation:
 
 | Priority | Work Type | Notes |
 |----------|-----------|-------|

@@ -51,7 +51,8 @@ public class SettingsCoverageTests : BunitContext
         offered.AddRange(SettingsOn(Render<PipelineCodeReviewSection>(p => p.Add(s => s.ConfigClient, _configClient.Object))));
         offered.AddRange(SettingsOn(Render<PipelineConsolidationSection>(p => p.Add(s => s.ConfigClient, _configClient.Object))));
         offered.AddRange(SettingsOn(Render<PipelineTriageSection>(p => p.Add(s => s.ConfigClient, _configClient.Object))));
-        offered.AddRange(SettingsOn(Render<PipelineAdvancedSection>(p => p.Add(s => s.ConfigClient, _configClient.Object))));
+        offered.AddRange(SettingsOn(Render<IssueImagesSection>(p => p.Add(s => s.ConfigClient, _configClient.Object))));
+        offered.AddRange(SettingsOn(Render<RetentionDeliverySection>(p => p.Add(s => s.ConfigClient, _configClient.Object))));
         offered.AddRange(SettingsOn(Render<AgentRoutingSection>(p => p
             .Add(s => s.SettingsClient, _configClient.Object)
             .Add(s => s.ModelListClient, Mock.Of<IUiModelListClient>()))));
@@ -61,6 +62,20 @@ public class SettingsCoverageTests : BunitContext
             "every setting needs a field on a settings page (or, if it is not an operator setting, an entry in InternalSettings)");
         offered.Except(settings).Should().BeEmpty("a field must edit an existing setting");
         offered.Should().OnlyHaveUniqueItems("each setting is edited in one place");
+    }
+
+    [Fact]
+    public void SystemPages_HoldNoSettingAProjectCanOverride()
+    {
+        // Settings → System is what applies to the whole installation; an overridable setting belongs under Pipeline
+        // defaults, where its "per project" mark and the project tab's override are found.
+        var onSystemPages = new List<string>();
+        onSystemPages.AddRange(SettingsOn(Render<PipelineLoopSection>(p => p.Add(s => s.ConfigClient, _configClient.Object))));
+        onSystemPages.AddRange(SettingsOn(Render<IssueImagesSection>(p => p.Add(s => s.ConfigClient, _configClient.Object))));
+        onSystemPages.AddRange(SettingsOn(Render<RetentionDeliverySection>(p => p.Add(s => s.ConfigClient, _configClient.Object))));
+
+        onSystemPages.Should().NotBeEmpty();
+        onSystemPages.Intersect(PipelineSettingsValidator.ProjectOverridablePaths()).Should().BeEmpty();
     }
 
     [Fact]

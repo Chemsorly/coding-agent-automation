@@ -23,14 +23,19 @@ else if (!Access.CanAdminister(ProjectId))
 }
 else
 {
-    <div class="cockpit-page settings-page">
+    @* Global admins reach this page from the Settings tree, so it keeps the tree; a project admin sees the project alone. *@
+    <SettingsShell @ref="_shell"
+                   Title="@(Access.IsAdmin ? "Settings" : "Project settings")"
+                   Subtitle="@(Access.IsAdmin ? SettingsShell.SettingsSubtitle : "Templates, overrides and integrations of this project")"
+                   ShowTree="Access.IsAdmin"
+                   SelectedNode="@SettingsNodes.ForProject(ProjectId)">
         <InlineStatus Message="@_statusMessage" IsError="@_isError" OnDismissed="ClearStatus" />
         <ProjectDetailSection
             ProjectId="@ProjectId"
             ConfigClient="ConfigClient"
             OnProjectSaved="HandleProjectSaved"
             OnShowStatus="HandleShowStatus" />
-    </div>
+    </SettingsShell>
 }
 
 @code {
@@ -39,10 +44,15 @@ else
     private string? _statusMessage;
     private bool _isError;
 
-    private void HandleProjectSaved()
+    private SettingsShell? _shell;
+
+    private async Task HandleProjectSaved()
     {
         _isError = false;
         _statusMessage = "Project saved.";
+        // A rename shows in the tree at once.
+        if (_shell is not null)
+            await _shell.RefreshProjectsAsync();
     }
 
     private void HandleShowStatus((string Message, bool IsError) args)

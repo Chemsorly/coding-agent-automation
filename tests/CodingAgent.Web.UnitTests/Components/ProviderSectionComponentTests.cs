@@ -30,7 +30,7 @@ public class ProviderSectionComponentTests : BunitContext
             .Add(s => s.Providers, new List<ProviderConfig>())
             .Add(s => s.ProviderClient, _mockStore.Object));
 
-        Assert.Contains("Repository Providers", cut.Markup);
+        Assert.Contains(cut.FindAll("h2"), h => h.TextContent == "Repositories");
     }
 
     [Fact]
@@ -293,7 +293,7 @@ public class ProviderSectionComponentTests : BunitContext
             .Add(s => s.Providers, new List<ProviderConfig>())
             .Add(s => s.ProviderClient, _mockStore.Object));
 
-        Assert.Contains("Issue Providers", cut.Markup);
+        Assert.Contains(cut.FindAll("h2"), h => h.TextContent == "Issue trackers");
     }
 
     [Fact]

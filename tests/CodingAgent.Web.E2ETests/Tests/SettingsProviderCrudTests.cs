@@ -32,7 +32,7 @@ public sealed class SettingsProviderCrudTests : E2ETestBase
     {
         var page = new SettingsPage(Page, BaseUrl);
         await page.NavigateAsync();
-        await page.SelectTreeNodeAsync("Issue");
+        await page.SelectTreeNodeAsync("Issue trackers");
 
         // Assert: pre-seeded "E2E Issue Provider" is present
         var initial = await page.GetProviderNamesAsync();
@@ -110,7 +110,7 @@ public sealed class SettingsProviderCrudTests : E2ETestBase
     {
         var page = new SettingsPage(Page, BaseUrl);
         await page.NavigateAsync();
-        await page.SelectTreeNodeAsync("Repository");
+        await page.SelectTreeNodeAsync("Repositories");
 
         // Assert: pre-seeded "E2E Repo Provider" is present
         var initial = await page.GetProviderNamesAsync();
@@ -164,7 +164,7 @@ public sealed class SettingsProviderCrudTests : E2ETestBase
     {
         var page = new SettingsPage(Page, BaseUrl);
         await page.NavigateAsync();
-        await page.SelectTreeNodeAsync("Pipeline");
+        await page.SelectTreeNodeAsync("CI");
 
         // Act: Add a GitLab pipeline provider (no pre-seeded provider on this section)
         await page.ClickAddProviderAsync();
@@ -213,7 +213,7 @@ public sealed class SettingsProviderCrudTests : E2ETestBase
     {
         var page = new SettingsPage(Page, BaseUrl);
         await page.NavigateAsync();
-        await page.SelectTreeNodeAsync("Issue");
+        await page.SelectTreeNodeAsync("Issue trackers");
 
         // Assert: pre-seeded "E2E Issue Provider" is visible
         var providers = await page.GetProviderNamesAsync();
@@ -240,7 +240,7 @@ public sealed class SettingsProviderCrudTests : E2ETestBase
 
         var page = new SettingsPage(Page, BaseUrl);
         await page.NavigateAsync();
-        await page.SelectTreeNodeAsync("Issue");
+        await page.SelectTreeNodeAsync("Issue trackers");
 
         // Assert: pre-seeded provider is visible
         var providers = await page.GetProviderNamesAsync();

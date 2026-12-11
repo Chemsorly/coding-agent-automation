@@ -26,7 +26,7 @@
     {
         @if (_page.Profiles.Count == 0)
         {
-            <div class="monitoring-empty">No agent profiles yet. Add one in Agent Profiles, then set the default route here.</div>
+            <div class="monitoring-empty">No agent profiles yet. Add one in Agents → Profiles, then set the default route here.</div>
         }
 
         <RouteTable Rows="_rows" Profiles="_page.Profiles" ModelLists="_page.ModelLists" />

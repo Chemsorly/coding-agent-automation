@@ -57,7 +57,8 @@ public class AgentProfileSectionComponentTests : BunitContext
     {
         var cut = RenderSection();
 
-        cut.Markup.Should().Contain("Agent Profiles").And.Contain("No agent profiles configured").And.Contain("+ Add Agent Profile");
+        cut.Find("h2").TextContent.Should().Be("Profiles");
+        cut.Markup.Should().Contain("No agent profiles configured").And.Contain("+ Add Agent Profile");
     }
 
     [Fact]

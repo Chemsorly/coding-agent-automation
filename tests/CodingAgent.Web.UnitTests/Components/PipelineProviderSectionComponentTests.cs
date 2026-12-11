@@ -26,7 +26,7 @@ public class PipelineProviderSectionComponentTests : BunitContext
     {
         var component = RenderSection();
 
-        Assert.Contains("Pipeline Providers", component.Markup);
+        Assert.Equal("CI", component.Find("h2").TextContent);
     }
 
     [Fact]

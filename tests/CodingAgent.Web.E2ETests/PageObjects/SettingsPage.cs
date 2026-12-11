@@ -28,12 +28,12 @@ public sealed class SettingsPage
         await _page.WaitForSelectorAsync("h1", new() { Timeout = 15_000 });
     }
 
-    /// <summary>Clicks a tree node by its visible text content (e.g., "Agent", "Issue", "General").</summary>
+    /// <summary>Clicks a tree node by its exact label (e.g., "Issue trackers", "CI", "General").</summary>
     public async Task SelectTreeNodeAsync(string nodeText)
     {
         // Tree nodes are inside collapsible groups. If the node isn't visible,
         // expand all collapsed groups first.
-        var node = _page.Locator($".tree-node:has-text('{nodeText}')").First;
+        var node = _page.Locator($".tree-node:text-is('{nodeText}')").First;
         if (!await node.IsVisibleAsync())
         {
             // Click all collapsed group headers to expand them
@@ -49,7 +49,7 @@ public sealed class SettingsPage
         await node.ClickAsync();
 
         // Wait for the node to become active (confirms navigation processed)
-        await _page.WaitForSelectorAsync($".tree-node.active:has-text('{nodeText}')",
+        await _page.WaitForSelectorAsync($".tree-node.active:text-is('{nodeText}')",
             new() { Timeout = 5_000 });
 
         // Allow Blazor Server to render the new content panel
@@ -61,21 +61,21 @@ public sealed class SettingsPage
     /// <summary>Navigates to the Issue section and clicks the "+ Add Issue Provider" button.</summary>
     public async Task ClickAddIssueProviderAsync()
     {
-        await SelectTreeNodeAsync("Issue");
+        await SelectTreeNodeAsync("Issue trackers");
         await ClickAddProviderAsync();
     }
 
     /// <summary>Navigates to the Repository section and clicks the "+ Add Repository Provider" button.</summary>
     public async Task ClickAddRepoProviderAsync()
     {
-        await SelectTreeNodeAsync("Repository");
+        await SelectTreeNodeAsync("Repositories");
         await ClickAddProviderAsync();
     }
 
     /// <summary>Navigates to the Pipeline section and clicks the "+ Add Pipeline Provider" button.</summary>
     public async Task ClickAddPipelineProviderAsync()
     {
-        await SelectTreeNodeAsync("Pipeline");
+        await SelectTreeNodeAsync("CI");
         await ClickAddProviderAsync();
     }
 

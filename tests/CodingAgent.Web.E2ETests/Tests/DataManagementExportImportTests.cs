@@ -267,7 +267,7 @@ public sealed class DataManagementExportImportTests : IAsyncLifetime
             // Assert: page reflects imported state without reload — navigate to Settings to verify
             // the provider list is still there (UI auto-refresh on import)
             var settingsPage = new SettingsPage(_page, BaseUrl);
-            await settingsPage.SelectTreeNodeAsync("Quality Gate Configs");
+            await settingsPage.SelectTreeNodeAsync("Quality gates");
             var markup = await _page.ContentAsync();
             Assert.Contains("E2E Quality Gate", markup);
             Assert.DoesNotContain("Extra QG That Should Disappear", markup);

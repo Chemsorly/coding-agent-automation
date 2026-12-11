@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace CodingAgent.Web.E2ETests.Tests;
 
 /// <summary>
-/// E2E tests for the Global Defaults settings sections.
+/// E2E tests for the Pipeline defaults and System settings sections.
 /// Validates: navigate → select section → verify fields render → modify → save → reload → verify persisted.
 /// </summary>
 [Trait("Category", "E2E")]
@@ -52,7 +52,7 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
     {
         var settingsPage = new SettingsPage(Page, BaseUrl);
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Pipeline Loop");
+        await settingsPage.SelectTreeNodeAsync("Pipeline loop");
 
         await Page.WaitForSelectorAsync("text=Poll Interval", new() { Timeout = 5_000 });
         await settingsPage.ExpandAdvancedSectionsAsync();
@@ -151,7 +151,7 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
     {
         var settingsPage = new SettingsPage(Page, BaseUrl);
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Code Review");
+        await settingsPage.SelectTreeNodeAsync("Code review");
 
         await Page.WaitForSelectorAsync("text=Review Implementation Runs", new() { Timeout = 5_000 });
         await settingsPage.ExpandAdvancedSectionsAsync();
@@ -198,28 +198,26 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
     }
 
     [Fact]
-    public async Task Advanced_RendersAllFields_AndSavesSuccessfully()
+    public async Task IssueImagesAndRetention_RenderTheirFields_AndSaveSuccessfully()
     {
+        // The former Advanced page is split: images and retention under System, the brain under Consolidation.
         var settingsPage = new SettingsPage(Page, BaseUrl);
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Advanced");
 
-        await Page.WaitForSelectorAsync("text=Brain Repository", new() { Timeout = 5_000 });
+        await settingsPage.SelectTreeNodeAsync("Issue images");
+        await Page.WaitForSelectorAsync("[data-setting='MaxIssueImages']", new() { Timeout = 5_000 });
+        await Page.Locator("button:has-text('Save Issue Image')").ClickAsync();
+        await Page.WaitForTimeoutAsync(1500);
+        var status = await Page.Locator("div.inline-status, div.settings-status").First.TextContentAsync();
+        Assert.Contains("saved", status, StringComparison.OrdinalIgnoreCase);
+
+        await settingsPage.SelectTreeNodeAsync("Retention & delivery");
         var markup = await Page.ContentAsync();
         // Agent routing moved to its own page (spec 053 req 5.4).
         Assert.DoesNotContain("Default Required Agent Labels", markup);
-        Assert.Contains("Brain Repository", markup);
-        Assert.Contains("Brain Push Max Retries", markup);
-        Assert.Contains("Issue Images", markup);
         Assert.Contains("Data Retention", markup);
         Assert.Contains("Comment Delivery", markup);
-
-        var saveBtn = Page.Locator("button:has-text('Save Advanced')");
-        await saveBtn.ClickAsync();
-        await Page.WaitForTimeoutAsync(1500);
-
-        var status = await Page.Locator("div.inline-status, div.settings-status").First.TextContentAsync();
-        Assert.Contains("saved", status, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Brain Repository", markup);
     }
 
     [Fact]
@@ -247,23 +245,19 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
     }
 
     [Fact]
-    public async Task Advanced_ModifyAndSave_PersistsToStore()
+    public async Task BrainPushRetries_OnConsolidation_ModifyAndSave_PersistsToStore()
     {
         var settingsPage = new SettingsPage(Page, BaseUrl);
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Advanced");
+        await settingsPage.SelectTreeNodeAsync("Consolidation");
 
-        // The default agent labels that used to be the first field here are gone (spec 053 req 5.4).
         var retriesInput = Page.Locator("[data-setting='BrainPushMaxRetries'] input[type='number']");
         await retriesInput.WaitForAsync(new() { Timeout = 5_000 });
         await retriesInput.FillAsync("6");
 
-        // Save
-        var saveBtn = Page.Locator("button:has-text('Save Advanced')");
-        await saveBtn.ClickAsync();
+        await Page.Locator("button:has-text('Save Consolidation')").ClickAsync();
         await Page.WaitForTimeoutAsync(1500);
 
-        // Verify persisted
         var configStore = Fixture.Factory.ConfigStore;
         var config = await configStore.LoadPipelineConfigAsync(CancellationToken.None);
         Assert.Equal(6, config.BrainPushMaxRetries);

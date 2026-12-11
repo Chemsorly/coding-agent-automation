@@ -30,7 +30,7 @@ public class ReviewerConfigSectionComponentTests : BunitContext
     {
         var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        Assert.Contains("Reviewer Configurations", cut.Markup);
+        Assert.Contains(cut.FindAll("h2"), h => h.TextContent == "Reviewers");
     }
 
     [Fact]

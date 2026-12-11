@@ -104,7 +104,7 @@ public sealed class AgentRoutingE2ETests : E2ETestBase
         var settingsPage = new SettingsPage(Page, BaseUrl);
         var profiles = new AgentProfileSectionHelper(Page);
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Agent Profiles");
+        await settingsPage.SelectTreeNodeAsync("Profiles");
 
         await profiles.DeleteRowAsync("Routing Kiro");
 

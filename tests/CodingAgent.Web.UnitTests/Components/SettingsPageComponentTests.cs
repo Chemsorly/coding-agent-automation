@@ -80,11 +80,11 @@ public class SettingsPageComponentTests : BunitContext
         var component = Render<Settings>();
 
         // Tree nav contains group headers
-        Assert.Contains("Providers", component.Markup);
-        Assert.Contains("Pipeline", component.Markup);
+        Assert.Contains("Connections", component.Markup);
+        Assert.Contains("Pipeline defaults", component.Markup);
 
-        // Default selected node is Issue Providers — its section is visible
-        Assert.Contains("Issue Providers", component.Markup);
+        // Default selected node is Issue trackers — its section is visible
+        Assert.Contains("Issue trackers", component.Markup);
 
         // Tree nav is rendered
         Assert.NotNull(component.Find(".settings-tree"));
@@ -95,7 +95,7 @@ public class SettingsPageComponentTests : BunitContext
     {
         var component = Render<Settings>();
 
-        // Default section is Issue Providers — its add button is visible
+        // Default section is Issue trackers — its add button is visible
         Assert.Contains("+ Add Issue Provider", component.Markup);
     }
 
@@ -155,7 +155,7 @@ public class SettingsPageComponentTests : BunitContext
     [Fact]
     public void Settings_ClickAddRepoProvider_ShowsFormWithBaseBranch()
     {
-        // Navigate to Repository Providers section via URL (NavLink sections are URL-driven)
+        // Navigate to Repositories section via URL (NavLink sections are URL-driven)
         var nav = Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
         nav.NavigateTo($"http://localhost/settings?section={SettingsNodes.ProvidersRepository}");
 
@@ -183,6 +183,48 @@ public class SettingsPageComponentTests : BunitContext
     }
 
     [Fact]
+    public void Settings_TheFormerAdvancedLink_OpensRetentionAndDelivery()
+    {
+        var nav = Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+        nav.NavigateTo($"http://localhost/settings?section={SettingsNodes.PipelineAdvanced}");
+
+        var component = Render<Settings>();
+
+        Assert.EndsWith($"section={SettingsNodes.RetentionDelivery}", component.Find("a[aria-current='page']").GetAttribute("href"));
+        Assert.Contains("Data Retention", component.Markup);
+    }
+
+    [Theory]
+    [InlineData(SettingsNodes.PipelineGeneral)]
+    [InlineData(SettingsNodes.PipelineCodeReview)]
+    [InlineData(SettingsNodes.PipelinePrompts)]
+    public void Settings_APipelineDefaultsPage_ExplainsAndStylesThePerProjectMark(string section)
+    {
+        var nav = Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+        nav.NavigateTo($"http://localhost/settings?section={section}");
+
+        var component = Render<Settings>();
+
+        Assert.Contains("can be overridden on a project", component.Find("[data-testid='override-legend']").TextContent);
+        Assert.Contains($"[data-setting=\"{nameof(PipelineConfiguration.MaxRetries)}\"]", component.Find("style").TextContent);
+    }
+
+    [Theory]
+    [InlineData(SettingsNodes.PipelineLoop)]
+    [InlineData(SettingsNodes.RetentionDelivery)]
+    [InlineData(SettingsNodes.ProvidersIssue)]
+    public void Settings_AnyOtherPage_HasNoPerProjectMark(string section)
+    {
+        var nav = Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
+        nav.NavigateTo($"http://localhost/settings?section={section}");
+
+        var component = Render<Settings>();
+
+        Assert.Empty(component.FindAll("[data-testid='override-legend']"));
+        Assert.DoesNotContain("--override-mark", component.Markup);
+    }
+
+    [Fact]
     public void Settings_TheRoutingNode_ShowsTheRoutingPage()
     {
         var nav = Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
@@ -198,8 +240,8 @@ public class SettingsPageComponentTests : BunitContext
     {
         var component = Render<Settings>();
 
-        // Default node is Issue Providers — its section is visible
-        Assert.Contains("Issue Providers", component.Markup);
+        // Default node is Issue trackers — its section is visible
+        Assert.Contains("Issue trackers", component.Markup);
 
         // Pipeline config fields should NOT be visible on default load
         Assert.DoesNotContain("Max Retries", component.Markup);
@@ -208,14 +250,15 @@ public class SettingsPageComponentTests : BunitContext
     }
 
     /// <summary>
-    /// Every <see cref="SettingsNodes"/> constant except the id-carrying ProjectDetail prefix and the former agent
-    /// provider node, which opens Agent Profiles.
+    /// Every <see cref="SettingsNodes"/> constant except the id-carrying ProjectDetail prefix, the former agent
+    /// provider node, which opens Agent Profiles, and the former Advanced node, which opens Retention &amp; delivery.
     /// </summary>
     public static TheoryData<string> AllSectionNodes()
     {
         var data = new TheoryData<string>();
         foreach (var field in typeof(SettingsNodes).GetFields(BindingFlags.Public | BindingFlags.Static)
-                     .Where(f => f.IsLiteral && f.Name is not nameof(SettingsNodes.ProjectDetail) and not nameof(SettingsNodes.ProvidersAgent)))
+                     .Where(f => f.IsLiteral && f.Name is not nameof(SettingsNodes.ProjectDetail) and not nameof(SettingsNodes.ProvidersAgent)
+                                       and not nameof(SettingsNodes.PipelineAdvanced)))
             data.Add((string)field.GetRawConstantValue()!);
         return data;
     }
@@ -308,11 +351,11 @@ public class SettingsPageComponentTests : BunitContext
         // we verify the modal remains hidden when the page loads with existing providers.
         var component = Render<Settings>();
 
-        // Default section (Issue Providers) is visible
-        Assert.Contains("Issue Providers", component.Markup);
-        // Tree nav contains other provider nodes
-        Assert.Contains("Repository", component.Markup);
-        Assert.Contains("Pipeline", component.Markup);
+        // Default section (Issue trackers) is visible
+        Assert.Contains("Issue trackers", component.Markup);
+        // Tree nav contains the other connection nodes
+        Assert.Contains("Repositories", component.Markup);
+        Assert.Contains(">CI<", component.Markup);
         Assert.DoesNotContain("modal-overlay", component.Markup);
         Assert.DoesNotContain("Create Related Providers", component.Markup);
     }
@@ -337,7 +380,7 @@ public class SettingsPageComponentTests : BunitContext
 
         var component = Render<Settings>();
 
-        // Default section is Issue Providers — issue provider is visible
+        // Default section is Issue trackers — issue provider is visible
         Assert.Contains("My Issues", component.Markup);
 
         // Navigate to Repository section to see repo provider — use URL (NavLink sections are URL-driven)
@@ -427,11 +470,11 @@ public class SettingsPageComponentTests : BunitContext
     [Fact]
     public void Settings_SectionFromQuery_OnParametersSet_UpdatesSection()
     {
-        // Arrange: render with the default section (Issue Providers)
+        // Arrange: render with the default section (Issue trackers)
         var nav = Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
         nav.NavigateTo("http://localhost/settings");
         var component = Render<Settings>();
-        Assert.Contains("Issue Providers", component.Markup);
+        Assert.Contains("Issue trackers", component.Markup);
 
         // Act: simulate in-app navigation (Back/Forward/NavLink) by navigating with the bUnit
         // FakeNavigationManager. bUnit's FakeNavigationManager raises LocationChanged, which Blazor
@@ -454,7 +497,7 @@ public class SettingsPageComponentTests : BunitContext
         // /settings shows the Issue section, so exactly that node is highlighted. In .NET 10 a NavLink with
         // NavLinkMatch.All ignores the query string, so every "settings?section=…" node used to be active.
         var active = Assert.Single(component.FindAll("a.tree-node.active"));
-        Assert.Equal("Issue", active.TextContent.Trim());
+        Assert.Equal("Issue trackers", active.TextContent.Trim());
         Assert.Equal("page", active.GetAttribute("aria-current"));
     }
 
@@ -467,7 +510,7 @@ public class SettingsPageComponentTests : BunitContext
         var component = Render<Settings>();
 
         var active = Assert.Single(component.FindAll("a.tree-node.active"));
-        Assert.Equal("Repository", active.TextContent.Trim());
+        Assert.Equal("Repositories", active.TextContent.Trim());
     }
 
     [Fact]
@@ -484,6 +527,6 @@ public class SettingsPageComponentTests : BunitContext
 
         Assert.Contains("+ Add Issue Provider", component.Markup);
         var active = Assert.Single(component.FindAll("a.tree-node.active"));
-        Assert.Equal("Issue", active.TextContent.Trim());
+        Assert.Equal("Issue trackers", active.TextContent.Trim());
     }
 }
