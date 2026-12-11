@@ -32,7 +32,7 @@ public class RunOutcomeDisplayTests
     [MemberData(nameof(AllSteps))]
     public void Classify_IsRunning_ExactlyWhenTheStepIsNotTerminal(PipelineStep step)
     {
-        var running = RunOutcomeDisplay.Classify(step) == RunOutcome.Running;
+        var running = RunOutcomeDisplay.Classify(step) == RunOutcomeGroup.Running;
 
         running.Should().Be(!step.IsTerminal(),
             "every terminal step (PipelineStepExtensions.IsTerminal) must map to an outcome, so a new terminal step can't silently render as Running");
@@ -40,14 +40,14 @@ public class RunOutcomeDisplayTests
     }
 
     [Theory]
-    [InlineData(PipelineStep.Completed, RunOutcome.Succeeded, "Completed", "step-completed")]
-    [InlineData(PipelineStep.PrMerged, RunOutcome.Succeeded, "Merged", "step-completed")]
-    [InlineData(PipelineStep.Failed, RunOutcome.Failed, "Failed", "step-failed")]
-    [InlineData(PipelineStep.Cancelled, RunOutcome.Cancelled, "Cancelled", "step-cancelled")]
-    [InlineData(PipelineStep.PrClosed, RunOutcome.Cancelled, "Closed", "step-cancelled")]
-    [InlineData(PipelineStep.ConflictRestart, RunOutcome.Restarted, "Restarted", "step-restart")]
-    [InlineData(PipelineStep.ReviewingCode, RunOutcome.Running, "Running", "step-running")]
-    public void TerminalAndLiveSteps_MapToOutcomeLabelAndBadge(PipelineStep step, RunOutcome outcome, string label, string badgeClass)
+    [InlineData(PipelineStep.Completed, RunOutcomeGroup.Succeeded, "Completed", "step-completed")]
+    [InlineData(PipelineStep.PrMerged, RunOutcomeGroup.Succeeded, "Merged", "step-completed")]
+    [InlineData(PipelineStep.Failed, RunOutcomeGroup.Failed, "Failed", "step-failed")]
+    [InlineData(PipelineStep.Cancelled, RunOutcomeGroup.Cancelled, "Cancelled", "step-cancelled")]
+    [InlineData(PipelineStep.PrClosed, RunOutcomeGroup.Cancelled, "Closed", "step-cancelled")]
+    [InlineData(PipelineStep.ConflictRestart, RunOutcomeGroup.Restarted, "Restarted", "step-restart")]
+    [InlineData(PipelineStep.ReviewingCode, RunOutcomeGroup.Running, "Running", "step-running")]
+    public void TerminalAndLiveSteps_MapToOutcomeLabelAndBadge(PipelineStep step, RunOutcomeGroup outcome, string label, string badgeClass)
     {
         RunOutcomeDisplay.Classify(step).Should().Be(outcome);
         RunOutcomeDisplay.Label(step).Should().Be(label);

@@ -52,6 +52,33 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
         return MapToIssueDetail(issue, await IsAuthorVerifiedAsync(issue, ct));
     }
 
+    /// <inheritdoc />
+    public async Task<IssueDetail?> GetParentIssueAsync(IssueIdentifier identifier, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(identifier.Value);
+        var issueNumber = ParseIdentifier(identifier);
+
+        GitHubIssueDto parent;
+        try
+        {
+            parent = await ExecuteWithResilienceAsync(
+                async client =>
+                {
+                    var uri = new Uri(client.Connection.BaseAddress, $"repos/{Owner}/{Repo}/issues/{issueNumber}/parent");
+                    var response = await client.Connection.Get<GitHubIssueDto>(uri, null, "application/vnd.github+json", ct);
+                    return response.Body;
+                },
+                "GetParentIssue", ct);
+        }
+        catch (NotFoundException)
+        {
+            // GitHub answers 404 when the issue has no parent, and when the issue does not exist.
+            return null;
+        }
+
+        return MapToIssueDetail(parent, await IsAuthorVerifiedAsync(parent, ct));
+    }
+
     public async Task<PagedResult<IssueSummary>> ListOpenIssuesAsync(int page, int pageSize,
         IReadOnlyList<string>? labels, CancellationToken ct)
     {

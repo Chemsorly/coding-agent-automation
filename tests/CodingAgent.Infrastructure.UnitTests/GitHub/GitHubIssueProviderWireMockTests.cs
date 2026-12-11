@@ -39,6 +39,21 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
     }
 
     [Fact]
+    public async Task GetParentIssueAsync_ParentExists_ReturnsParent()
+    {
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/issues/42/parent"),
+            BuildIssueJson(7, "Epic title", "Epic body", []));
+
+        await using var provider = CreateProvider();
+        var result = await provider.GetParentIssueAsync("42", CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.Identifier.Should().Be("7");
+        result.Title.Should().Be("Epic title");
+        result.Description.Should().Be("Epic body");
+    }
+
+    [Fact]
     public async Task ListOpenIssuesAsync_ReturnsPaginatedResults()
     {
         var issues = new[]
@@ -173,6 +188,28 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
         await using var provider = CreateProvider();
         await provider.Invoking(p => p.GetIssueAsync("999", CancellationToken.None))
             .Should().ThrowAsync<NotFoundException>();
+    }
+
+    [Fact]
+    public async Task GetParentIssueAsync_NoParent_ReturnsNull()
+    {
+        StubError(ApiPath($"/repos/{Owner}/{Repo}/issues/42/parent"), 404,
+            new { message = "Not Found" });
+
+        await using var provider = CreateProvider();
+        var result = await provider.GetParentIssueAsync("42", CancellationToken.None);
+
+        result.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GetParentIssueAsync_EmptyIdentifier_Throws()
+    {
+        await using var provider = CreateProvider();
+
+        var act = () => provider.GetParentIssueAsync("", CancellationToken.None);
+        (await act.Should().ThrowAsync<ArgumentException>())
+            .Which.ParamName.Should().Be("identifier.Value");
     }
 
     [Fact]

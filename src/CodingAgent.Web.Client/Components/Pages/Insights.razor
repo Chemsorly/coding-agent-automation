@@ -391,10 +391,10 @@
         {
             switch (RunOutcomeDisplay.Classify(run.FinalStep))
             {
-                case RunOutcome.Succeeded: _succeeded++; break;
-                case RunOutcome.Failed: _failed++; break;
-                case RunOutcome.Cancelled: _cancelled++; break;
-                case RunOutcome.Restarted: _restarted++; break;
+                case RunOutcomeGroup.Succeeded: _succeeded++; break;
+                case RunOutcomeGroup.Failed: _failed++; break;
+                case RunOutcomeGroup.Cancelled: _cancelled++; break;
+                case RunOutcomeGroup.Restarted: _restarted++; break;
             }
         }
     }
@@ -403,7 +403,7 @@
     private static string AverageCycle(IEnumerable<PipelineRunSummary> items)
     {
         var seconds = items
-            .Where(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcome.Succeeded && r.CompletedAtOffset is not null)
+            .Where(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcomeGroup.Succeeded && r.CompletedAtOffset is not null)
             .Select(r => (r.CompletedAtOffset!.Value - r.StartedAtOffset).TotalSeconds)
             .Where(s => s > 0)
             .ToList();
