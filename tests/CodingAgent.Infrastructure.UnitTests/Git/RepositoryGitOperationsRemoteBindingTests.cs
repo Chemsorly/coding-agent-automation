@@ -193,8 +193,8 @@ public sealed class RepositoryGitOperationsRemoteBindingTests : IDisposable
 
         var branchName = new BranchName("main");
         await Record.ExceptionAsync(() =>
-            RepositoryGitOperations.Push(new WorkspacePath(path), canonicalUrl, branchName, false,
-                "x-access-token", _ => Task.FromResult("CANARY-TOKEN"), ResiliencePipeline.Empty, default));
+            RepositoryGitOperations.Push(new GitPushRequest(new WorkspacePath(path), canonicalUrl, branchName, false,
+                "x-access-token", _ => Task.FromResult("CANARY-TOKEN"), ResiliencePipeline.Empty), default));
 
         canary.Requests.Should().BeEmpty("token must never reach the canary server");
         canonical.Requests.Should().Contain(r => r.Credentials == "x-access-token:CANARY-TOKEN");
