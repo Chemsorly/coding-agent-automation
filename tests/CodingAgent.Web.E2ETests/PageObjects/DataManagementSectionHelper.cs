@@ -3,7 +3,7 @@ using Microsoft.Playwright;
 namespace CodingAgent.Web.E2ETests.PageObjects;
 
 /// <summary>
-/// Page helper for the Settings → Data Management section (ConfigImportExportSection.razor).
+/// Page helper for the Settings → System → Import / Export section (ConfigImportExportSection.razor).
 /// Covers export (download), import (file upload + button click), and result/error messages.
 /// </summary>
 public sealed class DataManagementSectionHelper
@@ -31,10 +31,10 @@ public sealed class DataManagementSectionHelper
 
     // ── Assertions ────────────────────────────────────────────────────────────────
 
-    /// <summary>Waits for the Data Management section heading to be visible.</summary>
+    /// <summary>Waits for the Import / Export section heading to be visible.</summary>
     public async Task WaitForSectionAsync()
     {
-        await _page.WaitForSelectorAsync("section.settings-section:has(h2:has-text('Data Management'))",
+        await _page.WaitForSelectorAsync("section.settings-section:has(h2:has-text('Import / Export'))",
             new() { Timeout = 10_000 });
     }
 

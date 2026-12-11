@@ -1,0 +1,81 @@
+@using CodingAgent.Pipeline.Models
+
+<section class="settings-section">
+    <h2>Retention &amp; delivery</h2>
+    <p class="section-description">How long finished runs and work items are kept, and how often a feedback comment is retried.</p>
+    <div class="provider-form">
+        <div class="config-sub-fields">
+            <h3>Data Retention</h3>
+            <div class="form-hint">
+                <Icon Name="info" Size="14" /> The hourly retention sweep keeps the newest finished rows of each project and deletes older ones. Active work is never deleted. 0 keeps every row.
+            </div>
+            <div class="form-group" data-setting="@nameof(PipelineConfiguration.PipelineRunRetentionCount)">
+                <div class="label-with-hint">
+                    <label>Runs Kept per Project</label>
+                    <span class="form-hint-icon" aria-hidden="true" title="Completed pipeline runs kept per project. 0 = keep all. Default: 0">?</span>
+                </div>
+                <input type="number" @bind="_pipelineRunRetentionCount" min="0" max="@SettingLimits.Max(nameof(PipelineConfiguration.PipelineRunRetentionCount))" />
+            </div>
+            <div class="form-group" data-setting="@nameof(PipelineConfiguration.WorkItemRetentionCount)">
+                <div class="label-with-hint">
+                    <label>Finished Work Items Kept per Project</label>
+                    <span class="form-hint-icon" aria-hidden="true" title="Succeeded, failed and cancelled work items kept per project. 0 = keep all. Default: 0">?</span>
+                </div>
+                <input type="number" @bind="_workItemRetentionCount" min="0" max="@SettingLimits.Max(nameof(PipelineConfiguration.WorkItemRetentionCount))" />
+            </div>
+        </div>
+
+        <div class="config-sub-fields" style="margin-top: 1rem;">
+            <h3>Comment Delivery</h3>
+            <div class="form-group" data-setting="@nameof(PipelineConfiguration.FeedbackCommentOutboxMaxAttempts)">
+                <div class="label-with-hint">
+                    <label>Feedback Comment Delivery Attempts</label>
+                    <span class="form-hint-icon" aria-hidden="true" title="How often the Scheduler tries to post a run's feedback comment before giving up on it. Default: 5">?</span>
+                </div>
+                <input type="number" @bind="_feedbackCommentOutboxMaxAttempts" min="@SettingLimits.Min(nameof(PipelineConfiguration.FeedbackCommentOutboxMaxAttempts))" max="@SettingLimits.Max(nameof(PipelineConfiguration.FeedbackCommentOutboxMaxAttempts))" />
+            </div>
+        </div>
+
+        <div class="pipeline-form-actions">
+            <button class="btn-save" @onclick="SaveAsync">Save Retention &amp; Delivery Settings</button>
+        </div>
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public IUiSettingsClient ConfigClient { get; set; } = default!;
+    [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
+
+    private int _pipelineRunRetentionCount;
+    private int _workItemRetentionCount;
+    private int _feedbackCommentOutboxMaxAttempts = PipelineConstants.DefaultFeedbackCommentOutboxMaxAttempts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var config = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
+        // -1 is the stored form of "keep every row" from before 0 meant the same.
+        _pipelineRunRetentionCount = Math.Max(0, config.PipelineRunRetentionCount);
+        _workItemRetentionCount = Math.Max(0, config.WorkItemRetentionCount);
+        _feedbackCommentOutboxMaxAttempts = config.FeedbackCommentOutboxMaxAttempts;
+    }
+
+    private async Task SaveAsync()
+    {
+        try
+        {
+            await ConfigClient.UpdatePipelineConfigAsync(
+                current => current with
+                {
+                    PipelineRunRetentionCount = _pipelineRunRetentionCount,
+                    WorkItemRetentionCount = _workItemRetentionCount,
+                    FeedbackCommentOutboxMaxAttempts = _feedbackCommentOutboxMaxAttempts
+                },
+                CancellationToken.None);
+            await OnShowStatus.InvokeAsync(("Retention and delivery settings saved.", false));
+        }
+        catch (Exception ex)
+        {
+            await OnShowStatus.InvokeAsync(($"Failed to save: {ex.Message}", true));
+        }
+    }
+}

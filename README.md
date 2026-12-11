@@ -183,9 +183,9 @@ Open the web UI in your browser (port-forward the web service, or set `web.ingre
    ```
    Follow the device code flow in your browser. See [Deployment — Credential Pool Initialization](docs/deployment.md#credential-pool-initialization) for the full procedure. OpenCode agents authenticate via environment variables and don't require this step.
 
-2. **Configure providers** — Go to Settings → Providers in the web UI and set up Issue, Repository, and (optionally) Pipeline/CI providers. Agent tools are set up as Agent Profiles in the next step.
+2. **Configure providers** — Go to Settings → Connections in the web UI and set up the issue tracker, the repository and (optionally) CI. Agent tools are set up as agent profiles in the next step.
 
-3. **Configure agent routing** — Set up Agent Profiles and the default route (Settings → Agents), then Quality Gate Configs and Reviewer Configs for your stacks (Settings → Quality).
+3. **Configure agent routing** — Set up agent profiles and the default route (Settings → Agents), then quality gates and reviewers for your stacks (Settings → Quality).
 
 4. **Create a pipeline job template** — In `jobTemplates[]` in `values.yaml`, define the pod spec for your agent stack. Then link providers in the web UI and enable the desired work types (implementation, review, decomposition).
 

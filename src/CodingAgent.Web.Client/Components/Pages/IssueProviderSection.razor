@@ -4,7 +4,7 @@
 @implements IAsyncDisposable
 
 <section class="settings-section">
-    <h2>Issue Providers</h2>
+    <h2>Issue trackers</h2>
     <p class="section-description">Connect to issue trackers to fetch work items labeled <code>agent:next</code> for pipeline processing.</p>
     <div class="provider-list">
         @foreach (var p in Providers)
@@ -18,7 +18,7 @@
                 <div class="provider-actions">
                     <button class="btn-initialize" @onclick="() => InitializeRepository(p)"
                             disabled="@(_initializingProviderId != null)">
-                        @(_initializingProviderId == p.Id ? "Initializing..." : "Initialize Provider")
+                        @(_initializingProviderId == p.Id ? "Creating labels..." : "Create labels")
                     </button>
                     <button class="btn-edit" @onclick="() => EditProvider(p)">Edit</button>
                     <button class="btn-delete" @onclick="() => { _deletingProviderId = p.Id; _showDeleteConfirm = true; }">Delete</button>
@@ -34,7 +34,7 @@
     @if (_showDeleteConfirm && _deletingProviderId != null)
     {
         <div class="agent-detail-confirm" style="margin-top: 12px;">
-            <p>Delete this issue provider?</p>
+            <p>Delete this issue tracker connection?</p>
             <div class="confirm-buttons">
                 <button class="btn-delete" @onclick="ConfirmDeleteAsync">Delete</button>
                 <button class="btn-cancel" @onclick="() => { _showDeleteConfirm = false; _deletingProviderId = null; }">Cancel</button>
@@ -47,7 +47,7 @@
         @if (_form.ProviderType == "GitLab")
         {
             <GitLabProviderForm
-                SectionTitle="Issue Provider"
+                SectionTitle="issue tracker"
                 DisplayNamePlaceholder="My GitLab Issues"
                 IsEditing="@(_editingProvider is not null)"
                 ProviderType="@_form.ProviderType" ProviderTypeChanged="OnProviderTypeChanged"
@@ -64,7 +64,7 @@
         else
         {
             <GitHubAppProviderForm
-                SectionTitle="Issue Provider"
+                SectionTitle="issue tracker"
                 DisplayNamePlaceholder="My GitHub Issues"
                 IsEditing="@(_editingProvider is not null)"
                 ProviderType="@_form.ProviderType" ProviderTypeChanged="OnProviderTypeChanged"
@@ -106,7 +106,7 @@
     }
     else
     {
-        <button class="btn-add" @onclick="ShowAddForm">+ Add Issue Provider</button>
+        <button class="btn-add" @onclick="ShowAddForm">+ Add issue tracker</button>
     }
 </section>
 

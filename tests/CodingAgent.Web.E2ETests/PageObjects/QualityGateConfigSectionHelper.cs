@@ -56,7 +56,7 @@ public sealed class QualityGateConfigSectionHelper
 
     // ── Public methods ────────────────────────────────────────────────────
 
-    /// <summary>Clicks the outer "+ Add Quality Gate Configuration" button.</summary>
+    /// <summary>Clicks the outer "+ Add quality gate" button.</summary>
     public async Task ClickAddAsync()
     {
         await _page.ClickAsync("button.btn-add");

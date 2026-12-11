@@ -28,8 +28,8 @@ public class OnboardingChecklistComponentTests : BunitContext
             .Add(s => s.OnAddTemplate, EventCallback.Empty));
 
         Assert.Contains("Getting Started", cut.Markup);
-        Assert.Contains("Create an Issue Provider", cut.Markup);
-        Assert.Contains("Create a Repository Provider", cut.Markup);
+        Assert.Contains("Connect an issue tracker", cut.Markup);
+        Assert.Contains("Connect a repository", cut.Markup);
         Assert.Contains("Create a Project", cut.Markup);
         Assert.Contains("Create a Pipeline Template", cut.Markup);
         Assert.DoesNotContain("Register an Agent", cut.Markup);
