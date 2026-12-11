@@ -3,7 +3,7 @@ using MessagePack;
 namespace CodingAgent.Pipeline.Models;
 
 /// <summary>
-/// Pre-fetched linked issue context, included in the job assignment for review runs.
+/// Pre-fetched linked issue context, included in the job assignment for review and implementation runs.
 /// </summary>
 [MessagePackObject]
 public sealed class LinkedIssueContext

@@ -112,6 +112,17 @@ public sealed class ReconciliationLoop
     private readonly Histogram<double> _timeoutExecutionAge;
     private readonly Counter<long> _timeoutCanaryViolations;
     private readonly Counter<long> _agentTimeouts;
+    private readonly Counter<long> _agentPodFailures;
+
+    /// <summary>Upper bound for <see cref="_recordedFailedPods"/>; the set is emptied when it is reached.</summary>
+    private const int MaxRecordedFailedPods = 1000;
+
+    /// <summary>
+    /// Names of failed agent pods already logged and counted, so each is recorded once per process.
+    /// Same single-threaded invariant as <see cref="_reconciledTerminalIds"/>: only <see cref="HandleJobAsync"/> uses it.
+    /// Not cleared on leadership change: a new leader may record a pod once more, which is acceptable.
+    /// </summary>
+    private readonly HashSet<string> _recordedFailedPods = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Called by <see cref="ReconciliationService"/> when this instance becomes the leader.
@@ -146,12 +157,15 @@ public sealed class ReconciliationLoop
                 "Timeout enforcement blocked by canary invariant — indicates timestamp bug");
             _agentTimeouts = meter.CreateCounter<long>("workdistribution.agent_timeouts", "{job}",
                 "Agent jobs killed by session timeout enforcer");
+            _agentPodFailures = meter.CreateCounter<long>("workdistribution.agent_pod_failures", "{pod}",
+                "Agent pods that failed while their Job retried");
         }
         else
         {
             _timeoutExecutionAge = WorkDistributionTelemetry.TimeoutExecutionAge;
             _timeoutCanaryViolations = WorkDistributionTelemetry.TimeoutCanaryViolations;
             _agentTimeouts = WorkDistributionTelemetry.AgentTimeouts;
+            _agentPodFailures = WorkDistributionTelemetry.AgentPodFailures;
         }
     }
 
@@ -662,6 +676,11 @@ public sealed class ReconciliationLoop
 
         var phase = GetJobPhase(job);
 
+        // A pod that failed while the Job retries (or before it succeeded) is recorded nowhere else.
+        // A Job that ended Failed is skipped: ClassifyJobFailureAsync already reports its last pod.
+        if ((job.Status?.Failed ?? 0) > 0 && phase != KubernetesJobConditions.JobPhaseFailed)
+            await RecordFailedAgentPodsAsync(job, workItemId.Value, ct);
+
         switch (phase)
         {
             case JobPhaseSucceeded:
@@ -777,6 +796,47 @@ public sealed class ReconciliationLoop
         {
             _log.Warning(ex, "Failed to list the pods of K8s Job {JobName}; the failure message has no pod detail", jobName);
             return (null, null);
+        }
+    }
+
+    /// <summary>
+    /// Logs and counts each failed agent container of a Job that has not failed as a whole, once per pod, so the
+    /// reason a pod was replaced (e.g. OOMKilled) survives the pod. Best effort: a listing error is logged and the
+    /// next cycle tries again.
+    /// </summary>
+    private async Task RecordFailedAgentPodsAsync(V1Job job, Guid workItemId, CancellationToken ct)
+    {
+        var jobName = job.Metadata?.Name;
+        if (string.IsNullOrEmpty(jobName)) return;
+
+        V1PodList? pods;
+        try
+        {
+            pods = await _k8sClient.ListPodsAsync(_options.Namespace, $"batch.kubernetes.io/job-name={jobName}", ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.Warning(ex, "Failed to list the pods of K8s Job {JobName}; its failed pods are not recorded this cycle", jobName);
+            return;
+        }
+
+        foreach (var pod in pods?.Items ?? [])
+        {
+            var podName = pod.Metadata?.Name;
+            var terminated = AgentTermination(pod);
+            if (string.IsNullOrEmpty(podName) || terminated is null || terminated.ExitCode == 0)
+                continue;
+
+            if (_recordedFailedPods.Count >= MaxRecordedFailedPods)
+                _recordedFailedPods.Clear();
+            if (!_recordedFailedPods.Add(podName))
+                continue;
+
+            var reason = terminated.Reason ?? "Error";
+            _log.Warning(
+                "Agent pod {PodName} of K8s Job {JobName} (WorkItem {WorkItemId}) failed: {PodFailureReason} (exit code {ExitCode})",
+                podName, jobName, workItemId, reason, terminated.ExitCode);
+            _agentPodFailures.Add(1, new KeyValuePair<string, object?>("reason", reason));
         }
     }
 
