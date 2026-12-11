@@ -643,8 +643,8 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
 
         if (failures.Count > 0)
         {
-            Logger.Warning($"{{FailCount}}/{{TotalCount}} {phaseName} agents failed in run {{RunId}}, continuing with partial results",
-                failures.Count, results.Length, job.JobId);
+            Logger.Warning("{FailCount}/{TotalCount} {PhaseName} agents failed in run {RunId}, continuing with partial results",
+                failures.Count, results.Length, phaseName, job.JobId);
         }
 
         return (results, null);
