@@ -26,7 +26,7 @@ public class PipelineProviderSectionComponentTests : BunitContext
     {
         var component = RenderSection();
 
-        Assert.Contains("Pipeline Providers", component.Markup);
+        Assert.Equal("CI", component.Find("h2").TextContent);
     }
 
     [Fact]
@@ -34,7 +34,7 @@ public class PipelineProviderSectionComponentTests : BunitContext
     {
         var component = RenderSection();
 
-        Assert.Contains("+ Add Pipeline Provider", component.Markup);
+        Assert.Contains("+ Add CI connection", component.Markup);
     }
 
     [Fact]
@@ -95,7 +95,7 @@ public class PipelineProviderSectionComponentTests : BunitContext
         var addButton = component.Find(".btn-add");
         addButton.Click();
 
-        Assert.Contains("Pipeline Provider", component.Markup);
+        Assert.Contains("CI connection", component.Markup);
         Assert.Contains("Display Name", component.Markup);
         Assert.Contains("API URL", component.Markup);
         Assert.Contains("Client ID", component.Markup);
@@ -122,12 +122,12 @@ public class PipelineProviderSectionComponentTests : BunitContext
 
         var addButton = component.Find(".btn-add");
         addButton.Click();
-        Assert.Contains("Pipeline Provider", component.Markup);
+        Assert.Contains("CI connection", component.Markup);
 
         var cancelButton = component.FindAll("button").First(b => b.TextContent.Contains("Cancel"));
         cancelButton.Click();
 
-        Assert.Contains("+ Add Pipeline Provider", component.Markup);
+        Assert.Contains("+ Add CI connection", component.Markup);
     }
 
     [Fact]
@@ -190,7 +190,7 @@ public class PipelineProviderSectionComponentTests : BunitContext
         editButton.Click();
 
         // Form should show in edit mode
-        Assert.Contains("Pipeline Provider", component.Markup);
+        Assert.Contains("CI connection", component.Markup);
     }
 
     [Fact]

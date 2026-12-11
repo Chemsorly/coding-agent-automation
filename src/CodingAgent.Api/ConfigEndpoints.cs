@@ -29,7 +29,7 @@ public static class ConfigEndpoints
 
     /// <summary>The 400 for an agent provider config read or write: agent configs are built per route (spec 053).</summary>
     internal const string AgentProviderConfigsRetired =
-        "Agent provider configs no longer exist: the tool settings are on the agent profile (Settings → Agents → Agent Profiles).";
+        "Agent provider configs no longer exist: the tool settings are on the agent profile (Settings → Agents → Profiles).";
 
     private static readonly JsonSerializerOptions ExportOptions = new()
     {

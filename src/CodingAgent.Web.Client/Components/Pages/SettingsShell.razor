@@ -1,0 +1,44 @@
+@*
+    The Settings page frame: the page header, the settings tree and the selected section. The project pages the tree
+    opens use it too, so the tree stays in view there. Only global admins see the tree; a project admin gets the
+    project page alone.
+*@
+<div class="cockpit-page settings-page">
+    <div class="cockpit-page-header">
+        <div class="cockpit-page-titles">
+            <h1>@Title</h1>
+            <span class="cockpit-page-sub">@Subtitle</span>
+        </div>
+    </div>
+
+    @if (ShowTree)
+    {
+        <div class="settings-layout">
+            <SettingsTreeNav @ref="_treeNav" SelectedNode="@SelectedNode" />
+            <div class="settings-content">
+                @ChildContent
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="settings-content">
+            @ChildContent
+        </div>
+    }
+</div>
+
+@code {
+    private SettingsTreeNav? _treeNav;
+
+    [Parameter] public string Title { get; set; } = "Settings";
+    public const string SettingsSubtitle = "Connections, agents, projects and the defaults they share";
+
+    [Parameter] public string Subtitle { get; set; } = SettingsSubtitle;
+    [Parameter] public bool ShowTree { get; set; } = true;
+    [Parameter] public string? SelectedNode { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>Reloads the tree's project nodes after a project was added, renamed or removed.</summary>
+    public Task RefreshProjectsAsync() => _treeNav?.RefreshProjectsAsync() ?? Task.CompletedTask;
+}

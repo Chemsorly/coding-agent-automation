@@ -15,7 +15,7 @@ namespace CodingAgent.Web.E2ETests.PageObjects;
 /// - ShowAddForm() pre-populates ONE empty agent card at index 0. Fill card 0 directly;
 ///   only click "+ Add Agent" when a second or subsequent card is needed.
 /// - The "+ Add Agent" button.btn-add is INSIDE div.provider-form (differs from the outer
-///   "Add Reviewer Configuration" button, which is replaced by the form when open).
+///   "Add reviewer" button, which is replaced by the form when open).
 /// - The "Reset collection to defaults" button (btn-revert) is only visible when the form is closed.
 /// </summary>
 public sealed class ReviewerConfigSectionHelper
@@ -55,7 +55,7 @@ public sealed class ReviewerConfigSectionHelper
     // ── Public methods ────────────────────────────────────────────────────
 
     /// <summary>
-    /// Clicks the outer "+ Add Reviewer Configuration" button.
+    /// Clicks the outer "+ Add reviewer" button.
     /// After the form opens, one empty agent card is already present at index 0.
     /// </summary>
     public async Task ClickAddAsync()
@@ -91,7 +91,7 @@ public sealed class ReviewerConfigSectionHelper
 
     /// <summary>
     /// Fills the Name field of the Nth agent card (0-indexed).
-    /// Card 0 is always pre-populated when the form opens via "+ Add Reviewer Configuration".
+    /// Card 0 is always pre-populated when the form opens via "+ Add reviewer".
     /// </summary>
     public async Task FillAgentNameAsync(int agentIndex, string name)
     {

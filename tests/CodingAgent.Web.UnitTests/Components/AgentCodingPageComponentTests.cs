@@ -388,7 +388,7 @@ public class AgentCodingPageComponentTests : BunitContext
         var component = Render<AgentCoding>();
 
         Assert.Contains("Getting Started", component.Markup);
-        Assert.Contains("Create an Issue Provider", component.Markup);
+        Assert.Contains("Connect an issue tracker", component.Markup);
     }
 
     [Fact]

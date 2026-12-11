@@ -41,7 +41,7 @@ The pipeline posts code review findings as native inline comments on specific fi
 
 ### Configuration
 
-Inline comments are enabled by default. Configure via the web UI under Settings → Global Defaults → Code Review ("Enable Inline Review Comments", "Minimum Severity for Inline Posting", "Maximum Inline Comments per Review"), or in pipeline config JSON:
+Inline comments are enabled by default. Configure via the web UI under Settings → Pipeline defaults → Code review ("Enable Inline Review Comments", "Minimum Severity for Inline Posting", "Maximum Inline Comments per Review"), or in pipeline config JSON:
 
 ```json
 {

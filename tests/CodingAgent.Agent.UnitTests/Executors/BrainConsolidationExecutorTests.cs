@@ -632,4 +632,219 @@ public class BrainConsolidationExecutorTests
             It.IsAny<int>()),
             Times.Once);
     }
+
+    [Fact]
+    public async Task ReviewAccepted_DeletesReviewedInboxFiles_AndKeepsOthers()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var job = CreateJob();
+        var workspacePath = Path.Combine(Path.GetTempPath(), job.JobId);
+        Directory.CreateDirectory(workspacePath);
+
+        var reviewed = new[]
+        {
+            BrainLayout.InboxFileName(new DateOnly(2026, 12, 1), "reviewed-a"),
+            BrainLayout.InboxFileName(new DateOnly(2026, 12, 2), "reviewed-b"),
+        };
+        foreach (var rel in reviewed)
+        {
+            var full = Path.Combine(workspacePath, rel.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            await File.WriteAllTextAsync(full, InboxFileContent(rel));
+        }
+        var alreadyGone = reviewed[0];
+        var pushedAfterClone = BrainLayout.InboxFileName(new DateOnly(2026, 12, 3), "pushed-after-clone");
+
+        var summaryFilePath = Path.Combine(workspacePath, ".agent", "brain-review-summary.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(summaryFilePath)!);
+        await File.WriteAllTextAsync(summaryFilePath, "{}");
+
+        _mockBrainProvider.Setup(x => x.BaseBranch).Returns("main");
+        _mockBrainProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        var inboxDeletedBeforeCommit = false;
+        _mockBrainProvider
+            .Setup(x => x.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback(() => inboxDeletedBeforeCommit = reviewed.All(rel =>
+                !File.Exists(Path.Combine(workspacePath, rel.Replace('/', Path.DirectorySeparatorChar)))))
+            .Returns(Task.CompletedTask);
+        _mockBrainProvider
+            .Setup(x => x.PushBranchAsync(It.IsAny<WorkspacePath>(), (BranchName)"main", It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback(() =>
+            {
+                // Called more than once (consolidation + diff summary), so keep this idempotent.
+                // A run that pushed after this review cloned: not in the returned list, so it must survive.
+                var pushed = Path.Combine(workspacePath, pushedAfterClone.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(pushed)!);
+                File.WriteAllText(pushed, InboxFileContent(pushedAfterClone));
+                // The review agent removes one inbox file it was given before the pipeline deletes it.
+                var gone = Path.Combine(workspacePath, alreadyGone.Replace('/', Path.DirectorySeparatorChar));
+                if (File.Exists(gone)) File.Delete(gone);
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+
+        _mockBrainUpdateService
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Returns(new List<BrainPathChange>());
+        _mockBrainUpdateService
+            .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<string>)reviewed);
+        _mockBrainUpdateService
+            .Setup(x => x.GetSkillCommitsSinceLastReview(It.IsAny<string>()))
+            .Returns((IReadOnlyList<BrainCommitInfo>)[]);
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.Success.Should().BeTrue();
+        foreach (var rel in reviewed)
+        {
+            File.Exists(Path.Combine(workspacePath, rel.Replace('/', Path.DirectorySeparatorChar)))
+                .Should().BeFalse($"the review consumed {rel}, including one the agent removed itself");
+        }
+        File.Exists(Path.Combine(workspacePath, pushedAfterClone.Replace('/', Path.DirectorySeparatorChar)))
+            .Should().BeTrue("an inbox file pushed after the clone is not in the review input");
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        inboxDeletedBeforeCommit.Should().BeTrue(
+            "the reviewed inbox files must be deleted before the commit so the deletions are staged");
+        _mockLogger.Verify(l => l.Information(
+            It.Is<string>(t => t.Contains("reviewed inbox files")),
+            It.Is<int>(count => count == reviewed.Length),
+            It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReviewRefused_KeepsInboxFiles()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var job = CreateJob();
+        var workspacePath = Path.Combine(Path.GetTempPath(), job.JobId);
+        Directory.CreateDirectory(workspacePath);
+
+        var reviewed = new[]
+        {
+            BrainLayout.InboxFileName(new DateOnly(2026, 12, 1), "refused-a"),
+            BrainLayout.InboxFileName(new DateOnly(2026, 12, 2), "refused-b"),
+        };
+        foreach (var rel in reviewed)
+        {
+            var full = Path.Combine(workspacePath, rel.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            await File.WriteAllTextAsync(full, InboxFileContent(rel));
+        }
+
+        _mockBrainProvider.Setup(x => x.BaseBranch).Returns("main");
+        _mockBrainProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+
+        // No summary file on disk with empty changes: the validator refuses with SummaryMissing.
+        _mockBrainUpdateService
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Returns(new List<BrainPathChange>());
+        _mockBrainUpdateService
+            .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<string>)reviewed);
+        _mockBrainUpdateService
+            .Setup(x => x.GetSkillCommitsSinceLastReview(It.IsAny<string>()))
+            .Returns((IReadOnlyList<BrainCommitInfo>)[]);
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.Success.Should().BeFalse();
+        result.BrainReviewRefusalReason.Should().Be(BrainReviewRefusalReasons.SummaryMissing);
+        foreach (var rel in reviewed)
+        {
+            File.Exists(Path.Combine(workspacePath, rel.Replace('/', Path.DirectorySeparatorChar)))
+                .Should().BeTrue("a refused review keeps the inbox for a later run");
+        }
+        _mockLogger.Verify(l => l.Information(
+            It.Is<string>(t => t.Contains("reviewed inbox files")),
+            It.IsAny<int>(),
+            It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ReviewValidationThrows_KeepsInboxFiles()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var job = CreateJob();
+        var workspacePath = Path.Combine(Path.GetTempPath(), job.JobId);
+        Directory.CreateDirectory(workspacePath);
+
+        var reviewed = new[]
+        {
+            BrainLayout.InboxFileName(new DateOnly(2026, 12, 1), "throws-a"),
+        };
+        foreach (var rel in reviewed)
+        {
+            var full = Path.Combine(workspacePath, rel.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            await File.WriteAllTextAsync(full, InboxFileContent(rel));
+        }
+
+        _mockBrainProvider.Setup(x => x.BaseBranch).Returns("main");
+        _mockBrainProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _mockBrainProvider
+            .Setup(x => x.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _mockBrainProvider
+            .Setup(x => x.PushBranchAsync(It.IsAny<WorkspacePath>(), (BranchName)"main", It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+
+        // GetWorkingTreeChanges is only called by the validation block, so throwing here leaves
+        // reviewValidated false without breaking the archive step or the input writer.
+        _mockBrainUpdateService
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Throws(new IOException("working tree unreadable"));
+        _mockBrainUpdateService
+            .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<string>)reviewed);
+        _mockBrainUpdateService
+            .Setup(x => x.GetSkillCommitsSinceLastReview(It.IsAny<string>()))
+            .Returns((IReadOnlyList<BrainCommitInfo>)[]);
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.BrainReviewRefusalReason.Should().BeNull("a validation exception is not a refusal");
+        foreach (var rel in reviewed)
+        {
+            File.Exists(Path.Combine(workspacePath, rel.Replace('/', Path.DirectorySeparatorChar)))
+                .Should().BeTrue("an unvalidated review must not consume the inbox");
+        }
+        _mockLogger.Verify(l => l.Warning(
+            It.Is<string>(t => t.Contains("validation did not complete")),
+            It.IsAny<string>()), Times.Once);
+    }
+
+    private static string InboxFileContent(string runId) =>
+        $"{BrainLayout.InboxMarker}\n# Run {runId}\n"
+        + "- run type: implementation\n- outcome: succeeded\n"
+        + "- repository: org/repo\n- stack labels: none\n- issue: #1\n"
+        + "- skills injected from: none\n"
+        + "\n## Candidates\n- [1] For a situation, do something (#1).\n";
 }

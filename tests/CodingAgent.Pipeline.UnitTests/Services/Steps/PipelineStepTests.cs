@@ -1,4 +1,5 @@
 ﻿using AwesomeAssertions;
+using CodingAgent.Pipeline.Brain;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
@@ -313,6 +314,92 @@ public class PipelineStepTests
         var callbacks = (TestCallbacks)context.Callbacks;
         callbacks.BrainSyncReports.Should().ContainSingle()
             .Which.ContextLoaded.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SyncBrainPreRunStep_RepositorySkillExists_InjectsIt()
+    {
+        var workspace = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            var skillDirectory = Path.Combine(workspace, ".brain", "projects", "my-repo");
+            Directory.CreateDirectory(skillDirectory);
+            await File.WriteAllTextAsync(
+                Path.Combine(skillDirectory, "SKILL.md"),
+                $"{BrainLayout.SkillMarker}\n- [2+] For X, do Y (#1, #2).\n");
+
+            _run.WorkspacePath = workspace;
+            _run.RepositoryName = "owner/my-repo";
+
+            var brainProvider = Mock.Of<IRepositoryProvider>();
+            Mock.Get(brainProvider)
+                .Setup(p => p.PullAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            var brainSync = new BrainSyncService(Mock.Of<IBrainUpdateService>(), _logger);
+
+            var step = new SyncBrainPreRunStep();
+            var context = BuildContext(brainProvider: brainProvider, brainSync: brainSync);
+            await step.ExecuteAsync(context, CancellationToken.None);
+
+            _run.BrainSkillsBytes.Should().BeGreaterThan(0);
+            _run.BrainSkills!.FilesInjected.Should().ContainSingle()
+                .Which.Should().Be("projects/my-repo/SKILL.md");
+        }
+        finally
+        {
+            if (Directory.Exists(workspace)) Directory.Delete(workspace, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SyncBrainPreRunStep_RepositoryNameNull_InjectsNoRepositorySkill()
+    {
+        var workspace = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            var repositorySkillDirectory = Path.Combine(workspace, ".brain", "projects", "my-repo");
+            Directory.CreateDirectory(repositorySkillDirectory);
+            await File.WriteAllTextAsync(
+                Path.Combine(repositorySkillDirectory, "SKILL.md"),
+                $"{BrainLayout.SkillMarker}\n- [2+] For X, do Y (#1, #2).\n");
+            var issueSkillDirectory = Path.Combine(workspace, ".brain", "projects", "42");
+            Directory.CreateDirectory(issueSkillDirectory);
+            await File.WriteAllTextAsync(
+                Path.Combine(issueSkillDirectory, "SKILL.md"),
+                $"{BrainLayout.SkillMarker}\n- [2+] For X, do Y (#1, #2).\n");
+
+            _run.WorkspacePath = workspace;
+            _run.RepositoryName = null;
+
+            var brainProvider = Mock.Of<IRepositoryProvider>();
+            Mock.Get(brainProvider)
+                .Setup(p => p.PullAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            var brainSync = new BrainSyncService(Mock.Of<IBrainUpdateService>(), _logger);
+
+            var step = new SyncBrainPreRunStep();
+            var context = BuildContext(brainProvider: brainProvider, brainSync: brainSync);
+            await step.ExecuteAsync(context, CancellationToken.None);
+
+            _run.BrainSkillsBytes.Should().Be(0);
+            _run.BrainSkillsResult.Should().Be(BrainSkillsResults.Empty);
+            (_run.BrainSkills?.FilesInjected ?? []).Should().NotContain(path => path.StartsWith("projects/"));
+        }
+        finally
+        {
+            if (Directory.Exists(workspace)) Directory.Delete(workspace, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("owner/my-repo", "my-repo")]
+    [InlineData("my-repo", "my-repo")]
+    [InlineData("group/sub/my-repo", "my-repo")]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    public void RepositoryShortName_ReturnsTextAfterLastSlash(string? repositoryName, string? expected)
+    {
+        SyncBrainPreRunStep.RepositoryShortName(repositoryName).Should().Be(expected);
     }
 
     // â”€â”€ DetectReworkStep â”€â”€

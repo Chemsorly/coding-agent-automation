@@ -61,7 +61,7 @@ spec:
           labels:
             severity: warning
           annotations:
-            summary: "Dispatcher keeps deferring work: no job template matches an agent selector. Check the agent profile's job template in Settings → Agents → Agent Profiles, Settings → Agents → Routing and the {{ include "coding-agent-automation.fullname" . }}-job-templates ConfigMap."
+            summary: "Dispatcher keeps deferring work: no job template matches an agent selector. Check the agent profile's job template in Settings → Agents → Profiles, Settings → Agents → Routing and the {{ include "coding-agent-automation.fullname" . }}-job-templates ConfigMap."
             description: >-
               Work items stay Pending because the dispatcher finds no job template for their agent selector,
               the job template of the agent profile they were routed to.

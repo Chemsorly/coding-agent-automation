@@ -9,7 +9,7 @@ using CodingAgent.Pipeline.Models;
 namespace CodingAgent.Web.UnitTests.Components;
 
 /// <summary>
-/// bUnit component tests for PipelineCiSection (Settings → Global Defaults → External CI).
+/// bUnit component tests for PipelineCiSection (Settings → Pipeline defaults → External CI).
 /// </summary>
 public class PipelineCiSectionComponentTests : BunitContext
 {

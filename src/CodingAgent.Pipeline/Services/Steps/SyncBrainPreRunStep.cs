@@ -66,7 +66,7 @@ public sealed class SyncBrainPreRunStep : IPipelineStep
     {
         var brainPath = Path.Combine(context.Run.WorkspacePath!, ".brain");
         var run = context.Run;
-        var repoShortName = ExtractShortName(run.IssueIdentifier);
+        var repoShortName = RepositoryShortName(run.RepositoryName);
 
         var injection = await BrainSkillsReader.ReadAsync(
             brainPath, repoShortName, run.StackLabels ?? [], context.BrainProvider!, context.Logger, ct);
@@ -81,12 +81,10 @@ public sealed class SyncBrainPreRunStep : IPipelineStep
             run.RunId, injection.Result, injection.Bytes, injection.Commit ?? "none");
     }
 
-    private static string? ExtractShortName(string? issueIdentifier)
+    internal static string? RepositoryShortName(string? repositoryName)
     {
-        if (string.IsNullOrEmpty(issueIdentifier)) return null;
-        var hash = issueIdentifier.IndexOf('#');
-        var name = hash > 0 ? issueIdentifier[..hash] : issueIdentifier;
-        var slash = name.LastIndexOf('/');
-        return slash >= 0 ? name[(slash + 1)..] : name;
+        if (string.IsNullOrEmpty(repositoryName)) return null;
+        var slash = repositoryName.LastIndexOf('/');
+        return slash >= 0 ? repositoryName[(slash + 1)..] : repositoryName;
     }
 }
