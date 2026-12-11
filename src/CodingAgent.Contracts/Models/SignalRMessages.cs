@@ -147,8 +147,8 @@ public sealed record JobAssignmentMessage
     public IReadOnlyList<ReviewerConfiguration> ReviewerConfigs { get; init; } = [];
 
     /// <summary>
-    /// Pre-fetched linked issue contexts for PR review runs. Populated at dispatch time
-    /// so the agent doesn't need IIssueProvider credentials. Null for implementation runs
+    /// Pre-fetched linked issue contexts for PR review and implementation runs. Populated at dispatch time
+    /// so the agent doesn't need IIssueProvider credentials. Null for other run types
     /// or when no linked issues were found.
     /// </summary>
     [Key(19)]

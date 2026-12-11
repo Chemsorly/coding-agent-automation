@@ -84,7 +84,7 @@ Recorded by the API when an agent reports a step, a quality gate result, a pipel
 | `pipeline.loop.backoff_events` | Counter | — | Scheduler | Template poll failures that escalated the backoff |
 | `pipeline.loop.circuit_breaker_trips` | Counter | — | Scheduler | All templates failing |
 | `pipeline.queue_sweep.cancelled` / `.skipped` / `.failed` | Counter | — | Scheduler | Stale WorkItems cancelled, skipped (fail-open), or unexpected sweep failures |
-| `pipeline.dispatch.linked_issues_resolved` | Counter | `source` (`closing_keyword`, `issue_url`) | Scheduler | Linked issues resolved during dispatch enrichment |
+| `pipeline.dispatch.linked_issues_resolved` | Counter | `source` (`closing_keyword`, `issue_url`, `parent`, `issue_body`) | Scheduler | Linked issues resolved during dispatch enrichment |
 | `pipeline.dispatch.linked_issue_fetch_failed` | Counter | — | Scheduler | Linked issue lookups that failed (non-fatal) |
 | `consolidation.dispatch.permanent_failures` | Counter | `run.type` | Scheduler | Consolidation dispatches that cannot succeed (e.g. no job template) |
 | `pipeline.housekeeping.triggered` / `.succeeded` / `.failed` | Counter | `repo_provider_id` | Scheduler | Server-side branch updates. `.triggered` also carries `pr_origin` (`pipeline` or `human`) to distinguish pipeline-created PRs from human PRs with auto-merge enabled. `.succeeded` and `.failed` do not carry this tag. |

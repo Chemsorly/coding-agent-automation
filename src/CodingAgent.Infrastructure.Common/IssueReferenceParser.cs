@@ -142,6 +142,36 @@ public static class IssueReferenceParser
     }
 
     /// <summary>
+    /// Returns the numbers of the issues that <paramref name="text"/> mentions as <c>#N</c> or <c>GH-N</c>, in order
+    /// of first appearance, without duplicates. <c>owner/repo#N</c> and issue URLs are not returned, because they may
+    /// point at another repository. Used for the optional linked-issue context of implementation runs.
+    /// </summary>
+    public static IReadOnlyList<string> ParseMentionedIssueNumbersInOrder(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return Array.Empty<string>();
+
+        var matches = new List<(int Index, string Number)>();
+        try
+        {
+            foreach (Match match in SimpleHashPattern.Matches(text))
+                matches.Add((match.Index, match.Groups[1].Value));
+            foreach (Match match in GhPattern.Matches(text))
+                matches.Add((match.Index, match.Groups[1].Value));
+        }
+        catch (RegexMatchTimeoutException) { /* adversarial input — return partial results */ }
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var numbers = new List<string>();
+        foreach (var (_, number) in matches.OrderBy(m => m.Index))
+        {
+            if (seen.Add(number))
+                numbers.Add(number);
+        }
+        return numbers;
+    }
+
+    /// <summary>
     /// Parses text for GitHub issue URL references and adds matched issue numbers to the set.
     /// Recognizes: <c>https://github.com/owner/repo/issues/N</c> (HTTP and HTTPS, optional <c>www.</c> prefix).
     /// <para>
