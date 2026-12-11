@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
-using CodingAgent.Pipeline.Services.Prompts;
 using CodingAgent.Pipeline.Telemetry;
 
 namespace CodingAgent.Pipeline.Services.Steps;
@@ -72,30 +71,7 @@ public sealed class ExtractLinkedIssuesStep : IPipelineStep
     {
         if (linkedIssues.Count == 0) return;
 
-        var issueContextDir = Path.Combine(context.Run.WorkspacePath!, AgentWorkspacePaths.MetadataDirectory);
-        Directory.CreateDirectory(issueContextDir);
-
-        foreach (var issue in linkedIssues)
-        {
-            // Sanitize identifier to prevent path traversal
-            var safeId = Path.GetFileName(issue.Identifier);
-            if (string.IsNullOrWhiteSpace(safeId) || safeId != issue.Identifier)
-            {
-                context.Logger.Warning("Skipping linked issue with unsafe identifier: {Identifier}", issue.Identifier);
-                continue;
-            }
-
-            const int MaxDescriptionLength = 32_768; // 32KB cap
-            var text = issue.IsAuthorVerified ? issue.Description : AgentTextNormalizer.Normalize(issue.Description);
-            var description = text.Length > MaxDescriptionLength
-                ? text[..MaxDescriptionLength] + "\n\n[... truncated ...]"
-                : text;
-            var filePath = Path.Combine(issueContextDir, $"linked-issue-{safeId}.md");
-            var content = issue.IsAuthorVerified
-                ? $"# Issue #{issue.Identifier}: {issue.Title}\n\n{description}"
-                : $"# Issue #{issue.Identifier}: {AgentTextNormalizer.Normalize(issue.Title)}\n\n{UnverifiedInputText.SectionHeading}\n\n{UnverifiedInputText.SectionRule}\n\n{description}";
-            await File.WriteAllTextAsync(filePath, content, ct);
-        }
+        await LinkedIssueFileWriter.WriteAsync(context.Run.WorkspacePath!, linkedIssues, context.Logger, ct);
 
         context.Logger.Information("Wrote {Count} linked issue file(s) to workspace for PR #{PrNumber}",
             linkedIssues.Count, prNumber);
