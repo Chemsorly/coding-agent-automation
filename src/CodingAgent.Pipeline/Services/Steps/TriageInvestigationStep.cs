@@ -131,7 +131,7 @@ public sealed class TriageInvestigationStep : IPipelineStep
 
         context.Callbacks.TransitionTo(PipelineStep.ReviewingRca);
 
-        var review = await AdversarialReviewHelper.ExecuteReviewAsync(
+        var review = await AdversarialReviewHelper.ExecuteReviewAsync(new AdversarialReviewRequest(
             context.AgentProvider,
             run.WorkspacePath!,
             new AdversarialReviewPrompts(
@@ -141,7 +141,6 @@ public sealed class TriageInvestigationStep : IPipelineStep
             new AdversarialReviewConfig { Enabled = true, AgentTimeout = config.AgentTimeout },
             line => context.Callbacks.EmitOutputLine(line),
             logger,
-            ct,
             (request, call, callToken) => AgentStallMonitor.ExecuteWithMonitoringAsync(
                 new AgentMonitorContext(context.AgentProvider, run, config,
                     call == AdversarialReviewCall.Review ? "Triage review agent" : "Triage refinement agent",
@@ -150,7 +149,7 @@ public sealed class TriageInvestigationStep : IPipelineStep
                 line => context.Callbacks.EmitOutputLine(line),
                 reportStallEvent: AgentPhaseExecutor.BuildStallEventReporter(context.ReportPipelineRunEvent),
                 phase: call == AdversarialReviewCall.Review ? "triage_review" : "triage_refinement",
-                ct: callToken));
+                ct: callToken)), ct);
 
         run.AccumulateTokenUsage(review.ReviewAgentResult, phase: "triage_review");
         run.AccumulateTokenUsage(review.RefinementAgentResult, phase: "triage_refinement");

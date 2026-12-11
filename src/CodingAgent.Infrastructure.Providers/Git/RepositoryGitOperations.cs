@@ -13,6 +13,18 @@ using MergeResult = CodingAgent.Pipeline.Models.MergeResult;
 namespace CodingAgent.Infrastructure.Git;
 
 /// <summary>
+/// Inputs for <see cref="RepositoryGitOperations.Push"/> (S107 parameter object).
+/// </summary>
+internal sealed record GitPushRequest(
+    WorkspacePath WorkspacePath,
+    string CanonicalCloneUrl,
+    BranchName BranchName,
+    bool ForcePush,
+    string TokenUsername,
+    Func<CancellationToken, Task<string>> TokenFactory,
+    ResiliencePipeline Pipeline);
+
+/// <summary>
 /// Shared LibGit2Sharp-based git operations used by both GitHub and GitLab repository providers.
 /// Extracted to eliminate ~600 lines of duplication between the two providers.
 /// </summary>
@@ -277,11 +289,10 @@ internal static class RepositoryGitOperations
     // Unit tests cover PushWithTokenFactory directly via injected pushAction.
     // Integration coverage is provided by end-to-end pipeline runs.
     [ExcludeFromCodeCoverage]
-    public static async Task Push(
-        WorkspacePath workspacePath, string canonicalCloneUrl, BranchName branchName, bool forcePush,
-        string tokenUsername, Func<CancellationToken, Task<string>> tokenFactory,
-        ResiliencePipeline pipeline, CancellationToken ct)
+    public static async Task Push(GitPushRequest request, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        var (workspacePath, canonicalCloneUrl, branchName, forcePush, tokenUsername, tokenFactory, pipeline) = request;
         ArgumentException.ThrowIfNullOrEmpty(canonicalCloneUrl);
         using var repo = new Repository(workspacePath);
 

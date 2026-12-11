@@ -60,7 +60,7 @@ public class AssignmentEnricher
     /// Where triage assignments read the operator's report and the triage context from. When null, triage
     /// assignments cannot be enriched.
     /// </param>
-    public AssignmentEnricher(
+    public AssignmentEnricher( // NOSONAR S107 — DI constructor; each dependency is one injected service
         DispatchInfrastructure infra,
         IAgentProfileStore agentProfileStore,
         IConsolidationJobPreparationService consolidationPreparer,
