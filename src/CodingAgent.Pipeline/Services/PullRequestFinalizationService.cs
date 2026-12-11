@@ -248,13 +248,13 @@ public sealed class PullRequestFinalizationService
             var candidates = await RunReflectionAsync(run, agentProvider, config, emitOutputLine, ct);
 
             await transitionCallback(PipelineStep.SyncingBrainRepoPostRun);
-            await WriteBrainInboxAsync(run, brainSync, brainProvider, config, isDraft: false, candidates, request.Secrets, emitOutputLine, ct);
+            await WriteBrainInboxAsync(new BrainInboxWriteRequest(run, brainSync, brainProvider, config, IsDraft: false, candidates, request.Secrets, emitOutputLine), ct);
         }
         else if (brainProvider is not null && brainSync is not null && !config.BrainReadOnly)
         {
             // Draft: evidence only, no agent call (D13, D18)
             await transitionCallback(PipelineStep.SyncingBrainRepoPostRun);
-            await WriteBrainInboxAsync(run, brainSync, brainProvider, config, isDraft: true, null, request.Secrets, emitOutputLine, ct);
+            await WriteBrainInboxAsync(new BrainInboxWriteRequest(run, brainSync, brainProvider, config, IsDraft: true, null, request.Secrets, emitOutputLine), ct);
         }
         else
         {
@@ -670,11 +670,10 @@ public sealed class PullRequestFinalizationService
     /// <summary>
     /// Composes the inbox file and writes it to the brain repo (spec 054, req 3, D13, D18).
     /// </summary>
-    public async Task WriteBrainInboxAsync(
-        PipelineRun run, IBrainSyncService brainSync, IRepositoryProvider brainProvider,
-        PipelineConfiguration config, bool isDraft, string? candidatesText,
-        IReadOnlyDictionary<string, string> secrets, Action<string> emitOutputLine, CancellationToken ct)
+    public async Task WriteBrainInboxAsync(BrainInboxWriteRequest request, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(request);
+        var (run, brainSync, brainProvider, config, isDraft, candidatesText, secrets, _) = request;
         using var activity = PipelineTelemetry.ActivitySource.StartActivity("BrainSyncPostRun");
         activity?.SetTag(PipelineRunIdTag, run.RunId);
 
