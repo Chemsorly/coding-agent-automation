@@ -564,14 +564,18 @@ When no linked issue is found, the review proceeds normally using PR metadata (t
 
 When multiple issue references are found, ALL are retrieved and written as separate files. The review agent infers which issue(s) are most relevant based on the PR title, description, and diff. At most 5 linked issues are fetched per dispatch (cap applied to the combined set of keyword + URL references).
 
+#### Implementation Runs
+
+Implementation runs get the same kind of context, fetched at dispatch by `FetchIssueRunLinkedIssueContextsAsync` in `DispatchOrchestrationService`: first the issue's native parent (`IIssueProvider.GetParentIssueAsync`; on GitHub the issue it is a sub-issue of), then the issues its description mentions as `#N` or `GH-N`, in order of appearance (`IssueReferenceParser.ParseMentionedIssueNumbersInOrder`). The issue itself is skipped, and `owner/repo#N` and full issue URLs are not followed. At most 5 issues are included, the parent counted; a failed lookup is skipped and counted, and a failure to collect them at all does not stop the dispatch.
+
 #### Observability
 
 | Metric | Description | Tags |
 |--------|-------------|------|
-| `pipeline.dispatch.linked_issues_resolved` | Issues successfully fetched per dispatch, emitted after the fetch loop | `source=closing_keyword\|issue_url` |
+| `pipeline.dispatch.linked_issues_resolved` | Issues successfully fetched per dispatch, emitted after the fetch loop | `source=closing_keyword\|issue_url\|parent\|issue_body` |
 | `pipeline.dispatch.linked_issue_fetch_failed` | Non-fatal `GetIssueAsync` failures per issue number | (none) |
 
-`source` values are a closed set defined in `PipelineTelemetry.LinkedIssueSource`: `closing_keyword` for issues found via closing-keyword forms, `issue_url` for issues found via GitHub issue URLs. Only emitted when count > 0 for a given source.
+`source` values are a closed set defined in `PipelineTelemetry.LinkedIssueSource`: `closing_keyword` for issues found via closing-keyword forms, `issue_url` for issues found via GitHub issue URLs, `parent` for an implementation run's native parent issue, `issue_body` for issues mentioned in an implementation run's issue description. Only emitted when count > 0 for a given source.
 
 ### Review Findings Format
 

@@ -100,7 +100,7 @@ internal static class WorkItemEntityBuilder
             ProjectContext = request.ProjectContext,
             DecompositionSource = request.DecompositionSource,
 
-            // Review-specific pre-fetched context
+            // Pre-fetched linked issue context (review and implementation runs)
             // LinkedIssueContexts is pre-fetched by DispatchOrchestrationService and consumed by
             // ExtractLinkedIssuesStep and JobAssignmentMessageFactory. It is not re-fetched by
             // AssignmentEnricher.EnrichCoreAsync, so it must be preserved here.

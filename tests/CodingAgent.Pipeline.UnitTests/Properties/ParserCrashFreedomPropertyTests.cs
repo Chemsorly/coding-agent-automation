@@ -159,6 +159,45 @@ public class ParserCrashFreedomPropertyTests
     }
 
     /// <summary>
+    /// For any arbitrary string input, ParseMentionedIssueNumbersInOrder never throws and returns only numeric values.
+    /// </summary>
+    [Property(MaxTest = 20)]
+    public Property ParseMentionedIssueNumbersInOrder_NeverThrows_ForAnyString()
+    {
+        var randomStringGen = Gen.Choose(1, 200)
+            .SelectMany(len => Gen.ArrayOf(Gen.Choose(0, 127).Select(i => (char)i), len))
+            .Select(chars => new string(chars));
+
+        var adversarialGen = Gen.Elements(
+            "",
+            "   ",
+            "Closes #",
+            "Fixes ##123",
+            "#0",
+            "#-1",
+            "GH-",
+            "GH-abc",
+            "owner/repo#",
+            "///###///",
+            new string('#', 5_000),
+            "Closes #99999999999999999999",
+            "((([[[{{{***+++???###",
+            "Fixes #1 Closes #2 Resolves #3 #4 GH-5 owner/repo#6");
+
+        var gen = Gen.OneOf(randomStringGen, adversarialGen);
+
+        return Prop.ForAll(gen.ToArbitrary(), (string input) =>
+        {
+            var results = IssueReferenceParser.ParseMentionedIssueNumbersInOrder(input);
+            foreach (var r in results)
+            {
+                r.Should().MatchRegex(@"^\d+$",
+                    $"mentioned issue number should be numeric, got '{r}' from input: [{Truncate(input)}]");
+            }
+        });
+    }
+
+    /// <summary>
     /// For any arbitrary string input, ParseClosingKeywords never throws.
     /// </summary>
     [Property(MaxTest = 20)]

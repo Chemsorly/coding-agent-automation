@@ -308,6 +308,129 @@ public sealed class ReconciliationLoopTests : IDisposable
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    // ─── Failed pods while the Job retries (Issue #4498) ──────────────────────
+
+    [Fact]
+    public async Task ReconcileOnce_RetryingJobWithFailedPod_LogsItOnce()
+    {
+        var jobName = JobNameFor(ItemId);
+        var job = MakeJob(jobName, ItemId, active: true);
+        job.Status!.Failed = 1;
+
+        _k8sClient.Setup(c => c.ListPodsAsync("test-ns", $"batch.kubernetes.io/job-name={jobName}", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new V1PodList { Items = [MakeFailedAgentPod("pod-1", 137, "OOMKilled")] });
+
+        var mockLogger = new Mock<Serilog.ILogger>();
+        var loop = CreateLoopWithMockLogger(mockLogger);
+
+        await loop.ReconcileOnceAsync(new V1JobList { Items = [job] }, CancellationToken.None);
+        await loop.ReconcileOnceAsync(new V1JobList { Items = [job] }, CancellationToken.None);
+
+        mockLogger.Verify(l => l.Warning(
+            It.Is<string>(t => t.StartsWith("Agent pod {PodName}")),
+            It.Is<object?[]>(args =>
+                args.Length == 5
+                && Equals(args[0], "pod-1")
+                && Equals(args[3], "OOMKilled")
+                && Equals(args[4], 137))), Times.Once);
+        _workItemClient.Verify(c => c.PostStatusAsync(
+            It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ReconcileOnce_SucceededJobAfterRetry_LogsOnlyTheFailedPod()
+    {
+        var jobName = JobNameFor(ItemId);
+        var job = MakeJob(jobName, ItemId, succeeded: true);
+        job.Status!.Failed = 1;
+
+        _k8sClient.Setup(c => c.ListPodsAsync("test-ns", $"batch.kubernetes.io/job-name={jobName}", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new V1PodList
+            {
+                Items =
+                [
+                    MakeFailedAgentPod("pod-1", 1, "Error"),
+                    MakeFailedAgentPod("pod-2", 0, "Completed")
+                ]
+            });
+        _workItemClient.Setup(c => c.PostStatusAsync(It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var mockLogger = new Mock<Serilog.ILogger>();
+        var loop = CreateLoopWithMockLogger(mockLogger);
+        await loop.ReconcileOnceAsync(new V1JobList { Items = [job] }, CancellationToken.None);
+
+        mockLogger.Verify(l => l.Warning(
+            It.Is<string>(t => t.StartsWith("Agent pod {PodName}")),
+            It.Is<object?[]>(args =>
+                args.Length == 5
+                && Equals(args[0], "pod-1")
+                && Equals(args[3], "Error")
+                && Equals(args[4], 1))), Times.Once);
+        _workItemClient.Verify(c => c.PostStatusAsync(
+            ItemId,
+            It.Is<WorkItemStatusUpdate>(u => u.Status == "Succeeded"),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReconcileOnce_FailedJob_DoesNotRecordFailedPods()
+    {
+        var jobName = JobNameFor(ItemId);
+        var job = MakeJob(jobName, ItemId, failed: true);
+
+        _k8sClient.Setup(c => c.ListPodsAsync("test-ns", $"batch.kubernetes.io/job-name={jobName}", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new V1PodList { Items = [MakeFailedAgentPod("pod-1", 137, "OOMKilled")] });
+        _workItemClient.Setup(c => c.PostStatusAsync(It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _workItemClient.Setup(c => c.GetStatusAsync(ItemId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(WorkItemStatus.Running);
+
+        var mockLogger = new Mock<Serilog.ILogger>();
+        var loop = CreateLoopWithMockLogger(mockLogger);
+        await loop.ReconcileOnceAsync(new V1JobList { Items = [job] }, CancellationToken.None);
+
+        mockLogger.Verify(l => l.Warning(
+            It.Is<string>(t => t.StartsWith("Agent pod {PodName}")),
+            It.IsAny<object?[]>()), Times.Never);
+        _k8sClient.Verify(c => c.ListPodsAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReconcileOnce_ActiveJobWithoutFailedPods_DoesNotListPods()
+    {
+        var job = MakeJob(JobNameFor(ItemId), ItemId, active: true);
+
+        var loop = CreateLoop();
+        await loop.ReconcileOnceAsync(new V1JobList { Items = [job] }, CancellationToken.None);
+
+        _k8sClient.Verify(c => c.ListPodsAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ReconcileOnce_RetryingJob_PodListingThrows_LogsAndContinues()
+    {
+        var jobName = JobNameFor(ItemId);
+        var job = MakeJob(jobName, ItemId, active: true);
+        job.Status!.Failed = 1;
+
+        _k8sClient.Setup(c => c.ListPodsAsync("test-ns", $"batch.kubernetes.io/job-name={jobName}", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("forbidden"));
+
+        var mockLogger = new Mock<Serilog.ILogger>();
+        var loop = CreateLoopWithMockLogger(mockLogger);
+        await loop.ReconcileOnceAsync(new V1JobList { Items = [job] }, CancellationToken.None);
+
+        mockLogger.Verify(
+            l => l.Warning(
+                It.IsAny<Exception>(),
+                It.Is<string>(t => t.StartsWith("Failed to list the pods of K8s Job {JobName}; its failed pods")),
+                It.IsAny<string>()),
+            Times.Once);
+    }
+
     // ─── Timeout enforcement ──────────────────────────────────────────────────
 
     [Fact]
@@ -4845,6 +4968,66 @@ public sealed class ReconciliationLoopMetricTests : IDisposable
         new(_workItemClient.Object, _k8sClient.Object, _options,
             pipelineMeterFactory: _pipelineFactory,
             workDistMeterFactory: _workDistFactory);
+
+    // ─── AC: retrying Job with an OOM-killed pod → agent_pod_failures counter ──
+
+    [Fact]
+    public async Task ReconcileOnce_RetryingJobWithOomKilledPod_IncrementsAgentPodFailures()
+    {
+        // Arrange: a Job between pods — Failed > 0, Active > 0, no terminal condition.
+        var id = Guid.NewGuid();
+        var jobName = $"caa-agent-{id:N}"[..21];
+        var job = new V1Job
+        {
+            Metadata = new V1ObjectMeta
+            {
+                Name = jobName,
+                Labels = new Dictionary<string, string>
+                {
+                    ["app.kubernetes.io/managed-by"] = "caa-orchestrator",
+                    ["caa/work-item-id"] = id.ToString()
+                }
+            },
+            Spec = new V1JobSpec { Template = new V1PodTemplateSpec { Spec = new V1PodSpec { Volumes = [] } } },
+            Status = new V1JobStatus { Failed = 1, Active = 1 }
+        };
+        var pod = new V1Pod
+        {
+            Metadata = new V1ObjectMeta { Name = "pod-1" },
+            Status = new V1PodStatus
+            {
+                ContainerStatuses =
+                [
+                    new V1ContainerStatus
+                    {
+                        Name = JobSpecBuilder.AgentContainerName,
+                        State = new V1ContainerState
+                        {
+                            Terminated = new V1ContainerStateTerminated
+                            {
+                                ExitCode = 137,
+                                Reason = "OOMKilled",
+                                FinishedAt = DateTime.UtcNow
+                            }
+                        }
+                    }
+                ]
+            }
+        };
+
+        _k8sClient.Setup(c => c.ListPodsAsync("test-ns", $"batch.kubernetes.io/job-name={jobName}", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new V1PodList { Items = [pod] });
+
+        using var collector = new MetricCollector<long>(
+            _workDistFactory, WorkDistributionTelemetry.MeterName, "workdistribution.agent_pod_failures");
+
+        // Act
+        await CreateLoop().ReconcileOnceAsync(new V1JobList { Items = [job] }, CancellationToken.None);
+
+        // Assert
+        collector.GetMeasurementSnapshot().Should().ContainSingle(
+            m => m.Value == 1L && m.Tags.Contains(new KeyValuePair<string, object?>("reason", "OOMKilled")));
+    }
 
     // ─── AC: DispatchedAt = UtcNow - 30s → enforcement skipped, canary incremented ──
 

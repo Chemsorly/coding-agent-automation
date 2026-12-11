@@ -48,6 +48,7 @@ public sealed class ProjectScopeInsightsTests : E2ETestBase
             IssueTitle = "Scope run 9411",
             FinalStep = PipelineStep.Completed,
             RunType = PipelineRunType.Implementation,
+            BrainProviderConfigId = "brain-e2e",
             ProjectId = P1,
             StartedAtOffset = now.AddHours(-2),
 #pragma warning disable CS0618
@@ -64,6 +65,7 @@ public sealed class ProjectScopeInsightsTests : E2ETestBase
             IssueTitle = "Scope run 9412",
             FinalStep = PipelineStep.Completed,
             RunType = PipelineRunType.Implementation,
+            BrainProviderConfigId = "brain-e2e",
             ProjectId = P1,
             StartedAtOffset = now.AddMinutes(-100),
 #pragma warning disable CS0618
@@ -80,6 +82,7 @@ public sealed class ProjectScopeInsightsTests : E2ETestBase
             IssueTitle = "Scope run 9413",
             FinalStep = PipelineStep.Failed,
             RunType = PipelineRunType.Implementation,
+            BrainProviderConfigId = "brain-e2e",
             ProjectId = P1,
             StartedAtOffset = now.AddMinutes(-90),
 #pragma warning disable CS0618
@@ -96,6 +99,7 @@ public sealed class ProjectScopeInsightsTests : E2ETestBase
             IssueTitle = "Scope run 9414",
             FinalStep = PipelineStep.Failed,
             RunType = PipelineRunType.Implementation,
+            BrainProviderConfigId = "brain-e2e",
             ProjectId = P2,
             StartedAtOffset = now.AddMinutes(-45),
 #pragma warning disable CS0618

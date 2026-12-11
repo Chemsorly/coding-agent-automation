@@ -68,7 +68,7 @@ Adversarial review validates: no overlap with open issues, each sub-issue is rig
 
 1. Parses sub-issue files via `SubIssueFileParser` (alphabetical order)
 2. Enforces `MaxDecompositionSubIssues` cap (takes first N alphabetically)
-3. Creates issues sequentially via `IAgentIssueOperations.CreateIssueAsync`, or `CreateIssueForProviderAsync` when a project epic's sub-issue is routed to another template's tracker
+3. Creates issues sequentially via `IAgentIssueOperations.CreateIssueAsync`, or `CreateIssueForProviderAsync` when a project epic's sub-issue is routed to another template's tracker The hub links each created issue to the epic as a native sub-issue (`IIssueProvider.AddSubIssueAsync`, best-effort, Decomposition runs only).
 4. For each issue: sanitizes title (`TextSanitizer.SanitizeTitle`), sanitizes body (`TextSanitizer.SanitizeMarkdown`), resolves dependencies via `DependencyResolver`
 5. Applies labels: `agent:next` + `agent:generated` + custom labels from JSON
 6. Retries transient errors (3 attempts, exponential backoff: 0s, 1s, 3s)
