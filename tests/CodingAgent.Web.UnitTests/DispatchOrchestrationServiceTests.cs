@@ -15,7 +15,7 @@ namespace CodingAgent.Web.UnitTests;
 /// Unit tests for <see cref="DispatchOrchestrationService"/>.
 /// Verifies label swap, run creation, and provider config prep.
 /// </summary>
-public class DispatchOrchestrationServiceTests
+public partial class DispatchOrchestrationServiceTests
 {
     private readonly Mock<IConfigurationStore> _mockProviderConfigStore = new();
     private readonly Mock<IProviderFactory> _mockProviderFactory = new();
@@ -2681,5 +2681,195 @@ public class DispatchOrchestrationService_DistributeAndFinalizeTests
         _mockWorkDistributor.Verify(
             w => w.DistributeAsync(TestRequest, cts.Token),
             Times.Once);
+    }
+}
+
+public partial class DispatchOrchestrationServiceTests
+{
+    // ─── Implementation-run linked issue context ─────────────────────────────
+
+    private static IssueDetail IssueDetailWith(string identifier, string description) => new()
+    {
+        IsAuthorVerified = true,
+        Identifier = identifier,
+        Title = $"Issue {identifier}",
+        Description = description,
+        Labels = []
+    };
+
+    private static ImplementationDispatchOrchestrationRequest IssueRunRequest(
+        PipelineRunType runType = PipelineRunType.Implementation) => new()
+    {
+        IssueIdentifier = "42",
+        IssueProviderId = "issue-1",
+        RepoProviderId = "repo-1",
+        BrainProviderId = null,
+        PipelineProviderId = null,
+        InitiatedBy = "test-user",
+        Project = TestProject,
+        TaskType = WorkItemTaskType.Implementation,
+        RunType = runType
+    };
+
+    /// <summary>
+    /// Registers a fresh issue provider for the implementation dispatch core (issue "42") and for the
+    /// linked-issue fetch: the given <paramref name="parent"/> and each number in
+    /// <paramref name="linkedNumbers"/> resolve to an <see cref="IssueDetail"/>. The dispatch core fetches
+    /// the issue itself through the same mock, so "42" is always stubbed.
+    /// </summary>
+    private Mock<IIssueProvider> SetupIssueRunProvider(
+        string description, IssueDetail? parent, params string[] linkedNumbers)
+    {
+        var mock = new Mock<IIssueProvider>();
+        mock.Setup(p => p.GetIssueAsync("42", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(IssueDetailWith("42", description));
+        mock.Setup(p => p.ListCommentsAsync("42", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<IssueComment>());
+        foreach (var number in linkedNumbers)
+        {
+            mock.Setup(p => p.GetIssueAsync(number, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(IssueDetailWith(number, $"Body of {number}"));
+        }
+        mock.Setup(p => p.GetParentIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(parent);
+        _mockProviderFactory
+            .Setup(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>()))
+            .Returns(mock.Object);
+        return mock;
+    }
+
+    [Fact]
+    public async Task PrepareDistributionRequestAsync_IssueMentionsOtherIssues_LinkedIssueContextsInOrder()
+    {
+        SetupStandardMocks();
+        SetupIssueRunProvider("See #12, also GH-7 and #12 again", null, "12", "7");
+        var service = CreateService();
+
+        var result = await service.PrepareDistributionRequestAsync(IssueRunRequest(), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.LinkedIssueContexts!.Select(c => c.Identifier).Should().Equal("12", "7");
+    }
+
+    [Fact]
+    public async Task PrepareDistributionRequestAsync_ParentIssue_ComesFirst()
+    {
+        SetupStandardMocks();
+        SetupIssueRunProvider("See #12", IssueDetailWith("3", "Body of 3"), "12");
+        var service = CreateService();
+
+        var result = await service.PrepareDistributionRequestAsync(IssueRunRequest(), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.LinkedIssueContexts!.Select(c => c.Identifier).Should().Equal("3", "12");
+    }
+
+    [Fact]
+    public async Task PrepareDistributionRequestAsync_OwnNumberAndParentMentioned_AreSkipped()
+    {
+        SetupStandardMocks();
+        var mock = SetupIssueRunProvider("#42 #3 #12", IssueDetailWith("3", "Body of 3"), "12");
+        var service = CreateService();
+
+        var result = await service.PrepareDistributionRequestAsync(IssueRunRequest(), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.LinkedIssueContexts!.Select(c => c.Identifier).Should().Equal("3", "12");
+        mock.Verify(p => p.GetIssueAsync("3", It.IsAny<CancellationToken>()), Times.Never,
+            "the parent is fetched via GetParentIssueAsync, not GetIssueAsync");
+        mock.Verify(p => p.GetIssueAsync("42", It.IsAny<CancellationToken>()), Times.Once,
+            "only the dispatch core fetches the issue itself; the linked fetch adds no lookup for #42");
+    }
+
+    [Fact]
+    public async Task PrepareDistributionRequestAsync_MoreThanFiveCandidates_IncludesAtMostFive()
+    {
+        SetupStandardMocks();
+        var mock = SetupIssueRunProvider(
+            "#11 #12 #13 #14 #15 #16", IssueDetailWith("3", "Body of 3"), "11", "12", "13", "14");
+        var service = CreateService();
+
+        var result = await service.PrepareDistributionRequestAsync(IssueRunRequest(), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.LinkedIssueContexts!.Select(c => c.Identifier).Should().Equal("3", "11", "12", "13", "14");
+        mock.Verify(p => p.GetIssueAsync("15", It.IsAny<CancellationToken>()), Times.Never);
+        mock.Verify(p => p.GetIssueAsync("16", It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task PrepareDistributionRequestAsync_ParentLookupThrows_StillFetchesMentions()
+    {
+        SetupStandardMocks();
+        var mock = SetupIssueRunProvider("#12", null, "12");
+        mock.Setup(p => p.GetParentIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("boom"));
+        var service = CreateService();
+
+        var result = await service.PrepareDistributionRequestAsync(IssueRunRequest(), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.LinkedIssueContexts!.Select(c => c.Identifier).Should().Equal("12");
+    }
+
+    [Fact]
+    public async Task PrepareDistributionRequestAsync_OneMentionFails_ReturnsTheOthers()
+    {
+        SetupStandardMocks();
+        var mock = SetupIssueRunProvider("#12 #13", null, "13");
+        mock.Setup(p => p.GetIssueAsync("12", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("boom"));
+        var service = CreateService();
+
+        var result = await service.PrepareDistributionRequestAsync(IssueRunRequest(), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.LinkedIssueContexts!.Select(c => c.Identifier).Should().Equal("13");
+    }
+
+    [Fact]
+    public async Task PrepareDistributionRequestAsync_NoParentNoMentions_LinkedIssueContextsIsNull()
+    {
+        SetupStandardMocks();
+        SetupIssueRunProvider("No references here", null);
+        var service = CreateService();
+
+        var result = await service.PrepareDistributionRequestAsync(IssueRunRequest(), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.LinkedIssueContexts.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task PrepareDistributionRequestAsync_LinkedIssueCollectionThrows_DispatchStillSucceeds()
+    {
+        SetupStandardMocks();
+        var mock = SetupIssueRunProvider("#12", null, "12");
+        _mockProviderFactory
+            .SetupSequence(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>()))
+            .Returns(mock.Object)
+            .Throws(new InvalidOperationException("boom"));
+        var service = CreateService();
+
+        var result = await service.PrepareDistributionRequestAsync(IssueRunRequest(), CancellationToken.None);
+
+        result.Should().NotBeNull("linked issues are optional context; a collection failure must not abort dispatch");
+        result!.LinkedIssueContexts.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task PrepareDistributionRequestAsync_NonImplementationRunType_DoesNotFetchLinkedIssues()
+    {
+        SetupStandardMocks();
+        var mock = SetupIssueRunProvider("#12", null);
+        var service = CreateService();
+
+        var result = await service.PrepareDistributionRequestAsync(
+            IssueRunRequest(PipelineRunType.Review), CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.LinkedIssueContexts.Should().BeNull();
+        mock.Verify(p => p.GetParentIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()),
+            Times.Never);
     }
 }

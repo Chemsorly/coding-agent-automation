@@ -200,7 +200,35 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
                 request.Project, request.RunType),
             ct);
 
-        return result is null ? null : MapToRequest(result, request.TaskType, request.RunType, _logger);
+        if (result is null)
+            return null;
+
+        var distributionRequest = MapToRequest(result, request.TaskType, request.RunType, _logger);
+        if (request.RunType != PipelineRunType.Implementation)
+            return distributionRequest;
+
+        IReadOnlyList<LinkedIssueContext> linkedIssueContexts;
+        try
+        {
+            linkedIssueContexts = await FetchIssueRunLinkedIssueContextsAsync(request.IssueProviderId, result.IssueDetail, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Linked issues are optional context: a failure here (config store, provider creation) must not stop a dispatch.
+            _logger.Warning(ex,
+                "Failed to collect linked issues for issue {IssueIdentifier} (non-fatal, dispatching without them)",
+                result.IssueDetail.Identifier);
+            PipelineTelemetry.DispatchLinkedIssueFetchFailed.Add(1);
+            linkedIssueContexts = Array.Empty<LinkedIssueContext>();
+        }
+
+        return linkedIssueContexts.Count > 0
+            ? distributionRequest with { LinkedIssueContexts = linkedIssueContexts }
+            : distributionRequest;
     }
 
     /// <inheritdoc />
@@ -340,33 +368,9 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
 
         foreach (var issueNumber in allIssueNumbers.Take(MaxLinkedIssues))
         {
-            try
-            {
-                var issue = await issueProvider.GetIssueAsync(issueNumber, ct);
-                results.Add(new LinkedIssueContext
-                {
-                    Identifier = issue.Identifier,
-                    Title = issue.Title,
-                    Description = issue.Description,
-                    IsAuthorVerified = issue.IsAuthorVerified
-                });
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                // Non-fatal: a 404 or rate-limit on one linked issue must not abort dispatch.
-                _logger.Warning(ex,
-                    "FetchLinkedIssueContextsAsync: failed to fetch linked issue #{IssueNumber} (non-fatal, skipping)",
-                    issueNumber);
-                // TODO: [WARNING] DispatchLinkedIssueFetchFailed emission is not covered by any unit test.
-                // The acceptance criterion requires this counter to be verified. Add a test that injects a
-                // GetIssueAsync failure and asserts the counter increments (e.g. via IMeterFactory or a
-                // metric listener shim consistent with the project's OTEL test infrastructure).
-                PipelineTelemetry.DispatchLinkedIssueFetchFailed.Add(1);
-            }
+            var linked = await TryFetchLinkedIssueAsync(issueProvider, issueNumber, ct);
+            if (linked is not null)
+                results.Add(linked);
         }
 
         // Emit resolved counter per source — only when at least one issue was successfully fetched
@@ -391,6 +395,119 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
         if (urlResolved > 0)
             PipelineTelemetry.DispatchLinkedIssuesResolved.Add(urlResolved,
                 new TagList { new KeyValuePair<string, object?>("source", PipelineTelemetry.LinkedIssueSource.IssueUrl) });
+
+        return results;
+    }
+
+    /// <summary>
+    /// Fetches one linked issue. Returns null when the fetch fails: the failure is logged and counted, and
+    /// dispatch goes on (a 404 or a rate limit on one linked issue must not abort dispatch).
+    /// </summary>
+    private async Task<LinkedIssueContext?> TryFetchLinkedIssueAsync(
+        IIssueProvider issueProvider, string issueNumber, CancellationToken ct)
+    {
+        try
+        {
+            return ToLinkedIssueContext(await issueProvider.GetIssueAsync(issueNumber, ct));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning(ex,
+                "Failed to fetch linked issue #{IssueNumber} (non-fatal, skipping)", issueNumber);
+            // TODO: [WARNING] DispatchLinkedIssueFetchFailed emission is not covered by any unit test.
+            // The acceptance criterion requires this counter to be verified. Add a test that injects a
+            // GetIssueAsync failure and asserts the counter increments (e.g. via IMeterFactory or a
+            // metric listener shim consistent with the project's OTEL test infrastructure).
+            PipelineTelemetry.DispatchLinkedIssueFetchFailed.Add(1);
+            return null;
+        }
+    }
+
+    private static LinkedIssueContext ToLinkedIssueContext(IssueDetail issue) => new()
+    {
+        Identifier = issue.Identifier,
+        Title = issue.Title,
+        Description = issue.Description,
+        IsAuthorVerified = issue.IsAuthorVerified
+    };
+
+    /// <summary>Most linked issues included for one implementation run, the parent counted (same cap as review).</summary>
+    private const int MaxIssueRunLinkedIssues = 5;
+
+    /// <summary>Tag name of <c>pipeline.dispatch.linked_issues_resolved</c>.</summary>
+    private const string SourceTag = "source";
+
+    /// <summary>
+    /// Collects optional context for an implementation run: the issue's native parent first
+    /// (<see cref="IIssueProvider.GetParentIssueAsync"/>), then the issues its description mentions
+    /// (<see cref="IssueReferenceParser.ParseMentionedIssueNumbersInOrder"/>), so that parent and mentioned
+    /// issues together stay within <see cref="MaxIssueRunLinkedIssues"/> results. The issue itself and
+    /// duplicates are skipped. A failed lookup is logged and counted, and dispatch goes on with what was fetched.
+    /// </summary>
+    private async Task<IReadOnlyList<LinkedIssueContext>> FetchIssueRunLinkedIssueContextsAsync(
+        ProviderConfigId issueProviderId, IssueDetail issue, CancellationToken ct)
+    {
+        var issueConfig = await _providerConfigStore
+            .GetProviderConfigByIdAsync(issueProviderId.Value, ProviderKind.Issue, ct);
+        if (issueConfig is null)
+        {
+            _logger.Warning(
+                "Issue provider config '{ConfigId}' not found; skipping linked issue fetch for issue {IssueIdentifier}",
+                issueProviderId.Value, issue.Identifier);
+            return Array.Empty<LinkedIssueContext>();
+        }
+
+        var results = new List<LinkedIssueContext>();
+        var seen = new HashSet<string>(StringComparer.Ordinal) { issue.Identifier };
+
+        await using var issueProvider = _infra.ProviderFactory.CreateIssueProvider(issueConfig);
+
+        var parentResolved = 0;
+        try
+        {
+            var parent = await issueProvider.GetParentIssueAsync(issue.Identifier, ct);
+            if (parent is not null && seen.Add(parent.Identifier))
+            {
+                results.Add(ToLinkedIssueContext(parent));
+                parentResolved = 1;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning(ex,
+                "Failed to fetch the parent of issue {IssueIdentifier} (non-fatal, skipping)", issue.Identifier);
+            PipelineTelemetry.DispatchLinkedIssueFetchFailed.Add(1);
+        }
+
+        var candidates = IssueReferenceParser.ParseMentionedIssueNumbersInOrder(issue.Description)
+            .Where(seen.Add)
+            .Take(MaxIssueRunLinkedIssues - results.Count)
+            .ToList();
+
+        var mentionedResolved = 0;
+        foreach (var issueNumber in candidates)
+        {
+            var linked = await TryFetchLinkedIssueAsync(issueProvider, issueNumber, ct);
+            if (linked is null)
+                continue;
+            results.Add(linked);
+            mentionedResolved++;
+        }
+
+        if (parentResolved > 0)
+            PipelineTelemetry.DispatchLinkedIssuesResolved.Add(parentResolved,
+                new TagList { new KeyValuePair<string, object?>(SourceTag, PipelineTelemetry.LinkedIssueSource.Parent) });
+        if (mentionedResolved > 0)
+            PipelineTelemetry.DispatchLinkedIssuesResolved.Add(mentionedResolved,
+                new TagList { new KeyValuePair<string, object?>(SourceTag, PipelineTelemetry.LinkedIssueSource.IssueBody) });
 
         return results;
     }
