@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 
 namespace CodingAgent.Pipeline.Brain;
 
@@ -201,6 +202,57 @@ public static partial class BrainReviewSummaryParser
             Timeouts = s.Timeouts
         };
     }
+
+    /// <summary>
+    /// Returns a copy with non-skill entries removed and appended lines on a file new to this review
+    /// (or whose stem is not in the file at HEAD) counted as promoted.
+    /// </summary>
+    public static BrainReviewSummary Reconcile(
+        BrainReviewSummary summary,
+        IReadOnlyDictionary<string, string?> headContents)
+    {
+        var promoted = summary.Promoted.Where(l => BrainLayout.IsSkillPath(l.File)).ToList();
+        var appended = new List<BrainReviewSummaryLine>();
+        foreach (var l in summary.Appended.Where(l => BrainLayout.IsSkillPath(l.File)))
+        {
+            if (IsOnExistingLine(l, headContents))
+                appended.Add(l);
+            else
+                promoted.Add(l);
+        }
+
+        return summary with
+        {
+            Promoted = promoted,
+            Appended = appended,
+            Retired = summary.Retired.Where(l => BrainLayout.IsSkillPath(l.File)).ToList(),
+            MissedAgain = summary.MissedAgain.Where(l => BrainLayout.IsSkillPath(l.File)).ToList()
+        };
+    }
+
+    private static bool IsOnExistingLine(
+        BrainReviewSummaryLine line,
+        IReadOnlyDictionary<string, string?> headContents)
+    {
+        if (!headContents.TryGetValue(line.File, out var content) || content is null)
+            return false;
+        var stem = Stem(line.Text);
+        return content.Split('\n').Any(l => string.Equals(Stem(l), stem, StringComparison.Ordinal));
+    }
+
+    private static string Stem(string text)
+    {
+        var stem = text.Trim();
+        stem = SkillLineTagRegex().Replace(stem, "");
+        stem = SkillLineRefsRegex().Replace(stem, "");
+        return stem.Trim();
+    }
+
+    [GeneratedRegex(@"^-\s*\[[^\]]*\]\s*", RegexOptions.None, matchTimeoutMilliseconds: 5000)]
+    private static partial Regex SkillLineTagRegex();
+
+    [GeneratedRegex(@"\s*\([^()]*#\d+[^()]*\)\.?(\s+missed again .*)?$", RegexOptions.None, matchTimeoutMilliseconds: 5000)]
+    private static partial Regex SkillLineRefsRegex();
 
     /// <summary>
     /// Caps <see cref="BrainConsolidationOutcome"/> so its JSON serialization is ≤ MaxReviewSummaryBytes.
