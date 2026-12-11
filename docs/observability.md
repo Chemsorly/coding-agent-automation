@@ -137,7 +137,7 @@ A refused git credentials callback is a log line, since agents record no metrics
 
 #### Outcome mapping
 
-`outcome` is derived in `WorkItemStatusTransitionService.EmitTerminalStatusTelemetryAsync` by inspecting the deserialized `JobCompletionPayload` first, then falling back to `request.Status` and `FailureReason`:
+`outcome` is decided by `RunOutcomeResolver.Resolve` (`src/CodingAgent.Contracts/Models/RunOutcomeResolver.cs`) from the deserialized `JobCompletionPayload`, `request.Status` and `FailureReason`, and mapped to the tag below:
 
 | Priority | Condition | `outcome` | `failure_reason` |
 |----------|-----------|-----------|-----------------|
@@ -146,7 +146,7 @@ A refused git credentials callback is a log line, since agents record no metrics
 | 3 | `payload.AnalysisRecommendation == WontDo` | `wont_do` | `none` |
 | 4 | `payload.AnalysisRecommendation == NotReady` | `needs_refinement` | `none` |
 | 4a | `failureReason == ProviderUnavailable` | `requeued` | `provider_unavailable` |
-| 5 | `payload.PullRequestUrl` set and `!IsDraftPr` | `pr_created` | `none` |
+| 5 | `payload.PullRequestUrl` set, `!IsDraftPr` and `status == Succeeded` | `pr_created` | `none` |
 | 6 | `payload.PullRequestUrl` set and `IsDraftPr` | `draft_pr` | `none` |
 | 7 | `failureReason == Timeout` | `timeout` | `timeout` |
 | 8 | `status == Succeeded` | `succeeded` | `none` |
