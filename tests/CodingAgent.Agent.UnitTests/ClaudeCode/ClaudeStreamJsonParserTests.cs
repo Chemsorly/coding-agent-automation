@@ -343,6 +343,16 @@ public class ClaudeStreamJsonParserTests
         summary.Should().HaveLength(201).And.EndWith("…");
     }
 
+    [Fact]
+    public void SummarizeToolInput_McpTool_ShowsEveryScalarArgument()
+    {
+        using var doc = JsonDocument.Parse("""{"method":"get","owner":"o","repo":"r","issue_number":4477}""");
+
+        var summary = ClaudeStreamJsonParser.SummarizeToolInput("mcp__github__issue_read", doc.RootElement);
+
+        summary.Should().Be("method=get, owner=o, repo=r, issue_number=4477");
+    }
+
     [Theory]
     [InlineData("authentication_failed", null, AgentErrorCategory.PermanentAuthFailure)]
     [InlineData("billing_error", null, AgentErrorCategory.ProviderQuotaExhausted)]
@@ -379,7 +389,7 @@ public class ClaudeStreamJsonParserTests
             """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__sonarqube__get_file_coverage_details","input":{"key":"x"}}]}}""",
             _state);
 
-        lines.Should().Equal("▶ mcp__sonarqube__get_file_coverage_details: x");
+        lines.Should().Equal("▶ mcp__sonarqube__get_file_coverage_details: key=x");
         _state.ToolCalls["sonarqube/get_file_coverage_details"].Calls.Should().Be(1);
         _state.CountedToolUseIds["t1"].Should().Be("sonarqube/get_file_coverage_details");
     }

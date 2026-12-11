@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net.Http.Json;
 using System.Text.Json;
+using CodingAgent.Pipeline.Services;
 
 namespace CodingAgent.Agent.OpenCode;
 
@@ -260,7 +261,13 @@ public sealed partial class OpenCodeAgentProvider
             case "tool" when part.State is { } toolState:
                 var callId = part.CallId ?? part.Id ?? "";
                 if (toolState.Status is "running" or "completed" && state.AnnouncedToolCalls.TryAdd(callId, 0))
-                    onOutputLine(StripAnsiEscapes(string.IsNullOrEmpty(toolState.Title) ? $"▶ {part.Tool}" : $"▶ {part.Tool}: {toolState.Title}"));
+                {
+                    // A title (bash, read, …) says it best; MCP tools have none, so show their arguments.
+                    var detail = !string.IsNullOrEmpty(toolState.Title)
+                        ? toolState.Title
+                        : toolState.Input is { } input ? ToolCallSummary.FormatArguments(input) : null;
+                    onOutputLine(StripAnsiEscapes(string.IsNullOrEmpty(detail) ? $"▶ {part.Tool}" : $"▶ {part.Tool}: {detail}"));
+                }
                 else if (toolState.Status == "error" && state.AnnouncedToolCalls.TryAdd(callId + ":error", 0))
                     onOutputLine(StripAnsiEscapes($"✖ {part.Tool}: {toolState.Error}"));
                 break;
