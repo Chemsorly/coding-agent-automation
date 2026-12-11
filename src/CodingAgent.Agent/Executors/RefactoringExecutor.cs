@@ -587,7 +587,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
     /// abort the phase. Returns the per-agent results and, when all agents failed, a failure result.
     /// </summary>
     private async Task<((AgentResult Result, ConsolidationJobResult? Failure)[] Results, ConsolidationJobResult? AllFailedResult)>
-        RunParallelAgentPhaseAsync(
+        RunParallelAgentPhaseAsync( // NOSONAR S107 — private helper; params are independent phase inputs
             AgentPhaseSpec[] specs,
             RefactoringScanFocus focus,
             string phaseName,
@@ -643,8 +643,8 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
 
         if (failures.Count > 0)
         {
-            Logger.Warning($"{{FailCount}}/{{TotalCount}} {phaseName} agents failed in run {{RunId}}, continuing with partial results",
-                failures.Count, results.Length, job.JobId);
+            Logger.Warning("{FailCount}/{TotalCount} {PhaseName} agents failed in run {RunId}, continuing with partial results",
+                failures.Count, results.Length, phaseName, job.JobId);
         }
 
         return (results, null);
@@ -695,7 +695,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
     /// Shared finalization: parse proposals → adversarial review → create GitHub issues.
     /// Used by both phased and legacy paths.
     /// </summary>
-    private async Task<ConsolidationJobResult> FinalizeProposalsAsync(
+    private async Task<ConsolidationJobResult> FinalizeProposalsAsync( // NOSONAR S107 — private helper; params are independent finalization inputs
         ConsolidationJobMessage job,
         IAgentProvider agentProvider,
         IIssueProvider issueProvider,
@@ -752,22 +752,23 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
         reviewResult = await RunWithTracingAsync("RefactoringDetection.AdversarialReview", job.JobId, async _ =>
         {
             return await AdversarialReviewHelper.ExecuteReviewAsync(
-                agentProvider,
-                workspacePath,
-                new AdversarialReviewPrompts(
-                    ConsolidationPromptBuilder.BuildRefactoringReviewPrompt(),
-                    ConsolidationPromptBuilder.BuildRefactoringRefinementPrompt(),
-                    AgentWorkspacePaths.RefactoringReviewFilePath),
-                new AdversarialReviewConfig
-                {
-                    Enabled = job.PipelineConfiguration.RefactoringReviewEnabled,
-                    AgentTimeout = job.PipelineConfiguration.AgentTimeout
-                },
-                onOutputLine,
-                Logger,
-                ct,
-                executeAgent: (r, _, c) => ExecuteWithProviderRetryAsync(
-                    agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, c, onOutputLine));
+                new AdversarialReviewRequest(
+                    agentProvider,
+                    workspacePath,
+                    new AdversarialReviewPrompts(
+                        ConsolidationPromptBuilder.BuildRefactoringReviewPrompt(),
+                        ConsolidationPromptBuilder.BuildRefactoringRefinementPrompt(),
+                        AgentWorkspacePaths.RefactoringReviewFilePath),
+                    new AdversarialReviewConfig
+                    {
+                        Enabled = job.PipelineConfiguration.RefactoringReviewEnabled,
+                        AgentTimeout = job.PipelineConfiguration.AgentTimeout
+                    },
+                    onOutputLine,
+                    Logger,
+                    ExecuteAgent: (r, _, c) => ExecuteWithProviderRetryAsync(
+                        agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, c, onOutputLine)),
+                ct);
         });
 
         RecordUsage(reviewResult.ReviewAgentResult, "refactoring_review");
