@@ -13,7 +13,7 @@ public static class PipelineStepFactory
     /// before these steps.
     /// </summary>
     /// <remarks>
-    /// Order: DetectRework → WritePrConversationContext → CreateBranch → VerifyBaseline →
+    /// Order: DetectRework → WritePrConversationContext → WriteLinkedIssueContext → CreateBranch → VerifyBaseline →
     /// AnalyzeCode → AwaitBaseline → GenerateCode → CheckDroppedIdentifiers → BrainPullBeforeWrite → CloneProjectReviewRepositories → ReviewCode →
     /// RunQualityGates.
     /// The workspace baseline that VerifyBaseline starts runs next to AnalyzeCode.
@@ -24,6 +24,7 @@ public static class PipelineStepFactory
         {
             new DetectReworkStep(),
             new WritePrConversationContextStep(),
+            new WriteLinkedIssueContextStep(),
             new CreateBranchStep(),
             new VerifyBaselineStep(),
             new AnalyzeCodeStep(),

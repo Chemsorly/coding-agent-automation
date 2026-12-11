@@ -190,6 +190,9 @@ public sealed record SseToolState
     public string? Status { get; init; }
     public string? Title { get; init; }
     public string? Error { get; init; }
+
+    /// <summary>The call's arguments; OpenCode sends them on <c>running</c> and <c>completed</c>.</summary>
+    public JsonElement? Input { get; init; }
 }
 
 /// <summary>The message of a <c>message.updated</c> event.</summary>

@@ -47,14 +47,14 @@ public class PipelineRunFieldIsolationTests
             }
         });
 
-        // Fields gated by CreateCore ternary:
+        // Fields gated by CreateCore ternary (LinkedIssueContexts is kept for Implementation runs):
         run.ReviewPrBranchName.Should().BeNull();
         run.ReviewPrTargetBranch.Should().BeNull();
         run.ReviewPrUrl.Should().BeNull();
         run.ReviewPrDescription.Should().BeNull();
         run.ReviewPrAuthor.Should().BeNull();
         run.ReviewPrAuthorVerified.Should().BeFalse();
-        run.LinkedIssueContexts.Should().BeNull();
+        run.LinkedIssueContexts.Should().ContainSingle(c => c.Identifier == "#2");
         // TODO [WARNING] HasVerifiedPrComments, CodeReviewSkipReason, CodeReviewVerdictSummary, and
         // CodeReviewChangeSummary are { get; set; } properties not assigned in CreateCore; they are
         // always null/default for any run type. Reverting the ternary guard would not cause these four
@@ -143,5 +143,25 @@ public class PipelineRunFieldIsolationTests
         run.ReviewPrAuthor.Should().Be("user1");
         run.ReviewPrAuthorVerified.Should().BeTrue();
         run.LinkedIssueContexts.Should().BeSameAs(linkedContexts);
+    }
+
+    [Fact]
+    public void CreateForRunType_Decomposition_DropsLinkedIssueContexts()
+    {
+        var run = PipelineRun.CreateForRunType(new PipelineRunCreationParams
+        {
+            RunType = PipelineRunType.Decomposition,
+            RunId = "r1",
+            IssueIdentifier = "org/repo#1",
+            IssueTitle = "t",
+            IssueProviderConfigId = "ip",
+            RepoProviderConfigId = "rp",
+            LinkedIssueContexts = new List<LinkedIssueContext>
+            {
+                new() { Identifier = "#2", Title = "Related", Description = "desc" }
+            }
+        });
+
+        run.LinkedIssueContexts.Should().BeNull();
     }
 }

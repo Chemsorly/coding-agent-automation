@@ -103,13 +103,14 @@ public sealed partial class PipelineRun
             // AgentOrphanRecoveryService) set these fields unconditionally for all run types; after
             // this guard they are silently dropped for non-Review runs. That is safe: all production
             // readers of these fields already check RunType == Review before using them.
+            // LinkedIssueContexts is the exception: it is kept for Review and Implementation runs.
             ReviewPrBranchName = p.RunType == PipelineRunType.Review ? p.ReviewPrBranchName : null,
             ReviewPrTargetBranch = p.RunType == PipelineRunType.Review ? p.ReviewPrTargetBranch : null,
             ReviewPrUrl = p.RunType == PipelineRunType.Review ? p.ReviewPrUrl : null,
             ReviewPrDescription = p.RunType == PipelineRunType.Review ? p.ReviewPrDescription : null,
             ReviewPrAuthor = p.RunType == PipelineRunType.Review ? p.ReviewPrAuthor : null,
             ReviewPrAuthorVerified = p.RunType == PipelineRunType.Review && p.ReviewPrAuthorVerified,
-            LinkedIssueContexts = p.RunType == PipelineRunType.Review ? p.LinkedIssueContexts : null,
+            LinkedIssueContexts = (p.RunType is PipelineRunType.Review or PipelineRunType.Implementation) ? p.LinkedIssueContexts : null,
             DecompositionSource = p.DecompositionSource
         };
 #pragma warning restore CS0618

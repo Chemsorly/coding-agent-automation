@@ -579,10 +579,18 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### Open issue context: cross-issue awareness to prevent conflicting parallel changes
 <!-- 2026-07-04 -->
-**Rule:** Agents get up to 50 open issues (configurable) as files, so they know about work in flight. Closed issues are not included.
+**Rule:** Decomposition and triage agents get up to 50 open issues (configurable) as files, so they know about work in flight. Closed issues are not included.
 **Why:** Without knowledge of sibling work, parallel agents make conflicting changes, especially within epics; the cap prevents context overload. **Accepting:** recently closed sibling issues are missing.
 **Not:** no cross-issue context; closed issues included; epic siblings only.
 **Revisit when:** agents still make conflicting changes, or recently closed context proves valuable.
+
+### Implementation runs get their linked issues as optional context
+<!-- 2026-12-11 -->
+**Rule:** An implementation run gets, as files, its issue's native parent (where the tracker has one) and the issues its description mentions as `#N` or `GH-N`, at most 5 in total. The analysis and implementation prompts call them optional and say the run's own issue is the task: the agent does not implement a linked issue's scope, and the analysis does not reject an issue because of a linked one.
+**Why:** An issue that is one step of an epic often keeps its intent in the epic, and review runs already read the issues a pull request refers to. The native parent comes first because it works across repositories and does not depend on how the issue text is written.
+**Accepting:** a mention can fetch an unrelated issue (a number in a code sample) and use one of the 5 slots. `owner/repo#N` and issue URLs are not followed. Rework, code review and fix prompts get no hint; the acceptance-criteria check is told to evaluate only the run's own issue.
+**Not:** the 50 open issues that decomposition and triage get; requiring the agent to read the files; letting the agent look issues up through an MCP server (not available for every tracker, and its text is not marked as unverified input).
+**Revisit when:** agents implement a linked issue's scope or reject issues because of a linked one.
 
 ### Brain: runs append, consolidation curates
 <!-- 2026-07-04; 2026-07-25; read-only update 2026-09-29; token scope 2026-10-11 -->
@@ -733,11 +741,11 @@ A setting's limits are standard `[Range]` attributes, the one source for the API
 
 ### Runs record their MCP and web tool calls by name and count
 <!-- 2026-10-20 -->
-**Rule:** Every agent call records its MCP and web tool calls per phase as `server/tool`, with the number of calls and of failed calls by cause (connection, auth, other, unknown), and the MCP servers it could not use. The run keeps the names of its configured MCP servers. Only names and counts are stored; arguments, results and error texts are not. Failed calls and unavailable servers are logged as warnings, with the error text masked and cut to 200 characters.
+**Rule:** Every agent call records its MCP and web tool calls per phase as `server/tool`, with the number of calls and of failed calls by cause (connection, auth, other, unknown), and the MCP servers it could not use. The run keeps the names of its configured MCP servers. Only names and counts are stored as run fields; arguments, results and error texts are not. The agent's output line for a call (`▶ tool: …`) shows its string, number and boolean arguments as `key=value`, secret shapes redacted and cut to 200 characters, for MCP tools and for OpenCode tools without a title; Kiro prints no arguments. Failed calls and unavailable servers are logged as warnings, with the error text masked and cut to 200 characters.
 **Why:** Operators need to see whether an agent used SonarQube, Grafana or web search, and the agent's own account can't prove it. Names and counts answer that and carry no secrets.
 **Accepting:** three provider-specific parsers; the cause of a failure is guessed from its error text; Kiro reports no failure reason, can't tie a failure to its call when calls run in parallel, and reports no server status.
-**Not:** storing arguments or error texts in the run; a per-tool metric (active series); a list of built-in tools to hide (MCP calls are recognised by their name format instead).
-**Revisit when:** operators need to know what a call looked up, or infrastructure failures hide in the "other" cause.
+**Not:** storing arguments or error texts as structured run fields; a per-tool metric (active series); a list of built-in tools to hide (MCP calls are recognised by their name format instead).
+**Revisit when:** infrastructure failures hide in the "other" cause. (Revisited 2026-12-11: operators could not tell which issue an analysis had read, so output lines now carry MCP arguments.)
 
 ## Scope and users
 
