@@ -299,10 +299,10 @@ internal sealed class PipelineExecutionContextBuilder
         {
             var finalizationService = new PullRequestFinalizationService(_logger);
             await finalizationService.WriteBrainInboxAsync(
-                run, brainSync, brainProvider, inputs.Config,
-                isDraft: false, candidatesText: null,
-                new Dictionary<string, string>(),
-                inputs.EmitOutputLine, token);
+                new BrainInboxWriteRequest(run, brainSync, brainProvider, inputs.Config,
+                    IsDraft: false, CandidatesText: null,
+                    new Dictionary<string, string>(),
+                    inputs.EmitOutputLine), token);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { _logger.Warning(ex, "RewriteBrainInbox failed for {RunId}", run.RunId); }
