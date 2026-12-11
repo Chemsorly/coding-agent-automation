@@ -74,6 +74,39 @@ public sealed class BrainReviewInputWriterTests : IDisposable
             "a well-formed inbox file must not be reported as malformed");
     }
 
+    [Fact]
+    public async Task WriteAsync_ReturnsTheInboxPathsGivenToTheReview()
+    {
+        var first = WriteInbox("one", InboxText("one"), new DateOnly(2026, 1, 1));
+        var second = WriteInbox("two", InboxText("two"), new DateOnly(2026, 1, 2));
+        // Malformed entries are given to the review too, so they must come back in the list.
+        var malformed = WriteInbox("big", PadToBytes(InboxText("big"), BrainLayout.MaxInboxBytes + 1),
+            new DateOnly(2026, 1, 3));
+        TrackFiles(first, second, malformed);
+
+        var result = await _sut.WriteAsync(_workspace, null, CancellationToken.None);
+
+        result.Should().BeEquivalentTo(new[] { first, second, malformed },
+            "every inbox path given to the review must be returned, including malformed ones");
+
+        var paths = Enumerable.Range(0, BrainLayout.MaxInboxFilesPerReview + 1)
+            .Select(i => WriteInbox($"run-{i:D3}", InboxText($"run-{i:D3}"), new DateOnly(2026, 2, 1).AddDays(i)))
+            .ToArray();
+        TrackFiles(paths);
+
+        var capped = await _sut.WriteAsync(_workspace, null, CancellationToken.None);
+
+        capped.Should().BeEquivalentTo(paths.OrderByDescending(p => p).Take(BrainLayout.MaxInboxFilesPerReview),
+            "only the newest MaxInboxFilesPerReview inbox files are given to the review");
+
+        _brainSvc.Setup(s => s.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                 .ThrowsAsync(new InvalidOperationException("no git"));
+
+        var failed = await _sut.WriteAsync(_workspace, null, CancellationToken.None);
+
+        failed.Should().BeEmpty("a review input that could not be written has no reviewed inbox files");
+    }
+
     // ── Malformed inbox guards ────────────────────────────────────────────
 
     [Fact]
