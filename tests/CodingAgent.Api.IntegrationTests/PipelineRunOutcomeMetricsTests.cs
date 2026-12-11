@@ -260,6 +260,35 @@ public sealed class PipelineRunOutcomeMetricsTests
     }
 
     [Fact]
+    public async Task Outcome_Failed_WhenRunFailedWithNonDraftPr()
+    {
+        var opts = CreateDbOptions();
+        var item = await SeedRunningItemAsync(opts);
+        var svc = CreateService(opts);
+        var (listener, bag) = SetupOutcomesListener();
+        using var _ = listener;
+
+        var payload = new JobCompletionPayload
+        {
+            FinalStep = PipelineStep.Failed,
+            PullRequestUrl = "https://github.com/org/repo/pull/44",
+            IsDraftPr = false,
+            CompletedAt = DateTimeOffset.UtcNow
+        };
+
+        await svc.TransitionAsync(item.Id,
+            new WorkItemStatusRequest
+            {
+                Status = WorkItemStatus.Failed,
+                FailureReason = "AgentError",
+                Result = SerializePayload(payload)
+            },
+            CancellationToken.None, awaitTelemetry: true);
+
+        bag.Should().Contain(r => r.Outcome == "failed" && r.FailureReason == "agent_error");
+    }
+
+    [Fact]
     public async Task Outcome_DraftPr_WhenIsDraftPrTrue()
     {
         var opts = CreateDbOptions();
