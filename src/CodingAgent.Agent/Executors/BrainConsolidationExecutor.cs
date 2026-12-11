@@ -340,6 +340,12 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                 p => p,
                 p => _brainUpdateService.ReadFileAtHead(workspacePath, p),
                 StringComparer.Ordinal);
+            if (parseResult.Summary is not null)
+            {
+                reviewOutcome = CodingAgent.Pipeline.Brain.BrainReviewSummaryParser.Cap(
+                    CodingAgent.Pipeline.Brain.BrainReviewSummaryParser.ToOutcome(
+                        CodingAgent.Pipeline.Brain.BrainReviewSummaryParser.Reconcile(parseResult.Summary, headContents)));
+            }
             var newContents = new Dictionary<string, string?>(StringComparer.Ordinal);
             foreach (var c in changes)
             {
