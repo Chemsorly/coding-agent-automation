@@ -1355,6 +1355,235 @@ public sealed class AgentHubIssueProxyTests
         return mockProvider;
     }
 
+    // ── Sub-issue linking ───────────────────────────────────────────────────
+
+    [Fact]
+    public async Task RequestCreateIssue_DecompositionRun_LinksSubIssueToEpic()
+    {
+        var run = CreateDecompositionRun(issueProviderConfigId: "issue-cfg-1");
+        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(run);
+        var (_, mockProvider) = SetupIssueProvider("issue-cfg-1");
+        var expected = new CreatedIssueResult
+        {
+            Identifier = "org/repo#101",
+            Url = "https://github.com/o/r/issues/101"
+        };
+        mockProvider.Setup(p => p.CreateIssueAsync(
+                "title", "body", It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(expected);
+        mockProvider.Setup(p => p.AddSubIssueAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "org/repo#1"),
+                "https://github.com/o/r/issues/101",
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var hub = CreateHub();
+        var result = await hub.RequestCreateIssue("job-1", "title", "body", new[] { "enhancement" });
+
+        result.Should().Be(expected);
+        mockProvider.Verify(p => p.AddSubIssueAsync(
+            It.Is<IssueIdentifier>(i => i.Value == "org/repo#1"),
+            "https://github.com/o/r/issues/101",
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task RequestCreateIssue_LinkThrows_StillReturnsCreatedIssue()
+    {
+        var run = CreateDecompositionRun(issueProviderConfigId: "issue-cfg-1");
+        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(run);
+        var (_, mockProvider) = SetupIssueProvider("issue-cfg-1");
+        var expected = new CreatedIssueResult
+        {
+            Identifier = "org/repo#101",
+            Url = "https://github.com/o/r/issues/101"
+        };
+        mockProvider.Setup(p => p.CreateIssueAsync(
+                "title", "body", It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(expected);
+        mockProvider.Setup(p => p.AddSubIssueAsync(
+                It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("link refused"));
+
+        var hub = CreateHub();
+        var result = await hub.RequestCreateIssue("job-1", "title", "body", new[] { "enhancement" });
+
+        result.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task RequestCreateIssue_NonDecompositionRun_DoesNotLink()
+    {
+        var run = CreateRun();
+        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(run);
+        var (_, mockProvider) = SetupIssueProvider();
+        mockProvider.Setup(p => p.CreateIssueAsync(
+                It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CreatedIssueResult
+            {
+                Identifier = "org/repo#99",
+                Url = "https://github.com/o/r/issues/99"
+            });
+
+        var hub = CreateHub();
+        await hub.RequestCreateIssue("job-1", "title", "body", new[] { "enhancement" });
+
+        mockProvider.Verify(p => p.AddSubIssueAsync(
+            It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RequestCreateIssue_RunNotInMemory_DoesNotLink()
+    {
+        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns((PipelineRun?)null);
+        _mockFacade.Setup(f => f.GetWorkItemIssueMetadataAsync(It.IsAny<JobId>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(("org/repo#42", "issue-cfg-1"));
+        var (_, mockProvider) = SetupIssueProvider("issue-cfg-1");
+        mockProvider.Setup(p => p.CreateIssueAsync(
+                It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CreatedIssueResult
+            {
+                Identifier = "org/repo#99",
+                Url = "https://github.com/o/r/issues/99"
+            });
+
+        var hub = CreateHub();
+        var result = await hub.RequestCreateIssue("job-1", "title", "body", new[] { "enhancement" });
+
+        result.Url.Should().Be("https://github.com/o/r/issues/99");
+        mockProvider.Verify(p => p.AddSubIssueAsync(
+            It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RequestCreateIssueForProvider_OtherTracker_LinksThroughEpicTrackerProvider()
+    {
+        var run = CreateDecompositionRun(projectId: "proj-A", issueProviderConfigId: "ip-epic");
+        var templateProvider = SetupScopeCheck(run, "ip-allowed", epicTrackerId: "ip-epic", EnabledTemplate("ip-allowed"));
+
+        var epicConfig = MakeProviderConfig("ip-epic");
+        var epicProvider = new Mock<IIssueProvider>();
+        epicProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        epicProvider.Setup(p => p.AddSubIssueAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "org/repo#1"),
+                "https://example.com/100",
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        _mockFacade.Setup(f => f.GetProviderConfigByIdAsync(
+                "ip-epic", ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(epicConfig);
+        _mockFacade.Setup(f => f.CreateIssueProvider(epicConfig)).Returns(epicProvider.Object);
+
+        var hub = CreateHub();
+        var result = await hub.RequestCreateIssueForProvider(
+            new JobId("job-1"), "ip-allowed", "title", "body", []);
+
+        result.Url.Should().Be("https://example.com/100");
+        epicProvider.Verify(p => p.AddSubIssueAsync(
+            It.Is<IssueIdentifier>(i => i.Value == "org/repo#1"),
+            "https://example.com/100",
+            It.IsAny<CancellationToken>()), Times.Once);
+        templateProvider.Verify(p => p.AddSubIssueAsync(
+            It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RequestCreateIssueForProvider_SameTracker_LinksWithSameProvider()
+    {
+        var run = CreateDecompositionRun(projectId: "proj-A", issueProviderConfigId: "ip-1");
+        var provider = SetupScopeCheck(run, "ip-1", epicTrackerId: "ip-1", EnabledTemplate("ip-1"));
+        provider.Setup(p => p.AddSubIssueAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "org/repo#1"),
+                "https://example.com/100",
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var hub = CreateHub();
+        await hub.RequestCreateIssueForProvider(new JobId("job-1"), "ip-1", "title", "body", []);
+
+        provider.Verify(p => p.AddSubIssueAsync(
+            It.Is<IssueIdentifier>(i => i.Value == "org/repo#1"),
+            "https://example.com/100",
+            It.IsAny<CancellationToken>()), Times.Once);
+        _mockFacade.Verify(f => f.GetProviderConfigByIdAsync(
+            It.IsAny<string>(), ProviderKind.Issue, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RequestCreateIssue_ProviderReturnsFalse_StillReturnsCreatedIssue()
+    {
+        var run = CreateDecompositionRun(issueProviderConfigId: "issue-cfg-1");
+        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(run);
+        var (_, mockProvider) = SetupIssueProvider("issue-cfg-1");
+        var expected = new CreatedIssueResult
+        {
+            Identifier = "org/repo#101",
+            Url = "https://github.com/o/r/issues/101"
+        };
+        mockProvider.Setup(p => p.CreateIssueAsync(
+                "title", "body", It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(expected);
+        mockProvider.Setup(p => p.AddSubIssueAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "org/repo#1"),
+                "https://github.com/o/r/issues/101",
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        var hub = CreateHub();
+        var result = await hub.RequestCreateIssue("job-1", "title", "body", new[] { "enhancement" });
+
+        result.Should().Be(expected);
+        mockProvider.Verify(p => p.AddSubIssueAsync(
+            It.Is<IssueIdentifier>(i => i.Value == "org/repo#1"),
+            "https://github.com/o/r/issues/101",
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task RequestCreateIssue_EmptyUrl_DoesNotLink()
+    {
+        var run = CreateDecompositionRun(issueProviderConfigId: "issue-cfg-1");
+        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(run);
+        var (_, mockProvider) = SetupIssueProvider("issue-cfg-1");
+        var expected = new CreatedIssueResult
+        {
+            Identifier = "org/repo#101",
+            Url = string.Empty
+        };
+        mockProvider.Setup(p => p.CreateIssueAsync(
+                "title", "body", It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(expected);
+
+        var hub = CreateHub();
+        var result = await hub.RequestCreateIssue("job-1", "title", "body", new[] { "enhancement" });
+
+        result.Should().Be(expected);
+        mockProvider.Verify(p => p.AddSubIssueAsync(
+            It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RequestCreateIssueForProvider_EpicConfigMissing_DoesNotLink()
+    {
+        var run = CreateDecompositionRun(projectId: "proj-A", issueProviderConfigId: "ip-epic");
+        var templateProvider = SetupScopeCheck(run, "ip-allowed", epicTrackerId: "ip-epic", EnabledTemplate("ip-allowed"));
+        _mockFacade.Setup(f => f.GetProviderConfigByIdAsync(
+                "ip-epic", ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProviderConfig?)null);
+
+        var hub = CreateHub();
+        var result = await hub.RequestCreateIssueForProvider(
+            new JobId("job-1"), "ip-allowed", "title", "body", []);
+
+        result.Url.Should().Be("https://example.com/100");
+        templateProvider.Verify(p => p.AddSubIssueAsync(
+            It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockFacade.Verify(f => f.GetProviderConfigByIdAsync(
+            "ip-epic", ProviderKind.Issue, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────
 
     private static PipelineRun CreateDecompositionRun(
