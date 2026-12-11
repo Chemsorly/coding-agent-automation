@@ -39,6 +39,18 @@ public static partial class PromptBuilder
     internal const string NoBuildDuringAnalysisRule =
         "Do NOT build the project or run tests. The pipeline is building and testing this workspace at the same time, so your commands would collide with it and their results would not be reliable.";
 
+    /// <summary>Tells the agent that linked issues are optional context and its own issue is the task.</summary>
+    internal const string LinkedIssueContextHint =
+        "Optional, possibly relevant context: issues linked to this one (its parent issue and the issues its description mentions) are in `.agent/linked-issue-*.md`. Read them only if they help. This issue alone is the task: do not implement work that belongs to a linked issue.";
+
+    /// <summary>Added to the analysis prompt after the linked-issue hint.</summary>
+    internal const string LinkedIssueReadinessHint =
+        "Judge whether this issue is ready from its own text; a linked issue is not a reason to set `not_ready`.";
+
+    /// <summary>Added to the acceptance-criteria prompt of an implementation run that has linked issues.</summary>
+    internal const string LinkedIssueAcceptanceCriteriaRule =
+        "Evaluate only the acceptance criteria of `.agent/issue-context.md`. The `.agent/linked-issue-*.md` files are context for this issue; do not evaluate their acceptance criteria.";
+
     // Non-configurable evaluation rules for the acceptance criteria compliance agent (issue #3534 lessons).
     internal const string AcceptanceCriteriaEvaluationRules = """
         ## Evaluation Rules
@@ -110,7 +122,7 @@ public static partial class PromptBuilder
     /// The configurable analysis instructions are prepended, followed by pipeline mechanics.
     /// </summary>
     public static string BuildAnalysisPrompt(string analysisInstructions, IssueDetail issue, ParsedIssue parsed,
-        int imageCount = 0, AnalysisReworkContext? reworkContext = null)
+        int imageCount = 0, AnalysisReworkContext? reworkContext = null, bool hasLinkedIssues = false)
     {
         ArgumentNullException.ThrowIfNull(analysisInstructions);
         ArgumentNullException.ThrowIfNull(issue);
@@ -144,6 +156,13 @@ public static partial class PromptBuilder
         sb.AppendLine();
 
         AppendIssueContext(sb, issue, parsed);
+
+        if (hasLinkedIssues)
+        {
+            sb.AppendLine(LinkedIssueContextHint);
+            sb.AppendLine(LinkedIssueReadinessHint);
+            sb.AppendLine();
+        }
 
         sb.AppendLine($"After writing your analysis to `{AgentWorkspacePaths.AnalysisFilePath}`, also write a structured assessment to `{AgentWorkspacePaths.AnalysisAssessmentFilePath}` with this exact JSON schema:");
         sb.AppendLine();
@@ -245,7 +264,7 @@ public static partial class PromptBuilder
     /// The configurable implementation instructions are prepended, followed by pipeline mechanics.
     /// </summary>
     public static string BuildPrompt(string implementationInstructions, IssueDetail issue, ParsedIssue parsed,
-        int imageCount = 0)
+        int imageCount = 0, bool hasLinkedIssues = false)
     {
         ArgumentNullException.ThrowIfNull(implementationInstructions);
         ArgumentNullException.ThrowIfNull(issue);
@@ -264,6 +283,12 @@ public static partial class PromptBuilder
         sb.AppendLine();
 
         AppendIssueContext(sb, issue, parsed);
+
+        if (hasLinkedIssues)
+        {
+            sb.AppendLine(LinkedIssueContextHint);
+            sb.AppendLine();
+        }
 
         sb.AppendLine("Implement these changes now.");
 
@@ -906,7 +931,7 @@ public static partial class PromptBuilder
     /// Builds the prompt for the acceptance criteria compliance agent.
     /// Instructs the agent to evaluate the implementation and write structured JSON.
     /// </summary>
-    public static string BuildAcceptanceCriteriaPrompt(string instructions)
+    public static string BuildAcceptanceCriteriaPrompt(string instructions, bool linkedIssuesAreContext = false)
     {
         ArgumentNullException.ThrowIfNull(instructions);
 
@@ -919,6 +944,13 @@ public static partial class PromptBuilder
         sb.AppendLine();
         sb.AppendLine(AcceptanceCriteriaEvaluationRules);
         sb.AppendLine();
+
+        if (linkedIssuesAreContext)
+        {
+            sb.AppendLine(LinkedIssueAcceptanceCriteriaRule);
+            sb.AppendLine();
+        }
+
         sb.AppendLine($"Write your assessment to `{AgentWorkspacePaths.AcceptanceCriteriaFilePath}`. Do NOT print results to stdout — only write the JSON file.");
 
         return sb.ToString().TrimEnd();

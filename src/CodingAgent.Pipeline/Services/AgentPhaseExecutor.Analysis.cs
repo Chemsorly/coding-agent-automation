@@ -244,7 +244,8 @@ public partial class AgentPhaseExecutor
         var analysisPrompt = PromptBuilder.BuildAnalysisPrompt(
             config.AnalysisPrompt, context.Issue, context.ParsedIssue,
             imageCount: context.DownloadedImages?.Count ?? 0,
-            reworkContext: reworkContext);
+            reworkContext: reworkContext,
+            hasLinkedIssues: run.LinkedPullRequest is null && run.LinkedIssueContexts is { Count: > 0 });
         _logger.Debug("Pipeline {RunId} analysis prompt:\n{Prompt}", run.RunId, analysisPrompt);
         Activity.Current?.SetTag("pipeline.prompt_length_chars", analysisPrompt.Length);
 

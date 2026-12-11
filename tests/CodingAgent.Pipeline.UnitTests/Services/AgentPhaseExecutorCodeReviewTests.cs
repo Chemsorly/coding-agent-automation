@@ -632,6 +632,88 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
     }
 
     [Fact]
+    public async Task CodeReview_ImplementationRunWithLinkedIssues_AcceptanceCriteriaPromptIncludesRule()
+    {
+        var run = new PipelineRun
+        {
+            RunId = "test-run-impl-linked",
+            IssueIdentifier = "42",
+            IssueTitle = "Test Issue",
+            IssueProviderConfigId = "ip-1",
+            RepoProviderConfigId = "rp-1",
+            WorkspacePath = _workspacePath,
+            RunType = PipelineRunType.Implementation,
+            LinkedIssueContexts =
+            [
+                new LinkedIssueContext
+                {
+                    Identifier = "7",
+                    Title = "Parent issue",
+                    Description = "Parent body",
+                    IsAuthorVerified = true
+                }
+            ]
+        };
+        var prompts = new List<string>();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) => prompts.Add(req.Prompt))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var config = _config with
+        {
+            AcceptanceCriteriaEnabled = true,
+            CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = null }
+        };
+
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config) with { Run = run }, CancellationToken.None, CreateReviewers("AgentA", "AgentB"));
+
+        var acceptancePrompt = prompts.Should()
+            .ContainSingle(p => p.Contains(AgentWorkspacePaths.AcceptanceCriteriaFilePath)).Subject;
+        acceptancePrompt.Should().Contain(PromptBuilder.LinkedIssueAcceptanceCriteriaRule);
+    }
+
+    [Fact]
+    public async Task CodeReview_ReviewRunWithLinkedIssues_AcceptanceCriteriaPromptOmitsRule()
+    {
+        var run = new PipelineRun
+        {
+            RunId = "test-run-review-linked",
+            IssueIdentifier = "42",
+            IssueTitle = "Test PR",
+            IssueProviderConfigId = "rp-1",
+            RepoProviderConfigId = "rp-1",
+            WorkspacePath = _workspacePath,
+            RunType = PipelineRunType.Review,
+            LinkedIssueContexts =
+            [
+                new LinkedIssueContext
+                {
+                    Identifier = "7",
+                    Title = "Parent issue",
+                    Description = "Parent body",
+                    IsAuthorVerified = true
+                }
+            ]
+        };
+        var prompts = new List<string>();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) => prompts.Add(req.Prompt))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var config = _config with
+        {
+            AcceptanceCriteriaEnabled = true,
+            CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = null }
+        };
+
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config) with { Run = run }, CancellationToken.None, CreateReviewers("AgentA", "AgentB"));
+
+        var acceptancePrompt = prompts.Should()
+            .ContainSingle(p => p.Contains(AgentWorkspacePaths.AcceptanceCriteriaFilePath)).Subject;
+        acceptancePrompt.Should().NotContain(PromptBuilder.LinkedIssueAcceptanceCriteriaRule);
+    }
+
+    [Fact]
     public async Task CodeReview_ParallelMode_AcceptanceCriteriaDisabled_DoesNotRunTheCheck()
     {
         _mockAgent.SetupGet(a => a.SupportsParallelExecution).Returns(true);

@@ -558,6 +558,7 @@ All emitted by the agent pod.
 | `GeneratePrDescription` | `pipeline.run_id`, `pipeline.issue` | Agent-generated PR description |
 | `PostReviewFindings` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type` | Posting review findings to PR |
 | `WritePrConversationContext` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type`, `pipeline.comments.total`, `pipeline.comments.unverified` | Writing PR conversation context to workspace |
+| `WriteLinkedIssueContext` | `pipeline.run_id`, `pipeline.issue`, `pipeline.linked_issues.count` | Writing an implementation run's linked issues to the workspace (only when there are any) |
 | `ExtractLinkedIssues` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type`, `pipeline.comments.total`, `pipeline.comments.unverified`, `pipeline.issue.author_verified` | Extracting linked issues from PR |
 | `Decomposition` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type`, `pipeline.comments.total`, `pipeline.comments.unverified`, `pipeline.issue.author_verified` | Sub-issue generation (Phase 2) |
 | `DecompositionAnalysis` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type`, `pipeline.comments.total`, `pipeline.comments.unverified`, `pipeline.issue.author_verified` | Epic analysis (Phase 1) |

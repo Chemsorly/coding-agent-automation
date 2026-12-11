@@ -579,10 +579,18 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### Open issue context: cross-issue awareness to prevent conflicting parallel changes
 <!-- 2026-07-04 -->
-**Rule:** Agents get up to 50 open issues (configurable) as files, so they know about work in flight. Closed issues are not included.
+**Rule:** Decomposition and triage agents get up to 50 open issues (configurable) as files, so they know about work in flight. Closed issues are not included.
 **Why:** Without knowledge of sibling work, parallel agents make conflicting changes, especially within epics; the cap prevents context overload. **Accepting:** recently closed sibling issues are missing.
 **Not:** no cross-issue context; closed issues included; epic siblings only.
 **Revisit when:** agents still make conflicting changes, or recently closed context proves valuable.
+
+### Implementation runs get their linked issues as optional context
+<!-- 2026-12-11 -->
+**Rule:** An implementation run gets, as files, its issue's native parent (where the tracker has one) and the issues its description mentions as `#N` or `GH-N`, at most 5 in total. The analysis and implementation prompts call them optional and say the run's own issue is the task: the agent does not implement a linked issue's scope, and the analysis does not reject an issue because of a linked one.
+**Why:** An issue that is one step of an epic often keeps its intent in the epic, and review runs already read the issues a pull request refers to. The native parent comes first because it works across repositories and does not depend on how the issue text is written.
+**Accepting:** a mention can fetch an unrelated issue (a number in a code sample) and use one of the 5 slots. `owner/repo#N` and issue URLs are not followed. Rework, code review and fix prompts get no hint; the acceptance-criteria check is told to evaluate only the run's own issue.
+**Not:** the 50 open issues that decomposition and triage get; requiring the agent to read the files; letting the agent look issues up through an MCP server (not available for every tracker, and its text is not marked as unverified input).
+**Revisit when:** agents implement a linked issue's scope or reject issues because of a linked one.
 
 ### Brain: runs append, consolidation curates
 <!-- 2026-07-04; 2026-07-25; read-only update 2026-09-29; token scope 2026-10-11 -->

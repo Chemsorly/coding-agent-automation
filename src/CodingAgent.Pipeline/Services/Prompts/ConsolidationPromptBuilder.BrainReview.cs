@@ -43,6 +43,11 @@ public static partial class ConsolidationPromptBuilder
         sb.AppendLine("  \"infrastructureFailures\": 0, \"ciStatusErrors\": 0, \"timeouts\": 0");
         sb.AppendLine("}");
         sb.AppendLine("```");
+        sb.AppendLine("- promoted: a line you added to a skill file that was not in it before this review.");
+        sb.AppendLine("- appended: a line that was already in the skill file, to which you added issue references.");
+        sb.AppendLine("- retired: a line you removed from a skill file.");
+        sb.AppendLine("- missedAgain: a line already in the skill file that you marked missed again.");
+        sb.AppendLine("- Lines you add to review/pending.md go in none of these arrays.");
         sb.AppendLine();
         sb.AppendLine("Do NOT commit. The orchestrator handles git operations.");
         return sb.ToString().TrimEnd();

@@ -414,7 +414,7 @@ public sealed partial class PipelineRun
     /// <summary>Whether the PR's author is on the repository.</summary>
     public bool ReviewPrAuthorVerified { get; init; }
 
-    /// <summary>Pre-fetched linked issue details for review runs.</summary>
+    /// <summary>Pre-fetched linked issue details for review and implementation runs.</summary>
     public IReadOnlyList<LinkedIssueContext>? LinkedIssueContexts { get; init; }
 
     /// <summary>

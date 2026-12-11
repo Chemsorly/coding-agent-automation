@@ -22,6 +22,7 @@ public class PipelineStepFactoryTests
         stepNames.Should().Equal(
             "DetectRework",
             "WritePrConversationContext",
+            "WriteLinkedIssueContext",
             "CreateBranch",
             "VerifyBaseline",
             "AnalyzeCode",
@@ -38,18 +39,19 @@ public class PipelineStepFactoryTests
     {
         var steps = PipelineStepFactory.CreateCoreImplementationSteps();
 
-        steps.Should().HaveCount(11);
+        steps.Should().HaveCount(12);
         steps[0].Should().BeOfType<DetectReworkStep>();
         steps[1].Should().BeOfType<WritePrConversationContextStep>();
-        steps[2].Should().BeOfType<CreateBranchStep>();
-        steps[3].Should().BeOfType<VerifyBaselineStep>();
-        steps[4].Should().BeOfType<AnalyzeCodeStep>();
-        steps[5].Should().BeOfType<AwaitBaselineStep>();
-        steps[6].Should().BeOfType<GenerateCodeStep>();
-        steps[7].Should().BeOfType<CheckDroppedIdentifiersStep>();
-        steps[8].Should().BeOfType<CloneProjectReviewRepositoriesStep>();
-        steps[9].Should().BeOfType<ReviewCodeStep>();
-        steps[10].Should().BeOfType<RunQualityGatesStep>();
+        steps[2].Should().BeOfType<WriteLinkedIssueContextStep>();
+        steps[3].Should().BeOfType<CreateBranchStep>();
+        steps[4].Should().BeOfType<VerifyBaselineStep>();
+        steps[5].Should().BeOfType<AnalyzeCodeStep>();
+        steps[6].Should().BeOfType<AwaitBaselineStep>();
+        steps[7].Should().BeOfType<GenerateCodeStep>();
+        steps[8].Should().BeOfType<CheckDroppedIdentifiersStep>();
+        steps[9].Should().BeOfType<CloneProjectReviewRepositoriesStep>();
+        steps[10].Should().BeOfType<ReviewCodeStep>();
+        steps[11].Should().BeOfType<RunQualityGatesStep>();
     }
 
     [Fact]

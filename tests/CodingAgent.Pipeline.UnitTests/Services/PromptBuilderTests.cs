@@ -245,6 +245,26 @@ public class PromptBuilderTests
         result.Should().Contain("assess what remains to be done");
     }
 
+    [Fact]
+    public void BuildAnalysisPrompt_HasLinkedIssues_ContainsHints()
+    {
+        var result = PromptBuilder.BuildAnalysisPrompt("Instructions", CreateIssue(), CreateParsedIssue(),
+            hasLinkedIssues: true);
+
+        result.Should().Contain(PromptBuilder.LinkedIssueContextHint);
+        result.Should().Contain(PromptBuilder.LinkedIssueReadinessHint);
+    }
+
+    [Fact]
+    public void BuildAnalysisPrompt_NoLinkedIssues_HasNoHint()
+    {
+        var result = PromptBuilder.BuildAnalysisPrompt("Instructions", CreateIssue(), CreateParsedIssue());
+
+        result.Should().NotContain(PromptBuilder.LinkedIssueContextHint);
+        result.Should().NotContain(PromptBuilder.LinkedIssueReadinessHint);
+        result.Should().NotContain("linked-issue-");
+    }
+
     #endregion
 
     #region BuildPrompt
@@ -283,6 +303,25 @@ public class PromptBuilderTests
     {
         var act = () => PromptBuilder.BuildPrompt(null!, CreateIssue(), CreateParsedIssue());
         act.Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    public void BuildPrompt_HasLinkedIssues_ContainsHint()
+    {
+        var result = PromptBuilder.BuildPrompt("Instructions", CreateIssue(), CreateParsedIssue(),
+            hasLinkedIssues: true);
+
+        result.Should().Contain(PromptBuilder.LinkedIssueContextHint);
+        result.Should().NotContain(PromptBuilder.LinkedIssueReadinessHint);
+    }
+
+    [Fact]
+    public void BuildPrompt_NoLinkedIssues_HasNoHint()
+    {
+        var result = PromptBuilder.BuildPrompt("Instructions", CreateIssue(), CreateParsedIssue());
+
+        result.Should().NotContain(PromptBuilder.LinkedIssueContextHint);
+        result.Should().NotContain("linked-issue-");
     }
 
     #endregion
@@ -984,6 +1023,22 @@ public class PromptBuilderTests
             "the evaluation rules should follow the configurable instructions");
         rulesIndex.Should().BeLessThan(outputLineIndex,
             "the output-file line should stay last");
+    }
+
+    [Fact]
+    public void BuildAcceptanceCriteriaPrompt_LinkedIssuesAreContext_ContainsRule()
+    {
+        var result = PromptBuilder.BuildAcceptanceCriteriaPrompt("Evaluate compliance", linkedIssuesAreContext: true);
+
+        result.Should().Contain(PromptBuilder.LinkedIssueAcceptanceCriteriaRule);
+    }
+
+    [Fact]
+    public void BuildAcceptanceCriteriaPrompt_Default_HasNoRule()
+    {
+        var result = PromptBuilder.BuildAcceptanceCriteriaPrompt("Evaluate compliance");
+
+        result.Should().NotContain(PromptBuilder.LinkedIssueAcceptanceCriteriaRule);
     }
 
     [Fact]

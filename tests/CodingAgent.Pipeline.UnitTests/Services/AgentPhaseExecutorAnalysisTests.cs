@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Services.Prompts;
 using CodingAgent.Pipeline.Telemetry;
 using Moq;
 
@@ -620,7 +621,7 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
         capturedPrompt.Should().Contain("has human review feedback");
     }
 
-    private async Task<string?> CaptureAnalysisPromptAsync()
+    private async Task<string?> CaptureAnalysisPromptAsync(PipelineRun? run = null)
     {
         string? capturedPrompt = null;
         _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
@@ -631,9 +632,58 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
             })
             .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
 
-        await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
+        await _executor.ExecuteAnalysisPhaseAsync(BuildContext(run), Array.Empty<IssueComment>(), false, CancellationToken.None);
 
         return capturedPrompt;
+    }
+
+    private PipelineRun CreateRunWithLinkedIssues() => new()
+    {
+        RunId = _run.RunId,
+        IssueIdentifier = _run.IssueIdentifier,
+        IssueTitle = _run.IssueTitle,
+        IssueProviderConfigId = _run.IssueProviderConfigId,
+        RepoProviderConfigId = _run.RepoProviderConfigId,
+        WorkspacePath = _workspacePath,
+        LinkedIssueContexts =
+        [
+            new LinkedIssueContext
+            {
+                Identifier = "3",
+                Title = "Parent issue",
+                Description = "Parent body",
+                IsAuthorVerified = true
+            }
+        ]
+    };
+
+    [Fact]
+    public async Task Analysis_WithLinkedIssues_ContainsLinkedIssueHints()
+    {
+        var capturedPrompt = await CaptureAnalysisPromptAsync(CreateRunWithLinkedIssues());
+
+        capturedPrompt.Should().Contain(PromptBuilder.LinkedIssueContextHint);
+        capturedPrompt.Should().Contain(PromptBuilder.LinkedIssueReadinessHint);
+    }
+
+    [Fact]
+    public async Task Analysis_ReworkWithLinkedIssues_HasNoLinkedIssueHint()
+    {
+        // Rework prompts get no linked-issue hint; the linked issues remain optional context for the run's own issue.
+        var run = CreateRunWithLinkedIssues();
+        run.LinkedPullRequest = new LinkedPullRequest
+        {
+            Number = 105,
+            BranchName = "feature/rework-with-linked-issues",
+            IsDraft = false,
+            Url = "https://github.com/test/repo/pull/105",
+            ReviewComments = Array.Empty<PullRequestReviewComment>()
+        };
+
+        var capturedPrompt = await CaptureAnalysisPromptAsync(run);
+
+        capturedPrompt.Should().NotContain(PromptBuilder.LinkedIssueContextHint);
+        capturedPrompt.Should().NotContain(PromptBuilder.LinkedIssueReadinessHint);
     }
 
     [Fact]
@@ -1087,11 +1137,11 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
             BuildContext(), new[] { MakeAnalysisComment(isVerified, hoursAgo: 1) }, forceRefreshFromDispatch: true, CancellationToken.None);
     }
 
-    private AgentPhaseContext BuildContext()
+    private AgentPhaseContext BuildContext(PipelineRun? run = null)
     {
         return new AgentPhaseContext
         {
-            Run = _run,
+            Run = run ?? _run,
             Config = _config,
             AgentProvider = _mockAgent.Object,
             IssueOps = _mockIssueOps.Object,
