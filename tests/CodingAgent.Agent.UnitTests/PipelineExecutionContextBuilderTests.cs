@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using CodingAgent.Agent;
 using CodingAgent.Infrastructure;
 using CodingAgent.Pipeline;
+using CodingAgent.Pipeline.Brain;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
@@ -1060,6 +1061,52 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
             .WithMessage("*PullRequestFinalizationService*");
 
         await result.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task CreateStepContext_RewriteBrainInbox_WritesInboxThroughProvider()
+    {
+        SetupReporterFactory();
+        var mockBrainService = new Mock<IBrainUpdateService>();
+        mockBrainService
+            .Setup(s => s.WriteInboxFileAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<IRepositoryProvider>(), It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .ReturnsAsync(new BrainSyncResult { Success = true, FilesCommitted = 1, CommitSha = "sha1" });
+        var builder = CreateBuilder(brainUpdateService: mockBrainService.Object);
+
+        var mockRepo = new Mock<IRepositoryProvider>();
+        mockRepo.Setup(r => r.RepositoryFullName).Returns("test/repo");
+        var mockAgent = new Mock<IAgentProvider>();
+        mockAgent.Setup(a => a.PipelineInjectedPaths).Returns(Array.Empty<string>());
+        var mockBrainProvider = new Mock<IRepositoryProvider>();
+
+        var job = CreateTestJob();
+        var config = new PipelineConfiguration();
+        var proxy = new OrchestratorProxy(_connection, "job-123");
+
+        var result = await builder.Build(
+            job, config, mockRepo.Object, mockAgent.Object, mockBrainProvider.Object, null,
+            proxy, _connection, _batcher, null, CancellationToken.None);
+
+        try
+        {
+            var stepCtx = builder.CreateStepContext(
+                result.ExecutionContext, result.Reporter, CancellationToken.None);
+            result.Run.BrainInboxFile = BrainLayout.InboxFileName(
+                DateOnly.FromDateTime(DateTime.UtcNow), result.Run.RunId);
+
+            await stepCtx.Callbacks.RewriteBrainInbox(result.Run, CancellationToken.None);
+
+            mockBrainService.Verify(s => s.WriteInboxFileAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<IRepositoryProvider>(), It.IsAny<CancellationToken>(), It.IsAny<int>()),
+                Times.Once);
+        }
+        finally
+        {
+            await result.DisposeAsync();
+        }
     }
 
     private sealed class NoOpHandler : HttpMessageHandler
