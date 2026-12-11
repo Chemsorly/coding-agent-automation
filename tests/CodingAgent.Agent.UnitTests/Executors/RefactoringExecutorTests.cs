@@ -3404,16 +3404,13 @@ public class RefactoringExecutorTests : IDisposable
             _mockIssueProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
 
         // Assert — Warning noting partial failure was logged.
-        // Production call: Logger.Warning("{FailCount}/{TotalCount} Phase 1 agents failed in run {RunId}, ...",
-        //     phase1Failures.Count, phase1Results.Length, job.JobId)
-        // Types: (int, int, string) → resolves to Warning<int,int,string>(string, int, int, string).
-        // Must use It.IsAny<int>() — not It.IsAny<object>() — to select the same generic overload.
+        // Production call: Logger.Warning("{FailCount}/{TotalCount} {PhaseName} agents failed in run {RunId}, ...",
+        //     failures.Count, results.Length, phaseName, job.JobId)
+        // Types: (int, int, string, string) → resolves to Warning(string, params object?[]).
         _mockLogger.Verify(
             l => l.Warning(
-                It.Is<string>(s => s.Contains("Phase 1 agents failed")),
-                It.IsAny<int>(),      // FailCount
-                It.IsAny<int>(),      // TotalCount
-                It.IsAny<string>()), // jobId
+                "{FailCount}/{TotalCount} {PhaseName} agents failed in run {RunId}, continuing with partial results",
+                It.Is<object?[]>(a => a.Length == 4 && (string?)a[2] == "Phase 1")),
             Times.Once);
 
         // Phase 2b was reached: the abort path (all Phase 1 failed) would produce only 5 calls
@@ -3791,14 +3788,13 @@ public class RefactoringExecutorTests : IDisposable
             _mockIssueProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
 
         // Assert — Warning noting partial Phase 2a failure was logged.
-        // Production call: Logger.Warning("{FailCount}/{TotalCount} Phase 2a scoring agents failed in run {RunId}, ...",
-        //     phase2aFailures.Count, phase2aResults.Length, job.JobId)
+        // Production call: Logger.Warning("{FailCount}/{TotalCount} {PhaseName} agents failed in run {RunId}, ...",
+        //     failures.Count, results.Length, phaseName, job.JobId)
+        // Types: (int, int, string, string) → resolves to Warning(string, params object?[]).
         _mockLogger.Verify(
             l => l.Warning(
-                It.Is<string>(s => s.Contains("Phase 2a scoring agents failed")),
-                It.IsAny<int>(),       // FailCount
-                It.IsAny<int>(),       // TotalCount
-                It.IsAny<string>()),   // jobId
+                "{FailCount}/{TotalCount} {PhaseName} agents failed in run {RunId}, continuing with partial results",
+                It.Is<object?[]>(a => a.Length == 4 && (string?)a[2] == "Phase 2a scoring")),
             Times.Once);
 
         // Phase 2b was reached: all 10 calls dispatched
