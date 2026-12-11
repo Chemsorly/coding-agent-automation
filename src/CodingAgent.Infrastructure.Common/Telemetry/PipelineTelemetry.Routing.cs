@@ -53,7 +53,7 @@ public static partial class PipelineTelemetry
 
     /// <summary>
     /// Counter: linked issues successfully resolved during dispatch enrichment.
-    /// Tags: source (closing_keyword | issue_url).
+    /// Tags: source (closing_keyword | issue_url | parent | issue_body).
     /// </summary>
     public static readonly Counter<long> DispatchLinkedIssuesResolved;
 
@@ -142,6 +142,10 @@ public static partial class PipelineTelemetry
         public const string ClosingKeyword = "closing_keyword";
         /// <summary>Issue reference resolved via direct URL in issue body.</summary>
         public const string IssueUrl = "issue_url";
+        /// <summary>Linked issue is the implementation run's native parent issue (<c>GetParentIssueAsync</c>).</summary>
+        public const string Parent = "parent";
+        /// <summary>Linked issue is mentioned as <c>#N</c> or <c>GH-N</c> in the implementation run's issue description.</summary>
+        public const string IssueBody = "issue_body";
     }
 
     internal static class LoopDecisions

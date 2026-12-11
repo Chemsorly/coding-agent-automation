@@ -127,6 +127,49 @@ public class IssueReferenceParserTests
         results.Should().ContainSingle().Which.Should().Be("5");
     }
 
+    // ─── ParseMentionedIssueNumbersInOrder (appearance order, #N / GH-N) ─────────
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void ParseMentionedIssueNumbersInOrder_NullOrWhitespace_ReturnsEmpty(string? text)
+    {
+        var results = IssueReferenceParser.ParseMentionedIssueNumbersInOrder(text);
+        results.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ParseMentionedIssueNumbersInOrder_MixedForms_ReturnsAppearanceOrder()
+    {
+        var results = IssueReferenceParser.ParseMentionedIssueNumbersInOrder(
+            "GH-7 first, then #12, then Closes #3");
+        results.Should().Equal("7", "12", "3");
+    }
+
+    [Fact]
+    public void ParseMentionedIssueNumbersInOrder_Duplicates_KeepsFirstOccurrence()
+    {
+        var results = IssueReferenceParser.ParseMentionedIssueNumbersInOrder(
+            "#5 and GH-9 and #5 again and gh-9");
+        results.Should().Equal("5", "9");
+    }
+
+    [Fact]
+    public void ParseMentionedIssueNumbersInOrder_CrossRepoAndUrls_AreIgnored()
+    {
+        var results = IssueReferenceParser.ParseMentionedIssueNumbersInOrder(
+            "other/repo#5 https://github.com/o/r/issues/6 #8");
+        results.Should().Equal("8");
+    }
+
+    [Fact]
+    public void ParseMentionedIssueNumbersInOrder_HtmlEntity_IsIgnored()
+    {
+        var results = IssueReferenceParser.ParseMentionedIssueNumbersInOrder("it&#39;s fine");
+        results.Should().BeEmpty();
+    }
+
     // ─── ParseAllClosingKeywords (GitHub + GitLab closing keyword forms) ─────────
 
     [Fact]

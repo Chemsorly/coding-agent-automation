@@ -124,7 +124,7 @@ public record JobDistributionRequest
     /// <summary>W3C trace context (traceparent, tracestate) for distributed tracing.</summary>
     public Dictionary<string, string>? TraceContext { get; init; }
 
-    /// <summary>Pre-fetched linked issue contexts for PR review runs.</summary>
+    /// <summary>Pre-fetched linked issue contexts: the issues a reviewed pull request refers to, or an implementation run's parent and mentioned issues.</summary>
     public IReadOnlyList<LinkedIssueContext>? LinkedIssueContexts { get; init; }
 
     // --- Review-specific ---

@@ -414,6 +414,13 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** auto-approval after a clean review (possible later); fully autonomous decomposition; a limit of 5 (fragments the work) or 20 and more (no evidence).
 **Revisit when:** outcomes from 50 or more sub-issues show errors rising with file count, or auto-approval is built.
 
+### Sub-issues are linked to their epic natively where the platform supports it
+<!-- 2026-12-11 -->
+**Rule:** After phase 2 creates a sub-issue, the hub links it to the epic as a native sub-issue when the epic's provider supports it (GitHub), also across repositories. The link is best-effort: a failure is logged and never fails or repeats the creation. Only decomposition runs link.
+**Why:** The epic then shows its children and their progress, and an implementation run finds its epic through the native parent link instead of the issue text.
+**Accepting:** on GitLab, or when the link fails, the sub-issue has no native parent; the `Depends on` lines and the summary comment on the epic still list the work. A run dispatched in the second between create and link does not see its parent.
+**Not:** a new hub method in which the agent names the parent; text such as "Part of #N" in the sub-issue body.
+
 ### Triage: project-wide investigation, issues created by a person in the app
 <!-- 2026-10-10 -->
 **Rule:** A triage run has the project's scope wherever the report came from: it reads every enabled repository of the project (the executor's writable, the others read-only clones), lists the issues of every enabled tracker, and its drafts may target any enabled repository. The agent only reports; it never creates issues (the hub refuses it). A person with `operator` on the triage's project reviews, edits and creates the drafts in the app, one by one or together, and the API creates them in the tracker of each draft's repository. Label triages are approved in the app too; there is no approval label.

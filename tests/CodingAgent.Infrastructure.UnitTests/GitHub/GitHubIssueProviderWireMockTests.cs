@@ -672,4 +672,95 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
         result.HasMore.Should().BeFalse();
         result.Items.Should().HaveCount(5);
     }
+
+    // --- Sub-issues ---
+
+    [Fact]
+    public async Task AddSubIssueAsync_PostsSubIssueIdToParent()
+    {
+        StubGet(ApiPath($"/repos/{Owner}/other-repo/issues/12"),
+            new
+            {
+                id = 9876543210L,
+                number = 12,
+                title = "Sub",
+                body = "B",
+                state = "open",
+                user = new { login = "testuser", id = 1 },
+                author_association = "MEMBER",
+                labels = Array.Empty<object>(),
+                created_at = "2026-01-01T00:00:00Z",
+                updated_at = "2026-01-01T00:00:00Z"
+            });
+        StubPost(ApiPath($"/repos/{Owner}/{Repo}/issues/7/sub_issues"), new { }, 201);
+
+        await using var provider = CreateProvider();
+        var result = await provider.AddSubIssueAsync(
+            "7", $"https://github.com/{Owner}/other-repo/issues/12", CancellationToken.None);
+
+        result.Should().BeTrue();
+        GetRequestBody(ApiPath($"/repos/{Owner}/{Repo}/issues/7/sub_issues"))
+            .Should().Contain("\"sub_issue_id\":9876543210");
+    }
+
+    [Fact]
+    public async Task AddSubIssueAsync_NotAnIssueUrl_ReturnsFalseWithoutRequests()
+    {
+        await using var provider = CreateProvider();
+
+        var result = await provider.AddSubIssueAsync(
+            "7", "https://github.com/o/r/pull/12", CancellationToken.None);
+
+        result.Should().BeFalse();
+        Server.LogEntries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AddSubIssueAsync_PostRejected_Throws()
+    {
+        StubGet(ApiPath($"/repos/{Owner}/other-repo/issues/12"),
+            new
+            {
+                id = 9876543210L,
+                number = 12,
+                title = "Sub",
+                body = "B",
+                state = "open",
+                user = new { login = "testuser", id = 1 },
+                author_association = "MEMBER",
+                labels = Array.Empty<object>(),
+                created_at = "2026-01-01T00:00:00Z",
+                updated_at = "2026-01-01T00:00:00Z"
+            });
+        StubPost(ApiPath($"/repos/{Owner}/{Repo}/issues/7/sub_issues"),
+            new { message = "Validation Failed" }, 422);
+
+        await using var provider = CreateProvider();
+        await provider.Invoking(p => p.AddSubIssueAsync(
+                "7", $"https://github.com/{Owner}/other-repo/issues/12", CancellationToken.None))
+            .Should().ThrowAsync<ApiValidationException>();
+    }
+
+    [Theory]
+    [InlineData("https://github.com/o/r/issues/12", true, "o", "r", 12)]
+    [InlineData("https://ghe.example.com/o/r/issues/5", true, "o", "r", 5)]
+    [InlineData("https://github.com/o/r/pull/12", false, "", "", 0)]
+    [InlineData("https://github.com/o/r/issues/abc", false, "", "", 0)]
+    [InlineData("https://github.com/o/r/issues/0", false, "", "", 0)]
+    [InlineData("not a url", false, "", "", 0)]
+    [InlineData("https://github.com/o/r/issues/12/extra", false, "", "", 0)]
+    [InlineData("https://gitlab.example.com/g/p/-/issues/5", false, "", "", 0)]
+    public void TryParseIssueHtmlUrl_ParsesOnlyIssueUrls(
+        string url, bool expected, string owner, string repo, int number)
+    {
+        var parsed = GitHubIssueProvider.TryParseIssueHtmlUrl(url, out var o, out var r, out var n);
+
+        parsed.Should().Be(expected);
+        if (expected)
+        {
+            o.Should().Be(owner);
+            r.Should().Be(repo);
+            n.Should().Be(number);
+        }
+    }
 }

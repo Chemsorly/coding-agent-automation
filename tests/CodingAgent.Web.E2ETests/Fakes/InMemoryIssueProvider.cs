@@ -57,12 +57,14 @@ public sealed class InMemoryIssueProvider : IIssueProvider
     {
         Issues.Clear();
         CreatedIssues.Clear();
+        AddedSubIssues.Clear();
         PostedComments.Clear();
         LabelChanges.Clear();
         UpdatedComments.Clear();
         _comments.Clear();
         _nextCommentId = 5_000_000_000L;
         ShouldFail = false;
+        AddSubIssueShouldFail = false;
         InitializeShouldFail = false;
         EnsureAgentLabelsCallCount = 0;
         ClosedIssueIdentifiers.Clear();
@@ -220,6 +222,19 @@ public sealed class InMemoryIssueProvider : IIssueProvider
     }
 
     public List<(string Title, string Body, IReadOnlyList<string>? Labels)> CreatedIssues { get; } = new();
+
+    /// <summary>Native sub-issue links made through <see cref="AddSubIssueAsync"/>.</summary>
+    public List<(string ParentIdentifier, string SubIssueUrl)> AddedSubIssues { get; } = new();
+
+    /// <summary>When true, <see cref="AddSubIssueAsync"/> throws, like a platform that refuses the link.</summary>
+    public bool AddSubIssueShouldFail { get; set; }
+
+    public Task<bool> AddSubIssueAsync(IssueIdentifier parentIdentifier, string subIssueUrl, CancellationToken ct)
+    {
+        if (AddSubIssueShouldFail) throw new InvalidOperationException("Fake sub-issue link failure");
+        AddedSubIssues.Add((parentIdentifier.Value, subIssueUrl));
+        return Task.FromResult(true);
+    }
 
     public Task<CreatedIssueResult> CreateIssueAsync(string title, string body, IReadOnlyList<string>? labels, CancellationToken ct)
     {
