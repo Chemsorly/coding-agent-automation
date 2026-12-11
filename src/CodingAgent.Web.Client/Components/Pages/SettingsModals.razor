@@ -32,18 +32,18 @@
 {
     <div class="modal-overlay" @onclick="DismissRelatedProvidersModal" @onkeydown="HandleModalKeyDown">
         <div class="modal-card" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-labelledby="related-providers-title">
-            <h3 id="related-providers-title">Create Related Providers</h3>
+            <h3 id="related-providers-title">Create related connections</h3>
             <p class="modal-description">
-                The same credentials can be used for other provider types.
-                Select which providers to create for <strong>@(_relatedModalProviderType == "GitLab" ? $"project {_relatedModalOwner}" : $"{_relatedModalOwner}/{_relatedModalRepo}")</strong>:
+                The same credentials can be used for the other connection kinds.
+                Select which connections to create for <strong>@(_relatedModalProviderType == "GitLab" ? $"project {_relatedModalOwner}" : $"{_relatedModalOwner}/{_relatedModalRepo}")</strong>:
             </p>
-            <p class="modal-hint">Note: providers are created using the already-validated credentials. Verify that your @(_relatedModalProviderType == "GitLab" ? "access token" : "GitHub App") has the required permissions for each provider type.</p>
+            <p class="modal-hint">Note: connections are created using the already-validated credentials. Verify that your @(_relatedModalProviderType == "GitLab" ? "access token" : "GitHub App") has the required permissions for each of them.</p>
             @foreach (var item in _relatedModalItems)
             {
                 <div class="form-group form-checkbox">
                     <label>
                         <input type="checkbox" @bind="item.Selected" />
-                        @item.Kind Provider
+                        @ConnectionNames.Capitalized(item.Kind)
                     </label>
                 </div>
                 @if (item.Kind == ProviderKind.Repository && item.Selected)

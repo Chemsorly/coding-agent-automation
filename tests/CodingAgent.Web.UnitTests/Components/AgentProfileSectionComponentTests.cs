@@ -50,7 +50,7 @@ public class AgentProfileSectionComponentTests : BunitContext
         Render<AgentProfileSection>(p => p.Add(s => s.ConfigClient, _client.Object));
 
     private static void OpenAddForm(IRenderedComponent<AgentProfileSection> cut) =>
-        cut.FindAll("button").First(b => b.TextContent.Contains("Add Agent Profile")).Click();
+        cut.FindAll("button").First(b => b.TextContent.Contains("Add agent profile")).Click();
 
     [Fact]
     public void WhenNoProfiles_ShowsTheEmptyMessage()
@@ -58,7 +58,7 @@ public class AgentProfileSectionComponentTests : BunitContext
         var cut = RenderSection();
 
         cut.Find("h2").TextContent.Should().Be("Profiles");
-        cut.Markup.Should().Contain("No agent profiles configured").And.Contain("+ Add Agent Profile");
+        cut.Markup.Should().Contain("No agent profiles configured").And.Contain("+ Add agent profile");
     }
 
     [Fact]
@@ -69,7 +69,7 @@ public class AgentProfileSectionComponentTests : BunitContext
 
         var cut = RenderSection();
 
-        cut.Markup.Should().Contain("Loading…").And.NotContain("No agent profiles configured").And.NotContain("+ Add Agent Profile");
+        cut.Markup.Should().Contain("Loading…").And.NotContain("No agent profiles configured").And.NotContain("+ Add agent profile");
     }
 
     [Fact]
@@ -84,7 +84,7 @@ public class AgentProfileSectionComponentTests : BunitContext
             .Add(s => s.OnShowStatus, Microsoft.AspNetCore.Components.EventCallback.Factory.Create<(string, bool)>(this, v => statuses.Add(v))));
 
         cut.Find("[data-testid='agent-profiles-load-error']").TextContent.Should().Be("Failed to load the agent profiles: boom");
-        cut.Markup.Should().NotContain("No agent profiles configured").And.NotContain("+ Add Agent Profile");
+        cut.Markup.Should().NotContain("No agent profiles configured").And.NotContain("+ Add agent profile");
         statuses.Should().BeEmpty();
     }
 

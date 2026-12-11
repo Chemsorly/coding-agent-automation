@@ -81,7 +81,7 @@
         var formTool = AgentToolCatalog.Find(TemplateOf(_form.JobTemplate)?.Tool);
         <div class="provider-form-row" style="margin-top: 12px;">
         <div class="provider-form">
-            <h3>@(_editingProfile != null ? "Edit" : "Create") Agent Profile</h3>
+            <h3>@(_editingProfile != null ? "Edit" : "Add") agent profile</h3>
 
             @if (!string.IsNullOrEmpty(_formError))
             {
@@ -290,7 +290,7 @@
     }
     else if (_loaded)
     {
-        <button class="btn-add" style="margin-top: 12px;" @onclick="ShowAddForm">+ Add Agent Profile</button>
+        <button class="btn-add" style="margin-top: 12px;" @onclick="ShowAddForm">+ Add agent profile</button>
     }
 
     @if (_showDeleteConfirm && _deletingProfile != null)

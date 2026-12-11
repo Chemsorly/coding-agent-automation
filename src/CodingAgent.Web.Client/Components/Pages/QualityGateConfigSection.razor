@@ -17,7 +17,7 @@
     }
     else if (_configs.Count == 0)
     {
-        <div class="monitoring-empty">No quality gate configurations. The migration service will create a default on next startup, or create one manually.</div>
+        <div class="monitoring-empty">No quality gates yet. A default one is created on the next start, or add one here.</div>
     }
     else
     {
@@ -76,7 +76,7 @@
     @if (_showForm)
     {
         <div class="provider-form" style="margin-top: 12px;">
-            <h3>@(_editingConfig != null ? "Edit" : "Create") Quality Gate Configuration</h3>
+            <h3>@(_editingConfig != null ? "Edit" : "Add") quality gate</h3>
 
             @if (!string.IsNullOrEmpty(_formError))
             {
@@ -145,7 +145,7 @@
     }
     else if (_loaded)
     {
-        <button class="btn-add" style="margin-top: 12px;" @onclick="ShowAddForm">+ Add Quality Gate Configuration</button>
+        <button class="btn-add" style="margin-top: 12px;" @onclick="ShowAddForm">+ Add quality gate</button>
     }
 
     @if (_showDeleteConfirm && _deletingConfig != null)

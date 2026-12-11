@@ -38,7 +38,7 @@ public class ReviewerConfigSectionComponentTests : BunitContext
     {
         var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        Assert.Contains("No reviewer configurations", cut.Markup);
+        Assert.Contains("No reviewers yet", cut.Markup);
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public class ReviewerConfigSectionComponentTests : BunitContext
     {
         var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        Assert.Contains("Add Reviewer Configuration", cut.Markup);
+        Assert.Contains("Add reviewer", cut.Markup);
     }
 
     [Fact]
@@ -58,8 +58,8 @@ public class ReviewerConfigSectionComponentTests : BunitContext
         var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
         Assert.Contains("Loading…", cut.Markup);
-        Assert.DoesNotContain("No reviewer configurations", cut.Markup);
-        Assert.DoesNotContain("+ Add Reviewer Configuration", cut.Markup);
+        Assert.DoesNotContain("No reviewers yet", cut.Markup);
+        Assert.DoesNotContain("+ Add reviewer", cut.Markup);
     }
 
     // TODO [WARNING] This test does not wire OnShowStatus, so it does not record whether a failed first load reports a status (Requirement 3 says it must not; the section still does). Assert the chosen behaviour once the owner decides.
@@ -72,8 +72,8 @@ public class ReviewerConfigSectionComponentTests : BunitContext
         var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
         Assert.Equal("Failed to load the reviewer configurations: boom", cut.Find("[data-testid='reviewer-configs-load-error']").TextContent);
-        Assert.DoesNotContain("No reviewer configurations", cut.Markup);
-        Assert.DoesNotContain("+ Add Reviewer Configuration", cut.Markup);
+        Assert.DoesNotContain("No reviewers yet", cut.Markup);
+        Assert.DoesNotContain("+ Add reviewer", cut.Markup);
     }
 
     // ═══ Table Rendering ═══
@@ -184,10 +184,10 @@ public class ReviewerConfigSectionComponentTests : BunitContext
     {
         var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add Reviewer"));
+        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add reviewer"));
         await addBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
-        Assert.Contains("Create", cut.Markup);
+        Assert.Contains(cut.FindAll("h3"), h => h.TextContent == "Add reviewer");
         Assert.Contains("Display Name", cut.Markup);
         Assert.Contains("Match Labels", cut.Markup);
         Assert.Contains("Agent Name", cut.Markup);
@@ -199,7 +199,7 @@ public class ReviewerConfigSectionComponentTests : BunitContext
     {
         var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add Reviewer"));
+        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add reviewer"));
         await addBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
         var saveBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Save"));
@@ -213,7 +213,7 @@ public class ReviewerConfigSectionComponentTests : BunitContext
     {
         var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add Reviewer"));
+        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add reviewer"));
         await addBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
         Assert.Contains("Display Name", cut.Markup);
@@ -234,7 +234,7 @@ public class ReviewerConfigSectionComponentTests : BunitContext
 
         var cut = Render<ReviewerConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add Reviewer"));
+        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add reviewer"));
         await addBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
         // Fill in the form
@@ -265,7 +265,7 @@ public class ReviewerConfigSectionComponentTests : BunitContext
             .Add(s => s.ConfigClient, _mockStore.Object)
             .Add(s => s.OnShowStatus, EventCallback.Factory.Create<(string, bool)>(this, v => status = v)));
 
-        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add Reviewer"));
+        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add reviewer"));
         await addBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
         // Fill form

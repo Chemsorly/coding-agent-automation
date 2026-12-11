@@ -34,20 +34,20 @@ public class GitHubAppProviderFormComponentTests : BunitContext
     public void RendersAddTitle_WhenNotEditing()
     {
         var cut = Render<GitHubAppProviderForm>(p => p
-            .Add(s => s.SectionTitle, "Issue Provider")
+            .Add(s => s.SectionTitle, "issue tracker")
             .Add(s => s.IsEditing, false));
 
-        Assert.Contains("Add Issue Provider", cut.Markup);
+        Assert.Contains("Add issue tracker", cut.Markup);
     }
 
     [Fact]
     public void RendersEditTitle_WhenEditing()
     {
         var cut = Render<GitHubAppProviderForm>(p => p
-            .Add(s => s.SectionTitle, "Issue Provider")
+            .Add(s => s.SectionTitle, "issue tracker")
             .Add(s => s.IsEditing, true));
 
-        Assert.Contains("Edit Issue Provider", cut.Markup);
+        Assert.Contains("Edit issue tracker", cut.Markup);
     }
 
     [Fact]

@@ -96,7 +96,7 @@ public class SettingsPageComponentTests : BunitContext
         var component = Render<Settings>();
 
         // Default section is Issue trackers — its add button is visible
-        Assert.Contains("+ Add Issue Provider", component.Markup);
+        Assert.Contains("+ Add issue tracker", component.Markup);
     }
 
     [Fact]
@@ -137,12 +137,12 @@ public class SettingsPageComponentTests : BunitContext
     {
         var component = Render<Settings>();
 
-        // Click the "Add Issue Provider" button
-        var addButton = component.FindAll(".btn-add").First(b => b.TextContent.Contains("Issue"));
+        // Click the "Add issue tracker" button
+        var addButton = component.FindAll(".btn-add").First(b => b.TextContent.Contains("issue tracker"));
         addButton.Click();
 
         // Form should now be visible
-        Assert.Contains("Add Issue Provider", component.Markup);
+        Assert.Contains("Add issue tracker", component.Markup);
         Assert.Contains("Display Name", component.Markup);
         Assert.Contains("API URL", component.Markup);
         Assert.Contains("Client ID", component.Markup);
@@ -161,10 +161,10 @@ public class SettingsPageComponentTests : BunitContext
 
         var component = Render<Settings>();
 
-        var addButton = component.FindAll(".btn-add").First(b => b.TextContent.Contains("Repository"));
+        var addButton = component.FindAll(".btn-add").First(b => b.TextContent.Contains("repository"));
         addButton.Click();
 
-        Assert.Contains("Add Repository Provider", component.Markup);
+        Assert.Contains("Add repository", component.Markup);
         Assert.Contains("Base Branch", component.Markup);
     }
 
@@ -178,7 +178,7 @@ public class SettingsPageComponentTests : BunitContext
         var component = Render<Settings>();
 
         Assert.EndsWith($"section={SettingsNodes.AgentProfiles}", component.Find("a[aria-current='page']").GetAttribute("href"));
-        Assert.Contains("+ Add Agent Profile", component.Markup);
+        Assert.Contains("+ Add agent profile", component.Markup);
         Assert.DoesNotContain("Add Agent Provider", component.Markup);
     }
 
@@ -283,16 +283,16 @@ public class SettingsPageComponentTests : BunitContext
         var component = Render<Settings>();
 
         // Open the form
-        var addButton = component.FindAll(".btn-add").First(b => b.TextContent.Contains("Issue"));
+        var addButton = component.FindAll(".btn-add").First(b => b.TextContent.Contains("issue tracker"));
         addButton.Click();
-        Assert.Contains("Add Issue Provider", component.Markup);
+        Assert.Contains("Add issue tracker", component.Markup);
 
         // Click cancel
         var cancelButton = component.Find(".btn-cancel");
         cancelButton.Click();
 
         // Form should be hidden, add button visible again
-        Assert.Contains("+ Add Issue Provider", component.Markup);
+        Assert.Contains("+ Add issue tracker", component.Markup);
     }
 
     [Fact]
@@ -339,7 +339,7 @@ public class SettingsPageComponentTests : BunitContext
     {
         var component = Render<Settings>();
 
-        Assert.DoesNotContain("Create Related Providers", component.Markup);
+        Assert.DoesNotContain("Create related connections", component.Markup);
         Assert.DoesNotContain("modal-overlay", component.Markup);
     }
 
@@ -357,7 +357,7 @@ public class SettingsPageComponentTests : BunitContext
         Assert.Contains("Repositories", component.Markup);
         Assert.Contains(">CI<", component.Markup);
         Assert.DoesNotContain("modal-overlay", component.Markup);
-        Assert.DoesNotContain("Create Related Providers", component.Markup);
+        Assert.DoesNotContain("Create related connections", component.Markup);
     }
 
     [Fact]
@@ -463,8 +463,8 @@ public class SettingsPageComponentTests : BunitContext
         var component = Render<Settings>();
 
         // The Pipeline provider section should be shown, not the default Issue provider section
-        Assert.Contains("Pipeline Provider", component.Markup);
-        Assert.DoesNotContain("+ Add Issue Provider", component.Markup);
+        Assert.Contains("+ Add CI connection", component.Markup);
+        Assert.DoesNotContain("+ Add issue tracker", component.Markup);
     }
 
     [Fact]
@@ -483,7 +483,7 @@ public class SettingsPageComponentTests : BunitContext
         nav.NavigateTo($"http://localhost/settings?section={SettingsNodes.ProvidersRepository}");
 
         // Assert: the displayed section has updated on the same component instance
-        Assert.Contains("Repository Provider", component.Markup);
+        Assert.Contains("+ Add repository", component.Markup);
     }
 
     [Fact]
@@ -521,11 +521,11 @@ public class SettingsPageComponentTests : BunitContext
         var nav = Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
         nav.NavigateTo($"http://localhost/settings?section={SettingsNodes.ProvidersRepository}");
         var component = Render<Settings>();
-        Assert.Contains("Repository Provider", component.Markup);
+        Assert.Contains("+ Add repository", component.Markup);
 
         nav.NavigateTo("http://localhost/settings");
 
-        Assert.Contains("+ Add Issue Provider", component.Markup);
+        Assert.Contains("+ Add issue tracker", component.Markup);
         var active = Assert.Single(component.FindAll("a.tree-node.active"));
         Assert.Equal("Issue trackers", active.TextContent.Trim());
     }

@@ -40,7 +40,7 @@ public class ProviderSectionComponentTests : BunitContext
             .Add(s => s.Providers, new List<ProviderConfig>())
             .Add(s => s.ProviderClient, _mockStore.Object));
 
-        Assert.Contains("+ Add Repository Provider", cut.Markup);
+        Assert.Contains("+ Add repository", cut.Markup);
     }
 
     [Fact]
@@ -196,7 +196,7 @@ public class ProviderSectionComponentTests : BunitContext
         var addButton = cut.Find(".btn-add");
         addButton.Click();
 
-        Assert.DoesNotContain("+ Add Repository Provider", cut.Markup);
+        Assert.DoesNotContain("+ Add repository", cut.Markup);
     }
 
     [Fact]
@@ -210,7 +210,7 @@ public class ProviderSectionComponentTests : BunitContext
         Assert.Contains("Display Name", cut.Markup);
 
         cut.Find(".btn-cancel").Click();
-        Assert.Contains("+ Add Repository Provider", cut.Markup);
+        Assert.Contains("+ Add repository", cut.Markup);
     }
 
     [Fact]
@@ -303,7 +303,7 @@ public class ProviderSectionComponentTests : BunitContext
             .Add(s => s.Providers, new List<ProviderConfig>())
             .Add(s => s.ProviderClient, _mockStore.Object));
 
-        Assert.Contains("+ Add Issue Provider", cut.Markup);
+        Assert.Contains("+ Add issue tracker", cut.Markup);
     }
 
     [Fact]
@@ -357,7 +357,7 @@ public class ProviderSectionComponentTests : BunitContext
             .Add(s => s.Providers, providers)
             .Add(s => s.ProviderClient, _mockStore.Object));
 
-        Assert.Contains("Initialize Provider", cut.Markup);
+        Assert.Contains("Create labels", cut.Markup);
     }
 
     [Fact]
@@ -385,7 +385,7 @@ public class ProviderSectionComponentTests : BunitContext
 
         var editButtons = cut.FindAll(".btn-edit");
         var deleteButtons = cut.FindAll(".btn-delete");
-        // Exactly 1 .btn-edit button per card (the "Edit" button); "Initialize Provider" uses .btn-initialize
+        // Exactly 1 .btn-edit button per card (the "Edit" button); "Create labels" uses .btn-initialize
         Assert.Single(editButtons);
         // TODO: tighten to Assert.Single(deleteButtons) — with one provider card in the setup exactly one
         // delete button is expected; the weak >= 1 check would pass even if a bug introduced duplicates.
@@ -395,7 +395,7 @@ public class ProviderSectionComponentTests : BunitContext
     [Fact]
     public void IssueSection_InitializeProviderButton_HasBtnInitializeClass_AndEditButtonHasBtnEditClass()
     {
-        // Verifies AC4: "Initialize Provider" uses .btn-initialize (filled/primary),
+        // Verifies AC4: "Create labels" uses .btn-initialize (filled/primary),
         // "Edit" uses .btn-edit (outline/secondary). They must be visually distinct.
         var providers = new List<ProviderConfig>
         {
@@ -420,9 +420,9 @@ public class ProviderSectionComponentTests : BunitContext
         var initializeButtons = cut.FindAll(".btn-initialize");
         var editButtons = cut.FindAll(".btn-edit");
 
-        // "Initialize Provider" button must carry .btn-initialize, not .btn-edit
+        // "Create labels" button must carry .btn-initialize, not .btn-edit
         var initBtn = Assert.Single(initializeButtons);
-        Assert.Contains("Initialize Provider", initBtn.TextContent);
+        Assert.Contains("Create labels", initBtn.TextContent);
 
         // "Edit" button must carry .btn-edit
         var editBtn = Assert.Single(editButtons);
@@ -465,7 +465,7 @@ public class ProviderSectionComponentTests : BunitContext
         Assert.Contains("Display Name", cut.Markup);
 
         cut.Find(".btn-cancel").Click();
-        Assert.Contains("+ Add Issue Provider", cut.Markup);
+        Assert.Contains("+ Add issue tracker", cut.Markup);
     }
 
     [Fact]
@@ -530,7 +530,7 @@ public class ProviderSectionComponentTests : BunitContext
             .Add(s => s.Providers, providers)
             .Add(s => s.ProviderClient, _mockStore.Object));
 
-        var initButton = cut.FindAll("button").First(b => b.TextContent.Contains("Initialize Provider"));
+        var initButton = cut.FindAll("button").First(b => b.TextContent.Contains("Create labels"));
         await initButton.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
         Assert.Contains("initialized successfully", cut.Markup);
@@ -564,7 +564,7 @@ public class ProviderSectionComponentTests : BunitContext
             .Add(s => s.Providers, providers)
             .Add(s => s.ProviderClient, _mockStore.Object));
 
-        var initButton = cut.FindAll("button").First(b => b.TextContent.Contains("Initialize Provider"));
+        var initButton = cut.FindAll("button").First(b => b.TextContent.Contains("Create labels"));
         await initButton.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
         Assert.Contains("Initialization failed", cut.Markup);
@@ -604,14 +604,14 @@ public class ProviderSectionComponentTests : BunitContext
             .Add(s => s.ProviderClient, _mockStore.Object));
 
         // Click Initialize on the first provider (does not complete yet)
-        var initButtons = cut.FindAll("button").Where(b => b.TextContent.Contains("Initialize Provider")).ToList();
+        var initButtons = cut.FindAll("button").Where(b => b.TextContent.Contains("Create labels")).ToList();
         Assert.Equal(2, initButtons.Count);
 
         _ = cut.InvokeAsync(() => initButtons[0].Click());
 
         // Both Initialize buttons should now be disabled
         var allInitButtons = cut.FindAll("button").Where(b =>
-            b.TextContent.Contains("Initialize Provider") || b.TextContent.Contains("Initializing...")).ToList();
+            b.TextContent.Contains("Create labels") || b.TextContent.Contains("Creating labels...")).ToList();
         Assert.All(allInitButtons, btn => Assert.True(btn.HasAttribute("disabled")));
 
         // Complete the operation
@@ -949,7 +949,7 @@ public class ProviderSectionComponentTests : BunitContext
             .Add(s => s.Providers, new List<ProviderConfig> { StoredGitHubProvider(ProviderKind.Issue, "ip-1") })
             .Add(s => s.ProviderClient, _mockStore.Object));
 
-        await cut.FindAll("button").First(b => b.TextContent.Contains("Initialize Provider"))
+        await cut.FindAll("button").First(b => b.TextContent.Contains("Create labels"))
             .ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
         Assert.Contains("some labels could not be created", cut.Markup);

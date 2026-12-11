@@ -58,28 +58,28 @@ public sealed class SettingsPage
 
     // ── Per-kind Add shortcuts ──────────────────────────────────────────
 
-    /// <summary>Navigates to the Issue section and clicks the "+ Add Issue Provider" button.</summary>
+    /// <summary>Navigates to the Issue section and clicks the "+ Add issue tracker" button.</summary>
     public async Task ClickAddIssueProviderAsync()
     {
         await SelectTreeNodeAsync("Issue trackers");
         await ClickAddProviderAsync();
     }
 
-    /// <summary>Navigates to the Repository section and clicks the "+ Add Repository Provider" button.</summary>
+    /// <summary>Navigates to the Repository section and clicks the "+ Add repository" button.</summary>
     public async Task ClickAddRepoProviderAsync()
     {
         await SelectTreeNodeAsync("Repositories");
         await ClickAddProviderAsync();
     }
 
-    /// <summary>Navigates to the Pipeline section and clicks the "+ Add Pipeline Provider" button.</summary>
+    /// <summary>Navigates to the Pipeline section and clicks the "+ Add CI connection" button.</summary>
     public async Task ClickAddPipelineProviderAsync()
     {
         await SelectTreeNodeAsync("CI");
         await ClickAddProviderAsync();
     }
 
-    /// <summary>Clicks the "+ Add * Provider" button (class btn-add) in the currently visible section.</summary>
+    /// <summary>Clicks the "+ Add …" button (class btn-add) in the currently visible section.</summary>
     public async Task ClickAddProviderAsync()
     {
         await _page.ClickAsync("button.btn-add");
@@ -159,7 +159,7 @@ public sealed class SettingsPage
         // Wait for Blazor to process the save and re-render
         await _page.WaitForTimeoutAsync(1500);
 
-        // After saving a provider, the Settings page may open a "Related Providers" or
+        // After saving a provider, the Settings page may open a "Create related connections" or
         // "Configure Labels" modal overlay (via OnIssueProviderSaved / OnGitHubProviderSaved).
         // Dismiss it so subsequent interactions (Edit, Delete buttons) are not blocked.
         await DismissModalIfPresentAsync();
@@ -168,7 +168,7 @@ public sealed class SettingsPage
     /// <summary>
     /// Dismisses any open modal overlay by clicking its Skip/Cancel button.
     /// No-op if no modal is currently visible.
-    /// Handles both the "Related Providers" and "Configure Labels" modals that the Settings page
+    /// Handles both the "Create related connections" and "Configure Labels" modals that the Settings page
     /// can show automatically after a provider save.
     /// </summary>
     public async Task DismissModalIfPresentAsync()
@@ -251,10 +251,10 @@ public sealed class SettingsPage
         }
     }
 
-    // ── Initialize Provider helpers ─────────────────────────────────────
+    // ── Create labels helpers ─────────────────────────────────────
 
     /// <summary>
-    /// Clicks the "Initialize Provider" button (class btn-initialize) on the card matching displayName.
+    /// Clicks the "Create labels" button (class btn-initialize) on the card matching displayName.
     /// </summary>
     public async Task ClickInitializeProviderAsync(string displayName)
     {

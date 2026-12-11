@@ -26,7 +26,7 @@
     @if (_showDeleteConfirm && _deletingProviderId != null)
     {
         <div class="agent-detail-confirm" style="margin-top: 12px;">
-            <p>Delete this repository provider?</p>
+            <p>Delete this repository connection?</p>
             <div class="confirm-buttons">
                 <button class="btn-delete" @onclick="ConfirmDeleteAsync">Delete</button>
                 <button class="btn-cancel" @onclick="() => { _showDeleteConfirm = false; _deletingProviderId = null; }">Cancel</button>
@@ -39,7 +39,7 @@
         @if (_form.ProviderType == "GitLab")
         {
             <GitLabProviderForm
-                SectionTitle="Repository Provider"
+                SectionTitle="repository"
                 DisplayNamePlaceholder="My GitLab Repo"
                 IsEditing="@(_editingProvider is not null)"
                 ShowBaseBranch="true"
@@ -69,7 +69,7 @@
         else
         {
             <GitHubAppProviderForm
-                SectionTitle="Repository Provider"
+                SectionTitle="repository"
                 DisplayNamePlaceholder="My GitHub Repo"
                 IsEditing="@(_editingProvider is not null)"
                 ProviderType="@_form.ProviderType" ProviderTypeChanged="OnProviderTypeChanged"
@@ -127,7 +127,7 @@
     }
     else
     {
-        <button class="btn-add" @onclick="ShowAddForm">+ Add Repository Provider</button>
+        <button class="btn-add" @onclick="ShowAddForm">+ Add repository</button>
     }
 </section>
 

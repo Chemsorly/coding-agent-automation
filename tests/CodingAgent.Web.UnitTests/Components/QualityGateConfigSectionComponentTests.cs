@@ -38,7 +38,7 @@ public class QualityGateConfigSectionComponentTests : BunitContext
     {
         var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        Assert.Contains("No quality gate configurations", cut.Markup);
+        Assert.Contains("No quality gates yet", cut.Markup);
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public class QualityGateConfigSectionComponentTests : BunitContext
     {
         var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        Assert.Contains("Add Quality Gate Configuration", cut.Markup);
+        Assert.Contains("Add quality gate", cut.Markup);
     }
 
     [Fact]
@@ -58,8 +58,8 @@ public class QualityGateConfigSectionComponentTests : BunitContext
         var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
         Assert.Contains("Loading…", cut.Markup);
-        Assert.DoesNotContain("No quality gate configurations", cut.Markup);
-        Assert.DoesNotContain("+ Add Quality Gate Configuration", cut.Markup);
+        Assert.DoesNotContain("No quality gates yet", cut.Markup);
+        Assert.DoesNotContain("+ Add quality gate", cut.Markup);
     }
 
     // TODO [WARNING] This test does not wire OnShowStatus, so it does not record whether a failed first load reports a status (Requirement 3 says it must not; the section still does). Assert the chosen behaviour once the owner decides.
@@ -72,8 +72,8 @@ public class QualityGateConfigSectionComponentTests : BunitContext
         var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
         Assert.Equal("Failed to load the quality gate configurations: boom", cut.Find("[data-testid='quality-gate-configs-load-error']").TextContent);
-        Assert.DoesNotContain("No quality gate configurations", cut.Markup);
-        Assert.DoesNotContain("+ Add Quality Gate Configuration", cut.Markup);
+        Assert.DoesNotContain("No quality gates yet", cut.Markup);
+        Assert.DoesNotContain("+ Add quality gate", cut.Markup);
     }
 
     // ═══ Table Rendering ═══
@@ -183,10 +183,10 @@ public class QualityGateConfigSectionComponentTests : BunitContext
     {
         var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add Quality Gate"));
+        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add quality gate"));
         await addBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
-        Assert.Contains("Create", cut.Markup);
+        Assert.Contains(cut.FindAll("h3"), h => h.TextContent == "Add quality gate");
         Assert.Contains("Display Name", cut.Markup);
         Assert.Contains("Compilation Command", cut.Markup);
         Assert.Contains("Test Command", cut.Markup);
@@ -197,7 +197,7 @@ public class QualityGateConfigSectionComponentTests : BunitContext
     {
         var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add Quality Gate"));
+        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add quality gate"));
         await addBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
         var saveBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Save"));
@@ -211,7 +211,7 @@ public class QualityGateConfigSectionComponentTests : BunitContext
     {
         var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add Quality Gate"));
+        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add quality gate"));
         await addBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
         // Fill display name but leave commands empty
@@ -229,7 +229,7 @@ public class QualityGateConfigSectionComponentTests : BunitContext
     {
         var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add Quality Gate"));
+        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add quality gate"));
         await addBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
         Assert.Contains("Display Name", cut.Markup);
@@ -251,7 +251,7 @@ public class QualityGateConfigSectionComponentTests : BunitContext
 
         var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add Quality Gate"));
+        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add quality gate"));
         await addBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
         // Fill in the form — re-find elements after each change to avoid stale references
@@ -281,7 +281,7 @@ public class QualityGateConfigSectionComponentTests : BunitContext
             .Add(s => s.ConfigClient, _mockStore.Object)
             .Add(s => s.OnShowStatus, EventCallback.Factory.Create<(string, bool)>(this, v => status = v)));
 
-        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add Quality Gate"));
+        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add quality gate"));
         await addBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
         var inputs = cut.FindAll("input[type='text']");
@@ -414,7 +414,7 @@ public class QualityGateConfigSectionComponentTests : BunitContext
 
         var cut = Render<QualityGateConfigSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
 
-        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add Quality Gate"));
+        var addBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Add quality gate"));
         await addBtn.ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
 
         var inputs = cut.FindAll("input[type='text']");

@@ -220,7 +220,7 @@
     private async Task OnIssueProviderSaved(ProviderConfig config)
     {
         await LoadAllData();
-        ShowStatus("Issue provider saved.");
+        ShowStatus("Issue tracker saved.");
 
         var hasLabels = false;
         try
@@ -244,14 +244,14 @@
     private async Task OnGitHubProviderSaved(ProviderConfig config)
     {
         await LoadAllData();
-        ShowStatus($"{config.Kind} provider saved.");
+        ShowStatus($"{ConnectionNames.Capitalized(config.Kind)} saved.");
         _modals?.ShowRelatedProviders(config);
     }
 
     private async Task OnRelatedProvidersCreated()
     {
         await LoadAllData();
-        ShowStatus("Related providers created.");
+        ShowStatus("Related connections created.");
     }
 
     private async Task DeleteProvider(string id, ProviderKind kind)
@@ -260,7 +260,7 @@
         {
             await ProviderClient.DeleteProviderConfigAsync(id, kind, _cts.Token);
             await LoadAllData();
-            ShowStatus($"{kind} provider deleted.");
+            ShowStatus($"{ConnectionNames.Capitalized(kind)} deleted.");
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch (Exception ex)
