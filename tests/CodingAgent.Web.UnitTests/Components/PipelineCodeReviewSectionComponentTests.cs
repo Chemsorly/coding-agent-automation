@@ -10,7 +10,7 @@ using CodingAgent.Pipeline.Models;
 namespace CodingAgent.Web.UnitTests.Components;
 
 /// <summary>
-/// bUnit component tests for PipelineCodeReviewSection (Settings → Global Defaults → Code Review), which holds the review
+/// bUnit component tests for PipelineCodeReviewSection (Settings → Pipeline defaults → Code review), which holds the review
 /// step of implementation runs, the PR review settings and the acceptance criteria check.
 /// </summary>
 public class PipelineCodeReviewSectionComponentTests : BunitContext
@@ -50,11 +50,11 @@ public class PipelineCodeReviewSectionComponentTests : BunitContext
     {
         var cut = RenderSection();
 
-        Assert.Contains("Code Review", cut.Markup);
+        Assert.Contains("Code review", cut.Markup);
         Assert.Contains("Implementation Runs", cut.Markup);
         Assert.Contains("PR Reviews", cut.Markup);
         Assert.Contains("Acceptance Criteria", cut.Markup);
-        Assert.Contains("Reviewer Configs", cut.Markup);
+        Assert.Contains("Quality → Reviewers", cut.Markup);
     }
 
     [Fact]

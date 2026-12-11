@@ -30,7 +30,7 @@ flowchart LR
 
 ### Resolution Order
 
-1. **Global settings** — Settings → Global Defaults
+1. **Global settings** — Settings → Pipeline defaults
 2. **Project overrides** — the project's set values replace the global ones
 3. **Template** — `BrainReadOnly` on the pipeline job template can turn brain writes off, never on; the template also holds its workflow switches, housekeeping limit, and the repository's labels, secrets, setup steps, steering and commit blacklist
 4. **Repository provider** — credentials only; the repository settings (labels, secrets, setup steps, steering, blacklist) are on the template

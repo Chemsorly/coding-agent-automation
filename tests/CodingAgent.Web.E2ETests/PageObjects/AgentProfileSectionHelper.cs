@@ -33,10 +33,10 @@ public sealed partial class AgentProfileSectionHelper
     private ILocator Row(string displayName) =>
         _page.Locator("tr[data-testid^='profile-row-']").Filter(new() { Has = _page.Locator($"td:first-child:text-is('{displayName}')") });
 
-    /// <summary>Clicks the outer "+ Add Agent Profile" button (only valid when the form is closed).</summary>
+    /// <summary>Clicks the outer "+ Add agent profile" button (only valid when the form is closed).</summary>
     public async Task ClickAddAsync()
     {
-        await _page.ClickAsync("button.btn-add:has-text('Add Agent Profile')");
+        await _page.ClickAsync("button.btn-add:has-text('Add agent profile')");
         await Form.WaitForAsync(new() { Timeout = 5_000 });
     }
 

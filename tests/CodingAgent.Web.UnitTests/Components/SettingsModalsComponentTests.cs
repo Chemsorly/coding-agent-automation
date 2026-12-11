@@ -27,7 +27,7 @@ public class SettingsModalsComponentTests : BunitContext
         var component = RenderSettingsModals();
 
         Assert.DoesNotContain("modal-overlay", component.Markup);
-        Assert.DoesNotContain("Create Related Providers", component.Markup);
+        Assert.DoesNotContain("Create related connections", component.Markup);
         Assert.DoesNotContain("Repository Setup", component.Markup);
     }
 
@@ -75,7 +75,7 @@ public class SettingsModalsComponentTests : BunitContext
         component.InvokeAsync(() => component.Instance.ShowRelatedProviders(savedConfig));
 
         Assert.Contains("modal-overlay", component.Markup);
-        Assert.Contains("Create Related Providers", component.Markup);
+        Assert.Contains("Create related connections", component.Markup);
         Assert.Contains("acme/webapp", component.Markup);
     }
 
@@ -100,7 +100,7 @@ public class SettingsModalsComponentTests : BunitContext
         component.InvokeAsync(() => component.Instance.ShowRelatedProviders(savedConfig));
 
         Assert.Contains("Repository", component.Markup);
-        Assert.Contains("Pipeline", component.Markup);
+        Assert.Contains("CI connection", component.Markup);
     }
 
     [Fact]
@@ -131,7 +131,7 @@ public class SettingsModalsComponentTests : BunitContext
 
         component.InvokeAsync(() => component.Instance.ShowRelatedProviders(savedConfig));
 
-        Assert.Contains("Pipeline", component.Markup);
+        Assert.Contains("CI connection", component.Markup);
     }
 
     [Fact]

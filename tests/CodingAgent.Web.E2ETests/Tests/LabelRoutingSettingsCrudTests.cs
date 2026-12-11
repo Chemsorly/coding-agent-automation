@@ -39,7 +39,7 @@ public sealed class LabelRoutingSettingsCrudTests : E2ETestBase
         var settingsPage = new SettingsPage(Page, BaseUrl);
         var profiles = new AgentProfileSectionHelper(Page);
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Agent Profiles");
+        await settingsPage.SelectTreeNodeAsync("Profiles");
 
         // Assert: no profiles exist at start
         Assert.Empty(await profiles.GetTableRowNamesAsync());
@@ -62,7 +62,7 @@ public sealed class LabelRoutingSettingsCrudTests : E2ETestBase
 
         // Assert: persists after reload
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Agent Profiles");
+        await settingsPage.SelectTreeNodeAsync("Profiles");
         Assert.Contains("E2E Test Profile", await profiles.GetTableRowNamesAsync());
 
         // Act: edit the tool setting
@@ -99,7 +99,7 @@ public sealed class LabelRoutingSettingsCrudTests : E2ETestBase
         var settingsPage = new SettingsPage(Page, BaseUrl);
         var qgHelper = new QualityGateConfigSectionHelper(Page);
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Quality Gate Configs");
+        await settingsPage.SelectTreeNodeAsync("Quality gates");
 
         // Assert: pre-seeded "E2E Quality Gate" is present
         var initialNames = await qgHelper.GetTableRowNamesAsync();
@@ -120,7 +120,7 @@ public sealed class LabelRoutingSettingsCrudTests : E2ETestBase
 
         // Assert: persists after reload (issue criterion: "table reflects each step after reload")
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Quality Gate Configs");
+        await settingsPage.SelectTreeNodeAsync("Quality gates");
         var namesAfterAddReload = await qgHelper.GetTableRowNamesAsync();
         Assert.Contains("Dotnet Gate", namesAfterAddReload.Select(n => n.Replace("GLOBAL", "").Trim()));
 
@@ -148,7 +148,7 @@ public sealed class LabelRoutingSettingsCrudTests : E2ETestBase
 
         // Assert: disabled state persists after reload
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Quality Gate Configs");
+        await settingsPage.SelectTreeNodeAsync("Quality gates");
         Assert.False(await qgHelper.IsRowEnabledAsync("Dotnet Gate"), "Config row should still show disabled icon after reload");
 
         // Act: delete the config
@@ -173,7 +173,7 @@ public sealed class LabelRoutingSettingsCrudTests : E2ETestBase
         var settingsPage = new SettingsPage(Page, BaseUrl);
         var reviewerHelper = new ReviewerConfigSectionHelper(Page);
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Reviewer Configs");
+        await settingsPage.SelectTreeNodeAsync("Reviewers");
 
         // Assert: no reviewer configs exist at start
         var initialNames = await reviewerHelper.GetTableRowNamesAsync();
@@ -198,7 +198,7 @@ public sealed class LabelRoutingSettingsCrudTests : E2ETestBase
 
         // Assert: persists after reload (issue criterion: "table reflects each step after reload")
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Reviewer Configs");
+        await settingsPage.SelectTreeNodeAsync("Reviewers");
         var namesAfterAddReload = await reviewerHelper.GetTableRowNamesAsync();
         Assert.Contains("E2E Reviewers", namesAfterAddReload.Select(n => n.Replace("GLOBAL", "").Trim()));
 
@@ -306,7 +306,7 @@ public sealed class LabelRoutingSettingsCrudTests : E2ETestBase
 
         // Step 3: Add a labelled QG config "Dotnet Gate" (MatchLabels = "dotnet")
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Quality Gate Configs");
+        await settingsPage.SelectTreeNodeAsync("Quality gates");
         await qgHelper.ClickAddAsync();
         await qgHelper.FillDisplayNameAsync("Dotnet Gate");
         await qgHelper.FillMatchLabelsAsync("dotnet");
@@ -329,7 +329,7 @@ public sealed class LabelRoutingSettingsCrudTests : E2ETestBase
 
         // Step 5: Disable "Dotnet Gate" via Settings.
         await settingsPage.NavigateAsync();
-        await settingsPage.SelectTreeNodeAsync("Quality Gate Configs");
+        await settingsPage.SelectTreeNodeAsync("Quality gates");
         await qgHelper.EditRowAsync("Dotnet Gate");
         await qgHelper.SetEnabledAsync(false);
         await qgHelper.SaveAsync();

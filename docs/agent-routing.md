@@ -12,7 +12,7 @@ See also: [Configuration](configuration.md) for pipeline-level settings, and [Pi
 
 ## Agent Profiles
 
-Settings → Agents → Agent Profiles. A profile has a name, a job template, the settings of that template's tool and MCP
+Settings → Agents → Profiles. A profile has a name, a job template, the settings of that template's tool and MCP
 servers. It has no model and no effort: the route names those, and no enabled flag: to stop work on a tool, pause its
 credential (see [Credentials and Pauses](#credentials-and-pauses)). The page shows the credential each profile uses.
 
@@ -266,7 +266,7 @@ The default reviewers do not depend on the stack, so they apply to every reposit
 
 Resolution: all Reviewer Configurations whose labels intersect with the repository's stack labels are applied sequentially (ANY match). Each configuration contains one or more review agents that run in order. A configuration with empty MatchLabels acts as a global fallback (applies to all jobs). When no reviewer config matches (or all are disabled), or the matching configs define no review agents, the review phase is **skipped**. A warning is logged (`Pipeline {RunId} no reviewer configurations matched — review phase skipped`). An implementation run then opens its PR without a review; a PR review run posts a comment on the pull request that says why no review ran. To ensure review always runs, keep the default reviewer configuration (`MatchLabels = []`) enabled in Settings → Quality → Reviewer Configs.
 
-The other code review settings (iterations, fix prompt, inline comments, acceptance criteria) are on Settings → Global Defaults → Code Review; see [Configuration — Code Review](configuration.md#code-review).
+The other code review settings (iterations, fix prompt, inline comments, acceptance criteria) are on Settings → Pipeline defaults → Code review; see [Configuration — Code Review](configuration.md#code-review).
 
 Stack labels are set per repository, so a project cannot choose which of these reviewers or quality gates apply. What a project can do is add its own reviewer, which checks a change against the whole project: see [PR Review — Project Review](pr-review.md#project-review).
 
@@ -282,7 +282,7 @@ The pipeline's `agent:*` labels, which of them are terminal and how to re-queue 
 ## Setting Up a New Stack
 
 1. **Add a job template** if the tool has none yet — In `values.yaml`, add an entry to `jobTemplates[]` with its `labels`, `image` and `providerType`
-2. **Create an Agent Profile** — In Settings → Agents → Agent Profiles, choose the job template and fill in the tool's settings and MCP servers
+2. **Create an Agent Profile** — In Settings → Agents → Profiles, choose the job template and fill in the tool's settings and MCP servers
 3. **Route work to it** — In Settings → Agents → Routing, name the profile in the Default row or in the rows of the task types it should run, with a model and an effort; or set a repository's own rows in its Binding card
 4. **Create a QGC** — In Settings → Quality → Quality Gate Configs, define the build/test commands for the stack and match them to its stack label
 5. **Create a Reviewer Config** (optional) — In Settings → Quality → Reviewer Configs, define stack-specific review agents

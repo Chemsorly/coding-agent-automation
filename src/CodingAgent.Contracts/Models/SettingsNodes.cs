@@ -20,7 +20,15 @@ public static class SettingsNodes
     public const string PipelineDecomposition = "pipeline-decomposition";
     public const string PipelineConsolidation = "pipeline-consolidation";
     public const string PipelineTriage = "pipeline-triage";
+    /// <summary>
+    /// The former Advanced node, split into <see cref="IssueImages"/> and <see cref="RetentionDelivery"/>; its brain
+    /// settings moved to Consolidation. Old deep links to it open <see cref="RetentionDelivery"/>.
+    /// </summary>
     public const string PipelineAdvanced = "pipeline-advanced";
+    /// <summary>Settings → System → Issue images.</summary>
+    public const string IssueImages = "system-issue-images";
+    /// <summary>Settings → System → Retention &amp; delivery.</summary>
+    public const string RetentionDelivery = "system-retention-delivery";
     public const string AgentProfiles = "agent-profiles";
     public const string AgentRouting = "agent-routing";
     /// <summary>Spec 057: Settings → Agents → Capacity.</summary>
@@ -31,5 +39,8 @@ public static class SettingsNodes
     public const string ReviewerConfigs = "reviewer-configs";
     public const string Projects = "projects";
     public const string ProjectDetail = "project-detail";
+
+    /// <summary>The tree node of one project's page (<c>/projects/{id}</c>).</summary>
+    public static string ForProject(string projectId) => $"{ProjectDetail}:{projectId}";
     public const string ConfigImportExport = "config-import-export";
 }

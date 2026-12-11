@@ -120,7 +120,7 @@ public class PipelineSectionComponentTests : BunitContext
     public void LoopSection_RendersHeader()
     {
         var cut = Render<PipelineLoopSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
-        Assert.Contains("Pipeline Loop", cut.Markup);
+        Assert.Contains("Pipeline loop", cut.Markup);
     }
 
     [Fact]

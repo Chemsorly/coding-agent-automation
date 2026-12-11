@@ -61,9 +61,11 @@ public class CockpitLayoutAccessTests : BunitContext
         Services.AddSingleton(_js.Object);
     }
 
-    private IRenderedComponent<CockpitLayout> RenderLayout(AccessGrant grant, string? storedProjectId = null)
+    private IRenderedComponent<CockpitLayout> RenderLayout(AccessGrant grant, string? storedProjectId = null, string? page = null)
     {
         Services.AddTestAccess(grant);
+        if (page is not null)
+            Services.GetRequiredService<NavigationManager>().NavigateTo($"http://localhost/{page}");
         _js.Setup(j => j.InvokeAsync<string?>("localStorageGet", It.IsAny<object[]?>())).ReturnsAsync(storedProjectId);
         return Render<CockpitLayout>(p => p.Add(x => x.Body, b =>
         {
@@ -194,6 +196,18 @@ public class CockpitLayoutAccessTests : BunitContext
 
         cut.WaitForAssertion(() => NavLabels(cut).Should().Equal(
             "Overview", "Work", "Runs", "Triage", "Attention", "Insights", "Pipelines", "Project settings", "Knowledge", "Agent Chat", "About"));
+    }
+
+    [Theory]
+    [InlineData("settings", true)]
+    [InlineData("settings?section=agent-routing", true)]
+    [InlineData("projects/6f1c2a9e-0000-0000-0000-0000000000aa", true)]
+    [InlineData("pipelines", false)]
+    public void GlobalAdmin_SettingsIsActive_OnSettingsAndTheProjectPagesItsTreeOpens(string page, bool active)
+    {
+        var cut = RenderLayout(TestAccess.Global(AccessRole.Admin), page: page);
+
+        cut.WaitForAssertion(() => cut.Find(".cockpit-nav-link[aria-label='Settings']").ClassList.Contains("active").Should().Be(active));
     }
 
     [Fact]
