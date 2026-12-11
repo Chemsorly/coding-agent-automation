@@ -5,7 +5,7 @@ namespace CodingAgent.Web.Services;
 /// <summary>
 /// The outcome bucket a run falls into, derived from its <see cref="PipelineRunSummary.FinalStep"/>.
 /// </summary>
-public enum RunOutcome
+public enum RunOutcomeGroup
 {
     /// <summary>Not terminal yet — the run is still in flight.</summary>
     Running,
@@ -39,13 +39,13 @@ public static class RunOutcomeDisplay
     /// <summary>True while the run has not reached a terminal step (see <see cref="PipelineStepExtensions.IsTerminal"/>).</summary>
     public static bool IsActive(PipelineStep finalStep) => !finalStep.IsTerminal();
 
-    public static RunOutcome Classify(PipelineStep finalStep) => finalStep switch
+    public static RunOutcomeGroup Classify(PipelineStep finalStep) => finalStep switch
     {
-        PipelineStep.Completed or PipelineStep.PrMerged => RunOutcome.Succeeded,
-        PipelineStep.Failed => RunOutcome.Failed,
-        PipelineStep.Cancelled or PipelineStep.PrClosed => RunOutcome.Cancelled,
-        PipelineStep.ConflictRestart => RunOutcome.Restarted,
-        _ => RunOutcome.Running,
+        PipelineStep.Completed or PipelineStep.PrMerged => RunOutcomeGroup.Succeeded,
+        PipelineStep.Failed => RunOutcomeGroup.Failed,
+        PipelineStep.Cancelled or PipelineStep.PrClosed => RunOutcomeGroup.Cancelled,
+        PipelineStep.ConflictRestart => RunOutcomeGroup.Restarted,
+        _ => RunOutcomeGroup.Running,
     };
 
     public static string Label(PipelineStep finalStep) => finalStep switch
@@ -61,10 +61,10 @@ public static class RunOutcomeDisplay
 
     public static string BadgeClass(PipelineStep finalStep) => Classify(finalStep) switch
     {
-        RunOutcome.Succeeded => "step-completed",
-        RunOutcome.Failed => "step-failed",
-        RunOutcome.Cancelled => "step-cancelled",
-        RunOutcome.Restarted => "step-restart",
+        RunOutcomeGroup.Succeeded => "step-completed",
+        RunOutcomeGroup.Failed => "step-failed",
+        RunOutcomeGroup.Cancelled => "step-cancelled",
+        RunOutcomeGroup.Restarted => "step-restart",
         _ => "step-running",
     };
 
@@ -84,10 +84,10 @@ public static class RunOutcomeDisplay
             .Where(r => r.RunType != PipelineRunType.Consolidation)
             .Select(r => Classify(r.FinalStep)))
         {
-            if (outcome is RunOutcome.Running or RunOutcome.Restarted)
+            if (outcome is RunOutcomeGroup.Running or RunOutcomeGroup.Restarted)
                 continue;
             decided++;
-            if (outcome == RunOutcome.Succeeded)
+            if (outcome == RunOutcomeGroup.Succeeded)
                 succeeded++;
         }
 

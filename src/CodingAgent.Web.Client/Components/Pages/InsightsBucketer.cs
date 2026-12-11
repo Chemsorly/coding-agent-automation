@@ -194,10 +194,10 @@ internal static class InsightsBucketer
         {
             switch (RunOutcomeDisplay.Classify(run.FinalStep))
             {
-                case RunOutcome.Succeeded: succeeded++; break;
-                case RunOutcome.Failed: failed++; break;
-                case RunOutcome.Cancelled: cancelled++; break;
-                case RunOutcome.Restarted: restarted++; break;
+                case RunOutcomeGroup.Succeeded: succeeded++; break;
+                case RunOutcomeGroup.Failed: failed++; break;
+                case RunOutcomeGroup.Cancelled: cancelled++; break;
+                case RunOutcomeGroup.Restarted: restarted++; break;
             }
         }
 

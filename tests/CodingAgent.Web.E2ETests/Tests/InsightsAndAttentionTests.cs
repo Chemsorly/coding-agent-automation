@@ -334,9 +334,9 @@ public sealed class InsightsAndAttentionTests : E2ETestBase
         var expected24hRuns = new[] { run1, run2, run3, run4 };
         int expected24hTotal = expected24hRuns.Length;
         int? expected24hSuccessRate = RunOutcomeDisplay.SuccessRate(expected24hRuns);
-        int expected24hSucceeded = expected24hRuns.Count(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcome.Succeeded);
-        int expected24hFailed = expected24hRuns.Count(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcome.Failed);
-        int expected24hCancelled = expected24hRuns.Count(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcome.Cancelled);
+        int expected24hSucceeded = expected24hRuns.Count(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcomeGroup.Succeeded);
+        int expected24hFailed = expected24hRuns.Count(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcomeGroup.Failed);
+        int expected24hCancelled = expected24hRuns.Count(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcomeGroup.Cancelled);
 
         // The page defaults to 24h window on load
         var totalIn24h = await insights.GetTotalAsync();
@@ -366,9 +366,9 @@ public sealed class InsightsAndAttentionTests : E2ETestBase
         var expected7dRuns = new[] { run1, run2, run3, run4, run5 };
         int expected7dTotal = expected7dRuns.Length;
         int? expected7dSuccessRate = RunOutcomeDisplay.SuccessRate(expected7dRuns);
-        int expected7dSucceeded = expected7dRuns.Count(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcome.Succeeded);
-        int expected7dFailed = expected7dRuns.Count(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcome.Failed);
-        int expected7dCancelled = expected7dRuns.Count(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcome.Cancelled);
+        int expected7dSucceeded = expected7dRuns.Count(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcomeGroup.Succeeded);
+        int expected7dFailed = expected7dRuns.Count(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcomeGroup.Failed);
+        int expected7dCancelled = expected7dRuns.Count(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcomeGroup.Cancelled);
 
         var total7d = await insights.GetTotalAsync();
         Assert.Equal(expected7dTotal, total7d);

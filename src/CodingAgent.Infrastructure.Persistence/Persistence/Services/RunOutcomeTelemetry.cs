@@ -130,61 +130,54 @@ public static partial class RunOutcomeTelemetry
 
     /// <summary>
     /// Derives the outcome label and failure_reason tag from the completion status and payload.
-    /// Ordering is critical: AnalysisRecommendation checks come before status/failure-reason checks
-    /// because wont_do and needs_refinement both carry FailureReason.GateRejected in the request —
-    /// the outcome must be identified first so failure_reason can be forced to "none" for those paths.
+    /// The outcome rules live in <see cref="RunOutcomeResolver"/>; this method only maps the resolved
+    /// <see cref="RunOutcome"/> to the telemetry tag values.
     /// When called from the hub path, <paramref name="payload"/> is always <c>null</c>; only
-    /// <c>succeeded</c>, <c>failed</c>, <c>timeout</c>, and <c>cancelled</c> are then possible.
+    /// <c>succeeded</c>, <c>failed</c>, <c>timeout</c>, <c>cancelled</c> and <c>requeued</c> are then possible.
     /// </summary>
     public static (string Outcome, string FailureReasonTag) DeriveOutcome(
         WorkItemStatus status,
         JobCompletionPayload? payload,
         FailureReason? failureReason)
     {
-        // 1. Cancelled — no payload content relevant.
-        if (status == WorkItemStatus.Cancelled)
-            return ("cancelled", "none");
-
-        // 2. ConflictRestart — agent signals via FinalStep.
-        if (payload?.FinalStep == PipelineStep.ConflictRestart)
-            return ("conflict_restart", "none");
-
-        // 3. WontDo gate — arrives as Succeeded + FailureReason.GateRejected; use AnalysisRecommendation.
-        if (payload?.AnalysisRecommendation == AnalysisGateResult.WontDo)
-            return ("wont_do", "none");
-
-        // 4. NeedsRefinement gate — arrives as Failed + FailureReason.GateRejected; use AnalysisRecommendation.
-        if (payload?.AnalysisRecommendation == AnalysisGateResult.NotReady)
-            return ("needs_refinement", "none");
-
-        // 4a. Spec 056: ended because its credential could not be used, and queued again.
-        if (failureReason == FailureReason.ProviderUnavailable)
-            return ("requeued", "provider_unavailable");
-
-        // 5. PR created (non-draft).
-        if (!string.IsNullOrEmpty(payload?.PullRequestUrl) && !payload.IsDraftPr)
-            return ("pr_created", "none");
-
-        // 6. Draft PR — requires a non-empty PullRequestUrl (mirrors priority 5) so a payload with
-        // IsDraftPr=true but no URL (e.g. a pre-PR step that sets the flag prematurely) falls through
-        // to 'succeeded'/'failed' instead of being mislabelled 'draft_pr'.
-        if (!string.IsNullOrEmpty(payload?.PullRequestUrl) && payload.IsDraftPr)
-            return ("draft_pr", "none");
-
-        // 7. Timeout failure.
-        if (failureReason == FailureReason.Timeout)
-            return ("timeout", "timeout");
-
-        // 8. Any other Succeeded run (review, decomposition, consolidation).
-        if (status == WorkItemStatus.Succeeded)
-            return ("succeeded", "none");
-
-        // 9. Fallthrough — failed with a specific reason.
-        var tag = failureReason.HasValue
-            ? PascalToSnakeCaseTag(failureReason.Value.ToString())
-            : "none";
-        return ("failed", tag);
+        var outcome = RunOutcomeResolver.Resolve(
+            status, payload?.FinalStep, payload?.AnalysisRecommendation, failureReason,
+            payload?.PullRequestUrl, payload?.IsDraftPr ?? false);
+        return (ToOutcomeTag(outcome), ToFailureReasonTag(outcome, failureReason));
     }
+
+    /// <summary>
+    /// Maps a <see cref="RunOutcome"/> to its <c>outcome</c> tag value. The tag values are a stable
+    /// telemetry contract; do not rename them.
+    /// </summary>
+    private static string ToOutcomeTag(RunOutcome outcome) => outcome switch
+    {
+        RunOutcome.Succeeded => "succeeded",
+        RunOutcome.PrCreated => "pr_created",
+        RunOutcome.DraftPr => "draft_pr",
+        RunOutcome.WontDo => "wont_do",
+        RunOutcome.NeedsRefinement => "needs_refinement",
+        RunOutcome.Failed => "failed",
+        RunOutcome.Timeout => "timeout",
+        RunOutcome.Cancelled => "cancelled",
+        RunOutcome.ConflictRestart => "conflict_restart",
+        RunOutcome.Requeued => "requeued",
+        _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, "Unknown run outcome"),
+    };
+
+    /// <summary>
+    /// Maps a <see cref="RunOutcome"/> and its structured failure category to the <c>failure_reason</c> tag.
+    /// Only requeued, timeout and failed outcomes carry a non-<c>none</c> reason.
+    /// </summary>
+    private static string ToFailureReasonTag(RunOutcome outcome, FailureReason? failureReason) => outcome switch
+    {
+        RunOutcome.Requeued => "provider_unavailable",
+        RunOutcome.Timeout => "timeout",
+        RunOutcome.Failed => failureReason.HasValue
+            ? PascalToSnakeCaseTag(failureReason.Value.ToString())
+            : "none",
+        _ => "none",
+    };
 
     /// <summary>
     /// Records <c>pipeline.run.outcomes</c> (counter) and <c>pipeline.run.duration</c> (histogram)
