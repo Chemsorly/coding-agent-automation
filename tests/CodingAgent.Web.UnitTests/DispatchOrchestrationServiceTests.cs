@@ -2699,17 +2699,17 @@ public partial class DispatchOrchestrationServiceTests
 
     private static ImplementationDispatchOrchestrationRequest IssueRunRequest(
         PipelineRunType runType = PipelineRunType.Implementation) => new()
-    {
-        IssueIdentifier = "42",
-        IssueProviderId = "issue-1",
-        RepoProviderId = "repo-1",
-        BrainProviderId = null,
-        PipelineProviderId = null,
-        InitiatedBy = "test-user",
-        Project = TestProject,
-        TaskType = WorkItemTaskType.Implementation,
-        RunType = runType
-    };
+        {
+            IssueIdentifier = "42",
+            IssueProviderId = "issue-1",
+            RepoProviderId = "repo-1",
+            BrainProviderId = null,
+            PipelineProviderId = null,
+            InitiatedBy = "test-user",
+            Project = TestProject,
+            TaskType = WorkItemTaskType.Implementation,
+            RunType = runType
+        };
 
     /// <summary>
     /// Registers a fresh issue provider for the implementation dispatch core (issue "42") and for the
