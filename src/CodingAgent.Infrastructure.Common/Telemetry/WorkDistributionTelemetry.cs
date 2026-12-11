@@ -126,6 +126,15 @@ public static class WorkDistributionTelemetry
             "Agent jobs killed by session timeout enforcer");
 
     /// <summary>
+    /// Counter: agent pods that failed while their Job was still retrying, or before it succeeded.
+    /// Each pod is counted once. A Job that ends Failed is not counted here; its last pod is in the work item's error.
+    /// Tags: reason (the agent container's termination reason, e.g. OOMKilled, Error).
+    /// </summary>
+    public static readonly Counter<long> AgentPodFailures =
+        Meter.CreateCounter<long>("workdistribution.agent_pod_failures", "{pod}",
+            "Agent pods that failed while their Job retried");
+
+    /// <summary>
     /// Counter: PVC pool exhaustion events.
     /// Fires once per work item that attempted claim and found no available PVC.
     /// Tags: pool (always "kiro" currently).
