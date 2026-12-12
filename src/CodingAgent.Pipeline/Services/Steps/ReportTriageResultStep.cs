@@ -61,7 +61,8 @@ public sealed class ReportTriageResultStep : IPipelineStep
         if (!_reportToTracker)
             return StepResult.Continue;
 
-        var comment = TriageCommentRenderer.Render(result);
+        var comment = TriageCommentRenderer.Render(result,
+            AgentPostFooter.Format(context.Run, AgentPostFooter.CostSoFarLabel, PipelineConstants.AutomatedTriageSuffix));
         if (secrets.Count > 0)
             comment = SecretMasker.Mask(comment, secrets);
 

@@ -72,6 +72,18 @@ public static class PipelineConstants
     /// <summary>Footer suffix for the pipeline's code review body.</summary>
     public const string AutomatedReviewSuffix = "Automated code review via pipeline";
 
+    /// <summary>Footer suffix for the pipeline's analysis and gate comments.</summary>
+    public const string AutomatedAnalysisSuffix = "Automated analysis via pipeline";
+
+    /// <summary>Footer suffix for the pipeline's decomposition plan and summary comments.</summary>
+    public const string AutomatedDecompositionSuffix = "Automated decomposition via pipeline";
+
+    /// <summary>Footer suffix for the pipeline's triage result comment.</summary>
+    public const string AutomatedTriageSuffix = "Automated triage via pipeline";
+
+    /// <summary>Footer suffix for the pipeline's issue feedback comment.</summary>
+    public const string AutomatedFeedbackSuffix = "Automated issue feedback via pipeline";
+
     /// <summary>Directory for pipeline run history files.</summary>
     public const string RunsDirectory = "config/pipeline/runs";
 

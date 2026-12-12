@@ -444,6 +444,23 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
     }
 
     [Fact]
+    public async Task Analysis_NoExistingComment_PostedBodyContainsFooter()
+    {
+        SetupAgentWithValidAnalysis("ready");
+
+        var result = await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+        result.Should().BeTrue();
+        var expectedFooter = AgentPostFooter.Format(
+            _run, AgentPostFooter.CostSoFarLabel, PipelineConstants.AutomatedAnalysisSuffix);
+        _mockIssueOps.Verify(o => o.PostCommentAsync(
+            "42",
+            It.Is<string>(body => body.Contains(expectedFooter)
+                && body.Contains("<!-- agent:analysis-body-hash:")),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task Analysis_Cancellation_ThrowsOperationCancelledException()
     {
         using var cts = new CancellationTokenSource();

@@ -18,7 +18,7 @@ public static class FeedbackCommentFormatter
     /// Formats an <see cref="IssueFeedback"/> into a markdown comment suitable for posting on a GitHub issue.
     /// Returns null if the feedback has no Description (nothing meaningful to post).
     /// </summary>
-    public static string? FormatComment(IssueFeedback? feedback)
+    public static string? FormatComment(IssueFeedback? feedback, string? footer = null)
     {
         if (feedback?.Description is null)
             return null;
@@ -59,6 +59,9 @@ public static class FeedbackCommentFormatter
             builder.AppendLine();
         }
 
+        if (footer is not null)
+            builder.AppendLine(footer);
+
         return builder.ToString().TrimEnd();
     }
 
@@ -78,7 +81,7 @@ public static class FeedbackCommentFormatter
             var line = rawLine.Trim();
             if (line.Length == 0 || line == CommentMarkers.IssueFeedback || line.StartsWith("## ", StringComparison.Ordinal))
                 continue;
-            if (line.StartsWith(AffectedFilesLabel, StringComparison.Ordinal) || line.StartsWith(ActionNeededLabel, StringComparison.Ordinal))
+            if (line.StartsWith(AffectedFilesLabel, StringComparison.Ordinal) || line.StartsWith(ActionNeededLabel, StringComparison.Ordinal) || line == "---")
                 break;
             if (line.StartsWith(CategoryLabel, StringComparison.Ordinal))
             {
