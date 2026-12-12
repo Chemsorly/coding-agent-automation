@@ -177,12 +177,12 @@ public sealed class RealWorkerAnalysisGateTests : HeadlessE2ETestBase
     // ── not_ready ───────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// The analysis agent and the adversarial reviewer both say <c>not_ready</c>. The run fails at the gate with
-    /// <see cref="FailureReason.GateRejected"/>, the issue ends with exactly <c>agent:needs-refinement</c>, and two
-    /// comments are posted: the analysis, then the gate rejection that carries the reason.
+    /// The analysis agent and the adversarial reviewer both say <c>not_ready</c>. The run ends Completed, so the WorkItem
+    /// is Succeeded, the issue ends with exactly <c>agent:needs-refinement</c>, and two comments are posted: the analysis,
+    /// then the gate rejection that carries the reason.
     /// </summary>
     [Fact]
-    public async Task WhenAnalysisSaysNotReady_ShouldLabelNeedsRefinementAndRecordGateRejected()
+    public async Task WhenAnalysisSaysNotReady_ShouldLabelNeedsRefinementAndSucceed()
     {
         const string issueId = "6101";
         await SeedIssueAsync(issueId, "Vague issue with no acceptance criteria", "real-gate-not-ready-template");
@@ -194,24 +194,20 @@ public sealed class RealWorkerAnalysisGateTests : HeadlessE2ETestBase
 
         var workItemId = await RunWorkerToCompletionAsync(issueId);
 
-        var entity = await WaitForWorkItemStatusAsync(workItemId, WorkItemStatus.Failed);
-        var history = await WaitForHistoryAsync(r => r.IssueIdentifier == issueId);
+        var entity = await WaitForWorkItemStatusAsync(workItemId, WorkItemStatus.Succeeded);
+        var history = await WaitForHistoryAsync(r => r.IssueIdentifier == issueId && r.FinalStep == PipelineStep.Completed);
 
         AgentLabelsOn(issueId).Should().Equal(AgentLabels.NeedsRefinement);
 
-        // Only the real POST /status writes FailureReason, and only for a Failed item.
-        entity.FailureReason.Should().Be(FailureReason.GateRejected);
-        entity.ErrorMessage.Should().Be("Analysis gate: needs refinement — Missing acceptance criteria");
-
-        // On the Failed path the API removes the run before the hub report arrives, so the history row does not carry the
-        // payload's analysis fields: those are read from the WorkItem's Result.
         var payload = ReadPayload(entity.Result);
-        payload.FinalStep.Should().Be(PipelineStep.Failed);
+        payload.FinalStep.Should().Be(PipelineStep.Completed);
         payload.FinalLabel.Should().Be(AgentLabels.NeedsRefinement);
         payload.AnalysisRecommendation.Should().Be(AnalysisGateResult.NotReady);
 
-        history.FinalStep.Should().Be(PipelineStep.Failed);
+        history.FinalStep.Should().Be(PipelineStep.Completed);
+        history.AnalysisRecommendation.Should().Be(AnalysisGateResult.NotReady);
         history.FailureCategory.Should().Be(FailureReason.GateRejected);
+        history.Outcome.Should().Be(RunOutcome.NeedsRefinement);
 
         var comments = CommentsOn(issueId);
         comments.Should().HaveCount(2);

@@ -505,7 +505,7 @@ public sealed class RealWorkerLifecycleTests : HeadlessE2ETestBase
 
         await RunWorkerAsync(firstAgentId, firstId);
 
-        await WaitForWorkItemStatusAsync(firstId, WorkItemStatus.Failed, TimeSpan.FromSeconds(10));
+        await WaitForWorkItemStatusAsync(firstId, WorkItemStatus.Succeeded, TimeSpan.FromSeconds(10));
         await AssertAgentLabelsAsync(issueId, AgentLabels.NeedsRefinement);
 
         // ── Act: a person edits the body and requeues ──────────────────────────────

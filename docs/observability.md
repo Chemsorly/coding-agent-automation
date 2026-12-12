@@ -153,7 +153,7 @@ A refused git credentials callback is a log line, since agents record no metrics
 | 8 | `status == Succeeded` | `succeeded` | `none` |
 | 9 | fallthrough | `failed` | snake_case `FailureReason` or `none` |
 
-`needs_refinement` and `wont_do` both arrive with `FailureReason.GateRejected` (set by `AgentPhaseExecutor`); checking `AnalysisRecommendation` first forces `failure_reason=none` for them.
+`needs_refinement` and `wont_do` both carry `FailureReason.GateRejected` (set by `AgentPhaseExecutor`) and arrive as `Succeeded` (older agents sent `needs_refinement` as `Failed`); checking `AnalysisRecommendation` first forces `failure_reason=none` for them.
 
 Hub-completed runs (where the agent's SignalR connection reports terminal status before the HTTP callback) emit only `succeeded`, `failed` (with a `failure_reason` tag), `timeout`, `cancelled` or `requeued`; PR-specific outcomes (`pr_created`, `draft_pr`, `wont_do`, `needs_refinement`, `conflict_restart`) are available only via the HTTP completion path.
 

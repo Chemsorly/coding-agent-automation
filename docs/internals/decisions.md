@@ -290,6 +290,12 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ## Pipeline behavior
 
+### A gate verdict ends the run as completed, not failed
+<!-- 2026-12-10 -->
+**Rule:** When the analysis gate returns an issue (not ready, or won't do), the run ends `Completed` and the work item `Succeeded`; the issue label (`agent:needs-refinement`, `agent:wont-do`) comes from the run's `FinalLabel`, and the run's stored outcome (`RunOutcome`) says which verdict it was. Only a run that could not do its work ends `Failed`.
+**Why:** A not-ready run that ended `Failed` showed as a failure on the Runs page, lowered the success rate and was counted twice by the attention badge, although the run worked.
+**Not:** a new `WorkItemStatus` or `PipelineStep` per verdict; label routing that depends on the run status.
+
 ### Final quality gates run only when the cleanup changed the code
 <!-- 2026-10-31 -->
 **Rule:** After the pre-PR cleanup, the final quality gate pass runs only if `HEAD` or the working-tree fingerprint changed, or if either is unavailable. Otherwise the earlier passing report stands.

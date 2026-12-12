@@ -1659,7 +1659,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
 
         var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
 
-        run.CurrentStep.Should().Be(PipelineStep.Failed);
+        run.CurrentStep.Should().Be(PipelineStep.Completed);
         run.FailureReason.Should().Contain("needs refinement");
         run.AnalysisRecommendation.Should().Be(AnalysisGateResult.NotReady);
         run.AnalysisBlockingIssues.Should().Contain("No acceptance criteria");
@@ -1734,7 +1734,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
 
         var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
 
-        run.CurrentStep.Should().Be(PipelineStep.Failed);
+        run.CurrentStep.Should().Be(PipelineStep.Completed);
         run.FailureReason.Should().Contain("needs refinement");
         _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:needs-refinement", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
@@ -1747,7 +1747,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
 
         var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
 
-        run.CurrentStep.Should().Be(PipelineStep.Failed);
+        run.CurrentStep.Should().Be(PipelineStep.Completed);
         run.FailureReason.Should().Contain("needs refinement");
         _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:needs-refinement", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
         // Should NOT get wont-do label
@@ -1762,7 +1762,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
 
         var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
 
-        run.CurrentStep.Should().Be(PipelineStep.Failed);
+        run.CurrentStep.Should().Be(PipelineStep.Completed);
         run.FailureReason.Should().Contain("needs refinement");
         run.AnalysisBlockingIssues.Should().Contain(b => b.Contains("split by project"));
         _mockIssueProvider.Verify(p => p.AddLabelAsync("42", "agent:needs-refinement", It.IsAny<CancellationToken>()), Times.AtLeastOnce);
@@ -1775,7 +1775,7 @@ public class PipelineOrchestrationServiceTests : IDisposable
 
         var run = await _service.RunAsync("issue-1", "repo-1", "42", "agent-1", CancellationToken.None);
 
-        run.CurrentStep.Should().Be(PipelineStep.Failed);
+        run.CurrentStep.Should().Be(PipelineStep.Completed);
         run.AnalysisRecommendation.Should().Be(AnalysisGateResult.NotReady);
     }
 

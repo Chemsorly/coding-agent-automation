@@ -65,7 +65,7 @@ stateDiagram-v2
     state ConfidenceGate <<choice>>
     PostingAnalysis --> ConfidenceGate
     ConfidenceGate --> GeneratingCode : ready
-    ConfidenceGate --> Failed : not_ready (needs-refinement)
+    ConfidenceGate --> Completed : not_ready (needs-refinement)
     ConfidenceGate --> Completed : wont_do (wont-do)
     GeneratingCode --> ReviewingCode
     ReviewingCode --> RunningQualityGates
@@ -169,7 +169,7 @@ After the analysis phase, the pipeline evaluates the agent's structured assessme
 flowchart TD
     PA[PostingAnalysis] --> CG{Confidence Gate}
     CG -->|ready| GC[GeneratingCode]
-    CG -->|not_ready| F[Failed\nagent needs-refinement]
+    CG -->|not_ready| N[Completed\nagent needs-refinement]
     CG -->|wont_do| C[Completed\nagent wont-do]
 ```
 

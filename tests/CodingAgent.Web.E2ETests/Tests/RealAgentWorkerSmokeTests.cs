@@ -380,22 +380,21 @@ public sealed class RealAgentWorkerSmokeTests : HeadlessE2ETestBase
 
     /// <summary>
     /// A real agent worker runs an analysis that returns not_ready on both the primary and
-    /// adversarial review passes. The pipeline records <c>GateRejected</c> through the real
-    /// HTTP status channel, proving that <c>FailureReason</c> is written by
-    /// <see cref="CodingAgent.Api.WorkItemStatusTransitionService"/> (the old direct DB client
-    /// never set this field).
+    /// adversarial review passes. The pipeline ends the run Completed through the real HTTP status
+    /// channel, so the WorkItem is Succeeded; the verdict is carried by the payload's
+    /// <c>AnalysisRecommendation</c> and the issue label.
     ///
     /// Asserts:
     /// <list type="bullet">
-    ///   <item><c>FailureReason</c> is <c>GateRejected</c> — only the real HTTP path writes it.</item>
     ///   <item><c>Result</c> is non-null — serialized by <see cref="CodingAgent.Agent.HttpPrimaryCompletionReporter"/>.</item>
-    ///   <item><c>ErrorMessage</c> contains "Analysis gate: needs refinement".</item>
+    ///   <item><c>FailureReason</c> and <c>ErrorMessage</c> are null on the Succeeded item.</item>
+    ///   <item>The payload carries <c>AnalysisRecommendation = NotReady</c> and the <c>agent:needs-refinement</c> label.</item>
     ///   <item>The issue label ends at <c>agent:needs-refinement</c>, not <c>agent:error</c>.</item>
     ///   <item>No PR was created.</item>
     /// </list>
     /// </summary>
     [Fact]
-    public async Task ScenarioC_AnalysisNotReady_RecordsGateRejectedThroughHttpStatus()
+    public async Task ScenarioC_AnalysisNotReady_EndsSucceededThroughHttpStatus()
     {
         const string issueId = "5003";
 
@@ -457,19 +456,19 @@ public sealed class RealAgentWorkerSmokeTests : HeadlessE2ETestBase
 
         // ── Assert ─────────────────────────────────────────────────────────────────
 
-        var item = await WaitForWorkItemStatusAsync(workItemId, WorkItemStatus.Failed, TimeSpan.FromSeconds(15));
+        var item = await WaitForWorkItemStatusAsync(workItemId, WorkItemStatus.Succeeded, TimeSpan.FromSeconds(15));
 
-        // Only the real POST /status path writes FailureReason via ApplyStatusMutation.
-        // A mock that returns true without calling HTTP leaves this field null.
-        item.FailureReason.Should().Be(FailureReason.GateRejected);
+        // A Succeeded item carries no failure reason or error message; the verdict is in the payload (Result).
+        item.FailureReason.Should().BeNull();
+        item.ErrorMessage.Should().BeNull();
 
         // Result is serialized by HttpPrimaryCompletionReporter only on the real HTTP path.
         item.Result.Should().NotBeNullOrEmpty();
+        var payload = System.Text.Json.JsonSerializer.Deserialize<JobCompletionPayload>(item.Result!, PipelineJsonOptions.Default);
+        payload!.AnalysisRecommendation.Should().Be(AnalysisGateResult.NotReady);
+        payload.FinalLabel.Should().Be(AgentLabels.NeedsRefinement);
 
-        // HandleNotReadyGateAsync sets: $"Analysis gate: needs refinement — {assessment.Reason}"
-        item.ErrorMessage.Should().Contain("Analysis gate: needs refinement");
-
-        // FailRunWithLabelAsync sets agent:needs-refinement (not agent:error).
+        // HandleNotReadyGateAsync sets the label to agent:needs-refinement (not agent:error).
         var issue = await Fixture.IssueProvider.GetIssueAsync(issueId, CancellationToken.None);
         issue.Labels.Should().Contain(AgentLabels.NeedsRefinement);
         issue.Labels.Should().NotContain(AgentLabels.Error);

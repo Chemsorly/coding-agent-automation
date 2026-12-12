@@ -126,6 +126,31 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
     }
 
     [Fact]
+    public async Task HandleNotReadyGate_EndsRunWithCompletedStep()
+    {
+        SetupAgentWithValidAnalysis("not_ready", blockingIssues: new[] { "Missing API spec" });
+
+        var result = await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+        result.Should().BeFalse();
+        _mockCallbacks.Verify(c => c.TransitionTo(PipelineStep.Completed), Times.Once);
+        _mockCallbacks.Verify(c => c.TransitionTo(PipelineStep.Failed), Times.Never);
+        _run.FinalLabel.Should().Be(AgentLabels.NeedsRefinement);
+    }
+
+    [Fact]
+    public async Task HandleNotReadyGate_BlockingIssuesWithReady_RecordsNotReady()
+    {
+        // Blocking issues force the not-ready path even though the recommendation is "ready".
+        SetupAgentWithValidAnalysis("ready", blockingIssues: new[] { "Depends on #123" });
+
+        var result = await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+        result.Should().BeFalse();
+        _run.AnalysisRecommendation.Should().Be(AnalysisGateResult.NotReady);
+    }
+
+    [Fact]
     public async Task Analysis_FileNotFound_RetriesThenFails()
     {
         // Agent executes but produces no output files — triggers retry
