@@ -50,4 +50,51 @@ public class BrainReviewPromptTests
 
         BrainLineFormat.TryParseSkillLine(line, out _).Should().BeTrue();
     }
+
+    [Fact]
+    public void BuildBrainReviewRepairPrompt_NamesReasonAndDetail()
+    {
+        var prompt = ConsolidationPromptBuilder.BuildBrainReviewRepairPrompt(
+            "invalid_line", "general/SKILL.md line 4: x");
+
+        prompt.Should().Contain("`invalid_line`");
+        prompt.Should().Contain("general/SKILL.md line 4: x");
+        foreach (var rule in BrainLineFormat.SkillFileFormatRules)
+            prompt.Should().Contain(rule);
+    }
+
+    [Fact]
+    public void BuildBrainReviewRepairPrompt_StripsBackticksFromDetail()
+    {
+        var prompt = ConsolidationPromptBuilder.BuildBrainReviewRepairPrompt(
+            "invalid_line", "a " + new string('`', 3) + " b");
+
+        prompt.Should().Contain("a  b");
+        prompt.Split("```").Length.Should().Be(3, "only the opening and closing fence of the code block remain");
+    }
+
+    [Fact]
+    public void BuildBrainReviewRepairPrompt_KeepsDetailOnOneLine()
+    {
+        var prompt = ConsolidationPromptBuilder.BuildBrainReviewRepairPrompt("invalid_line", "a\nb");
+
+        prompt.Should().Contain("a b");
+        prompt.Should().NotContain("a\nb");
+    }
+
+    [Fact]
+    public void BuildBrainReviewRepairPrompt_NamesTheSkillMarker()
+    {
+        var prompt = ConsolidationPromptBuilder.BuildBrainReviewRepairPrompt("invalid_line", null);
+
+        prompt.Should().Contain(BrainLayout.SkillMarker);
+    }
+
+    [Fact]
+    public void BuildBrainReviewRepairPrompt_NullDetail_SaysNoDetail()
+    {
+        var prompt = ConsolidationPromptBuilder.BuildBrainReviewRepairPrompt("missing_marker", null);
+
+        prompt.Should().Contain("(no detail)");
+    }
 }

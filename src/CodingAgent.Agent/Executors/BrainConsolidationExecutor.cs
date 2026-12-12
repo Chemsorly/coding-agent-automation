@@ -97,8 +97,16 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             var refinementTokenUsage = reviewResult?.RefinementTokenUsage;
 
             // 6. Validate and record review outcome (spec 054, Task 7B)
-            var (reviewRefusalReason, reviewOutcome, reviewValidated) =
+            var (reviewRefusalReason, reviewRefusalDetail, reviewOutcome, reviewValidated) =
                 await ValidateBrainReviewAsync(job, workspacePath, ct);
+
+            // A format problem in one skill file is mechanical: give the agent one repair round before refusing.
+            if (reviewRefusalReason is { } refusedReason
+                && CodingAgent.Pipeline.Brain.BrainReviewRefusalReasons.Repairable.Contains(refusedReason))
+            {
+                (reviewRefusalReason, reviewRefusalDetail, reviewOutcome, reviewValidated) = await RepairBrainReviewAsync(
+                    job, agentProvider, refusedReason, reviewRefusalDetail, reviewOutcome, onOutputLine, ct);
+            }
 
             // A refused review changes nothing: no commit, no push, and the inbox stays for a later run.
             if (reviewRefusalReason is not null)
@@ -316,7 +324,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
     /// Step 6: Reads the review summary file, parses it, validates the working-tree changes, and
     /// returns the refusal reason and outcome. Non-fatal for validation failures: logs and continues.
     /// </summary>
-    private async Task<(string? refusalReason, BrainConsolidationOutcome? outcome, bool validated)> ValidateBrainReviewAsync(
+    private async Task<(string? refusalReason, string? refusalDetail, BrainConsolidationOutcome? outcome, bool validated)> ValidateBrainReviewAsync(
         ConsolidationJobMessage job,
         string workspacePath,
         CancellationToken ct)
@@ -369,18 +377,82 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             {
                 Logger.Warning("Brain review validation refused for run {RunId}: {Reason} ({Detail})",
                     job.JobId, validation.Reason, validation.Detail);
-                return (validation.Reason, reviewOutcome, reviewValidated);
+                return (validation.Reason, validation.Detail, reviewOutcome, reviewValidated);
             }
 
             reviewValidated = true;
-            return (null, reviewOutcome, reviewValidated);
+            return (null, null, reviewOutcome, reviewValidated);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             Logger.Warning(ex, "Brain review validation failed for run {RunId}, continuing", job.JobId);
-            return (null, null, reviewValidated);
+            return (null, null, null, reviewValidated);
         }
+    }
+
+    /// <summary>
+    /// Step 6b: Gives the agent exactly one repair round for a repairable refusal, then validates again.
+    /// Returns the original refusal when the repair cannot run, fails, or still cannot be validated.
+    /// </summary>
+    private async Task<(string? refusalReason, string? refusalDetail, BrainConsolidationOutcome? outcome, bool validated)> RepairBrainReviewAsync(
+        ConsolidationJobMessage job,
+        IAgentProvider agentProvider,
+        string reason,
+        string? detail,
+        BrainConsolidationOutcome? outcome,
+        Action<string>? onOutputLine,
+        CancellationToken ct)
+    {
+        var original = (reason, detail, outcome, false);
+        var workspacePath = ResolveWorkspacePath(job);
+        Logger.Information("Brain review repair round for run {RunId}: {Reason} ({Detail})",
+            job.JobId, reason, detail);
+
+        AgentResult result;
+        try
+        {
+            result = await RunWithTracingAsync("BrainConsolidation.Repair", job.JobId, async _ =>
+                await ExecuteWithProviderRetryAsync(
+                    agentProvider,
+                    new AgentRequest
+                    {
+                        Prompt = ConsolidationPromptBuilder.BuildBrainReviewRepairPrompt(reason, detail),
+                        WorkspacePath = workspacePath,
+                        Timeout = job.PipelineConfiguration.AgentTimeout,
+                        UseResume = false
+                    },
+                    job.PipelineConfiguration.TransientRetryDelay,
+                    job.JobId,
+                    ct,
+                    onOutputLine));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Logger.Warning(ex, "Brain review repair for run {RunId} did not finish; keeping the refusal", job.JobId);
+            return original;
+        }
+
+        RecordUsage(result, "brain_repair");
+
+        if (result.ExitCode != 0)
+        {
+            Logger.Warning("Brain review repair for run {RunId} did not finish; keeping the refusal", job.JobId);
+            return original;
+        }
+
+        var (newReason, newDetail, newOutcome, newValidated) =
+            await ValidateBrainReviewAsync(job, workspacePath, ct);
+
+        if (newReason is null && !newValidated)
+        {
+            Logger.Warning("Brain review repair for run {RunId} could not be validated; keeping the refusal", job.JobId);
+            return original;
+        }
+
+        Logger.Information("Brain review repair for run {RunId}: {RepairOutcome}",
+            job.JobId, newReason is null ? "fixed" : $"still refused: {newReason}");
+        return (newReason, newDetail, newOutcome, newValidated);
     }
 
     /// <summary>
