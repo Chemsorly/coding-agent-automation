@@ -37,8 +37,8 @@ public sealed class UiRunClient(HttpClient http, IUiAccessTokenSource tokens) : 
             url += $"&since={Uri.EscapeDataString(since.ToString("O", CultureInfo.InvariantCulture))}";
         if (query.RunType is { } runType)
             url += $"&runType={runType}";
-        foreach (var outcome in query.Outcomes ?? [])
-            url += $"&outcomes={outcome}";
+        if (query.Outcomes is { Length: > 0 } outcomes)
+            url += "&outcomes=" + string.Join("&outcomes=", outcomes);
         return GetAsync(url, UiJsonContext.Default.PagedResultPipelineRunSummary, ct);
     }
 
