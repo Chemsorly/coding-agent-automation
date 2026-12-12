@@ -189,19 +189,20 @@ internal static class InsightsBucketer
     /// </summary>
     private static TimeBucket ToBucket(DateTimeOffset slotStart, IEnumerable<PipelineRunSummary> slotItems)
     {
-        int succeeded = 0, failed = 0, cancelled = 0, restarted = 0;
+        int succeeded = 0, failed = 0, cancelled = 0, restarted = 0, rejected = 0;
         foreach (var run in slotItems)
         {
-            switch (RunOutcomeDisplay.Classify(run.FinalStep))
+            switch (RunOutcomeDisplay.Classify(run))
             {
                 case RunOutcomeGroup.Succeeded: succeeded++; break;
                 case RunOutcomeGroup.Failed: failed++; break;
                 case RunOutcomeGroup.Cancelled: cancelled++; break;
                 case RunOutcomeGroup.Restarted: restarted++; break;
+                case RunOutcomeGroup.Rejected: rejected++; break;
             }
         }
 
-        return new TimeBucket(slotStart, succeeded, failed, cancelled, restarted);
+        return new TimeBucket(slotStart, succeeded, failed, cancelled, restarted, rejected);
     }
 }
 
@@ -214,7 +215,8 @@ internal static class InsightsBucketer
 /// <param name="Failed">Failed runs.</param>
 /// <param name="Cancelled">Cancelled runs, including runs whose PR was closed.</param>
 /// <param name="Restarted">Runs superseded by a conflict restart.</param>
-internal sealed record TimeBucket(DateTimeOffset SlotStart, int Succeeded, int Failed, int Cancelled, int Restarted)
+/// <param name="Rejected">Runs the analysis gate returned: needs refinement or won't do.</param>
+internal sealed record TimeBucket(DateTimeOffset SlotStart, int Succeeded, int Failed, int Cancelled, int Restarted, int Rejected)
 {
-    public int Total => Succeeded + Failed + Cancelled + Restarted;
+    public int Total => Succeeded + Failed + Cancelled + Restarted + Rejected;
 }

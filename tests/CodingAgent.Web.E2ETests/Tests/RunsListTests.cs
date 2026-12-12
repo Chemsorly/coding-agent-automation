@@ -33,6 +33,16 @@ public sealed class RunsListTests : E2ETestBase
 
     private static string NewRunId() => Guid.NewGuid().ToString();
 
+    /// <summary>Sets <see cref="PipelineRunSummary.Outcome"/> the way <c>PipelineRun.ToSummary()</c> would for a seeded step.</summary>
+    private static RunOutcome? OutcomeFor(PipelineStep step) => step switch
+    {
+        PipelineStep.Completed or PipelineStep.PrMerged => RunOutcome.Succeeded,
+        PipelineStep.PrClosed or PipelineStep.Cancelled => RunOutcome.Cancelled,
+        PipelineStep.Failed => RunOutcome.Failed,
+        PipelineStep.ConflictRestart => RunOutcome.ConflictRestart,
+        _ => null,
+    };
+
     /// <summary>
     /// Creates a <see cref="PipelineRunSummary"/> with the given parameters.
     /// <paramref name="durationSeconds"/> controls CompletedAtOffset relative to StartedAtOffset.
@@ -54,6 +64,7 @@ public sealed class RunsListTests : E2ETestBase
             IssueIdentifier = new IssueIdentifier(issueId),
             IssueTitle = $"Issue {issueId}",
             FinalStep = finalStep,
+            Outcome = OutcomeFor(finalStep),
             RunType = runType,
             InitiatedBy = initiatedBy,
             StartedAtOffset = startedAt,

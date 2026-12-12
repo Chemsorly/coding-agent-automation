@@ -5,12 +5,12 @@ namespace CodingAgent.Web.E2ETests.PageObjects;
 
 /// <summary>
 /// Page object for the /runs page — the paginated run history with outcome tabs
-/// (All / Completed / Failed / Cancelled), Type and Initiated-by column filters,
+/// (All / Completed / Rejected / Failed / Cancelled), Type and Initiated-by column filters,
 /// Feedback-only checkbox, sortable column headers (Result, Type, Duration, When),
 /// Prev/Next pager, and row navigation to /runs/{id}.
 ///
 /// Key DOM elements:
-/// - .cockpit-segmented button            — outcome tabs (All / Completed / Failed / Cancelled)
+/// - .cockpit-segmented button            — outcome tabs (All / Completed / Rejected / Failed / Cancelled)
 /// - input[aria-label='Feedback only']    — Feedback only checkbox
 /// - select[aria-label='Filter by Type']  — Type column filter
 /// - select[aria-label='Filter by Initiated by'] — Initiated by column filter
@@ -49,7 +49,7 @@ public sealed class RunsPage
 
     /// <summary>
     /// Clicks the segmented outcome tab whose label matches <paramref name="tabName"/>
-    /// (e.g. "All", "Completed", "Failed", "Cancelled") and waits for the server reload.
+    /// (e.g. "All", "Completed", "Rejected", "Failed", "Cancelled") and waits for the server reload.
     /// </summary>
     public async Task SelectTabAsync(string tabName)
     {

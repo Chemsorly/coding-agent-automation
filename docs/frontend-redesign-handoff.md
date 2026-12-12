@@ -10,7 +10,7 @@
 
 | Concern | Real source of truth | Rule for the UI |
 |---|---|---|
-| **Run status** | `WorkItemStatus` {Pending, Dispatched, Running, Succeeded, Failed, Cancelled}; finished runs render from `PipelineRunSummary.FinalStep` → **Completed / Failed / Cancelled** | Active runs show a current step; do **not** invent "PR Created / Needs Refinement / Merged / Queued" statuses. |
+| **Run status** | `WorkItemStatus` {Pending, Dispatched, Running, Succeeded, Failed, Cancelled}; finished runs render from `PipelineRunSummary.Outcome` (falling back to `FinalStep` for runs without one) → **Completed / Rejected / Failed / Cancelled / Restarted** | Rejected = the analysis gate returned the issue (needs refinement, won't do); do not invent other statuses. |
 | **Run type** | `PipelineRunType` {Implementation, Review, DecompositionAnalysis, Decomposition, Consolidation} | Badge accordingly; consolidation runs are a run type and belong in the Runs list. |
 | **Cost vs tokens** | `PipelineRunSummary.TotalTokens` (always), `TotalCost` (`decimal?` — **null for Kiro**, set for OpenCode), `CacheReadTokens`/`CacheWriteTokens` | Lead with **tokens**. Show `$` only where present; treat cost as partial (OpenCode-anchored). |
 | **Agent status** | `AgentStatus` {Idle, Busy, Disconnected} on `AgentEntry` | Never "Offline". |
@@ -54,7 +54,7 @@ Issue/epic backlog with readiness, labels, epic expansion, dependency graph.
 
 ### Runs (list)  ·  *new — the index behind the Run Page*
 - **Data** — `IPipelineApiRunHistoryClient.GetRunHistoryAsync(new RunHistoryQuery(Page, PageSize, FeedbackOnly, IncludeActive))` → `PagedResult<PipelineRunSummary>` (server-side paging). Filter tabs by status/`RunType`.
-- **Columns** — result (from `RunOutcomeDisplay`: Completed/Merged, Failed, Cancelled/Closed, Restarted, or Running+step), `RunType`, duration (`StartedAtOffset`→`CompletedAtOffset`), `TotalTokens`, `PullRequestUrl`.
+- **Columns** — result (from `RunOutcomeDisplay`: Completed/Merged, Rejected (Needs refinement, Won't do), Failed, Cancelled/Closed, Restarted, or Running+step), `RunType`, duration (`StartedAtOffset`→`CompletedAtOffset`), `TotalTokens`, `PullRequestUrl`.
 - **Consolidation rows** — consolidation runs are `PipelineRunType.Consolidation`; queryable via `IPipelineApiRunHistoryClient.GetRunHistoryAsync` with a `RunHistoryQuery { RunType = Consolidation }` filter. **Note (issue #3032):** `IConsolidationService.GetRunHistoryAsync`, `IPipelineApiConsolidationRunClient`, and `ConsolidationRun[]` no longer exist — use `PipelineRunSummary` from the pipeline-run history client instead.
 - **Reuse:** `RunOutcomeDisplay` for the result badge (shared with Overview, Insights and the Run page). `Runs.razor` renders its own rows; the old `RecentRunsSection` was removed.
 
@@ -79,7 +79,7 @@ Four sections, each from a real source; every row links to the provider:
 - **Reuse:** none single; compose from run-history + work-item clients.
 
 ### Insights  ·  *new — trends*
-- **Run outcomes over time / success rate / cycle time / retry rate** — aggregate `IPipelineApiRunHistoryClient.GetRunHistoryAsync` over a window. Outcomes come from `RunOutcomeDisplay` (shared with Runs, Overview and the Run page): **Succeeded** (Completed, PR merged) / **Failed** / **Cancelled** (incl. PR closed) / **Restarted** (conflict restart). The success rate leaves restarts out — the re-dispatched run carries the outcome.
+- **Run outcomes over time / success rate / cycle time / retry rate** — aggregate `IPipelineApiRunHistoryClient.GetRunHistoryAsync` over a window. Outcomes come from `RunOutcomeDisplay` (shared with Runs, Overview and the Run page): **Succeeded** (Completed, PR merged) / **Rejected** (needs refinement, won't do; left out of the success rate) / **Failed** / **Cancelled** (incl. PR closed) / **Restarted** (conflict restart). The success rate leaves restarts and rejected issues out.
 - **Which gate fails most** — Build / Tests / External CI, from `QualityGateReport` per failed run.
 - **Cost** — `PipelineRunSummary.TotalCost`; show coverage honestly ("OpenCode only — Kiro runs report tokens"). This matches `TotalCost` being nullable.
 

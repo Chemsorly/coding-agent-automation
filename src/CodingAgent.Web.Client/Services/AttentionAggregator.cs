@@ -43,7 +43,7 @@ public sealed record AttentionResult(
 /// 3. Pick the most-recent run per group (by <see cref="PipelineRunSummary.StartedAtOffset"/>).
 /// 4. Classify the representative:
 ///    - NeedsRefinement  → AnalysisRecommendation == NotReady
-///    - FailedRuns       → FinalStep == Failed
+///    - FailedRuns       → FinalStep == Failed, except NotReady runs (those are NeedsRefinement)
 ///    - PlansToApprove   → RunType == DecompositionAnalysis &amp;&amp; FinalStep == Completed
 ///      (once Phase-2 ran, the representative is a Decomposition run, automatically excluded)
 /// </summary>
@@ -81,18 +81,12 @@ public static class AttentionAggregator
             .ToList();
 
         // Step 4: classify.
-        // TODO: [WARNING] The two Where predicates below are independent, so a representative that has
-        // both AnalysisRecommendation == NotReady AND FinalStep == Failed (a real scenario: confidence
-        // gate fires and the run terminates as Failed) will appear in BOTH NeedsRefinement and FailedRuns.
-        // TotalCount then over-counts by 1 and the badge will disagree with the Attention page (where
-        // a single row is rendered once). Consider giving NeedsRefinement priority and excluding those
-        // runs from FailedRuns, i.e. only count a Failed representative whose recommendation is not NotReady.
         var needsRefinement = representatives
             .Where(r => r.AnalysisRecommendation == AnalysisGateResult.NotReady)
             .ToList();
 
         var failedRuns = representatives
-            .Where(r => r.FinalStep == PipelineStep.Failed)
+            .Where(r => r.FinalStep == PipelineStep.Failed && r.AnalysisRecommendation != AnalysisGateResult.NotReady)
             .ToList();
 
         var plansToApprove = representatives

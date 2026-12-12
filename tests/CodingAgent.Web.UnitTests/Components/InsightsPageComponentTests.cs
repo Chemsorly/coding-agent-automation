@@ -31,12 +31,13 @@ public class InsightsPageComponentTests : BunitContext
         _history.Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PagedResult<PipelineRunSummary> { Items = runs.ToList(), Page = 1, PageSize = 500, HasMore = false });
 
-    private static PipelineRunSummary Run(PipelineStep finalStep, IReadOnlyList<GateOutcome>? gates = null, long tokens = 0, DateTimeOffset? startedAt = null, RunFeedback? feedback = null) => new()
+    private static PipelineRunSummary Run(PipelineStep finalStep, IReadOnlyList<GateOutcome>? gates = null, long tokens = 0, DateTimeOffset? startedAt = null, RunFeedback? feedback = null, RunOutcome? outcome = null) => new()
     {
         RunId = Guid.NewGuid().ToString(),
         IssueIdentifier = "1",
         IssueTitle = "t",
         FinalStep = finalStep,
+        Outcome = outcome,
         StartedAtOffset = startedAt ?? DateTimeOffset.UtcNow.AddMinutes(-5),
         CompletedAtOffset = DateTimeOffset.UtcNow,
         TotalTokens = tokens,
@@ -81,6 +82,26 @@ public class InsightsPageComponentTests : BunitContext
         cut.FindAll("[title='Restarted: 1']").Should().ContainSingle("the restart gets its own outcome-mix segment");
         cut.FindAll("[title='Cancelled: 1']").Should().ContainSingle("a closed PR counts as cancelled");
         cut.FindAll("[title='Succeeded: 2']").Should().ContainSingle("a merged PR counts as succeeded");
+    }
+
+    /// <summary>
+    /// Runs the analysis gate returned (needs refinement, won't do) form their own Rejected series and
+    /// are left out of the success rate: the gate did its job, the issue was not ready or needs no change.
+    /// </summary>
+    [Fact]
+    public void OutcomeMix_RejectedRuns_ShownSeparately_AndLeftOutOfSuccessRate()
+    {
+        Returns(
+            Run(PipelineStep.Completed, outcome: RunOutcome.Succeeded),
+            Run(PipelineStep.Failed, outcome: RunOutcome.NeedsRefinement),
+            Run(PipelineStep.Completed, outcome: RunOutcome.WontDo));
+
+        var cut = Render<Insights>();
+
+        StatValue(cut, "Success rate").Should().Be("100%",
+            "only the succeeded run is decided; the two gate rejections are left out");
+        cut.Find("[data-testid='insights-rejected']").TextContent.Trim().Should().Be("2");
+        cut.FindAll("[title='Rejected: 2']").Should().ContainSingle("rejected runs get their own outcome-mix segment");
     }
 
     [Fact]

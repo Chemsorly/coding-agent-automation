@@ -41,7 +41,8 @@ public class RunsPageComponentTests : BunitContext
         string issueTitle = "Test issue",
         long totalTokens = 100,
         string initiatedBy = "manual",
-        RunMode runMode = RunMode.New)
+        RunMode runMode = RunMode.New,
+        RunOutcome? outcome = null)
     {
         var start = startedAt ?? DateTimeOffset.UtcNow.AddMinutes(-10);
         var end = completedAt ?? start.AddMinutes(5);
@@ -51,6 +52,7 @@ public class RunsPageComponentTests : BunitContext
             IssueIdentifier = issueIdentifier,
             IssueTitle = issueTitle,
             FinalStep = step,
+            Outcome = outcome,
             RunType = runType,
             IssueUrl = issueUrl,
             PullRequestUrl = prUrl,
@@ -1023,6 +1025,57 @@ public class RunsPageComponentTests : BunitContext
             .ToList();
         badges.Select(b => b.Text).Should().BeEquivalentTo(["Restarted", "Merged", "Closed"]);
         badges.Should().NotContain(b => b.Class!.Contains("step-running"));
+    }
+
+    /// <summary>
+    /// The Rejected tab filters by outcome on the server: it asks for the gate verdicts
+    /// (needs refinement, won't do) and leaves the final-step filter unset.
+    /// </summary>
+    [Fact]
+    public async Task RunsTable_RejectedTab_RequestsRejectedOutcomes()
+    {
+        var queries = new List<RunHistoryQuery>();
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .Callback<RunHistoryQuery, CancellationToken>((q, _) => queries.Add(q))
+            .ReturnsAsync(OnePage());
+
+        var cut = Render<Runs>();
+
+        var rejectedBtn = cut.FindAll("[role='tab']").First(b => b.TextContent.Trim() == "Rejected");
+        await cut.InvokeAsync(() => rejectedBtn.Click());
+
+        // Exercise the quiet refresh path too: it must keep the outcome filter, otherwise the
+        // Rejected tab would be repopulated with every run on the next auto-refresh tick.
+        var refreshBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Refresh"));
+        await cut.InvokeAsync(() => refreshBtn.Click());
+
+        var filteredQueries = queries.Where(q => q.Outcomes is not null).ToList();
+        filteredQueries.Should().HaveCount(2,
+            "both the tab load and the quiet refresh must request the rejected outcomes");
+        filteredQueries.Should().OnlyContain(q =>
+                q.FinalStep == null &&
+                q.Outcomes!.SequenceEqual(new[] { RunOutcome.NeedsRefinement, RunOutcome.WontDo }),
+            "the Rejected tab filters by outcome (needs refinement, won't do) and leaves the final-step filter unset");
+    }
+
+    /// <summary>
+    /// A run the analysis gate returned as needs-refinement shows the gate verdict, not "Failed",
+    /// and carries the amber step-rejected badge class.
+    /// </summary>
+    [Fact]
+    public void RunsTable_NeedsRefinementRun_ShowsAmberBadge()
+    {
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(
+                MakeSummary("r1", PipelineStep.Failed, issueIdentifier: "1", outcome: RunOutcome.NeedsRefinement)));
+
+        var cut = Render<Runs>();
+
+        var badge = cut.Find(".monitoring-table tbody .step-badge");
+        badge.TextContent.Trim().Should().Be("Needs refinement");
+        badge.ClassName.Should().Contain("step-rejected");
     }
 
     // ── Issue #4204 — issue number spacing fix ────────────────────────────────

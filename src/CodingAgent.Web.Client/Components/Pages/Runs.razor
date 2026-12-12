@@ -39,6 +39,7 @@
         <div class="cockpit-segmented" role="tablist" aria-label="Filter runs by outcome">
             <button class="cockpit-seg-btn @(_outcome == OutcomeFilter.All ? "is-active" : "")" role="tab" aria-selected="@(_outcome == OutcomeFilter.All ? "true" : "false")" @onclick="() => SetOutcome(OutcomeFilter.All)">All</button>
             <button class="cockpit-seg-btn @(_outcome == OutcomeFilter.Completed ? "is-active" : "")" role="tab" aria-selected="@(_outcome == OutcomeFilter.Completed ? "true" : "false")" @onclick="() => SetOutcome(OutcomeFilter.Completed)">Completed</button>
+            <button class="cockpit-seg-btn @(_outcome == OutcomeFilter.Rejected ? "is-active" : "")" role="tab" aria-selected="@(_outcome == OutcomeFilter.Rejected ? "true" : "false")" @onclick="() => SetOutcome(OutcomeFilter.Rejected)" title="Needs refinement or won't do">Rejected</button>
             <button class="cockpit-seg-btn @(_outcome == OutcomeFilter.Failed ? "is-active" : "")" role="tab" aria-selected="@(_outcome == OutcomeFilter.Failed ? "true" : "false")" @onclick="() => SetOutcome(OutcomeFilter.Failed)">Failed</button>
             <button class="cockpit-seg-btn @(_outcome == OutcomeFilter.Cancelled ? "is-active" : "")" role="tab" aria-selected="@(_outcome == OutcomeFilter.Cancelled ? "true" : "false")" @onclick="() => SetOutcome(OutcomeFilter.Cancelled)">Cancelled</button>
         </div>
@@ -149,8 +150,8 @@
                     <tbody>
                         @foreach (var run in _filteredRuns)
                         {
-                            var resultLabel = RunOutcomeDisplay.Label(run.FinalStep);
-                            var resultClass = RunOutcomeDisplay.BadgeClass(run.FinalStep);
+                            var resultLabel = RunOutcomeDisplay.Label(run);
+                            var resultClass = RunOutcomeDisplay.BadgeClass(run);
                             <tr class="monitoring-row-clickable"
                                 @onclick="() => OpenRun(run.RunId)">
                                 <td>
@@ -312,15 +313,16 @@
 
     // ── Server-side outcome filter ────────────────────────────────────────────
 
-    private enum OutcomeFilter { All, Completed, Failed, Cancelled }
+    private enum OutcomeFilter { All, Completed, Rejected, Failed, Cancelled }
     private OutcomeFilter _outcome = OutcomeFilter.All;
 
-    private PipelineStep? FinalStepFilter => _outcome switch
+    private RunOutcome[]? OutcomesFilter => _outcome switch
     {
-        OutcomeFilter.Completed => PipelineStep.Completed,
-        OutcomeFilter.Failed => PipelineStep.Failed,
-        OutcomeFilter.Cancelled => PipelineStep.Cancelled,
-        _ => null
+        OutcomeFilter.Completed => RunOutcomeDisplay.OutcomesIn(RunOutcomeGroup.Succeeded),
+        OutcomeFilter.Rejected => RunOutcomeDisplay.OutcomesIn(RunOutcomeGroup.Rejected),
+        OutcomeFilter.Failed => RunOutcomeDisplay.OutcomesIn(RunOutcomeGroup.Failed),
+        OutcomeFilter.Cancelled => RunOutcomeDisplay.OutcomesIn(RunOutcomeGroup.Cancelled),
+        _ => null,
     };
 
     protected override void OnInitialized()
@@ -377,7 +379,7 @@
         {
             _result = await RunHistory.GetRunHistoryAsync(
                 new RunHistoryQuery(Page: _page, PageSize: PageSize, FeedbackOnly: _feedbackOnly, IncludeActive: true,
-                    FinalStep: FinalStepFilter, ProjectId: State.SelectedProjectId),
+                    Outcomes: OutcomesFilter, ProjectId: State.SelectedProjectId),
                 _cts.Token);
             _anyRunHasUsage = _result?.Items.Any(r => r.TotalTokens > 0 || r.TotalCost is > 0m) ?? false;
         }
@@ -406,7 +408,7 @@
         {
             _result = await RunHistory.GetRunHistoryAsync(
                 new RunHistoryQuery(Page: _page, PageSize: PageSize, FeedbackOnly: _feedbackOnly, IncludeActive: true,
-                    FinalStep: FinalStepFilter, ProjectId: State.SelectedProjectId),
+                    Outcomes: OutcomesFilter, ProjectId: State.SelectedProjectId),
                 _cts.Token);
             _anyRunHasUsage = _result?.Items.Any(r => r.TotalTokens > 0 || r.TotalCost is > 0m) ?? false;
             _error = null;
@@ -527,7 +529,7 @@
         return items;
     }
 
-    private static string ResultLabel(PipelineRunSummary r) => RunOutcomeDisplay.Label(r.FinalStep);
+    private static string ResultLabel(PipelineRunSummary r) => RunOutcomeDisplay.Label(r);
 
     private static string RunTypeLabel(PipelineRunSummary r) => r.RunType switch
     {
