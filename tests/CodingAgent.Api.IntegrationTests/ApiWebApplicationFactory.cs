@@ -91,21 +91,12 @@ public class ApiWebApplicationFactory : WebApplicationFactory<Program>
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
-        {
-            Environment.SetEnvironmentVariable("Database__Host", null);
-            Environment.SetEnvironmentVariable("Database__Port", null);
-            Environment.SetEnvironmentVariable("Database__Username", null);
-            Environment.SetEnvironmentVariable("Database__Password", null);
-            Environment.SetEnvironmentVariable("Database__Name", null);
-            Environment.SetEnvironmentVariable("Database__SslMode", null);
-            Environment.SetEnvironmentVariable("Database__MigrateOnStartup", null);
-            Environment.SetEnvironmentVariable("Database__SkipStartupInit", null);
-            Environment.SetEnvironmentVariable("AGENT_API_KEY", null);
-            Environment.SetEnvironmentVariable("UserToken__SigningKey", null);
-            Environment.SetEnvironmentVariable("STATUS_API_KEY", null);
-        }
-
+        // Intentionally does not clear the Database__*/AGENT_API_KEY/UserToken__SigningKey/
+        // STATUS_API_KEY environment variables: they are process-wide, collections build hosts in
+        // parallel, and clearing them here can land between another factory's ConfigureWebHost and
+        // Program.cs's fast-fail reads, making that host exit without ever building ("The entry point
+        // exited without ever building an IHost"). They carry constant test values, so leaving them
+        // set is harmless.
         base.Dispose(disposing);
     }
 
