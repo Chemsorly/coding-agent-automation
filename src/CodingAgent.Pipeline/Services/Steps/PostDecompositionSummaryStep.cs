@@ -39,7 +39,8 @@ public sealed class PostDecompositionSummaryStep : IPipelineStep
         var targetLabel = allFailed ? AgentLabels.Error : AgentLabels.Done;
 
         // Format summary comment
-        var summaryBody = FormatSummaryComment(results, attempted, succeeded, failed, skippedByCap);
+        var summaryBody = FormatSummaryComment(results, attempted, succeeded, failed, skippedByCap,
+            AgentPostFooter.Format(context.Run, AgentPostFooter.CostSoFarLabel, PipelineConstants.AutomatedDecompositionSuffix));
 
         // Post summary comment (non-fatal on failure)
         try
@@ -90,7 +91,8 @@ public sealed class PostDecompositionSummaryStep : IPipelineStep
     /// and are not counted as failures.
     /// </summary>
     internal static string FormatSummaryComment(
-        IReadOnlyList<SubIssueCreationResult> results, int attempted, int succeeded, int failed, int skippedByCap = 0)
+        IReadOnlyList<SubIssueCreationResult> results, int attempted, int succeeded, int failed, int skippedByCap = 0,
+        string? footer = null)
     {
         var sb = new System.Text.StringBuilder();
 
@@ -103,6 +105,11 @@ public sealed class PostDecompositionSummaryStep : IPipelineStep
         if (attempted == 0 && skippedByCap == 0)
         {
             sb.AppendLine("⚠️ No sub-issues were attempted.");
+            if (footer is not null)
+            {
+                sb.AppendLine();
+                sb.AppendLine(footer);
+            }
             return sb.ToString();
         }
 
@@ -143,6 +150,12 @@ public sealed class PostDecompositionSummaryStep : IPipelineStep
 
             var sanitizedTitle = TextSanitizer.SanitizeMarkdown(result.Title);
             sb.AppendLine($"| {i + 1} | {MarkdownTableHelper.SanitizeTableCell(sanitizedTitle)} | {status} | {link} |");
+        }
+
+        if (footer is not null)
+        {
+            sb.AppendLine();
+            sb.AppendLine(footer);
         }
 
         return sb.ToString();

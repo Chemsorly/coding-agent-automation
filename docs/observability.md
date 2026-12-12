@@ -261,7 +261,7 @@ There is no metric for tool calls, to keep active series low.
 
 The **Attention page** (`/attention`) surfaces MCP server health automatically. For each server, the pipeline examines the runs loaded by the page (newest first). The first run that is not neutral (i.e., the server was either called or unavailable) determines the outcome: if that run shows the server as unavailable in any phase, or shows every call failing with a non-"other" cause (connection, auth, or unknown), the server appears in an "MCP servers" card with the reason and the count of consecutive problem runs. A server is removed from the card as soon as a newer OK run exists for it.
 
-**OpenCode** sources tool-call data from SSE `message.part.updated` tool parts (call counts and error texts) and server statuses from `GET /mcp`; when `GET /mcp` is unavailable the provider falls back to the configured server names in `McpConfigPath` to perform tool-key matching.
+**OpenCode** sources tool-call data from the call session's `session.tool.*` events on `GET /api/event` (call counts and error texts; a Code Mode `execute` call adds the nested calls in its `metadata.toolCalls`) and server statuses from `GET /api/mcp` for the workspace; when that is unavailable the provider falls back to the configured server names in `McpConfigPath` (`mcp.servers`, or a v1-shaped `mcp`) to perform tool-key matching. A subagent's tool calls, tokens and cost stay on its child session and are not counted in the call's.
 
 ### LLM Usage Telemetry Architecture
 

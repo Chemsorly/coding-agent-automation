@@ -61,6 +61,117 @@ public sealed class PostgresPipelineRunHistoryServiceTests : IDisposable
         entities[0].SummaryJson.Should().NotBeNullOrEmpty();
     }
 
+    [Fact]
+    public async Task AddRunSummaryAsync_StoresOutcomeColumn()
+    {
+        var runId = Guid.NewGuid();
+        var summary = new PipelineRunSummary
+        {
+            RunId = runId.ToString(),
+            IssueIdentifier = (IssueIdentifier)"owner/repo#1",
+            IssueTitle = "Outcome column",
+            FinalStep = PipelineStep.Failed,
+            Outcome = RunOutcome.NeedsRefinement,
+            StartedAtOffset = DateTimeOffset.UtcNow,
+            CompletedAtOffset = DateTimeOffset.UtcNow
+        };
+
+        await _sut.AddRunSummaryAsync(summary);
+
+        using (var db = new InMemoryPipelineDbContext(_dbOptions))
+        {
+            db.PipelineRuns.Single(r => r.RunId == runId).Outcome.Should().Be(RunOutcome.NeedsRefinement);
+        }
+
+        var restored = await _sut.GetRunAsync(runId);
+        restored!.Outcome.Should().Be(RunOutcome.NeedsRefinement);
+    }
+
+    [Fact]
+    public async Task GetRunAsync_NullSummaryJson_ReadsOutcomeFromColumn()
+    {
+        var runId = Guid.NewGuid();
+        using (var db = new InMemoryPipelineDbContext(_dbOptions))
+        {
+            db.PipelineRuns.Add(new PipelineRunEntity
+            {
+                RunId = runId,
+                IssueIdentifier = "legacy-outcome",
+                IssueTitle = "Legacy outcome run",
+                FinalStep = PipelineStep.Failed,
+                Outcome = RunOutcome.WontDo,
+                StartedAt = DateTimeOffset.UtcNow.AddHours(-1),
+                CompletedAt = DateTimeOffset.UtcNow,
+                SummaryJson = null
+            });
+            db.SaveChanges();
+        }
+
+        var restored = await _sut.GetRunAsync(runId);
+
+        restored!.Outcome.Should().Be(RunOutcome.WontDo);
+    }
+
+    [Fact]
+    public async Task AddRunSummaryAsync_ExistingRun_UpdatesOutcome()
+    {
+        var runId = Guid.NewGuid();
+        var initial = new PipelineRunSummary
+        {
+            RunId = runId.ToString(),
+            IssueIdentifier = (IssueIdentifier)"owner/repo#1",
+            IssueTitle = "Outcome update",
+            FinalStep = PipelineStep.Completed,
+            Outcome = null,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = DateTimeOffset.UtcNow
+        };
+        await _sut.AddRunSummaryAsync(initial);
+
+        var updated = new PipelineRunSummary
+        {
+            RunId = runId.ToString(),
+            IssueIdentifier = (IssueIdentifier)"owner/repo#1",
+            IssueTitle = "Outcome update",
+            FinalStep = PipelineStep.Failed,
+            Outcome = RunOutcome.Failed,
+            StartedAtOffset = initial.StartedAtOffset,
+            CompletedAtOffset = DateTimeOffset.UtcNow
+        };
+        await _sut.AddRunSummaryAsync(updated);
+
+        using var db = new InMemoryPipelineDbContext(_dbOptions);
+        db.PipelineRuns.Single(r => r.RunId == runId).Outcome.Should().Be(RunOutcome.Failed);
+    }
+
+    [Fact]
+    public async Task AddRunSummaryAsync_PrimaryKeyRaceRetry_StillRecordsOutcome()
+    {
+        // A concurrent insert can land between FindAsync (miss) and SaveChangesAsync. The service
+        // catches the PK violation and retries as an update — the retry branch must copy Outcome too,
+        // otherwise the value is lost on the race path.
+        var runId = Guid.NewGuid();
+        var raceService = new PostgresPipelineRunHistoryService(
+            new PrimaryKeyRaceDbContextFactory(_dbOptions),
+            new Mock<ILogger>().Object);
+
+        var summary = new PipelineRunSummary
+        {
+            RunId = runId.ToString(),
+            IssueIdentifier = (IssueIdentifier)"owner/repo#1",
+            IssueTitle = "Outcome on race retry",
+            FinalStep = PipelineStep.Failed,
+            Outcome = RunOutcome.WontDo,
+            StartedAtOffset = DateTimeOffset.UtcNow,
+            CompletedAtOffset = DateTimeOffset.UtcNow
+        };
+
+        await raceService.AddRunSummaryAsync(summary);
+
+        using var db = new InMemoryPipelineDbContext(_dbOptions);
+        db.PipelineRuns.Single(r => r.RunId == runId).Outcome.Should().Be(RunOutcome.WontDo);
+    }
+
     // Ordering (newest-first) and empty-history tests moved to shared contract:
     // PipelineRunHistoryServiceContractTests.GetHistory_ReturnsNewestFirst
     // PipelineRunHistoryServiceContractTests.EmptyHistory_ReturnsEmptyList
@@ -1139,7 +1250,7 @@ public sealed class PostgresPipelineRunHistoryServiceTests : IDisposable
 
     // ── Test Infrastructure ─────────────────────────────────────────────
 
-    private sealed class InMemoryPipelineDbContext : PipelineDbContext
+    private class InMemoryPipelineDbContext : PipelineDbContext
     {
         public InMemoryPipelineDbContext(DbContextOptions<PipelineDbContext> options)
             : base(options) { }
@@ -1181,6 +1292,68 @@ public sealed class PostgresPipelineRunHistoryServiceTests : IDisposable
 
         public PipelineDbContext CreateDbContext()
             => new InMemoryPipelineDbContext(_options);
+
+        public Task<PipelineDbContext> CreateDbContextAsync(CancellationToken ct = default)
+            => Task.FromResult(CreateDbContext());
+    }
+
+    /// <summary>
+    /// Simulates the primary-key insert race: the first <see cref="SaveChangesAsync"/> sees a row
+    /// with the same key appear (inserted by a "concurrent" writer), throws a 23505-equivalent
+    /// <see cref="DbUpdateException"/>, and later calls succeed so the service's retry-as-update
+    /// path runs.
+    /// </summary>
+    private sealed class PrimaryKeyRaceDbContext : InMemoryPipelineDbContext
+    {
+        private readonly DbContextOptions<PipelineDbContext> _options;
+        private int _saveCalls;
+
+        public PrimaryKeyRaceDbContext(DbContextOptions<PipelineDbContext> options)
+            : base(options) => _options = options;
+
+        public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _saveCalls) == 1)
+            {
+                var pending = ChangeTracker.Entries<PipelineRunEntity>()
+                    .Where(e => e.State == EntityState.Added)
+                    .Select(e => e.Entity)
+                    .ToList();
+
+                using (var concurrent = new InMemoryPipelineDbContext(_options))
+                {
+                    foreach (var entity in pending)
+                    {
+                        concurrent.PipelineRuns.Add(new PipelineRunEntity
+                        {
+                            RunId = entity.RunId,
+                            IssueIdentifier = entity.IssueIdentifier,
+                            IssueTitle = entity.IssueTitle,
+                            FinalStep = PipelineStep.Created,
+                            Outcome = null,
+                            StartedAt = entity.StartedAt,
+                            RunType = entity.RunType
+                        });
+                    }
+                    await concurrent.SaveChangesAsync(cancellationToken);
+                }
+
+                ChangeTracker.Clear();
+                throw new DbUpdateException("duplicate key value violates unique constraint \"PK_PipelineRuns\"");
+            }
+
+            return await base.SaveChangesAsync(cancellationToken);
+        }
+    }
+
+    private sealed class PrimaryKeyRaceDbContextFactory : IDbContextFactory<PipelineDbContext>
+    {
+        private readonly DbContextOptions<PipelineDbContext> _options;
+
+        public PrimaryKeyRaceDbContextFactory(DbContextOptions<PipelineDbContext> options)
+            => _options = options;
+
+        public PipelineDbContext CreateDbContext() => new PrimaryKeyRaceDbContext(_options);
 
         public Task<PipelineDbContext> CreateDbContextAsync(CancellationToken ct = default)
             => Task.FromResult(CreateDbContext());

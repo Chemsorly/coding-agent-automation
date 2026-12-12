@@ -48,7 +48,8 @@ public sealed class PostDecompositionPlanStep : IPipelineStep
         // 2. Format the plan comment with marker + approval instructions
         //    If the plan's sub-issue count exceeds the configured cap, prepend a warning.
         var cap = context.Config.MaxDecompositionSubIssues;
-        var commentBody = FormatPlanComment(planContent, cap, context.Logger);
+        var commentBody = FormatPlanComment(planContent, cap, context.Logger,
+            AgentPostFooter.Format(context.Run, AgentPostFooter.CostSoFarLabel, PipelineConstants.AutomatedDecompositionSuffix));
 
         // 3. Check for existing plan comment (most recent with marker)
         var postResult = await context.TryCriticalAsync(async () =>
@@ -120,7 +121,7 @@ public sealed class PostDecompositionPlanStep : IPipelineStep
     /// When the plan's sub-issue table contains more rows than <paramref name="maxSubIssues"/>,
     /// prepends a visible warning. On parse failure, posts without warning (fail-open).
     /// </summary>
-    internal static string FormatPlanComment(string planContent, int maxSubIssues, Serilog.ILogger? logger = null)
+    internal static string FormatPlanComment(string planContent, int maxSubIssues, Serilog.ILogger? logger = null, string? footer = null)
     {
         var sb = new System.Text.StringBuilder();
 
@@ -155,6 +156,12 @@ public sealed class PostDecompositionPlanStep : IPipelineStep
         sb.AppendLine("1. Post a comment with your feedback");
         sb.AppendLine("2. Remove the `agent:epic-review` label");
         sb.AppendLine("3. Add the `agent:epic` label to trigger re-analysis");
+
+        if (footer is not null)
+        {
+            sb.AppendLine();
+            sb.AppendLine(footer);
+        }
 
         return sb.ToString();
     }

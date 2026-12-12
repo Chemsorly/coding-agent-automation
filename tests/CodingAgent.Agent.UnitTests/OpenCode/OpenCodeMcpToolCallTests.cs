@@ -1,27 +1,20 @@
 using System.Collections.Concurrent;
-using System.Net;
-using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Agent.OpenCode;
-using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
-using Moq;
 using Serilog;
 using Serilog.Core;
 using Serilog.Events;
-using ILogger = Serilog.ILogger;
 
 namespace CodingAgent.Agent.UnitTests.OpenCode;
 
 /// <summary>
 /// Tests for the MCP tool-call counting feature: <see cref="OpenCodeAgentProvider.ToolKey"/>,
-/// SSE tool-part tracking in <see cref="SseCallState"/>, and end-to-end
+/// event tool-call tracking in <see cref="SseCallState"/>, and end-to-end
 /// <see cref="AgentResult.ToolCalls"/> / <see cref="AgentResult.UnavailableMcpServers"/> population.
 /// </summary>
 public class OpenCodeMcpToolCallTests
 {
-    private const string Session = "ses_mcp";
-
     // ── ToolKey unit tests ───────────────────────────────────────────────
 
     [Theory]
@@ -29,217 +22,210 @@ public class OpenCodeMcpToolCallTests
     [InlineData("context_7_resolve_library_id", new[] { "context 7" }, "context 7/resolve_library_id")]
     [InlineData("grafana_query_loki_logs", new[] { "grafana", "grafana_cloud" }, "grafana/query_loki_logs")]
     [InlineData("grafana_cloud_list", new[] { "grafana", "grafana_cloud" }, "grafana_cloud/list")]
-    [InlineData("bash", new[] { "sonarqube" }, null)]
+    [InlineData("shell", new[] { "sonarqube" }, null)]
     [InlineData("edit", new[] { "sonarqube" }, null)]
     [InlineData("read", new[] { "sonarqube" }, null)]
+    [InlineData("execute", new[] { "sonarqube" }, null)]
     [InlineData("webfetch", new[] { "sonarqube" }, "web/fetch")]
     [InlineData("websearch", new[] { "sonarqube" }, "web/search")]
     [InlineData("sonarqube_", new[] { "sonarqube" }, null)]
+    // Code Mode's nested calls, as OpenCode 2.5.1 lists them in execute's metadata
+    [InlineData("my_echo.echo_text", new[] { "my.echo" }, "my.echo/echo_text")]
+    [InlineData("tools.context_7.resolve_library_id", new[] { "context 7" }, "context 7/resolve_library_id")]
+    [InlineData("grafana_cloud.list", new[] { "grafana", "grafana_cloud" }, "grafana_cloud/list")]
+    [InlineData("my_server.run", new[] { "my-server" }, "my-server/run")]
     public void ToolKey_ReturnsExpectedKey(string tool, string[] serverNames, string? expected)
     {
         OpenCodeAgentProvider.ToolKey(tool, serverNames).Should().Be(expected);
     }
 
-    // ── SSE tool-part tracking tests ─────────────────────────────────────
+    // ── Event tracking ───────────────────────────────────────────────────
 
-    private static string Frame(string type, object properties) =>
-        $"data: {JsonSerializer.Serialize(new { id = "evt", type, properties })}\n\n";
-
-    private static string ToolPart(string callId, string tool, object state) =>
-        Frame("message.part.updated", new
-        {
-            sessionID = Session,
-            time = 1,
-            part = new { id = "prt_" + callId, sessionID = Session, messageID = "msg_a", type = "tool", callID = callId, tool, state }
-        });
-
-    private static async Task<SseCallState> ProcessSseAsync(string sse, Action<string>? onOutputLine = null)
-    {
-        var handler = new SseStreamMockHandler(sse);
-        var provider = new OpenCodeAgentProvider(new SseStreamClientFactory(handler), new Mock<ILogger>().Object);
-        var state = new SseCallState();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await provider.ConnectAndProcessSseAsync(Session, onOutputLine, cts.Token, "/ws", state);
-        return state;
-    }
-
-    [Fact]
-    public async Task SseToolPart_RunningCompletedCompleted_CountedOnce_NullOnOutputLine()
-    {
-        var sse = ToolPart("c1", "bash", new { status = "running" })
-            + ToolPart("c1", "bash", new { status = "completed" })
-            + ToolPart("c1", "bash", new { status = "completed" });
-
-        var state = await ProcessSseAsync(sse, onOutputLine: null);
-
-        state.ToolCallNames.Should().HaveCount(1);
-        state.ToolCallNames["c1"].Should().Be("bash");
-        state.ToolCallErrors.Should().BeEmpty();
-    }
-
-    [Fact]
-    public async Task SseToolPart_ErrorStatus_PopulatesToolCallErrors()
-    {
-        var sse = ToolPart("c2", "sonarqube_get_issues",
-            new { status = "error", error = "Error: 401 Unauthorized" });
-
-        var state = await ProcessSseAsync(sse);
-
-        state.ToolCallNames.Should().ContainKey("c2").WhoseValue.Should().Be("sonarqube_get_issues");
-        state.ToolCallErrors.Should().ContainKey("c2").WhoseValue.Should().Be("Error: 401 Unauthorized");
-    }
-
-    // ── Full ExecuteAsync tests ───────────────────────────────────────────
-
-    // Helper: build MCP status JSON
-    private static string McpStatusJson(object statusObject) =>
-        JsonSerializer.Serialize(statusObject, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
-
-    // Helper: create a provider backed by a CaptureSink logger
-    private static (MockOpenCodeHandler Handler, OpenCodeAgentProvider Provider, OpenCodeCaptureSink Sink) CreateContextWithCaptureSink()
+    private static (FakeContext Ctx, OpenCodeCaptureSink Sink) CreateContextWithCaptureSink(FakeRun run)
     {
         var sink = new OpenCodeCaptureSink();
-        var logger = new LoggerConfiguration()
-            .MinimumLevel.Warning()
-            .WriteTo.Sink(sink)
-            .CreateLogger();
-        var handler = new MockOpenCodeHandler();
-        var factory = new MockOpenCodeClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, logger);
-        return (handler, provider, sink);
-    }
-
-    // Helper: queue the standard set of responses for a test run
-    // (session creation via FIFO, SSE + message + /mcp via URL patterns)
-    private static void SetupRun(
-        MockOpenCodeHandler handler,
-        string sessionId,
-        string sseContent,
-        string mcpResponseJson,
-        HttpStatusCode mcpStatusCode = HttpStatusCode.OK)
-    {
-        // Session creation (FIFO — before any pattern, and POST /session$ won't match "/event", "/mcp", etc.)
-        handler.EnqueueJsonResponse(new CreateSessionResponse { Id = sessionId });
-
-        // SSE stream
-        handler.ForUrlPattern("/event", HttpStatusCode.OK, sseContent, "text/event-stream");
-
-        // Message response (minimal success)
-        handler.ForUrlPattern("/session/.+/message",
-            new SendMessageResponse { Parts = [] });
-
-        // MCP status endpoint
-        handler.ForUrlPattern("^/mcp(\\?.*)?$", mcpStatusCode, mcpResponseJson);
+        var logger = new LoggerConfiguration().MinimumLevel.Warning().WriteTo.Sink(sink).CreateLogger();
+        var server = new FakeOpenCodeServer();
+        server.EnqueueRun(run);
+        var provider = new OpenCodeAgentProvider(server, logger)
+        {
+            SseDrainWindow = TimeSpan.FromMilliseconds(100),
+            SettlePollInterval = TimeSpan.FromMilliseconds(40),
+            McpConfigPathOverride = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".json"),
+        };
+        return (new FakeContext(server, new Moq.Mock<ILogger>(), provider), sink);
     }
 
     [Fact]
-    public async Task ExecuteAsync_McpStatus_MapsFailedAndNeedsAuth_ToUnavailableServers()
+    public async Task ToolCall_SuccessAfterCall_CountedOnce_NullOnOutputLine()
     {
-        var (handler, provider, sink) = CreateContextWithCaptureSink();
-        var mcpJson = McpStatusJson(new
+        var (ctx, _) = CreateContextWithCaptureSink(new FakeRun
         {
-            sonarqube = new { status = "connected" },
-            grafana = new { status = "failed", error = "x" },
-            github = new { status = "needs_auth" },
-            gitlab = new { status = "needs_client_registration" },
-            old = new { status = "disabled" }
+            Events = s => [.. FakeEvents.Tool(s, "c1", "sonarqube_get_issues", new { }), FakeEvents.ToolSucceeded(s, "c1")]
         });
-        SetupRun(handler, Session, "", mcpJson);
+        ctx.Server.McpServers = [("sonarqube", "connected")];
 
-        var result = await provider.ExecuteAsync(
-            OpenCodeTestHelpers.CreateRequest("p"), CancellationToken.None);
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest("p"), CancellationToken.None);
+
+        result.ToolCalls.Should().ContainSingle().Which.Value.Calls.Should().Be(1);
+        result.ToolCalls!["sonarqube/get_issues"].FailedAuth.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ToolCallThatNeverRan_IsNotCounted()
+    {
+        var (ctx, _) = CreateContextWithCaptureSink(new FakeRun
+        {
+            Events = s => [FakeEvents.ToolStarted(s, "c1", "sonarqube_get_issues")] // input streamed, then interrupted
+        });
+        ctx.Server.McpServers = [("sonarqube", "connected")];
+
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest("p"), CancellationToken.None);
+
+        result.ToolCalls.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task McpStatus_MapsFailedAndNeedsAuth_ToUnavailableServers()
+    {
+        var (ctx, sink) = CreateContextWithCaptureSink(new FakeRun());
+        ctx.Server.McpServers =
+        [
+            ("sonarqube", "connected"), ("grafana", "failed"), ("github", "needs_auth"),
+            ("gitlab", "needs_client_registration"), ("old", "disabled"), ("slow", "pending")
+        ];
+
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest("p"), CancellationToken.None);
 
         result.UnavailableMcpServers.Should().NotBeNull();
         result.UnavailableMcpServers!.Should().HaveCount(3);
         result.UnavailableMcpServers.Should().ContainKey("grafana").WhoseValue.Should().Be("failed");
         result.UnavailableMcpServers.Should().ContainKey("github").WhoseValue.Should().Be("needs-auth");
         result.UnavailableMcpServers.Should().ContainKey("gitlab").WhoseValue.Should().Be("needs-auth");
-        result.UnavailableMcpServers.Should().NotContainKey("sonarqube");
-        result.UnavailableMcpServers.Should().NotContainKey("old");
+        result.UnavailableMcpServers.Should().NotContainKeys("sonarqube", "old", "slow");
+        ctx.Server.Requests.Should().Contain(r => r.Path == "/api/mcp" && r.RequestUri!.Query.Contains("location%5Bdirectory%5D="),
+            "the status is the workspace location's");
 
-        // Three Unavailable warnings (one per unavailable server)
         sink.Events.Count(e => e.MessageTemplate.Text.Contains("MCP server unavailable")).Should().Be(3);
     }
 
     [Fact]
-    public async Task ExecuteAsync_ToolErrorAuth_GivesFailedAuth1_AndLogsMcpCallFailedWarning()
+    public async Task ToolErrorAuth_GivesFailedAuth1_AndLogsMcpCallFailedWarning()
     {
-        var (handler, provider, sink) = CreateContextWithCaptureSink();
-        var sseContent =
-            ToolPart("c1", "sonarqube_get_issues", new { status = "error", error = "Error: 401 Unauthorized" });
-        var mcpJson = McpStatusJson(new { sonarqube = new { status = "connected" } });
-        SetupRun(handler, Session, sseContent, mcpJson);
+        var (ctx, sink) = CreateContextWithCaptureSink(new FakeRun
+        {
+            Events = s => FakeEvents.Tool(s, "c1", "sonarqube_get_issues", new { }, error: "Error: 401 Unauthorized")
+        });
+        ctx.Server.McpServers = [("sonarqube", "connected")];
 
-        var result = await provider.ExecuteAsync(
-            OpenCodeTestHelpers.CreateRequest("p"), CancellationToken.None);
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest("p"), CancellationToken.None);
 
-        result.ToolCalls.Should().NotBeNull();
-        result.ToolCalls!.Should().ContainKey("sonarqube/get_issues");
-        var counts = result.ToolCalls["sonarqube/get_issues"];
+        var counts = result.ToolCalls!["sonarqube/get_issues"];
         counts.Calls.Should().Be(1);
         counts.FailedAuth.Should().Be(1);
         counts.FailedConnection.Should().Be(0);
         counts.FailedOther.Should().Be(0);
-
         sink.Events.Count(e => e.MessageTemplate.Text.Contains("MCP call failed")).Should().Be(1);
     }
 
     [Fact]
-    public async Task ExecuteAsync_Mcp404_ConfigFileFallback_SplitsToolKey()
+    public async Task CodeModeExecute_CountsItsNestedMcpCalls_AndTheirFailures()
     {
-        var (handler, provider, _) = CreateContextWithCaptureSink();
-        var sseContent = ToolPart("c1", "sonarqube_get_issues", new { status = "completed" });
-        SetupRun(handler, Session, sseContent, "{}", HttpStatusCode.NotFound);
+        var (ctx, _) = CreateContextWithCaptureSink(new FakeRun
+        {
+            Events = s =>
+            [
+                FakeEvents.ToolStarted(s, "c1", "execute"),
+                FakeEvents.ToolCalled(s, "c1", new { code = "await tools.my_echo.echo_text({text:'hi'})" }),
+                FakeEvents.ToolSucceeded(s, "c1", new
+                {
+                    toolCalls = new object[]
+                    {
+                        new { tool = "my_echo.echo_text", status = "completed", input = new { text = "hi" } },
+                        new { tool = "my_echo.fail_tool", status = "error" },
+                        new { tool = "read", status = "completed" },
+                    },
+                    truncated = false
+                }),
+            ]
+        });
+        ctx.Server.McpServers = [("my.echo", "connected")];
 
-        // Write a config file with sonarqube as an MCP server
-        var configPath = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".json");
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest("p"), CancellationToken.None);
+
+        result.ToolCalls.Should().NotBeNull();
+        result.ToolCalls!.Keys.Should().BeEquivalentTo("my.echo/echo_text", "my.echo/fail_tool");
+        result.ToolCalls["my.echo/echo_text"].Calls.Should().Be(1);
+        result.ToolCalls["my.echo/fail_tool"].Calls.Should().Be(1);
+        result.ToolCalls["my.echo/fail_tool"].FailedOther.Should().Be(1, "Code Mode reports no error text for a nested failure");
+    }
+
+    [Fact]
+    public async Task SubagentsToolCalls_AreNotTheCallsOwn()
+    {
+        var (ctx, _) = CreateContextWithCaptureSink(new FakeRun
+        {
+            Subagent = new FakeSubagent("ses_child",
+                new FakeRun { Events = s => FakeEvents.Tool(s, "c9", "sonarqube_get_issues", new { }) },
+                new FakeRun { Reply = ["done"] })
+        });
+        ctx.Server.McpServers = [("sonarqube", "connected")];
+
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest("p"), CancellationToken.None);
+
+        result.ToolCalls.Should().BeNull("v1 counted the call's own session only, and so does v2");
+    }
+
+    [Theory]
+    [InlineData("""{"mcp":{"servers":{"sonarqube":{"type":"remote","url":"u"}}}}""")]
+    [InlineData("""{"mcp":{"sonarqube":{"type":"remote","url":"u"}}}""")]
+    public async Task McpStatus404_ConfigFileFallback_SplitsToolKey(string config)
+    {
+        var (ctx, _) = CreateContextWithCaptureSink(new FakeRun
+        {
+            Events = s => FakeEvents.Tool(s, "c1", "sonarqube_get_issues", new { })
+        });
+        ctx.Server.McpServers = null;
+        await File.WriteAllTextAsync(ctx.Provider.McpConfigPathOverride!, config);
         try
         {
-            await File.WriteAllTextAsync(configPath, """{"mcp":{"sonarqube":{}}}""");
-            provider.McpConfigPathOverride = configPath;
-
-            var result = await provider.ExecuteAsync(
-                OpenCodeTestHelpers.CreateRequest("p"), CancellationToken.None);
+            var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest("p"), CancellationToken.None);
 
             result.ToolCalls.Should().NotBeNull();
-            result.ToolCalls!.Should().ContainKey("sonarqube/get_issues");
-            result.ToolCalls["sonarqube/get_issues"].Calls.Should().Be(1);
+            result.ToolCalls!["sonarqube/get_issues"].Calls.Should().Be(1);
         }
         finally
         {
-            File.Delete(configPath);
+            File.Delete(ctx.Provider.McpConfigPathOverride!);
         }
     }
 
     [Fact]
-    public async Task ExecuteAsync_Mcp404_NoConfigFile_WarningLoggedOnce_NothingCounted()
+    public async Task McpStatus404_NoConfigFile_WarningLoggedOnce_NothingCounted()
     {
-        var (handler, provider, sink) = CreateContextWithCaptureSink();
-        var sseContent = ToolPart("c1", "sonarqube_get_issues", new { status = "completed" });
-        SetupRun(handler, Session, sseContent, "{}", HttpStatusCode.NotFound);
+        var (ctx, sink) = CreateContextWithCaptureSink(new FakeRun
+        {
+            Events = s => FakeEvents.Tool(s, "c1", "sonarqube_get_issues", new { })
+        });
+        ctx.Server.McpServers = null;
 
-        // Point to a nonexistent config file
-        provider.McpConfigPathOverride = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".json");
-
-        var result = await provider.ExecuteAsync(
-            OpenCodeTestHelpers.CreateRequest("p"), CancellationToken.None);
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest("p"), CancellationToken.None);
 
         result.ToolCalls.Should().BeNull("no server names → no counts");
-
         sink.Events
             .Count(e => e.MessageTemplate.Text.Contains("OpenCode MCP server names unavailable"))
             .Should().Be(1, "warning must be logged exactly once per invocation");
     }
 
     [Fact]
-    public async Task ExecuteAsync_EnvironmentVariables_MaskedInMcpCallFailedLog()
+    public async Task EnvironmentVariables_MaskedInMcpCallFailedLog()
     {
-        var (handler, provider, sink) = CreateContextWithCaptureSink();
         const string secret = "s3cr3t_token";
-        var sseContent = ToolPart("c1", "sonarqube_get_issues",
-            new { status = "error", error = $"Token {secret} failed" });
-        var mcpJson = McpStatusJson(new { sonarqube = new { status = "connected" } });
-        SetupRun(handler, Session, sseContent, mcpJson);
+        var (ctx, sink) = CreateContextWithCaptureSink(new FakeRun
+        {
+            Events = s => FakeEvents.Tool(s, "c1", "sonarqube_get_issues", new { }, error: $"Token {secret} failed")
+        });
+        ctx.Server.McpServers = [("sonarqube", "connected")];
 
         var request = new AgentRequest
         {
@@ -249,7 +235,7 @@ public class OpenCodeMcpToolCallTests
             EnvironmentVariables = new Dictionary<string, string> { ["API_KEY"] = secret }
         };
 
-        await provider.ExecuteAsync(request, CancellationToken.None);
+        await ctx.Provider.ExecuteAsync(request, CancellationToken.None);
 
         var failedEvent = sink.Events.Single(e => e.MessageTemplate.Text.Contains("MCP call failed"));
         var loggedError = failedEvent.Properties["McpError"].ToString().Trim('"');

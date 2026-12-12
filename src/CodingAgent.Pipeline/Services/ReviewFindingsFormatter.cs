@@ -23,8 +23,7 @@ internal static class ReviewFindingsFormatter
         AppendAcceptanceCriteriaSection(sb, run);
         AppendInlineCommentStatus(sb, run);
 
-        PipelineFormatting.AppendFooter(
-            sb, run.ModelName, "Cost", run.ReportedCostText(), PipelineConstants.AutomatedReviewSuffix);
+        sb.AppendLine(AgentPostFooter.Format(run, AgentPostFooter.CostLabel, PipelineConstants.AutomatedReviewSuffix));
 
         return sb.ToString();
     }

@@ -4,9 +4,9 @@ using System.Text.Json.Nodes;
 namespace CodingAgent.Agent;
 
 /// <summary>
-/// Read-merge-write access to an OpenCode config file (<c>~/.opencode/opencode.json</c>), which both
-/// the MCP config writer (<c>mcp</c>) and the steering writer (<c>instructions</c>) fill, so neither
-/// overwrites the other's section. OpenCode reads the file when it first serves a workspace.
+/// Read-merge-write access to the pipeline's OpenCode config file (<see cref="Pipeline.AgentDefaults.OpenCodeConfigPath"/>),
+/// which both the MCP config writer (<c>mcp</c>) and the steering writer (<c>instructions</c>) fill, so neither
+/// overwrites the other's section. OpenCode reads the file when it first serves a workspace below it.
 /// </summary>
 internal static class OpenCodeConfigFile
 {
@@ -20,10 +20,10 @@ internal static class OpenCodeConfigFile
     };
 
     /// <summary>
-    /// Applies <paramref name="update"/> to the file's root object and writes it back. Every write also
-    /// sets <c>experimental.continue_loop_on_deny</c>: no one is there to answer the question tool, so
-    /// the pipeline rejects its questions, and without the setting a rejection ends the turn with no
-    /// error, which reads as finished work.
+    /// Applies <paramref name="update"/> to the file's root object and writes it back. Every write also sets
+    /// <c>experimental.todo</c>: OpenCode v2 turns the todo tool off by default, and runs used it under v1. It drops
+    /// v1's <c>experimental.continue_loop_on_deny</c>, which v2 ignores with a warning: a question the pipeline
+    /// cancels no longer ends the turn.
     /// </summary>
     public static void Update(string fullPath, Action<JsonObject> update)
     {
@@ -41,7 +41,8 @@ internal static class OpenCodeConfigFile
             experimental = new JsonObject();
             root["experimental"] = experimental;
         }
-        experimental["continue_loop_on_deny"] = true;
+        experimental.Remove("continue_loop_on_deny");
+        experimental["todo"] = true;
         update(root);
         File.WriteAllText(fullPath, root.ToJsonString(WriteOptions));
     }

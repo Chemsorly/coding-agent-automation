@@ -91,6 +91,19 @@ public sealed class OpenCodeConfigModelsTests
         OpenCodeConfigModels.Parse(json).Select(m => m.ModelId).Should().Equal("local/m1");
     }
 
+    [Fact]
+    public void Parse_ReadsOpenCodeV2sNativeProvidersKey_NextToTheV1One()
+    {
+        const string json = """
+            {
+              "provider": { "v1": { "models": { "a": { "name": "A" } } } },
+              "providers": { "v2": { "models": { "b": { "name": "B" } } } }
+            }
+            """;
+
+        OpenCodeConfigModels.Parse(json).Select(m => (m.ModelId, m.Description)).Should().Equal(("v1/a", "A"), ("v2/b", "B"));
+    }
+
     // ── OpenCodeConfigModelLister ──────────────────────────────────────
 
     [Fact]

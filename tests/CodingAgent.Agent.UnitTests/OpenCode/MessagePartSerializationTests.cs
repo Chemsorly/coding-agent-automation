@@ -4,68 +4,51 @@ using CodingAgent.Agent.OpenCode;
 namespace CodingAgent.Agent.UnitTests.OpenCode;
 
 /// <summary>
-/// Unit tests for MessagePart serialization with the new Mime, Url, and Filename fields.
-/// Verifies WhenWritingNull behavior omits null fields and includes non-null fields.
+/// The v2 prompt and model bodies: null fields are left out (<c>WhenWritingNull</c>), IDs use OpenCode's spelling.
 /// </summary>
 [Trait("Feature", "issue-image-extraction")]
 public class MessagePartSerializationTests
 {
     [Fact]
-    public void TextOnlyPart_OmitsNullImageFields()
+    public void TextOnlyPrompt_OmitsFiles()
     {
-        // Arrange
-        var part = new MessagePart { Type = "text", Text = "hello" };
+        var json = JsonSerializer.Serialize(new PromptRequest { Text = "hello" }, OpenCodeJson.JsonOptions);
 
-        // Act
-        var json = JsonSerializer.Serialize(part, OpenCodeJson.JsonOptions);
-
-        // Assert — null fields (Mime, Url, Filename) should not appear
-        Assert.DoesNotContain("mime", json);
-        Assert.DoesNotContain("url", json);
-        Assert.DoesNotContain("filename", json);
-        Assert.Contains("\"type\":\"text\"", json);
-        Assert.Contains("\"text\":\"hello\"", json);
+        Assert.Equal("""{"text":"hello"}""", json);
     }
 
     [Fact]
-    public void FilePart_IncludesAllImageFields()
+    public void PromptWithAFile_WritesItsUriAndName()
     {
-        // Arrange
-        var part = new MessagePart
+        var json = JsonSerializer.Serialize(new PromptRequest
         {
-            Type = "file",
-            Mime = "image/png",
-            Url = "data:image/png;base64,abc123",
-            Filename = "issue-42-image-001.png"
-        };
+            Text = "look",
+            Files = [new PromptFile { Uri = "data:image/png;base64,AAAA", Name = "shot.png" }]
+        }, OpenCodeJson.JsonOptions);
 
-        // Act
-        var json = JsonSerializer.Serialize(part, OpenCodeJson.JsonOptions);
-
-        // Assert — all specified fields should be present
-        Assert.Contains("\"type\":\"file\"", json);
-        Assert.Contains("\"mime\":\"image/png\"", json);
-        Assert.Contains("\"url\":\"data:image/png;base64,abc123\"", json);
-        Assert.Contains("\"filename\":\"issue-42-image-001.png\"", json);
-        // Text should be omitted since it's null
-        Assert.DoesNotContain("\"text\"", json);
+        Assert.Equal("""{"text":"look","files":[{"uri":"data:image/png;base64,AAAA","name":"shot.png"}]}""", json);
     }
 
     [Fact]
-    public void FilePart_Deserializes_AllFields()
+    public void ModelRef_UsesProviderIDAndId_AndLeavesAnUnsetVariantOut()
     {
-        // Arrange
-        var json = """{"type":"file","mime":"image/png","url":"data:image/png;base64,abc","filename":"test.png"}""";
+        Assert.Equal("""{"providerID":"p","id":"m"}""",
+            JsonSerializer.Serialize(new OpenCodeModelRef { ProviderId = "p", Id = "m" }, OpenCodeJson.JsonOptions));
+        Assert.Equal("""{"providerID":"p","id":"m","variant":"high"}""",
+            JsonSerializer.Serialize(OpenCodeModelRef.Parse("p/m", "high"), OpenCodeJson.JsonOptions));
+    }
 
-        // Act
-        var part = JsonSerializer.Deserialize<MessagePart>(json, OpenCodeJson.JsonOptions);
+    [Fact]
+    public void Event_DeserializesTheV2Envelope()
+    {
+        var evt = JsonSerializer.Deserialize<OpenCodeEvent>(
+            """{"id":"evt_1","type":"session.tool.input.started","data":{"sessionID":"ses_1","assistantMessageID":"msg_1","id":"call_1","name":"shell"}}""",
+            OpenCodeJson.JsonOptions)!;
 
-        // Assert
-        Assert.NotNull(part);
-        Assert.Equal("file", part.Type);
-        Assert.Equal("image/png", part.Mime);
-        Assert.Equal("data:image/png;base64,abc", part.Url);
-        Assert.Equal("test.png", part.Filename);
-        Assert.Null(part.Text);
+        Assert.Equal("session.tool.input.started", evt.Type);
+        Assert.Equal("ses_1", evt.Data.SessionId);
+        Assert.Equal("msg_1", evt.Data.AssistantMessageId);
+        Assert.Equal("call_1", evt.Data.Id);
+        Assert.Equal("shell", evt.Data.Name);
     }
 }

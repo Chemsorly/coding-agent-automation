@@ -6,7 +6,7 @@ namespace CodingAgent.Agent.OpenCode;
 
 /// <summary>
 /// Spec 058 D3, D4, req 2.7, DD7: the models an OpenCode config defines: <c>{provider id}/{model id}</c> for each key of
-/// each <c>provider.&lt;id&gt;.models</c> map, labelled with the model's <c>name</c>. No other property is read — the
+/// each <c>provider.&lt;id&gt;.models</c> map (<c>providers.&lt;id&gt;.models</c> in OpenCode v2's native shape), labelled with the model's <c>name</c>. No other property is read — the
 /// config holds the LLM providers' API keys, base URLs and headers — and no error text quotes the config. Pure.
 /// </summary>
 public static class OpenCodeConfigModels
@@ -33,12 +33,16 @@ public static class OpenCodeConfigModels
         try
         {
             using var doc = JsonDocument.Parse(json, ReadOptions);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.TryGetProperty("provider", out var providers)
-                && providers.ValueKind == JsonValueKind.Object)
+            // "provider" is the v1 shape, "providers" OpenCode v2's native one; v2 reads both.
+            foreach (var key in new[] { "provider", "providers" })
             {
-                foreach (var provider in providers.EnumerateObject())
-                    AddModels(models, provider);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty(key, out var providers)
+                    && providers.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var provider in providers.EnumerateObject())
+                        AddModels(models, provider);
+                }
             }
         }
         catch (JsonException)

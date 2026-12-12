@@ -10,7 +10,7 @@ namespace CodingAgent.Agent;
 /// <summary>
 /// Writes pipeline-managed steering files before the agent starts.
 /// Branches on agent provider type: Kiro CLI gets .kiro/steering/ files; Claude Code gets user-level
-/// rules in ~/.claude/rules/ and OpenCode instruction files in ~/.opencode/, both outside the workspace.
+/// rules in ~/.claude/rules/ and OpenCode instruction files in /app/workspaces/.opencode/, both outside the workspace.
 /// </summary>
 internal sealed class WriteSteeringStep : IPipelineStep
 {

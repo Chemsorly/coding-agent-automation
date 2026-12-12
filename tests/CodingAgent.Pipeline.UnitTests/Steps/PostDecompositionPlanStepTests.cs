@@ -597,4 +597,15 @@ public class PostDecompositionPlanStepTests : IDisposable
         result.Should().Be(StepResult.Continue);
         capturedBody.Should().NotContain("Cap warning");
     }
+
+    // TODO [WARNING] tests/CodingAgent.Pipeline.UnitTests/Steps/PostDecompositionPlanStepTests.cs:602 — The new footer tests call FormatPlanComment/FormatSummaryComment/TriageCommentRenderer.Render/BuildNotReadyComment/BuildWontDoComment directly with a literal footer string, so the step-level wiring is never exercised. Reverting the footer argument at PostDecompositionPlanStep.cs:52, PostDecompositionSummaryStep.cs:43, ReportTriageResultStep.cs:65, AgentPhaseExecutor.Analysis.cs:473/500 or HubIssueOperations.cs:59 (or passing the wrong suffix/cost label there) still passes every test. Assert the captured posted body contains the footer in the existing ExecuteAsync tests for each post.
+    [Fact]
+    public void FormatPlanComment_WithFooter_EndsWithFooter()
+    {
+        const string footer = "---\n*Model: m · Cost so far: $1.00 · Automated decomposition via pipeline*";
+
+        var comment = PostDecompositionPlanStep.FormatPlanComment("Test plan content here", maxSubIssues: 10, footer: footer);
+
+        comment.TrimEnd().Should().EndWith(footer);
+    }
 }
