@@ -115,6 +115,12 @@ public sealed class PipelineRunSummary
     /// <summary>The typed failure category (timeout, exit code, infrastructure, ...), or null when the run did not fail or the category is unknown.</summary>
     public FailureReason? FailureCategory { get; init; }
 
+    /// <summary>
+    /// How the run ended (see <see cref="RunOutcomeResolver"/>). Null while the run is active, and for runs that
+    /// finished before outcomes were recorded.
+    /// </summary>
+    public RunOutcome? Outcome { get; init; }
+
     /// <summary>Structured feedback collected from the agent after this run.</summary>
     public RunFeedback? Feedback { get; init; }
 

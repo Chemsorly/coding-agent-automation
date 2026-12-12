@@ -1,445 +1,170 @@
-using System.Net;
-using System.Text;
 using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Agent.OpenCode;
-using CodingAgent.Pipeline;
-using Moq;
-using ILogger = Serilog.ILogger;
 
 namespace CodingAgent.Agent.UnitTests.OpenCode;
 
 /// <summary>
-/// Tests for PollAllSessionStatusesAsync, TryRefreshAllSessionStatusSummaryAsync,
-/// and BuildSessionStatusSummary in OpenCodeAgentProvider.Session.cs, and for the HandleSessionStatusEvent SSE handler.
-///
-/// These methods were previously present in OpenCodeAgentProvider.cs and are
-/// now in the partial file OpenCodeAgentProvider.Session.cs. Coverage is needed
-/// because the partial-class split caused SonarCloud to treat them as new lines.
+/// The status the provider reports to the stall monitor (<see cref="CodingAgent.Pipeline.Models.AgentHealthStatus"/>):
+/// <c>SessionStatus</c>/<c>SessionStatusMessage</c> from the call session's execution and retry events, and
+/// <c>AllSessionsSummary</c> from the server's running sessions and the call's background jobs.
 /// </summary>
 [Trait("Feature", "opencode-agent-executor")]
 public class OpenCodeSessionStatusTests
 {
-    // ── TryRefreshAllSessionStatusSummaryAsync ────────────────────────────
-
-    /// <summary>
-    /// GET /session/status returns a successful response with sessions — the summary
-    /// is set to a non-null string containing the count.
-    /// Verified via a full ExecuteAsync call whose polling task fires before cancellation.
-    /// </summary>
-    [Fact]
-    public async Task TryRefreshAllSessionStatusSummaryAsync_SuccessResponse_SetsSummary()
-    {
-        var statuses = new Dictionary<string, SseSessionStatus>
-        {
-            ["sess-1"] = new SseSessionStatus { Type = "busy" },
-            ["sess-2"] = new SseSessionStatus { Type = "retry", Attempt = 2, Message = "rate limited" }
-        };
-        var statusJson = JsonSerializer.Serialize(statuses, OpenCodeJson.JsonOptions);
-
-        var handler = new SessionStatusMockHandler(statusJson: statusJson);
-        var factory = new SimpleClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, new Mock<ILogger>().Object);
-
-        // Drive TryRefreshAllSessionStatusSummaryAsync directly
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await provider.TryRefreshAllSessionStatusSummaryAsyncForTest(cts.Token);
-
-        var summary = provider.AllSessionsSummaryForTest;
-        summary.Should().NotBeNull("a successful /session/status response with sessions must set the summary");
-        summary.Should().Contain("2 total");
-    }
-
-    /// <summary>
-    /// GET /session/status returns a non-success status code — summary remains null.
-    /// </summary>
-    [Fact]
-    public async Task TryRefreshAllSessionStatusSummaryAsync_ErrorResponse_LeavesSummaryNull()
-    {
-        var handler = new SessionStatusMockHandler(statusCode: HttpStatusCode.InternalServerError);
-        var factory = new SimpleClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, new Mock<ILogger>().Object);
-
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await provider.TryRefreshAllSessionStatusSummaryAsyncForTest(cts.Token);
-
-        provider.AllSessionsSummaryForTest.Should().BeNull(
-            "a non-success /session/status response must not change the summary");
-    }
-
-    /// <summary>
-    /// GET /session/status returns an empty session map — summary is set to null
-    /// (the statuses is { Count: > 0 } guard in production code).
-    /// </summary>
-    [Fact]
-    public async Task TryRefreshAllSessionStatusSummaryAsync_EmptySessionMap_ClearsSummary()
-    {
-        var handler = new SessionStatusMockHandler(statusJson: "{}");
-        var factory = new SimpleClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, new Mock<ILogger>().Object);
-
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await provider.TryRefreshAllSessionStatusSummaryAsyncForTest(cts.Token);
-
-        provider.AllSessionsSummaryForTest.Should().BeNull(
-            "an empty session map must result in a null summary");
-    }
+    private static JsonElement Running() => JsonDocument.Parse("""{"type":"running"}""").RootElement;
 
     // ── BuildSessionStatusSummary ─────────────────────────────────────────
 
-    /// <summary>
-    /// All sessions are busy — summary reports total and busy counts.
-    /// </summary>
     [Fact]
-    public async Task BuildSessionStatusSummary_AllBusy_ReportsBusyCount()
+    public void Summary_NothingRuns_IsNull()
     {
-        var statuses = new Dictionary<string, SseSessionStatus>
-        {
-            ["s1"] = new SseSessionStatus { Type = "busy" },
-            ["s2"] = new SseSessionStatus { Type = "busy" }
-        };
-        var json = JsonSerializer.Serialize(statuses, OpenCodeJson.JsonOptions);
-
-        var handler = new SessionStatusMockHandler(statusJson: json);
-        var factory = new SimpleClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, new Mock<ILogger>().Object);
-
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await provider.TryRefreshAllSessionStatusSummaryAsyncForTest(cts.Token);
-
-        var summary = provider.AllSessionsSummaryForTest;
-        summary.Should().Contain("2 total");
-        summary.Should().Contain("2 busy");
-        summary.Should().NotContain("retrying");
-        summary.Should().NotContain("idle");
+        OpenCodeAgentProvider.BuildSessionStatusSummary(new Dictionary<string, JsonElement>(), []).Should().BeNull();
+        OpenCodeAgentProvider.BuildSessionStatusSummary(null, null).Should().BeNull();
     }
 
-    /// <summary>
-    /// All sessions are idle — summary reports idle count only.
-    /// </summary>
     [Fact]
-    public async Task BuildSessionStatusSummary_AllIdle_ReportsIdleCount()
+    public void Summary_RunningSessionsAndJobs_NamesTheJobs()
     {
-        var statuses = new Dictionary<string, SseSessionStatus>
-        {
-            ["s1"] = new SseSessionStatus { Type = "idle" },
-            ["s2"] = new SseSessionStatus { Type = "idle" },
-            ["s3"] = new SseSessionStatus { Type = "idle" }
-        };
-        var json = JsonSerializer.Serialize(statuses, OpenCodeJson.JsonOptions);
+        var active = new Dictionary<string, JsonElement> { ["ses_1"] = Running(), ["ses_2"] = Running() };
+        JobInfo[] jobs =
+        [
+            new() { Kind = "subagent", Title = "Map auth flow", Status = "running" },
+            new() { Kind = "shell", Title = "npm test", Status = "running" },
+        ];
 
-        var handler = new SessionStatusMockHandler(statusJson: json);
-        var factory = new SimpleClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, new Mock<ILogger>().Object);
-
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await provider.TryRefreshAllSessionStatusSummaryAsyncForTest(cts.Token);
-
-        var summary = provider.AllSessionsSummaryForTest;
-        summary.Should().Contain("3 total");
-        summary.Should().Contain("3 idle");
-        summary.Should().NotContain("busy");
-        summary.Should().NotContain("retrying");
+        OpenCodeAgentProvider.BuildSessionStatusSummary(active, jobs)
+            .Should().Be("2 running, background jobs: subagent \"Map auth flow\", shell \"npm test\"");
     }
 
-    /// <summary>
-    /// Mix of retry, busy, idle sessions with retry details (≤3 retrying sessions)
-    /// — summary contains all counts and retry detail lines.
-    /// </summary>
     [Fact]
-    public async Task BuildSessionStatusSummary_MixedTypes_IncludesAllCountsAndRetryDetail()
+    public void Summary_ManyJobs_ListsThreeAndCountsTheRest()
     {
-        var statuses = new Dictionary<string, SseSessionStatus>
-        {
-            ["s1"] = new SseSessionStatus { Type = "retry", Attempt = 1, Message = "rate limit" },
-            ["s2"] = new SseSessionStatus { Type = "retry", Attempt = 3, Message = "timeout" },
-            ["s3"] = new SseSessionStatus { Type = "busy" },
-            ["s4"] = new SseSessionStatus { Type = "idle" }
-        };
-        var json = JsonSerializer.Serialize(statuses, OpenCodeJson.JsonOptions);
+        var jobs = Enumerable.Range(1, 5).Select(i => new JobInfo { Kind = "subagent", Title = $"t{i}" }).ToList();
 
-        var handler = new SessionStatusMockHandler(statusJson: json);
-        var factory = new SimpleClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, new Mock<ILogger>().Object);
-
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await provider.TryRefreshAllSessionStatusSummaryAsyncForTest(cts.Token);
-
-        var summary = provider.AllSessionsSummaryForTest;
-        summary.Should().Contain("4 total");
-        summary.Should().Contain("2 retrying");
-        summary.Should().Contain("1 busy");
-        summary.Should().Contain("1 idle");
-        summary.Should().Contain("detail:");
+        OpenCodeAgentProvider.BuildSessionStatusSummary(null, jobs)
+            .Should().Be("background jobs: subagent \"t1\", subagent \"t2\", subagent \"t3\" (+2 more)");
     }
 
-    /// <summary>
-    /// More than 3 retrying sessions — only 3 detail entries are included (Take(3) guard).
-    /// </summary>
     [Fact]
-    public async Task BuildSessionStatusSummary_ManyRetryingSessions_DetailTruncatedToThree()
+    public void Summary_JobWithoutTitle_ShowsItsKind()
     {
-        var statuses = Enumerable.Range(1, 5)
-            .ToDictionary(i => $"s{i}", i => new SseSessionStatus
-            {
-                Type = "retry",
-                Attempt = i,
-                Message = $"error {i}"
-            });
-        var json = JsonSerializer.Serialize(statuses, OpenCodeJson.JsonOptions);
-
-        var handler = new SessionStatusMockHandler(statusJson: json);
-        var factory = new SimpleClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, new Mock<ILogger>().Object);
-
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await provider.TryRefreshAllSessionStatusSummaryAsyncForTest(cts.Token);
-
-        var summary = provider.AllSessionsSummaryForTest!;
-        // Count "attempt" occurrences — should be exactly 3 from the Take(3)
-        var attemptCount = summary.Split("attempt", StringSplitOptions.None).Length - 1;
-        attemptCount.Should().Be(3, "Take(3) must limit retry detail lines to 3");
+        OpenCodeAgentProvider.BuildSessionStatusSummary(null, [new JobInfo { Kind = "shell" }]).Should().Be("background jobs: shell");
     }
 
-    /// <summary>
-    /// Retry session with null Message — detail uses "unknown" as fallback.
-    /// </summary>
+    // ── TryRefreshAllSessionStatusSummaryAsync ────────────────────────────
+
     [Fact]
-    public async Task BuildSessionStatusSummary_RetryWithNullMessage_UsesUnknownFallback()
+    public async Task Refresh_ReadsTheRunningSessionsAndTheCallsJobs()
     {
-        var statuses = new Dictionary<string, SseSessionStatus>
+        var gate = new TaskCompletionSource();
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EnqueueRun(new FakeRun
         {
-            ["s1"] = new SseSessionStatus { Type = "retry", Attempt = 1, Message = null }
-        };
-        var json = JsonSerializer.Serialize(statuses, OpenCodeJson.JsonOptions);
+            Duration = TimeSpan.Zero,
+            Subagent = new FakeSubagent("ses_child", new FakeRun { Gate = gate }, new FakeRun(), "Map auth flow")
+        });
+        var call = ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
+        // The provider waits for the subagent once the parent is idle.
+        await WaitUntilAsync(() => ctx.Server.Requests.Any(r => r.Path == "/api/experimental/session/ses_child/wait"));
 
-        var handler = new SessionStatusMockHandler(statusJson: json);
-        var factory = new SimpleClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, new Mock<ILogger>().Object);
+        await ctx.Provider.TryRefreshAllSessionStatusSummaryAsyncForTest(CancellationToken.None, "ses_1");
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        await provider.TryRefreshAllSessionStatusSummaryAsyncForTest(cts.Token);
+        ctx.Provider.AllSessionsSummaryForTest.Should().Be("1 running, background jobs: subagent \"Map auth flow\"");
+        gate.SetResult();
+        await call;
+    }
 
-        var summary = provider.AllSessionsSummaryForTest!;
-        summary.Should().Contain("unknown", "null Message must fall back to 'unknown'");
+    [Fact]
+    public async Task Refresh_RouteFails_DoesNotThrow()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.Intercept = _ => new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError);
+
+        await ctx.Provider.TryRefreshAllSessionStatusSummaryAsyncForTest(CancellationToken.None, "ses_1");
+
+        ctx.Provider.AllSessionsSummaryForTest.Should().BeNull();
     }
 
     // ── PollAllSessionStatusesAsync ───────────────────────────────────────
 
-    /// <summary>
-    /// PollAllSessionStatusesAsync exits immediately when the token is already cancelled
-    /// before the initial Task.Delay(2000) completes.
-    /// </summary>
     [Fact]
-    public async Task PollAllSessionStatusesAsync_CancelledImmediately_ExitsCleanly()
+    public async Task Poll_CancelledImmediately_ExitsCleanly_WithoutACall()
     {
-        var handler = new SessionStatusMockHandler(statusJson: "{}");
-        var factory = new SimpleClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, new Mock<ILogger>().Object);
-
+        var ctx = OpenCodeTestHelpers.CreateFake();
         using var cts = new CancellationTokenSource();
-        cts.Cancel(); // Pre-cancel
+        await cts.CancelAsync();
 
-        // Should not throw and should exit quickly
-        await provider.PollAllSessionStatusesAsyncForTest(cts.Token);
+        await ctx.Provider.PollAllSessionStatusesAsyncForTest(cts.Token, TimeSpan.FromMilliseconds(10));
 
-        // No /session/status call should have been made
-        handler.SessionStatusCallCount.Should().Be(0,
-            "pre-cancelled token must exit before the first poll cycle");
+        ctx.Server.Requests.Should().BeEmpty("a pre-cancelled token must exit before the first poll cycle");
     }
 
-    /// <summary>
-    /// PollAllSessionStatusesAsync makes at least one /session/status call before
-    /// the token is cancelled mid-loop (cancel after first poll fires).
-    /// Uses a very short initial delay to keep the test fast.
-    /// </summary>
     [Fact]
-    public async Task PollAllSessionStatusesAsync_RunsAtLeastOneCycle_BeforeCancellation()
+    public async Task Poll_RunsAtLeastOneCycle_BeforeCancellation()
     {
-        var statuses = new Dictionary<string, SseSessionStatus>
-        {
-            ["s1"] = new SseSessionStatus { Type = "idle" }
-        };
-        var statusJson = JsonSerializer.Serialize(statuses, OpenCodeJson.JsonOptions);
-
-        // Cancel from inside the first /session/status call: a timed CTS could fire before the first
-        // cycle on a stalled test host, while this stops the loop right after one cycle however slow it is.
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Provider.StatusPollInterval = TimeSpan.FromMilliseconds(20);
         using var cts = new CancellationTokenSource();
-        var handler = new SessionStatusMockHandler(statusJson: statusJson, repeatResponse: true)
-        {
-            OnSessionStatusCall = cts.Cancel
-        };
-        var factory = new SimpleClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, new Mock<ILogger>().Object);
 
-        // The 30s bound is a hang detector only
-        await provider.PollAllSessionStatusesAsyncForTest(cts.Token, initialDelayMs: 10)
-            .WaitAsync(TimeSpan.FromSeconds(30));
+        var poll = ctx.Provider.PollAllSessionStatusesAsyncForTest(cts.Token, TimeSpan.FromMilliseconds(10));
+        await WaitUntilAsync(() => ctx.Server.Requests.Count(r => r.Path == "/api/session/active") >= 2);
+        await cts.CancelAsync();
+        await poll;
 
-        handler.SessionStatusCallCount.Should().BeGreaterThan(0,
-            "at least one /session/status call must have been made before cancellation");
+        ctx.Server.Requests.Count(r => r.Path == "/api/session/active").Should().BeGreaterThanOrEqualTo(2);
     }
 
-    // ── HandleSessionStatusEvent ─────────────────────────────────────────
+    // ── Execution and retry events ────────────────────────────────────────
 
-    /// <summary>
-    /// session.status with null Status field — no state change should occur.
-    /// Exercised via ConnectAndProcessSseAsync with a null-status SSE event.
-    /// </summary>
     [Fact]
-    public async Task HandleSessionStatusEvent_NullStatus_NoStateChange()
+    public async Task RetryScheduled_IsShownLive_AndReportedAsRetryStatus()
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        var sseEvent = new SseEvent
+        var gate = new TaskCompletionSource();
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EnqueueRun(new FakeRun
         {
-            Type = "session.status",
-            Properties = new SseEventProperties { SessionId = "sess-null-status", Status = null }
-        };
+            Gate = gate,
+            Events = s => [FakeEvents.RetryScheduled(s, 2, "provider.rate-limit", 429, "Rate limit reached")]
+        });
+        var lines = new List<string>();
+        var call = ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None, line => { lock (lines) lines.Add(line); });
 
-        var sseContent = BuildSseStream(sseEvent);
-        using var handler = new SseStreamMockHandler(sseContent);
-        var factory = new SseStreamClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, new Mock<ILogger>().Object);
+        await WaitUntilAsync(() => ctx.Provider.GetHealthStatus().SessionStatus == "retry");
+        var health = ctx.Provider.GetHealthStatus();
+        gate.SetResult();
+        await call;
 
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        var act = async () => await provider.ConnectAndProcessSseAsync("sess-null-status", null, cts.Token);
-        await act.Should().NotThrowAsync("null Status field must not throw");
+        health.SessionStatusMessage.Should().Be("attempt 2: provider.rate-limit 429: Rate limit reached");
+        lines.Should().Contain("[session.retry] attempt 2: provider.rate-limit 429: Rate limit reached");
+        ctx.Provider.GetHealthStatus().SessionStatus.Should().Be("idle", "the run's end clears the retry");
+        ctx.Provider.GetHealthStatus().SessionStatusMessage.Should().BeNull();
     }
 
-    /// <summary>
-    /// session.status with type="retry" — sets session status message and emits to output.
-    /// </summary>
     [Fact]
-    public async Task HandleSessionStatusEvent_RetryStatus_EmitsRetryLine()
+    public async Task ExecutionStarted_IsReportedAsBusy()
     {
-        var sseEvent = new SseEvent
-        {
-            Type = "session.status",
-            Properties = new SseEventProperties
-            {
-                SessionId = "sess-retry",
-                Status = new SseSessionStatus
-                {
-                    Type = "retry",
-                    Message = "rate limit exceeded",
-                    Attempt = 2,
-                    Action = new SseSessionStatusAction { Provider = "anthropic" }
-                }
-            }
-        };
+        var gate = new TaskCompletionSource();
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EnqueueRun(new FakeRun { Gate = gate });
 
-        var sseStream = BuildSseStream(sseEvent);
-        using var handler = new SseStreamMockHandler(sseStream);
-        var factory = new SseStreamClientFactory(handler);
-        var loggerMock = new Mock<ILogger>();
-        var provider = new OpenCodeAgentProvider(factory, loggerMock.Object);
+        var call = ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
+        await WaitUntilAsync(() => ctx.Provider.GetHealthStatus().SessionStatus == "busy");
+        ctx.Provider.GetHealthStatus().IsExecuting.Should().BeTrue();
+        gate.SetResult();
+        await call;
 
-        var outputLines = new List<string>();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        await provider.ConnectAndProcessSseAsync("sess-retry", line => outputLines.Add(line), cts.Token);
-
-        outputLines.Should().ContainMatch("*retry*",
-            "retry status should emit a [session.status] retry line to output");
+        ctx.Provider.GetHealthStatus().IsExecuting.Should().BeFalse();
     }
 
-    /// <summary>
-    /// session.status with type="busy" (non-retry) — sets session status, clears message.
-    /// </summary>
-    [Fact]
-    public async Task HandleSessionStatusEvent_NonRetryStatus_ClearsMessageField()
+    internal static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 5000)
     {
-        var sseEvent = new SseEvent
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition())
         {
-            Type = "session.status",
-            Properties = new SseEventProperties
-            {
-                SessionId = "sess-busy",
-                Status = new SseSessionStatus
-                {
-                    Type = "busy",
-                    Message = "should be cleared"
-                }
-            }
-        };
-
-        var sseStream = BuildSseStream(sseEvent);
-        using var handler = new SseStreamMockHandler(sseStream);
-        var factory = new SseStreamClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, new Mock<ILogger>().Object);
-
-        var outputLines = new List<string>();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-        await provider.ConnectAndProcessSseAsync("sess-busy", line => outputLines.Add(line), cts.Token);
-
-        // Non-retry status should not emit a retry line
-        outputLines.Should().NotContainMatch("*retry*");
-    }
-
-    // ── Infrastructure ────────────────────────────────────────────────────
-
-    private sealed class SessionStatusMockHandler : HttpMessageHandler
-    {
-        private readonly string _statusJson;
-        private readonly HttpStatusCode _statusCode;
-        private readonly bool _repeatResponse;
-        private int _sessionStatusCallCount;
-
-        public int SessionStatusCallCount => _sessionStatusCallCount;
-
-        /// <summary>Invoked on every /session/status request, after the call is counted.</summary>
-        public Action? OnSessionStatusCall { get; init; }
-
-        public SessionStatusMockHandler(
-            string statusJson = "{}",
-            HttpStatusCode statusCode = HttpStatusCode.OK,
-            bool repeatResponse = false)
-        {
-            _statusJson = statusJson;
-            _statusCode = statusCode;
-            _repeatResponse = repeatResponse;
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException("condition not met in time");
+            await Task.Delay(10);
         }
-
-        protected override Task<HttpResponseMessage> SendAsync(
-            HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            var path = request.RequestUri?.PathAndQuery ?? "";
-
-            if (path.Contains("/session/status"))
-            {
-                Interlocked.Increment(ref _sessionStatusCallCount);
-                OnSessionStatusCall?.Invoke();
-                var response = new HttpResponseMessage(_statusCode)
-                {
-                    Content = new StringContent(_statusJson, Encoding.UTF8, "application/json")
-                };
-                return Task.FromResult(response);
-            }
-
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
-        }
-    }
-
-    private sealed class SimpleClientFactory : IHttpClientFactory
-    {
-        private readonly HttpMessageHandler _handler;
-
-        public SimpleClientFactory(HttpMessageHandler handler)
-        {
-            _handler = handler;
-        }
-
-        public HttpClient CreateClient(string name)
-        {
-            return new HttpClient(_handler, disposeHandler: false)
-            {
-                BaseAddress = new Uri(AgentDefaults.OpenCodeBaseUrl)
-            };
-        }
-    }
-
-    private static string BuildSseStream(SseEvent sseEvent)
-    {
-        var json = JsonSerializer.Serialize(sseEvent, OpenCodeJson.JsonOptions);
-        return $"data: {json}\n\n";
     }
 }

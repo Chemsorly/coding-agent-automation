@@ -15,6 +15,10 @@ public class PipelineRunEntity
     public string IssueIdentifier { get; set; } = "";
     public string? IssueTitle { get; set; }
     public PipelineStep FinalStep { get; set; }
+
+    /// <summary>How the run ended; null for runs that finished before outcomes were recorded.</summary>
+    public RunOutcome? Outcome { get; set; }
+
     public DateTimeOffset StartedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public int RetryCount { get; set; }

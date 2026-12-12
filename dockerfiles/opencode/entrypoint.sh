@@ -8,7 +8,7 @@
 # Lifecycle:
 #   1. Generate OPENCODE_SERVER_PASSWORD from /dev/urandom
 #   2. Start OpenCode server in background (localhost:4096)
-#   3. Poll /global/health every 1s for up to 30s
+#   3. Poll /api/info every 1s for up to 90s
 #   4. Start Agent Worker in foreground
 #   5. On exit or SIGTERM: graceful shutdown (worker first, then server)
 #
@@ -60,12 +60,12 @@ OPENCODE_PID=$!
 echo "OpenCode server started (PID: $OPENCODE_PID)"
 
 # Tail OpenCode logs to stdout (debug visibility via docker compose logs)
-# Filter out high-volume noise: bus streaming deltas, internal pub/sub bookkeeping,
-# and tool registry resolution spam (~91% of lines). Keeps: session lifecycle, LLM calls,
-# provider init, permission checks, errors/warnings, and startup logs.
+# OpenCode 2 logs one logfmt line per event (timestamp=… level=… message="…"). Filter out the
+# file-watcher bookkeeping (the bulk of the lines: one per watched config path and location).
+# Keeps: location boot, MCP connects and failures, HTTP responses, warnings and errors.
 # ERROR lines always pass through unfiltered for diagnostics.
 (sleep 2 && tail -F /home/ubuntu/.local/share/opencode/log/*.log 2>/dev/null \
-  | grep -v -E '(service=bus type=(message\.part\.(delta|updated)|message\.updated|session\.(updated|diff|status|next\.|created)|\* subscribing)|service=tool\.registry status=)' \
+  | grep -v -E 'message="watcher (subscribe|started|stopped)"' \
   | sed 's/^/[opencode] /' &) &
 (sleep 2 && tail -F /home/ubuntu/.local/share/opencode/log/*.log 2>/dev/null \
   | grep -E '\bERROR\b' \
@@ -130,10 +130,13 @@ trap cleanup TERM INT
 # -----------------------------------------------------------------------------
 # 3. Poll health endpoint until ready (max 30 seconds)
 # -----------------------------------------------------------------------------
-# The health endpoint is GET /global/health with HTTP Basic Auth.
+# The health endpoint is GET /api/info with HTTP Basic Auth (OpenCode 2).
 # Username: opencode, Password: OPENCODE_SERVER_PASSWORD
-# Expected response: HTTP 200 with body containing "healthy": true
-HEALTH_URL="http://127.0.0.1:4096/global/health"
+# Expected response: HTTP 200 with the server info JSON, which has a "version".
+# OpenCode 2 answers unknown paths (such as v1's /global/health) with its web app and
+# HTTP 200, so the status alone proves nothing: the body must be the server info.
+HEALTH_URL="http://127.0.0.1:4096/api/info"
+HEALTH_BODY=$(mktemp)
 MAX_WAIT=90
 WAITED=0
 
@@ -155,21 +158,23 @@ while [ "$WAITED" -lt "$MAX_WAIT" ]; do
     #   crashed between the liveness check above and the connect attempt).
     # -H "Connection: close": tells opencode to close after responding so the
     #   ephemeral port is fully freed before the next iteration.
-    RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" \
+    RESPONSE=$(curl -s -o "$HEALTH_BODY" -w "%{http_code}" \
         --max-time 5 \
         --connect-timeout 3 \
         -H "Connection: close" \
         -u "opencode:${OPENCODE_SERVER_PASSWORD}" \
         "$HEALTH_URL" 2>/dev/null) || true
 
-    if [ "$RESPONSE" = "200" ]; then
-        echo "OpenCode server is healthy (took ${WAITED}s)"
+    if [ "$RESPONSE" = "200" ] && grep -q '"version"' "$HEALTH_BODY"; then
+        echo "OpenCode server is healthy (took ${WAITED}s): $(cat "$HEALTH_BODY")"
         break
     fi
 
     WAITED=$((WAITED + 1))
     sleep 1
 done
+
+rm -f "$HEALTH_BODY"
 
 if [ "$WAITED" -ge "$MAX_WAIT" ]; then
     echo "ERROR: OpenCode server did not become healthy within ${MAX_WAIT} seconds" >&2

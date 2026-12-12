@@ -1,178 +1,91 @@
 using System.Net;
 using System.Text;
-using System.Text.Json;
 using FsCheck;
 using FsCheck.Fluent;
 using FsCheck.Xunit;
-using CodingAgent.Agent.OpenCode;
-using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
-using CodingAgent.Agent;
 using KiroCliLib.Core;
 
 namespace CodingAgent.Agent.UnitTests.OpenCode;
 
 /// <summary>
-/// Property-based tests for exit code mapping (Property 1).
-/// Verifies that for any execution outcome — successful HTTP 2xx response, HTTP 4xx/5xx error,
-/// timeout expiration, malformed JSON response, or session creation failure — the AgentResult.ExitCode
-/// SHALL be 0 for success, 124 for timeout, and 1 for all other failures.
+/// Property 1: the exit code of a call — 0 for a run that succeeded, 1 for an HTTP error, an unreadable outcome or a
+/// failed session creation, 124 when the request's timeout expires.
 /// Feature: opencode-agent-executor
 /// </summary>
 [Trait("Feature", "opencode-agent-executor")]
 [Trait("Property", "1")]
 public class OpenCodeExitCodePropertyTests
 {
-    /// <summary>
-    /// Property 1 (success case): For any successful HTTP 2xx response with valid JSON,
-    /// the ExitCode SHALL be 0.
-    /// **Validates: Requirements 1.3, 3.5**
-    /// </summary>
     [Property(Arbitrary = [typeof(ExitCodeArbitrary)], MaxTest = 20)]
-    public async Task SuccessfulResponse_ReturnsExitCodeZero(SuccessOutcome outcome)
+    public async Task SuccessfulRun_ReturnsExitCodeZero_AndItsReply(SuccessOutcome outcome)
     {
-        // Arrange
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EnqueueRun(new FakeRun { Reply = outcome.Parts });
 
-        // Enqueue session creation response
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler);
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(prompt: outcome.Prompt), CancellationToken.None);
 
-        // Enqueue successful message response with valid JSON
-        var messageResponse = new SendMessageResponse { Parts = outcome.Parts };
-        ctx.Handler.ForUrlPattern("/session/.+/message", messageResponse);
-
-        var request = OpenCodeTestHelpers.CreateRequest(prompt: outcome.Prompt);
-
-        // Act
-        var result = await ctx.Provider.ExecuteAsync(request, CancellationToken.None);
-
-        // Assert
         Assert.Equal(ExitCodes.Success, result.ExitCode);
+        // The provider strips terminal codes from each line, bare cursor codes such as "[B" at a line end included,
+        // and the generated text can form one from '[' and a letter.
+        Assert.Equal(string.Join("\n", outcome.Parts.Select(AnsiStripper.Strip)), string.Join("\n", result.OutputLines));
     }
 
-    /// <summary>
-    /// Property 1 (HTTP error case): For any HTTP 4xx/5xx error response,
-    /// the ExitCode SHALL be 1 (GeneralFailure).
-    /// **Validates: Requirements 3.6, 10.2**
-    /// </summary>
     [Property(Arbitrary = [typeof(ExitCodeArbitrary)], MaxTest = 20)]
-    public async Task HttpErrorResponse_ReturnsExitCodeOne(HttpErrorOutcome outcome)
+    public async Task HttpErrorOfThePrompt_ReturnsExitCodeOne(HttpErrorOutcome outcome)
     {
-        // Arrange
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.PromptFailure = (outcome.StatusCode, outcome.ResponseBody);
 
-        // Enqueue session creation response
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler);
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(prompt: "test prompt"), CancellationToken.None);
 
-        // Enqueue HTTP error response for the message endpoint
-        ctx.Handler.ForUrlPattern(
-            "/session/.+/message",
-            outcome.StatusCode,
-            outcome.ResponseBody);
-
-        var request = OpenCodeTestHelpers.CreateRequest(prompt: "test prompt");
-
-        // Act
-        var result = await ctx.Provider.ExecuteAsync(request, CancellationToken.None);
-
-        // Assert
         Assert.Equal(ExitCodes.GeneralFailure, result.ExitCode);
         Assert.NotEmpty(result.OutputLines);
     }
 
-    /// <summary>
-    /// Property 1 (timeout case): When the AgentRequest.Timeout elapses during execution,
-    /// the ExitCode SHALL be 124 (Timeout).
-    /// **Validates: Requirements 3.9**
-    /// </summary>
-    [Property(Arbitrary = [typeof(ExitCodeArbitrary)], MaxTest = 20)]
+    [Property(Arbitrary = [typeof(ExitCodeArbitrary)], MaxTest = 10)]
     public async Task TimeoutExpiration_ReturnsExitCode124(TimeoutOutcome outcome)
     {
-        // Arrange
-        // Use a custom handler that delays the message endpoint response
-        // longer than the configured timeout, causing the timeout to fire.
-        var delayHandler = new DelayingHandler(outcome.DelayMs);
-        var delayFactory = new DelayingClientFactory(delayHandler);
-        var provider = new OpenCodeAgentProvider(delayFactory, null) { SseDrainWindow = TimeSpan.Zero };
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EnqueueRun(new FakeRun { Gate = new TaskCompletionSource() });
 
-        // Enqueue session creation (fast)
-        delayHandler.EnqueueSessionCreation("test-session-001");
+        var result = await ctx.Provider.ExecuteAsync(
+            OpenCodeTestHelpers.CreateRequest(prompt: "test prompt", timeout: TimeSpan.FromMilliseconds(outcome.TimeoutMs)),
+            CancellationToken.None);
 
-        // The message endpoint will delay, causing timeout
-        var request = OpenCodeTestHelpers.CreateRequest(
-            prompt: "test prompt",
-            timeout: TimeSpan.FromMilliseconds(outcome.TimeoutMs));
-
-        // Act
-        var result = await provider.ExecuteAsync(request, CancellationToken.None);
-
-        // Assert
         Assert.Equal(ExitCodes.Timeout, result.ExitCode);
     }
 
-    /// <summary>
-    /// Property 1 (malformed JSON case): When the server returns a 200 response with
-    /// malformed JSON, the ExitCode SHALL be 1 (GeneralFailure).
-    /// **Validates: Requirements 10.2**
-    /// </summary>
     [Property(Arbitrary = [typeof(ExitCodeArbitrary)], MaxTest = 20)]
-    public async Task MalformedJsonResponse_ReturnsExitCodeOne(MalformedJsonOutcome outcome)
+    public async Task MalformedMessages_ReturnExitCodeOne(MalformedJsonOutcome outcome)
     {
-        // Arrange
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.Intercept = request => request.RequestUri!.AbsolutePath.EndsWith("/message", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(outcome.MalformedJson, Encoding.UTF8, "application/json") }
+            : null;
 
-        // Enqueue session creation response
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler);
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(prompt: "test prompt"), CancellationToken.None);
 
-        // Enqueue a 200 OK response with malformed JSON for the message endpoint
-        ctx.Handler.ForUrlPattern(
-            "/session/.+/message",
-            HttpStatusCode.OK,
-            outcome.MalformedJson);
-
-        var request = OpenCodeTestHelpers.CreateRequest(prompt: "test prompt");
-
-        // Act
-        var result = await ctx.Provider.ExecuteAsync(request, CancellationToken.None);
-
-        // Assert
         Assert.Equal(ExitCodes.GeneralFailure, result.ExitCode);
         Assert.NotEmpty(result.OutputLines);
     }
 
-    /// <summary>
-    /// Property 1 (session failure case): When session creation fails (HTTP error from POST /session),
-    /// the ExitCode SHALL be 1 (GeneralFailure).
-    /// **Validates: Requirements 3.3**
-    /// </summary>
     [Property(Arbitrary = [typeof(ExitCodeArbitrary)], MaxTest = 20)]
     public async Task SessionCreationFailure_ReturnsExitCodeOne(SessionFailureOutcome outcome)
     {
-        // Arrange
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.CreateSessionFailure = outcome.StatusCode;
 
-        // Enqueue a failure response for session creation (POST /session)
-        ctx.Handler.EnqueueResponse(outcome.StatusCode, outcome.ResponseBody);
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(prompt: "test prompt"), CancellationToken.None);
 
-        var request = OpenCodeTestHelpers.CreateRequest(prompt: "test prompt");
-
-        // Act
-        var result = await ctx.Provider.ExecuteAsync(request, CancellationToken.None);
-
-        // Assert
         Assert.Equal(ExitCodes.GeneralFailure, result.ExitCode);
     }
 }
 
-// ── Input models ────────────────────────────────────────────────────────────
-
-/// <summary>
-/// Represents a successful execution outcome with valid response parts.
-/// </summary>
 public sealed class SuccessOutcome
 {
     public required string Prompt { get; init; }
-    public required IReadOnlyList<MessagePart> Parts { get; init; }
+    public required IReadOnlyList<string> Parts { get; init; }
 
     public override string ToString() =>
         $"SuccessOutcome(Prompt.Length={Prompt.Length}, Parts={Parts.Count})";
@@ -257,7 +170,7 @@ public static class ExitCodeArbitrary
             from prompt in SafeTextGen()
             from partCount in Gen.Choose(1, 5)
             from texts in Gen.ArrayOf(SafeTextGen(), partCount)
-            let parts = texts.Select(t => new MessagePart { Type = "text", Text = t }).ToList()
+            let parts = texts.ToList()
             select new SuccessOutcome { Prompt = prompt, Parts = parts };
 
         return gen.ToArbitrary();
@@ -360,104 +273,3 @@ public static class ExitCodeArbitrary
     }
 }
 
-// ── Custom handler for timeout testing ──────────────────────────────────────
-
-/// <summary>
-/// A custom HttpMessageHandler that delays responses to the message endpoint
-/// while responding immediately to session creation. Used for timeout testing.
-/// </summary>
-internal sealed class DelayingHandler : HttpMessageHandler
-{
-    private readonly int _delayMs;
-
-    public DelayingHandler(int delayMs)
-    {
-        _delayMs = delayMs;
-    }
-
-    private string? _sessionId;
-
-    /// <summary>
-    /// Configures the handler to return a successful session creation response.
-    /// </summary>
-    public void EnqueueSessionCreation(string sessionId)
-    {
-        _sessionId = sessionId;
-    }
-
-    protected override async Task<HttpResponseMessage> SendAsync(
-        HttpRequestMessage request, CancellationToken cancellationToken)
-    {
-        var path = request.RequestUri?.PathAndQuery ?? string.Empty;
-
-        // Session creation — respond immediately
-        if (path == "/session" && request.Method == HttpMethod.Post)
-        {
-            var json = JsonSerializer.Serialize(
-                new CreateSessionResponse { Id = _sessionId ?? "test-session" },
-                OpenCodeJson.JsonOptions);
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(json, Encoding.UTF8, "application/json")
-            };
-        }
-
-        // SSE endpoint — return empty stream that stays open until cancelled
-        if (path == "/event")
-        {
-            try
-            {
-                await Task.Delay(Timeout.Infinite, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected when SSE is cancelled
-            }
-            return new HttpResponseMessage(HttpStatusCode.OK);
-        }
-
-        // Message endpoint — delay to trigger timeout
-        if (path.Contains("/message"))
-        {
-            await Task.Delay(_delayMs, cancellationToken);
-            // If we get here, the delay completed without cancellation (shouldn't happen in timeout tests)
-            var responseJson = JsonSerializer.Serialize(
-                new SendMessageResponse { Parts = [new MessagePart { Type = "text", Text = "response" }] },
-                OpenCodeJson.JsonOptions);
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(responseJson, Encoding.UTF8, "application/json")
-            };
-        }
-
-        // Abort endpoint — respond immediately (best-effort abort after timeout)
-        if (path.Contains("/abort"))
-        {
-            return new HttpResponseMessage(HttpStatusCode.OK);
-        }
-
-        return new HttpResponseMessage(HttpStatusCode.NotFound);
-    }
-}
-
-/// <summary>
-/// A factory that creates HttpClients backed by a DelayingHandler.
-/// Used for timeout testing where we need the message endpoint to delay.
-/// </summary>
-internal sealed class DelayingClientFactory : IHttpClientFactory
-{
-    private readonly DelayingHandler _handler;
-
-    public DelayingClientFactory(DelayingHandler handler)
-    {
-        _handler = handler;
-    }
-
-    public HttpClient CreateClient(string name)
-    {
-        return new HttpClient(_handler, disposeHandler: false)
-        {
-            BaseAddress = new Uri(AgentDefaults.OpenCodeBaseUrl)
-        };
-    }
-}

@@ -68,7 +68,7 @@ public class ClaudeCodeMcpConfigTests : IDisposable
     [Fact]
     public void WriteConfig_OpenCode_WritesItsConfigFileMcpSection()
     {
-        // OpenCode 1.18 reads MCP servers only from an opencode.json "mcp" section, in its own schema.
+        // OpenCode reads MCP servers from an opencode.json "mcp" section; v2's native shape is "mcp.servers".
         var path = Path.Combine(_tempDir, "opencode.json");
 
         McpConfigWriter.WriteConfig(path,
@@ -79,19 +79,37 @@ public class ClaudeCodeMcpConfigTests : IDisposable
         ], AgentProviderType.OpenCode);
 
         using var doc = JsonDocument.Parse(File.ReadAllText(path));
-        var mcp = doc.RootElement.GetProperty("mcp");
+        var mcp = doc.RootElement.GetProperty("mcp").GetProperty("servers");
         var local = mcp.GetProperty("local");
         local.GetProperty("type").GetString().Should().Be("local");
         local.GetProperty("command").EnumerateArray().Select(e => e.GetString()).Should().Equal("uvx", "mcp-server", "--flag");
         local.GetProperty("environment").GetProperty("TOKEN").GetString().Should().Be("t");
-        local.GetProperty("enabled").GetBoolean().Should().BeTrue();
+        local.GetProperty("disabled").GetBoolean().Should().BeFalse();
         var remote = mcp.GetProperty("remote");
         remote.GetProperty("type").GetString().Should().Be("remote");
         remote.GetProperty("url").GetString().Should().Be("https://mcp.example.com/mcp");
         remote.GetProperty("headers").GetProperty("Authorization").GetString().Should().Be("Bearer x");
-        mcp.GetProperty("off").GetProperty("enabled").GetBoolean().Should().BeFalse();
-        // No one answers the question tool: a rejected question must not end the turn as if done.
-        doc.RootElement.GetProperty("experimental").GetProperty("continue_loop_on_deny").GetBoolean().Should().BeTrue();
+        mcp.GetProperty("off").GetProperty("disabled").GetBoolean().Should().BeTrue();
+        // v2 hides MCP tools behind Code Mode by default; the pipeline keeps them on the model's tool list, as v1 did.
+        mcp.EnumerateObject().Should().AllSatisfy(s => s.Value.GetProperty("codemode").GetBoolean().Should().BeFalse());
+        // v2 turns the todo tool off by default; runs used it under v1.
+        doc.RootElement.GetProperty("experimental").GetProperty("todo").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
+    public void WriteConfig_OpenCode_DropsV1sContinueLoopOnDeny_WhichV2Ignores()
+    {
+        var path = Path.Combine(_tempDir, "opencode.json");
+        Directory.CreateDirectory(_tempDir);
+        File.WriteAllText(path, """{"experimental":{"continue_loop_on_deny":true,"other":1},"instructions":["x"]}""");
+
+        McpConfigWriter.WriteConfig(path, [new McpServerConfig { Name = "s", Command = "c" }], AgentProviderType.OpenCode);
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        var experimental = doc.RootElement.GetProperty("experimental");
+        experimental.TryGetProperty("continue_loop_on_deny", out _).Should().BeFalse();
+        experimental.GetProperty("other").GetInt32().Should().Be(1, "other settings are kept");
+        doc.RootElement.GetProperty("instructions")[0].GetString().Should().Be("x");
     }
 
     [Fact]

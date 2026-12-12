@@ -562,6 +562,7 @@ public sealed partial class PipelineRun
         RunMode = RunMode,
         FailureReason = FailureReason,
         FailureCategory = FailureCategory,
+        Outcome = ResolveOutcome(finalStepOverride ?? CurrentStep),
         Feedback = Feedback,
         TotalTokens = TotalTokens,
         TotalCost = TotalCost,
@@ -599,6 +600,16 @@ public sealed partial class PipelineRun
         WorkItemId = Guid.TryParse(RunId, out var wiGuid) ? wiGuid : null
     };
 #pragma warning restore CS0618
+
+    /// <summary>The run's outcome for <paramref name="finalStep"/>, or null when that step is not terminal.</summary>
+    private RunOutcome? ResolveOutcome(PipelineStep finalStep)
+    {
+        if (!finalStep.IsTerminal())
+            return null;
+
+        var status = CompletionOutcomeResolver.Resolve(finalStep, failureReason: null, failureCategory: null, failureFallback: string.Empty).Status;
+        return RunOutcomeResolver.Resolve(status, finalStep, AnalysisRecommendation, FailureCategory, PullRequestUrl, IsDraftPr);
+    }
 
     /// <summary>Flattens a quality-gate report into slim per-gate (name, passed) outcomes for the summary.</summary>
     private static List<GateOutcome> FlattenQualityGates(QualityGateReport report)

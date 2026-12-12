@@ -6,21 +6,32 @@ using CodingAgent.Pipeline.Services;
 namespace CodingAgent.Agent.OpenCode;
 
 /// <summary>
-/// What one call's SSE reader has seen, shared with the response handler so text the stream
-/// already showed is not shown again from the HTTP response.
+/// What one call's event reader has seen, shared with the outcome reader so text the stream
+/// already showed is not shown again from the session's messages.
 /// </summary>
 internal sealed class SseCallState
 {
-    /// <summary>IDs of the call session's assistant messages (from <c>message.updated</c>).</summary>
+    private readonly TaskCompletionSource _connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>The call's session; null until it is known.</summary>
+    public string? RootSessionId { get; private set; }
+
+    /// <summary>
+    /// Sessions the call's session started (subagents), and theirs in turn, from <c>session.created</c> events. Their
+    /// events keep the stall clock running; their output, tool calls and usage are not the call's.
+    /// </summary>
+    public ConcurrentDictionary<string, byte> ChildSessionIds { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>IDs of the call session's assistant messages (one per model call, from <c>session.step.started</c>).</summary>
     public ConcurrentDictionary<string, byte> AssistantMessageIds { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>IDs of the text parts already emitted.</summary>
-    public ConcurrentDictionary<string, byte> EmittedTextPartIds { get; } = new(StringComparer.Ordinal);
+    /// <summary>Text items already emitted, keyed by <see cref="TextItemKey"/>.</summary>
+    public ConcurrentDictionary<string, byte> EmittedTextItems { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Tool calls already announced.</summary>
-    public ConcurrentDictionary<string, byte> AnnouncedToolCalls { get; } = new(StringComparer.Ordinal);
+    /// <summary>Tool name of each call whose input started streaming, by call id, until the call runs.</summary>
+    public ConcurrentDictionary<string, string> PendingToolNames { get; } = new(StringComparer.Ordinal);
 
-    /// <summary>Tool name of every tool call seen, by call id.</summary>
+    /// <summary>Tool name of every tool call that ran, by call id (Code Mode's nested calls as <c>{id}#{n}</c>).</summary>
     public ConcurrentDictionary<string, string> ToolCallNames { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Error text of every failed tool call, by call id.</summary>
@@ -30,9 +41,30 @@ internal sealed class SseCallState
     private long _startContextTokens;
     private long _endContextTokens;
 
+    /// <summary>The key of one text item of an assistant message: its message and its index among the message's texts.</summary>
+    public static string TextItemKey(string messageId, int ordinal) => $"{messageId}#{ordinal}";
+
+    public void SetRoot(string sessionId) => RootSessionId = sessionId;
+
+    /// <summary>True for the call's session and the sessions it started.</summary>
+    public bool InTree(string? sessionId) =>
+        sessionId is not null && (sessionId == RootSessionId || ChildSessionIds.ContainsKey(sessionId));
+
+    public void MarkConnected() => _connected.TrySetResult();
+
+    /// <summary>Waits until the stream is connected, the reader has stopped, or <paramref name="limit"/> has passed.</summary>
+    public async Task WaitConnectedAsync(TimeSpan limit, Task reader, CancellationToken ct)
+    {
+        using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var delay = Task.Delay(limit, delayCts.Token);
+        await Task.WhenAny(_connected.Task, reader, delay);
+        await delayCts.CancelAsync();
+        ct.ThrowIfCancellationRequested();
+    }
+
     /// <summary>
-    /// Largest context one model call sent (input + cache read + cache write tokens of an assistant
-    /// message's step), or null when no assistant message reported tokens.
+    /// Largest context one model call sent (input + cache read + cache write tokens of a step),
+    /// or null when no step reported tokens.
     /// </summary>
     public long? PeakContextTokens => NullIfZero(ref _peakContextTokens);
 
@@ -44,10 +76,7 @@ internal sealed class SseCallState
 
     private static long? NullIfZero(ref long field) => Interlocked.Read(ref field) is > 0 and var value ? value : null;
 
-    /// <summary>
-    /// Records the context of one assistant message's latest step. A message reports zero tokens until its
-    /// first step finishes; those events are skipped.
-    /// </summary>
+    /// <summary>Records the context of one model call (a step's tokens); a step without tokens is skipped.</summary>
     public void TrackContext(SessionTokenUsage? tokens)
     {
         if (tokens is null) return;
@@ -68,14 +97,14 @@ internal sealed class SseCallState
 public sealed partial class OpenCodeAgentProvider
 {
     /// <summary>
-    /// Tears down the SSE reader by waiting briefly for late-arriving events,
+    /// Tears down the event reader by waiting briefly for late-arriving events,
     /// then cancelling and awaiting the reader task.
     /// </summary>
     private async Task TearDownSseAsync(CancellationTokenSource sseCts, Task sseTask)
     {
-        // Allow a brief window for late-arriving SSE events (e.g., final
-        // message.part.updated) to be processed before tearing down the stream. A reader that has
-        // already exited (stream closed, connect failed) cannot process any more, so don't wait for it.
+        // Allow a brief window for late-arriving events (e.g. a final session.text.ended) to be processed
+        // before tearing down the stream. A reader that has already exited (stream closed, connect failed)
+        // cannot process any more, so don't wait for it.
         await Task.WhenAny(sseTask, Task.Delay(SseDrainWindow, CancellationToken.None));
         await sseCts.CancelAsync();
         try { await sseTask.ConfigureAwait(false); } catch { /* expected cancellation */ }
@@ -83,18 +112,18 @@ public sealed partial class OpenCodeAgentProvider
     }
 
     /// <summary>
-    /// Connects to the SSE stream (GET /event) and processes events for the given session: emits
-    /// the assistant's completed text parts and tool steps, keeps the stall clock running, answers
-    /// permission requests and rejects questions (no one can answer them). Logs a warning on an
-    /// unexpected disconnect; does not reconnect.
+    /// Connects to the event stream (<c>GET /api/event</c>, all of the server's sessions) and processes the events of
+    /// the call's session: emits the assistant's completed text items and tool steps, keeps the stall clock running
+    /// (subagents included), answers permission requests and cancels questions (no one can answer them). Logs a
+    /// warning on an unexpected disconnect; does not reconnect.
     /// </summary>
     internal async Task ConnectAndProcessSseAsync(string sessionId, Action<string>? onOutputLine, CancellationToken ct,
-        string? workspacePath = null, SseCallState? state = null)
+        SseCallState? state = null)
     {
         state ??= new SseCallState();
-        using var client = workspacePath is not null
-            ? CreateDirectoryClientForPath(workspacePath)
-            : CreateDirectoryClient();
+        if (state.RootSessionId is null)
+            state.SetRoot(sessionId);
+        using var client = CreateClient();
 
         try
         {
@@ -102,9 +131,9 @@ public sealed partial class OpenCodeAgentProvider
             using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             connectCts.CancelAfter(TimeSpan.FromSeconds(5));
 
-            _logger.Debug("GET /event (SSE stream for session {SessionId})", sessionId);
+            _logger.Debug("GET /api/event (event stream for session {SessionId})", sessionId);
 
-            using var request = new HttpRequestMessage(HttpMethod.Get, "/event");
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/api/event");
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, connectCts.Token);
             response.EnsureSuccessStatusCode();
 
@@ -119,7 +148,7 @@ public sealed partial class OpenCodeAgentProvider
                     break; // stream closed by server
 
                 if (TryParseSseLine(line) is { } sseEvent)
-                    await ProcessSseEventAsync(sseEvent, sessionId, onOutputLine, state, workspacePath, ct);
+                    await ProcessSseEventAsync(sseEvent, onOutputLine, state, ct);
             }
         }
         catch (OperationCanceledException)
@@ -128,15 +157,15 @@ public sealed partial class OpenCodeAgentProvider
         }
         catch (Exception ex)
         {
-            _logger.Warning(ex, "SSE stream disconnected unexpectedly");
+            _logger.Warning(ex, "Event stream disconnected unexpectedly");
         }
     }
 
     /// <summary>
-    /// Parses a raw SSE stream line into an <see cref="SseEvent"/>. Returns null if the line
-    /// is not a data line, is empty, or cannot be deserialized.
+    /// Parses a raw SSE stream line into an <see cref="OpenCodeEvent"/>. Returns null if the line
+    /// is not a data line (heartbeat comments are not), is empty, or cannot be deserialized.
     /// </summary>
-    private static SseEvent? TryParseSseLine(string line)
+    private static OpenCodeEvent? TryParseSseLine(string line)
     {
         if (!line.StartsWith("data:", StringComparison.Ordinal))
             return null;
@@ -144,7 +173,7 @@ public sealed partial class OpenCodeAgentProvider
         if (string.IsNullOrEmpty(json)) return null;
         try
         {
-            return JsonSerializer.Deserialize<SseEvent>(json, OpenCodeJson.JsonOptions);
+            return JsonSerializer.Deserialize<OpenCodeEvent>(json, OpenCodeJson.JsonOptions);
         }
         catch (JsonException)
         {
@@ -153,172 +182,197 @@ public sealed partial class OpenCodeAgentProvider
     }
 
     /// <summary>
-    /// Routes a single SSE event. Permission requests and questions are answered whatever session
-    /// asks: a subagent runs in a child session of the call's, and nothing else uses this server.
-    /// Everything else is filtered to the call's session.
+    /// Routes a single event. Permission requests and questions are answered whatever session asks:
+    /// a subagent runs in a child session of the call's, and nothing else uses this server.
+    /// Everything else is filtered to the call's session tree.
     /// </summary>
     private async Task ProcessSseEventAsync(
-        SseEvent sseEvent,
-        string sessionId,
+        OpenCodeEvent sseEvent,
         Action<string>? onOutputLine,
         SseCallState state,
-        string? workspacePath,
         CancellationToken ct)
     {
-        var properties = sseEvent.Properties;
+        var data = sseEvent.Data;
         switch (sseEvent.Type)
         {
-            case "permission.asked":
-                await ReplyAsync($"/permission/{properties.Id}/reply", new PermissionReply { Reply = "always" }, properties.Id, workspacePath, ct);
+            case "server.connected":
+                state.MarkConnected();
                 return;
 
-            case "question.asked":
-                await ReplyAsync<object?>($"/question/{properties.Id}/reject", null, properties.Id, workspacePath, ct);
+            case "permission.asked":
+                if (data.SessionId is { } permissionSession && data.Id is { } permissionId)
+                    await ReplyAsync($"/api/session/{permissionSession}/permission/{permissionId}/reply",
+                        new PermissionReply { Decision = "always" }, permissionId, isDelete: false, ct);
                 return;
+
+            case "form.created":
+                if (data.Form is { Id: { } formId, SessionId: { } formSession })
+                    await ReplyAsync<object?>(
+                        $"/api/session/{formSession}/form/{formId}?message={Uri.EscapeDataString(QuestionCancelMessage)}",
+                        null, formId, isDelete: true, ct);
+                return;
+
+            case "session.created":
+                if (data.ParentId is not null && state.InTree(data.ParentId) && data.SessionId is { } childId)
+                    state.ChildSessionIds.TryAdd(childId, 0);
+                break;
         }
 
-        if (properties.SessionId != sessionId)
+        if (!state.InTree(data.SessionId))
+            return;
+
+        // Any event of the call's session or its subagents: the agent is working
+        LastOutputTime = DateTime.UtcNow;
+        if (data.SessionId != state.RootSessionId)
             return;
 
         switch (sseEvent.Type)
         {
-            case "message.updated":
-                if (properties.Info is { Role: "assistant", Id: { } messageId } info)
-                {
+            case "session.step.started":
+                if (data.AssistantMessageId is { } messageId)
                     state.AssistantMessageIds.TryAdd(messageId, 0);
-                    state.TrackContext(info.Tokens);
-                }
                 break;
 
-            case "message.part.delta":
-                LastOutputTime = DateTime.UtcNow; // streaming tokens: the agent is working
+            case "session.step.ended":
+                state.TrackContext(data.Tokens);
                 break;
 
-            case "message.part.updated":
-                LastOutputTime = DateTime.UtcNow;
-                if (properties.Part is { } part)
+            case "session.text.ended":
+                EmitText(data, state, onOutputLine);
+                break;
+
+            case "session.tool.input.started":
+                if (data.Id is { } pendingId && !string.IsNullOrEmpty(data.Name))
+                    state.PendingToolNames.TryAdd(pendingId, data.Name);
+                break;
+
+            case "session.tool.called":
+                if (ToolName(data, state) is { } calledTool)
                 {
-                    TrackToolPart(part, state);
-                    EmitPart(part, state, onOutputLine);
+                    state.ToolCallNames.TryAdd(data.Id!, calledTool);
+                    AnnounceTool(calledTool, data.Input, onOutputLine);
                 }
                 break;
 
-            case "session.idle":
-                // Signal completion — informational only, sync message response is primary
+            case "session.tool.success":
+                if (ToolName(data, state) is { } succeededTool)
+                {
+                    state.ToolCallNames.TryAdd(data.Id!, succeededTool);
+                    TrackCodeModeCalls(data, state);
+                }
+                break;
+
+            case "session.tool.failed":
+                if (ToolName(data, state) is { } failedTool)
+                {
+                    state.ToolCallNames.TryAdd(data.Id!, failedTool);
+                    var error = data.Error?.Message ?? "";
+                    state.ToolCallErrors.TryAdd(data.Id!, error);
+                    onOutputLine?.Invoke(StripAnsiEscapes($"✖ {failedTool}: {error}"));
+                }
+                break;
+
+            case "session.retry.scheduled":
+                HandleRetry(data, onOutputLine);
+                break;
+
+            case "session.execution.started":
+                _sessionStatus = "busy";
+                break;
+
+            case "session.execution.succeeded" or "session.execution.failed" or "session.execution.interrupted":
                 _sessionStatus = "idle";
                 _sessionStatusMessage = null;
                 break;
 
-            case "session.status":
-                HandleSessionStatusEvent(properties.Status, sessionId, onOutputLine);
-                break;
-
             default:
-                // Discard metadata events (session.updated, session.diff, ...)
+                // Discard streaming fragments and metadata events (text/reasoning deltas, usage, inbox, ...)
                 break;
         }
     }
 
-    /// <summary>
-    /// Records the tool name and error text of a tool part into the call state for later
-    /// aggregation. Called for every <c>message.part.updated</c> event, before <see cref="EmitPart"/>,
-    /// so counting works even when <paramref name="state"/> has a null output callback.
-    /// </summary>
-    private static void TrackToolPart(SsePart part, SseCallState state)
+    /// <summary>The tool a <c>session.tool.*</c> event belongs to, from its <c>session.tool.input.started</c>; null when unknown.</summary>
+    private static string? ToolName(OpenCodeEventData data, SseCallState state)
     {
-        if (part.Type != "tool" || part.State is not { } toolState || string.IsNullOrEmpty(part.Tool))
-            return;
-
-        var callId = part.CallId ?? part.Id;
-        if (callId is null)
-            return;
-
-        if (toolState.Status is "running" or "completed" or "error")
-            state.ToolCallNames.TryAdd(callId, part.Tool);
-
-        if (toolState.Status == "error")
-            state.ToolCallErrors.TryAdd(callId, toolState.Error ?? "");
+        if (data.Id is not { } callId)
+            return null;
+        if (state.ToolCallNames.TryGetValue(callId, out var known))
+            return known;
+        return state.PendingToolNames.TryGetValue(callId, out var pending) ? pending : null;
     }
 
-    /// <summary>
-    /// Emits an assistant text part once it is complete, and a tool step once per call (plus its
-    /// error). The user's own prompt parts arrive here too and are skipped.
-    /// </summary>
-    private static void EmitPart(SsePart part, SseCallState state, Action<string>? onOutputLine)
+    /// <summary>Emits a completed text item of the call's assistant once.</summary>
+    private static void EmitText(OpenCodeEventData data, SseCallState state, Action<string>? onOutputLine)
+    {
+        if (onOutputLine is null || data.AssistantMessageId is not { } messageId
+            || !state.EmittedTextItems.TryAdd(SseCallState.TextItemKey(messageId, data.Ordinal ?? 0), 0))
+            return;
+        foreach (var line in (data.Text ?? "").ReplaceLineEndings("\n").Split('\n'))
+            onOutputLine(StripAnsiEscapes(line));
+    }
+
+    /// <summary>Announces a tool step: the tool and a one-line summary of its arguments (v2 sends no title).</summary>
+    private static void AnnounceTool(string tool, JsonElement? input, Action<string>? onOutputLine)
     {
         if (onOutputLine is null)
             return;
+        var detail = input is { } args ? ToolCallSummary.FormatArguments(args) : null;
+        onOutputLine(StripAnsiEscapes(string.IsNullOrEmpty(detail) ? $"▶ {tool}" : $"▶ {tool}: {detail}"));
+    }
 
-        switch (part.Type)
+    /// <summary>
+    /// Records the tool calls Code Mode's <c>execute</c> made (<c>metadata.toolCalls</c>: <c>{"tool": "server.tool",
+    /// "status": "completed"|"error"}</c>), so MCP calls an MCP server's Code Mode routes are counted too.
+    /// </summary>
+    private static void TrackCodeModeCalls(OpenCodeEventData data, SseCallState state)
+    {
+        if (data.Metadata is not { ValueKind: JsonValueKind.Object } metadata
+            || !metadata.TryGetProperty("toolCalls", out var calls) || calls.ValueKind != JsonValueKind.Array)
+            return;
+
+        var index = 0;
+        foreach (var call in calls.EnumerateArray())
         {
-            case "text" when part.Time?.End is not null
-                && part.MessageId is { } messageId && state.AssistantMessageIds.ContainsKey(messageId)
-                && part.Id is { } partId && state.EmittedTextPartIds.TryAdd(partId, 0):
-                foreach (var line in (part.Text ?? "").ReplaceLineEndings("\n").Split('\n'))
-                    onOutputLine(StripAnsiEscapes(line));
-                break;
-
-            case "tool" when part.State is { } toolState:
-                var callId = part.CallId ?? part.Id ?? "";
-                if (toolState.Status is "running" or "completed" && state.AnnouncedToolCalls.TryAdd(callId, 0))
-                {
-                    // A title (bash, read, …) says it best; MCP tools have none, so show their arguments.
-                    var detail = !string.IsNullOrEmpty(toolState.Title)
-                        ? toolState.Title
-                        : toolState.Input is { } input ? ToolCallSummary.FormatArguments(input) : null;
-                    onOutputLine(StripAnsiEscapes(string.IsNullOrEmpty(detail) ? $"▶ {part.Tool}" : $"▶ {part.Tool}: {detail}"));
-                }
-                else if (toolState.Status == "error" && state.AnnouncedToolCalls.TryAdd(callId + ":error", 0))
-                    onOutputLine(StripAnsiEscapes($"✖ {part.Tool}: {toolState.Error}"));
-                break;
+            var nestedId = $"{data.Id}#{index++}";
+            if (call.ValueKind != JsonValueKind.Object
+                || !call.TryGetProperty("tool", out var tool) || tool.ValueKind != JsonValueKind.String
+                || string.IsNullOrEmpty(tool.GetString()))
+                continue;
+            state.ToolCallNames.TryAdd(nestedId, tool.GetString()!);
+            if (call.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String && status.GetString() == "error")
+                state.ToolCallErrors.TryAdd(nestedId, call.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String ? error.GetString() ?? "" : "");
         }
     }
 
     /// <summary>
-    /// Handles session.status SSE events by updating session status fields and
-    /// logging/emitting retry details when the provider indicates a retry.
+    /// Handles <c>session.retry.scheduled</c>: OpenCode retries a failed model call itself (rate limit, overload);
+    /// the status and its detail are shown live and to the stall monitor.
     /// </summary>
-    private void HandleSessionStatusEvent(SseSessionStatus? status, string sessionId, Action<string>? onOutputLine)
+    private void HandleRetry(OpenCodeEventData data, Action<string>? onOutputLine)
     {
-        if (status is null)
-            return;
-
-        _sessionStatus = status.Type;
-        if (string.Equals(status.Type, "retry", StringComparison.OrdinalIgnoreCase))
-        {
-            var retryMsg = status.Message ?? "unknown error";
-            var provider = status.Action?.Provider;
-            _sessionStatusMessage = provider is not null
-                ? $"[{provider}] attempt {status.Attempt}: {retryMsg}"
-                : $"attempt {status.Attempt}: {retryMsg}";
-            _logger.Warning("Session {SessionId} retry status: {Message}", sessionId, _sessionStatusMessage);
-            onOutputLine?.Invoke(StripAnsiEscapes($"[session.status] retry — {_sessionStatusMessage}"));
-        }
-        else
-        {
-            _sessionStatusMessage = null;
-        }
+        _sessionStatus = "retry";
+        var reason = data.Error is { } error
+            ? $"{error.Type ?? "error"}{(error.Status is { } status ? $" {status}" : "")}: {error.Message ?? "unknown error"}"
+            : "unknown error";
+        _sessionStatusMessage = $"attempt {data.Attempt}: {reason}";
+        _logger.Warning("Session {SessionId} retry: {Message}", data.SessionId, _sessionStatusMessage);
+        onOutputLine?.Invoke(StripAnsiEscapes($"[session.retry] {_sessionStatusMessage}"));
     }
 
     /// <summary>
-    /// Answers a permission request or question. Best-effort — logs a warning on failure. Parallel
-    /// calls in one workspace all see the request, so all but the first answer get a 404.
+    /// Answers a permission request or cancels a question. Best-effort — logs a warning on failure. Parallel calls all
+    /// see the request, so all but the first answer get a 404.
     /// </summary>
-    private async Task ReplyAsync<T>(string path, T body, string? requestId, string? workspacePath, CancellationToken ct)
+    private async Task ReplyAsync<T>(string path, T body, string requestId, bool isDelete, CancellationToken ct)
     {
-        if (string.IsNullOrEmpty(requestId))
-            return;
-
         try
         {
-            _logger.Debug("POST {Path} (auto-answer)", path);
-            using var client = workspacePath is not null
-                ? CreateDirectoryClientForPath(workspacePath)
-                : CreateDirectoryClient();
+            _logger.Debug("{Method} {Path} (auto-answer)", isDelete ? "DELETE" : "POST", path);
+            using var client = CreateClient();
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(ControlCallTimeout);
-            using var response = body is null
-                ? await client.PostAsync(path, null, timeout.Token)
+            using var response = isDelete
+                ? await client.DeleteAsync(path, timeout.Token)
                 : await client.PostAsJsonAsync(path, body, OpenCodeJson.JsonOptions, timeout.Token);
             if (!response.IsSuccessStatusCode)
                 _logger.Debug("Auto-answer {Path} returned HTTP {Status}", path, (int)response.StatusCode);

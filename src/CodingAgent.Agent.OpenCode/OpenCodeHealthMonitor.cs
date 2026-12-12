@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using System.Text.Json;
 using CodingAgent.Pipeline;
 using Microsoft.Extensions.Hosting;
@@ -6,10 +7,9 @@ using ILogger = Serilog.ILogger;
 namespace CodingAgent.Agent.OpenCode;
 
 /// <summary>
-/// Background service that periodically polls the OpenCode server's health endpoint
-/// and session status. Logs warnings when the server becomes unreachable or sessions
-/// enter a retry state. Only registered when the agent container is configured to use
-/// the OpenCode provider.
+/// Background service that periodically polls the OpenCode server's info endpoint and its running
+/// sessions. Logs warnings when the server becomes unreachable or answers with something that is not
+/// the v2 server info. Only registered when the agent container is configured to use the OpenCode provider.
 /// </summary>
 public sealed class OpenCodeHealthMonitor : BackgroundService
 {
@@ -18,10 +18,10 @@ public sealed class OpenCodeHealthMonitor : BackgroundService
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(5);
 
     /// <summary>
-    /// Last known session status snapshot from polling GET /session/status.
-    /// Updated every poll cycle, read by <see cref="OpenCodeAgentProvider"/> if needed.
+    /// The sessions running at the last poll of <c>GET /api/session/active</c>; null before the first
+    /// successful poll.
     /// </summary>
-    internal IReadOnlyDictionary<string, SseSessionStatus>? LastSessionStatuses { get; private set; }
+    internal IReadOnlyCollection<string>? LastActiveSessions { get; private set; }
 
     public OpenCodeHealthMonitor(IHttpClientFactory httpClientFactory, ILogger logger)
     {
@@ -70,7 +70,7 @@ public sealed class OpenCodeHealthMonitor : BackgroundService
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
 
-            var response = await client.GetAsync("/global/health", timeoutCts.Token);
+            using var response = await client.GetAsync("/api/info", timeoutCts.Token);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -78,12 +78,9 @@ public sealed class OpenCodeHealthMonitor : BackgroundService
                 return;
             }
 
-            var json = await response.Content.ReadAsStringAsync(timeoutCts.Token);
-            var health = JsonSerializer.Deserialize<HealthResponse>(json, OpenCodeJson.JsonOptions);
-
-            if (health is not { Healthy: true })
+            if (await OpenCodeAgentProvider.ReadServerVersionAsync(response, timeoutCts.Token) is null)
             {
-                _logger.Warning("OpenCode health check returned unhealthy state");
+                _logger.Warning("OpenCode health check returned no server info");
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -104,25 +101,13 @@ public sealed class OpenCodeHealthMonitor : BackgroundService
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
 
-            var response = await client.GetAsync("/session/status", timeoutCts.Token);
+            using var response = await client.GetAsync("/api/session/active", timeoutCts.Token);
             if (!response.IsSuccessStatusCode)
                 return;
 
-            var json = await response.Content.ReadAsStringAsync(timeoutCts.Token);
-            var statuses = JsonSerializer.Deserialize<Dictionary<string, SseSessionStatus>>(json, OpenCodeJson.JsonOptions);
-            LastSessionStatuses = statuses;
-
-            if (statuses is not null)
-            {
-                foreach (var (sessionId, status) in statuses)
-                {
-                    if (string.Equals(status.Type, "retry", StringComparison.OrdinalIgnoreCase))
-                    {
-                        _logger.Warning("OpenCode session {SessionId} in retry state: attempt {Attempt}, message: {Message}",
-                            sessionId, status.Attempt, status.Message ?? "unknown");
-                    }
-                }
-            }
+            var active = await response.Content.ReadFromJsonAsync<OpenCodeData<Dictionary<string, JsonElement>>>(
+                OpenCodeJson.JsonOptions, timeoutCts.Token);
+            LastActiveSessions = active?.Data?.Keys.ToList() ?? [];
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

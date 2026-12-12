@@ -47,7 +47,7 @@ public static class AgentToolCatalog
         // names each model's variants. Spec 053 req 2.5 (no effort) is reversed, see docs/internals/decisions.md.
         Efforts: [],
         Settings: [ProviderSettingKeys.BaseUrl],
-        DefaultMcpConfigPath: "/home/ubuntu/.opencode/opencode.json",
+        DefaultMcpConfigPath: AgentDefaults.OpenCodeConfigPath,
         EffortsPerModel: true);
 
     public static readonly AgentTool ClaudeCode = new(

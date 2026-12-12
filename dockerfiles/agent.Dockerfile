@@ -248,7 +248,7 @@ ARG TARGETARCH
 ARG STACK_LABELS
 
 # Download and install the OpenCode binary as root (pinned version, architecture-aware)
-ARG OPENCODE_VERSION=1.18.35
+ARG OPENCODE_VERSION=2.5.1
 USER root
 RUN OC_ARCH=$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x64") && \
     curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 5 --retry-all-errors \

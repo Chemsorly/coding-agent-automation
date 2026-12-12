@@ -37,10 +37,10 @@ public class OpenCodeFactoryAndLifecycleTests
         // Act & Assert — should not throw
         await ctx.Provider.ValidateAsync(CancellationToken.None);
 
-        // Verify GET /global/health was called
+        // Verify GET /api/info was called
         Assert.Single(ctx.Handler.Requests);
         Assert.Equal(HttpMethod.Get, ctx.Handler.Requests[0].Method);
-        Assert.Equal("/global/health", ctx.Handler.Requests[0].Path);
+        Assert.Equal("/api/info", ctx.Handler.Requests[0].Path);
     }
 
     /// <summary>
@@ -52,7 +52,8 @@ public class OpenCodeFactoryAndLifecycleTests
     {
         // Arrange
         var ctx = OpenCodeTestHelpers.CreateTestContext();
-        ctx.Handler.EnqueueJsonResponse(new HealthResponse { Healthy = false, Version = "1.0.0" });
+        // v2 serves its web app with HTTP 200 for unknown paths, e.g. v1's /global/health
+        ctx.Handler.EnqueueResponse(HttpStatusCode.OK, "<!doctype html><html></html>", "text/html");
 
         // Act & Assert
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(
@@ -106,16 +107,20 @@ public class OpenCodeFactoryAndLifecycleTests
     /// **Validates: Requirements 1.7**
     /// </summary>
     [Fact]
-    public async Task KillAsync_SessionActive_SendsAbort()
+    public async Task KillAsync_CallInProgress_InterruptsItsSession_AndCancelsItsSubagents()
     {
-        // Arrange — no session established (stateless: EnsureSessionAsync is no-op)
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
+        var gate = new TaskCompletionSource();
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EnqueueRun(new FakeRun { Subagent = new FakeSubagent("ses_child", new FakeRun { Gate = gate }, new FakeRun()) });
+        var call = ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
+        await OpenCodeSessionStatusTests.WaitUntilAsync(() => ctx.Server.Requests.Any(r => r.Path == "/api/experimental/session/ses_child/wait"));
 
-        // Act — KillAsync with no _lastKnownSessionId should be a no-op
         await ctx.Provider.KillAsync();
+        await call;
 
-        // Assert — no HTTP calls made (no session to abort)
-        Assert.Empty(ctx.Handler.Requests);
+        ctx.Server.Requests.Should().Contain(r => r.Method == HttpMethod.Post && r.Path == "/api/session/ses_1/interrupt");
+        ctx.Server.Requests.Should().Contain(r => r.Method == HttpMethod.Post && r.Path == "/api/experimental/job/ses_child/cancel");
+        ctx.Server.Session("ses_child").Outcome.Should().Be("interrupted");
     }
 
     /// <summary>
@@ -391,7 +396,7 @@ public class OpenCodeFactoryAndLifecycleTests
     // ── Health Monitor Tests ────────────────────────────────────────────
 
     /// <summary>
-    /// Health monitor CheckHealthAsync succeeds on healthy response (GET /global/health called).
+    /// Health monitor CheckHealthAsync succeeds on healthy response (GET /api/info called).
     /// **Validates: Requirements 6.4**
     /// </summary>
     [Fact]
@@ -410,10 +415,10 @@ public class OpenCodeFactoryAndLifecycleTests
         // Act — invoke CheckHealthAsync directly (internal method)
         await monitor.CheckHealthInternalAsync(CancellationToken.None);
 
-        // Assert — GET /global/health was called
+        // Assert — GET /api/info was called
         Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Get, handler.Requests[0].Method);
-        Assert.Equal("/global/health", handler.Requests[0].Path);
+        Assert.Equal("/api/info", handler.Requests[0].Path);
     }
 
     /// <summary>
@@ -431,14 +436,14 @@ public class OpenCodeFactoryAndLifecycleTests
         var monitor = new OpenCodeHealthMonitor(factory, loggerMock.Object);
 
         // Enqueue unhealthy response (healthy: false)
-        handler.EnqueueJsonResponse(new HealthResponse { Healthy = false, Version = "1.0.0" });
+        handler.EnqueueResponse(HttpStatusCode.OK, "<!doctype html><html></html>", "text/html");
 
         // Act
         await monitor.CheckHealthInternalAsync(CancellationToken.None);
 
         // Assert — warning should be logged (Serilog uses Warning(string) overload for unhealthy state)
         loggerMock.Verify(
-            l => l.Warning("OpenCode health check returned unhealthy state"),
+            l => l.Warning("OpenCode health check returned no server info"),
             Times.Once);
     }
 
@@ -462,10 +467,10 @@ public class OpenCodeFactoryAndLifecycleTests
         // Act
         await monitor.CheckHealthInternalAsync(CancellationToken.None);
 
-        // Assert — GET /global/health was called and warning was logged
+        // Assert — GET /api/info was called and warning was logged
         // The health monitor calls Warning<int>("... {StatusCode}", 503) which is a generic overload
         Assert.Single(handler.Requests);
-        Assert.Equal("/global/health", handler.Requests[0].Path);
+        Assert.Equal("/api/info", handler.Requests[0].Path);
 
         // Verify the generic Warning<int> overload was called
         loggerMock.Verify(
