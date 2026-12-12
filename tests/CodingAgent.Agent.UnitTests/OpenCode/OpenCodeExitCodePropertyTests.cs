@@ -26,7 +26,9 @@ public class OpenCodeExitCodePropertyTests
         var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(prompt: outcome.Prompt), CancellationToken.None);
 
         Assert.Equal(ExitCodes.Success, result.ExitCode);
-        Assert.Equal(string.Join("\n", outcome.Parts), string.Join("\n", result.OutputLines));
+        // The provider strips terminal codes from each line, bare cursor codes such as "[B" at a line end included,
+        // and the generated text can form one from '[' and a letter.
+        Assert.Equal(string.Join("\n", outcome.Parts.Select(AnsiStripper.Strip)), string.Join("\n", result.OutputLines));
     }
 
     [Property(Arbitrary = [typeof(ExitCodeArbitrary)], MaxTest = 20)]
