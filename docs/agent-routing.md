@@ -68,14 +68,16 @@ model from its provider and the config, which the prompt chooses by name. DeepSe
 | `opencode-go/deepseek-v4-pro` | `high`, `max` |
 | `opencode-go/kimi-k3` | `max` |
 
-A route's effort on an OpenCode profile is sent as the prompt's `variant` (`POST /session/{id}/message`); `auto` sends
-none, so OpenCode uses the model's default options. The [model list](#model-lists) names each model's variants, and the
+A route's effort on an OpenCode profile is set as the `variant` of the session's model (`{"providerID", "id",
+"variant"}` on `POST /api/session`, or a model switch before a resumed session's prompt: OpenCode 2 takes the model per
+session, not per prompt); `auto` sets none, so OpenCode uses the model's default options. A route with the model on
+`auto` but an effort applies the variant to the server's default model. The [model list](#model-lists) names each model's variants, and the
 Routing page and Agent Chat offer only those for the chosen model; changing the model resets a variant the new model
 does not have to `auto` (the light effort to "same as above"). A Custom… model offers `auto` only, and a saved variant
 the list does not name stays selectable. Saving accepts any variant name of up to 40 letters, digits, `.`, `_` and `-`,
 because a route can outlive the list it was chosen from; a chat accepts only a variant the list names for the model.
-A config can define its own variants under `provider.<id>.models.<model>.variants` and switch one off with
-`"disabled": true`. An option fixed in the model's `options` (such as `reasoningEffort`) applies to every call; to
+A config can define its own variants under `provider.<id>.models.<model>.variants` (OpenCode 2's native shape: an array
+of `{"id": …, "settings": …}` entries) and switch one off with `"disabled": true`. An option fixed in the model's `options` (such as `reasoningEffort`) applies to every call; to
 choose the effort per route, remove it from the config and route a variant.
 
 ## Model Lists
@@ -89,7 +91,7 @@ ones its runs get:
 |------|--------|---------------------|
 | Kiro | `kiro-cli chat --list-models --format json` | The models the Kiro service offers the credential. The Job needs a free credential PVC from `credentialPools.kiro` (`WorkDistribution:CredentialPools:Kiro`): it takes one no run, chat or other fetch holds, and fails at once when none is free. |
 | Claude Code | The answer to the CLI's stream-json `initialize` request (no prompt, no model call) | The aliases (`sonnet`, `opus`, `haiku`, `fable`), each labelled with the full ID it resolves to, then those full IDs, after `availableModels` and organization restrictions. The subscription token is used when the Secret has one, else the API key. |
-| OpenCode | The config JSON in `secrets.opencodeConfigContent`, and `opencode models <provider> --verbose` for each of its providers | `provider/model` for each model the config defines under `provider.<id>.models`, labelled with its `name`, with the names of its [variants](#opencode-variants). Nothing else from OpenCode's built-in catalogue, and no other field of the config leaves the pod. When the `opencode models` call fails, the models are listed without variants. |
+| OpenCode | The config JSON in `secrets.opencodeConfigContent`, and the model list of the pod's OpenCode server (`GET /api/model`) | `provider/model` for each model the config defines under `provider.<id>.models` (or `providers.<id>.models`, OpenCode 2's native shape), labelled with its `name`, with the IDs of its [variants](#opencode-variants). Nothing else from OpenCode's built-in catalogue, and no other field of the config or the server's list leaves the pod. When the server cannot be reached, the models are listed without variants. |
 
 An OpenCode config such as
 

@@ -472,10 +472,10 @@ Repository-level steering content is written to the agent workspace before each 
 
 Configure via the Pipelines page → (select template) → Repository Settings → Steering Instructions. The content is written to:
 - `.kiro/steering/pipeline-repo.md` for Kiro agents (repository-level steering)
-- `~/.opencode/pipeline-repo.md` for OpenCode agents — listed under `instructions` in `~/.opencode/opencode.json`, outside the workspace, so the repository's own `AGENTS.md` is never touched
+- `/app/workspaces/.opencode/pipeline-repo.md` for OpenCode agents — listed under `instructions` in `/app/workspaces/.opencode/opencode.json`, the parent of every workspace, which OpenCode reads for each workspace below it; outside the workspace, so the repository's own `AGENTS.md` is never touched
 - `~/.claude/rules/pipeline-repo.md` for Claude Code agents — a user-level rule the CLI loads in every session, outside the workspace, so it is never committed and does not touch the repository's own `CLAUDE.md` or `.claude/rules/`
 
-Project-level steering (configured on the Project, not the provider) is written to `.kiro/steering/pipeline-project.md` for Kiro agents, `~/.opencode/pipeline-project.md` for OpenCode agents and `~/.claude/rules/pipeline-project.md` for Claude Code agents.
+Project-level steering (configured on the Project, not the provider) is written to `.kiro/steering/pipeline-project.md` for Kiro agents, `/app/workspaces/.opencode/pipeline-project.md` for OpenCode agents and `~/.claude/rules/pipeline-project.md` for Claude Code agents.
 
 Claude Code also loads what the repository itself provides — `CLAUDE.md`, `.claude/rules/`, `.claude/settings.json` (including hooks) and `.mcp.json` — because the workspace is its working directory.
 
@@ -494,14 +494,22 @@ Credentials live in the agent Secret (`claude-api-key`, `claude-oauth-token`; se
 
 ## OpenCode Agents
 
-Agent profiles on a job template with `providerType: opencode` run OpenCode's server in the pod (`OPENCODE_BASE_URL`, default `http://127.0.0.1:4096`, basic auth with `OPENCODE_SERVER_PASSWORD`) and send each call as a prompt to `POST /session/{id}/message`.
+Agent profiles on a job template with `providerType: opencode` run OpenCode 2's server in the pod (`OPENCODE_BASE_URL`, default `http://127.0.0.1:4096`, basic auth with `OPENCODE_SERVER_PASSWORD`; the image pins the version in `dockerfiles/agent.Dockerfile`, `OPENCODE_VERSION`) and send each call as a prompt to `POST /api/session/{id}/prompt`. That returns as soon as the prompt is queued; the call then waits until the session, every subagent it started (OpenCode 2 runs subagents in the background, in child sessions that wake their parent when they finish) and every background job have stopped, and reads the reply and the outcome from the session's messages. A timeout, a cancel or a kill interrupts the session and cancels its running subagents.
 
 | Setting | Where | Description |
 |---------|-------|-------------|
-| Model | Route (Settings → Agents → Routing, or the repository's rows) | `provider/model` as the OpenCode config names it (e.g. `opencode-go/deepseek-v4.1-flash`), sent as the prompt's `model`; `auto` sends none and uses the config's default. The picker offers the models of `secrets.opencodeConfigContent` ([Model Lists](agent-routing.md#model-lists)). |
-| Effort | Route | A variant of the model (e.g. `low`, `high`, `max` for DeepSeek), sent as the prompt's `variant`; `auto` sends none. The picker offers the variants the model list names for the model ([OpenCode Variants](agent-routing.md#opencode-variants)). |
+| Model | Route (Settings → Agents → Routing, or the repository's rows) | `provider/model` as the OpenCode config names it (e.g. `opencode-go/deepseek-v4.1-flash`), set as the session's model; `auto` sets none and uses the config's default. The picker offers the models of `secrets.opencodeConfigContent` ([Model Lists](agent-routing.md#model-lists)). |
+| Effort | Route | A variant of the model (e.g. `low`, `high`, `max` for DeepSeek), set as the `variant` of the session's model; `auto` sets none. The picker offers the variants the model list names for the model ([OpenCode Variants](agent-routing.md#opencode-variants)). |
 | Light model, light effort | Route | Optional, for stages that need little judgement. See [Light Tier](agent-routing.md#light-tier). |
 | Base URL | Agent profile | Overrides the server address; blank keeps the default. |
+
+Where OpenCode's configuration comes from:
+
+- **Operator config** — `secrets.opencodeConfigContent` (providers, models, keys), which the entrypoint writes to `~/.config/opencode/opencode.json`. OpenCode 2 accepts the v1 shape (`provider`, `mcp`, `permission`, …) as well as its native one (`providers`, `mcp.servers`, `permissions`, …); see OpenCode's "Migrate from V1" guide.
+- **Pipeline config** — `/app/workspaces/.opencode/opencode.json`, which the agent writes before each job and chat: the steering files under `instructions`, the agent profile's MCP servers under `mcp.servers` (each with `codemode: false`, so their tools are on the model's tool list as `<server>_<tool>`, as in OpenCode 1, instead of behind Code Mode's `execute` tool) and `experimental.todo: true` (OpenCode 2 turns the todo tool off by default). OpenCode 2 reads every `.opencode` directory from a workspace up to `/`, so this one reaches every workspace without touching the repository. It no longer reads `~/.opencode` for a workspace outside the home directory.
+- **Repository config** — a repository's own `opencode.json`, `.opencode/` and `AGENTS.md` load too, since the workspace is the session's directory.
+
+The agent answers every permission request with "always" and cancels every question the agent asks (with a message telling it to decide itself): no one is there to answer. OpenCode 2 allows access outside the project (`external_directory`) by default. Tool names changed in OpenCode 2 (`bash` → `shell`, `task` → `subagent`); the run output shows them as OpenCode names them.
 
 ## Runtime System Packages
 
