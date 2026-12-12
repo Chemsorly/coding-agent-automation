@@ -102,12 +102,20 @@ public class OpenCodeUsageDetailsTests
 
         first.Usage.Should().BeEquivalentTo(new TokenUsage
         {
-            InputTokens = 800, OutputTokens = 500, ReasoningTokens = 30, CacheReadTokens = 200, CacheWriteTokens = 10
+            InputTokens = 800,
+            OutputTokens = 500,
+            ReasoningTokens = 30,
+            CacheReadTokens = 200,
+            CacheWriteTokens = 10
         });
         first.Cost.Should().BeApproximately(0.00996m, 0.000001m);
         second.Usage.Should().BeEquivalentTo(new TokenUsage
         {
-            InputTokens = 100, OutputTokens = 50, ReasoningTokens = 0, CacheReadTokens = 1000, CacheWriteTokens = 0
+            InputTokens = 100,
+            OutputTokens = 50,
+            ReasoningTokens = 0,
+            CacheReadTokens = 1000,
+            CacheWriteTokens = 0
         }, "the second call of the resumed session reports only its own share");
         second.Cost.Should().BeApproximately(0.001m, 0.000001m);
     }
