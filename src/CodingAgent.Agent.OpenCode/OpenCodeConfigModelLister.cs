@@ -48,14 +48,40 @@ public sealed class OpenCodeConfigModelLister(
             throw new AgentModelListException(NoConfigText);
 
         var models = OpenCodeConfigModels.Parse(json);
-        if (listServerModels is null || await listServerModels(ct) is not { } serverModels)
+        var variants = await ReadServerVariantsAsync(ct);
+        if (variants.Count == 0)
             return models;
 
-        var variants = OpenCodeModelVariants.Parse(serverModels);
         return models
             .Select(m => variants.TryGetValue(m.ModelId, out var names) && names.Count > 0 ? m with { Efforts = names } : m)
             .ToList();
     }
+
+    /// <summary>
+    /// The variants by model from the server's list; empty when the server cannot be reached or lists nothing. A fresh
+    /// OpenCode 2 server answers the first request for a location it has not booted yet with an empty list (the
+    /// model-fetch pod's call is that first request), so an empty list is asked for again, a few times.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> ReadServerVariantsAsync(CancellationToken ct)
+    {
+        if (listServerModels is null)
+            return new Dictionary<string, IReadOnlyList<string>>();
+        for (var attempt = 1; ; attempt++)
+        {
+            if (await listServerModels(ct) is not { } body)
+                return new Dictionary<string, IReadOnlyList<string>>();
+            var variants = OpenCodeModelVariants.Parse(body);
+            if (variants.Count > 0 || attempt >= ServerListAttempts)
+                return variants;
+            await Task.Delay(ServerListRetryDelay, ct);
+        }
+    }
+
+    /// <summary>How often the server's model list is asked for while it comes back empty.</summary>
+    internal const int ServerListAttempts = 5;
+
+    /// <summary>Pause between those requests. Test seam.</summary>
+    internal TimeSpan ServerListRetryDelay { get; init; } = TimeSpan.FromSeconds(1);
 
     /// <summary>
     /// <c>GET /api/model</c> on the pod's OpenCode server (<c>OPENCODE_BASE_URL</c>, else the default address, with the

@@ -207,6 +207,26 @@ public class OpenCodeRequestBodyPropertyTests
     }
 
     [Fact]
+    public async Task EffortWithoutAModel_FreshWorkspacesEmptyFirstAnswer_IsAskedAgain()
+    {
+        // OpenCode 2.5.1 answers the first request for a location it has not booted yet with "data": null.
+        var ctx = OpenCodeTestHelpers.CreateFake(variant: "max");
+        ctx.Server.DefaultModel = ("opencode-go", "deepseek-v4.1-flash");
+        var first = true;
+        ctx.Server.Intercept = request =>
+        {
+            if (!request.RequestUri!.AbsolutePath.EndsWith("/model/default", StringComparison.Ordinal) || !first)
+                return null;
+            first = false;
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("""{"location":{"directory":"/ws"},"data":null}""") };
+        };
+
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest());
+
+        AssertModelRef(body, "opencode-go", "deepseek-v4.1-flash", variant: "max");
+    }
+
+    [Fact]
     public async Task EffortWithoutAModel_ServerHasNoDefault_LeavesBothToTheServer()
     {
         var ctx = OpenCodeTestHelpers.CreateFake(variant: "max");

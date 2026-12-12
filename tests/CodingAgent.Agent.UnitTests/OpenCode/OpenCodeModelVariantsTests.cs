@@ -80,6 +80,36 @@ public sealed class OpenCodeModelVariantsTests
     }
 
     [Fact]
+    public async Task Lister_FirstAnswerIsTheEmptySnapshotOfAFreshServer_AsksAgain()
+    {
+        // OpenCode 2.5.1 answers the first request for a location it has not booted yet with "data": [].
+        var answers = new Queue<string>(["""{"location":{"directory":"/app"},"data":[]}""", ModelList]);
+        var lister = new OpenCodeConfigModelLister(_ => GoConfig, _ => null, _ => Task.FromResult<string?>(answers.Dequeue()))
+        {
+            ServerListRetryDelay = TimeSpan.FromMilliseconds(1)
+        };
+
+        var models = await lister.ListModelsAsync(CancellationToken.None);
+
+        models[0].Efforts.Should().Equal("low", "high", "max");
+        answers.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Lister_ServerKeepsAnsweringEmpty_GivesUpAfterAFewAttempts_WithoutEfforts()
+    {
+        var calls = 0;
+        var lister = new OpenCodeConfigModelLister(_ => GoConfig, _ => null,
+            _ => { calls++; return Task.FromResult<string?>("""{"data":[]}"""); })
+        {
+            ServerListRetryDelay = TimeSpan.FromMilliseconds(1)
+        };
+
+        (await lister.ListModelsAsync(CancellationToken.None)).Should().AllSatisfy(m => m.Efforts.Should().BeNull());
+        calls.Should().Be(OpenCodeConfigModelLister.ServerListAttempts);
+    }
+
+    [Fact]
     public async Task Lister_ServerUnreachable_ListsTheModelsWithoutEfforts()
     {
         var lister = new OpenCodeConfigModelLister(_ => GoConfig, _ => null, _ => Task.FromResult<string?>(null));

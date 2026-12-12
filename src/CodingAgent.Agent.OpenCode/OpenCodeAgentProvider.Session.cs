@@ -74,21 +74,30 @@ public sealed partial class OpenCodeAgentProvider
         return defaultModel is null ? null : defaultModel with { Variant = variant };
     }
 
-    /// <summary>The server's default model for the workspace (<c>GET /api/model/default</c>); null when it has none or the call fails.</summary>
+    /// <summary>
+    /// The server's default model for the workspace (<c>GET /api/model/default</c>); null when it has none or the call
+    /// fails. A fresh OpenCode 2 location answers its first request with no model before it has booted, so an empty
+    /// answer is asked for again a few times.
+    /// </summary>
     private async Task<OpenCodeModelRef?> GetDefaultModelAsync(string workspacePath, CancellationToken ct)
     {
         try
         {
             using var client = CreateClient();
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(ControlCallTimeout);
-            using var response = await client.GetAsync($"/api/model/default?{LocationQuery(workspacePath)}", timeout.Token);
-            if (!response.IsSuccessStatusCode)
-                return null;
-            var info = await ReadDataAsync<ModelInfo>(response, timeout.Token);
-            return info is { ProviderId: { Length: > 0 } providerId, Id: { Length: > 0 } id }
-                ? new OpenCodeModelRef { ProviderId = providerId, Id = id }
-                : null;
+            for (var attempt = 1; ; attempt++)
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(ControlCallTimeout);
+                using var response = await client.GetAsync($"/api/model/default?{LocationQuery(workspacePath)}", timeout.Token);
+                if (!response.IsSuccessStatusCode)
+                    return null;
+                var info = await ReadDataAsync<ModelInfo>(response, timeout.Token);
+                if (info is { ProviderId: { Length: > 0 } providerId, Id: { Length: > 0 } id })
+                    return new OpenCodeModelRef { ProviderId = providerId, Id = id };
+                if (attempt >= 4)
+                    return null;
+                await Task.Delay(SettlePollInterval / 2, ct);
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
