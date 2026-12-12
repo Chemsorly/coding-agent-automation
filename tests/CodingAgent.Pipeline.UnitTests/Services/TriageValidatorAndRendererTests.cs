@@ -178,6 +178,16 @@ public sealed class TriageValidatorAndRendererTests
         comment.Should().Contain("shortened — the full draft is in the app");
     }
 
+    [Fact]
+    public void Render_WithFooter_EndsWithFooter()
+    {
+        const string footer = "---\n*Model: m · Cost so far: $1.00 · Automated triage via pipeline*";
+
+        var comment = TriageCommentRenderer.Render(FullResult(), footer);
+
+        comment.TrimEnd().Should().EndWith(footer);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static TriageResult Result(TriageVerdict verdict) => new()

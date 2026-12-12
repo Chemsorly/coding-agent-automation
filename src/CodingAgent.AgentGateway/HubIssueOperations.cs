@@ -55,7 +55,8 @@ public sealed class HubIssueOperations : IHubIssueOperations
         string? commentUrl;
         try
         {
-            var comment = FeedbackCommentFormatter.FormatComment(run.Feedback?.Issue);
+            var comment = FeedbackCommentFormatter.FormatComment(run.Feedback?.Issue,
+                AgentPostFooter.Format(run, AgentPostFooter.CostLabel, PipelineConstants.AutomatedFeedbackSuffix));
             if (comment is null)
                 return true;
 

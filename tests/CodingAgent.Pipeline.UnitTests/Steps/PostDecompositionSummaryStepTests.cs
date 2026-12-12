@@ -364,4 +364,29 @@ public class PostDecompositionSummaryStepTests
         summary.Should().NotContain("First line\nSecond line");
         summary.Should().Contain("First line Second line");
     }
+
+    [Fact]
+    public void FormatSummaryComment_WithFooter_EndsWithFooter()
+    {
+        var results = new List<SubIssueCreationResult>
+        {
+            new() { Title = "Issue 1", Success = true, Identifier = "101", Url = "https://github.com/test/101" }
+        };
+        const string footer = "---\n*Model: m · Cost so far: $1.00 · Automated decomposition via pipeline*";
+
+        var summary = PostDecompositionSummaryStep.FormatSummaryComment(results, 1, 1, 0, footer: footer);
+
+        summary.TrimEnd().Should().EndWith(footer);
+    }
+
+    [Fact]
+    public void FormatSummaryComment_NoneAttempted_WithFooter_EndsWithFooter()
+    {
+        var results = new List<SubIssueCreationResult>();
+        const string footer = "---\n*Model: m · Cost so far: $1.00 · Automated decomposition via pipeline*";
+
+        var summary = PostDecompositionSummaryStep.FormatSummaryComment(results, 0, 0, 0, footer: footer);
+
+        summary.TrimEnd().Should().EndWith(footer);
+    }
 }
