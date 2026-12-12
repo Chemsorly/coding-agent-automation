@@ -91,6 +91,7 @@ internal sealed class DispatchLifecycleService : IDisposable
     /// Handles: PVC selection, WorkItem load, pre-write, K8s Job creation, secret creation,
     /// race detection, status transition to Dispatched, and metric recording.
     /// Variant-specific behavior is injected via delegates.
+    /// Once the K8s Job is created, the remaining steps ignore <c>ct</c>, so a cancelled request cannot leave a running Job behind a Pending WorkItem.
     /// </summary>
     /// <param name="prepareVariant">
     /// Called after WorkItem is loaded. Returns (shouldContinue, projectSecrets).
@@ -182,12 +183,17 @@ internal sealed class DispatchLifecycleService : IDisposable
         if (!jobCreated)
             return;
 
+        // The Job exists from here on and runs whether or not the caller still waits. Finish the
+        // dispatch without the caller's token: a cancellation now would leave the WorkItem Pending
+        // while its Job runs, and the agent's Pending → Running transition would be rejected.
+        var afterJobCt = CancellationToken.None;
+
         // Create per-job K8s Secret if project has secrets
-        await CreateJobSecretIfNeededAsync(jobName, jobUid, item.Id, projectSecrets, logPrefix, ct);
+        await CreateJobSecretIfNeededAsync(jobName, jobUid, item.Id, projectSecrets, logPrefix, afterJobCt);
 
         // Update to Dispatched — clear change tracker first to get fresh state
         // (avoids stale entity if another service modified the item during K8s API call)
-        var (shouldContinue, reloadedWorkItem) = await HandleOrphanedJobIfRaceDetectedAsync(ctx, jobName, claimedPvc, ct);
+        var (shouldContinue, reloadedWorkItem) = await HandleOrphanedJobIfRaceDetectedAsync(ctx, jobName, claimedPvc, afterJobCt);
         if (!shouldContinue)
             return;
 
@@ -202,7 +208,7 @@ internal sealed class DispatchLifecycleService : IDisposable
         // Spec 056 DD7: a dispatched item is held no more; cleared in the same save as Dispatched.
         WorkItemHolds.Clear(workItem);
 
-        await FinalizeDispatchAsync(ctx, workItem, onDispatchSuccess, _log, ct);
+        await FinalizeDispatchAsync(ctx, workItem, onDispatchSuccess, _log, afterJobCt);
     }
 
     /// <summary>

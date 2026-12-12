@@ -24,6 +24,7 @@ namespace CodingAgent.Pipeline.UnitTests.Services;
 /// <item><description>Concurrency conflict on the <c>K8sJobName</c> pre-write: releases PVC and creates no Job.</description></item>
 /// <item><description>Other <c>DbUpdateException</c> on the pre-write: rethrows and releases PVC.</description></item>
 /// <item><description>Concurrency conflict on the <c>Dispatched</c> write: swallows and skips success callback.</description></item>
+/// <item><description>Request cancelled after the Job was created: still saves Dispatched and keeps the Job.</description></item>
 /// </list>
 /// </summary>
 public sealed class DispatchLifecycleServiceAbortPathTests
@@ -412,6 +413,71 @@ public sealed class DispatchLifecycleServiceAbortPathTests
         // pvcs.Should().BeEmpty("PVC is consumed by the successful pre-write path and not returned")
         // would pin this intentional behaviour and guard against an accidental ReleaseClaimedPvc
         // being added to the FinalizeDispatchAsync catch block in the future.
+    }
+
+    // ── Test 8: request cancelled after the Job was created ─────────────────────────────────────
+
+    /// <summary>
+    /// When the request's token is cancelled after the K8s Job (and its agent key Secret) exist, the
+    /// remaining dispatch steps must finish without the caller's token: the WorkItem must be saved as
+    /// <c>Dispatched</c> and the Job kept. Otherwise the item stays Pending while its Job runs, and the
+    /// agent's <c>Pending → Running</c> transition is rejected.
+    /// Pins: <c>var afterJobCt = CancellationToken.None;</c> and the three post-Job calls that use it.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteDispatchLifecycleAsync_CancelledAfterJobCreated_StillMarksDispatched()
+    {
+        // Arrange
+        var entity = await SeedWorkItemAsync(WorkItemStatus.Pending);
+        var pvcs = new List<string> { "pvc-0" };
+        var successCalls = 0;
+
+        await using var db = new FaultInjectingPipelineDbContext(_options);
+        using var cts = new CancellationTokenSource();
+
+        _k8s.Setup(k => k.CreateJobAsync(It.IsAny<V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _k8s.Setup(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new V1Job { Metadata = new V1ObjectMeta { Name = "caa-test", Uid = "job-uid" } });
+        // Prepare(true) returns no project secrets, so this is the agent key Secret — the last K8s
+        // call of CreateK8sJobAsync. The token is cancelled once the Job and its key Secret exist,
+        // which is the moment of the widow failure. Cancelling without throwing lets the caller's
+        // remaining steps observe the cancelled token.
+        _k8s.Setup(k => k.CreateSecretAsync(It.IsAny<V1Secret>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback(() => cts.Cancel())
+            .Returns(Task.CompletedTask);
+
+        using var service = CreateService();
+
+        Func<Task> act = () => service.ExecuteDispatchLifecycleAsync(
+            BuildContext(db, entity, pvcs),
+            Prepare(true),
+            onDispatchSuccess: _ => { successCalls++; return Task.CompletedTask; },
+            cts.Token);
+
+        // Act & Assert: the dispatch must finish even though the caller stopped waiting
+        await act.Should().NotThrowAsync();
+
+        // Positive control: the token must actually have been cancelled after the Job existed,
+        // otherwise this test silently degrades to an ordinary happy-path dispatch and stops
+        // guarding the fix.
+        cts.IsCancellationRequested.Should().BeTrue(
+            "the agent key Secret creation must have cancelled the caller's token after the Job was created");
+
+        successCalls.Should().Be(1, "the dispatch must still complete and run the success callback");
+
+        _k8s.Verify(
+            k => k.DeleteJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never,
+            "the Job must be kept — it runs whether or not the caller still waits");
+
+        var reloaded = await ReloadAsync(entity.Id);
+        reloaded.Status.Should().Be(WorkItemStatus.Dispatched,
+            "a cancelled request must not leave the WorkItem Pending behind a running Job");
+        reloaded.DispatchedAt.Should().NotBeNull();
+        reloaded.K8sJobName.Should().Be(
+            DispatchLifecycleService.GenerateJobName(entity.Id),
+            "K8sJobName must stay set from the pre-write");
     }
 
     // ── Test infrastructure ──────────────────────────────────────────────────────────────────────
