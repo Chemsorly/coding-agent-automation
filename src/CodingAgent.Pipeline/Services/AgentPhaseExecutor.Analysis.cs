@@ -613,7 +613,6 @@ public partial class AgentPhaseExecutor
             "## ⚠️ Analysis Gate: Needs Refinement",
             assessment.Reason,
             assessment.BlockingIssues,
-            assessment.Concerns,
             "*The issue has been labeled `agent:needs-refinement`. Refine the issue description addressing the blocking issues above, then re-apply `agent:next` to retry.*",
             CommentMarkers.GateRejection,
             footer);
@@ -623,7 +622,6 @@ public partial class AgentPhaseExecutor
             "## 🚫 Analysis Gate: Won't Do",
             assessment.Reason,
             null,
-            assessment.Concerns,
             "*The agent analyzed the codebase and determined no code changes are needed. The issue has been labeled `agent:wont-do`. If you disagree with this assessment, remove the label and re-apply `agent:next` to retry with a fresh analysis.*",
             CommentMarkers.GateWontDo,
             footer);
@@ -632,7 +630,6 @@ public partial class AgentPhaseExecutor
         string header,
         string? reason,
         IReadOnlyList<string>? blockingIssues,
-        IReadOnlyList<string> concerns,
         string footerText,
         string marker,
         string? footer)
@@ -649,14 +646,6 @@ public partial class AgentPhaseExecutor
             sb.AppendLine("### Blocking Issues");
             foreach (var issue in blockingIssues)
                 sb.AppendLine($"- {issue}");
-        }
-
-        if (concerns.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("### Concerns");
-            foreach (var concern in concerns)
-                sb.AppendLine($"- {concern}");
         }
 
         sb.AppendLine();

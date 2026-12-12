@@ -131,7 +131,7 @@ public class AnalysisConfidenceGateTests
     // --- BuildNotReadyComment ---
 
     [Fact]
-    public void BuildNotReadyComment_IncludesBlockingIssuesAndConcerns()
+    public void BuildNotReadyComment_IncludesBlockingIssuesButNotConcerns()
     {
         var assessment = new AnalysisAssessment
         {
@@ -148,8 +148,8 @@ public class AnalysisConfidenceGateTests
         comment.Should().Contain("### Blocking Issues");
         comment.Should().Contain("- No AC");
         comment.Should().Contain("- Missing context");
-        comment.Should().Contain("### Concerns");
-        comment.Should().Contain("- Might affect perf");
+        comment.Should().NotContain("### Concerns");
+        comment.Should().NotContain("Might affect perf");
         comment.Should().Contain("agent:needs-refinement");
         comment.Should().Contain("<!-- agent:gate-rejection -->");
     }
@@ -172,7 +172,7 @@ public class AnalysisConfidenceGateTests
     // --- BuildWontDoComment ---
 
     [Fact]
-    public void BuildWontDoComment_IncludesReasonAndConcerns()
+    public void BuildWontDoComment_IncludesReasonButNotConcerns()
     {
         var assessment = new AnalysisAssessment
         {
@@ -185,8 +185,8 @@ public class AnalysisConfidenceGateTests
 
         comment.Should().Contain("## 🚫 Analysis Gate: Won't Do");
         comment.Should().Contain("Already fixed in PR #134");
-        comment.Should().Contain("### Concerns");
-        comment.Should().Contain("- Related test coverage is thin");
+        comment.Should().NotContain("### Concerns");
+        comment.Should().NotContain("Related test coverage is thin");
         comment.Should().Contain("agent:wont-do");
         comment.Should().Contain("<!-- agent:gate-wont-do -->");
     }

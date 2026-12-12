@@ -42,8 +42,8 @@ Only one status label (every `agent:*` label except `agent:generated`) should be
 1. **User** adds `agent:next` label
 2. **Pipeline** runs the analysis agent, which determines the issue is too vague or has blockers
 3. **Pipeline** posts two comments to the issue:
-   - `## 🤖 Agent Analysis` — the agent's analysis of the codebase
-   - `## ⚠️ Analysis Gate: Needs Refinement` — blocking issues and concerns
+   - `## 🤖 Agent Analysis` — a short summary on top (verdict, reason, plan, blocking issues, concerns) and the agent's full analysis in a collapsed block
+   - `## ⚠️ Analysis Gate: Needs Refinement` — the reason and the blocking issues to fix
 4. **Pipeline** swaps label to `agent:needs-refinement`
 5. **User** reads the feedback, edits the issue description to address blocking issues
 6. **User** removes `agent:needs-refinement` and re-adds `agent:next`

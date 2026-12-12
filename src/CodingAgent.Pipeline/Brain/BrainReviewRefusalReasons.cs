@@ -24,4 +24,10 @@ public static class BrainReviewRefusalReasons
         DisallowedPath, MissingMarker, OverBudget, InvalidLine, SharedLineContent,
         Shrank, PendingInvalid, SummaryMissing, SummaryInvalid, SkillFileChangedRemotely
     };
+
+    /// <summary>Refusals the agent may fix in one repair round: format problems inside one skill file.</summary>
+    public static readonly IReadOnlySet<string> Repairable = new HashSet<string>(StringComparer.Ordinal)
+    {
+        InvalidLine, MissingMarker, OverBudget, SharedLineContent
+    };
 }
