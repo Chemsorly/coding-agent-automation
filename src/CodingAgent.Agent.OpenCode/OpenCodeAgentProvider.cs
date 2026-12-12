@@ -228,7 +228,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
                 await StopSessionTreeAsync(sessionId);
                 if (ct.IsCancellationRequested)
                 {
-                    _ = await CaptureSessionTokenDeltaAsync(sessionId, sseState);
+                    _ = await CaptureSessionTokenDeltaAsync(sessionId);
                     throw; // finally block handles SSE cleanup
                 }
                 result = new AgentResult
@@ -259,7 +259,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             }
 
             // Capture token usage delta on all paths (success, timeout, error)
-            var (usage, cost) = await CaptureSessionTokenDeltaAsync(sessionId, sseState);
+            var (usage, cost) = await CaptureSessionTokenDeltaAsync(sessionId);
 
             // Build MCP tool-call metrics from SSE state + GET /api/mcp server statuses
             var (toolCalls, unavailableMcpServers) = await BuildMcpMetricsAsync(sseState, workspacePath, request, ct);
@@ -698,25 +698,38 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     }
 
     /// <summary>
-    /// Queries the call's sessions for token usage, computes the delta from last known values,
-    /// logs it, and returns the delta as (TokenUsage?, decimal? Cost).
+    /// Queries the call's session and all its descendant sessions for token usage, computes the delta from last
+    /// known values, logs it, and returns the delta as (TokenUsage?, decimal? Cost).
     /// Best-effort — failures return (null, null).
     /// </summary>
     /// <remarks>
-    /// Usage is read per session and only the call's own session is counted today: OpenCode adds a session's
-    /// usage to that session alone, so a subagent's tokens and cost stay on its child session
-    /// (<see cref="SseCallState.ChildSessionIds"/>). Counting them is the place to extend <see cref="UsageSessionIds"/>.
+    /// Usage is the sum over the call's session and all its descendant sessions, read per session as a delta,
+    /// so each child session's usage is counted once, in the call during which it was spent.
     /// </remarks>
-    private async Task<(TokenUsage? Usage, decimal? Cost)> CaptureSessionTokenDeltaAsync(string sessionId, SseCallState state)
+    private async Task<(TokenUsage? Usage, decimal? Cost)> CaptureSessionTokenDeltaAsync(string sessionId)
     {
         try
         {
             long deltaInput = 0, deltaOutput = 0, deltaReasoning = 0, deltaCacheRead = 0, deltaCacheWrite = 0;
             double deltaCost = 0;
+            var childSessions = 0;
+            var childCost = 0d;
             var any = false;
-            foreach (var id in UsageSessionIds(sessionId))
+            foreach (var id in await UsageSessionIdsAsync(sessionId))
             {
-                if (await ReadSessionUsageDeltaAsync(id) is not { } delta)
+                (long Input, long Output, long Reasoning, long CacheRead, long CacheWrite, double Cost)? read;
+                try
+                {
+                    read = await ReadSessionUsageDeltaAsync(id);
+                }
+                catch (Exception ex)
+                {
+                    // A descendant can be torn down while it is read, and ReadSessionUsageDeltaAsync throws on a
+                    // timeout or a connection error. Keep the deltas already read instead of losing the whole capture.
+                    _logger.Debug(ex, "Failed to read the usage of session {SessionId}", id);
+                    continue;
+                }
+                if (read is not { } delta)
                     continue;
                 any = true;
                 deltaInput += delta.Input;
@@ -725,6 +738,11 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
                 deltaCacheRead += delta.CacheRead;
                 deltaCacheWrite += delta.CacheWrite;
                 deltaCost += delta.Cost;
+                if (id != sessionId)
+                {
+                    childSessions++;
+                    childCost += delta.Cost;
+                }
             }
             if (!any)
                 return (null, null);
@@ -742,9 +760,9 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             decimal? cost = deltaCost > 0 ? (decimal)deltaCost : null;
 
             _logger.Information(
-                "Session {SessionId} token delta: input={Input}, output={Output}, reasoning={Reasoning}, cache_read={CacheRead}, cache_write={CacheWrite}, total={Total}, cost=${Cost:F4}, child sessions not counted={ChildSessions}",
+                "Session {SessionId} token delta: input={Input}, output={Output}, reasoning={Reasoning}, cache_read={CacheRead}, cache_write={CacheWrite}, total={Total}, cost=${Cost:F4}, child sessions={ChildSessions}, child_cost=${ChildCost:F4}",
                 sessionId, deltaInput, deltaOutput, deltaReasoning, deltaCacheRead, deltaCacheWrite,
-                usage.TotalTokens, deltaCost, state.ChildSessionIds.Count);
+                usage.TotalTokens, deltaCost, childSessions, childCost);
 
             return (usage, cost);
         }
@@ -756,10 +774,40 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     }
 
     /// <summary>
-    /// The sessions whose usage a call reports: the call's own session. The call's child sessions
-    /// (<see cref="SseCallState.ChildSessionIds"/>) are not counted yet.
+    /// The sessions whose usage a call reports: the call's own session first, then every descendant session
+    /// (children, grandchildren, …) in breadth-first order, without duplicates.
     /// </summary>
-    private static string[] UsageSessionIds(string sessionId) => [sessionId];
+    /// <remarks>
+    /// Usage is read per session as a delta, so each child session's usage is counted once, in the call during
+    /// which it was spent.
+    /// </remarks>
+    private async Task<IReadOnlyList<string>> UsageSessionIdsAsync(string sessionId)
+    {
+        var ids = new List<string>(MaxTreeSessions) { sessionId };
+        var seen = new HashSet<string>(StringComparer.Ordinal) { sessionId };
+        var pending = new Queue<string>([sessionId]);
+        while (pending.TryDequeue(out var parent) && ids.Count < MaxTreeSessions)
+        {
+            IReadOnlyList<string> children = [];
+            try
+            {
+                children = await ListChildSessionsAsync(parent, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger.Debug(ex, "Failed to list the child sessions of session {SessionId}", parent);
+            }
+
+            foreach (var child in children.Take(MaxTreeSessions - ids.Count))
+            {
+                if (!seen.Add(child))
+                    continue;
+                ids.Add(child);
+                pending.Enqueue(child);
+            }
+        }
+        return ids;
+    }
 
     /// <summary>
     /// One session's usage since the last read (cumulative totals from <c>GET /api/session/:id</c> minus the totals
