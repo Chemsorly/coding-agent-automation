@@ -30,6 +30,10 @@ public static partial class ConsolidationPromptBuilder
         sb.AppendLine($"- Do not remove more than half of the lines of a skill file that has {BrainLayout.ShrinkRuleMinLines} or more lines in one review.");
         sb.AppendLine($"- Each skill file starts with `{BrainLayout.SkillMarker}`. Budgets: {BrainLayout.RepositorySkillMaxLines} lines per repository skill, {BrainLayout.TechnologySkillMaxLines} per technology skill, {BrainLayout.GeneralSkillMaxLines} for the general skill, {BrainLayout.MaxSkillFileBytes / 1024} KB per file.");
         sb.AppendLine();
+        sb.AppendLine("### Skill line format");
+        foreach (var rule in BrainLineFormat.SkillFileFormatRules)
+            sb.AppendLine($"- {rule}");
+        sb.AppendLine();
         sb.AppendLine("### Output");
         sb.AppendLine("Write `.agent/brain-review-summary.json` in this schema:");
         sb.AppendLine("```json");

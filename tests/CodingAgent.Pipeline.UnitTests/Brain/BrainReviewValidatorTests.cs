@@ -102,6 +102,54 @@ public class BrainReviewValidatorTests
     }
 
     [Fact]
+    public void Validate_SkillFileInvalidLine_DetailNamesFileAndLine()
+    {
+        var badContent = "<!-- brain:v2 skill -->\n# Skill\n## Section\nsome random text";
+        var changes = new[] { new BrainPathChange("general/SKILL.md", BrainPathChangeKind.Modified) };
+        var input = MakeInput(
+            changes: changes,
+            newContents: new Dictionary<string, string?> { ["general/SKILL.md"] = badContent },
+            summary: _validSummaryJson);
+        var result = BrainReviewValidator.Validate(input);
+        result.IsValid.Should().BeFalse();
+        result.Detail.Should().Be("general/SKILL.md line 4: some random text");
+    }
+
+    [Fact]
+    public void Validate_SkillFileInvalidLine_LongLineIsShortened()
+    {
+        var badContent = "<!-- brain:v2 skill -->\n# Skill\n## Section\n" + new string('x', 250);
+        var changes = new[] { new BrainPathChange("general/SKILL.md", BrainPathChangeKind.Modified) };
+        var input = MakeInput(
+            changes: changes,
+            newContents: new Dictionary<string, string?> { ["general/SKILL.md"] = badContent },
+            summary: _validSummaryJson);
+        var result = BrainReviewValidator.Validate(input);
+        result.IsValid.Should().BeFalse();
+        result.Detail.Should().Be("general/SKILL.md line 4: " + new string('x', 200) + "…");
+    }
+
+    [Fact]
+    public void Validate_TechSkillWithUrl_DetailNamesTheLine()
+    {
+        var urlContent = """
+            <!-- brain:v2 skill -->
+            # Tech
+
+            ## Section
+            - [2+] For a, see https://example.com for info (#1).
+            """;
+        var changes = new[] { new BrainPathChange("technology/dotnet/SKILL.md", BrainPathChangeKind.Added) };
+        var input = MakeInput(
+            changes: changes,
+            newContents: new Dictionary<string, string?> { ["technology/dotnet/SKILL.md"] = urlContent },
+            summary: _validSummaryJson);
+        var result = BrainReviewValidator.Validate(input);
+        result.IsValid.Should().BeFalse();
+        result.Detail.Should().Be("technology/dotnet/SKILL.md: For a, see https://example.com for info");
+    }
+
+    [Fact]
     public void Validate_SkillFileShrankTooMuch_ReturnsShrank()
     {
         // Req D8: file with ≥4 lines before, more than half removed = refused
