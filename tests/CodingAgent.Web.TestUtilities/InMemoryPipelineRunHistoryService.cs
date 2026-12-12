@@ -147,6 +147,40 @@ public sealed class InMemoryPipelineRunHistoryService : IPipelineRunHistoryServi
         });
     }
 
+    /// <summary>
+    /// Full overload that honours the <see cref="RunHistoryQuery"/> filters the Runs page sends, including
+    /// <see cref="RunHistoryQuery.Outcomes"/>, matching the DB-side <c>Outcome</c> column semantics.
+    /// <see cref="RunHistoryQuery.RunType"/> stays ignored: this fake has never filtered by run type, and
+    /// E2E flows of other pages rely on seeing every type here.
+    /// </summary>
+    public Task<PagedResult<PipelineRunSummary>> GetRunHistoryAsync(RunHistoryQuery query, CancellationToken ct = default)
+    {
+        IEnumerable<PipelineRunSummary> filtered = _history.Where(r => r.FinalStep.IsTerminal());
+        if (query.FeedbackOnly)
+            filtered = filtered.Where(r => r.Feedback != null);
+        if (query.FinalStep is { } step)
+            filtered = filtered.Where(r => r.FinalStep == step);
+        if (!string.IsNullOrEmpty(query.ProjectId))
+            filtered = filtered.Where(r => r.ProjectId == query.ProjectId);
+        if (query.Since is { } sinceValue)
+            filtered = filtered.Where(r => r.StartedAtOffset >= sinceValue);
+        if (query.Outcomes is { Length: > 0 } outcomes)
+            filtered = filtered.Where(r => r.Outcome is { } o && outcomes.Contains(o));
+
+        var list = filtered.ToList();
+        var items = list.Skip((query.Page - 1) * query.PageSize).Take(query.PageSize + 1).ToList();
+        var hasMore = items.Count > query.PageSize;
+        if (hasMore)
+            items = items.Take(query.PageSize).ToList();
+        return Task.FromResult(new PagedResult<PipelineRunSummary>
+        {
+            Items = items.AsReadOnly(),
+            Page = query.Page,
+            PageSize = query.PageSize,
+            HasMore = hasMore
+        });
+    }
+
     public Task AddRunSummaryAsync(PipelineRunSummary summary, CancellationToken ct = default)
     {
         _history.Insert(0, summary);

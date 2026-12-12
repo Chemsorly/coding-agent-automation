@@ -29,6 +29,8 @@ internal sealed class PipelineApiRunHistoryClient : IPipelineApiRunHistoryClient
             url += $"&since={Uri.EscapeDataString(sinceValue.ToString("O"))}";
         if (query.RunType is { } rt)
             url += $"&runType={rt}";
+        if (query.Outcomes is { Length: > 0 } outcomes)
+            url += "&outcomes=" + string.Join("&outcomes=", outcomes);
 
         var result = await _http.GetFromJsonAsync<PagedResult<PipelineRunSummary>>(
             url,

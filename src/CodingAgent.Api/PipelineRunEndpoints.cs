@@ -69,9 +69,9 @@ public static class PipelineRunEndpoints
             return invalid;
         var result = await history.GetRunHistoryAsync(query, ct);
 
-        // Skip the in-flight merge when an outcome filter is set: active runs are non-terminal, so they
-        // never match a Completed/Failed/Cancelled tab and merging them in would violate the filter.
-        if (!query.IncludeActive || query.FeedbackOnly || query.FinalStep is not null)
+        // Skip the in-flight merge when an outcome filter (FinalStep or Outcomes) is set: active runs are
+        // non-terminal, so they never match a Completed/Failed/Cancelled tab and merging them in would violate the filter.
+        if (!query.IncludeActive || query.FeedbackOnly || query.FinalStep is not null || query.Outcomes is { Length: > 0 })
             return TypedResults.Ok(result);
 
         // Merge in-flight runs from IOrchestratorRunService that are not yet in history.
