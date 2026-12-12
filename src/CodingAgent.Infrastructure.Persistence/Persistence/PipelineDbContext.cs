@@ -72,6 +72,7 @@ public class PipelineDbContext : DbContext
             e.HasIndex(r => r.StartedAt).IsDescending();
             e.HasIndex(r => r.AgentId);
             e.HasIndex(r => new { r.FinalStep, r.CompletedAt });
+            e.HasIndex(r => new { r.Outcome, r.CompletedAt });
             // Partial index for the per-project retention sweep (DatabaseMaintenanceService).
             // The sweep partitions by ProjectId and orders by StartedAt DESC — without this index
             // the ROW_NUMBER() window function performs a full sequential scan on every sweep cycle.
