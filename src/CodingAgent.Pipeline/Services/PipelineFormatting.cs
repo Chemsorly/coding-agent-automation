@@ -84,21 +84,10 @@ public static partial class PipelineFormatting
         AppendComplianceSection(sb, parameters.ComplianceReport);
 
         // "so far": agent calls after this update (PR description, reflection, CI fixes) still add to the run's cost.
-        AppendFooter(sb, parameters.ModelName, "Cost so far", parameters.CostText, PipelineConstants.AutomatedCommitSuffix);
+        sb.AppendLine(AgentPostFooter.Format(
+            parameters.ModelName, AgentPostFooter.CostSoFarLabel, parameters.CostText, PipelineConstants.AutomatedCommitSuffix));
 
         return sb.ToString().TrimEnd();
-    }
-
-    /// <summary>
-    /// Appends the shared footer of the PR body and the review body:
-    /// <c>---</c> then <c>*Model: X · {costLabel}: Y · {suffix}*</c>, leaving out the parts that are unknown.
-    /// </summary>
-    internal static void AppendFooter(StringBuilder sb, string? modelName, string costLabel, string? costText, string suffix)
-    {
-        sb.AppendLine("---");
-        var modelPart = string.IsNullOrEmpty(modelName) ? "" : $"Model: {modelName} · ";
-        var costPart = string.IsNullOrEmpty(costText) ? "" : $"{costLabel}: {costText} · ";
-        sb.AppendLine($"*{modelPart}{costPart}{suffix}*");
     }
 
     /// <summary>

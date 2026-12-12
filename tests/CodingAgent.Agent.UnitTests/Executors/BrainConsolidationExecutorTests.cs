@@ -841,6 +841,268 @@ public class BrainConsolidationExecutorTests
             It.IsAny<string>()), Times.Once);
     }
 
+    [Fact]
+    public async Task WhenSkillLineIsInvalid_RepairRoundFixesIt_AndPushes()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var reviewedInbox = BrainLayout.InboxFileName(new DateOnly(2026, 12, 1), "repair-accepted");
+        var (job, workspacePath, prompts) = await ArrangeSkillFileReviewAsync([reviewedInbox]);
+        SetupAgentRecordingPrompts(prompts, _ =>
+            File.WriteAllText(Path.Combine(workspacePath, "general", "SKILL.md"),
+                "<!-- brain:v2 skill -->\n- [2+] For a, b (#1, #2).\n"));
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.Success.Should().BeTrue();
+        result.BrainReviewRefusalReason.Should().BeNull();
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            It.IsAny<WorkspacePath>(),
+            It.Is<string>(m => m == BrainLayout.ReviewCommitMessage(job.JobId)),
+            It.IsAny<CancellationToken>()), Times.Once);
+        prompts.Count(p => p.Contains(RepairHeader)).Should().Be(1);
+        File.Exists(Path.Combine(workspacePath, reviewedInbox.Replace('/', Path.DirectorySeparatorChar)))
+            .Should().BeFalse("an accepted repair consumes the reviewed inbox, as any accepted review does");
+    }
+
+    [Fact]
+    public async Task WhenRepairDoesNotFixTheLine_ReturnsRefusedWithoutCommit()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var reviewedInbox = BrainLayout.InboxFileName(new DateOnly(2026, 12, 1), "repair-refused");
+        var (job, workspacePath, prompts) = await ArrangeSkillFileReviewAsync([reviewedInbox]);
+        SetupAgentRecordingPrompts(prompts);
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.Success.Should().BeFalse();
+        result.BrainReviewRefusalReason.Should().Be(BrainReviewRefusalReasons.InvalidLine);
+        prompts.Count(p => p.Contains(RepairHeader)).Should().Be(1);
+        prompts.Single(p => p.Contains(RepairHeader)).Should().Contain("general/SKILL.md line 2",
+            "the repair prompt must name the refused line from the validator detail");
+        File.Exists(Path.Combine(workspacePath, reviewedInbox.Replace('/', Path.DirectorySeparatorChar)))
+            .Should().BeTrue("a still-refused repair keeps the inbox for a later run");
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task WhenRepairAgentFails_KeepsTheOriginalRefusal()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var reviewedInbox = BrainLayout.InboxFileName(new DateOnly(2026, 12, 1), "repair-agent-failed");
+        var (job, workspacePath, prompts) = await ArrangeSkillFileReviewAsync([reviewedInbox]);
+        SetupAgentRecordingPrompts(prompts);
+
+        // Last matching setup wins in Moq: a repair request returns a failure. The callback still repairs
+        // the file, so removing the non-zero-exit guard would let the second validation accept it.
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(
+                It.Is<AgentRequest>(r => r.Prompt.Contains(RepairHeader)),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((request, _, _) =>
+            {
+                prompts.Add(request.Prompt);
+                File.WriteAllText(Path.Combine(workspacePath, "general", "SKILL.md"),
+                    "<!-- brain:v2 skill -->\n- [2+] For a, b (#1, #2).\n");
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 1, OutputLines = [] });
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.BrainReviewRefusalReason.Should().Be(BrainReviewRefusalReasons.InvalidLine);
+        prompts.Count(p => p.Contains(RepairHeader)).Should().Be(1);
+        File.Exists(Path.Combine(workspacePath, reviewedInbox.Replace('/', Path.DirectorySeparatorChar)))
+            .Should().BeTrue("a failed repair keeps the inbox for a later run");
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task WhenRepairAgentThrows_KeepsTheOriginalRefusal()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var (job, _, prompts) = await ArrangeSkillFileReviewAsync();
+        SetupAgentRecordingPrompts(prompts);
+
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(
+                It.Is<AgentRequest>(r => r.Prompt.Contains(RepairHeader)),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((request, _, _) => prompts.Add(request.Prompt))
+            .ThrowsAsync(new IOException("repair failed"));
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.BrainReviewRefusalReason.Should().Be(BrainReviewRefusalReasons.InvalidLine);
+        prompts.Count(p => p.Contains(RepairHeader)).Should().Be(1);
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task WhenRepairValidationThrows_KeepsTheOriginalRefusal()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var (job, workspacePath, prompts) = await ArrangeSkillFileReviewAsync();
+        // The first validation reads the changes; the validation after the repair throws.
+        _mockBrainUpdateService
+            .SetupSequence(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Returns(new List<BrainPathChange> { new("general/SKILL.md", BrainPathChangeKind.Modified) })
+            .Throws(new IOException("git failed"));
+        SetupAgentRecordingPrompts(prompts, _ =>
+            File.WriteAllText(Path.Combine(workspacePath, "general", "SKILL.md"),
+                "<!-- brain:v2 skill -->\n- [2+] For a, b (#1, #2).\n"));
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.BrainReviewRefusalReason.Should().Be(BrainReviewRefusalReasons.InvalidLine);
+        prompts.Count(p => p.Contains(RepairHeader)).Should().Be(1);
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task WhenSummaryIsMissing_DoesNotRunARepairRound()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var job = CreateJob();
+        var prompts = new List<string>();
+
+        _mockBrainProvider.Setup(x => x.BaseBranch).Returns("main");
+        _mockBrainProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        SetupAgentRecordingPrompts(prompts);
+
+        // No summary file on disk with empty changes: the validator refuses with SummaryMissing.
+        _mockBrainUpdateService
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Returns(new List<BrainPathChange>());
+        _mockBrainUpdateService
+            .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string>().AsReadOnly());
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.BrainReviewRefusalReason.Should().Be(BrainReviewRefusalReasons.SummaryMissing);
+        prompts.Any(p => p.Contains(RepairHeader)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task WhenPathIsDisallowed_DoesNotRunARepairRound()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var job = CreateJob();
+        var prompts = new List<string>();
+
+        _mockBrainProvider.Setup(x => x.BaseBranch).Returns("main");
+        _mockBrainProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        SetupAgentRecordingPrompts(prompts);
+
+        _mockBrainUpdateService
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Returns(new List<BrainPathChange> { new("notes/x.md", BrainPathChangeKind.Added) });
+        _mockBrainUpdateService
+            .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string>().AsReadOnly());
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.BrainReviewRefusalReason.Should().Be(BrainReviewRefusalReasons.DisallowedPath);
+        prompts.Any(p => p.Contains(RepairHeader)).Should().BeFalse();
+    }
+
+    private const string RepairHeader = "## Brain Review Repair";
+
+    private async Task<(ConsolidationJobMessage job, string workspacePath, List<string> prompts)>
+        ArrangeSkillFileReviewAsync(IReadOnlyList<string>? reviewedInbox = null)
+    {
+        var job = CreateJob();
+        var workspacePath = Path.Combine(Path.GetTempPath(), job.JobId);
+        Directory.CreateDirectory(Path.Combine(workspacePath, "general"));
+        await File.WriteAllTextAsync(Path.Combine(workspacePath, "general", "SKILL.md"),
+            "<!-- brain:v2 skill -->\n- [1] For a, b (#1).\n");
+        var summaryFilePath = Path.Combine(workspacePath, ".agent", "brain-review-summary.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(summaryFilePath)!);
+        await File.WriteAllTextAsync(summaryFilePath, "{}");
+
+        _mockBrainProvider.Setup(x => x.BaseBranch).Returns("main");
+        _mockBrainProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _mockBrainProvider
+            .Setup(x => x.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _mockBrainProvider
+            .Setup(x => x.PushBranchAsync(It.IsAny<WorkspacePath>(), (BranchName)"main", It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        _mockBrainUpdateService
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Returns(new List<BrainPathChange> { new("general/SKILL.md", BrainPathChangeKind.Modified) });
+        _mockBrainUpdateService
+            .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string>().AsReadOnly());
+
+        if (reviewedInbox is { Count: > 0 })
+        {
+            foreach (var rel in reviewedInbox)
+            {
+                var full = Path.Combine(workspacePath, rel.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                await File.WriteAllTextAsync(full, InboxFileContent(rel));
+            }
+            _mockBrainUpdateService
+                .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(reviewedInbox);
+            _mockBrainUpdateService
+                .Setup(x => x.GetSkillCommitsSinceLastReview(It.IsAny<string>()))
+                .Returns((IReadOnlyList<BrainCommitInfo>)[]);
+        }
+
+        return (job, workspacePath, new List<string>());
+    }
+
+    private void SetupAgentRecordingPrompts(List<string> prompts, Action<string>? onRepairPrompt = null)
+    {
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((request, _, _) =>
+            {
+                prompts.Add(request.Prompt);
+                if (request.Prompt.Contains(RepairHeader))
+                    onRepairPrompt?.Invoke(request.Prompt);
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+    }
+
     private static string InboxFileContent(string runId) =>
         $"{BrainLayout.InboxMarker}\n# Run {runId}\n"
         + "- run type: implementation\n- outcome: succeeded\n"

@@ -17,23 +17,23 @@ public static class TriageCommentRenderer
 
     private enum Detail { Full, ShortDrafts, ShortInvestigated, ShortEvidence }
 
-    public static string Render(TriageResult result)
+    public static string Render(TriageResult result, string? footer = null)
     {
         ArgumentNullException.ThrowIfNull(result);
 
         foreach (var detail in Enum.GetValues<Detail>())
         {
-            var comment = RenderAt(result, detail);
+            var comment = RenderAt(result, detail, footer);
             if (comment.Length <= TriageConstants.MaxCommentChars)
                 return comment;
         }
 
-        var last = RenderAt(result, Detail.ShortEvidence);
+        var last = RenderAt(result, Detail.ShortEvidence, footer);
         const string Cut = "\n\n…(cut — the full report is in Coding Agent → Triage)";
         return last[..(TriageConstants.MaxCommentChars - Cut.Length)] + Cut;
     }
 
-    private static string RenderAt(TriageResult result, Detail detail)
+    private static string RenderAt(TriageResult result, Detail detail, string? footer)
     {
         var sb = new StringBuilder();
         sb.AppendLine(TriageConstants.CommentMarker);
@@ -52,6 +52,11 @@ public static class TriageCommentRenderer
         sb.AppendLine("---");
         sb.AppendLine("_Review, edit and create the proposed issues in Coding Agent → Triage. To ask for another attempt, " +
                       "comment with your feedback or answers, then replace the status label with `agent:triage`._");
+        if (footer is not null)
+        {
+            sb.AppendLine();
+            sb.AppendLine(footer);
+        }
         return sb.ToString();
     }
 

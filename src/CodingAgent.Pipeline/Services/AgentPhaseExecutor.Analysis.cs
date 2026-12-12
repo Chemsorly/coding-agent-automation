@@ -469,7 +469,8 @@ public partial class AgentPhaseExecutor
         context.Callbacks.TransitionTo(PipelineStep.PostingAnalysis);
         await PostAnalysisCommentAsync(run, context.Issue, context.IssueOps, assessment, issueComments, ct);
 
-        var abortComment = BuildNotReadyComment(assessment);
+        var abortComment = BuildNotReadyComment(assessment,
+            AgentPostFooter.Format(run, AgentPostFooter.CostSoFarLabel, PipelineConstants.AutomatedAnalysisSuffix));
         try { await context.IssueOps.PostCommentAsync(run.IssueIdentifier, abortComment, ct); }
         catch (Exception ex) when (ex is not OperationCanceledException)
         { _logger.Warning(ex, "Pipeline {RunId} failed to post not-ready comment", run.RunId); }
@@ -495,7 +496,8 @@ public partial class AgentPhaseExecutor
         context.Callbacks.TransitionTo(PipelineStep.PostingAnalysis);
         await PostAnalysisCommentAsync(run, context.Issue, context.IssueOps, assessment, issueComments, ct);
 
-        var wontDoComment = BuildWontDoComment(assessment);
+        var wontDoComment = BuildWontDoComment(assessment,
+            AgentPostFooter.Format(run, AgentPostFooter.CostSoFarLabel, PipelineConstants.AutomatedAnalysisSuffix));
         try { await context.IssueOps.PostCommentAsync(run.IssueIdentifier, wontDoComment, ct); }
         catch (Exception ex) when (ex is not OperationCanceledException)
         { _logger.Warning(ex, "Pipeline {RunId} failed to post won't-do comment", run.RunId); }
@@ -572,6 +574,8 @@ public partial class AgentPhaseExecutor
         {
             var analysis = IssueAnalysisComment.FromAgentAnalysis(issue, run.AnalysisContent, assessment);
             var markdown = analysis.ToMarkdown();
+            markdown += Environment.NewLine + Environment.NewLine
+                + AgentPostFooter.Format(run, AgentPostFooter.CostSoFarLabel, PipelineConstants.AutomatedAnalysisSuffix);
 
             // Embed body hash for staleness detection
             var bodyHash = AnalysisBodyHash.Compute(issue.Description);
@@ -604,31 +608,31 @@ public partial class AgentPhaseExecutor
         }
     }
 
-    public static string BuildNotReadyComment(AnalysisAssessment assessment)
+    public static string BuildNotReadyComment(AnalysisAssessment assessment, string? footer = null)
         => BuildGateComment(
             "## ⚠️ Analysis Gate: Needs Refinement",
             assessment.Reason,
             assessment.BlockingIssues,
-            assessment.Concerns,
             "*The issue has been labeled `agent:needs-refinement`. Refine the issue description addressing the blocking issues above, then re-apply `agent:next` to retry.*",
-            CommentMarkers.GateRejection);
+            CommentMarkers.GateRejection,
+            footer);
 
-    public static string BuildWontDoComment(AnalysisAssessment assessment)
+    public static string BuildWontDoComment(AnalysisAssessment assessment, string? footer = null)
         => BuildGateComment(
             "## 🚫 Analysis Gate: Won't Do",
             assessment.Reason,
             null,
-            assessment.Concerns,
             "*The agent analyzed the codebase and determined no code changes are needed. The issue has been labeled `agent:wont-do`. If you disagree with this assessment, remove the label and re-apply `agent:next` to retry with a fresh analysis.*",
-            CommentMarkers.GateWontDo);
+            CommentMarkers.GateWontDo,
+            footer);
 
     private static string BuildGateComment(
         string header,
         string? reason,
         IReadOnlyList<string>? blockingIssues,
-        IReadOnlyList<string> concerns,
         string footerText,
-        string marker)
+        string marker,
+        string? footer)
     {
         var sb = new StringBuilder();
         sb.AppendLine(header);
@@ -644,17 +648,14 @@ public partial class AgentPhaseExecutor
                 sb.AppendLine($"- {issue}");
         }
 
-        if (concerns.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("### Concerns");
-            foreach (var concern in concerns)
-                sb.AppendLine($"- {concern}");
-        }
-
         sb.AppendLine();
         sb.AppendLine("---");
         sb.AppendLine(footerText);
+        if (footer is not null)
+        {
+            sb.AppendLine();
+            sb.AppendLine(footer);
+        }
         sb.AppendLine();
         sb.AppendLine(marker);
         return sb.ToString().TrimEnd();

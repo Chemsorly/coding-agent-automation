@@ -172,5 +172,27 @@ public class FeedbackCommentFormatterTests
             .Should().BeNull();
     }
 
+    [Fact]
+    public void FormatComment_WithFooter_EndsWithFooter()
+    {
+        const string footer = "---\n*Model: m · Cost: $1.00 · Automated issue feedback via pipeline*";
+
+        var comment = FeedbackCommentFormatter.FormatComment(new IssueFeedback { Description = "Some feedback" }, footer)!;
+
+        comment.TrimEnd().Should().EndWith(footer);
+    }
+
+    [Fact]
+    public void ReadSummary_StopsAtFooter()
+    {
+        const string footer = "---\n*Model: m · Cost: $1.00 · Automated issue feedback via pipeline*";
+        var comment = FeedbackCommentFormatter.FormatComment(new IssueFeedback { Description = "Some feedback" }, footer)!;
+
+        var summary = FeedbackCommentFormatter.ReadSummary(comment);
+
+        summary.Should().Be("Some feedback");
+        summary.Should().NotContain("Model:");
+    }
+
     #endregion
 }
