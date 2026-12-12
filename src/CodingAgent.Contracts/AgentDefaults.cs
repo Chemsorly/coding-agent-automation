@@ -40,6 +40,18 @@ public static class AgentDefaults
     /// <summary>Default base URL for the OpenCode agent HTTP API.</summary>
     public const string OpenCodeBaseUrl = "http://127.0.0.1:4096"; // NOSONAR S1075 — the single definition of this default endpoint
 
+    /// <summary>
+    /// The pipeline's OpenCode config directory: steering files and the <c>opencode.json</c> that lists them and the MCP
+    /// servers. OpenCode v2 reads every <c>.opencode</c> directory from a session's directory up to <c>/</c>, so this
+    /// one, in the parent of all agent workspaces, reaches every workspace without touching the repository or the
+    /// operator's <c>~/.config/opencode/opencode.json</c>. (v2 no longer reads <c>~/.opencode</c> for a workspace
+    /// outside the home directory.)
+    /// </summary>
+    public const string OpenCodeConfigDirectory = "/app/workspaces/.opencode";
+
+    /// <summary>The pipeline's OpenCode config file in <see cref="OpenCodeConfigDirectory"/>.</summary>
+    public const string OpenCodeConfigPath = OpenCodeConfigDirectory + "/opencode.json";
+
     // ── Named HttpClient ─────────────────────────────────────────────────
 
     /// <summary>Named HttpClient identifier for the OpenCode agent API.</summary>

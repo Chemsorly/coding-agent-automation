@@ -40,7 +40,7 @@ public class OpenCodeHealthMonitorTests
     {
         var handler = new MockOpenCodeHandler();
         var factory = new MockOpenCodeClientFactory(handler);
-        handler.EnqueueJsonResponse(new HealthResponse { Healthy = true, Version = "1.0.0" });
+        OpenCodeTestHelpers.EnqueueHealthy(handler);
 
         var monitor = new OpenCodeHealthMonitor(factory, _mockLogger.Object);
         await monitor.CheckHealthInternalAsync(CancellationToken.None);
@@ -55,7 +55,7 @@ public class OpenCodeHealthMonitorTests
     {
         var handler = new MockOpenCodeHandler();
         var factory = new MockOpenCodeClientFactory(handler);
-        handler.EnqueueJsonResponse(new HealthResponse { Healthy = false, Version = "1.0.0" });
+        handler.EnqueueResponse(HttpStatusCode.OK, "<!doctype html><html></html>", "text/html");
 
         var monitor = new OpenCodeHealthMonitor(factory, _mockLogger.Object);
 
@@ -92,47 +92,32 @@ public class OpenCodeHealthMonitorTests
     // ── PollSessionStatusInternalAsync ───────────────────────────────────
 
     [Fact]
-    public async Task PollSessionStatus_ValidResponse_UpdatesLastSessionStatuses()
+    public async Task PollSessionStatus_ValidResponse_UpdatesLastActiveSessions()
     {
         var handler = new MockOpenCodeHandler();
         var factory = new MockOpenCodeClientFactory(handler);
 
-        var statusResponse = new Dictionary<string, SseSessionStatus>
-        {
-            ["session-1"] = new() { Type = "idle" },
-            ["session-2"] = new() { Type = "busy" }
-        };
-        handler.EnqueueJsonResponse(statusResponse);
+        // GET /api/session/active as OpenCode 2.5.1 answers it
+        handler.EnqueueOk("""{"data":{"session-1":{"type":"running"},"session-2":{"type":"running"}}}""");
 
         var monitor = new OpenCodeHealthMonitor(factory, _mockLogger.Object);
         await monitor.PollSessionStatusInternalAsync(CancellationToken.None);
 
-        monitor.LastSessionStatuses.Should().NotBeNull();
-        monitor.LastSessionStatuses!.Count.Should().Be(2);
-        monitor.LastSessionStatuses.Should().ContainKey("session-1");
-        monitor.LastSessionStatuses.Should().ContainKey("session-2");
+        handler.Requests.Should().ContainSingle().Which.Path.Should().Be("/api/session/active");
+        monitor.LastActiveSessions.Should().BeEquivalentTo("session-1", "session-2");
     }
 
     [Fact]
-    public async Task PollSessionStatus_RetrySession_DoesNotThrow_AndUpdatesStatuses()
+    public async Task PollSessionStatus_NothingRuns_GivesAnEmptyList()
     {
         var handler = new MockOpenCodeHandler();
         var factory = new MockOpenCodeClientFactory(handler);
-
-        var statusResponse = new Dictionary<string, SseSessionStatus>
-        {
-            ["session-retry"] = new() { Type = "retry", Attempt = 3, Message = "Rate limited" }
-        };
-        handler.EnqueueJsonResponse(statusResponse);
+        handler.EnqueueOk("""{"data":{}}""");
 
         var monitor = new OpenCodeHealthMonitor(factory, _mockLogger.Object);
         await monitor.PollSessionStatusInternalAsync(CancellationToken.None);
 
-        // Verifies the statuses were parsed and stored (the warning logging is an internal detail)
-        monitor.LastSessionStatuses.Should().NotBeNull();
-        monitor.LastSessionStatuses!.Should().ContainKey("session-retry");
-        monitor.LastSessionStatuses["session-retry"].Type.Should().Be("retry");
-        monitor.LastSessionStatuses["session-retry"].Attempt.Should().Be(3);
+        monitor.LastActiveSessions.Should().NotBeNull().And.BeEmpty();
     }
 
     [Fact]
@@ -145,7 +130,7 @@ public class OpenCodeHealthMonitorTests
         var monitor = new OpenCodeHealthMonitor(factory, _mockLogger.Object);
         await monitor.PollSessionStatusInternalAsync(CancellationToken.None);
 
-        monitor.LastSessionStatuses.Should().BeNull();
+        monitor.LastActiveSessions.Should().BeNull();
     }
 
     [Fact]
@@ -167,8 +152,8 @@ public class OpenCodeHealthMonitorTests
         var handler = new MockOpenCodeHandler();
         var factory = new MockOpenCodeClientFactory(handler);
         // Enqueue enough responses for at least one poll cycle
-        handler.EnqueueJsonResponse(new HealthResponse { Healthy = true, Version = "1.0.0" });
-        handler.EnqueueJsonResponse(new Dictionary<string, SseSessionStatus>());
+        OpenCodeTestHelpers.EnqueueHealthy(handler);
+        handler.EnqueueOk("{\"data\":{}}");
 
         var monitor = new OpenCodeHealthMonitor(factory, _mockLogger.Object);
 
@@ -179,17 +164,17 @@ public class OpenCodeHealthMonitorTests
 
         // Poll interval is 5s; within 250ms window no poll fires, so statuses remain null.
         // This asserts the monitor completed its lifecycle without corrupting state.
-        monitor.LastSessionStatuses.Should().BeNull();
+        monitor.LastActiveSessions.Should().BeNull();
     }
 
     [Fact]
-    public async Task LastSessionStatuses_InitiallyNull()
+    public async Task LastActiveSessions_InitiallyNull()
     {
         var handler = new MockOpenCodeHandler();
         var factory = new MockOpenCodeClientFactory(handler);
         var monitor = new OpenCodeHealthMonitor(factory, _mockLogger.Object);
 
-        monitor.LastSessionStatuses.Should().BeNull();
+        monitor.LastActiveSessions.Should().BeNull();
         await Task.CompletedTask; // Keep async for consistency
     }
 

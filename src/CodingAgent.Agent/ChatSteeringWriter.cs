@@ -7,7 +7,7 @@ namespace CodingAgent.Agent;
 /// Writes project-level steering content for a chat before the first prompt.
 /// Branches on agent provider type: Kiro CLI gets a .kiro/steering/ file in the chat workspace;
 /// Claude Code gets a user-level rule in ~/.claude/rules/ and OpenCode an instruction file in
-/// ~/.opencode/, both outside the workspace.
+/// /app/workspaces/.opencode/, both outside the workspace.
 ///
 /// The chat path only carries <c>ProjectSteeringContent</c> (no repo steering) — unlike
 /// <see cref="WriteSteeringStep"/> which handles both project and repo sections.
@@ -18,7 +18,7 @@ internal static class ChatSteeringWriter
     /// Writes <paramref name="projectSteeringContent"/> where <paramref name="providerType"/> reads it.
     /// Claude Code gets a user-level rule in <paramref name="claudeRulesDirectory"/>
     /// (default <c>~/.claude/rules</c>, see <see cref="ClaudeSteeringFiles"/>); OpenCode an instruction
-    /// file in <paramref name="openCodeDirectory"/> (default <c>~/.opencode</c>, see <see cref="OpenCodeSteeringFiles"/>).
+    /// file in <paramref name="openCodeDirectory"/> (default <c>/app/workspaces/.opencode</c>, see <see cref="OpenCodeSteeringFiles"/>).
     /// </summary>
     public static void Write(
         string projectSteeringContent, string chatWorkspace, AgentProviderType providerType,

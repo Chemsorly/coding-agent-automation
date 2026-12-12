@@ -359,6 +359,7 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
             existing.IssueIdentifier = entity.IssueIdentifier;
             existing.IssueTitle = entity.IssueTitle;
             existing.FinalStep = entity.FinalStep;
+            existing.Outcome = entity.Outcome;
             existing.CompletedAt = entity.CompletedAt;
             existing.RetryCount = entity.RetryCount;
             existing.PullRequestUrl = entity.PullRequestUrl;
@@ -393,6 +394,7 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
                 retry.IssueIdentifier = entity.IssueIdentifier;
                 retry.IssueTitle = entity.IssueTitle;
                 retry.FinalStep = entity.FinalStep;
+                retry.Outcome = entity.Outcome;
                 retry.CompletedAt = entity.CompletedAt;
                 retry.RetryCount = entity.RetryCount;
                 retry.PullRequestUrl = entity.PullRequestUrl;
@@ -445,6 +447,7 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
             IssueIdentifier = summary.IssueIdentifier,
             IssueTitle = summary.IssueTitle,
             FinalStep = summary.FinalStep,
+            Outcome = summary.Outcome,
             StartedAt = summary.StartedAtOffset != default
                 ? summary.StartedAtOffset
                 : new DateTimeOffset(summary.StartedAt, TimeSpan.Zero),
@@ -502,6 +505,7 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
             IssueIdentifier = entity.IssueIdentifier,
             IssueTitle = entity.IssueTitle ?? "",
             FinalStep = entity.FinalStep,
+            Outcome = entity.Outcome,
             StartedAtOffset = entity.StartedAt,
             CompletedAtOffset = entity.CompletedAt,
             RetryCount = entity.RetryCount,

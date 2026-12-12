@@ -1,76 +1,58 @@
-using System.Text;
 using System.Text.Json;
 
 namespace CodingAgent.Agent.OpenCode;
 
 /// <summary>
-/// The variant names (OpenCode's effort) of each model in the output of <c>opencode models &lt;provider&gt; --verbose</c>:
-/// a <c>provider/model</c> line followed by the model as a JSON object, whose <c>variants</c> object maps each variant
-/// name to the options it overlays (DeepSeek: <c>{"low": {"reasoningEffort": "low"}, …}</c>). Only the names are read. A variant the config switches off (<c>"disabled": true</c>) is not listed by OpenCode.
-/// Pure; output it cannot read ends the parse with what it has read so far.
+/// The variant names (OpenCode's effort) of each model in the OpenCode v2 server's model list (<c>GET /api/model</c>):
+/// <c>{"data": [{"providerID": "opencode-go", "id": "deepseek-v4.1-flash", "variants": [{"id": "low", "settings": {…}}, …]}, …]}</c>.
+/// Only the model references and the variant IDs are read: the list also carries each provider's settings, API keys
+/// included. A variant the config switches off is not listed by OpenCode. Pure; a body it cannot read gives nothing.
 /// </summary>
 public static class OpenCodeModelVariants
 {
-    private static readonly JsonReaderOptions ReaderOptions = new() { MaxDepth = 64 };
+    private static readonly JsonDocumentOptions ReadOptions = new() { MaxDepth = 64 };
 
-    /// <summary>The variant names by <c>provider/model</c>, in the order the output lists them.</summary>
-    public static IReadOnlyDictionary<string, IReadOnlyList<string>> Parse(string output)
+    /// <summary>The variant IDs by <c>provider/model</c>, in the order the list gives them.</summary>
+    public static IReadOnlyDictionary<string, IReadOnlyList<string>> Parse(string json)
     {
-        ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(json);
         var result = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
-        var bytes = Encoding.UTF8.GetBytes(output);
-        var position = 0;
-        while (TryReadHeader(bytes, ref position, out var name))
+        try
         {
-            var reader = new Utf8JsonReader(bytes.AsSpan(position), ReaderOptions);
-            JsonDocument doc;
-            try
-            {
-                if (!JsonDocument.TryParseValue(ref reader, out doc!))
-                    break;
-            }
-            catch (JsonException)
-            {
-                break;
-            }
+            using var doc = JsonDocument.Parse(json, ReadOptions);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("data", out var models)
+                || models.ValueKind != JsonValueKind.Array)
+                return result;
 
-            using (doc)
-                result[name] = Variants(doc.RootElement);
-            position += (int)reader.BytesConsumed;
+            foreach (var model in models.EnumerateArray())
+            {
+                if (String(model, "providerID") is { } provider && String(model, "id") is { } id)
+                    result.TryAdd($"{provider}/{id}", Variants(model));
+            }
+        }
+        catch (JsonException)
+        {
+            // Not the model list (an error page, a truncated body): no variants.
         }
 
         return result;
     }
 
-    /// <summary>Reads the next non-blank line as a model name; false at the end or when the line is not one.</summary>
-    private static bool TryReadHeader(byte[] bytes, ref int position, out string name)
-    {
-        name = "";
-        while (position < bytes.Length && bytes[position] is (byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n')
-            position++;
-        if (position >= bytes.Length)
-            return false;
-
-        var end = Array.IndexOf(bytes, (byte)'\n', position);
-        if (end < 0)
-            return false;
-        var line = Encoding.UTF8.GetString(bytes, position, end - position).Trim();
-        position = end + 1;
-        if (line.Length == 0 || line[0] == '{' || line.IndexOf('/', StringComparison.Ordinal) <= 0 || line.Contains(' ', StringComparison.Ordinal))
-            return false;
-        name = line;
-        return true;
-    }
+    private static string? String(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object
+        && element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String
+        && value.GetString() is { Length: > 0 } text
+            ? text
+            : null;
 
     private static List<string> Variants(JsonElement model)
     {
-        if (model.ValueKind != JsonValueKind.Object
-            || !model.TryGetProperty("variants", out var variants)
-            || variants.ValueKind != JsonValueKind.Object)
+        if (!model.TryGetProperty("variants", out var variants) || variants.ValueKind != JsonValueKind.Array)
             return [];
-        return variants.EnumerateObject()
-            .Where(v => v.Value.ValueKind == JsonValueKind.Object)
-            .Select(v => v.Name)
+        return variants.EnumerateArray()
+            .Select(v => String(v, "id"))
+            .OfType<string>()
             .ToList();
     }
 }

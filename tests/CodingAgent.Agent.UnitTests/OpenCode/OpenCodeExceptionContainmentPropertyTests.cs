@@ -1,130 +1,79 @@
-using System.Net;
 using System.Net.Sockets;
-using System.Text;
 using System.Text.Json;
 using FsCheck;
 using FsCheck.Fluent;
 using FsCheck.Xunit;
-using CodingAgent.Agent.OpenCode;
-using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
-using CodingAgent.Agent;
 using KiroCliLib.Core;
 
 namespace CodingAgent.Agent.UnitTests.OpenCode;
 
 /// <summary>
-/// Property-based tests for exception containment (Property 11).
-/// Verifies that for any exception type thrown during ExecuteAsync (other than
-/// OperationCanceledException from caller cancellation), the exception SHALL be caught
-/// and returned as an AgentResult with a non-zero exit code and descriptive error in OutputLines.
-/// OperationCanceledException from caller cancellation SHALL propagate after best-effort abort.
+/// Property 11: any exception a server call throws, other than the caller's own cancellation, ends the call with a
+/// failure result instead of escaping; the caller's cancellation propagates.
 /// Feature: opencode-agent-executor
 /// </summary>
 [Trait("Feature", "opencode-agent-executor")]
 [Trait("Property", "11")]
 public class OpenCodeExceptionContainmentPropertyTests
 {
-    /// <summary>
-    /// Property 11 (containment case): For any non-OperationCanceledException thrown during
-    /// ExecuteAsync, the exception SHALL be caught and returned as an AgentResult with
-    /// ExitCode != 0 and descriptive error in OutputLines.
-    /// **Validates: Requirements 10.3**
-    /// </summary>
-    [Property(Arbitrary = [typeof(ExceptionContainmentArbitrary)], MaxTest = 20)]
-    public async Task AnyNonCancellationException_IsCaughtAndReturnedAsAgentResult(ThrowingExceptionOutcome outcome)
+    private static FakeContext ThrowingOn(string pathSuffix, Exception exception)
     {
-        // Arrange
-        var handler = new ThrowingHandler(outcome.ExceptionToThrow, throwOnSessionCreate: false);
-        var factory = new ThrowingClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, null);
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.Intercept = request =>
+            request.RequestUri!.AbsolutePath.EndsWith(pathSuffix, StringComparison.Ordinal) && request.Method == HttpMethod.Post
+                ? throw exception
+                : null;
+        return ctx;
+    }
 
-        var request = new AgentRequest
-        {
-            Prompt = "test prompt",
-            WorkspacePath = Path.GetTempPath(),
-            Timeout = TimeSpan.FromSeconds(30)
-        };
+    [Property(Arbitrary = [typeof(ExceptionContainmentArbitrary)], MaxTest = 20)]
+    public async Task AnyNonCancellationException_FromThePrompt_IsCaughtAndReturnedAsAgentResult(ThrowingExceptionOutcome outcome)
+    {
+        var ctx = ThrowingOn("/prompt", outcome.ExceptionToThrow);
 
-        // Act
-        var result = await provider.ExecuteAsync(request, CancellationToken.None);
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(timeout: TimeSpan.FromSeconds(30)), CancellationToken.None);
 
-        // Assert — exception is contained, not propagated
         Assert.NotEqual(ExitCodes.Success, result.ExitCode);
         Assert.NotEmpty(result.OutputLines);
     }
 
-    /// <summary>
-    /// Property 11 (containment on session create): For any non-OperationCanceledException
-    /// thrown during session creation, the exception SHALL be caught and returned as an
-    /// AgentResult with ExitCode != 0.
-    /// **Validates: Requirements 10.3**
-    /// </summary>
+    [Property(Arbitrary = [typeof(ExceptionContainmentArbitrary)], MaxTest = 20)]
+    public async Task AnyNonCancellationException_WhileWaiting_IsCaughtAndReturnedAsAgentResult(ThrowingExceptionOutcome outcome)
+    {
+        var ctx = ThrowingOn("/wait", outcome.ExceptionToThrow);
+
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(timeout: TimeSpan.FromSeconds(30)), CancellationToken.None);
+
+        Assert.NotEqual(ExitCodes.Success, result.ExitCode);
+        Assert.NotEmpty(result.OutputLines);
+    }
+
     [Property(Arbitrary = [typeof(ExceptionContainmentArbitrary)], MaxTest = 20)]
     public async Task AnyNonCancellationException_DuringSessionCreate_IsCaughtAndReturnedAsAgentResult(ThrowingExceptionOutcome outcome)
     {
-        // Arrange
-        var handler = new ThrowingHandler(outcome.ExceptionToThrow, throwOnSessionCreate: true);
-        var factory = new ThrowingClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, null);
+        var ctx = ThrowingOn("/api/session", outcome.ExceptionToThrow);
 
-        var request = new AgentRequest
-        {
-            Prompt = "test prompt",
-            WorkspacePath = Path.GetTempPath(),
-            Timeout = TimeSpan.FromSeconds(30)
-        };
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(timeout: TimeSpan.FromSeconds(30)), CancellationToken.None);
 
-        // Act
-        var result = await provider.ExecuteAsync(request, CancellationToken.None);
-
-        // Assert — exception is contained, not propagated
         Assert.NotEqual(ExitCodes.Success, result.ExitCode);
     }
 
-    /// <summary>
-    /// Property 11 (caller cancellation): OperationCanceledException from caller cancellation
-    /// SHALL propagate after best-effort abort.
-    /// **Validates: Requirements 3.10**
-    /// </summary>
-    [Property(Arbitrary = [typeof(ExceptionContainmentArbitrary)], MaxTest = 20)]
+    [Property(Arbitrary = [typeof(ExceptionContainmentArbitrary)], MaxTest = 10)]
     public async Task CallerCancellation_PropagatesOperationCanceledException(CallerCancellationOutcome outcome)
     {
-        // Arrange — the handler holds the message request open until the caller cancels
-        var handler = new CancellationTestHandler();
-        var factory = new ThrowingClientFactory(handler);
-        var provider = new OpenCodeAgentProvider(factory, null) { SseDrainWindow = TimeSpan.Zero };
-
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EnqueueRun(new FakeRun { Gate = new TaskCompletionSource() });
         using var cts = new CancellationTokenSource();
 
-        var request = new AgentRequest
-        {
-            Prompt = "test prompt",
-            WorkspacePath = Path.GetTempPath(),
-            Timeout = TimeSpan.FromMinutes(5) // long timeout so it doesn't interfere
-        };
-
-        var execution = provider.ExecuteAsync(request, cts.Token);
-
-        // Start the cancel delay only once the provider is blocked in the message request, so the
-        // cancel lands mid-request however slowly the runner schedules session setup. A fixed delay
-        // from the start raced a message request that completed on its own 5s later: on a starved
-        // CI runner the cancel callback ran after it (FsCheck: "No exception was thrown", DelayMs=2206).
-        var first = await Task.WhenAny(handler.MessageRequestStarted, execution).WaitAsync(TimeSpan.FromSeconds(60));
-        Assert.True(first == handler.MessageRequestStarted,
-            "ExecuteAsync finished before its message request reached the handler");
+        var execution = ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), cts.Token);
+        await OpenCodeSessionStatusTests.WaitUntilAsync(() => ctx.Server.Requests.Any(r => r.Path.EndsWith("/wait", StringComparison.Ordinal)));
         cts.CancelAfter(TimeSpan.FromMilliseconds(outcome.DelayBeforeCancelMs));
 
-        // Act & Assert — OperationCanceledException should propagate
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => execution);
     }
 }
 
-// ── Input models ────────────────────────────────────────────────────────────
-
-/// <summary>
-/// Represents an outcome where a specific exception type is thrown during ExecuteAsync.
-/// </summary>
 public sealed class ThrowingExceptionOutcome
 {
     public required Exception ExceptionToThrow { get; init; }
@@ -211,148 +160,3 @@ public static class ExceptionContainmentArbitrary
 
 // ── Custom handlers for exception testing ───────────────────────────────────
 
-/// <summary>
-/// A custom HttpMessageHandler that throws a specified exception when the message
-/// endpoint is called. Used for testing exception containment in ExecuteAsync.
-/// </summary>
-internal sealed class ThrowingHandler : HttpMessageHandler
-{
-    private readonly Exception _exceptionToThrow;
-    private readonly bool _throwOnSessionCreate;
-
-    public ThrowingHandler(Exception exceptionToThrow, bool throwOnSessionCreate)
-    {
-        _exceptionToThrow = exceptionToThrow;
-        _throwOnSessionCreate = throwOnSessionCreate;
-    }
-
-    protected override Task<HttpResponseMessage> SendAsync(
-        HttpRequestMessage request, CancellationToken cancellationToken)
-    {
-        var path = request.RequestUri?.PathAndQuery ?? string.Empty;
-
-        // Session creation
-        if (path == "/session" && request.Method == HttpMethod.Post)
-        {
-            if (_throwOnSessionCreate)
-            {
-                throw _exceptionToThrow;
-            }
-
-            var json = JsonSerializer.Serialize(
-                new CreateSessionResponse { Id = "test-session-001" },
-                OpenCodeJson.JsonOptions);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(json, Encoding.UTF8, "application/json")
-            });
-        }
-
-        // SSE endpoint — return empty response (won't be read since message throws)
-        if (path == "/event")
-        {
-            // Return a response that will be cancelled when SSE CTS fires
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(string.Empty)
-            });
-        }
-
-        // Message endpoint — throw the exception
-        if (path.Contains("/message"))
-        {
-            throw _exceptionToThrow;
-        }
-
-        // Abort endpoint — respond OK (best-effort abort)
-        if (path.Contains("/abort"))
-        {
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
-        }
-
-        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
-    }
-}
-
-/// <summary>
-/// A custom HttpMessageHandler that holds the message request open until the caller cancels.
-/// Used for testing OperationCanceledException propagation.
-/// </summary>
-internal sealed class CancellationTestHandler : HttpMessageHandler
-{
-    private readonly TaskCompletionSource _messageRequestStarted =
-        new(TaskCreationOptions.RunContinuationsAsynchronously);
-
-    /// <summary>Completes when the provider's message request reaches this handler.</summary>
-    public Task MessageRequestStarted => _messageRequestStarted.Task;
-
-    protected override async Task<HttpResponseMessage> SendAsync(
-        HttpRequestMessage request, CancellationToken cancellationToken)
-    {
-        var path = request.RequestUri?.PathAndQuery ?? string.Empty;
-
-        // Session creation — respond immediately
-        if (path == "/session" && request.Method == HttpMethod.Post)
-        {
-            var json = JsonSerializer.Serialize(
-                new CreateSessionResponse { Id = "test-session-001" },
-                OpenCodeJson.JsonOptions);
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(json, Encoding.UTF8, "application/json")
-            };
-        }
-
-        // SSE endpoint — stay open until cancelled
-        if (path == "/event")
-        {
-            try
-            {
-                await Task.Delay(Timeout.Infinite, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                // Expected
-            }
-            return new HttpResponseMessage(HttpStatusCode.OK);
-        }
-
-        // Message endpoint — only the caller's cancellation ends this request
-        if (path.Contains("/message"))
-        {
-            _messageRequestStarted.TrySetResult();
-            await Task.Delay(TimeSpan.FromMinutes(1), cancellationToken);
-            // Bounded so a regression fails the test instead of hanging the run.
-            throw new InvalidOperationException("Caller cancellation never reached the message request");
-        }
-
-        // Abort endpoint — respond immediately
-        if (path.Contains("/abort"))
-        {
-            return new HttpResponseMessage(HttpStatusCode.OK);
-        }
-
-        return new HttpResponseMessage(HttpStatusCode.NotFound);
-    }
-}
-
-/// <summary>
-/// A factory that creates HttpClients backed by a ThrowingHandler or CancellationTestHandler.
-/// </summary>
-internal sealed class ThrowingClientFactory : IHttpClientFactory
-{
-    private readonly HttpMessageHandler _handler;
-
-    public ThrowingClientFactory(HttpMessageHandler handler)
-    {
-        _handler = handler;
-    }
-
-    public HttpClient CreateClient(string name)
-    {
-        return new HttpClient(_handler, disposeHandler: false)
-        {
-            BaseAddress = new Uri(AgentDefaults.OpenCodeBaseUrl)
-        };
-    }
-}

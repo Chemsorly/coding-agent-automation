@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
@@ -14,24 +13,38 @@ using ILogger = Serilog.ILogger;
 namespace CodingAgent.Agent.OpenCode;
 
 /// <summary>
-/// Agent provider that communicates with an OpenCode server via localhost HTTP API.
+/// Agent provider that communicates with an OpenCode v2 server via its localhost HTTP API (<c>/api/...</c>).
 /// Does not spawn processes — uses IHttpClientFactory named client.
 /// </summary>
 /// <remarks>
+/// <para>
 /// Sessions: the first session started in a workspace is its main conversation, which
 /// <c>UseResume</c> continues; later fresh sessions are isolated calls (reviewers, review agents).
+/// </para>
+/// <para>
+/// A v2 prompt returns as soon as it is queued, and subagents run in background child sessions that wake their
+/// parent when they finish. A call therefore ends only once the session and every job it started have settled
+/// (<see cref="SettleAsync"/>); then the reply and its outcome are read from the session's messages.
+/// </para>
 /// </remarks>
 public sealed partial class OpenCodeAgentProvider : IAgentProvider
 {
     /// <summary>
-    /// Bounds every call besides the prompt itself (session create, abort, usage, replies): the client
-    /// has no timeout of its own, so that a long prompt is limited only by the request's timeout, and a
+    /// Bounds every call besides the wait for the agent itself (session create, interrupt, usage, replies): the
+    /// client has no timeout of its own, so that a long run is limited only by the request's timeout, and a
     /// wedged server must not hang a run or a kill.
     /// </summary>
     internal static readonly TimeSpan ControlCallTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>The message a question the agent asks is cancelled with: no one is there to answer it.</summary>
+    internal const string QuestionCancelMessage =
+        "No one can answer questions in this automated run. Decide yourself, state the assumption you made, and continue.";
+
     /// <summary>How long a live SSE reader gets for late events before teardown. Test seam.</summary>
     internal TimeSpan SseDrainWindow { get; set; } = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>How long the prompt waits for the event stream to connect, so its first events are not missed. Test seam.</summary>
+    internal TimeSpan SseConnectWait { get; set; } = TimeSpan.FromSeconds(5);
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger _logger;
@@ -41,13 +54,13 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     private readonly string? _lightEffort;
     private readonly Uri? _baseUrl;
 
-    /// <summary>Sessions with a call in progress, mapped to their workspace, so KillAsync can abort them all.</summary>
+    /// <summary>Sessions with a call in progress, mapped to their workspace, so KillAsync can stop them all.</summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _activeSessions = new(StringComparer.Ordinal);
     private long _lastOutputTimeTicks; // Interlocked access for DateTime
     private int _activeExecutionCount; // Tracks concurrent executions for correct IsExecuting
     private volatile string? _sessionStatus; // "idle", "busy", "retry"
-    private volatile string? _sessionStatusMessage; // Error/retry message from session.status event
-    private volatile string? _allSessionsSummary; // Cached summary from polling GET /session/status
+    private volatile string? _sessionStatusMessage; // Retry detail from session.retry.scheduled
+    private volatile string? _allSessionsSummary; // Cached summary of running sessions and background jobs
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Input, long Output, long Reasoning, long CacheRead, long CacheWrite, double Cost)> _lastSessionTokens = new();
 
     /// <summary>
@@ -74,24 +87,25 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     /// <inheritdoc />
     public string? LightModel => _lightModel;
 
-    /// <summary>The variant (OpenCode's effort) sent with every prompt; null for <c>auto</c>, which sends none.</summary>
+    /// <summary>The variant (OpenCode's effort) of every call's model; null for <c>auto</c>, which sets none.</summary>
     public string? Variant => _variant;
 
     /// <summary>
     /// The light tier's effort as the route names it; null when the route has none, so a light call uses
-    /// <see cref="Variant"/>. <c>auto</c> is a value: a light call then sends no variant.
+    /// <see cref="Variant"/>. <c>auto</c> is a value: a light call then sets no variant.
     /// </summary>
     public string? LightEffort => _lightEffort;
 
     /// <inheritdoc />
     /// <remarks>
-    /// OpenCode reads <c>~/.opencode/opencode.json</c> when it first serves a workspace (only the global
-    /// <c>~/.config/opencode</c> config is cached at startup), so servers written here before the
-    /// first call reach it. The agent's MCP config writer fills its <c>mcp</c> section.
+    /// OpenCode v2 reads the <c>.opencode</c> directories from a session's directory up to <c>/</c> when it first
+    /// serves that directory, so a config in the workspaces' parent directory (<see cref="AgentDefaults.OpenCodeConfigDirectory"/>)
+    /// reaches every workspace below it without touching the repository or the operator's
+    /// <c>~/.config/opencode/opencode.json</c>. The agent's MCP config writer fills its <c>mcp</c> section.
     /// </remarks>
-    public string McpConfigPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".opencode", "opencode.json");
+    public string McpConfigPath => AgentDefaults.OpenCodeConfigPath;
 
-    /// <summary>Test-only: overrides <see cref="McpConfigPath"/> to avoid reading the real user home directory.</summary>
+    /// <summary>Test-only: overrides <see cref="McpConfigPath"/> to avoid reading the real config directory.</summary>
     internal string? McpConfigPathOverride { get; set; }
 
     /// <inheritdoc />
@@ -102,18 +116,18 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
 
     /// <inheritdoc />
     /// <remarks>
-    /// Pipeline steering lives in <c>~/.opencode</c>, outside the workspace, so the repository's own
-    /// <c>AGENTS.md</c> is never touched. Listed is OpenCode's project config directory, whose new
-    /// files (e.g. the <c>.gitignore</c> OpenCode adds) are not committed.
+    /// Pipeline steering lives outside the workspace (<see cref="AgentDefaults.OpenCodeConfigDirectory"/>), so the
+    /// repository's own <c>AGENTS.md</c> is never touched. Listed is OpenCode's project config directory, whose new
+    /// files are not committed.
     /// </remarks>
     public IReadOnlyList<string> PipelineInjectedPaths { get; } = [".opencode"];
 
     /// <param name="httpClientFactory">Provides the named OpenCode client (Basic auth, base address).</param>
     /// <param name="logger">Logger; defaults to the static Serilog logger.</param>
-    /// <param name="model">Model in <c>provider/model</c> form, sent with every prompt; null or <c>auto</c> leaves it to the server.</param>
+    /// <param name="model">Model in <c>provider/model</c> form, set on every call's session; null or <c>auto</c> leaves it to the server.</param>
     /// <param name="baseUrl">Server address overriding the named client's; null keeps the client's.</param>
     /// <param name="lightModel">Model, in <c>provider/model</c> form, of a call that starts a fresh session and asks for the light tier; null uses <paramref name="model"/>.</param>
-    /// <param name="variant">The route's effort, sent as the prompt's <c>variant</c>; null, blank or <c>auto</c> sends none.</param>
+    /// <param name="variant">The route's effort, set as the model's <c>variant</c>; null, blank or <c>auto</c> sets none.</param>
     /// <param name="lightEffort">The route's light effort; null or blank uses <paramref name="variant"/> for a light call.</param>
     public OpenCodeAgentProvider(
         IHttpClientFactory httpClientFactory,
@@ -129,7 +143,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
         _logger = logger ?? Serilog.Log.Logger;
         _model = model;
         _lightModel = lightModel;
-        _variant = SendMessageRequest.VariantOf(variant);
+        _variant = OpenCodeModelRef.VariantOf(variant);
         _lightEffort = string.IsNullOrWhiteSpace(lightEffort) ? null : lightEffort.Trim();
         _baseUrl = string.IsNullOrWhiteSpace(baseUrl) ? null : new Uri(baseUrl);
     }
@@ -166,18 +180,18 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
         Interlocked.Increment(ref _activeExecutionCount);
         ResetExecutionState();
 
-        // Per-call SSE state (assistant messages seen, text already emitted): parallel calls must not share it.
+        // Per-call SSE state (session tree, assistant messages seen, text already emitted): parallel calls must not share it.
         var sseState = new SseCallState();
         var workspacePath = Path.GetFullPath(request.WorkspacePath);
 
         var pollCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var pollTask = PollAllSessionStatusesAsync(workspacePath, pollCts.Token);
+        var pollTask = PollAllSessionStatusesAsync(sseState, pollCts.Token);
         string? sessionId = null;
 
         try
         {
             // 1. Session selection — always create/resolve per workspace path (stateless)
-            sessionId = await ResolveSessionIdAsync(request, ct);
+            sessionId = await ResolveSessionIdAsync(request, workspacePath, ct);
             if (sessionId is null)
             {
                 return new AgentResult
@@ -190,31 +204,31 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             // Track for diagnostics/health only
             _lastKnownSessionId = sessionId;
             _activeSessions[sessionId] = workspacePath;
+            sseState.SetRoot(sessionId);
 
-            // 2. Timeout enforcement
+            // 2. Start the event reader (always — needed for permission auto-approval) and give it a moment to
+            //    connect: the prompt starts the agent at once, and events sent before the stream connects are lost.
             var sseCts = new CancellationTokenSource();
+            var sseTask = ConnectAndProcessSseAsync(sessionId, onOutputLine, sseCts.Token, sseState);
+            await sseState.WaitConnectedAsync(SseConnectWait, sseTask, ct);
 
-            // 3. Start SSE reader (always — needed for permission auto-approval)
-            var sseTask = ConnectAndProcessSseAsync(sessionId, onOutputLine, sseCts.Token, workspacePath, sseState);
-
-            // 4. Send message (synchronous — blocks until agent finishes)
+            // 3. Send the prompt and wait until the session and its background jobs have settled.
             AgentResult result;
             try
             {
-                result = await SendMessageWithTimeoutAsync(
-                    request, sessionId, workspacePath, sseState, onOutputLine, ct);
+                result = await PromptWithTimeoutAsync(request, sessionId, workspacePath, sseState, onOutputLine, ct);
             }
             catch (OperationCanceledException oce)
             {
-                // Abort on any cancellation: the server keeps running the turn after the client
-                // gives up, and would go on editing the workspace while the pipeline moves on.
+                // Stop on any cancellation: the server keeps running the session and its subagents after the
+                // client gives up, and would go on editing the workspace while the pipeline moves on.
                 // Use ct.IsCancellationRequested in the catch BODY rather than a when-filter to avoid
                 // the timing race where IsCancellationRequested is momentarily false when the exception
                 // is first caught but becomes true before the body executes.
-                await AbortBestEffortAsync(sessionId, workspacePath);
+                await StopSessionTreeAsync(sessionId);
                 if (ct.IsCancellationRequested)
                 {
-                    _ = await CaptureSessionTokenDeltaAsync(sessionId, workspacePath);
+                    _ = await CaptureSessionTokenDeltaAsync(sessionId, sseState);
                     throw; // finally block handles SSE cleanup
                 }
                 result = new AgentResult
@@ -245,9 +259,9 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             }
 
             // Capture token usage delta on all paths (success, timeout, error)
-            var (usage, cost) = await CaptureSessionTokenDeltaAsync(sessionId, workspacePath);
+            var (usage, cost) = await CaptureSessionTokenDeltaAsync(sessionId, sseState);
 
-            // Build MCP tool-call metrics from SSE state + GET /mcp server statuses
+            // Build MCP tool-call metrics from SSE state + GET /api/mcp server statuses
             var (toolCalls, unavailableMcpServers) = await BuildMcpMetricsAsync(sseState, workspacePath, request, ct);
 
             return new AgentResult
@@ -256,7 +270,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
                 OutputLines = result.OutputLines,
                 Usage = usage,
                 Cost = cost,
-                // Forward the error category set by HandleHttpErrorResponseAsync.
+                // Forward the error category set by HandleHttpErrorResponseAsync or ReadOutcomeAsync.
                 // Other result construction paths (timeout, exception) produce None by default,
                 // which is correct — they are not provider HTTP classification failures.
                 ErrorCategory = result.ErrorCategory,
@@ -296,11 +310,10 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     }
 
     /// <summary>
-    /// Sends the agent message with timeout enforcement and returns the result.
-    /// Builds message parts (text + optional images), posts to the session, and
-    /// processes the response. On timeout, aborts the session best-effort.
+    /// Sends the prompt with timeout enforcement, waits until the session tree has settled and returns the
+    /// outcome. On timeout, stops the session and its background jobs best-effort.
     /// </summary>
-    private async Task<AgentResult> SendMessageWithTimeoutAsync(
+    private async Task<AgentResult> PromptWithTimeoutAsync(
         AgentRequest request,
         string sessionId,
         string workspacePath,
@@ -312,36 +325,31 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             request.Timeout,
             async linkedCt =>
             {
-                using var client = CreateDirectoryClientForPath(workspacePath);
-
-                var parts = BuildTextPart(request.Prompt);
-                await AppendImagePartsAsync(parts, request.ImagePaths, linkedCt);
-
-                var messageRequest = new SendMessageRequest
+                using var client = CreateClient();
+                var prompt = new PromptRequest
                 {
-                    Parts = parts,
-                    // The configured provider/model, or the light tier's for a fresh session that asks for it; null
-                    // leaves it to the server's config.
-                    Model = OpenCodeModelRef.Parse(request.AppliesLightTier && _lightModel is not null ? _lightModel : _model),
-                    // The route's effort as the model's variant; a light call uses the light effort when the route has
-                    // one. EffortOverride (a fixed level) is not mapped: which variants exist depends on the model.
-                    Variant = request.AppliesLightTier && _lightEffort is not null
-                        ? SendMessageRequest.VariantOf(_lightEffort)
-                        : _variant
+                    Text = request.Prompt,
+                    Files = await BuildImageFilesAsync(request.ImagePaths, linkedCt)
                 };
 
-                _logger.Debug("POST /session/{SessionId}/message", sessionId);
-                var response = await client.PostAsJsonAsync(
-                    $"/session/{sessionId}/message", messageRequest, OpenCodeJson.JsonOptions, linkedCt);
+                _logger.Debug("POST /api/session/{SessionId}/prompt", sessionId);
+                using var response = await client.PostAsJsonAsync(
+                    $"/api/session/{sessionId}/prompt", prompt, OpenCodeJson.JsonOptions, linkedCt);
 
                 if (!response.IsSuccessStatusCode)
                     return await HandleHttpErrorResponseAsync(response, sessionId, workspacePath, onOutputLine);
 
-                return await ParseAndEmitResponseAsync(response, sseState, onOutputLine);
+                var accepted = await ReadDataAsync<PromptAccepted>(response, linkedCt);
+                // The server's clock, so the comparison with the session's run times is exact. Without it,
+                // anything that ran is accepted (0).
+                var promptTime = accepted?.Time?.Created ?? 0;
+
+                await SettleAsync(sessionId, promptTime, linkedCt);
+                return await ReadOutcomeAsync(sessionId, promptTime, sseState, onOutputLine, linkedCt);
             },
             async () =>
             {
-                await AbortBestEffortAsync(sessionId, workspacePath);
+                await StopSessionTreeAsync(sessionId);
                 return new AgentResult
                 {
                     ExitCode = ExitCodes.Timeout,
@@ -351,19 +359,16 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             ct);
     }
 
-    /// <summary>Builds the initial message parts list containing only the text prompt.</summary>
-    private static List<MessagePart> BuildTextPart(string prompt)
-        => [new() { Type = "text", Text = prompt }];
-
     /// <summary>
-    /// Appends image file parts to an existing parts list.
+    /// The images as prompt attachments (<c>data:</c> URLs); null when there are none.
     /// Failures per image are logged and skipped; processing continues with remaining images.
     /// </summary>
-    private async Task AppendImagePartsAsync(List<MessagePart> parts, IReadOnlyList<string>? imagePaths, CancellationToken ct)
+    private async Task<IReadOnlyList<PromptFile>?> BuildImageFilesAsync(IReadOnlyList<string>? imagePaths, CancellationToken ct)
     {
         if (imagePaths is not { Count: > 0 })
-            return;
+            return null;
 
+        var files = new List<PromptFile>();
         foreach (var imagePath in imagePaths)
         {
             try
@@ -379,24 +384,22 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
                     bytes = await File.ReadAllBytesAsync(imagePath, ct);
                 }
                 var mime = GetMimeFromExtension(Path.GetExtension(imagePath));
-                var base64 = Convert.ToBase64String(bytes);
-                parts.Add(new MessagePart
+                files.Add(new PromptFile
                 {
-                    Type = "file",
-                    Mime = mime,
-                    Url = $"data:{mime};base64,{base64}",
-                    Filename = Path.GetFileName(imagePath)
+                    Uri = $"data:{mime};base64,{Convert.ToBase64String(bytes)}",
+                    Name = Path.GetFileName(imagePath)
                 });
             }
             catch (Exception ex)
             {
-                _logger.Warning(ex, "Failed to encode image {Path} as file part", imagePath);
+                _logger.Warning(ex, "Failed to encode image {Path} as a prompt file", imagePath);
             }
         }
+        return files.Count > 0 ? files : null;
     }
 
     /// <summary>
-    /// Handles a non-success HTTP response from the message endpoint.
+    /// Handles a non-success HTTP response from the prompt endpoint.
     /// Evicts stale cached sessions on 404/410 and returns a failure result.
     /// </summary>
     private async Task<AgentResult> HandleHttpErrorResponseAsync(
@@ -428,10 +431,9 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             _ => AgentErrorCategory.None
         };
 
-        // Shown live as well, like a failed turn's error: an unknown model, for one, ends here with
-        // HTTP 500, and the run's output would otherwise end without a reason.
+        // Shown live as well, like a failed run's error: the output would otherwise end without a reason.
         var line = $"HTTP {(int)response.StatusCode}: {body[..Math.Min(body.Length, 1000)]}";
-        _logger.Warning("OpenCode message request failed: {Error}", line);
+        _logger.Warning("OpenCode prompt request failed: {Error}", line);
         onOutputLine?.Invoke(StripAnsiEscapes(line));
         return new AgentResult
         {
@@ -443,63 +445,78 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     }
 
     /// <summary>
-    /// Reads and parses the message HTTP response, emitting the text parts SSE did not already
-    /// stream. A turn that failed (bad key, quota, exhausted retries) still answers HTTP 200, with
-    /// the error on the assistant message.
+    /// Reads the call's reply (the text of the session's last assistant message) and its outcome (the last
+    /// <c>idle</c> message), emitting the text items the event stream did not already show. A run that failed
+    /// (bad key, quota, exhausted retries) ends with outcome <c>failed</c> and the error on both messages.
     /// </summary>
-    private async Task<AgentResult> ParseAndEmitResponseAsync(
-        HttpResponseMessage response, SseCallState sseState, Action<string>? onOutputLine)
+    private async Task<AgentResult> ReadOutcomeAsync(
+        string sessionId, long promptTime, SseCallState sseState, Action<string>? onOutputLine, CancellationToken ct)
     {
-        var json = await response.Content.ReadAsStringAsync(CancellationToken.None);
-        SendMessageResponse? messageResponse;
-        try
-        {
-            messageResponse = JsonSerializer.Deserialize<SendMessageResponse>(json, OpenCodeJson.JsonOptions);
-        }
-        catch (JsonException ex)
-        {
-            _logger.Debug(ex, "Malformed JSON response: {RawResponse}", json[..Math.Min(json.Length, 500)]);
-            return new AgentResult
-            {
-                ExitCode = ExitCodes.GeneralFailure,
-                OutputLines = [$"JSON parse error ({ex.GetType().Name}): {json[..Math.Min(json.Length, 500)]}"]
-            };
-        }
+        var assistant = await GetLatestMessageAsync(sessionId, "assistant", ct);
+        var idle = await GetLatestMessageAsync(sessionId, "idle", ct);
+        // Messages from before this call's prompt belong to an earlier call of a resumed session.
+        if (assistant?.Time?.Created < promptTime)
+            assistant = null;
+        if (idle?.Time?.Created < promptTime)
+            idle = null;
 
-        var textParts = messageResponse?.Parts
-            .Where(p => string.Equals(p.Type, "text", StringComparison.OrdinalIgnoreCase))
+        var texts = assistant?.Content
+            .Where(c => string.Equals(c.Type, "text", StringComparison.OrdinalIgnoreCase))
+            .Select(c => c.Text ?? string.Empty)
             .ToList() ?? [];
-        var outputLines = string.Join("\n", textParts.Select(p => p.Text ?? string.Empty))
+        var outputLines = string.Join("\n", texts)
             .ReplaceLineEndings("\n")
             .Split('\n')
             .Select(line => StripAnsiEscapes(line))
             .ToList();
 
-        // Dedup by part: emit only the text parts the SSE stream did not already show.
-        if (onOutputLine is not null)
+        // Dedup by text item: emit only the items the event stream did not already show.
+        if (onOutputLine is not null && assistant?.Id is { } messageId)
         {
-            foreach (var part in textParts.Where(p => p.Id is null || sseState.EmittedTextPartIds.TryAdd(p.Id, 0)))
+            for (var ordinal = 0; ordinal < texts.Count; ordinal++)
             {
-                foreach (var line in (part.Text ?? "").ReplaceLineEndings("\n").Split('\n').Where(l => !string.IsNullOrWhiteSpace(l)))
+                if (!sseState.EmittedTextItems.TryAdd(SseCallState.TextItemKey(messageId, ordinal), 0))
+                    continue;
+                foreach (var line in texts[ordinal].ReplaceLineEndings("\n").Split('\n').Where(l => !string.IsNullOrWhiteSpace(l)))
                     onOutputLine(StripAnsiEscapes(line));
             }
         }
 
-        if (messageResponse?.Info?.Error is { } error)
+        var error = idle?.Error ?? assistant?.Error;
+        if (error is not null || string.Equals(idle?.Outcome, "failed", StringComparison.Ordinal))
         {
-            var message = $"✖ OpenCode {error.Name ?? "error"}: {error.Data?.Message ?? "no message"}";
-            _logger.Warning("OpenCode turn failed: {Error}", message);
+            var message = $"✖ OpenCode {error?.Type ?? "error"}: {error?.Message ?? "no message"}";
+            _logger.Warning("OpenCode run failed: {Error}", message);
             onOutputLine?.Invoke(StripAnsiEscapes(message));
             outputLines.Add(message);
-            var errorCategory = ClassifyError(error);
+            var errorCategory = error is null ? AgentErrorCategory.None : ClassifyError(error);
             return new AgentResult
             {
                 ExitCode = ExitCodes.GeneralFailure,
                 OutputLines = outputLines,
                 ErrorCategory = errorCategory,
                 ProviderFailure = OpenCodeQuotaText.Failure(errorCategory,
-                    string.IsNullOrWhiteSpace(error.Data?.ResponseBody) ? message : $"{message} {error.Data.ResponseBody}")
+                    string.IsNullOrWhiteSpace(error?.Response?.Body) ? message : $"{message} {error.Response.Body}")
             };
+        }
+
+        if (idle is null)
+        {
+            // Every finished run ends with an idle message; without it the outcome cannot be told.
+            const string message = "✖ OpenCode run outcome unknown: the session's messages could not be read";
+            _logger.Warning("OpenCode session {SessionId}: {Error}", sessionId, message);
+            onOutputLine?.Invoke(message);
+            outputLines.Add(message);
+            return new AgentResult { ExitCode = ExitCodes.GeneralFailure, OutputLines = outputLines };
+        }
+
+        if (string.Equals(idle.Outcome, "interrupted", StringComparison.Ordinal))
+        {
+            // Someone else stopped the run (a kill from another call, a server shutdown): the work is not done.
+            const string message = "✖ OpenCode run was interrupted";
+            onOutputLine?.Invoke(message);
+            outputLines.Add(message);
+            return new AgentResult { ExitCode = ExitCodes.GeneralFailure, OutputLines = outputLines };
         }
 
         return new AgentResult
@@ -510,16 +527,19 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     }
 
     /// <summary>
-    /// Maps an OpenCode error on the assistant message to a provider-side failure category. Spec 056 req 5.4: the
-    /// message and the provider's response body are read for the quota codes and texts, not only the status code.
+    /// Maps an OpenCode error to a provider-side failure category. Spec 056 req 5.4: the message and the
+    /// provider's response body are read for the quota codes and texts, not only the status code.
     /// </summary>
     internal static AgentErrorCategory ClassifyError(OpenCodeError error)
     {
-        if (OpenCodeQuotaText.IsQuota(error.Data?.Message) || OpenCodeQuotaText.IsQuota(error.Data?.ResponseBody))
+        if (error.Type == "provider.quota"
+            || OpenCodeQuotaText.IsQuota(error.Message) || OpenCodeQuotaText.IsQuota(error.Response?.Body))
             return AgentErrorCategory.ProviderQuotaExhausted;
-        if (error.Name == "ProviderAuthError")
+        if (error.Type == "provider.auth")
             return AgentErrorCategory.PermanentAuthFailure;
-        return error.Data?.StatusCode switch
+        if (error.Type == "provider.rate-limit")
+            return AgentErrorCategory.ProviderRateLimit;
+        return error.Status switch
         {
             401 or 403 => AgentErrorCategory.PermanentAuthFailure,
             429 => AgentErrorCategory.ProviderRateLimit,
@@ -530,21 +550,16 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
 
     public async Task KillAsync()
     {
-        // Abort every session with a call in progress (isolated calls included), plus the workspace
+        // Stop every session with a call in progress (isolated calls included), plus the workspace
         // sessions and the last one used, in case a call is between requests.
-        var sessions = new Dictionary<string, string?>(StringComparer.Ordinal);
-        foreach (var (workspacePath, sessionId) in _sessionByWorkspace)
-            sessions[sessionId] = workspacePath;
+        var sessions = new HashSet<string>(_sessionByWorkspace.Values, StringComparer.Ordinal);
         if (_lastKnownSessionId is { } lastKnown)
-            sessions.TryAdd(lastKnown, null);
-        foreach (var (sessionId, workspacePath) in _activeSessions)
-            sessions[sessionId] = workspacePath;
+            sessions.Add(lastKnown);
+        foreach (var sessionId in _activeSessions.Keys)
+            sessions.Add(sessionId);
 
-        foreach (var (sessionId, workspacePath) in sessions)
-        {
-            _logger.Debug("POST /session/{SessionId}/abort", sessionId);
-            await AbortBestEffortAsync(sessionId, workspacePath);
-        }
+        foreach (var sessionId in sessions)
+            await StopSessionTreeAsync(sessionId);
     }
 
     public async Task ValidateAsync(CancellationToken ct)
@@ -552,13 +567,13 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
 
-        using var client = CreateDirectoryClient();
+        using var client = CreateClient();
         var serverUrl = client.BaseAddress?.ToString() ?? AgentDefaults.OpenCodeBaseUrl;
 
         try
         {
-            _logger.Debug("GET /global/health");
-            var response = await client.GetAsync("/global/health", timeoutCts.Token);
+            _logger.Debug("GET /api/info");
+            using var response = await client.GetAsync("/api/info", timeoutCts.Token);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -567,13 +582,11 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
                     $"OpenCode server at {serverUrl} returned unhealthy response: HTTP {(int)response.StatusCode} — {body[..Math.Min(body.Length, 500)]}");
             }
 
-            var json = await response.Content.ReadAsStringAsync(timeoutCts.Token);
-            var health = System.Text.Json.JsonSerializer.Deserialize<HealthResponse>(json, OpenCodeJson.JsonOptions);
-
-            if (health is not { Healthy: true })
+            if (await ReadServerVersionAsync(response, timeoutCts.Token) is null)
             {
+                // v2 serves its web app for any unknown path with HTTP 200, so a 200 alone proves nothing.
                 throw new InvalidOperationException(
-                    $"OpenCode server at {serverUrl} is not healthy: response indicates unhealthy state.");
+                    $"OpenCode server at {serverUrl} is not healthy: /api/info did not return the server info (not an OpenCode v2 server?).");
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -582,9 +595,6 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
         }
         catch (OperationCanceledException)
         {
-            // TODO (WARNING — Correctness): Sonar S6667 was reported here against _logger.Error(...). Verify in SonarCloud
-            // that the suppression on this line actually matches the flagged finding — Sonar sometimes reports Error-level
-            // calls differently to Warning-level ones and the NOSONAR may need to move if the rule is flagged on a different line.
             _logger.Error("OpenCode server at {ServerUrl} did not respond within 10 seconds (timeout)", serverUrl); // NOSONAR S6667 — expected timeout; the message says so
             throw new InvalidOperationException(
                 $"OpenCode server at {serverUrl} did not respond within 10 seconds (timeout).");
@@ -607,6 +617,23 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
         }
     }
 
+    /// <summary>
+    /// The server version of a <c>GET /api/info</c> response, or null when the body is not the v2 server info
+    /// (e.g. the web app's HTML that v2 serves for unknown paths, such as v1's <c>/global/health</c>).
+    /// </summary>
+    internal static async Task<string?> ReadServerVersionAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            var info = await response.Content.ReadFromJsonAsync<ServerInfoResponse>(OpenCodeJson.JsonOptions, ct);
+            return string.IsNullOrWhiteSpace(info?.Version) ? null : info.Version;
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     /// <inheritdoc />
     /// <remarks>The workspace's main conversation; the last session used when the workspace has none.</remarks>
     public Task<string?> GetLatestSessionIdAsync(WorkspacePath workspacePath, CancellationToken ct)
@@ -626,11 +653,10 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     // ── Internal helpers ────────────────────────────────────────────────
 
     /// <summary>
-    /// Creates an HttpClient without a workspace-specific directory header.
-    /// Used only for global operations (health check, session status polling).
-    /// For workspace-scoped operations, always use <see cref="CreateDirectoryClientForPath"/>.
+    /// Creates an HttpClient for the server. v2 routes need no directory header: a session's routes run in the
+    /// session's directory, and location-scoped routes take <see cref="LocationQuery"/>.
     /// </summary>
-    private HttpClient CreateDirectoryClient()
+    private HttpClient CreateClient()
     {
         var client = _httpClientFactory.CreateClient(AgentDefaults.OpenCodeHttpClientName);
         if (_baseUrl is not null)
@@ -638,78 +664,70 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
         return client;
     }
 
-    /// <summary>
-    /// Creates an HttpClient with the x-opencode-directory header set to an explicit path. OpenCode
-    /// keeps one instance per directory: sessions, events, status and config are all scoped by it.
-    /// </summary>
-    private HttpClient CreateDirectoryClientForPath(string absoluteWorkspacePath)
-    {
-        var client = CreateDirectoryClient();
-        client.DefaultRequestHeaders.Add("x-opencode-directory", absoluteWorkspacePath);
-        return client;
-    }
+    /// <summary>The <c>location[directory]</c> query of a location-scoped route.</summary>
+    internal static string LocationQuery(string directory) =>
+        "location%5Bdirectory%5D=" + Uri.EscapeDataString(directory);
 
-    private async Task AbortBestEffortAsync(string sessionId, string? workspacePath = null)
+    /// <summary>Reads the <c>data</c> of a v2 response; null when the body is not the expected shape.</summary>
+    private static async Task<T?> ReadDataAsync<T>(HttpResponseMessage response, CancellationToken ct)
     {
         try
         {
-            using var client = workspacePath is not null
-                ? CreateDirectoryClientForPath(workspacePath)
-                : CreateDirectoryClient();
-            using var timeout = new CancellationTokenSource(ControlCallTimeout);
-            await client.PostAsync($"/session/{sessionId}/abort", null, timeout.Token);
+            var envelope = await response.Content.ReadFromJsonAsync<OpenCodeData<T>>(OpenCodeJson.JsonOptions, ct);
+            return envelope is null ? default : envelope.Data;
         }
-        catch (Exception ex)
+        catch (JsonException)
         {
-            _logger.Warning(ex, "Best-effort abort failed for session {SessionId}", sessionId);
+            return default;
         }
     }
 
+    /// <summary>The newest message of <paramref name="type"/> in the session; null when there is none or the read fails.</summary>
+    private async Task<SessionMessage?> GetLatestMessageAsync(string sessionId, string type, CancellationToken ct)
+    {
+        using var client = CreateClient();
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(ControlCallTimeout);
+        using var response = await client.GetAsync($"/api/session/{sessionId}/message?type={type}&limit=1&order=desc", timeout.Token);
+        if (!response.IsSuccessStatusCode)
+        {
+            _logger.Warning("GET /api/session/{SessionId}/message?type={Type} returned HTTP {Status}", sessionId, type, (int)response.StatusCode);
+            return null;
+        }
+        return (await ReadDataAsync<List<SessionMessage>>(response, timeout.Token))?.FirstOrDefault();
+    }
+
     /// <summary>
-    /// Queries the session for token usage, computes the delta from last known values,
+    /// Queries the call's sessions for token usage, computes the delta from last known values,
     /// logs it, and returns the delta as (TokenUsage?, decimal? Cost).
     /// Best-effort — failures return (null, null).
     /// </summary>
-    private async Task<(TokenUsage? Usage, decimal? Cost)> CaptureSessionTokenDeltaAsync(string sessionId, string? workspacePath = null)
+    /// <remarks>
+    /// Usage is read per session and only the call's own session is counted today: OpenCode adds a session's
+    /// usage to that session alone, so a subagent's tokens and cost stay on its child session
+    /// (<see cref="SseCallState.ChildSessionIds"/>). Counting them is the place to extend <see cref="UsageSessionIds"/>.
+    /// </remarks>
+    private async Task<(TokenUsage? Usage, decimal? Cost)> CaptureSessionTokenDeltaAsync(string sessionId, SseCallState state)
     {
         try
         {
-            using var client = workspacePath is not null
-                ? CreateDirectoryClientForPath(workspacePath)
-                : CreateDirectoryClient();
-            using var timeout = new CancellationTokenSource(ControlCallTimeout);
-            var response = await client.GetAsync($"/session/{sessionId}", timeout.Token);
-            if (!response.IsSuccessStatusCode) return (null, null);
-
-            var json = await response.Content.ReadAsStringAsync(timeout.Token);
-            var session = System.Text.Json.JsonSerializer.Deserialize<SessionDetailResponse>(json, OpenCodeJson.JsonOptions);
-            if (session?.Tokens is null) return (null, null);
-
-            var t = session.Tokens;
-            var currentInput = t.Input;
-            var currentOutput = t.Output;
-            var currentReasoning = t.Reasoning;
-            var currentCacheRead = t.Cache?.Read ?? 0;
-            var currentCacheWrite = t.Cache?.Write ?? 0;
-            var currentCost = session.Cost;
-
-            // Compute delta from last known values
-            long deltaInput = currentInput, deltaOutput = currentOutput, deltaReasoning = currentReasoning;
-            long deltaCacheRead = currentCacheRead, deltaCacheWrite = currentCacheWrite;
-            double deltaCost = currentCost;
-
-            if (_lastSessionTokens.TryGetValue(sessionId, out var last))
+            long deltaInput = 0, deltaOutput = 0, deltaReasoning = 0, deltaCacheRead = 0, deltaCacheWrite = 0;
+            double deltaCost = 0;
+            var any = false;
+            foreach (var id in UsageSessionIds(sessionId))
             {
-                deltaInput = currentInput - last.Input;
-                deltaOutput = currentOutput - last.Output;
-                deltaReasoning = currentReasoning - last.Reasoning;
-                deltaCacheRead = currentCacheRead - last.CacheRead;
-                deltaCacheWrite = currentCacheWrite - last.CacheWrite;
-                deltaCost = currentCost - last.Cost;
+                if (await ReadSessionUsageDeltaAsync(id) is not { } delta)
+                    continue;
+                any = true;
+                deltaInput += delta.Input;
+                deltaOutput += delta.Output;
+                deltaReasoning += delta.Reasoning;
+                deltaCacheRead += delta.CacheRead;
+                deltaCacheWrite += delta.CacheWrite;
+                deltaCost += delta.Cost;
             }
-
-            // Store current cumulative values for next delta calculation
-            _lastSessionTokens[sessionId] = (currentInput, currentOutput, currentReasoning, currentCacheRead, currentCacheWrite, currentCost);
+            if (!any)
+                return (null, null);
 
             var usage = new TokenUsage
             {
@@ -724,9 +742,9 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             decimal? cost = deltaCost > 0 ? (decimal)deltaCost : null;
 
             _logger.Information(
-                "Session {SessionId} token delta: input={Input}, output={Output}, reasoning={Reasoning}, cache_read={CacheRead}, cache_write={CacheWrite}, total={Total}, cost=${Cost:F4}",
+                "Session {SessionId} token delta: input={Input}, output={Output}, reasoning={Reasoning}, cache_read={CacheRead}, cache_write={CacheWrite}, total={Total}, cost=${Cost:F4}, child sessions not counted={ChildSessions}",
                 sessionId, deltaInput, deltaOutput, deltaReasoning, deltaCacheRead, deltaCacheWrite,
-                usage.TotalTokens, deltaCost);
+                usage.TotalTokens, deltaCost, state.ChildSessionIds.Count);
 
             return (usage, cost);
         }
@@ -735,6 +753,34 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             _logger.Debug(ex, "Failed to capture token delta for session {SessionId}", sessionId);
             return (null, null);
         }
+    }
+
+    /// <summary>
+    /// The sessions whose usage a call reports: the call's own session. The call's child sessions
+    /// (<see cref="SseCallState.ChildSessionIds"/>) are not counted yet.
+    /// </summary>
+    private static string[] UsageSessionIds(string sessionId) => [sessionId];
+
+    /// <summary>
+    /// One session's usage since the last read (cumulative totals from <c>GET /api/session/:id</c> minus the totals
+    /// stored at the last read), or null when the session cannot be read.
+    /// </summary>
+    private async Task<(long Input, long Output, long Reasoning, long CacheRead, long CacheWrite, double Cost)?> ReadSessionUsageDeltaAsync(string sessionId)
+    {
+        using var client = CreateClient();
+        using var timeout = new CancellationTokenSource(ControlCallTimeout);
+        using var response = await client.GetAsync($"/api/session/{sessionId}", timeout.Token);
+        if (!response.IsSuccessStatusCode) return null;
+
+        var session = await ReadDataAsync<SessionInfo>(response, timeout.Token);
+        if (session?.Tokens is not { } t) return null;
+
+        var current = (t.Input, t.Output, t.Reasoning, t.Cache?.Read ?? 0, t.Cache?.Write ?? 0, session.Cost);
+        var last = _lastSessionTokens.TryGetValue(sessionId, out var stored) ? stored : default;
+        // Store current cumulative values for next delta calculation
+        _lastSessionTokens[sessionId] = current;
+        return (current.Item1 - last.Input, current.Item2 - last.Output, current.Item3 - last.Reasoning,
+            current.Item4 - last.CacheRead, current.Item5 - last.CacheWrite, current.Item6 - last.Cost);
     }
 
     /// <summary>
@@ -750,7 +796,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     }
 
     /// <summary>
-    /// Maps a file extension to its MIME type for image file parts.
+    /// Maps a file extension to its MIME type for image attachments.
     /// </summary>
     internal static string GetMimeFromExtension(string extension) => extension.ToLowerInvariant() switch
     {
@@ -763,41 +809,36 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
 
     // ── MCP tool call tracking ────────────────────────────────────────────
 
-    /// <summary>Deserializes one entry from the GET /mcp response object.</summary>
-    private sealed record McpServerStatusEntry
-    {
-        [JsonPropertyName("status")]
-        public string? Status { get; init; }
-    }
-
     /// <summary>
-    /// Calls <c>GET /mcp</c> on the workspace-scoped OpenCode instance and returns
+    /// Calls <c>GET /api/mcp</c> for the workspace's location and returns
     /// a <c>name → status</c> dictionary, or null on failure.
     /// </summary>
     private async Task<IReadOnlyDictionary<string, string>?> GetMcpStatusAsync(string workspacePath, CancellationToken ct)
     {
         try
         {
-            using var client = CreateDirectoryClientForPath(workspacePath);
+            using var client = CreateClient();
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(5));
 
-            using var response = await client.GetAsync("/mcp", timeoutCts.Token);
+            using var response = await client.GetAsync($"/api/mcp?{LocationQuery(workspacePath)}", timeoutCts.Token);
             if (!response.IsSuccessStatusCode)
             {
-                _logger.Debug("GET /mcp returned HTTP {Status}", (int)response.StatusCode);
+                _logger.Debug("GET /api/mcp returned HTTP {Status}", (int)response.StatusCode);
                 return null;
             }
 
-            var json = await response.Content.ReadAsStringAsync(timeoutCts.Token);
-            var entries = JsonSerializer.Deserialize<Dictionary<string, McpServerStatusEntry>>(json, OpenCodeJson.JsonOptions);
+            var entries = await ReadDataAsync<List<McpServerEntry>>(response, timeoutCts.Token);
             if (entries is null)
             {
-                _logger.Debug("GET /mcp returned null after deserialization");
+                _logger.Debug("GET /api/mcp returned no server list");
                 return null;
             }
 
-            return entries.ToDictionary(kv => kv.Key, kv => kv.Value.Status ?? "", StringComparer.Ordinal);
+            return entries
+                .Where(e => !string.IsNullOrEmpty(e.Name))
+                .GroupBy(e => e.Name!, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First().Status?.Status ?? "", StringComparer.Ordinal);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -805,7 +846,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
         }
         catch (Exception ex)
         {
-            _logger.Debug(ex, "GET /mcp failed");
+            _logger.Debug(ex, "GET /api/mcp failed");
             return null;
         }
     }
@@ -817,7 +858,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     private async Task<(IReadOnlyDictionary<string, McpCallCounts>? ToolCalls, IReadOnlyDictionary<string, string>? UnavailableMcpServers)>
         BuildMcpMetricsAsync(SseCallState sseState, string workspacePath, AgentRequest request, CancellationToken ct)
     {
-        // --- server names from GET /mcp (primary) or config-file fallback ---
+        // --- server names from GET /api/mcp (primary) or config-file fallback ---
         var mcpStatus = await GetMcpStatusAsync(workspacePath, ct);
         var serverNames = ResolveServerNames(mcpStatus);
 
@@ -832,12 +873,15 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
 
     private IEnumerable<string> ResolveServerNames(IReadOnlyDictionary<string, string>? mcpStatus)
     {
-        if (mcpStatus is not null)
+        if (mcpStatus is { Count: > 0 })
             return mcpStatus.Keys;
 
         var configNames = TryReadConfigFileServerNames(McpConfigPathOverride ?? McpConfigPath);
         if (configNames is not null)
             return configNames;
+
+        if (mcpStatus is not null)
+            return mcpStatus.Keys;
 
         _logger.Warning("OpenCode MCP server names unavailable; MCP calls of this invocation are not counted");
         return [];
@@ -846,10 +890,11 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     private Dictionary<string, McpCallCounts>? BuildToolCalls(
         SseCallState sseState, IEnumerable<string> serverNames, AgentRequest request)
     {
+        var names = serverNames.ToList();
         Dictionary<string, McpCallCounts>? toolCalls = null;
         foreach (var (callId, toolName) in sseState.ToolCallNames)
         {
-            var key = ToolKey(toolName, serverNames);
+            var key = ToolKey(toolName, names);
             if (key is null)
                 continue;
 
@@ -911,8 +956,8 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     }
 
     /// <summary>
-    /// Reads the MCP server names from the provider's own config file.
-    /// Returns the keys of the <c>mcp</c> object, or null if the file cannot be read or parsed.
+    /// Reads the MCP server names from the provider's own config file: the keys of <c>mcp.servers</c> (v2 shape) or,
+    /// in a v1-shaped file, of <c>mcp</c>. Null if the file cannot be read or parsed.
     /// Never logs the file contents (it holds MCP credentials).
     /// </summary>
     private static List<string>? TryReadConfigFileServerNames(string configPath)
@@ -920,8 +965,9 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
         try
         {
             var content = File.ReadAllText(configPath);
-            var node = JsonNode.Parse(content);
-            var mcpObject = node?["mcp"]?.AsObject();
+            var mcpObject = JsonNode.Parse(content)?["mcp"]?.AsObject();
+            if (mcpObject?["servers"] is JsonObject servers)
+                return servers.Select(kv => kv.Key).ToList();
             return mcpObject?.Select(kv => kv.Key).ToList();
         }
         catch
@@ -933,7 +979,8 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     /// <summary>
     /// Maps an OpenCode tool name to a <c>server/tool</c> key using the provided server names.
     /// Returns <c>web/fetch</c> for <c>webfetch</c>, <c>web/search</c> for <c>websearch</c>,
-    /// or tries the server names (longest sanitized prefix first) for MCP tool calls.
+    /// or tries the server names (longest sanitized prefix first) for MCP tool calls: <c>server_tool</c> as a direct
+    /// tool, <c>server.tool</c> (or <c>tools.server.tool</c>) as a call Code Mode's <c>execute</c> made.
     /// Returns null for unrecognised built-in tools.
     /// </summary>
     internal static string? ToolKey(string tool, IEnumerable<string> serverNames)
@@ -943,17 +990,21 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
         if (string.Equals(tool, "websearch", StringComparison.Ordinal))
             return McpToolKeys.WebSearch;
 
+        var name = tool.StartsWith("tools.", StringComparison.Ordinal) ? tool["tools.".Length..] : tool;
+
         // Build (sanitizedName, originalName) pairs sorted by sanitized length descending (longest match wins)
         var pairs = serverNames
-            .Select(name => (sanitized: SanitizeServerNameRegex().Replace(name, "_"), original: name))
+            .Select(serverName => (sanitized: SanitizeServerNameRegex().Replace(serverName, "_"), original: serverName))
             .OrderByDescending(p => p.sanitized.Length)
             .ToList();
 
         foreach (var (sanitized, original) in pairs)
         {
-            var prefix = sanitized + "_";
-            if (tool.StartsWith(prefix, StringComparison.Ordinal) && tool.Length > prefix.Length)
-                return McpToolKeys.Of(original, tool[prefix.Length..]);
+            foreach (var prefix in new[] { sanitized + "_", sanitized + ".", sanitized.Replace('-', '_') + "." })
+            {
+                if (name.StartsWith(prefix, StringComparison.Ordinal) && name.Length > prefix.Length)
+                    return McpToolKeys.Of(original, name[prefix.Length..]);
+            }
         }
 
         return null;

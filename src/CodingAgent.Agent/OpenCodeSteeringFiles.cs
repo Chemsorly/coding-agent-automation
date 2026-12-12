@@ -4,9 +4,10 @@ namespace CodingAgent.Agent;
 
 /// <summary>
 /// Writes pipeline steering for OpenCode outside the workspace, the way <see cref="ClaudeSteeringFiles"/>
-/// does for Claude Code: <c>~/.opencode/pipeline-project.md</c> and <c>pipeline-repo.md</c>, listed
-/// under <c>instructions</c> in <c>~/.opencode/opencode.json</c>. OpenCode reads that list when it first
-/// serves a workspace and the files into every turn's system prompt. The repository's own
+/// does for Claude Code: <c>pipeline-project.md</c> and <c>pipeline-repo.md</c> in the pipeline's OpenCode config
+/// directory (<see cref="Pipeline.AgentDefaults.OpenCodeConfigDirectory"/>, the parent of every workspace), listed
+/// under <c>instructions</c> in its <c>opencode.json</c>. OpenCode reads that list when it first serves a workspace
+/// below it and the files into every turn's system prompt, subagents' included. The repository's own
 /// <c>AGENTS.md</c> is left untouched, so a run's edits to it are committed like any other.
 /// </summary>
 internal static class OpenCodeSteeringFiles
@@ -16,9 +17,8 @@ internal static class OpenCodeSteeringFiles
     internal const string BrainFileName = "pipeline-brain.md";
     internal const string ConfigFileName = "opencode.json";
 
-    /// <summary><c>~/.opencode</c> of the user the agent runs as.</summary>
-    internal static string DefaultDirectory =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".opencode");
+    /// <summary>The pipeline's OpenCode config directory, <see cref="Pipeline.AgentDefaults.OpenCodeConfigDirectory"/>.</summary>
+    internal static string DefaultDirectory => Pipeline.AgentDefaults.OpenCodeConfigDirectory;
 
     /// <summary>
     /// Deletes the pipeline's steering files left by an earlier job, writes the given content, and makes
