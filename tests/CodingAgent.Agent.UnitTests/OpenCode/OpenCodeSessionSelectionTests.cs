@@ -1,337 +1,118 @@
 using System.Net;
+using AwesomeAssertions;
 using CodingAgent.Agent.OpenCode;
-using CodingAgent.Pipeline.Models;
 using KiroCliLib.Core;
 
 namespace CodingAgent.Agent.UnitTests.OpenCode;
 
 /// <summary>
-/// Example-based tests for session selection logic (Property 3).
-/// Implements the decision table covering all 5 combinations of
-/// UseResume × ResumeSessionId × existing session state.
-/// Feature: opencode-agent-executor
+/// Which session a call prompts (Property 3): an explicit <c>ResumeSessionId</c>, the workspace's main session for
+/// <c>UseResume</c>, or a fresh one.
 /// </summary>
 [Trait("Feature", "opencode-agent-executor")]
 [Trait("Property", "3")]
 public class OpenCodeSessionSelectionTests
 {
-    /// <summary>
-    /// When ResumeSessionId is provided, it takes precedence regardless of UseResume or existing session.
-    /// **Validates: Requirements 1.5, 1.6, 11.3**
-    /// </summary>
+    private static IEnumerable<string> PromptPaths(FakeContext ctx) =>
+        ctx.Server.Requests.Where(r => r.Path.EndsWith("/prompt", StringComparison.Ordinal)).Select(r => r.Path);
+
+    private static int Creates(FakeContext ctx) =>
+        ctx.Server.Requests.Count(r => r.Method == HttpMethod.Post && r.Path == "/api/session");
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task ResumeSessionId_Provided_UsesProvidedId_RegardlessOfUseResume(bool useResume)
     {
-        // Arrange
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        var explicitSessionId = "explicit-session-abc";
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(workspacePath: "/other"), CancellationToken.None);
 
-        // Use URL pattern for message response to avoid SSE consuming it from FIFO queue
-        var messageResponse = new SendMessageResponse
-        {
-            Parts = [new MessagePart { Type = "text", Text = "response text" }]
-        };
-        ctx.Handler.ForUrlPattern($"/session/{explicitSessionId}/message", messageResponse);
+        var result = await ctx.Provider.ExecuteAsync(
+            OpenCodeTestHelpers.CreateRequest(useResume: useResume, resumeSessionId: "ses_1"), CancellationToken.None);
 
-        var request = OpenCodeTestHelpers.CreateRequest(
-            prompt: "test",
-            useResume: useResume,
-            resumeSessionId: explicitSessionId);
-
-        // Act
-        var result = await ctx.Provider.ExecuteAsync(request, CancellationToken.None);
-
-        // Assert
-        Assert.Equal(ExitCodes.Success, result.ExitCode);
-
-        // Verify the POST was made to the explicit session ID
-        var messageRequest = ctx.Handler.Requests
-            .FirstOrDefault(r => r.Method == HttpMethod.Post && r.Path.Contains("/message"));
-        Assert.NotNull(messageRequest);
-        Assert.Contains(explicitSessionId, messageRequest.Path);
+        result.ExitCode.Should().Be(ExitCodes.Success);
+        PromptPaths(ctx).Should().Equal("/api/session/ses_1/prompt", "/api/session/ses_1/prompt");
+        Creates(ctx).Should().Be(1);
     }
 
-    /// <summary>
-    /// When UseResume=true, ResumeSessionId=null, and an existing session exists,
-    /// the provider reuses the existing session (no new session creation).
-    /// **Validates: Requirements 1.5, 1.6, 11.3**
-    /// </summary>
     [Fact]
     public async Task UseResume_True_ExistingSession_ReusesExistingSession()
     {
-        // Arrange
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        var existingSessionId = "existing-session-001";
+        var ctx = OpenCodeTestHelpers.CreateFake();
 
-        // First call: create a session to establish _currentSessionId
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler, existingSessionId);
-        ctx.Handler.ForUrlPattern("/session/.+/message", new SendMessageResponse
-        {
-            Parts = [new MessagePart { Type = "text", Text = "first response" }]
-        });
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: false), CancellationToken.None);
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: true), CancellationToken.None);
 
-        var firstRequest = OpenCodeTestHelpers.CreateRequest(prompt: "first", useResume: false);
-        await ctx.Provider.ExecuteAsync(firstRequest, CancellationToken.None);
-
-        // Second call: UseResume=true should reuse the existing session
-        ctx.Handler.ForUrlPattern("/session/.+/message", new SendMessageResponse
-        {
-            Parts = [new MessagePart { Type = "text", Text = "second response" }]
-        });
-
-        var secondRequest = OpenCodeTestHelpers.CreateRequest(prompt: "second", useResume: true);
-
-        // Act
-        var result = await ctx.Provider.ExecuteAsync(secondRequest, CancellationToken.None);
-
-        // Assert
-        Assert.Equal(ExitCodes.Success, result.ExitCode);
-
-        // Verify the second POST was made to the existing session ID (not a new one)
-        var messageRequests = ctx.Handler.Requests
-            .Where(r => r.Method == HttpMethod.Post && r.Path.Contains("/message"))
-            .ToList();
-        Assert.Equal(2, messageRequests.Count);
-        Assert.Contains(existingSessionId, messageRequests[1].Path);
-
-        // Verify no second session creation occurred
-        var sessionCreateRequests = ctx.Handler.Requests
-            .Where(r => r.Method == HttpMethod.Post && r.Path == "/session")
-            .ToList();
-        Assert.Single(sessionCreateRequests);
+        PromptPaths(ctx).Should().Equal("/api/session/ses_1/prompt", "/api/session/ses_1/prompt");
+        (await ctx.Provider.GetLatestSessionIdAsync(Path.GetTempPath(), CancellationToken.None)).Should().Be("ses_1");
     }
 
-    /// <summary>
-    /// When UseResume=true, ResumeSessionId=null, and no existing session exists,
-    /// the provider creates a new session.
-    /// **Validates: Requirements 1.5, 1.6, 11.3**
-    /// </summary>
     [Fact]
     public async Task UseResume_True_NoExistingSession_CreatesNewSession()
     {
-        // Arrange
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        var newSessionId = "new-session-from-resume";
+        var ctx = OpenCodeTestHelpers.CreateFake();
 
-        // Enqueue session creation (since no existing session)
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler, newSessionId);
-        // Use URL pattern for message response
-        ctx.Handler.ForUrlPattern("/session/.+/message", new SendMessageResponse
-        {
-            Parts = [new MessagePart { Type = "text", Text = "response" }]
-        });
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: true), CancellationToken.None);
 
-        var request = OpenCodeTestHelpers.CreateRequest(prompt: "test", useResume: true);
-
-        // Act
-        var result = await ctx.Provider.ExecuteAsync(request, CancellationToken.None);
-
-        // Assert
-        Assert.Equal(ExitCodes.Success, result.ExitCode);
-
-        // Verify a session was created (POST /session)
-        var sessionCreateRequest = ctx.Handler.Requests
-            .FirstOrDefault(r => r.Method == HttpMethod.Post && r.Path == "/session");
-        Assert.NotNull(sessionCreateRequest);
-
-        // Verify the message was sent to the new session
-        var messageRequest = ctx.Handler.Requests
-            .FirstOrDefault(r => r.Method == HttpMethod.Post && r.Path.Contains("/message"));
-        Assert.NotNull(messageRequest);
-        Assert.Contains(newSessionId, messageRequest.Path);
+        Creates(ctx).Should().Be(1);
+        PromptPaths(ctx).Should().Equal("/api/session/ses_1/prompt");
     }
 
-    /// <summary>
-    /// When UseResume=false, ResumeSessionId=null, and an existing session exists,
-    /// the provider calls EnsureSessionAsync which validates the existing session.
-    /// If validation returns 404, a new session is created (discards old).
-    /// **Validates: Requirements 1.5, 1.6, 11.3**
-    /// </summary>
     [Fact]
-    public async Task UseResume_False_ExistingSession_CreatesNewSession_DiscardsOld()
+    public async Task UseResume_False_ExistingSession_CreatesNewSession_KeepsTheMainOne()
     {
-        // Arrange
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        var firstSessionId = "old-session-001";
-        var secondSessionId = "new-session-002";
+        var ctx = OpenCodeTestHelpers.CreateFake();
 
-        // First call: create a session to establish _currentSessionId
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler, firstSessionId);
-        ctx.Handler.ForUrlPattern("/session/.+/message", new SendMessageResponse
-        {
-            Parts = [new MessagePart { Type = "text", Text = "first response" }]
-        });
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
 
-        var firstRequest = OpenCodeTestHelpers.CreateRequest(prompt: "first", useResume: false);
-        await ctx.Provider.ExecuteAsync(firstRequest, CancellationToken.None);
-
-        // Second call: UseResume=false discards _currentSessionId before calling EnsureSessionAsync,
-        // so no validation GET occurs — it goes straight to creating a new session.
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler, secondSessionId);
-        ctx.Handler.ForUrlPattern("/session/.+/message", new SendMessageResponse
-        {
-            Parts = [new MessagePart { Type = "text", Text = "second response" }]
-        });
-
-        var secondRequest = OpenCodeTestHelpers.CreateRequest(prompt: "second", useResume: false);
-
-        // Act
-        var result = await ctx.Provider.ExecuteAsync(secondRequest, CancellationToken.None);
-
-        // Assert
-        Assert.Equal(ExitCodes.Success, result.ExitCode);
-
-        // Verify a new session was created (second POST /session)
-        var sessionCreateRequests = ctx.Handler.Requests
-            .Where(r => r.Method == HttpMethod.Post && r.Path == "/session")
-            .ToList();
-        Assert.Equal(2, sessionCreateRequests.Count);
-
-        // Verify the second message was sent to the NEW session ID
-        var messageRequests = ctx.Handler.Requests
-            .Where(r => r.Method == HttpMethod.Post && r.Path.Contains("/message"))
-            .ToList();
-        Assert.Equal(2, messageRequests.Count);
-        Assert.Contains(secondSessionId, messageRequests[1].Path);
+        PromptPaths(ctx).Should().Equal("/api/session/ses_1/prompt", "/api/session/ses_2/prompt");
+        (await ctx.Provider.GetLatestSessionIdAsync(Path.GetTempPath(), CancellationToken.None)).Should().Be("ses_1",
+            "an isolated call does not replace the workspace's main conversation");
     }
 
-    /// <summary>
-    /// When UseResume=false, ResumeSessionId=null, and no existing session exists,
-    /// the provider creates a new session.
-    /// **Validates: Requirements 1.5, 1.6, 11.3**
-    /// </summary>
-    [Fact]
-    public async Task UseResume_False_NoExistingSession_CreatesNewSession()
-    {
-        // Arrange
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        var newSessionId = "brand-new-session";
-
-        // Enqueue session creation
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler, newSessionId);
-        // Use URL pattern for message response
-        ctx.Handler.ForUrlPattern("/session/.+/message", new SendMessageResponse
-        {
-            Parts = [new MessagePart { Type = "text", Text = "response" }]
-        });
-
-        var request = OpenCodeTestHelpers.CreateRequest(prompt: "test", useResume: false);
-
-        // Act
-        var result = await ctx.Provider.ExecuteAsync(request, CancellationToken.None);
-
-        // Assert
-        Assert.Equal(ExitCodes.Success, result.ExitCode);
-
-        // Verify a session was created (POST /session)
-        var sessionCreateRequest = ctx.Handler.Requests
-            .FirstOrDefault(r => r.Method == HttpMethod.Post && r.Path == "/session");
-        Assert.NotNull(sessionCreateRequest);
-
-        // Verify the message was sent to the new session
-        var messageRequest = ctx.Handler.Requests
-            .FirstOrDefault(r => r.Method == HttpMethod.Post && r.Path.Contains("/message"));
-        Assert.NotNull(messageRequest);
-        Assert.Contains(newSessionId, messageRequest.Path);
-    }
-
-    /// <summary>
-    /// Regression test: UseResume=true on a DIFFERENT workspace must NOT reuse the session
-    /// from the previous workspace. This was the original bug — cross-workspace session leakage
-    /// caused the LLM to see prior conversation context and hallucinate "already done".
-    /// **Validates: cross-workspace isolation**
-    /// </summary>
     [Fact]
     public async Task UseResume_True_DifferentWorkspace_CreatesNewSession()
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        var sessionA = "session-workspace-a";
-        var sessionB = "session-workspace-b";
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        var other = Path.Combine(Path.GetTempPath(), "other-workspace");
 
-        // Run 1 on workspace A (UseResume=false — fresh session)
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler, sessionA);
-        ctx.Handler.ForUrlPattern($"/session/{sessionA}/message", new SendMessageResponse
-        {
-            Parts = [new MessagePart { Type = "text", Text = "workspace A response" }]
-        });
-        var requestA = OpenCodeTestHelpers.CreateRequest(
-            prompt: "run on workspace A", useResume: false, workspacePath: "/tmp/workspace-a");
-        await ctx.Provider.ExecuteAsync(requestA, CancellationToken.None);
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: true), CancellationToken.None);
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: true, workspacePath: other), CancellationToken.None);
 
-        // Run 2 on workspace B with UseResume=true — must NOT reuse session A
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler, sessionB);
-        ctx.Handler.ForUrlPattern($"/session/{sessionB}/message", new SendMessageResponse
-        {
-            Parts = [new MessagePart { Type = "text", Text = "workspace B response" }]
-        });
-        var requestB = OpenCodeTestHelpers.CreateRequest(
-            prompt: "run on workspace B", useResume: true, workspacePath: "/tmp/workspace-b");
-        var result = await ctx.Provider.ExecuteAsync(requestB, CancellationToken.None);
-
-        Assert.Equal(ExitCodes.Success, result.ExitCode);
-
-        // Assert: two separate sessions were created
-        var sessionCreates = ctx.Handler.Requests
-            .Where(r => r.Method == HttpMethod.Post && r.Path == "/session")
-            .ToList();
-        Assert.Equal(2, sessionCreates.Count);
-
-        // Assert: the message for run B went to sessionB, NOT sessionA
-        var messageRequests = ctx.Handler.Requests
-            .Where(r => r.Method == HttpMethod.Post && r.Path.Contains("/message"))
-            .ToList();
-        Assert.Equal(2, messageRequests.Count);
-        Assert.Contains(sessionB, messageRequests[1].Path);
-        Assert.DoesNotContain(sessionA, messageRequests[1].Path);
+        PromptPaths(ctx).Should().Equal("/api/session/ses_1/prompt", "/api/session/ses_2/prompt");
+        ctx.Server.Session("ses_2").Directory.Should().Be(Path.GetFullPath(other));
     }
 
-    /// <summary>
-    /// When the cached session is stale (server returned 404), the entry is evicted from the cache
-    /// and the call returns GeneralFailure. The next call with UseResume=true will create a fresh session.
-    /// </summary>
-    [Fact]
-    public async Task UseResume_True_StaleSession_Returns404_EvictsCache()
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.Gone)]
+    public async Task UseResume_True_StaleSession_EvictsTheCache_SoTheNextCallStartsFresh(HttpStatusCode status)
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        var staleSessionId = "stale-session-001";
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: true), CancellationToken.None);
 
-        // Establish a session
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler, staleSessionId);
-        ctx.Handler.ForUrlPattern($"/session/{staleSessionId}/message", new SendMessageResponse
-        {
-            Parts = [new MessagePart { Type = "text", Text = "ok" }]
-        });
-        var firstRequest = OpenCodeTestHelpers.CreateRequest(prompt: "first", useResume: false);
-        await ctx.Provider.ExecuteAsync(firstRequest, CancellationToken.None);
+        // e.g. the OpenCode server restarted and lost the session
+        ctx.Server.PromptFailure = (status, """{"_tag":"SessionNotFoundError","message":"Session not found: ses_1"}""");
+        var stale = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: true), CancellationToken.None);
+        ctx.Server.PromptFailure = null;
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: true), CancellationToken.None);
 
-        // Server restarted — session no longer exists
-        ctx.Handler.ForUrlPattern($"/session/{staleSessionId}/message",
-            HttpStatusCode.NotFound, "{\"error\":\"session not found\"}");
+        stale.ExitCode.Should().Be(ExitCodes.GeneralFailure);
+        stale.ErrorCategory.Should().Be(CodingAgent.Pipeline.Models.AgentErrorCategory.None);
+        PromptPaths(ctx).Should().Equal("/api/session/ses_1/prompt", "/api/session/ses_1/prompt", "/api/session/ses_2/prompt");
+    }
 
-        var secondRequest = OpenCodeTestHelpers.CreateRequest(prompt: "second", useResume: true);
-        var result = await ctx.Provider.ExecuteAsync(secondRequest, CancellationToken.None);
+    [Fact]
+    public async Task SessionCreationFails_ReturnsAFailure_WithoutAPrompt()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.CreateSessionFailure = HttpStatusCode.InternalServerError;
 
-        // Current behaviour: fails with GeneralFailure (stale session evicted, retry not automatic)
-        Assert.Equal(ExitCodes.GeneralFailure, result.ExitCode);
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
 
-        // The stale session should be evicted — next UseResume=true will create a fresh session
-        var newSessionId = "recovered-session";
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler, newSessionId);
-        ctx.Handler.ForUrlPattern($"/session/{newSessionId}/message", new SendMessageResponse
-        {
-            Parts = [new MessagePart { Type = "text", Text = "recovered" }]
-        });
-        var thirdRequest = OpenCodeTestHelpers.CreateRequest(prompt: "third", useResume: true);
-        var recoveredResult = await ctx.Provider.ExecuteAsync(thirdRequest, CancellationToken.None);
-
-        Assert.Equal(ExitCodes.Success, recoveredResult.ExitCode);
-
-        // Verify a new session was created for the third call (stale was evicted)
-        var sessionCreates = ctx.Handler.Requests
-            .Where(r => r.Method == HttpMethod.Post && r.Path == "/session")
-            .ToList();
-        Assert.Equal(2, sessionCreates.Count); // 1 original + 1 recovery
+        result.ExitCode.Should().Be(ExitCodes.GeneralFailure);
+        result.OutputLines.Should().Equal("Failed to establish OpenCode session");
+        PromptPaths(ctx).Should().BeEmpty();
     }
 }

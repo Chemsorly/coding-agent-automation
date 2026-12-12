@@ -116,7 +116,8 @@ public class AgentToolCatalogTests
     public void DefaultMcpConfigPath_PerTool()
     {
         AgentToolCatalog.Kiro.DefaultMcpConfigPath.Should().Be("/home/ubuntu/.kiro/settings/mcp.json");
-        AgentToolCatalog.OpenCode.DefaultMcpConfigPath.Should().Be("/home/ubuntu/.opencode/opencode.json");
+        // OpenCode v2 reads .opencode directories from the workspace up, not ~/.opencode: the workspaces' parent.
+        AgentToolCatalog.OpenCode.DefaultMcpConfigPath.Should().Be("/app/workspaces/.opencode/opencode.json");
         AgentToolCatalog.ClaudeCode.DefaultMcpConfigPath.Should().Be(AgentDefaults.ClaudeMcpConfigPath);
     }
 

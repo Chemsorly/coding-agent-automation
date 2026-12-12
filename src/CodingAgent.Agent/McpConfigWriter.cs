@@ -117,17 +117,19 @@ public static class McpConfigWriter
     }
 
     /// <summary>
-    /// Writes an OpenCode config file (<c>~/.opencode/opencode.json</c>) with an <c>mcp</c> section, the
-    /// only place OpenCode reads MCP servers from: local servers as
+    /// Writes an OpenCode config file (<see cref="AgentDefaults.OpenCodeConfigPath"/>) with an <c>mcp</c> section in
+    /// OpenCode v2's shape, <c>{"servers": {name: entry}}</c>: local servers as
     /// <c>{"type":"local","command":[command, ...args],"environment":{...}}</c>, remote ones as
-    /// <c>{"type":"remote","url":"...","headers":{...}}</c>, disabled ones with <c>"enabled": false</c>.
+    /// <c>{"type":"remote","url":"...","headers":{...}}</c>, disabled ones with <c>"disabled": true</c>. Every entry
+    /// sets <c>"codemode": false</c>: v2 otherwise hides a server's tools behind Code Mode's <c>execute</c> tool,
+    /// while v1 offered them to the model directly, as <c>server_tool</c>.
     /// </summary>
     public static void WriteOpenCodeConfig(string fullPath, IReadOnlyList<McpServerConfig> servers)
     {
         ArgumentNullException.ThrowIfNull(fullPath);
         ArgumentNullException.ThrowIfNull(servers);
 
-        var mcp = new System.Text.Json.Nodes.JsonObject();
+        var serverEntries = new System.Text.Json.Nodes.JsonObject();
         foreach (var server in servers)
         {
             var entry = new System.Text.Json.Nodes.JsonObject();
@@ -148,12 +150,13 @@ public static class McpConfigWriter
                 if (server.Env.Count > 0)
                     entry["environment"] = ToJsonObject(server.Env);
             }
-            entry["enabled"] = !server.Disabled;
-            mcp[server.Name] = entry;
+            entry["disabled"] = server.Disabled;
+            entry["codemode"] = false;
+            serverEntries[server.Name] = entry;
         }
 
         // Merged: the steering writer keeps its "instructions" in the same file.
-        OpenCodeConfigFile.Update(fullPath, root => root["mcp"] = mcp);
+        OpenCodeConfigFile.Update(fullPath, root => root["mcp"] = new System.Text.Json.Nodes.JsonObject { ["servers"] = serverEntries });
     }
 
     private static System.Text.Json.Nodes.JsonObject ToJsonObject(IReadOnlyDictionary<string, string> values)

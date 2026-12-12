@@ -1,59 +1,35 @@
-using System.Net;
-using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Agent.OpenCode;
-using CodingAgent.Pipeline;
+using CodingAgent.Pipeline.Models;
 
 namespace CodingAgent.Agent.UnitTests.OpenCode;
 
 /// <summary>
 /// Tests verifying that <see cref="OpenCodeAgentProvider.ExecuteAsync"/> populates
-/// <see cref="CodingAgent.Pipeline.Models.AgentResult.UsageDetails"/> with the number of
-/// assistant turns observed on the SSE stream.
+/// <see cref="AgentResult.UsageDetails"/> from the model calls (steps) of the call's session, and
+/// <see cref="AgentResult.Usage"/> / <see cref="AgentResult.Cost"/> from the session's totals.
 /// </summary>
 public class OpenCodeUsageDetailsTests
 {
-    private const string CallSession = "ses_turns";
-
-    // ── SSE frame helpers (copied from OpenCodeSseEventTests — private helpers cannot be shared) ──
-
-    private static string Frame(string type, object properties) =>
-        $"data: {JsonSerializer.Serialize(new { id = "evt", type, properties })}\n\n";
-
-    private static string AssistantMessage(string messageId, string session = CallSession) =>
-        Frame("message.updated", new { sessionID = session, info = new { id = messageId, sessionID = session, role = "assistant" } });
-
-    // ── Setup helper ─────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Queues the minimum response set for a successful <c>ExecuteAsync</c> call:
-    /// session creation (FIFO), SSE stream, and message response (URL patterns).
-    /// Token-delta and MCP status calls are best-effort and fail silently when not queued.
-    /// </summary>
-    private static void SetupRun(MockOpenCodeHandler handler, string sessionId, string sseContent)
+    private static async Task<AgentResult> RunAsync(FakeRun run)
     {
-        handler.EnqueueJsonResponse(new CreateSessionResponse { Id = sessionId });
-        handler.ForUrlPattern("/event", HttpStatusCode.OK, sseContent, "text/event-stream");
-        handler.ForUrlPattern("/session/.+/message", new SendMessageResponse { Parts = [] });
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EnqueueRun(run);
+        return await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest("test prompt"), CancellationToken.None);
     }
 
-    // ── Tests ─────────────────────────────────────────────────────────────
-
     [Fact]
-    public async Task ExecuteAsync_ReportsAssistantMessageCountAsTurns()
+    public async Task ReportsTheCallSessionsModelCallsAsTurns()
     {
-        // Two assistant message.updated events for the call's session, one for another session.
-        // The cross-session event must be filtered out by the sessionId guard in ProcessSseEventAsync.
-        var sseContent =
-            AssistantMessage("msg_a")                           // call's session — counted
-            + AssistantMessage("msg_b")                        // call's session — counted
-            + AssistantMessage("msg_c", "ses_other");          // different session — ignored
-
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        SetupRun(ctx.Handler, CallSession, sseContent);
-
-        var result = await ctx.Provider.ExecuteAsync(
-            OpenCodeTestHelpers.CreateRequest("test prompt"), CancellationToken.None);
+        var result = await RunAsync(new FakeRun
+        {
+            Events = s =>
+            [
+                FakeEvents.StepStarted(s, "msg_a"),         // call's session — counted
+                FakeEvents.StepStarted(s, "msg_b"),         // call's session — counted
+                FakeEvents.StepStarted("ses_other", "msg_c") // different session — ignored
+            ]
+        });
 
         result.UsageDetails.Should().NotBeNull();
         result.UsageDetails!.Turns.Should().Be(2);
@@ -61,52 +37,32 @@ public class OpenCodeUsageDetailsTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_DuplicateAssistantMessageId_CountsMessageOnce()
+    public async Task RepeatedStepStartOfOneMessage_CountsItOnce()
     {
-        // Real OpenCode streams fire multiple message.updated events with the same messageId
-        // as a conversation turn is built up. AssistantMessageIds uses TryAdd (deduplication)
-        // so the same ID must be counted only once regardless of how many events arrive.
-        var sseContent =
-            AssistantMessage("msg_a")   // first event for msg_a — counted
-            + AssistantMessage("msg_a") // duplicate id — must not increase the count
-            + AssistantMessage("msg_a"); // another duplicate
+        var result = await RunAsync(new FakeRun
+        {
+            Events = s => [FakeEvents.StepStarted(s, "msg_a"), FakeEvents.StepStarted(s, "msg_a")]
+        });
 
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        SetupRun(ctx.Handler, CallSession, sseContent);
-
-        var result = await ctx.Provider.ExecuteAsync(
-            OpenCodeTestHelpers.CreateRequest("test prompt"), CancellationToken.None);
-
-        result.UsageDetails.Should().NotBeNull();
         result.UsageDetails!.Turns.Should().Be(1);
     }
 
-    private static string AssistantMessageWithTokens(string messageId, long input, long cacheRead, long cacheWrite) =>
-        Frame("message.updated", new
-        {
-            sessionID = CallSession,
-            info = new
-            {
-                id = messageId, sessionID = CallSession, role = "assistant",
-                tokens = new { input, output = 100, reasoning = 0, cache = new { read = cacheRead, write = cacheWrite } }
-            }
-        });
-
     [Fact]
-    public async Task ExecuteAsync_ReportsThePeakContextOfTheAssistantMessages()
+    public async Task ReportsThePeakStartAndEndContextOfTheModelCalls()
     {
-        // Each step overwrites the message's tokens with that step's call; the peak is the largest
-        // input side seen, even when a later (compacted) step is smaller.
-        var sseContent =
-            AssistantMessageWithTokens("msg_a", input: 1000, cacheRead: 30000, cacheWrite: 500)
-            + AssistantMessageWithTokens("msg_a", input: 2000, cacheRead: 50000, cacheWrite: 1000)
-            + AssistantMessageWithTokens("msg_b", input: 500, cacheRead: 8000, cacheWrite: 0);
-
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        SetupRun(ctx.Handler, CallSession, sseContent);
-
-        var result = await ctx.Provider.ExecuteAsync(
-            OpenCodeTestHelpers.CreateRequest("test prompt"), CancellationToken.None);
+        // Context of one call = input + cache read + cache write.
+        var result = await RunAsync(new FakeRun
+        {
+            Events = s =>
+            [
+                FakeEvents.StepStarted(s, "msg_a"),
+                FakeEvents.StepEnded(s, "msg_a", input: 1500, cacheRead: 30000),
+                FakeEvents.StepStarted(s, "msg_b"),
+                FakeEvents.StepEnded(s, "msg_b", input: 3000, cacheRead: 40000, cacheWrite: 10000),
+                FakeEvents.StepStarted(s, "msg_c"),
+                FakeEvents.StepEnded(s, "msg_c", input: 500, cacheRead: 8000),
+            ]
+        });
 
         result.UsageDetails!.PeakContextTokens.Should().Be(53000);
         result.UsageDetails.StartContextTokens.Should().Be(31500);
@@ -115,13 +71,9 @@ public class OpenCodeUsageDetailsTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_AssistantMessagesWithoutTokens_LeavePeakContextUnknown()
+    public async Task ModelCallsWithoutTokens_LeaveTheContextUnknown()
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        SetupRun(ctx.Handler, CallSession, AssistantMessage("msg_a"));
-
-        var result = await ctx.Provider.ExecuteAsync(
-            OpenCodeTestHelpers.CreateRequest("test prompt"), CancellationToken.None);
+        var result = await RunAsync(new FakeRun { Events = s => [FakeEvents.StepStarted(s, "msg_a")] });
 
         result.UsageDetails!.PeakContextTokens.Should().BeNull();
         result.UsageDetails.StartContextTokens.Should().BeNull();
@@ -129,15 +81,59 @@ public class OpenCodeUsageDetailsTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_NoAssistantMessages_LeavesUsageDetailsNull()
+    public async Task NoModelCalls_LeaveUsageDetailsNull()
     {
-        // SSE stream with no message.updated events for the call's session.
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        SetupRun(ctx.Handler, CallSession, sseContent: string.Empty);
-
-        var result = await ctx.Provider.ExecuteAsync(
-            OpenCodeTestHelpers.CreateRequest("test prompt"), CancellationToken.None);
+        var result = await RunAsync(new FakeRun());
 
         result.UsageDetails.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task UsageAndCost_AreTheSessionsTotals_AsADeltaPerCall()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EnqueueRun(new FakeRun { Tokens = (800, 500, 30, 200, 10), Cost = 0.00996 });
+        ctx.Server.EnqueueRun(new FakeRun { Tokens = (100, 50, 0, 1000, 0), Cost = 0.001 });
+
+        var first = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest("one", useResume: true), CancellationToken.None);
+        var second = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest("two", useResume: true), CancellationToken.None);
+
+        first.Usage.Should().BeEquivalentTo(new TokenUsage
+        {
+            InputTokens = 800, OutputTokens = 500, ReasoningTokens = 30, CacheReadTokens = 200, CacheWriteTokens = 10
+        });
+        first.Cost.Should().BeApproximately(0.00996m, 0.000001m);
+        second.Usage.Should().BeEquivalentTo(new TokenUsage
+        {
+            InputTokens = 100, OutputTokens = 50, ReasoningTokens = 0, CacheReadTokens = 1000, CacheWriteTokens = 0
+        }, "the second call of the resumed session reports only its own share");
+        second.Cost.Should().BeApproximately(0.001m, 0.000001m);
+    }
+
+    [Fact]
+    public async Task ZeroCost_IsUnknownPricing_NotFree()
+    {
+        var result = await RunAsync(new FakeRun { Tokens = (10, 10, 0, 0, 0), Cost = 0 });
+
+        result.Usage!.InputTokens.Should().Be(10);
+        result.Cost.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SubagentUsage_StaysOnItsChildSession_AndIsNotCounted()
+    {
+        // OpenCode 2.5.1 adds usage only to the session that made the model call; counting the child sessions is a
+        // follow-up. This pins today's behaviour.
+        var result = await RunAsync(new FakeRun
+        {
+            Tokens = (100, 10, 0, 0, 0),
+            Cost = 0.01,
+            Subagent = new FakeSubagent("ses_child",
+                new FakeRun { Tokens = (5000, 500, 0, 0, 0), Cost = 0.5 },
+                new FakeRun { Tokens = (200, 20, 0, 0, 0), Cost = 0.02 })
+        });
+
+        result.Usage!.InputTokens.Should().Be(300, "the parent's two rounds");
+        result.Cost.Should().BeApproximately(0.03m, 0.000001m);
     }
 }

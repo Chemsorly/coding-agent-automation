@@ -485,7 +485,7 @@ public sealed class ChatServiceTests
     // ── Prompts ─────────────────────────────────────────────────────────────
 
     [Theory]
-    [InlineData("java,opencode", null, "/home/ubuntu/.opencode/opencode.json")]
+    [InlineData("java,opencode", null, "/app/workspaces/.opencode/opencode.json")]
     [InlineData("dotnet,kiro", null, "/home/ubuntu/.kiro/settings/mcp.json")]
     [InlineData("claude,dotnet", null, AgentDefaults.ClaudeMcpConfigPath)]
     [InlineData("java,opencode", "/custom/mcp.json", "/custom/mcp.json")]

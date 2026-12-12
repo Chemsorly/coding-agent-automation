@@ -10,224 +10,175 @@ using AwesomeAssertions;
 namespace CodingAgent.Agent.UnitTests.OpenCode;
 
 /// <summary>
-/// Property-based tests for request body correctness (Property 12).
-/// Verifies that the outbound POST /session/:id/message contains a JSON body with
-/// structure { "parts": [{ "type": "text", "text": "&lt;prompt&gt;" }] } where the prompt
-/// is the exact input string (no escaping beyond JSON serialization).
-/// BuildTextPart_IncludesPromptText_InRequestBody checks the same through a real ExecuteAsync call.
+/// What the provider sends to OpenCode v2: the prompt as <c>{"text": ...}</c> (Property 12), and the route's model and
+/// effort as the session's model reference <c>{"providerID", "id", "variant"}</c> — set when the session is created, or
+/// switched to before a resumed session's prompt (v2 takes no model on the prompt).
 /// Feature: opencode-agent-executor
 /// </summary>
 [Trait("Feature", "opencode-agent-executor")]
 [Trait("Property", "12")]
 public class OpenCodeRequestBodyPropertyTests
 {
+    private const string RouteModel = "anthropic/claude-sonnet-4-20250514";
+    private const string LightModelId = "anthropic/claude-haiku-4-5";
+
     /// <summary>
-    /// Property 12: Request Body Correctness
-    /// For any prompt string, the outbound HTTP request to POST /session/:id/message SHALL
-    /// contain a JSON body with structure { "parts": [{ "type": "text", "text": "&lt;prompt&gt;" }] }
-    /// where &lt;prompt&gt; is the exact input string (no escaping beyond JSON serialization).
+    /// Property 12: for any prompt string, the prompt request's body is <c>{"text": "&lt;prompt&gt;"}</c> with the
+    /// exact input string (no escaping beyond JSON serialization) and no attachments.
     /// **Validates: Requirements 1.2, 3.4**
     /// </summary>
     [Property(Arbitrary = [typeof(PromptStringArbitrary)], MaxTest = 20)]
     public async Task RequestBody_ContainsExactPromptInCorrectStructure(PromptInput input)
     {
-        // Arrange
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
+        var ctx = OpenCodeTestHelpers.CreateFake();
 
-        // Enqueue session creation response
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler);
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(prompt: input.Prompt), CancellationToken.None);
 
-        // Enqueue a successful message response so ExecuteAsync completes
-        ctx.Handler.ForUrlPattern("/session/.+/message",
-            new SendMessageResponse { Parts = [new MessagePart { Type = "text", Text = "ok" }] });
-
-        var request = OpenCodeTestHelpers.CreateRequest(prompt: input.Prompt);
-
-        // Act
-        var result = await ctx.Provider.ExecuteAsync(request, CancellationToken.None);
-
-        // Assert: execution should succeed
         Assert.Equal(ExitCodes.Success, result.ExitCode);
-
-        // Find the POST /session/:id/message request
-        var messageRequest = ctx.Handler.Requests
-            .FirstOrDefault(r => r.Method == HttpMethod.Post &&
-                                 r.Path.Contains("/message"));
-
-        Assert.NotNull(messageRequest);
-        Assert.NotNull(messageRequest.Body);
-
-        // Deserialize the request body
-        var body = JsonSerializer.Deserialize<JsonElement>(messageRequest.Body);
-
-        // Verify structure: must have "parts" array
-        Assert.True(body.TryGetProperty("parts", out var partsElement),
-            "Request body must contain 'parts' property");
-        Assert.Equal(JsonValueKind.Array, partsElement.ValueKind);
-
-        // Verify parts array has exactly one element
-        Assert.Equal(1, partsElement.GetArrayLength());
-
-        var part = partsElement[0];
-
-        // Verify the part has "type": "text"
-        Assert.True(part.TryGetProperty("type", out var typeElement),
-            "Part must contain 'type' property");
-        Assert.Equal("text", typeElement.GetString());
-
-        // Verify the part has "text": "<exact prompt>"
-        Assert.True(part.TryGetProperty("text", out var textElement),
-            "Part must contain 'text' property");
-        Assert.Equal(input.Prompt, textElement.GetString());
+        var body = OpenCodeTestHelpers.BodyOf(ctx.Server.Requests, "POST", "/prompt");
+        Assert.Equal(input.Prompt, body.GetProperty("text").GetString());
+        Assert.False(body.TryGetProperty("files", out _), "a prompt without images sends no files");
+        Assert.False(body.TryGetProperty("model", out _), "v2 takes the model per session, not per prompt");
     }
 
-    /// <summary>
-    /// Property 12 (sub-property): Optional model field MAY be included if configured.
-    /// When a model is configured, the request body includes a "model" field.
-    /// When no model is configured, the "model" field is absent or null.
-    /// **Validates: Requirements 1.2, 3.4**
-    /// </summary>
-    [Property(Arbitrary = [typeof(PromptStringArbitrary)], MaxTest = 20)]
-    public async Task RequestBody_CarriesTheConfiguredModelAsAModelRef(PromptInput input)
+    [Property(Arbitrary = [typeof(PromptStringArbitrary)], MaxTest = 10)]
+    public async Task SessionCreate_CarriesTheConfiguredModelAsAModelRef_AndTheWorkspaceAsLocation(PromptInput input)
     {
-        // Arrange — create context WITH a model configured
-        var modelName = "anthropic/claude-sonnet-4-20250514";
-        var ctx = OpenCodeTestHelpers.CreateTestContext(model: modelName);
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel);
+        var workspace = Path.GetFullPath(Path.GetTempPath());
 
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler);
-        ctx.Handler.ForUrlPattern("/session/.+/message",
-            new SendMessageResponse { Parts = [new MessagePart { Type = "text", Text = "ok" }] });
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(prompt: input.Prompt, workspacePath: workspace), CancellationToken.None);
 
-        var request = OpenCodeTestHelpers.CreateRequest(prompt: input.Prompt);
-
-        // Act
-        var result = await ctx.Provider.ExecuteAsync(request, CancellationToken.None);
-
-        // Assert
         Assert.Equal(ExitCodes.Success, result.ExitCode);
-
-        var messageRequest = ctx.Handler.Requests
-            .FirstOrDefault(r => r.Method == HttpMethod.Post &&
-                                 r.Path.Contains("/message"));
-
-        Assert.NotNull(messageRequest);
-        Assert.NotNull(messageRequest.Body);
-
-        var body = JsonSerializer.Deserialize<JsonElement>(messageRequest.Body);
-
-        // The configured provider/model goes in as OpenCode's model ref
-        var model = body.GetProperty("model");
-        Assert.Equal("anthropic", model.GetProperty("providerID").GetString());
-        Assert.Equal("claude-sonnet-4-20250514", model.GetProperty("modelID").GetString());
-
-        // Verify the prompt is still correct
-        var partsElement = body.GetProperty("parts");
-        Assert.Equal(1, partsElement.GetArrayLength());
-        Assert.Equal(input.Prompt, partsElement[0].GetProperty("text").GetString());
+        var create = OpenCodeTestHelpers.BodyOf(ctx.Server.Requests, "POST", "/api/session");
+        AssertModelRef(create, "anthropic", "claude-sonnet-4-20250514");
+        Assert.Equal(workspace, create.GetProperty("location").GetProperty("directory").GetString());
     }
 
-    // ── Light tier ────────────────────────────────────────────────────────
-
-    private const string RouteModel = "anthropic/claude-sonnet-4-20250514";
-    private const string LightModelId = "anthropic/claude-haiku-4-5";
-
-    /// <summary>Sends <paramref name="request"/> and returns the JSON body of the POST /session/:id/message it made.</summary>
-    private static async Task<JsonElement> SendAndReadMessageBodyAsync(
-        OpenCodeTestContext ctx, AgentRequest request, bool sessionExists = false)
+    [Fact]
+    public async Task SessionCreate_NoModelConfigured_LeavesTheModelToTheServer()
     {
-        if (!sessionExists)
-            OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler);
-        ctx.Handler.ForUrlPattern("/session/.+/message",
-            new SendMessageResponse { Parts = [new MessagePart { Type = "text", Text = "ok" }] });
+        var ctx = OpenCodeTestHelpers.CreateFake();
 
-        var result = await ctx.Provider.ExecuteAsync(request, CancellationToken.None);
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
 
-        Assert.Equal(ExitCodes.Success, result.ExitCode);
-        var messageRequest = ctx.Handler.Requests
-            .FirstOrDefault(r => r.Method == HttpMethod.Post && r.Path.Contains("/message"));
-        Assert.NotNull(messageRequest);
-        Assert.NotNull(messageRequest.Body);
-        return JsonSerializer.Deserialize<JsonElement>(messageRequest.Body);
+        OpenCodeTestHelpers.BodyOf(ctx.Server.Requests, "POST", "/api/session").TryGetProperty("model", out _).Should().BeFalse();
     }
 
-    private static void AssertModelRef(JsonElement body, string providerId, string modelId)
+    private static void AssertModelRef(JsonElement body, string providerId, string modelId, string? variant = null)
     {
         var model = body.GetProperty("model");
         Assert.Equal(providerId, model.GetProperty("providerID").GetString());
-        Assert.Equal(modelId, model.GetProperty("modelID").GetString());
+        Assert.Equal(modelId, model.GetProperty("id").GetString());
+        if (variant is null)
+            Assert.False(model.TryGetProperty("variant", out _), "no variant: the model's default");
+        else
+            Assert.Equal(variant, model.GetProperty("variant").GetString());
     }
 
-    /// <summary>A call that starts a fresh session and asks for the light tier sends the light model.</summary>
-    [Property(Arbitrary = [typeof(PromptStringArbitrary)], MaxTest = 20)]
-    public async Task RequestBody_LightCall_CarriesTheLightModel(PromptInput input)
+    /// <summary>Runs one call and returns the model the session got: at creation, or by a model switch.</summary>
+    private static async Task<JsonElement> SessionModelBodyAsync(FakeContext ctx, AgentRequest request, string? resumedSession = null)
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, lightModel: LightModelId);
-        var request = OpenCodeTestHelpers.CreateRequest(prompt: input.Prompt, useLightTier: true);
+        if (resumedSession is not null)
+        {
+            // An explicit resume targets a session the server already has, made by someone else (no model the
+            // provider knows of).
+            using var client = ctx.Server.CreateClient("test");
+            using var created = await client.PostAsync("/api/session", new StringContent("{}"));
+            Assert.Equal(resumedSession, JsonDocument.Parse(await created.Content.ReadAsStringAsync()).RootElement.GetProperty("data").GetProperty("id").GetString());
+        }
+        var result = await ctx.Provider.ExecuteAsync(request, CancellationToken.None);
+        Assert.Equal(ExitCodes.Success, result.ExitCode);
+        var switches = ctx.Server.Requests.Where(r => r.Method == HttpMethod.Post && r.Path.EndsWith("/model", StringComparison.Ordinal)).ToList();
+        return resumedSession is not null || request.UseResume
+            ? JsonDocument.Parse(switches.Last().Body!).RootElement
+            : OpenCodeTestHelpers.BodyOf(ctx.Server.Requests, "POST", "/api/session");
+    }
 
-        var body = await SendAndReadMessageBodyAsync(ctx, request);
+    [Property(Arbitrary = [typeof(PromptStringArbitrary)], MaxTest = 10)]
+    public async Task LightCall_CarriesTheLightModel(PromptInput input)
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel, lightModel: LightModelId);
+
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(prompt: input.Prompt, useLightTier: true));
 
         AssertModelRef(body, "anthropic", "claude-haiku-4-5");
-        Assert.Equal(input.Prompt, body.GetProperty("parts")[0].GetProperty("text").GetString());
     }
 
-    /// <summary>
-    /// A resumed call, by id or as the workspace's main conversation, keeps the route's model: the light flag is ignored.
-    /// </summary>
-    [Property(Arbitrary = [typeof(PromptStringArbitrary)], MaxTest = 20)]
-    public async Task RequestBody_LightFlagOnResumedCall_CarriesTheRouteModel(PromptInput input, bool byExplicitId)
+    [Fact]
+    public async Task LightFlagOnExplicitlyResumedCall_SwitchesTheSessionToTheRouteModel()
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, lightModel: LightModelId);
-        var request = byExplicitId
-            ? OpenCodeTestHelpers.CreateRequest(prompt: input.Prompt, resumeSessionId: "explicit-session-abc", useLightTier: true)
-            : OpenCodeTestHelpers.CreateRequest(prompt: input.Prompt, useResume: true, useLightTier: true);
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel, lightModel: LightModelId);
 
-        var body = await SendAndReadMessageBodyAsync(ctx, request, sessionExists: byExplicitId);
+        var body = await SessionModelBodyAsync(ctx,
+            OpenCodeTestHelpers.CreateRequest(resumeSessionId: "ses_1", useLightTier: true), resumedSession: "ses_1");
 
         AssertModelRef(body, "anthropic", "claude-sonnet-4-20250514");
     }
 
     [Fact]
-    public async Task RequestBody_LightCall_UnsetLightModel_CarriesTheRouteModel()
+    public async Task ResumedCallWithTheSameModel_DoesNotSwitchTheSessionsModel()
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel);
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel, variant: "high");
 
-        var body = await SendAndReadMessageBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useLightTier: true));
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: true), CancellationToken.None);
+
+        ctx.Server.Requests.Should().NotContain(r => r.Path.EndsWith("/model", StringComparison.Ordinal),
+            "the session was created with the route's model");
+        ctx.Server.Requests.Count(r => r.Path.EndsWith("/prompt", StringComparison.Ordinal)).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task ResumedCallAfterALightCall_SwitchesBackToTheRouteModel()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel, lightModel: LightModelId);
+
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useLightTier: true), CancellationToken.None);
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useResume: true, useLightTier: true));
 
         AssertModelRef(body, "anthropic", "claude-sonnet-4-20250514");
     }
 
     [Fact]
-    public async Task RequestBody_NoLightFlag_CarriesTheRouteModel_EvenWhenALightModelIsSet()
+    public async Task LightCall_UnsetLightModel_CarriesTheRouteModel()
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, lightModel: LightModelId);
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel);
 
-        var body = await SendAndReadMessageBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest());
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useLightTier: true));
 
         AssertModelRef(body, "anthropic", "claude-sonnet-4-20250514");
     }
 
     [Fact]
-    public async Task RequestBody_LightCall_LightModelAuto_LeavesTheModelToTheServer_NotTheRoutes()
+    public async Task NoLightFlag_CarriesTheRouteModel_EvenWhenALightModelIsSet()
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, lightModel: "auto");
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel, lightModel: LightModelId);
 
-        var body = await SendAndReadMessageBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useLightTier: true));
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest());
+
+        AssertModelRef(body, "anthropic", "claude-sonnet-4-20250514");
+    }
+
+    [Fact]
+    public async Task LightCall_LightModelAuto_LeavesTheModelToTheServer_NotTheRoutes()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel, lightModel: "auto");
+
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useLightTier: true));
 
         Assert.True(!body.TryGetProperty("model", out var model) || model.ValueKind == JsonValueKind.Null,
-            "auto leaves the choice to the server, which differs from an unset light model");
+            "a light model of auto is a value, not unset");
     }
 
-    // ── Variant (OpenCode's effort) ───────────────────────────────────────
-
     [Fact]
-    public async Task RequestBody_RouteEffort_IsSentAsTheTopLevelVariant()
+    public async Task RouteEffort_IsTheModelsVariant()
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, variant: "high");
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel, variant: "high");
 
-        var body = await SendAndReadMessageBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest());
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest());
 
-        Assert.Equal("high", body.GetProperty("variant").GetString());
-        AssertModelRef(body, "anthropic", "claude-sonnet-4-20250514");
+        AssertModelRef(body, "anthropic", "claude-sonnet-4-20250514", variant: "high");
     }
 
     [Theory]
@@ -235,103 +186,95 @@ public class OpenCodeRequestBodyPropertyTests
     [InlineData("")]
     [InlineData("auto")]
     [InlineData("AUTO")]
-    public async Task RequestBody_AutoOrNoEffort_LeavesTheVariantOut(string? effort)
+    public async Task AutoOrNoEffort_LeavesTheVariantOut(string? effort)
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, variant: effort);
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel, variant: effort);
 
-        var body = await SendAndReadMessageBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest());
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest());
 
-        Assert.False(body.TryGetProperty("variant", out _), "auto uses the model's default variant");
+        AssertModelRef(body, "anthropic", "claude-sonnet-4-20250514", variant: null);
     }
 
     [Fact]
-    public async Task RequestBody_LightCall_SendsTheLightEffort()
+    public async Task EffortWithoutAModel_IsAppliedToTheServersDefaultModel()
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, lightModel: LightModelId, variant: "max", lightEffort: "low");
+        var ctx = OpenCodeTestHelpers.CreateFake(variant: "max");
+        ctx.Server.DefaultModel = ("opencode-go", "deepseek-v4.1-flash");
 
-        var body = await SendAndReadMessageBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useLightTier: true));
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest());
 
-        Assert.Equal("low", body.GetProperty("variant").GetString());
+        AssertModelRef(body, "opencode-go", "deepseek-v4.1-flash", variant: "max");
     }
 
     [Fact]
-    public async Task RequestBody_LightCall_WithoutALightEffort_SendsTheRoutesVariant()
+    public async Task EffortWithoutAModel_ServerHasNoDefault_LeavesBothToTheServer()
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, lightModel: LightModelId, variant: "max");
+        var ctx = OpenCodeTestHelpers.CreateFake(variant: "max");
 
-        var body = await SendAndReadMessageBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useLightTier: true));
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest());
 
-        Assert.Equal("max", body.GetProperty("variant").GetString());
+        body.TryGetProperty("model", out _).Should().BeFalse();
     }
 
     [Fact]
-    public async Task RequestBody_LightCall_LightEffortAuto_LeavesTheVariantOut_NotTheRoutes()
+    public async Task LightCall_SendsTheLightEffort()
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, variant: "max", lightEffort: "auto");
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel, lightModel: LightModelId, variant: "max", lightEffort: "low");
 
-        var body = await SendAndReadMessageBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useLightTier: true));
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useLightTier: true));
 
-        Assert.False(body.TryGetProperty("variant", out _), "a light effort of auto is a value, not unset");
+        AssertModelRef(body, "anthropic", "claude-haiku-4-5", variant: "low");
     }
 
     [Fact]
-    public async Task RequestBody_ResumedCall_KeepsTheRoutesVariant_EvenWithALightEffort()
+    public async Task LightCall_WithoutALightEffort_SendsTheRoutesVariant()
     {
-        var ctx = OpenCodeTestHelpers.CreateTestContext(model: RouteModel, variant: "max", lightEffort: "low");
-        var request = OpenCodeTestHelpers.CreateRequest(resumeSessionId: "explicit-session-abc", useLightTier: true);
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel, lightModel: LightModelId, variant: "max");
 
-        var body = await SendAndReadMessageBodyAsync(ctx, request, sessionExists: true);
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useLightTier: true));
 
-        Assert.Equal("max", body.GetProperty("variant").GetString());
+        AssertModelRef(body, "anthropic", "claude-haiku-4-5", variant: "max");
+    }
+
+    [Fact]
+    public async Task LightCall_LightEffortAuto_LeavesTheVariantOut_NotTheRoutes()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel, variant: "max", lightEffort: "auto");
+
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest(useLightTier: true));
+
+        AssertModelRef(body, "anthropic", "claude-sonnet-4-20250514", variant: null);
+    }
+
+    [Fact]
+    public async Task ResumedCall_KeepsTheRoutesVariant_EvenWithALightEffort()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake(model: RouteModel, variant: "max", lightEffort: "low");
+
+        var body = await SessionModelBodyAsync(ctx,
+            OpenCodeTestHelpers.CreateRequest(resumeSessionId: "ses_1", useLightTier: true), resumedSession: "ses_1");
+
+        AssertModelRef(body, "anthropic", "claude-sonnet-4-20250514", variant: "max");
     }
 
     [Fact]
     public void Variant_IsExposed_AndNullForAuto()
     {
-        Assert.Equal("high", OpenCodeTestHelpers.CreateTestContext(variant: "high").Provider.Variant);
-        Assert.Null(OpenCodeTestHelpers.CreateTestContext(variant: "auto").Provider.Variant);
-        Assert.Null(OpenCodeTestHelpers.CreateTestContext().Provider.LightEffort);
-        Assert.Equal("auto", OpenCodeTestHelpers.CreateTestContext(lightEffort: "auto").Provider.LightEffort);
+        Assert.Equal("high", OpenCodeTestHelpers.CreateFake(variant: "high").Provider.Variant);
+        Assert.Null(OpenCodeTestHelpers.CreateFake(variant: "auto").Provider.Variant);
+        Assert.Null(OpenCodeTestHelpers.CreateFake().Provider.LightEffort);
+        Assert.Equal("auto", OpenCodeTestHelpers.CreateFake(lightEffort: "auto").Provider.LightEffort);
     }
 
     [Fact]
     public void LightModel_IsExposed_AndNullWhenUnset()
     {
-        Assert.Equal(LightModelId, OpenCodeTestHelpers.CreateTestContext(model: RouteModel, lightModel: LightModelId).Provider.LightModel);
-        Assert.Null(OpenCodeTestHelpers.CreateTestContext(model: RouteModel).Provider.LightModel);
-        Assert.Equal(RouteModel, OpenCodeTestHelpers.CreateTestContext(model: RouteModel, lightModel: LightModelId).Provider.Model);
-    }
-
-    // ── BuildTextPart helper ──────────────────────────────────────────────
-
-    /// <summary>
-    /// The text part is always built from the prompt — verified via a real execute call.
-    /// </summary>
-    [Fact]
-    public async Task BuildTextPart_IncludesPromptText_InRequestBody()
-    {
-        var ctx = OpenCodeTestHelpers.CreateTestContext();
-        OpenCodeTestHelpers.EnqueueSessionCreated(ctx.Handler, "sess-text-part");
-        ctx.Handler.ForUrlPattern("/session/.+/message", new SendMessageResponse
-        {
-            Parts = [new MessagePart { Type = "text", Text = "response" }]
-        });
-
-        await ctx.Provider.EnsureSessionAsync(Path.GetTempPath(), CancellationToken.None);
-        await ctx.Provider.ExecuteAsync(
-            OpenCodeTestHelpers.CreateRequest("my unique prompt text"), CancellationToken.None);
-
-        var messageRequest = ctx.Handler.Requests
-            .FirstOrDefault(r => r.Path.Contains("/message"));
-        messageRequest.Should().NotBeNull();
-        messageRequest!.Body.Should().Contain("my unique prompt text");
+        Assert.Equal(LightModelId, OpenCodeTestHelpers.CreateFake(model: RouteModel, lightModel: LightModelId).Provider.LightModel);
+        Assert.Null(OpenCodeTestHelpers.CreateFake(model: RouteModel).Provider.LightModel);
+        Assert.Equal(RouteModel, OpenCodeTestHelpers.CreateFake(model: RouteModel, lightModel: LightModelId).Provider.Model);
     }
 }
 
-/// <summary>
-/// Input model for the request body property test.
-/// Contains a prompt string that may include special characters, unicode, or be empty.
-/// </summary>
 public sealed class PromptInput
 {
     public required string Prompt { get; init; }

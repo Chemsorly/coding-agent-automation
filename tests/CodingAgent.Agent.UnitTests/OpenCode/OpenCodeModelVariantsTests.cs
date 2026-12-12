@@ -4,44 +4,26 @@ using CodingAgent.Agent.OpenCode;
 namespace CodingAgent.Agent.UnitTests.OpenCode;
 
 /// <summary>
-/// The variants (OpenCode's effort) of each model, read from <c>opencode models &lt;provider&gt; --verbose</c> (shape
-/// as OpenCode 1.18.35 prints it), and the lister that adds them to the config's models.
+/// The variants (OpenCode's effort) of each model, read from the OpenCode v2 server's model list (<c>GET /api/model</c>,
+/// shape as OpenCode 2.5.1 answers it), and the lister that adds them to the config's models.
 /// </summary>
 public sealed class OpenCodeModelVariantsTests
 {
-    /// <summary>Two models as OpenCode 1.18.35 prints them, shortened; the second has no variants.</summary>
-    internal const string VerboseOutput = """
-        opencode-go/deepseek-v4.1-flash
-        {
-          "id": "deepseek-v4.1-flash",
-          "api": { "id": "deepseek-v4.1-flash", "npm": "@ai-sdk/openai-compatible", "url": "https://opencode.ai/zen/go/v1" },
-          "name": "DeepSeek V4.1 Flash",
-          "providerID": "opencode-go",
-          "cost": { "input": 0, "output": 0, "cache": { "read": 0, "write": 0 } },
-          "variants": {
-            "low": { "reasoningEffort": "low" },
-            "high": { "reasoningEffort": "high" },
-            "max": { "reasoningEffort": "max" }
-          }
-        }
-        opencode-go/glm-5.2
-        {
-          "id": "glm-5.2",
-          "name": "GLM-5.2 {not a header}",
-          "variants": {}
-        }
-        opencode-go/kimi-k3
-        {
-          "id": "kimi-k3",
-          "variants": { "max": { "reasoningEffort": "max" } }
-        }
-
+    /// <summary>Three models as OpenCode 2.5.1 lists them, shortened; the second has no variants.</summary>
+    internal const string ModelList = """
+        {"location":{"directory":"/app"},"data":[
+          {"id":"deepseek-v4.1-flash","modelID":"deepseek-v4.1-flash","providerID":"opencode-go","name":"DeepSeek V4.1 Flash",
+           "settings":{"apiKey":"sk-not-to-be-read","baseURL":"https://opencode.ai/zen/go/v1"},
+           "variants":[{"id":"low","settings":{"reasoningEffort":"low"}},{"id":"high","settings":{"reasoningEffort":"high"}},{"id":"max","settings":{"reasoningEffort":"max"}}]},
+          {"id":"glm-5.2","providerID":"opencode-go","name":"GLM-5.2","variants":[]},
+          {"id":"kimi-k3","providerID":"opencode-go","variants":[{"id":"max","settings":{}}]}
+        ]}
         """;
 
     [Fact]
-    public void Parse_ReadsEachModelsVariantNames_InOrder()
+    public void Parse_ReadsEachModelsVariantIds_InOrder()
     {
-        var variants = OpenCodeModelVariants.Parse(VerboseOutput);
+        var variants = OpenCodeModelVariants.Parse(ModelList);
 
         variants.Keys.Should().Equal("opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.2", "opencode-go/kimi-k3");
         variants["opencode-go/deepseek-v4.1-flash"].Should().Equal("low", "high", "max");
@@ -49,25 +31,15 @@ public sealed class OpenCodeModelVariantsTests
         variants["opencode-go/kimi-k3"].Should().Equal("max");
     }
 
-    [Fact]
-    public void Parse_CrLfOutput_ReadsTheSame()
-        => OpenCodeModelVariants.Parse(VerboseOutput.ReplaceLineEndings("\r\n"))["opencode-go/kimi-k3"].Should().Equal("max");
-
     [Theory]
     [InlineData("")]
     [InlineData("   \n")]
-    [InlineData("Error: no such provider\n")]
-    [InlineData("{\"variants\":{}}\n")]
-    public void Parse_OutputWithoutModels_GivesNothing(string output)
-        => OpenCodeModelVariants.Parse(output).Should().BeEmpty();
-
-    [Fact]
-    public void Parse_TruncatedJson_KeepsTheModelsReadBefore()
-    {
-        var cut = VerboseOutput[..VerboseOutput.IndexOf("\"id\": \"kimi-k3\"", StringComparison.Ordinal)];
-
-        OpenCodeModelVariants.Parse(cut).Keys.Should().Equal("opencode-go/deepseek-v4.1-flash", "opencode-go/glm-5.2");
-    }
+    [InlineData("<!doctype html><html></html>")]
+    [InlineData("""{"data":{}}""")]
+    [InlineData("""{"data":[{"variants":[{"id":"x"}]}]}""")]
+    [InlineData("""{"location":{},"data":[{"id":"m","provid""")]
+    public void Parse_BodyWithoutModels_GivesNothing(string body)
+        => OpenCodeModelVariants.Parse(body).Should().BeEmpty();
 
     // ── Lister ─────────────────────────────────────────────────────────
 
@@ -79,26 +51,21 @@ public sealed class OpenCodeModelVariantsTests
         """;
 
     [Fact]
-    public async Task Lister_AddsEachConfigModelsVariants_FromItsProvidersModelsCommand()
+    public async Task Lister_AddsEachConfigModelsVariants_FromTheServersModelList()
     {
-        var asked = new List<string>();
-        var lister = new OpenCodeConfigModelLister(
-            _ => GoConfig, _ => null,
-            (provider, _) =>
-            {
-                asked.Add(provider);
-                return Task.FromResult<string?>(provider == "opencode-go" ? VerboseOutput : null);
-            });
+        var calls = 0;
+        var lister = new OpenCodeConfigModelLister(_ => GoConfig, _ => null,
+            _ => { calls++; return Task.FromResult<string?>(ModelList); });
 
         var models = await lister.ListModelsAsync(CancellationToken.None);
 
-        asked.Should().Equal("opencode-go", "local");
+        calls.Should().Be(1, "one list covers every provider");
         models.Select(m => m.ModelId).Should().Equal(
             "opencode-go/deepseek-v4.1-flash", "opencode-go/kimi-k3", "opencode-go/glm-5.2", "local/m1");
         models[0].Efforts.Should().Equal("low", "high", "max");
         models[1].Efforts.Should().Equal("max");
         models[2].Efforts.Should().BeNull("a model without variants has no efforts");
-        models[3].Efforts.Should().BeNull("the command failed for that provider");
+        models[3].Efforts.Should().BeNull("the server does not list that model");
         models[3].Description.Should().Be("M One");
     }
 
@@ -107,13 +74,21 @@ public sealed class OpenCodeModelVariantsTests
     {
         var lister = new OpenCodeConfigModelLister(
             _ => """{"provider":{"opencode-go":{"models":{"kimi-k3":{}}}}}""", _ => null,
-            (_, _) => Task.FromResult<string?>(VerboseOutput));
+            _ => Task.FromResult<string?>(ModelList));
 
         (await lister.ListModelsAsync(CancellationToken.None)).Select(m => m.ModelId).Should().Equal("opencode-go/kimi-k3");
     }
 
     [Fact]
-    public async Task Lister_WithoutTheModelsCommand_ListsTheModelsWithoutEfforts()
+    public async Task Lister_ServerUnreachable_ListsTheModelsWithoutEfforts()
+    {
+        var lister = new OpenCodeConfigModelLister(_ => GoConfig, _ => null, _ => Task.FromResult<string?>(null));
+
+        (await lister.ListModelsAsync(CancellationToken.None)).Should().AllSatisfy(m => m.Efforts.Should().BeNull());
+    }
+
+    [Fact]
+    public async Task Lister_WithoutTheServer_ListsTheModelsWithoutEfforts()
     {
         var lister = new OpenCodeConfigModelLister(_ => GoConfig, _ => null);
 
