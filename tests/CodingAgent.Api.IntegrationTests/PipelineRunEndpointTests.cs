@@ -61,7 +61,7 @@ public sealed class PipelineRunEndpointTests
             $"{method} {path} must reject agent-tier derived keys after W0-04 — operator-only endpoint");
     }
 
-    private Guid SeedRun(bool hasFeedback = false, PipelineStep finalStep = PipelineStep.Completed, string? projectId = null, string? issueUrl = null)
+    private Guid SeedRun(bool hasFeedback = false, PipelineStep finalStep = PipelineStep.Completed, string? projectId = null, string? issueUrl = null, RunOutcome? outcome = null)
     {
         var runId = Guid.NewGuid();
         RunFeedback? feedback = hasFeedback
@@ -79,6 +79,7 @@ public sealed class PipelineRunEndpointTests
             IssueIdentifier = new IssueIdentifier($"run-issue-{Guid.NewGuid():N}"),
             IssueTitle = "Test run",
             FinalStep = finalStep,
+            Outcome = outcome,
 #pragma warning disable CS0618
             StartedAt = DateTime.UtcNow,
             CompletedAt = DateTime.UtcNow,
@@ -97,6 +98,7 @@ public sealed class PipelineRunEndpointTests
             IssueIdentifier = summary.IssueIdentifier.Value,
             IssueTitle = summary.IssueTitle,
             FinalStep = finalStep,
+            Outcome = outcome,
             ProjectId = projectId,
             StartedAt = DateTimeOffset.UtcNow,
             CompletedAt = DateTimeOffset.UtcNow,
@@ -156,6 +158,26 @@ public sealed class PipelineRunEndpointTests
         body.Should().NotBeNull();
         body!.Items.Should().Contain(r => r.RunId == failed.ToString());
         body.Items.Should().NotContain(r => r.RunId == completed.ToString());
+    }
+
+    [Fact]
+    public async Task GetRunHistory_OutcomesFilter_ReturnsOnlyMatchingRuns()
+    {
+        var needsRefinement = SeedRun(outcome: RunOutcome.NeedsRefinement);
+        var wontDo = SeedRun(outcome: RunOutcome.WontDo);
+        var failed = SeedRun(outcome: RunOutcome.Failed);
+        var noOutcome = SeedRun(outcome: null);
+
+        var response = await _client.GetAsync("/api/pipeline-runs?outcomes=NeedsRefinement&outcomes=WontDo&pageSize=500");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var body = await response.Content.ReadFromJsonAsync<PagedResult<PipelineRunSummary>>(PipelineJsonOptions.Default);
+        body.Should().NotBeNull();
+        body!.Items.Should().Contain(r => r.RunId == needsRefinement.ToString());
+        body.Items.Should().Contain(r => r.RunId == wontDo.ToString());
+        body.Items.Should().NotContain(r => r.RunId == failed.ToString());
+        body.Items.Should().NotContain(r => r.RunId == noOutcome.ToString(),
+            "a run without a stored outcome never matches an outcomes filter");
     }
 
     [Fact]
@@ -350,6 +372,44 @@ public sealed class PipelineRunEndpointTests
         var body = await response.Content.ReadFromJsonAsync<PagedResult<PipelineRunSummary>>(PipelineJsonOptions.Default);
         body.Should().NotBeNull();
         body!.Items.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task GetRunHistory_OutcomesFilter_WithIncludeActive_DoesNotMergeActiveRuns()
+    {
+        var matching = SeedRun(outcome: RunOutcome.NeedsRefinement);
+
+        // Register a non-terminal run in IOrchestratorRunService. Without the outcome guard on the merge it
+        // would be prepended to the page; it has no stored outcome, so it must never satisfy the filter.
+        var activeRunId = Guid.NewGuid();
+        var runService = _factory.Services.GetRequiredService<IOrchestratorRunService>();
+        var activeRun = new PipelineRun
+        {
+            RunId = activeRunId.ToString(),
+            IssueIdentifier = "outcomes-active-issue",
+            IssueTitle = "Active run",
+            IssueProviderConfigId = "prov-1",
+            RepoProviderConfigId = "repo-1",
+            CurrentStep = PipelineStep.Created,
+            InitiatedBy = "test"
+        };
+        runService.AddRun(activeRun);
+
+        try
+        {
+            var response = await _client.GetAsync("/api/pipeline-runs?includeActive=true&outcomes=NeedsRefinement&pageSize=500");
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+            var body = await response.Content.ReadFromJsonAsync<PagedResult<PipelineRunSummary>>(PipelineJsonOptions.Default);
+            body.Should().NotBeNull();
+            body!.Items.Should().Contain(r => r.RunId == matching.ToString());
+            body.Items.Should().NotContain(r => r.RunId == activeRunId.ToString(),
+                "an outcome filter must skip the includeActive merge; active runs have no stored outcome");
+        }
+        finally
+        {
+            runService.RemoveRun((RunId)activeRunId.ToString());
+        }
     }
 
     // ── GET /api/pipeline-runs?includeActive=true — Pending run exclusion (issue #2528) ──────

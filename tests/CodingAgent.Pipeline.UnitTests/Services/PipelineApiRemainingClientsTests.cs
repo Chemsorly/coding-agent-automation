@@ -85,6 +85,19 @@ public sealed class PipelineApiRemainingClientsTests
     }
 
     [Fact]
+    public async Task RunHistoryClient_GetRunHistoryAsync_PassesOutcomes()
+    {
+        var (client, handler) = Create(h => new PipelineApiRunHistoryClient(h));
+        handler.Respond = _ => JsonResponse(MakeEmptyPage());
+
+        await client.GetRunHistoryAsync(new RunHistoryQuery(
+            Outcomes: [RunOutcome.NeedsRefinement, RunOutcome.WontDo]));
+
+        handler.LastRequest!.RequestUri!.PathAndQuery.Should()
+            .Contain("outcomes=NeedsRefinement&outcomes=WontDo");
+    }
+
+    [Fact]
     public async Task RunHistoryClient_AddRunToHistoryAsync_SendsPost()
     {
         var (client, handler) = Create(h => new PipelineApiRunHistoryClient(h));

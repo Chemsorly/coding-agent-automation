@@ -157,19 +157,19 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
     {
         ArgumentNullException.ThrowIfNull(query);
         // IncludeActive is an endpoint-level concern (merging in-flight runs) — history ignores it.
-        var (page, pageSize, feedbackOnly, _, finalStep, projectId, since, runType) = query;
+        var (page, pageSize, feedbackOnly, _, finalStep, projectId, since, runType, outcomes) = query;
 
         ArgumentOutOfRangeException.ThrowIfLessThan(page, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(pageSize, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(pageSize, MaxHistorySize);
 
         // When no filters are set, fall through to the simpler unfiltered paths.
-        if (since is null && finalStep is null && string.IsNullOrEmpty(projectId) && runType is null)
+        if (since is null && finalStep is null && string.IsNullOrEmpty(projectId) && runType is null && outcomes is not { Length: > 0 })
             return await GetRunHistoryAsync(page, pageSize, feedbackOnly, ct).ConfigureAwait(false);
 
         return feedbackOnly
-            ? await GetRunHistoryPagedWithFeedbackFilterInternalAsync(page, pageSize, finalStep, projectId, since, runType, ct).ConfigureAwait(false)
-            : await GetRunHistoryPagedInternalAsync(page, pageSize, finalStep, projectId, since, runType, ct).ConfigureAwait(false);
+            ? await GetRunHistoryPagedWithFeedbackFilterInternalAsync(page, pageSize, finalStep, projectId, since, runType, query.Outcomes, ct).ConfigureAwait(false)
+            : await GetRunHistoryPagedInternalAsync(page, pageSize, finalStep, projectId, since, runType, query.Outcomes, ct).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -243,9 +243,9 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
     }
 
     private async Task<PagedResult<PipelineRunSummary>> GetRunHistoryPagedWithFeedbackFilterInternalAsync(int page, int pageSize, PipelineStep? finalStep, string? projectId, DateTimeOffset? since, CancellationToken ct)
-        => await GetRunHistoryPagedWithFeedbackFilterInternalAsync(page, pageSize, finalStep, projectId, since, runType: null, ct).ConfigureAwait(false);
+        => await GetRunHistoryPagedWithFeedbackFilterInternalAsync(page, pageSize, finalStep, projectId, since, runType: null, outcomes: null, ct).ConfigureAwait(false);
 
-    private async Task<PagedResult<PipelineRunSummary>> GetRunHistoryPagedWithFeedbackFilterInternalAsync(int page, int pageSize, PipelineStep? finalStep, string? projectId, DateTimeOffset? since, PipelineRunType? runType, CancellationToken ct)
+    private async Task<PagedResult<PipelineRunSummary>> GetRunHistoryPagedWithFeedbackFilterInternalAsync(int page, int pageSize, PipelineStep? finalStep, string? projectId, DateTimeOffset? since, PipelineRunType? runType, RunOutcome[]? outcomes, CancellationToken ct)
     {
         // Filter feedbackOnly at the DB query level using Postgres JSONB `?` (key-exists) operator.
         // Since "Feedback" is embedded in the SummaryJson JSONB column (not a standalone column),
@@ -264,6 +264,7 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
         if (!string.IsNullOrEmpty(projectId)) { sql += " AND \"ProjectId\" = {" + filterArgs.Count + "}"; filterArgs.Add(projectId); }
         if (since is { } sinceValue) { sql += " AND \"StartedAt\" >= {" + filterArgs.Count + "}"; filterArgs.Add(sinceValue); }
         if (runType is { } rt) { sql += " AND \"RunType\" = {" + filterArgs.Count + "}"; filterArgs.Add((int)rt); }
+        if (outcomes is { Length: > 0 }) { sql += " AND \"Outcome\" = ANY({" + filterArgs.Count + "})"; filterArgs.Add(outcomes.Select(o => (int)o).ToArray()); }
         // TODO: [WARNING] filterArgs is List<object>, so sinceValue (DateTimeOffset) is boxed and EF Core
         // must infer the DB type (timestamptz) from the CLR type at runtime. Npgsql currently maps
         // DateTimeOffset → timestamp with time zone correctly, matching the StartedAt column type.
@@ -309,9 +310,9 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
     }
 
     private async Task<PagedResult<PipelineRunSummary>> GetRunHistoryPagedInternalAsync(int page, int pageSize, PipelineStep? finalStep, string? projectId, DateTimeOffset? since, CancellationToken ct)
-        => await GetRunHistoryPagedInternalAsync(page, pageSize, finalStep, projectId, since, runType: null, ct).ConfigureAwait(false);
+        => await GetRunHistoryPagedInternalAsync(page, pageSize, finalStep, projectId, since, runType: null, outcomes: null, ct).ConfigureAwait(false);
 
-    private async Task<PagedResult<PipelineRunSummary>> GetRunHistoryPagedInternalAsync(int page, int pageSize, PipelineStep? finalStep, string? projectId, DateTimeOffset? since, PipelineRunType? runType, CancellationToken ct)
+    private async Task<PagedResult<PipelineRunSummary>> GetRunHistoryPagedInternalAsync(int page, int pageSize, PipelineStep? finalStep, string? projectId, DateTimeOffset? since, PipelineRunType? runType, RunOutcome[]? outcomes, CancellationToken ct)
     {
         // We need pageSize + 1 valid (non-consolidation-ghost) items to determine HasMore.
         // Because consolidation ghost entries may exist in the table (defense-in-depth filter),
@@ -334,6 +335,11 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
                     q = q.Where(r => r.StartedAt >= sinceValue);
                 if (runType is { } rt)
                     q = q.Where(r => r.RunType == rt);
+                if (outcomes is { Length: > 0 })
+                {
+                    var wanted = outcomes.Select(o => (RunOutcome?)o).ToList();
+                    q = q.Where(r => wanted.Contains(r.Outcome));
+                }
                 return await q
                     .OrderByDescending(r => r.StartedAt)
                     .Skip(offset)

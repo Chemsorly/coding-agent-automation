@@ -613,7 +613,7 @@ The run detail is checked against the run's own project. A run the user cannot r
 
 | Path | Returns |
 |---|---|
-| `GET /api/ui/runs` | Run history, newest first. It has the same query parameters as `GET /api/pipeline-runs`: `page`, `pageSize`, `feedbackOnly`, `includeActive`, `finalStep`, `projectId`, `since` and `runType`. `page` starts at 1 and `pageSize` is 1 to 1000; a value out of bounds is `400` with the reason, never a clamped page. |
+| `GET /api/ui/runs` | Run history, newest first. It has the same query parameters as `GET /api/pipeline-runs`: `page`, `pageSize`, `feedbackOnly`, `includeActive`, `finalStep`, `projectId`, `since`, `runType` and `outcomes`. `page` starts at 1 and `pageSize` is 1 to 1000; a value out of bounds is `400` with the reason, never a clamped page. `outcomes` may repeat (`outcomes=NeedsRefinement&outcomes=WontDo`) and returns runs whose stored outcome is one of them; runs that finished before outcomes were stored never match. |
 | `GET /api/ui/runs/{runId}` | `{ run, agent }`: the run, and the agent it ran with as `{ profileName, model, effort }`. A run recorded before agent routing has only its `model`. |
 | `GET /api/ui/work-items/pending?maxResults=&projectId=` | The queue, in dispatch order. |
 | `GET /api/ui/work-items/active?olderThanSeconds=&projectId=` | Dispatched and running work items. |

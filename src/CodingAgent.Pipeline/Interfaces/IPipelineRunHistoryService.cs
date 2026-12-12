@@ -80,6 +80,7 @@ public interface IPipelineRunHistoryService
     /// <remarks>
     /// The default implementation ignores <see cref="RunHistoryQuery.RunType"/> and delegates to the
     /// <see cref="GetRunHistoryAsync(int,int,bool,PipelineStep?,string?,DateTimeOffset?,CancellationToken)"/> overload.
+    /// Implementations that store outcomes must apply <see cref="RunHistoryQuery.Outcomes"/>; this default ignores it.
     /// Only <c>PostgresPipelineRunHistoryService</c> overrides this overload to push the filter to the DB.
     /// </remarks>
     // TODO [WARNING]: The default implementation silently ignores the runType parameter. Any

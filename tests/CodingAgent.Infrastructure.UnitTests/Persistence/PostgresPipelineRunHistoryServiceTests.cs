@@ -1180,6 +1180,51 @@ public sealed class PostgresPipelineRunHistoryServiceTests : IDisposable
         result.HasMore.Should().BeFalse();
     }
 
+    // ── GetRunHistoryAsync with outcomes filter ───────────────────────────
+
+    [Fact]
+    public async Task GetRunHistoryAsync_OutcomesFilter_ReturnsOnlyMatchingRuns()
+    {
+        var failedId = Guid.NewGuid();
+        var timeoutId = Guid.NewGuid();
+        using (var db = new InMemoryPipelineDbContext(_dbOptions))
+        {
+            db.PipelineRuns.Add(CreateRunEntityWithOutcome(failedId, "repo#130", RunOutcome.Failed));
+            db.PipelineRuns.Add(CreateRunEntityWithOutcome(timeoutId, "repo#131", RunOutcome.Timeout));
+            db.PipelineRuns.Add(CreateRunEntityWithOutcome(Guid.NewGuid(), "repo#132", RunOutcome.Succeeded));
+            db.PipelineRuns.Add(CreateRunEntityWithOutcome(Guid.NewGuid(), "repo#133", outcome: null));
+            db.SaveChanges();
+        }
+
+        // No other filter is set, so this also proves the outcomes filter does not take the no-filter fast path.
+        var result = await _sut.GetRunHistoryAsync(
+            new RunHistoryQuery(Outcomes: [RunOutcome.Failed, RunOutcome.Timeout]));
+
+        result.Items.Should().HaveCount(2, "only runs with a matching stored outcome are returned");
+        result.Items.Select(s => s.RunId).Should().BeEquivalentTo([failedId.ToString(), timeoutId.ToString()]);
+        result.Items.Should().NotContain(s => s.Outcome == null, "runs without a stored outcome never match");
+    }
+
+    [Fact]
+    public async Task GetRunHistoryAsync_OutcomesFilter_FeedbackOnly_ThrowsOnInMemory()
+    {
+        // The feedbackOnly path uses FromSqlRaw (Postgres JSONB ? operator), which the InMemory provider
+        // cannot execute.
+        // TODO [WARNING] tests/CodingAgent.Infrastructure.UnitTests/Persistence/PostgresPipelineRunHistoryServiceTests.cs:1208 —
+        // `GetRunHistoryAsync_OutcomesFilter_FeedbackOnly_ThrowsOnInMemory` cannot detect a regression in the
+        // code under test: it only asserts that the feedbackOnly FromSqlRaw path throws on the InMemory
+        // provider, which happens before the SQL string is parsed/executed. Deleting the "Outcome" = ANY(...)
+        // fragment (or using a wrong placeholder index) keeps this test green, and the same InMemory
+        // constraint is already documented by
+        // GetRunHistoryAsync_WithFeedbackOnly_EmptyTable_FeedbackOnlyTrue_ThrowsInvalidOperationException.
+        // Verifying the raw SQL branch would need a real Postgres provider; that path cannot run on InMemory.
+        var act = async () => await _sut.GetRunHistoryAsync(
+            new RunHistoryQuery(FeedbackOnly: true, Outcomes: [RunOutcome.Failed]));
+
+        await act.Should().ThrowAsync<InvalidOperationException>()
+            .WithMessage("*wasn't handled by provider code*");
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private static PipelineRun CreateCompletedRun(
@@ -1215,6 +1260,20 @@ public sealed class PostgresPipelineRunHistoryServiceTests : IDisposable
             FinalStep = PipelineStep.Completed,
             StartedAt = DateTimeOffset.UtcNow,
             RunType = runType,
+            IssueProviderConfigId = null,
+            SummaryJson = null
+        };
+
+    private static PipelineRunEntity CreateRunEntityWithOutcome(Guid runId, string issueIdentifier, RunOutcome? outcome) =>
+        new()
+        {
+            RunId = runId,
+            IssueIdentifier = issueIdentifier,
+            IssueTitle = "Run title",
+            FinalStep = PipelineStep.Completed,
+            StartedAt = DateTimeOffset.UtcNow,
+            RunType = PipelineRunType.Implementation,
+            Outcome = outcome,
             IssueProviderConfigId = null,
             SummaryJson = null
         };
