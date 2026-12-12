@@ -28,6 +28,16 @@ public sealed class RunStateConsistencyTests : E2ETestBase
 {
     public RunStateConsistencyTests(E2EFixture fixture) : base(fixture) { }
 
+    /// <summary>Sets <see cref="PipelineRunSummary.Outcome"/> the way <c>PipelineRun.ToSummary()</c> would for a seeded step.</summary>
+    private static RunOutcome? OutcomeFor(PipelineStep step) => step switch
+    {
+        PipelineStep.Completed or PipelineStep.PrMerged => RunOutcome.Succeeded,
+        PipelineStep.PrClosed or PipelineStep.Cancelled => RunOutcome.Cancelled,
+        PipelineStep.Failed => RunOutcome.Failed,
+        PipelineStep.ConflictRestart => RunOutcome.ConflictRestart,
+        _ => null,
+    };
+
     [Fact]
     public async Task RunOutcomeDisplay_IsAppliedConsistentlyAcrossAllPages()
     {
@@ -66,6 +76,7 @@ public sealed class RunStateConsistencyTests : E2ETestBase
             IssueIdentifier = issueId,
             IssueTitle = $"RSC {issueId}",
             FinalStep = step,
+            Outcome = OutcomeFor(step),
             RunType = PipelineRunType.Implementation,
             StartedAtOffset = now,
         };
@@ -191,15 +202,16 @@ public sealed class RunStateConsistencyTests : E2ETestBase
         Assert.Equal("Running", RunOutcomeDisplay.Label(PipelineStep.GeneratingCode));
 
         // ════════════════════════════════════════════════════════════════════════
-        // AC3 — Runs tabs route runs by exact FinalStep match
-        // FinalStepFilter maps: Completed→PipelineStep.Completed, Failed→Failed, Cancelled→Cancelled.
-        // PrMerged and PrClosed appear ONLY in the All tab (no exact-match tab exists for them).
+        // AC3 — Runs tabs route runs by outcome group
+        // Completed→Succeeded, PrMerged→Succeeded, Failed→Failed, Cancelled→Cancelled,
+        // PrClosed→Cancelled. So Completed shows Completed and PrMerged, and Cancelled shows
+        // Cancelled and PrClosed; ConflictRestart appears only in the All tab (no Restarted tab).
         // ════════════════════════════════════════════════════════════════════════
 
-        // Completed tab: only the Completed run.
+        // Completed tab: the Completed and PrMerged runs.
         await runsPage.SelectTabAsync("Completed");
         Assert.True(await runsPage.IsRunVisibleAsync(completedIssue), "Completed run should appear in Completed tab");
-        Assert.False(await runsPage.IsRunVisibleAsync(mergedIssue), "PrMerged run should NOT appear in Completed tab");
+        Assert.True(await runsPage.IsRunVisibleAsync(mergedIssue), "PrMerged run should appear in Completed tab");
         Assert.False(await runsPage.IsRunVisibleAsync(conflictIssue), "ConflictRestart run should NOT appear in Completed tab");
         Assert.False(await runsPage.IsRunVisibleAsync(failedIssue), "Failed run should NOT appear in Completed tab");
         Assert.False(await runsPage.IsRunVisibleAsync(cancelledIssue), "Cancelled run should NOT appear in Completed tab");
@@ -215,10 +227,10 @@ public sealed class RunStateConsistencyTests : E2ETestBase
         Assert.False(await runsPage.IsRunVisibleAsync(closedIssue), "PrClosed run should NOT appear in Failed tab");
         Assert.False(await runsPage.IsRunVisibleAsync(runningIssue), "Running run should NOT appear in Failed tab");
 
-        // Cancelled tab: only the Cancelled run.
+        // Cancelled tab: the Cancelled and PrClosed runs.
         await runsPage.SelectTabAsync("Cancelled");
         Assert.True(await runsPage.IsRunVisibleAsync(cancelledIssue), "Cancelled run should appear in Cancelled tab");
-        Assert.False(await runsPage.IsRunVisibleAsync(closedIssue), "PrClosed run should NOT appear in Cancelled tab");
+        Assert.True(await runsPage.IsRunVisibleAsync(closedIssue), "PrClosed run should appear in Cancelled tab");
         Assert.False(await runsPage.IsRunVisibleAsync(failedIssue), "Failed run should NOT appear in Cancelled tab");
         Assert.False(await runsPage.IsRunVisibleAsync(completedIssue), "Completed run should NOT appear in Cancelled tab");
         Assert.False(await runsPage.IsRunVisibleAsync(mergedIssue), "PrMerged run should NOT appear in Cancelled tab");

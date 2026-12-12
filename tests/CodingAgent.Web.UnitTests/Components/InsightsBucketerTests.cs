@@ -20,13 +20,17 @@ public class InsightsBucketerTests
 
     // ── helpers ──────────────────────────────────────────────────────────
 
-    private static PipelineRunSummary MakeRun(DateTimeOffset startedAt, PipelineStep finalStep = PipelineStep.Completed)
+    private static PipelineRunSummary MakeRun(
+        DateTimeOffset startedAt,
+        PipelineStep finalStep = PipelineStep.Completed,
+        RunOutcome? outcome = null)
         => new()
         {
             RunId = Guid.NewGuid().ToString(),
             IssueIdentifier = (IssueIdentifier)"owner/repo#1",
             IssueTitle = "Test run",
             FinalStep = finalStep,
+            Outcome = outcome,
             StartedAtOffset = startedAt,
         };
 
@@ -400,5 +404,26 @@ public class InsightsBucketerTests
         result[0].Restarted.Should().Be(1);
         result[0].Total.Should().Be(3);
         result[1].Total.Should().Be(0, "trailing bucket is empty (no runs started in [15:00,15:30))");
+    }
+
+    /// <summary>
+    /// Runs the analysis gate rejected (needs refinement, won't do) get their own series and count
+    /// towards the bucket total; they are neither dropped nor shown as succeeded/failed.
+    /// </summary>
+    [Fact]
+    public void BuildBuckets_RejectedRuns_CountedInRejected()
+    {
+        var needsRefinement = MakeRun(
+            new DateTimeOffset(2026, 9, 23, 14, 5, 0, TimeSpan.Zero), PipelineStep.Completed, RunOutcome.NeedsRefinement);
+        var wontDo = MakeRun(
+            new DateTimeOffset(2026, 9, 23, 14, 10, 0, TimeSpan.Zero), PipelineStep.Completed, RunOutcome.WontDo);
+
+        var result = InsightsBucketer.BuildBuckets([needsRefinement, wontDo], windowHours: 1, Now);
+
+        result.Should().HaveCount(2, "1h window now produces 2 buckets");
+        result[0].Rejected.Should().Be(2);
+        result[0].Succeeded.Should().Be(0);
+        result[0].Failed.Should().Be(0);
+        result[0].Total.Should().Be(2);
     }
 }

@@ -5,7 +5,6 @@ using CodingAgent.Web.E2ETests.Infrastructure;
 using CodingAgent.Web.E2ETests.PageObjects;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
-using CodingAgent.Web.Services;
 using CodingAgent.Web.TestUtilities;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -131,8 +130,8 @@ public sealed class RealWorkerWontDoPagesTests : E2ETestBase
     // ── Won't do ────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// A real worker ends an issue at the analysis gate with <c>wont_do</c>. The run is Completed: it is a Completed row
-    /// on the Runs page with the Completed badge, no Attention section lists it (the aggregator only knows
+    /// A real worker ends an issue at the analysis gate with <c>wont_do</c>. The run is Rejected: it is a Rejected row
+    /// on the Runs page with the "Won't do" badge, no Attention section lists it (the aggregator only knows
     /// <c>NotReady</c> and runs that Failed), and its run page shows "Won't do" on the analysis step.
     /// </summary>
     [Fact]
@@ -199,10 +198,10 @@ public sealed class RealWorkerWontDoPagesTests : E2ETestBase
 
         var runsPage = new RunsPage(Page, BaseUrl);
         await runsPage.NavigateAsync();
-        await runsPage.SelectTabAsync("Completed");
+        await runsPage.SelectTabAsync("Rejected");
         await WaitUntilAsync(async () => await runsPage.IsRunVisibleAsync(issueId));
-        (await runsPage.IsRunVisibleAsync(issueId)).Should().BeTrue("a won't-do run is Completed, so it is on the Completed tab");
-        (await runsPage.GetBadgeLabelForRunAsync(issueId)).Should().Be(RunOutcomeDisplay.Label(PipelineStep.Completed));
+        (await runsPage.IsRunVisibleAsync(issueId)).Should().BeTrue("a won't-do run is Rejected, so it is on the Rejected tab");
+        (await runsPage.GetBadgeLabelForRunAsync(issueId)).Should().Be("Won't do");
 
         // ── Assert: Attention page ─────────────────────────────────────────────────
 

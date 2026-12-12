@@ -274,13 +274,25 @@ public class AttentionAggregatorTests
 
     // ── Additional edge cases ──────────────────────────────────────────────
 
-    // TODO: [WARNING] There is no test for the double-classification scenario where a representative
-    // has BOTH AnalysisRecommendation == NotReady AND FinalStep == Failed simultaneously. This is a
-    // real scenario: an analysis run can fail (FinalStep == Failed) while also flagging the issue as
-    // NotReady. The current aggregator classifies independently, so such a run appears in BOTH
-    // NeedsRefinement AND FailedRuns, causing TotalCount to over-count by 1 and the badge to disagree
-    // with the Attention page. A test asserting the intended behaviour (double-count vs. priority rule)
-    // is needed to lock in the semantics and prevent silent regression.
+    /// <summary>
+    /// A Failed run that the analysis gate also marked NotReady belongs only in Needs refinement:
+    /// it must not appear in FailedRuns, so the top-bar badge does not count it twice.
+    /// </summary>
+    [Fact]
+    public void NotReadyFailedRun_IsNeedsRefinementOnly()
+    {
+        var runs = new List<PipelineRunSummary>
+        {
+            MakeRun("owner/repo#20", PipelineRunType.Implementation, PipelineStep.Failed, T1,
+                analysisRecommendation: AnalysisGateResult.NotReady),
+        };
+
+        var result = AttentionAggregator.Aggregate(runs);
+
+        Assert.Single(result.NeedsRefinement);
+        Assert.Empty(result.FailedRuns);
+        Assert.Equal(1, result.TotalCount);
+    }
 
     /// <summary>
     /// TotalCount equals the sum of all three section counts.

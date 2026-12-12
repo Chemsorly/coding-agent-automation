@@ -69,7 +69,7 @@
         var showCost = _anyRunHasTokens || _totalCost > 0m;
 
         <div class="cockpit-stat-strip">
-            <div class="cockpit-stat" title="Succeeded ÷ (succeeded + failed + cancelled). Conflict restarts are left out — the re-dispatched run carries the outcome.">
+            <div class="cockpit-stat" title="Succeeded ÷ (succeeded + failed + cancelled). Conflict restarts and rejected issues (needs refinement, won't do) are left out.">
                 <span class="cockpit-stat-l">Success rate · @RecentWindowLabel</span>
                 <span class="cockpit-stat-v" data-testid="insights-success-rate">
                     @if (_successRate is { } successRate)
@@ -96,6 +96,10 @@
                 <div style="display: flex; gap: 14px; font-size: 11.5px; color: var(--text-muted);">
                     <span style="display:inline-flex;align-items:center;gap:5px;" title="Completed or PR merged"><span style="width:9px;height:9px;border-radius:2px;background:@SucceededColor;"></span>Succeeded</span>
                     <span style="display:inline-flex;align-items:center;gap:5px;"><span style="width:9px;height:9px;border-radius:2px;background:@FailedColor;"></span>Failed</span>
+                    @if (_rejected > 0)
+                    {
+                        <span style="display:inline-flex;align-items:center;gap:5px;" title="Needs refinement or won't do"><span style="width:9px;height:9px;border-radius:2px;background:@RejectedColor;"></span>Rejected</span>
+                    }
                     <span style="display:inline-flex;align-items:center;gap:5px;" title="Cancelled or PR closed"><span style="width:9px;height:9px;border-radius:2px;background:@CancelledColor;"></span>Cancelled</span>
                     @if (_restarted > 0)
                     {
@@ -109,6 +113,7 @@
                     <div style="flex: 1; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; min-width: 0;" title="@FormatSlotLabel(slot.SlotStart) — @slot.Total run(s)">
                         @if (slot.Restarted > 0) { <div style="height: @Px(slot.Restarted)px; background: @RestartedColor;"></div> }
                         @if (slot.Cancelled > 0) { <div style="height: @Px(slot.Cancelled)px; background: @CancelledColor;"></div> }
+                        @if (slot.Rejected > 0) { <div style="height: @Px(slot.Rejected)px; background: @RejectedColor;"></div> }
                         @if (slot.Failed > 0) { <div style="height: @Px(slot.Failed)px; background: @FailedColor;"></div> }
                         @if (slot.Succeeded > 0) { <div style="height: @Px(slot.Succeeded)px; background: @SucceededColor;"></div> }
                     </div>
@@ -136,6 +141,10 @@
                     {
                         <div style="width: @Pct(_failed)%; background: @FailedColor;" title="Failed: @_failed"></div>
                     }
+                    @if (_rejected > 0)
+                    {
+                        <div style="width: @Pct(_rejected)%; background: @RejectedColor;" title="Rejected: @_rejected"></div>
+                    }
                     @if (_cancelled > 0)
                     {
                         <div style="width: @Pct(_cancelled)%; background: @CancelledColor;" title="Cancelled: @_cancelled"></div>
@@ -148,6 +157,10 @@
                 <div style="display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; font-size: 12.5px; color: var(--text-muted);">
                     <span style="display: inline-flex; align-items: center; gap: 6px;" title="Completed or PR merged"><span style="width: 9px; height: 9px; border-radius: 2px; background: @SucceededColor;"></span>Succeeded <strong data-testid="insights-succeeded" style="color: var(--text);">@_succeeded</strong></span>
                     <span style="display: inline-flex; align-items: center; gap: 6px;"><span style="width: 9px; height: 9px; border-radius: 2px; background: @FailedColor;"></span>Failed <strong data-testid="insights-failed" style="color: var(--text);">@_failed</strong></span>
+                    @if (_rejected > 0)
+                    {
+                        <span style="display: inline-flex; align-items: center; gap: 6px;" title="Needs refinement or won't do"><span style="width: 9px; height: 9px; border-radius: 2px; background: @RejectedColor;"></span>Rejected <strong data-testid="insights-rejected" style="color: var(--text);">@_rejected</strong></span>
+                    }
                     <span style="display: inline-flex; align-items: center; gap: 6px;" title="Cancelled or PR closed"><span style="width: 9px; height: 9px; border-radius: 2px; background: @CancelledColor;"></span>Cancelled <strong data-testid="insights-cancelled" style="color: var(--text);">@_cancelled</strong></span>
                     @if (_restarted > 0)
                     {
@@ -239,13 +252,14 @@
     private const string FailedColor = "var(--error)";
     private const string CancelledColor = "var(--text-faint)";
     private const string RestartedColor = "var(--accent-light)";
+    private const string RejectedColor = "var(--warning)";
 
     private readonly CancellationTokenSource _cts = new();
     private bool _loading = true;
     private string? _error;
 
     private int _total;
-    private int _succeeded, _failed, _cancelled, _restarted;
+    private int _succeeded, _failed, _cancelled, _restarted, _rejected;
     private int? _successRate;
     private int _retryRate, _costCoverage;
     private string _avgCycle = "—";
@@ -332,7 +346,7 @@
     {
         _loading = true;
         _error = null;
-        _total = 0; _succeeded = 0; _failed = 0; _cancelled = 0; _restarted = 0;
+        _total = 0; _succeeded = 0; _failed = 0; _cancelled = 0; _restarted = 0; _rejected = 0;
         _successRate = null; _retryRate = 0; _costCoverage = 0;
         _avgCycle = "—"; _avgTokens = 0; _anyRunHasTokens = false; _totalCost = 0;
         _byType = new(); _days = new(); _maxBucket = 1; _gateRanking = new();
@@ -389,10 +403,11 @@
     {
         foreach (var run in items)
         {
-            switch (RunOutcomeDisplay.Classify(run.FinalStep))
+            switch (RunOutcomeDisplay.Classify(run))
             {
                 case RunOutcomeGroup.Succeeded: _succeeded++; break;
                 case RunOutcomeGroup.Failed: _failed++; break;
+                case RunOutcomeGroup.Rejected: _rejected++; break;
                 case RunOutcomeGroup.Cancelled: _cancelled++; break;
                 case RunOutcomeGroup.Restarted: _restarted++; break;
             }
@@ -403,7 +418,7 @@
     private static string AverageCycle(IEnumerable<PipelineRunSummary> items)
     {
         var seconds = items
-            .Where(r => RunOutcomeDisplay.Classify(r.FinalStep) == RunOutcomeGroup.Succeeded && r.CompletedAtOffset is not null)
+            .Where(r => RunOutcomeDisplay.Classify(r) == RunOutcomeGroup.Succeeded && r.CompletedAtOffset is not null)
             .Select(r => (r.CompletedAtOffset!.Value - r.StartedAtOffset).TotalSeconds)
             .Where(s => s > 0)
             .ToList();

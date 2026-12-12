@@ -24,6 +24,9 @@ public enum RunOutcomeGroup
     /// so it is neither a success nor a failure.
     /// </summary>
     Restarted,
+
+    /// <summary>The analysis gate returned the issue: needs refinement or won't do.</summary>
+    Rejected,
 }
 
 /// <summary>
@@ -48,6 +51,23 @@ public static class RunOutcomeDisplay
         _ => RunOutcomeGroup.Running,
     };
 
+    /// <summary>The run's outcome group: by its stored outcome, or by its final step when it has none.</summary>
+    public static RunOutcomeGroup Classify(PipelineRunSummary run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        if (!run.FinalStep.IsTerminal())
+            return RunOutcomeGroup.Running;
+        return run.Outcome switch
+        {
+            RunOutcome.Succeeded or RunOutcome.PrCreated => RunOutcomeGroup.Succeeded,
+            RunOutcome.NeedsRefinement or RunOutcome.WontDo => RunOutcomeGroup.Rejected,
+            RunOutcome.Failed or RunOutcome.Timeout or RunOutcome.DraftPr => RunOutcomeGroup.Failed,
+            RunOutcome.Cancelled => RunOutcomeGroup.Cancelled,
+            RunOutcome.ConflictRestart or RunOutcome.Requeued => RunOutcomeGroup.Restarted,
+            _ => Classify(run.FinalStep),
+        };
+    }
+
     public static string Label(PipelineStep finalStep) => finalStep switch
     {
         PipelineStep.Completed => "Completed",
@@ -59,18 +79,51 @@ public static class RunOutcomeDisplay
         _ => "Running",
     };
 
-    public static string BadgeClass(PipelineStep finalStep) => Classify(finalStep) switch
+    /// <summary>Badge text: names the gate verdicts and requeues, otherwise the final step's label.</summary>
+    public static string Label(PipelineRunSummary run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        if (!run.FinalStep.IsTerminal())
+            return Label(run.FinalStep);
+        return run.Outcome switch
+        {
+            RunOutcome.NeedsRefinement => "Needs refinement",
+            RunOutcome.WontDo => "Won't do",
+            RunOutcome.Requeued => "Requeued",
+            _ => Label(run.FinalStep),
+        };
+    }
+
+    public static string BadgeClass(PipelineStep finalStep) => GroupBadgeClass(Classify(finalStep));
+
+    public static string BadgeClass(PipelineRunSummary run) => GroupBadgeClass(Classify(run));
+
+    private static string GroupBadgeClass(RunOutcomeGroup group) => group switch
     {
         RunOutcomeGroup.Succeeded => "step-completed",
         RunOutcomeGroup.Failed => "step-failed",
         RunOutcomeGroup.Cancelled => "step-cancelled",
         RunOutcomeGroup.Restarted => "step-restart",
+        RunOutcomeGroup.Rejected => "step-rejected",
         _ => "step-running",
+    };
+
+    /// <summary>The outcomes that make up <paramref name="group"/>; empty for <see cref="RunOutcomeGroup.Running"/>.</summary>
+    public static RunOutcome[] OutcomesIn(RunOutcomeGroup group) => group switch
+    {
+        RunOutcomeGroup.Succeeded => [RunOutcome.Succeeded, RunOutcome.PrCreated],
+        RunOutcomeGroup.Rejected => [RunOutcome.NeedsRefinement, RunOutcome.WontDo],
+        RunOutcomeGroup.Failed => [RunOutcome.Failed, RunOutcome.Timeout, RunOutcome.DraftPr],
+        RunOutcomeGroup.Cancelled => [RunOutcome.Cancelled],
+        RunOutcomeGroup.Restarted => [RunOutcome.ConflictRestart, RunOutcome.Requeued],
+        _ => [],
     };
 
     /// <summary>
     /// Success rate in percent over runs that reached an outcome (succeeded, failed or cancelled).
     /// Running and restarted runs are excluded: a restart is carried on by the re-dispatched run.
+    /// Rejected runs (the analysis gate returned the issue) are excluded: the gate did its job, the issue
+    /// was not ready or needs no change.
     /// Consolidation runs are excluded: they have no issue-level success/failure semantics and
     /// would skew the rate (issue #3025).
     /// Returns null when no run in <paramref name="runs"/> reached an outcome.
@@ -82,9 +135,9 @@ public static class RunOutcomeDisplay
         int succeeded = 0, decided = 0;
         foreach (var outcome in runs
             .Where(r => r.RunType != PipelineRunType.Consolidation)
-            .Select(r => Classify(r.FinalStep)))
+            .Select(r => Classify(r)))
         {
-            if (outcome is RunOutcomeGroup.Running or RunOutcomeGroup.Restarted)
+            if (outcome is RunOutcomeGroup.Running or RunOutcomeGroup.Restarted or RunOutcomeGroup.Rejected)
                 continue;
             decided++;
             if (outcome == RunOutcomeGroup.Succeeded)

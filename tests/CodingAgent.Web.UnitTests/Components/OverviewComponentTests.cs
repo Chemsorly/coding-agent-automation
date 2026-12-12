@@ -356,17 +356,41 @@ public class OverviewComponentTests : BunitContext
         GetStatValue(cut, "Success · last 100").Should().Be("67%");
     }
 
+    /// <summary>
+    /// Rejected runs (the analysis gate returned the issue) are left out of the success rate:
+    /// the gate did its job, so a won't-do or needs-refinement run is neither success nor failure.
+    /// </summary>
+    [Fact]
+    public void SuccessRate_IgnoresRejectedRuns()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var runs = new List<PipelineRunSummary>
+        {
+            MakeRun("1", PipelineStep.Completed, now, RunOutcome.Succeeded),
+            MakeRun("2", PipelineStep.Failed, now.AddMinutes(-1), RunOutcome.Failed),
+            MakeRun("3", PipelineStep.Completed, now.AddMinutes(-2), RunOutcome.NeedsRefinement),
+            MakeRun("4", PipelineStep.Completed, now.AddMinutes(-3), RunOutcome.WontDo),
+        };
+        RegisterOverviewServices(EmptyAgentsMock(), HistoryMock(runs));
+
+        var cut = Render<Overview>();
+
+        GetStatValue(cut, "Success · last 100").Should().Be("50%");
+    }
+
     // ── helpers ────────────────────────────────────────────────────────────
 
-    private static PipelineRunSummary MakeRun(string issueId, PipelineStep finalStep, DateTimeOffset startedAt) => new()
-    {
-        RunId = Guid.NewGuid().ToString(),
-        IssueIdentifier = issueId,
-        IssueTitle = $"Issue {issueId}",
-        RunType = PipelineRunType.Implementation,
-        FinalStep = finalStep,
-        StartedAtOffset = startedAt,
-    };
+    private static PipelineRunSummary MakeRun(
+        string issueId, PipelineStep finalStep, DateTimeOffset startedAt, RunOutcome? outcome = null) => new()
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = issueId,
+            IssueTitle = $"Issue {issueId}",
+            RunType = PipelineRunType.Implementation,
+            FinalStep = finalStep,
+            Outcome = outcome,
+            StartedAtOffset = startedAt,
+        };
 
     private static Mock<CodingAgent.Web.Ui.IUiRunClient> HistoryMock(List<PipelineRunSummary> runs)
     {

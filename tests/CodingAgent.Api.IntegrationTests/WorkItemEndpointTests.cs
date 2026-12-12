@@ -16,8 +16,14 @@ namespace CodingAgent.Api.IntegrationTests;
 /// are placed in this collection so the factory is created ONCE for the entire
 /// collection, not once per test class. This avoids the "logger already frozen"
 /// issue caused by multiple host builds freezing the same global Serilog logger.
+/// <para>
+/// Parallelization is disabled because the host is configured through process-wide environment
+/// variables (Database__*, AGENT_API_KEY, ...). A factory in another collection clearing them while
+/// this collection builds a host makes Program.cs take its fast-fail path and exit without building
+/// an IHost, which surfaces as "The entry point exited without ever building an IHost".
+/// </para>
 /// </summary>
-[CollectionDefinition(Name)]
+[CollectionDefinition(Name, DisableParallelization = true)]
 public sealed class ApiIntegrationTestCollection : ICollectionFixture<ApiWebApplicationFactory>
 {
     public const string Name = "ApiIntegrationTests";

@@ -148,8 +148,8 @@
             {
                 @foreach (var run in _recentRuns.Take(6))
                 {
-                    var cls = RunOutcomeDisplay.BadgeClass(run.FinalStep);
-                    var label = RunOutcomeDisplay.Label(run.FinalStep);
+                    var cls = RunOutcomeDisplay.BadgeClass(run);
+                    var label = RunOutcomeDisplay.Label(run);
                     <div class="cockpit-run-row" @onclick="() => OpenRun(run.RunId)">
                         <div style="min-width: 0;">
                             <div style="font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">#@run.IssueIdentifier @run.IssueTitle</div>
