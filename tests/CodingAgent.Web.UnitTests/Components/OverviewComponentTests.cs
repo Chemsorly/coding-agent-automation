@@ -382,15 +382,15 @@ public class OverviewComponentTests : BunitContext
 
     private static PipelineRunSummary MakeRun(
         string issueId, PipelineStep finalStep, DateTimeOffset startedAt, RunOutcome? outcome = null) => new()
-    {
-        RunId = Guid.NewGuid().ToString(),
-        IssueIdentifier = issueId,
-        IssueTitle = $"Issue {issueId}",
-        RunType = PipelineRunType.Implementation,
-        FinalStep = finalStep,
-        Outcome = outcome,
-        StartedAtOffset = startedAt,
-    };
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = issueId,
+            IssueTitle = $"Issue {issueId}",
+            RunType = PipelineRunType.Implementation,
+            FinalStep = finalStep,
+            Outcome = outcome,
+            StartedAtOffset = startedAt,
+        };
 
     private static Mock<CodingAgent.Web.Ui.IUiRunClient> HistoryMock(List<PipelineRunSummary> runs)
     {
