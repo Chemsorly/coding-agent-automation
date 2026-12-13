@@ -3359,6 +3359,81 @@ public class RefactoringExecutorTests : IDisposable
             "the skill text from general/SKILL.md must appear verbatim in the written steering file");
     }
 
+    /// <summary>
+    /// When writing the brain-skills steering file throws an <see cref="IOException"/>, the
+    /// refactoring scan continues past the clone step and a warning is logged instead of failing
+    /// the run. Regression test for issue #4559: the write used to be unguarded, so the exception
+    /// escaped <c>RunWithTracingAsync</c> and <c>WrapWithCancellationHandlingAsync</c> turned the
+    /// whole scan into a failure before Phase 0 ran.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_BrainSkillsSteeringWriteThrows_WarningLoggedAndScanContinues()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var job = CreateJob();
+        var workspacePath = Path.Combine(_tempDir, job.JobId);
+        var brainProviderMock = new Mock<IRepositoryProvider>();
+
+        // RepositoryFullName is read inside the Directory.Exists(brainPath) block.
+        _mockRepoProvider.SetupGet(x => x.RepositoryFullName).Returns("owner/test-repo");
+        // KiroCli routes BrainSkillsWriter to WriteKiro, which writes into the workspace.
+        _mockAgentProvider.SetupGet(x => x.ProviderType).Returns(AgentProviderType.KiroCli);
+
+        // The code-repo clone writes the empty proposals file and blocks the steering directory:
+        // a file at workspacePath/.kiro/steering makes Directory.CreateDirectory throw IOException.
+        _mockRepoProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Callback<WorkspacePath, CancellationToken>((path, _) =>
+            {
+                RefactoringTestWorkspace.WriteProposals(path, "[]");
+                var kiroDir = Path.Combine(path, ".kiro");
+                Directory.CreateDirectory(kiroDir);
+                File.WriteAllText(Path.Combine(kiroDir, "steering"), "block-dir-creation");
+            })
+            .Returns(Task.CompletedTask);
+
+        // The brain clone creates a readable skill so BrainSkillsReader returns non-empty text
+        // and BrainSkillsWriter actually attempts the write.
+        brainProviderMock
+            .Setup(p => p.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Callback<WorkspacePath, CancellationToken>((path, _) =>
+            {
+                var generalDir = Path.Combine(path, "general");
+                Directory.CreateDirectory(generalDir);
+                File.WriteAllText(
+                    Path.Combine(generalDir, "SKILL.md"),
+                    $"{CodingAgent.Pipeline.Brain.BrainLayout.SkillMarker}\n- [2+] For database access, use parameterized queries (#42).\n");
+            })
+            .Returns(Task.CompletedTask);
+
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+
+        // Act
+        var result = await executor.ExecuteAsync(
+            job, _mockRepoProvider.Object, brainProviderMock.Object,
+            _mockIssueProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert — the scan continued past the clone step instead of failing the run.
+        result.Success.Should().BeTrue("a steering-file IO error must not fail the refactoring scan");
+        _mockAgentProvider.Verify(
+            p => p.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()),
+            Times.Exactly(10));
+
+        // Assert — the failure was logged as a warning, not surfaced as a run error.
+        _mockLogger.Verify(
+            l => l.Warning(
+                It.IsAny<Exception>(),
+                It.Is<string>(s => s.Contains("brain skills")),
+                It.IsAny<string>()),
+            Times.Once);
+
+        // The blocking file is still a file, so no steering file could be written.
+        File.Exists(Path.Combine(workspacePath, AgentWorkspacePaths.KiroSteeringBrainFilePath)).Should().BeFalse();
+    }
+
     // ── AC2: Phase 1 partial failure ─────────────────────────────────────────────────────────────
 
     /// <summary>
