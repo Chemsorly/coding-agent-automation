@@ -53,9 +53,13 @@ public class WriteBrainSkillsStepTests : IDisposable
     {
         var run = new PipelineRun
         {
-            RunId = "r1", IssueIdentifier = "o/r#1", IssueTitle = "T",
-            IssueProviderConfigId = "ip", RepoProviderConfigId = "rp",
-            StartedAt = DateTime.UtcNow, WorkspacePath = _workspacePath,
+            RunId = "r1",
+            IssueIdentifier = "o/r#1",
+            IssueTitle = "T",
+            IssueProviderConfigId = "ip",
+            RepoProviderConfigId = "rp",
+            StartedAt = DateTime.UtcNow,
+            WorkspacePath = _workspacePath,
         };
         if (brainSkillsText is not null)
             run.BrainSkills = new BrainSkillsInjection(
