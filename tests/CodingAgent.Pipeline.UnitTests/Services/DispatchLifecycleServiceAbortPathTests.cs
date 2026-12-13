@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Api.Dispatch;
 using CodingAgent.Infrastructure.Persistence;
@@ -5,6 +6,7 @@ using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Web.TestUtilities;
 using k8s.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -19,8 +21,7 @@ namespace CodingAgent.Pipeline.UnitTests.Services;
 /// <list type="bullet">
 /// <item><description>Kiro agent with an empty PVC pool returns before loading the WorkItem.</description></item>
 /// <item><description>WorkItem not in expected status: releases PVC and creates no Job.</description></item>
-/// <item><description><c>prepareVariant</c> throws: rethrows and releases PVC.</description></item>
-/// <item><description><c>prepareVariant</c> returns <c>shouldContinue=false</c>: releases PVC and creates no Job.</description></item>
+/// <item><description>Project-secret loading throws: rethrows and releases PVC.</description></item>
 /// <item><description>Concurrency conflict on the <c>K8sJobName</c> pre-write: releases PVC and creates no Job.</description></item>
 /// <item><description>Other <c>DbUpdateException</c> on the pre-write: rethrows and releases PVC.</description></item>
 /// <item><description>Concurrency conflict on the <c>Dispatched</c> write: swallows and skips success callback.</description></item>
@@ -36,7 +37,6 @@ public sealed class DispatchLifecycleServiceAbortPathTests
             .Options;
 
     private readonly Mock<IKubernetesJobClient> _k8s = new();
-    private int _prepareCalls;
 
     // ── Helpers ─────────────────────────────────────────────────────────────────────────────────
 
@@ -57,7 +57,7 @@ public sealed class DispatchLifecycleServiceAbortPathTests
         return new DispatchLifecycleService(_k8s.Object, transitionSvc, opts);
     }
 
-    private async Task<WorkItemEntity> SeedWorkItemAsync(WorkItemStatus status)
+    private async Task<WorkItemEntity> SeedWorkItemAsync(WorkItemStatus status, Guid? projectId = null)
     {
         var entity = new WorkItemEntity
         {
@@ -69,7 +69,8 @@ public sealed class DispatchLifecycleServiceAbortPathTests
             Status = status,
             TimeoutSeconds = 3600,
             CreatedAt = DateTimeOffset.UtcNow,
-            Payload = "{}"
+            Payload = "{}",
+            ProjectId = projectId
         };
         // TODO [WARNING]: Each seeding context is a fresh instance isolated from the 'db' passed to
         // BuildContext, so the overridden SaveChangesAsync call-counter here is independent.
@@ -110,13 +111,6 @@ public sealed class DispatchLifecycleServiceAbortPathTests
             LogPrefix: "test ");
     }
 
-    private Func<WorkItemEntity, Task<(bool shouldContinue, Dictionary<string, string>? projectSecrets)>> Prepare(bool shouldContinue)
-        => _ =>
-        {
-            _prepareCalls++;
-            return Task.FromResult((shouldContinue, (Dictionary<string, string>?)null));
-        };
-
     private async Task<WorkItemEntity> ReloadAsync(Guid id)
     {
         await using var db = new FaultInjectingPipelineDbContext(_options);
@@ -131,15 +125,17 @@ public sealed class DispatchLifecycleServiceAbortPathTests
     // ── Test 1: empty PVC pool ───────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// When the kiro PVC pool is empty, the lifecycle returns immediately before touching the
-    /// database — <c>prepareVariant</c> is never invoked and no K8s Job is created.
-    /// Pins: <c>if (isKiroAgent &amp;&amp; claimedPvc is null) return;</c> (line 113).
+    /// When the kiro PVC pool is empty, the lifecycle returns before touching the database and
+    /// before loading project secrets. The seeded project has malformed Settings JSON, so reaching
+    /// the secret load would throw — the test fails if the PVC gate stops returning early.
+    /// Pins: <c>if (isKiroAgent &amp;&amp; claimedPvc is null) return;</c>.
     /// </summary>
     [Fact]
     public async Task ExecuteDispatchLifecycleAsync_KiroAgentAndEmptyPvcPool_ReturnsBeforeLoadingWorkItem()
     {
-        // Arrange
-        var entity = await SeedWorkItemAsync(WorkItemStatus.Pending);
+        // Arrange: a ProjectId that would make the secret load throw if it were reached.
+        var projectId = await ProjectTestData.SeedProjectAsync(new FaultInjectingDbContextFactory(_options), "{ not valid json");
+        var entity = await SeedWorkItemAsync(WorkItemStatus.Pending, projectId);
         var pvcs = new List<string>();
 
         await using var db = new FaultInjectingPipelineDbContext(_options);
@@ -147,7 +143,6 @@ public sealed class DispatchLifecycleServiceAbortPathTests
 
         Func<Task> act = () => service.ExecuteDispatchLifecycleAsync(
             BuildContext(db, entity, pvcs),
-            Prepare(true),
             onDispatchSuccess: null,
             CancellationToken.None);
 
@@ -155,7 +150,6 @@ public sealed class DispatchLifecycleServiceAbortPathTests
         await act();
 
         // Assert
-        _prepareCalls.Should().Be(0, "prepareVariant must not be called when no PVC is available");
         VerifyNoJobCreated();
         pvcs.Should().BeEmpty("an empty pool stays empty — no PVC to return");
         var reloaded = await ReloadAsync(entity.Id);
@@ -166,16 +160,18 @@ public sealed class DispatchLifecycleServiceAbortPathTests
     // ── Test 2: WorkItem not in expected status ──────────────────────────────────────────────────
 
     /// <summary>
-    /// When the loaded WorkItem is not in the expected status (e.g. already Dispatched by another
-    /// process), the lifecycle releases the claimed PVC and returns without creating a Job.
-    /// Pins: <c>workItem.Status != ctx.ExpectedInitialStatus</c> guard (line 121) and the
-    /// <c>ReleaseClaimedPvc</c> call at line 124.
+    /// When the loaded WorkItem is not Pending (e.g. already Dispatched by another process), the
+    /// lifecycle releases the claimed PVC and returns without loading project secrets or creating a
+    /// Job. The malformed Settings JSON proves the load is never reached.
+    /// Pins: the <c>workItem.Status != WorkItemStatus.Pending</c> guard and its
+    /// <c>ReleaseClaimedPvc</c> call.
     /// </summary>
     [Fact]
     public async Task ExecuteDispatchLifecycleAsync_WorkItemNotInExpectedStatus_ReleasesPvcAndCreatesNoJob()
     {
-        // Arrange: seed a Dispatched item — ExpectedInitialStatus defaults to Pending
-        var entity = await SeedWorkItemAsync(WorkItemStatus.Dispatched);
+        // Arrange: seed a Dispatched item linked to a project whose secrets cannot be parsed.
+        var projectId = await ProjectTestData.SeedProjectAsync(new FaultInjectingDbContextFactory(_options), "{ not valid json");
+        var entity = await SeedWorkItemAsync(WorkItemStatus.Dispatched, projectId);
         var pvcs = new List<string> { "pvc-0" };
 
         await using var db = new FaultInjectingPipelineDbContext(_options);
@@ -183,7 +179,6 @@ public sealed class DispatchLifecycleServiceAbortPathTests
 
         Func<Task> act = () => service.ExecuteDispatchLifecycleAsync(
             BuildContext(db, entity, pvcs),
-            Prepare(true),
             onDispatchSuccess: null,
             CancellationToken.None);
 
@@ -191,79 +186,40 @@ public sealed class DispatchLifecycleServiceAbortPathTests
         await act();
 
         // Assert
-        _prepareCalls.Should().Be(0, "prepareVariant must not be called when the WorkItem is stale");
         VerifyNoJobCreated();
         pvcs.Should().Equal(new[] { "pvc-0" }, "the claimed PVC must be returned to the pool");
         var reloaded = await ReloadAsync(entity.Id);
         reloaded.K8sJobName.Should().BeNull();
     }
 
-    // ── Test 3: prepareVariant throws ───────────────────────────────────────────────────────────
+    // ── Test 3: project-secret loading throws ───────────────────────────────────────────────────
 
     /// <summary>
-    /// When <c>prepareVariant</c> throws, the exception propagates to the caller and the claimed
-    /// PVC is returned to the available pool.
-    /// Pins: <c>catch { ReleaseClaimedPvc(...); throw; }</c> around the prepare call (lines 131-134).
+    /// When loading the WorkItem's project secrets throws (here: malformed Settings JSON),
+    /// the exception propagates to the caller and the claimed PVC is returned to the available pool.
+    /// Pins: <c>catch { ReleaseClaimedPvc(...); throw; }</c> around the WorkItem load and secret load.
     /// </summary>
     [Fact]
-    public async Task ExecuteDispatchLifecycleAsync_PrepareVariantThrows_RethrowsAndReleasesPvc()
+    public async Task ExecuteDispatchLifecycleAsync_ProjectSecretsLoadThrows_RethrowsAndReleasesPvc()
     {
         // Arrange
-        var entity = await SeedWorkItemAsync(WorkItemStatus.Pending);
+        var projectId = await ProjectTestData.SeedProjectAsync(new FaultInjectingDbContextFactory(_options), "{ not valid json");
+        var entity = await SeedWorkItemAsync(WorkItemStatus.Pending, projectId);
         var pvcs = new List<string> { "pvc-0" };
 
         await using var db = new FaultInjectingPipelineDbContext(_options);
         using var service = CreateService();
 
-        Func<WorkItemEntity, Task<(bool shouldContinue, Dictionary<string, string>? projectSecrets)>> throwingPrepare
-            = _ => Task.FromException<(bool, Dictionary<string, string>?)>(
-                new InvalidOperationException("prepare failed"));
-
         Func<Task> act = () => service.ExecuteDispatchLifecycleAsync(
             BuildContext(db, entity, pvcs),
-            throwingPrepare,
             onDispatchSuccess: null,
             CancellationToken.None);
 
-        // Act & Assert
-        await act.Should().ThrowExactlyAsync<InvalidOperationException>()
-            .WithMessage("prepare failed");
+        // Act & Assert: JsonReaderException derives from JsonException — do not pin the exact type.
+        await act.Should().ThrowAsync<JsonException>(
+            "the project-secret load exception must propagate to the caller");
         VerifyNoJobCreated();
         pvcs.Should().Equal(new[] { "pvc-0" }, "the claimed PVC must be returned to the pool on exception");
-        var reloaded = await ReloadAsync(entity.Id);
-        reloaded.K8sJobName.Should().BeNull();
-    }
-
-    // ── Test 4: prepareVariant returns false ─────────────────────────────────────────────────────
-
-    /// <summary>
-    /// When <c>prepareVariant</c> returns <c>shouldContinue=false</c>, the lifecycle releases the
-    /// claimed PVC and returns without creating a Job.
-    /// Pins: <c>if (!shouldProceed) { ReleaseClaimedPvc(...); return; }</c> (lines 138-140).
-    /// </summary>
-    [Fact]
-    public async Task ExecuteDispatchLifecycleAsync_PrepareVariantReturnsFalse_ReleasesPvcAndCreatesNoJob()
-    {
-        // Arrange
-        var entity = await SeedWorkItemAsync(WorkItemStatus.Pending);
-        var pvcs = new List<string> { "pvc-0" };
-
-        await using var db = new FaultInjectingPipelineDbContext(_options);
-        using var service = CreateService();
-
-        Func<Task> act = () => service.ExecuteDispatchLifecycleAsync(
-            BuildContext(db, entity, pvcs),
-            Prepare(false),
-            onDispatchSuccess: null,
-            CancellationToken.None);
-
-        // Act
-        await act();
-
-        // Assert
-        _prepareCalls.Should().Be(1);
-        VerifyNoJobCreated();
-        pvcs.Should().Equal(new[] { "pvc-0" }, "the claimed PVC must be returned to the pool when shouldContinue=false");
         var reloaded = await ReloadAsync(entity.Id);
         reloaded.K8sJobName.Should().BeNull();
     }
@@ -293,7 +249,6 @@ public sealed class DispatchLifecycleServiceAbortPathTests
 
         Func<Task> act = () => service.ExecuteDispatchLifecycleAsync(
             BuildContext(db, entity, pvcs),
-            Prepare(true),
             onDispatchSuccess: null,
             CancellationToken.None);
 
@@ -328,7 +283,6 @@ public sealed class DispatchLifecycleServiceAbortPathTests
 
         Func<Task> act = () => service.ExecuteDispatchLifecycleAsync(
             BuildContext(db, entity, pvcs),
-            Prepare(true),
             onDispatchSuccess: null,
             CancellationToken.None);
 
@@ -373,7 +327,6 @@ public sealed class DispatchLifecycleServiceAbortPathTests
 
         Func<Task> act = () => service.ExecuteDispatchLifecycleAsync(
             BuildContext(db, entity, pvcs),
-            Prepare(true),
             onDispatchSuccess: _ => { successCalls++; return Task.CompletedTask; },
             CancellationToken.None);
 
@@ -439,10 +392,10 @@ public sealed class DispatchLifecycleServiceAbortPathTests
             .Returns(Task.CompletedTask);
         _k8s.Setup(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new V1Job { Metadata = new V1ObjectMeta { Name = "caa-test", Uid = "job-uid" } });
-        // Prepare(true) returns no project secrets, so this is the agent key Secret — the last K8s
-        // call of CreateK8sJobAsync. The token is cancelled once the Job and its key Secret exist,
-        // which is the moment of the widow failure. Cancelling without throwing lets the caller's
-        // remaining steps observe the cancelled token.
+        // The WorkItem has no ProjectId, so the lifecycle loads no project secrets and this is the
+        // agent key Secret — the last K8s call of CreateK8sJobAsync. The token is cancelled once the
+        // Job and its key Secret exist, which is the moment of the widow failure. Cancelling without
+        // throwing lets the caller's remaining steps observe the cancelled token.
         _k8s.Setup(k => k.CreateSecretAsync(It.IsAny<V1Secret>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Callback(() => cts.Cancel())
             .Returns(Task.CompletedTask);
@@ -451,7 +404,6 @@ public sealed class DispatchLifecycleServiceAbortPathTests
 
         Func<Task> act = () => service.ExecuteDispatchLifecycleAsync(
             BuildContext(db, entity, pvcs),
-            Prepare(true),
             onDispatchSuccess: _ => { successCalls++; return Task.CompletedTask; },
             cts.Token);
 
