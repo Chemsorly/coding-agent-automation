@@ -261,7 +261,7 @@ public sealed class OrphanedRunCompletionHandlerTests
     [Fact]
     public async Task HandleAsync_CompletedStep_WithKnownFinalLabel_UsesFinalLabelInsteadOfDefault()
     {
-        // When payload.FinalLabel is a known AgentLabels.All member (e.g. agent:epic-review),
+        // When payload.FinalLabel is a known SwapTargets member (e.g. agent:epic-review),
         // it overrides the step-based default (agent:done for Implementation/Completed).
         _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new WorkItemRunRecord
@@ -294,7 +294,7 @@ public sealed class OrphanedRunCompletionHandlerTests
     [Fact]
     public async Task HandleAsync_CompletedStep_WithUnknownFinalLabel_FallsBackToStepDefault()
     {
-        // When payload.FinalLabel is not in AgentLabels.All, the step-based default is used.
+        // When payload.FinalLabel is not in AgentLabels.SwapTargets, the step-based default is used.
         _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new WorkItemRunRecord
             {
@@ -353,6 +353,70 @@ public sealed class OrphanedRunCompletionHandlerTests
             AgentLabels.Generated, It.IsAny<LabelTargetKind>(),
             It.IsAny<CancellationToken>()), Times.Never,
             "agent:generated must never be applied as a swap target");
+    }
+
+    // ── Triage keeps its step-based default (deliberate difference from the resolver) ──
+
+    [Fact]
+    public async Task HandleAsync_CompletedStep_TriageRun_NoFinalLabel_AppliesTriageReview()
+    {
+        // A completed Triage run waits for a person to review its drafts in the app, so the
+        // orphan handler's task-type switch must apply agent:triage-review instead of the
+        // resolver's Succeeded fallback (agent:done).
+        _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemRunRecord
+            {
+                TaskType = WorkItemTaskType.Triage,
+                IssueIdentifier = "issue-42",
+                IssueProviderConfigId = "ipc-1"
+            });
+
+        var sut = CreateHandler();
+        await sut.HandleAsync(new JobId("job-1"), MakePayload(PipelineStep.Completed), CancellationToken.None);
+
+        _labelService.Verify(l => l.SwapLabelAsync(
+            "ipc-1", "issue-42",
+            AgentLabels.TriageReview, LabelTargetKind.Issue,
+            It.IsAny<CancellationToken>()), Times.Once,
+            "a completed Triage run with no FinalLabel must get agent:triage-review");
+
+        _labelService.Verify(l => l.SwapLabelAsync(
+            It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(),
+            AgentLabels.Done, It.IsAny<LabelTargetKind>(),
+            It.IsAny<CancellationToken>()), Times.Never,
+            "agent:done must not replace agent:triage-review for a completed Triage run");
+    }
+
+    [Fact]
+    public async Task HandleAsync_CompletedStep_NeedsRefinementFinalLabel_UsesFinalLabel()
+    {
+        // A valid SwapTargets override (agent:needs-refinement) must still be honoured instead
+        // of the task-type default.
+        _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemRunRecord
+            {
+                TaskType = WorkItemTaskType.Implementation,
+                IssueIdentifier = "issue-42",
+                IssueProviderConfigId = "ipc-1"
+            });
+
+        var sut = CreateHandler();
+        await sut.HandleAsync(
+            new JobId("job-1"),
+            MakePayload(PipelineStep.Completed, finalLabel: AgentLabels.NeedsRefinement),
+            CancellationToken.None);
+
+        _labelService.Verify(l => l.SwapLabelAsync(
+            "ipc-1", "issue-42",
+            AgentLabels.NeedsRefinement, LabelTargetKind.Issue,
+            It.IsAny<CancellationToken>()), Times.Once,
+            "a valid SwapTargets FinalLabel must override the step-based default");
+
+        _labelService.Verify(l => l.SwapLabelAsync(
+            It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(),
+            AgentLabels.Done, It.IsAny<LabelTargetKind>(),
+            It.IsAny<CancellationToken>()), Times.Never,
+            "agent:done must not be applied when FinalLabel is agent:needs-refinement");
     }
 
     // ── AC3: completed Review run must get agent:done, not agent:next ───────────────

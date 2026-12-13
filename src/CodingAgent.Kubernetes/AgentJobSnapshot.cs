@@ -31,6 +31,15 @@ public sealed record AgentJobSnapshot(AgentJobCounts Counts, IReadOnlySet<string
     public const string WorkItemIdLabel = "caa/work-item-id";
 
     /// <summary>
+    /// The label a chat Job carries with its dispatch id. Not the agent-registration label
+    /// <c>chat-session-id</c> that the agent sends to the hub; this one is on the Job.
+    /// </summary>
+    public const string ChatSessionIdLabel = "caa/chat-session-id";
+
+    /// <summary>The label a chat Job carries with its encoded template selector (<see cref="SelectorLabelValue"/>).</summary>
+    public const string ChatSelectorLabel = "caa/chat-selector";
+
+    /// <summary>
     /// Lists the agent Jobs of <paramref name="ns"/> and counts those that have not ended. A Job counts for every key in
     /// <paramref name="templateKeys"/> whose label value equals the Job's <c>caa/agent-selector</c>, else toward
     /// <see cref="AgentJobCounts.UnknownTemplate"/>. A null list counts as no Jobs. The model-fetch Jobs are listed
@@ -59,6 +68,12 @@ public sealed record AgentJobSnapshot(AgentJobCounts Counts, IReadOnlySet<string
 
     /// <summary>The <c>caa/agent-selector</c> label value of a template key.</summary>
     public static string LabelValue(string templateKey) => templateKey.Replace(',', '.');
+
+    /// <summary>
+    /// The <see cref="ChatSelectorLabel"/> value and the <c>agent_selector</c> metric tag of a normalized template
+    /// key: commas replaced by underscores. Unlike <see cref="LabelValue"/>, which the agent-selector Job label uses.
+    /// </summary>
+    public static string SelectorLabelValue(string normalizedSelector) => normalizedSelector.Replace(',', '_');
 
     internal static AgentJobSnapshot From(
         IEnumerable<V1Job> jobs, IReadOnlyCollection<string> templateKeys, IEnumerable<V1Job>? modelFetchJobs = null)

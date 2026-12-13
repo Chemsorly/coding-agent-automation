@@ -75,7 +75,7 @@ internal sealed class ChatSessionWatcher : IChatSessionWatcher
         Action<AgentId, ChatJobDispatcher.WatcherEntry, string, string> cleanupCallback,
         CancellationToken ct)
     {
-        var selectorEncoded = entry.NormalizedSelector.Replace(',', '_');
+        var selectorEncoded = AgentJobSnapshot.SelectorLabelValue(entry.NormalizedSelector);
         var idleTimeout = TimeSpan.FromSeconds(_options.ChatIdleTimeoutSeconds);
         // Compute once — constant for the watcher's lifetime.
         // Wake up no later than idleTimeout/3 so we react promptly to window-close.
