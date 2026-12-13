@@ -18,7 +18,8 @@ public class AttentionAggregatorTests
         PipelineStep finalStep,
         DateTimeOffset startedAt,
         string? failureReason = null,
-        AnalysisGateResult? analysisRecommendation = null) => new()
+        AnalysisGateResult? analysisRecommendation = null,
+        RunOutcome? outcome = null) => new()
         {
             RunId = Guid.NewGuid().ToString(),
             IssueIdentifier = issueId,
@@ -27,7 +28,8 @@ public class AttentionAggregatorTests
             FinalStep = finalStep,
             StartedAtOffset = startedAt,
             FailureReason = failureReason,
-            AnalysisRecommendation = analysisRecommendation
+            AnalysisRecommendation = analysisRecommendation,
+            Outcome = outcome
         };
 
     private static readonly DateTimeOffset T1 = new(2026, 1, 1, 10, 0, 0, TimeSpan.Zero);
@@ -292,6 +294,120 @@ public class AttentionAggregatorTests
         Assert.Single(result.NeedsRefinement);
         Assert.Empty(result.FailedRuns);
         Assert.Equal(1, result.TotalCount);
+    }
+
+    /// <summary>
+    /// A credential requeue stores FinalStep = Failed with Outcome = Requeued (RunOutcomeResolver maps
+    /// FailureReason.ProviderUnavailable to Requeued). The system retries it by itself, so it must not be
+    /// listed as a failed run that needs a person.
+    /// </summary>
+    [Fact]
+    public void RequeuedFailedRun_NotInFailedRuns()
+    {
+        var runs = new List<PipelineRunSummary>
+        {
+            MakeRun("owner/repo#21", PipelineRunType.Implementation, PipelineStep.Failed, T1,
+                outcome: RunOutcome.Requeued),
+        };
+
+        var result = AttentionAggregator.Aggregate(runs);
+
+        Assert.Empty(result.FailedRuns);
+        Assert.Empty(result.NeedsRefinement);
+        Assert.Equal(0, result.TotalCount);
+    }
+
+    /// <summary>
+    /// The stored outcome decides, not FinalStep: a draft-PR outcome is a failure even when the run's
+    /// final step would not classify as one on its own (RunOutcomeResolver returns DraftPr for a
+    /// completed run with a draft pull request).
+    /// </summary>
+    [Fact]
+    public void DraftPrOutcome_InFailedRuns()
+    {
+        var runs = new List<PipelineRunSummary>
+        {
+            MakeRun("owner/repo#22", PipelineRunType.Implementation, PipelineStep.Completed, T1,
+                outcome: RunOutcome.DraftPr),
+        };
+
+        var result = AttentionAggregator.Aggregate(runs);
+
+        var failed = Assert.Single(result.FailedRuns);
+        Assert.Equal("owner/repo#22", failed.IssueIdentifier.Value);
+        Assert.Empty(result.NeedsRefinement);
+    }
+
+    /// <summary>
+    /// A run whose Outcome is Failed stays in FailedRuns.
+    /// </summary>
+    [Fact]
+    public void FailedOutcome_InFailedRuns()
+    {
+        var runs = new List<PipelineRunSummary>
+        {
+            MakeRun("owner/repo#23", PipelineRunType.Implementation, PipelineStep.Failed, T1,
+                outcome: RunOutcome.Failed),
+        };
+
+        var result = AttentionAggregator.Aggregate(runs);
+
+        var failed = Assert.Single(result.FailedRuns);
+        Assert.Equal("owner/repo#23", failed.IssueIdentifier.Value);
+    }
+
+    /// <summary>
+    /// The NotReady exclusion still wins: a Failed-outcome run the analysis gate returned belongs only
+    /// in NeedsRefinement, so the badge does not count it twice.
+    /// </summary>
+    [Fact]
+    public void NotReadyFailedOutcome_StaysNeedsRefinementOnly()
+    {
+        var runs = new List<PipelineRunSummary>
+        {
+            MakeRun("owner/repo#24", PipelineRunType.Implementation, PipelineStep.Failed, T1,
+                analysisRecommendation: AnalysisGateResult.NotReady, outcome: RunOutcome.Failed),
+        };
+
+        var result = AttentionAggregator.Aggregate(runs);
+
+        Assert.Single(result.NeedsRefinement);
+        Assert.Empty(result.FailedRuns);
+        Assert.Equal(1, result.TotalCount);
+    }
+
+    /// <summary>
+    /// A conflict restart is carried on by the re-dispatched run, so it is not a failed run.
+    /// </summary>
+    [Fact]
+    public void ConflictRestartOutcome_NotInFailedRuns()
+    {
+        var runs = new List<PipelineRunSummary>
+        {
+            MakeRun("owner/repo#25", PipelineRunType.Implementation, PipelineStep.ConflictRestart, T1,
+                outcome: RunOutcome.ConflictRestart),
+        };
+
+        var result = AttentionAggregator.Aggregate(runs);
+
+        Assert.Empty(result.FailedRuns);
+    }
+
+    /// <summary>
+    /// Runs stored before outcomes were recorded have no Outcome; the classification falls back to
+    /// FinalStep, so an old Failed run stays in FailedRuns.
+    /// </summary>
+    [Fact]
+    public void NoStoredOutcome_FailedFinalStep_InFailedRuns()
+    {
+        var runs = new List<PipelineRunSummary>
+        {
+            MakeRun("owner/repo#26", PipelineRunType.Implementation, PipelineStep.Failed, T1),
+        };
+
+        var result = AttentionAggregator.Aggregate(runs);
+
+        Assert.Single(result.FailedRuns);
     }
 
     /// <summary>
