@@ -24,6 +24,13 @@ internal sealed class ProviderCacheManager : IAsyncDisposable
     // IReadOnlyDictionary<> or TryGetProvider() accessors instead.
     internal Dictionary<string, IIssueProvider> IssueProviders { get; } = new();
 
+    /// <summary>
+    /// Issue-URL prefix per cached issue provider, used to route cross-tracker URL dependencies.
+    /// Holds an entry only for providers that point at the public github.com or gitlab.com host;
+    /// always a subset of the IDs in <see cref="IssueProviders"/>.
+    /// </summary>
+    internal Dictionary<string, string> IssueProviderUrlPrefixes { get; } = new(StringComparer.Ordinal);
+
     /// <summary>Repository provider cache keyed by RepoProviderId. Reused across cycles.</summary>
     internal Dictionary<string, IRepositoryProvider> RepoProviders { get; } = new();
 
@@ -34,14 +41,36 @@ internal sealed class ProviderCacheManager : IAsyncDisposable
     }
 
     /// <summary>
-    /// Reconciles the issue provider cache with the needed set of IssueProviderIds.
+    /// Reconciles the issue provider cache with the needed set of IssueProviderIds, then rebuilds
+    /// the URL-prefix map from the configs of the providers still cached.
     /// </summary>
-    internal Task ReconcileIssueProvidersAsync(
+    internal async Task ReconcileIssueProvidersAsync(
         HashSet<string> neededIssueProviderIds,
         IReadOnlyList<ProviderConfig> issueProviderConfigs,
         CancellationToken ct)
-        => ReconcileCacheAsync(IssueProviders, neededIssueProviderIds, issueProviderConfigs,
+    {
+        await ReconcileCacheAsync(IssueProviders, neededIssueProviderIds, issueProviderConfigs,
             _providerFactory.CreateIssueProvider, "issue", ct);
+
+        RebuildIssueProviderUrlPrefixes(issueProviderConfigs);
+    }
+
+    /// <summary>
+    /// Rebuilds the URL-prefix map so it matches the current provider cache exactly: providers
+    /// evicted as stale, never created, or no longer configured lose their entry; a changed config
+    /// refreshes the prefix.
+    /// </summary>
+    private void RebuildIssueProviderUrlPrefixes(IReadOnlyList<ProviderConfig> issueProviderConfigs)
+    {
+        IssueProviderUrlPrefixes.Clear();
+
+        foreach (var providerId in IssueProviders.Keys)
+        {
+            var config = issueProviderConfigs.TryGetProviderConfig(providerId);
+            if (config is not null && IssueProviderUrlPrefixResolver.Resolve(config) is { } prefix)
+                IssueProviderUrlPrefixes[providerId] = prefix;
+        }
+    }
 
     /// <summary>
     /// Reconciles the repository provider cache with the needed set of RepoProviderIds.
@@ -64,6 +93,7 @@ internal sealed class ProviderCacheManager : IAsyncDisposable
             try { await provider.DisposeAsync(); }
             catch (Exception ex) { _logger.Warning(ex, "Failed to dispose provider {ProviderId} after auth error", issueProviderId); }
             IssueProviders.Remove(issueProviderId);
+            IssueProviderUrlPrefixes.Remove(issueProviderId);
         }
     }
 
@@ -78,6 +108,7 @@ internal sealed class ProviderCacheManager : IAsyncDisposable
             catch (Exception ex) { _logger.Warning(ex, "Failed to dispose cached provider {ProviderId}", kvp.Key); }
         }
         IssueProviders.Clear();
+        IssueProviderUrlPrefixes.Clear();
 
         foreach (var kvp in RepoProviders)
         {

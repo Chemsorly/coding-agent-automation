@@ -156,13 +156,11 @@ public sealed class DependencyChecker : IDependencyChecker
         string? matchedProviderId = null;
         foreach (var (providerId, prefix) in routing.ProviderUrlPrefixes)
         {
-            // TODO: StartsWith without a path-separator boundary check means a prefix like
-            // "https://github.com/acme/api" also matches
-            // "https://github.com/acme/api-internal/issues/1", silently routing the dependency
-            // to the wrong provider. Fix: use `url.StartsWith(prefix.TrimEnd('/') + "/", ...)`
-            // to enforce a separator boundary, or require that registered prefixes already end
-            // with "/".
-            if (url.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            // Require a path-separator boundary so a prefix for "acme/api" cannot claim
+            // "acme/api-internal", and so a prefix already ending in "/" (the form the provider
+            // cache manager produces) is not given a second separator.
+            var boundary = prefix.EndsWith('/') ? prefix : prefix + "/";
+            if (url.StartsWith(boundary, StringComparison.OrdinalIgnoreCase))
             {
                 matchedProviderId = providerId;
                 break;
