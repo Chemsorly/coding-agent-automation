@@ -191,7 +191,7 @@ public sealed class DispatchPendingWorkItemEndpointTests
     /// </summary>
     private DispatchWorkItemService CreateDispatchService(
         JobTemplateStore templateStore, IDistributedLockProvider? lockProvider = null) =>
-        new DispatchWorkItemService(templateStore, CreateGate(lockProvider ?? CreateNoOpLockProvider(), templateStore));
+        new(CreateGate(lockProvider ?? CreateNoOpLockProvider(), templateStore));
 
     private AgentStartGate CreateGate(IDistributedLockProvider lockProvider, JobTemplateStore? templateStore = null) =>
         new(lockProvider,
@@ -412,7 +412,7 @@ public sealed class DispatchPendingWorkItemEndpointTests
         item!.Status.Should().Be(WorkItemStatus.Pending, "concurrency gate rejection must leave item Pending");
     }
 
-    // ── Test 7: No PVC available → 503; item remains Pending ─────────────────
+    // ── Test 7: No PVC available → pvc_unavailable hold; item remains Pending ─────────────────
 
     [Fact]
     public async Task DispatchPendingWorkItem_NoPvcAvailable_IsDeferred_ItemRemainingPending()
@@ -1190,21 +1190,20 @@ public sealed class DispatchPendingWorkItemEndpointTests
         deferredResult.Value.Reason.Should().NotContain("\n");
     }
 
-    // ── Test 20: Combined concurrency+PVC — 409, counter NOT incremented ─────
+    // ── Test 20: Combined concurrency+PVC — concurrency hold wins, counter NOT incremented ─────
 
     /// <summary>
-    /// AC2: When both the concurrency limit is reached AND the PVC pool is empty for a Kiro agent,
-    /// <c>ApplyGates</c> returns a 409 Conflict (concurrency gate fires first, short-circuiting
-    /// before the PVC gate). The <c>PvcPoolExhaustions</c> counter must NOT be incremented because
-    /// the rejection is a concurrency rejection, not a PVC exhaustion.
+    /// AC2: When both the concurrency limit is reached AND the PVC pool is empty for a Kiro agent, the
+    /// concurrency hold (<c>HoldForLimitAsync</c>) fires before the PVC check in <c>DispatchPendingWorkItemAsync</c>,
+    /// so the item is held with <c>concurrency_limit</c>. The <c>PvcPoolExhaustions</c> counter must NOT be
+    /// incremented because the rejection is a concurrency rejection, not a PVC exhaustion.
     /// </summary>
     // TODO [WARNING]: This test covers the Kiro-agent combined scenario only. The prior bug was
     // specifically gated on `isKiroAgent && pvcResult.AvailablePvcs.Count == 0`, so a non-Kiro
     // agent in the same concurrency-limit + empty-"PVC pool" situation would not have triggered
-    // the old over-counting. The production fix (`gateResult is StatusCodeHttpResult { StatusCode: 503 }`)
-    // is correct regardless of agent type, but there is no test asserting that a non-Kiro agent
-    // with a combined concurrency+PVC rejection also does not increment PvcPoolExhaustions.
-    // This is a missing-coverage gap rather than a regression risk for the current fix.
+    // the old over-counting. The production fix is correct regardless of agent type, but there is no
+    // test asserting that a non-Kiro agent with a combined concurrency+PVC rejection also does not
+    // increment PvcPoolExhaustions. This is a missing-coverage gap rather than a regression risk.
     [Fact]
     public async Task DispatchPendingWorkItem_ConcurrencyLimitReachedAndPvcPoolEmpty_Returns409_AndDoesNotIncrementPvcPoolExhaustions()
     {
@@ -1265,7 +1264,7 @@ public sealed class DispatchPendingWorkItemEndpointTests
 
         // Gate result: concurrency limit fires first → 200/deferred(concurrency_limit), not 503.
         result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>>(
-            "concurrency gate fires before the PVC gate — combined rejection must return 200/deferred");
+            "the concurrency hold fires before the PVC hold — combined rejection must return 200/deferred");
         var deferred20 = (Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>)result;
         deferred20.Value!.Dispatched.Should().BeFalse();
         deferred20.Value.Reason.Should().Be("concurrency_limit");
@@ -1280,12 +1279,12 @@ public sealed class DispatchPendingWorkItemEndpointTests
         item!.Status.Should().Be(WorkItemStatus.Pending, "gate rejection must leave the item Pending");
     }
 
-    // ── Test 21: Genuine PVC exhaustion (503) — counter IS incremented ────────
+    // ── Test 21: Genuine PVC exhaustion — deferred pvc_unavailable, counter IS incremented ──
 
     /// <summary>
     /// Positive regression guard: when the PVC pool is empty and concurrency is below the limit,
-    /// <c>ApplyGates</c> returns 503 and <c>PvcPoolExhaustions</c> must be incremented by 1.
-    /// This verifies the fix did not break the correct path.
+    /// <c>DispatchPendingWorkItemAsync</c> holds the item with <c>pvc_unavailable</c> (200/deferred) and
+    /// <c>HoldForPvcAsync</c> increments <c>PvcPoolExhaustions</c> by 1.
     /// </summary>
     [Fact]
     public async Task DispatchPendingWorkItem_PvcPoolEmpty_ConcurrencyBelow_IsDeferred_AndIncrementsPvcPoolExhaustions()
@@ -1326,13 +1325,13 @@ public sealed class DispatchPendingWorkItemEndpointTests
             entity.Id, dbFactory, lifecycle, rollout, CancellationToken.None);
         counting = false;
 
-        // PVC gate fires → deferred pvc_unavailable (spec 056 DD8).
+        // The Kiro PVC check fires → deferred pvc_unavailable (spec 056 DD8).
         (result as Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>)!.Value!.Reason.Should().Be("pvc_unavailable",
             "zero available PVCs with concurrency below limit defer the item");
 
         // Counter must have been incremented exactly once.
         Interlocked.Read(ref exhaustionCount).Should().Be(1,
-            "PvcPoolExhaustions must be incremented by 1 when the 503/PVC-gate path fires");
+            "PvcPoolExhaustions must be incremented by 1 when the pvc_unavailable hold fires");
     }
 
     // ── Test 22: Concurrency rejection with PVCs available — counter NOT incremented ──

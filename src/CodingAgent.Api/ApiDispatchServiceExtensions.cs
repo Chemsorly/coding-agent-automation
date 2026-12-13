@@ -201,11 +201,11 @@ public static class ApiDispatchServiceExtensions
             sp.GetRequiredService<CredentialPauseStore>()));
 
         // ── DispatchWorkItemService (issue #2743) ─────────────────────────────────────────────
-        // The dispatch of a Pending item (DispatchPendingWorkItem): the agent start gate, the PVC gate and the
-        // lifecycle. Singleton — stateless.
+        // The dispatch of a Pending item (DispatchPendingWorkItem): the agent start gate and the lifecycle.
+        // The Kiro PVC check (the pvc_unavailable hold) lives in DispatchPendingWorkItemAsync itself.
+        // Singleton — stateless.
         services.AddSingleton<CodingAgent.Api.Dispatch.DispatchWorkItemService>(sp =>
             new CodingAgent.Api.Dispatch.DispatchWorkItemService(
-                sp.GetRequiredService<JobTemplateStore>(),
                 sp.GetRequiredService<IAgentStartGate>()));
 
         return services;
