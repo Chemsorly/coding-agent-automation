@@ -472,6 +472,87 @@ public sealed class DependencyCheckerCrossTrackerTests
             "provider for the matching prefix must be called exactly once");
     }
 
+    /// <summary>
+    /// A prefix that is a bare path (no trailing slash) must not match a sibling repository whose
+    /// name merely starts with the same characters: "acme/api" must not claim "acme/api-internal".
+    /// The URL is otherwise identical in shape, so a prefix-only StartsWith would wrongly resolve it.
+    /// </summary>
+    [Fact]
+    public async Task CheckAsync_SiblingRepositoryPrefix_IsNotRoutedToProvider()
+    {
+        var checker = new DependencyChecker(Logger);
+        var crossProvider = ProviderReturning("1", isClosed: true);
+
+        var result = await CheckCrossTracker(
+            checker,
+            issueIdentifier: "99",
+            issueBody: "Depends on https://github.com/acme/api-internal/issues/1",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-web",
+            allProviders: new() { ["p-api"] = crossProvider.Object },
+            providerUrlPrefixes: new() { ["p-api"] = "https://github.com/acme/api" });
+
+        result.IsReady.Should().BeFalse(
+            because: "the URL belongs to a sibling repository, so the dependency is unresolved");
+        result.BlockedByUrls.Should().ContainSingle()
+            .Which.Should().Be("https://github.com/acme/api-internal/issues/1");
+
+        crossProvider.Verify(p => p.IsIssueClosedAsync(
+                It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()),
+            Times.Never,
+            "the provider for acme/api must not be asked about acme/api-internal");
+    }
+
+    /// <summary>
+    /// Positive control for the boundary test: the same provider does answer for the repository the
+    /// prefix names, so the boundary check cannot pass by never matching anything.
+    /// </summary>
+    [Fact]
+    public async Task CheckAsync_UrlUnderMatchingPrefix_IsRoutedToProvider()
+    {
+        var checker = new DependencyChecker(Logger);
+        var crossProvider = ProviderReturning("1", isClosed: true);
+
+        var result = await CheckCrossTracker(
+            checker,
+            issueIdentifier: "99",
+            issueBody: "Depends on https://github.com/acme/api/issues/1",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-web",
+            allProviders: new() { ["p-api"] = crossProvider.Object },
+            providerUrlPrefixes: new() { ["p-api"] = "https://github.com/acme/api" });
+
+        result.IsReady.Should().BeTrue(because: "the URL belongs to acme/api and the issue is closed");
+        crossProvider.Verify(p => p.IsIssueClosedAsync(
+                It.Is<IssueIdentifier>(id => id.Value == "1"), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    /// <summary>
+    /// The prefixes the provider cache manager produces end with "/issues/". The boundary check
+    /// must not break that form by appending a second separator.
+    /// </summary>
+    [Fact]
+    public async Task CheckAsync_PrefixEndingInIssuesSegment_IsRoutedToProvider()
+    {
+        var checker = new DependencyChecker(Logger);
+        var crossProvider = ProviderReturning("1", isClosed: true);
+
+        var result = await CheckCrossTracker(
+            checker,
+            issueIdentifier: "99",
+            issueBody: "Depends on https://github.com/acme/api/issues/1",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-web",
+            allProviders: new() { ["p-api"] = crossProvider.Object },
+            providerUrlPrefixes: new() { ["p-api"] = "https://github.com/acme/api/issues/" });
+
+        result.IsReady.Should().BeTrue(because: "the helper-shaped prefix ends with a path separator");
+        crossProvider.Verify(p => p.IsIssueClosedAsync(
+                It.Is<IssueIdentifier>(id => id.Value == "1"), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
     // Guard clauses for the new overload
     [Fact]
     public async Task CheckAsync_NewOverload_NullDefaultProvider_Throws()
