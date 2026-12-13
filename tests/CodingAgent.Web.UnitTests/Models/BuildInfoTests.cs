@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using AwesomeAssertions;
 using CodingAgent.Web.Models;
 
@@ -228,7 +227,9 @@ public class BuildInfoTests
         var lines = File.ReadAllLines(path).Select(l => l.TrimEnd()).ToArray();
         var start = Array.FindIndex(lines, l => l == "  docker-build:");
         start.Should().BeGreaterThanOrEqualTo(0, "ci.yml has a top-level docker-build job");
-        var end = Array.FindIndex(lines, start + 1, l => Regex.IsMatch(l, "^  [A-Za-z0-9_-]+:$"));
+        // Next top-level job header: two-space indent, nothing after the colon.
+        var end = Array.FindIndex(lines, start + 1,
+            l => l.Length > 3 && l.StartsWith("  ", StringComparison.Ordinal) && l[2] != ' ' && l.EndsWith(':'));
 
         var job = string.Join('\n', lines[start..(end < 0 ? lines.Length : end)]);
         job.Should().Contain("buildah build", "the slice must be the image build job");
