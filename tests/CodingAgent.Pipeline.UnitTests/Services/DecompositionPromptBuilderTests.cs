@@ -159,6 +159,16 @@ public class DecompositionPromptBuilderTests
     }
 
     [Fact]
+    public void BuildDecompositionPrompt_RequiresDependencyExamplesInCodeWithPlaceholders()
+    {
+        var prompt = DecompositionPromptBuilder.BuildDecompositionPrompt(5, 12);
+
+        prompt.Should().Contain("must be written inside an inline code span or fenced code block")
+            .And.Contain("placeholder such as `<url>` or `<n>`")
+            .And.Contain("Never write such an example in plain prose");
+    }
+
+    [Fact]
     public void BuildDecompositionPrompt_WithNullProjectContext_ReturnsSameAsWithout()
     {
         var without = DecompositionPromptBuilder.BuildDecompositionPrompt(5, 12);

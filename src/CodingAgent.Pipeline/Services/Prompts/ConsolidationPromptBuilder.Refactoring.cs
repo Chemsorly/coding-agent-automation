@@ -860,6 +860,7 @@ $"""
         sb.AppendLine("- Keep the issue self-contained: name the files, symbols and line ranges the engineer needs.");
         sb.AppendLine("- Keep it short. A shorter, well-scoped issue is more likely to be implemented correctly.");
         sb.AppendLine("- Every number you state (occurrences, lines, files, counts) must come from a command you ran on this commit. Give the command in `scopeQuery` or `evidence`.");
+        sb.AppendLine($"- {PromptBuilder.IssueBodyDependencyExampleRule}");
         sb.AppendLine();
         sb.AppendLine("## Scope Constraints");
         sb.AppendLine();

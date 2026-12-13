@@ -4,6 +4,8 @@ Internal reference for the dependency tracking mechanism in the dispatch loop.
 
 ## Regex Pattern
 
+The regex runs over a masked copy of the body, not the raw text. Before matching, `DependencyParser` replaces the contents of fenced code blocks (three or more backticks or tildes), inline code spans, blockquote lines and their lazy continuation lines with a non-whitespace sentinel character. The replacement preserves line breaks and is not whitespace on purpose: a keyword on one side of an ignored region cannot be joined to a reference on the other side by the regex's `\s+`. The pattern itself and its capture groups are unchanged:
+
 ```
 \b(?:blocked\s+by|depends\s+on|requires|after)\s+(?:(https://github\.com/[^/\s]+/[^/\s]+/issues/\d+)|(https://gitlab\.com/[^/\s]+(?:/[^/\s]+)+/-/issues/\d+)|#(\d+)|([A-Za-z][\w-]*))
 ```
@@ -22,7 +24,7 @@ Self-references are excluded via the optional `selfIdentifier` parameter.
 
 The dependency check runs fresh on each poll cycle (`ClosedLoopPollInterval`, default 60 s):
 
-1. When a candidate issue is dequeued for dispatch, `DependencyParser` extracts issue numbers from the body text
+1. When a candidate issue is dequeued for dispatch, `DependencyParser` masks Markdown code and blockquotes in the body, then extracts issue numbers from the remaining text
 2. For each referenced issue number, `DependencyChecker` calls `IsIssueClosedAsync` on the issue provider
 3. Results are cached per cycle, one `Dictionary<int, bool>` per tracker: if several candidates of a tracker reference the same dependency, only one API call is made. Issue numbers are unique only within a tracker, so #12 is resolved in the dependent issue's own tracker and an answer about #12 in one tracker is never reused for another
 4. If ALL dependencies are closed → issue is eligible for dispatch
@@ -50,7 +52,8 @@ No internal state persisted between cycles. No new labels introduced.
 | Limitation | Description |
 |------------|-------------|
 | "After" false positives | Common English word matches. Prefer `Blocked by` or `Depends on`. |
-| Code block matching | Patterns inside markdown code blocks still match |
+| Plain-prose quoted examples | A quoted example in plain prose (`'Depends on https://…'`) is still parsed. Generated issues must put dependency examples in code spans/blocks with placeholders. |
+| Indented code blocks | Four-or-more-space indented code blocks (not list-item content) and HTML `<pre>`/`<code>` blocks are not masked; a dependency phrase inside them still matches |
 | Strikethrough matching | `~~Blocked by #123~~` still matches |
 | No circular dependency detection | A depends on B and B depends on A = both skipped indefinitely |
 | Cross-tracker by URL only | `#N` is resolved in the dependent issue's own tracker. Another tracker's issue needs its full `https://github.com` or `https://gitlab.com` issue URL; `owner/repo#N` shorthand and URLs on other hosts (GitHub Enterprise, self-hosted GitLab) are not recognized and do not block dispatch |
