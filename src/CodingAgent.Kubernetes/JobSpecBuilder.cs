@@ -143,10 +143,10 @@ public static class JobSpecBuilder
                     {
                         KeyValuePair.Create("app.kubernetes.io/managed-by", "caa-orchestrator"),
                         KeyValuePair.Create("app.kubernetes.io/component", "agent-job"),
-                        KeyValuePair.Create("caa/agent-selector", ctx.AgentSelector.Replace(',', '.'))
+                        KeyValuePair.Create(AgentJobSnapshot.AgentSelectorLabel, ctx.AgentSelector.Replace(',', '.'))
                     }
                     .Concat(ctx.WorkItemId is not null
-                        ? [KeyValuePair.Create("caa/work-item-id", ctx.WorkItemId.ToString()!)]
+                        ? [KeyValuePair.Create(AgentJobSnapshot.WorkItemIdLabel, ctx.WorkItemId.ToString()!)]
                         : []))
             },
             Spec = new V1JobSpec

@@ -1520,14 +1520,38 @@ public sealed class ReconciliationLoopTests : IDisposable
             "caa-chat-aabbccdd", It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task CleanupOrphans_WhenJobHasChatSelectorButNoChatSessionId_IsDeleted()
+    {
+        // The orphan guard is keyed on caa/chat-session-id alone. A Job carrying the chat-selector
+        // label but not the session id is still an orphan candidate, not a protected chat Job.
+        var job = MakeJob("caa-chat-nosession00", workItemId: null, active: true,
+            createdAt: DateTime.UtcNow.AddSeconds(-700)); // older than the 600s retention window
+        job.Metadata.Labels[AgentJobSnapshot.ChatSelectorLabel] = "dotnet10_opencode";
+
+        _k8sClient.Setup(c => c.ListJobsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new V1JobList { Items = [job] });
+
+        _workItemClient.Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
+        await CreateLoop().CleanupOrphansAsync(new V1JobList { Items = [job] }, CancellationToken.None);
+
+        _k8sClient.Verify(c => c.DeleteJobAsync(
+            "caa-chat-nosession00", _options.Namespace, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private static V1Job MakeChatJob(string name, Guid sessionId)
     {
         var labels = new Dictionary<string, string>
         {
             ["app.kubernetes.io/managed-by"] = "caa-orchestrator",
             ["app.kubernetes.io/component"] = "agent-job",
-            ["caa/chat-session-id"] = sessionId.ToString(),
-            ["caa/chat-selector"] = "dotnet10.opencode"
+            // The same label names ChatJobDispatcher writes: JobSpecBuilder adds the dot-encoded
+            // agent-selector, then the dispatcher adds the underscore-encoded chat labels.
+            [AgentJobSnapshot.AgentSelectorLabel] = "dotnet10.opencode",
+            [AgentJobSnapshot.ChatSessionIdLabel] = sessionId.ToString(),
+            [AgentJobSnapshot.ChatSelectorLabel] = "dotnet10_opencode"
             // intentionally NO caa/work-item-id — this is what distinguishes chat jobs
         };
 
