@@ -361,6 +361,9 @@ public partial class AgentPhaseExecutor
             config.AnalysisReviewPrompt, context.Issue, context.ParsedIssue);
         var refinementPrompt = PromptBuilder.BuildAnalysisRefinementPrompt(config.AnalysisRefinementPrompt);
 
+        var reviewAgents = new AdversarialReviewAgentOptions(
+            "Analysis review agent", "Analysis refinement agent", AnalysisPhase, AnalysisPhase);
+
         var reviewResult = await AdversarialReviewHelper.ExecuteReviewAsync(
             new AdversarialReviewRequest(
                 context.AgentProvider,
@@ -372,23 +375,12 @@ public partial class AgentPhaseExecutor
                 reviewConfig,
                 line => context.Callbacks.EmitOutputLine(line),
                 _logger,
-                (request, call, callToken) => AgentStallMonitor.ExecuteWithMonitoringAsync(
-                    new AgentMonitorContext(context.AgentProvider, run, config,
-                        call == AdversarialReviewCall.Review ? "Analysis review agent" : "Analysis refinement agent",
-                        context.Callbacks.NotifyChange, _logger),
-                    request,
-                    line => context.Callbacks.EmitOutputLine(line),
-                    reportStallEvent: BuildStallEventReporter(context.ReportPipelineRunEvent),
-                    phase: AnalysisPhase,
-                    ct: callToken)),
+                BuildReviewExecuteAgent(context.AgentProvider, run, config, context.Callbacks,
+                    context.ReportPipelineRunEvent, _logger, reviewAgents)),
             ct);
 
         // The reviewer and the refinement are agent calls of their own; count their tokens too.
-        // TODO: [WARNING] No test covers this call site: every AgentPhaseExecutor test config sets
-        // AnalysisReviewEnabled = false, so reverting these two lines to the TokenUsage overload (dropping
-        // the review/refinement cost from the "analysis" phase and run.TotalCost) would leave the suite green.
-        run.AccumulateTokenUsage(reviewResult.ReviewAgentResult, phase: AnalysisPhase);
-        run.AccumulateTokenUsage(reviewResult.RefinementAgentResult, phase: AnalysisPhase);
+        AccumulateReviewTokenUsage(run, reviewResult, reviewAgents);
 
         if (!reviewResult.RefinementTriggered) return currentAssessment;
 
