@@ -101,7 +101,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
         //    resolvedFinalLabel is set by WorkItemStatusTransitionService when the HTTP POST payload
         //    carries agent:needs-refinement; it is null for all other callers (timeouts, reconciliation,
         //    operator cancel). When non-null, it overrides the default agent:error fallback.
-        if (resolvedFinalLabel is not null && AgentLabels.All.Contains(resolvedFinalLabel))
+        if (CompletionOutcomeResolver.IsApplicableFinalLabel(resolvedFinalLabel))
             run.FinalLabel = resolvedFinalLabel;
 
         // 5. Compute the target label — skip for consolidation runs (they have no issue label),
@@ -112,8 +112,9 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
             // ResolveAgentLabel(Failed, _) always returns a non-null value (either FinalLabel or
             // AgentLabels.Error), so the ?? fallback is purely defensive.
             // Note: run.FinalLabel may have been set above (from resolvedFinalLabel) or earlier by
-            // AgentPhaseExecutor. ResolveAgentLabel re-validates it against AgentLabels.All, which is
-            // intentional — the double-check is harmless and guards against concurrent mutations.
+            // AgentPhaseExecutor. ResolveAgentLabel re-validates it against the swap-target
+            // allow-list (agent:generated is rejected), which is intentional — the double-check is
+            // harmless and guards against concurrent mutations.
             errorLabel = CompletionOutcomeResolver.ResolveAgentLabel(WorkItemStatus.Failed, run.FinalLabel)
                 ?? AgentLabels.Error;
         }
