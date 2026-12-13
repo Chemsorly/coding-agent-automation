@@ -100,21 +100,21 @@ public sealed class DependencyChecker : IDependencyChecker
             switch (dep)
             {
                 case NumberRef(var number):
-                {
-                    var cache = stateCaches[defaultProviderId];
-                    var isClosed = await ResolveIssueStateAsync(number.ToString(), issueIdentifier, defaultProvider, cache, ct);
-                    if (!isClosed)
-                        blockedBy.Add(number);
-                    break;
-                }
+                    {
+                        var cache = stateCaches[defaultProviderId];
+                        var isClosed = await ResolveIssueStateAsync(number.ToString(), issueIdentifier, defaultProvider, cache, ct);
+                        if (!isClosed)
+                            blockedBy.Add(number);
+                        break;
+                    }
 
                 case UrlRef(var url):
-                {
-                    var isClosed = await ResolveUrlDepAsync(url, issueIdentifier, routing, ct);
-                    if (!isClosed)
-                        blockedByUrls.Add(url);
-                    break;
-                }
+                    {
+                        var isClosed = await ResolveUrlDepAsync(url, issueIdentifier, routing, ct);
+                        if (!isClosed)
+                            blockedByUrls.Add(url);
+                        break;
+                    }
             }
         }
 
