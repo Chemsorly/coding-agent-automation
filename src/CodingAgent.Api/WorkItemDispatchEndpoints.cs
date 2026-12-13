@@ -120,24 +120,6 @@ public static class WorkItemDispatchEndpoints
         return await dispatchService.DispatchPendingWorkItemAsync(id, dbFactory, lifecycle, router, ct);
     }
 
-    /// <summary>
-    /// Loads project secrets for a work item if a project is configured.
-    /// The prepareVariant body of <see cref="DispatchPendingWorkItem"/>.
-    /// Called by <see cref="CodingAgent.Api.Dispatch.DispatchWorkItemService.RunDispatchLifecycleAsync"/>
-    /// to invoke the shared variant preparation logic without a delegate parameter.
-    /// </summary>
-    internal static async Task<(bool shouldContinue, Dictionary<string, string>? projectSecrets)> PrepareDispatchVariantAsync(
-        PipelineDbContext db,
-        WorkItemEntity workItem,
-        CancellationToken ct)
-    {
-        Dictionary<string, string>? projectSecrets = null;
-        if (workItem.ProjectId.HasValue)
-            projectSecrets = await DispatchLifecycleService.LoadProjectSecretsAsync(
-                db, workItem.ProjectId.Value.ToString(), ct);
-        return (shouldContinue: true, projectSecrets);
-    }
-
 
     // ── GET /is-distributed ───────────────────────────────────────────────
 

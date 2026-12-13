@@ -865,10 +865,6 @@ public sealed class DispatchPendingWorkItemEndpointTests
     // never exercised. A second test (or parameterised case) with providerType: "kiro" and a single
     // PVC in the pool would lock in coverage of the kiro-path: K8s throws + FailWorkItemAsync throws
     // with a claimed PVC in play, verifying that the PVC is released and the Warning is still emitted.
-    // TODO: The OnFailure callback path (ctx.OnFailure is not null) is not exercised in this test.
-    // DispatchPendingWorkItem currently passes onFailure: null at both call sites, but if a non-null
-    // OnFailure is added in the future, a test verifying correct behaviour when both FailWorkItemAsync
-    // and OnFailure throw (or only one of them) should be added.
     [Fact]
     public async Task DispatchPendingWorkItem_FailWorkItemAsyncThrows_Returns503_WarningLogged_ItemRemainingPending()
     {
