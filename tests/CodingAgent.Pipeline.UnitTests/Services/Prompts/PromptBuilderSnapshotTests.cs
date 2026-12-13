@@ -299,6 +299,8 @@ Optional sections (include when relevant):
 - **## Out of Scope** — What this issue intentionally does NOT cover
 - **## Related Issues** — References to related issues
 
+- A dependency phrase used as an example or quote ("Blocked by", "Depends on", "Requires", "After" followed by an issue URL or `#N`) must be written inside an inline code span or fenced code block, with a placeholder such as `<url>` or `<n>` instead of a real URL or number. Never write such an example in plain prose: the dependency parser reads it as a real dependency and can block the issue permanently.
+
 ## Dependency Ordering
 
 Order files so that **dependencies always point backward** — earlier-numbered sub-issues
@@ -585,6 +587,7 @@ Each proposal becomes an issue for an engineer who has not seen this analysis:
 - Keep the issue self-contained: name the files, symbols and line ranges the engineer needs.
 - Keep it short. A shorter, well-scoped issue is more likely to be implemented correctly.
 - Every number you state (occurrences, lines, files, counts) must come from a command you ran on this commit. Give the command in `scopeQuery` or `evidence`.
+- A dependency phrase used as an example or quote ("Blocked by", "Depends on", "Requires", "After" followed by an issue URL or `#N`) must be written inside an inline code span or fenced code block, with a placeholder such as `<url>` or `<n>` instead of a real URL or number. Never write such an example in plain prose: the dependency parser reads it as a real dependency and can block the issue permanently.
 
 ## Scope Constraints
 

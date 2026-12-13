@@ -385,6 +385,98 @@ public class QualityGateExecutorExceptionPathTests
             Times.Never);
     }
 
+    [Fact]
+    public async Task ProceedToQualityGatesAsync_WhenExceptionThrown_SetsFinalLabelError()
+    {
+        // Arrange
+        _mockValidator.Setup(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("unexpected error"));
+
+        var context = BuildContext();
+
+        // Act
+        await _orchestrator.ProceedToQualityGatesAsync(context, CancellationToken.None);
+
+        // Assert: the terminal helper records the label it swaps to, so the stored finalLabel is no
+        // longer empty even though the resolved issue label was already agent:error.
+        _run.FinalLabel.Should().Be(AgentLabels.Error);
+    }
+
+    [Fact]
+    public async Task ProceedToQualityGatesAsync_WhenExceptionThrown_SwapsThroughIssueOpsWithNoneToken()
+    {
+        // Arrange
+        _mockValidator.Setup(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("unexpected error"));
+
+        var context = BuildContext();
+        using var cts = new CancellationTokenSource();
+
+        // Act: pass a distinct, non-cancelled token so passing it through instead of
+        // CancellationToken.None would be observable in the verification below.
+        await _orchestrator.ProceedToQualityGatesAsync(context, cts.Token);
+
+        // Assert: the catch arm always finalizes with CancellationToken.None and swaps through
+        // IssueOps, never through the PipelineStepContext callback channel.
+        _mockIssueOps.Verify(
+            o => o.SwapLabelAsync(_run.IssueIdentifier, AgentLabels.Error, CancellationToken.None),
+            Times.Once);
+        _mockCallbacks.Verify(
+            c => c.SwapAgentLabel(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ProceedToQualityGatesAsync_WhenExceptionThrown_EmitsTheUnchangedFailureLine()
+    {
+        // Arrange
+        _mockValidator.Setup(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("unexpected error"));
+
+        var emittedLines = new List<string>();
+        _mockCallbacks.Setup(c => c.EmitOutputLine(It.IsAny<string>()))
+            .Callback<string>(emittedLines.Add);
+
+        var context = BuildContext();
+
+        // Act
+        await _orchestrator.ProceedToQualityGatesAsync(context, CancellationToken.None);
+
+        // Assert: the UI line is byte-for-byte the one the deleted FinalizeRunAsync emitted.
+        emittedLines.Should().Contain(
+            "❌ Pipeline failed: Quality gate validation error: unexpected error");
+    }
+
+    [Fact]
+    public async Task ProceedToQualityGatesAsync_WhenAddRunToHistoryAsyncThrows_Propagates()
+    {
+        // Arrange
+        _mockValidator.Setup(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("unexpected error"));
+        _mockCallbacks.Setup(c => c.AddRunToHistoryAsync(It.IsAny<PipelineRun>()))
+            .ThrowsAsync(new InvalidOperationException("history down"));
+
+        var context = BuildContext();
+
+        // Act
+        var act = () => _orchestrator.ProceedToQualityGatesAsync(context, CancellationToken.None);
+
+        // Assert: no catch was added around the shared helper's history write.
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("history down");
+    }
+
     private QualityGateContext BuildContext()
     {
         return new QualityGateContext

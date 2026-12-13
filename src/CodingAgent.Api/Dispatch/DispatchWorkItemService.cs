@@ -36,7 +36,7 @@ namespace CodingAgent.Api.Dispatch;
 ///
 /// <para>
 /// Registered in DI as <c>AddSingleton</c>. The service is stateless and depends only on
-/// <see cref="JobTemplateStore"/> and <see cref="IAgentStartGate"/> (both singletons).
+/// <see cref="IAgentStartGate"/> (a singleton).
 /// </para>
 /// </summary>
 internal sealed class DispatchWorkItemService
@@ -45,27 +45,12 @@ internal sealed class DispatchWorkItemService
     private const string TransientResult = "transient";
     private const string NotPendingReason = "not_pending";
 
-    private readonly JobTemplateStore _templateStore;
     private readonly IAgentStartGate _gate;
 
-    public DispatchWorkItemService(JobTemplateStore templateStore, IAgentStartGate gate)
+    public DispatchWorkItemService(IAgentStartGate gate)
     {
-        ArgumentNullException.ThrowIfNull(templateStore);
         ArgumentNullException.ThrowIfNull(gate);
-        _templateStore = templateStore;
         _gate = gate;
-    }
-
-    /// <summary>
-    /// Resolves the <see cref="JobTemplate"/> an item stored with <paramref name="agentSelector"/> is dispatched under:
-    /// a direct lookup of the normalized selector, the job template key the API pinned when it routed the item
-    /// (spec 053 req 4.9). The limit check and the Job label key on that selector.
-    /// </summary>
-    /// <returns>The template, or <c>null</c> when the Helm values have none; and the normalized selector.</returns>
-    internal (JobTemplate? Template, string EffectiveSelector) ResolveTemplate(string agentSelector)
-    {
-        var normalizedSelector = JobTemplateStore.NormalizeLabels(agentSelector);
-        return (_templateStore.Resolve(normalizedSelector), normalizedSelector);
     }
 
     // ── Projection factories ─────────────────────────────────────────────────
@@ -95,60 +80,6 @@ internal sealed class DispatchWorkItemService
             IssueProviderConfigId = quickCheck.IssueProviderConfigId,
             PriorityWeight = quickCheck.PriorityWeight
         };
-
-    // ── Gate block ───────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Applies the PVC gate (the concurrency limits are answered by the agent start gate before, spec 057).
-    ///
-    /// <para>
-    /// Returns a non-null <see cref="IResult"/> (503) when the gate fires; returns <c>null</c> when it passes.
-    /// </para>
-    ///
-    /// <para>
-    /// <strong>Telemetry note:</strong> this method does NOT emit
-    /// <c>WorkDistributionTelemetry.PvcPoolExhaustions</c>.
-    /// That call is path-specific (<c>DispatchPendingWorkItem</c> only) and must
-    /// remain in the respective handler, outside this method. The credential-pool gauges are
-    /// not emitted from the API at all — the Scheduler leader owns them.
-    /// </para>
-    /// </summary>
-    /// <param name="sanitizedSelector">
-    /// Log-safe (CRLF-stripped) form of the selector, for log messages.
-    /// </param>
-    /// <param name="pvcResult">PVC availability snapshot.</param>
-    /// <param name="isKiroAgent"><c>true</c> when the template targets a kiro provider.</param>
-    /// <param name="callerName">Short name used in log messages (e.g. <c>"DispatchPendingWorkItem"</c>).</param>
-    /// <returns>
-    /// A non-null <see cref="IResult"/> if the gate fires; <c>null</c> when it passes.
-    /// </returns>
-    internal StatusCodeHttpResult? ApplyGates( // NOSONAR S2325 — instance API: callers and tests use an instance
-        string sanitizedSelector,
-        PvcAvailabilityResult pvcResult,
-        bool isKiroAgent,
-        string callerName)
-    {
-        // TODO [WARNING]: `callerName` is embedded into a Serilog structured-log message via a
-        // positional hole ({CallerName}). All current call sites pass hardcoded string literals so
-        // there is no immediate injection risk. However, the parameter is typed as plain `string`
-        // with no validation — a future call site that passes user-controlled input would embed it
-        // verbatim in log output. Serilog's structured API prevents format-string injection, but
-        // CRLF characters could smuggle extra log lines into text sinks. Fix: restrict to an enum
-        // or validate/truncate to alphanumeric-only at the entry point.
-
-        // PVC gate — only fires for kiro agents.
-        // NOTE: PvcPoolExhaustions.Add(1) is NOT called here — it belongs exclusively to the
-        // DispatchPendingWorkItem path and is emitted by the handler after detecting a 503 result.
-        if (isKiroAgent && pvcResult.AvailablePvcs.Count == 0)
-        {
-            Log.Information(
-                "{CallerName}: no PVC available for kiro agent selector {Selector} — returning 503",
-                callerName, sanitizedSelector);
-            return TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable);
-        }
-
-        return null;
-    }
 
     // ── Unique-violation fallback ────────────────────────────────────────────
 
@@ -225,10 +156,10 @@ internal sealed class DispatchWorkItemService
         return onSuccess(workItemId);
     }
 
-    // ── Gate + context + lifecycle entry point ───────────────────────────────
+    // ── Context + lifecycle entry point ──────────────────────────────────────
 
     /// <summary>
-    /// Runs the <c>isKiroAgent → ApplyGates → DispatchLifecycleContext → RunDispatchLifecycleAsync</c>
+    /// Runs the <c>isKiroAgent → DispatchLifecycleContext → RunDispatchLifecycleAsync</c>
     /// sequence for a resolved Pending item (issue #2890).
     ///
     /// <para>
@@ -239,9 +170,8 @@ internal sealed class DispatchWorkItemService
     ///     <see cref="ResolvedDispatchRequest.PvcResult"/> — the lock ordering cannot be replicated inside this method.
     ///   </item>
     ///   <item>
-    ///     After this method returns, <c>DispatchPendingWorkItem</c> checks whether the result
-    ///     is a 503 and emits <c>WorkDistributionTelemetry.PvcPoolExhaustions</c> — that counter
-    ///     belongs to that path and must not be moved inside this method.
+    ///     A Kiro item with no free credential PVC never reaches this method: <c>DispatchPendingWorkItem</c>
+    ///     defers it through its <c>pvc_unavailable</c> hold before calling here.
     ///   </item>
     /// </list>
     /// </para>
@@ -253,8 +183,7 @@ internal sealed class DispatchWorkItemService
     /// </param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
-    /// A non-null <see cref="IResult"/> from <see cref="ApplyGates"/> if the PVC gate fires;
-    /// the result from <see cref="ResolvedDispatchRequest.OnSuccess"/> on dispatch success;
+    /// The result from <see cref="ResolvedDispatchRequest.OnSuccess"/> on dispatch success;
     /// 503 Service Unavailable on lifecycle failure.
     /// </returns>
     internal async Task<IResult> DispatchResolvedWorkItemAsync(
@@ -269,13 +198,6 @@ internal sealed class DispatchWorkItemService
 
         // Compute isKiroAgent exactly once via JobTemplateProviderType.IsKiro — the "kiro" literal lives there only (AC3).
         var isKiroAgent = JobTemplateProviderType.IsKiro(template.ProviderType);
-
-        // PVC gate.
-        // NOTE: PvcPoolExhaustions is NOT emitted here —
-        // that telemetry call belongs exclusively to the DispatchPendingWorkItem handler.
-        var gateResult = ApplyGates(request.SanitizedSelector, pvcResult, isKiroAgent, callerName);
-        if (gateResult is not null)
-            return gateResult;
 
         var ctx = new DispatchLifecycleContext(
             request.Db,
@@ -452,7 +374,9 @@ internal sealed class DispatchWorkItemService
 
         // ── Result interception: delegate to shared helper (issue #3235, #3260) ──
         // InterpretDispatchResult returns an explicit DispatchInterpretOutcome alongside the IResult.
-        //   PvcExhausted503           → 503 from PVC gate; caller emits PvcPoolExhaustions.Add(1)
+        //   PvcExhausted503           → 503 classified as PVC exhaustion; ApplyDispatchOutcomeSwitch emits PvcPoolExhaustions.Add(1).
+        //                               No production path produces it: a Kiro item with no free PVC is held by
+        //                               HoldForPvcAsync above (which emits the counter itself).
         //   K8sError503               → 503 from K8s failure; return as-is
         //   PassThrough               → success; emit RecordDispatchAttempt("dispatched","none")
         var isKiroAgent = JobTemplateProviderType.IsKiro(template.ProviderType);
@@ -687,8 +611,10 @@ internal sealed class DispatchWorkItemService
     ///
     /// <para>
     /// <strong>503 disambiguation note:</strong> <paramref name="pvcResult"/> was computed inside the agent start
-    /// lease, before <c>DispatchResolvedWorkItemAsync</c> ran. The heuristic relies on gate-ordering (PVC gate before
-    /// K8s lifecycle) being a structural invariant.
+    /// lease, before <c>DispatchResolvedWorkItemAsync</c> ran. The heuristic relies on the Kiro PVC hold in
+    /// <see cref="DispatchPendingWorkItemAsync"/> (before <c>DispatchResolvedWorkItemAsync</c>) being a structural
+    /// invariant: a Kiro item with an empty PVC snapshot never reaches the K8s lifecycle, so an empty snapshot on a
+    /// 503 means PVC exhaustion, not a K8s failure.
     /// </para>
     /// </summary>
     /// <param name="rawResult">The result returned by <c>DispatchResolvedWorkItemAsync</c>.</param>
@@ -707,12 +633,10 @@ internal sealed class DispatchWorkItemService
         // ── 503: PVC exhaustion or K8s failure ───────────────────────────────
         if (rawResult is Microsoft.AspNetCore.Http.IStatusCodeHttpResult { StatusCode: 503 })
         {
-            // Gate ordering: ApplyGates runs the PVC gate before the K8s lifecycle.
-            // The PVC gate fires if AvailablePvcs is empty — same condition PvcPoolExhaustions
-            // has always checked. Use PVC availability to distinguish the two sub-cases.
-            // Note: the disambiguation relies on the gate-ordering guarantee (PVC gate
-            // before K8s lifecycle) being a structural invariant — if that ordering ever changes,
-            // this heuristic may misclassify k8s_error as pvc_unavailable or vice versa.
+            // A Kiro item with no free PVC is held by DispatchPendingWorkItemAsync before the lifecycle runs,
+            // so the only production 503 here is a K8s failure. The empty-pool branch below keeps the helper's
+            // existing contract for callers that pass a synthetic 503; it emits the same classification
+            // PvcPoolExhaustions has always relied on.
             if (pvcResult.AvailablePvcs.Count == 0 && isKiroAgent)
             {
                 WorkDistributionTelemetry.RecordDispatchAttempt(TransientResult, "pvc_unavailable");
