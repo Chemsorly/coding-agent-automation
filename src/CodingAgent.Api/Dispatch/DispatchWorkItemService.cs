@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using CodingAgent.Api;
 using CodingAgent.Infrastructure.Common;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Entities;

@@ -120,7 +120,6 @@ public static class WorkItemDispatchEndpoints
         return await dispatchService.DispatchPendingWorkItemAsync(id, dbFactory, lifecycle, router, ct);
     }
 
-
     // ── GET /is-distributed ───────────────────────────────────────────────
 
     /// <summary>
