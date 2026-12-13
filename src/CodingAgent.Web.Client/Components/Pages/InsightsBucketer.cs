@@ -76,10 +76,6 @@ internal static class InsightsBucketer
         // adding one would require a signature change.
 
         // Truncate now to the start of the current hour (UTC)
-        // TODO: [WARNING] windowEnd is the start of the *current* hour, not the current instant.
-        // Runs in the current partial hour (e.g. 15:30–16:00 when now=15:30) are excluded from
-        // the chart. The x-axis rightmost label therefore reads "14:00 UTC" (one hour before now)
-        // rather than "now", which may confuse users who expect "last 24h" to include recent minutes.
         var windowEnd = new DateTimeOffset(now.UtcDateTime.Year, now.UtcDateTime.Month,
             now.UtcDateTime.Day, now.UtcDateTime.Hour, 0, 0, TimeSpan.Zero);
         var windowStart = windowEnd.AddHours(-windowHours);
@@ -100,12 +96,6 @@ internal static class InsightsBucketer
         // same windowStart with no upper bound) but had no chart bar before this fix (#3077).
         // Guard: when now == windowEnd (caller is at an exact hour boundary) the range is empty —
         // skip the bucket rather than adding a zero-duration slot with no possible runs.
-        // TODO: the upper bound of the trailing bucket uses the `now` snapshot captured in LoadAsync
-        // *before* the async GetRunHistoryAsync call. After a slow API response, real clock time will
-        // have advanced past the snapshot, so a run whose StartedAtOffset is between the snapshot and
-        // actual wall-clock time could appear in the trailing bucket even though it is after `now`.
-        // This is minor and self-corrects on the next reload; the direction of the discrepancy is
-        // documented here for awareness (InsightsBucketer.cs review finding #3077).
         if (now > windowEnd)
         {
             var trailingItems = items.Where(r => r.StartedAtOffset >= windowEnd && r.StartedAtOffset < now);
