@@ -51,6 +51,16 @@ public class AboutPageComponentTests : BunitContext
     }
 
     [Fact]
+    public void Renders_AppVersion_FromBuildInfo()
+    {
+        RegisterDefaults();
+        Services.AddSingleton(new BuildInfo { Version = "v9.9.9-test" });
+        var cut = Render<About>();
+
+        Assert.Equal("v9.9.9-test", cut.FindAll(".about-value")[0].TextContent);
+    }
+
+    [Fact]
     public void Renders_EmptyStats_WhenNoHistory()
     {
         RegisterDefaults();
@@ -68,7 +78,7 @@ public class AboutPageComponentTests : BunitContext
         var links = cut.FindAll(".about-links a");
         Assert.Equal(2, links.Count);
         Assert.Equal("https://github.com/Chemsorly/coding-agent-automation", links[0].GetAttribute("href"));
-        Assert.Equal("https://kiro.dev/docs/cli/", links[1].GetAttribute("href"));
+        Assert.Equal("https://github.com/Chemsorly/coding-agent-automation/tree/main/docs", links[1].GetAttribute("href"));
     }
 
     [Fact]
@@ -160,11 +170,14 @@ public class AboutPageComponentTests : BunitContext
         var cut = Render<About>();
 
         var badges = cut.FindAll(".tech-badge");
-        Assert.Equal(4, badges.Count);
+        Assert.Equal(7, badges.Count);
         Assert.Equal(".NET 11", badges[0].TextContent);
         Assert.Equal("Blazor WebAssembly", badges[1].TextContent);
-        Assert.Equal("Kiro CLI", badges[2].TextContent);
-        Assert.Equal("Docker", badges[3].TextContent);
+        Assert.Equal("Kubernetes", badges[2].TextContent);
+        Assert.Equal("Kiro CLI", badges[3].TextContent);
+        Assert.Equal("OpenCode", badges[4].TextContent);
+        Assert.Equal("Claude Code", badges[5].TextContent);
+        Assert.Equal("Docker", badges[6].TextContent);
     }
 
     // ── Spec 049: statistics span every project ───────────────────────────────

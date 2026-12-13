@@ -5,6 +5,7 @@ using CodingAgent.Api.Client;
 using CodingAgent.Web.Components.Layout;
 using CodingAgent.Web.Components.Pages;
 using CodingAgent.Web.Components.Shared;
+using CodingAgent.Web.Models;
 using CodingAgent.Orchestration.Registry;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
@@ -37,6 +38,7 @@ public class BasepathNavigationTests : BunitContext
     {
         Services.AddTestAccess();
         Services.AddNoCredentials();
+        Services.AddSingleton(new BuildInfo());
     }
 
     // ── Helper ──────────────────────────────────────────────────────────────
