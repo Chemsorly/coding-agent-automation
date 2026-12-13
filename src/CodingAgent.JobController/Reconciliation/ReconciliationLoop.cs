@@ -299,7 +299,7 @@ public sealed class ReconciliationLoop
                 {
                     var labels = j.Metadata?.Labels;
                     return labels is not null
-                        && labels.TryGetValue("caa/work-item-id", out var idStr)
+                        && labels.TryGetValue(AgentJobSnapshot.WorkItemIdLabel, out var idStr)
                         && idStr == item.Id.ToString();
                 });
                 isLive = resolvedJob is not null;
@@ -367,7 +367,7 @@ public sealed class ReconciliationLoop
 
             // Chat jobs are managed by ChatJobDispatcher, not by work items.
             // They carry caa/chat-session-id and must never be deleted by orphan cleanup.
-            if (job.Metadata?.Labels?.ContainsKey("caa/chat-session-id") == true)
+            if (job.Metadata?.Labels?.ContainsKey(AgentJobSnapshot.ChatSessionIdLabel) == true)
                 continue;
 
             var workItemId = ParseWorkItemId(job);
@@ -639,7 +639,7 @@ public sealed class ReconciliationLoop
         {
             labelJobs = await _k8sClient.ListJobsAsync(
                 _options.Namespace,
-                $"caa/work-item-id={item.Id}",
+                $"{AgentJobSnapshot.WorkItemIdLabel}={item.Id}",
                 ct);
         }
         catch (Exception labelEx)
@@ -961,7 +961,7 @@ public sealed class ReconciliationLoop
     private static Guid? ParseWorkItemId(V1Job job)
     {
         var labels = job.Metadata?.Labels;
-        if (labels is null || !labels.TryGetValue("caa/work-item-id", out var idStr))
+        if (labels is null || !labels.TryGetValue(AgentJobSnapshot.WorkItemIdLabel, out var idStr))
             return null;
 
         return Guid.TryParse(idStr, out var id) ? id : null;
