@@ -448,8 +448,15 @@ public sealed class FakeOpenCodeServer : HttpMessageHandler, IHttpClientFactory
 
         public object Info() => new
         {
-            kind = "subagent", id = Id, sessionID = SessionId, status = Status, title,
-            time = new { started = 1 }, childSessionID = child.Id, agent = "general", description = title
+            kind = "subagent",
+            id = Id,
+            sessionID = SessionId,
+            status = Status,
+            title,
+            time = new { started = 1 },
+            childSessionID = child.Id,
+            agent = "general",
+            description = title
         };
 
         public void Cancel()
@@ -555,7 +562,10 @@ public static class FakeEvents
     public static (string, object) StepEnded(string session, string message, long input, long cacheRead = 0, long cacheWrite = 0) =>
         ("session.step.ended", new
         {
-            sessionID = session, assistantMessageID = message, finish = "stop", cost = 0,
+            sessionID = session,
+            assistantMessageID = message,
+            finish = "stop",
+            cost = 0,
             tokens = new { input, output = 10, reasoning = 0, cache = new { read = cacheRead, write = cacheWrite } }
         });
 
@@ -574,8 +584,12 @@ public static class FakeEvents
     public static (string, object) ToolSucceeded(string session, string callId, object? metadata = null) =>
         ("session.tool.success", new
         {
-            sessionID = session, assistantMessageID = "msg_a", id = callId,
-            content = new[] { new { type = "text", text = "ok" } }, metadata = metadata ?? new { }, executed = false
+            sessionID = session,
+            assistantMessageID = "msg_a",
+            id = callId,
+            content = new[] { new { type = "text", text = "ok" } },
+            metadata = metadata ?? new { },
+            executed = false
         });
 
     public static (string, object) ToolFailed(string session, string callId, string message) =>
@@ -597,7 +611,10 @@ public static class FakeEvents
         {
             form = new
             {
-                id, sessionID = session, title = "Questions", metadata = new { kind = "question" },
+                id,
+                sessionID = session,
+                title = "Questions",
+                metadata = new { kind = "question" },
                 fields = new[] { new { key = "q0", type = "string", title = "Color?" } }
             }
         });
