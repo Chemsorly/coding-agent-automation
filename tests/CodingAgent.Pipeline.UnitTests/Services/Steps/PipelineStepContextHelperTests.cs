@@ -146,4 +146,55 @@ public class PipelineStepContextHelperTests
             () => throw new OperationCanceledException(), "test action");
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
+
+    // ── FailRunAsync ──
+
+    [Fact]
+    public async Task FailRunAsync_SwapsThroughCallbacks_NotIssueOps()
+    {
+        var emitted = new List<string>();
+        _callbacks.Setup(c => c.EmitOutputLine(It.IsAny<string>()))
+            .Callback<string>(emitted.Add);
+        var context = BuildContext();
+
+        await context.FailRunAsync("boom", CancellationToken.None);
+
+        _run.FailureReason.Should().Be("boom");
+        _run.CompletedAt.Should().NotBeNull();
+        _run.FinalLabel.Should().Be(AgentLabels.Error);
+        _callbacks.Verify(
+            c => c.SwapAgentLabel(_run.IssueIdentifier, AgentLabels.Error, It.IsAny<CancellationToken>()),
+            Times.Once);
+        _issueOps.Verify(
+            o => o.SwapLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        emitted.Should().Equal("❌ Pipeline failed: boom");
+        _callbacks.Verify(c => c.TransitionTo(PipelineStep.Failed), Times.Once);
+        _callbacks.Verify(c => c.AddRunToHistoryAsync(_run), Times.Once);
+    }
+
+    [Fact]
+    public async Task FailRunAsync_WithFailureCategory_SetsIt()
+    {
+        var context = BuildContext();
+
+        await context.FailRunAsync("boom", FailureReason.InfrastructureFailure, CancellationToken.None);
+
+        _run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+        _run.FinalLabel.Should().Be(AgentLabels.Error);
+        _callbacks.Verify(c => c.TransitionTo(PipelineStep.Failed), Times.Once);
+    }
+
+    [Fact]
+    public async Task FailRunAsync_WhenHistoryWriteThrows_Propagates()
+    {
+        _callbacks.Setup(c => c.AddRunToHistoryAsync(It.IsAny<PipelineRun>()))
+            .ThrowsAsync(new InvalidOperationException("history down"));
+        var context = BuildContext();
+
+        var act = () => context.FailRunAsync("boom");
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("history down");
+        _run.CompletedAt.Should().NotBeNull("the run is finalized before the history write");
+    }
 }

@@ -73,52 +73,13 @@ public partial class QualityGateExecutor
                 "Pipeline {RunId} QualityGateExecutor swapping label to agent:error for issue {IssueIdentifier} (reason=quality gate validation error)",
                 run.RunId, run.IssueIdentifier);
             var failureOutputLine = $"❌ Pipeline failed: {run.FailureReason}";
-            // NOTE (issue #3243): Lambda parameter `ct` shadows the method-level `ct` parameter of
-            // ProceedToQualityGatesAsync. This is intentional — the outer token may already be
-            // cancelled and CancellationToken.None is passed as the argument — but the shadowing
-            // is a latent maintenance hazard. Consider renaming the lambda parameter (e.g., `token`)
-            // to make the shadowing explicit and self-documenting.
-            // NOTE (issue #3243): Partial-finalization risk: if SwapLabelAsync throws, MarkCompleted()
-            // will already have been called but TransitionTo and AddRunToHistoryAsync will not run.
-            // Consider wrapping swapLabel in a try/catch inside FinalizeRunAsync to ensure TransitionTo
-            // and AddRunToHistoryAsync still execute even when the label swap fails.
-            await FinalizeRunAsync(context, run,
-                ct => context.IssueOps.SwapLabelAsync(run.IssueIdentifier, AgentLabels.Error, ct),
-                failureOutputLine,
-                PipelineStep.Failed,
-                CancellationToken.None);
+            await RunFailure.FailAsync(new FailPhaseRequest(
+                run, run.FailureReason, PipelineStep.Failed, context.Callbacks, CancellationToken.None)
+            {
+                Swap = LabelSwap.ViaIssueOps(context.IssueOps, run.IssueIdentifier, AgentLabels.Error),
+                OutputLine = failureOutputLine
+            });
         }
-    }
-
-    /// <summary>
-    /// Terminal sequence for the failure catch arm of <see cref="ProceedToQualityGatesAsync"/>:
-    /// marks the run completed, swaps the issue label, emits a UI output line, transitions the
-    /// pipeline step, and records the run in history.
-    /// <para>
-    /// Always called with <see cref="CancellationToken.None"/> — the incoming cancellation token
-    /// may already be cancelled at catch-arm entry, and all finalization calls must complete
-    /// regardless. The <paramref name="ct"/> parameter flows only to the <paramref name="swapLabel"/>
-    /// delegate; <see cref="IPipelineCallbacks.AddRunToHistoryAsync"/> does not accept a token.
-    /// </para>
-    /// </summary>
-    private static async Task FinalizeRunAsync(
-        QualityGateContext context,
-        PipelineRun run,
-        Func<CancellationToken, Task> swapLabel,
-        string outputLine,
-        PipelineStep step,
-        CancellationToken ct)
-    {
-        // NOTE (issue #3243): The `ct` parameter is only forwarded to the swapLabel delegate;
-        // AddRunToHistoryAsync is called without any cancellation token. This is intentional
-        // (the incoming token may already be cancelled), but if AddRunToHistoryAsync is ever
-        // changed to accept a CancellationToken, the partial propagation gap will be silently
-        // retained. Revisit when that interface changes.
-        run.MarkCompleted();
-        await swapLabel(ct);
-        context.Callbacks.EmitOutputLine(outputLine);
-        context.Callbacks.TransitionTo(step);
-        await context.Callbacks.AddRunToHistoryAsync(run);
     }
 
     /// <summary>
@@ -304,12 +265,12 @@ public partial class QualityGateExecutor
         var text = string.IsNullOrWhiteSpace(context.AbortDetail) ? reason : $"{reason}: {context.AbortDetail}";
 
         _logger.Warning("Pipeline {RunId}: {Reason}; ending the run without a draft PR", run.RunId, reason);
-        context.Callbacks.EmitOutputLine($"⛔ {reason}. The run ends here and is queued again once the credential is available.");
-        run.FailureReason = text;
-        run.FailureCategory = FailureReason.InfrastructureFailure;
-        run.MarkCompleted();
-        context.Callbacks.TransitionTo(PipelineStep.Failed);
-        await context.Callbacks.AddRunToHistoryAsync(run);
+        await RunFailure.FailAsync(new FailPhaseRequest(
+            run, text, PipelineStep.Failed, context.Callbacks, CancellationToken.None)
+        {
+            FailureCategory = FailureReason.InfrastructureFailure,
+            OutputLine = $"⛔ {reason}. The run ends here and is queued again once the credential is available."
+        });
     }
 
     /// <summary>
