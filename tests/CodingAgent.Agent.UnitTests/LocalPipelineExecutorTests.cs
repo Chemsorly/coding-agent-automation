@@ -916,6 +916,37 @@ public class LocalPipelineExecutorTests : IDisposable
         payload.FinalLabel.Should().Be(AgentLabels.WontDo);
     }
 
+    [Fact]
+    public void BuildCompletionPayload_NotReadyGate_IsCompletedWithNeedsRefinementLabel()
+    {
+        var run = new PipelineRun
+        {
+            RunId = "run-9",
+            IssueIdentifier = "owner/repo#1",
+            IssueTitle = "Test",
+            IssueProviderConfigId = "ip",
+            RepoProviderConfigId = "rp",
+            StartedAt = DateTime.UtcNow,
+            CurrentStep = PipelineStep.Completed,
+            CompletedAt = DateTime.UtcNow,
+            FinalLabel = AgentLabels.NeedsRefinement,
+            AnalysisRecommendation = AnalysisGateResult.NotReady,
+            FailureCategory = FailureReason.GateRejected
+        };
+
+        var payload = LocalPipelineExecutor.BuildCompletionPayload(run);
+
+        payload.FinalStep.Should().Be(PipelineStep.Completed);
+        payload.FinalLabel.Should().Be(AgentLabels.NeedsRefinement);
+        payload.AnalysisRecommendation.Should().Be(AnalysisGateResult.NotReady);
+        payload.FailureCategory.Should().Be(FailureReason.GateRejected);
+
+        // The HTTP reporter posts the status derived from FinalStep: a not-ready gate run succeeds.
+        var (status, _, _) = CompletionOutcomeResolver.Resolve(
+            payload.FinalStep, payload.FailureReason, payload.FailureCategory, "agent completion via HTTP");
+        status.Should().Be(WorkItemStatus.Succeeded);
+    }
+
     // TODO(#1776): ExecuteAsync tests below dispose OutputBatcher/HubConnection after assertions.
     // If an assertion fails, DisposeAsync calls are skipped, leaking timers and semaphores.
     // Refactor to use 'await using' declarations or try/finally for reliable cleanup.

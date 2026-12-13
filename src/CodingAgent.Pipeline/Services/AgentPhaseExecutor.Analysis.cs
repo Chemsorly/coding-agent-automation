@@ -458,7 +458,7 @@ public partial class AgentPhaseExecutor
         return true;
     }
 
-    /// <summary>Handles the not-ready gate path: posts comment and fails the phase.</summary>
+    /// <summary>Handles the not-ready gate path: posts comments and ends the run with agent:needs-refinement.</summary>
     private async Task<bool> HandleNotReadyGateAsync(
         AgentPhaseContext context,
         IReadOnlyList<IssueComment> issueComments,
@@ -475,14 +475,17 @@ public partial class AgentPhaseExecutor
         catch (Exception ex) when (ex is not OperationCanceledException)
         { _logger.Warning(ex, "Pipeline {RunId} failed to post not-ready comment", run.RunId); }
 
-        // Set GateRejected BEFORE FailPhaseAsync so BuildCompletionPayload (called from
-        // PipelineExecutionOutcome.Completed path in LocalPipelineExecutor) picks it up.
-        // This prevents the HTTP reporter from defaulting to AgentError (issue #2956).
+        // GateRejected marks the run as stopped by the gate, as on the won't-do path. The run ends
+        // Completed: the agent reports Succeeded and the label comes from FinalLabel
+        // (agent:needs-refinement) on every completion path.
         run.FailureCategory = FailureReason.GateRejected;
+        // Blocking issues force this path whatever the recommendation; record the verdict acted on,
+        // so telemetry, the stored outcome and the Attention page see a not-ready run.
+        run.AnalysisRecommendation = AnalysisGateResult.NotReady;
         return await FailPhaseAsync(new FailPhaseRequest(
             run,
             $"Analysis gate: needs refinement — {assessment.Reason ?? "issue not ready"}",
-            AgentLabels.NeedsRefinement, PipelineStep.Failed, context.IssueOps, context.Callbacks, ct));
+            AgentLabels.NeedsRefinement, PipelineStep.Completed, context.IssueOps, context.Callbacks, ct));
     }
 
     /// <summary>Handles the won't-do gate path: posts comment and fails the phase.</summary>
