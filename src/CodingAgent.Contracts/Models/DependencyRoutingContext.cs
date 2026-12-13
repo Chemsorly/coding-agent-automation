@@ -19,7 +19,7 @@ public sealed record DependencyRoutingContext
     public required IReadOnlyDictionary<string, IIssueProvider> AllProviders { get; init; }
 
     /// <summary>
-    /// Map of provider config ID → URL prefix (e.g. <c>"https://github.com/acme/api"</c>),
+    /// Map of provider config ID → issue-URL prefix (e.g. <c>"https://github.com/acme/api/issues/"</c>),
     /// used to match URL references to providers.
     /// </summary>
     public required IReadOnlyDictionary<string, string> ProviderUrlPrefixes { get; init; }
