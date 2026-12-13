@@ -111,8 +111,8 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
                             brainProvider,
                             Logger,
                             ct);
-                        BrainSkillsWriter.Write(agentProvider.ProviderType, workspacePath, injection.Text,
-                            _claudeRulesDirectory, _openCodeDirectory);
+                        BrainSkillsWriter.TryWrite(agentProvider.ProviderType, workspacePath, injection.Text,
+                            Logger, $"Refactoring scan {job.JobId}", _claudeRulesDirectory, _openCodeDirectory);
                     }
                 }
             });
