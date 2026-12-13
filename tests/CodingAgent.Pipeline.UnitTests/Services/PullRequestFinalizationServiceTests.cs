@@ -106,6 +106,97 @@ public class PullRequestFinalizationServiceTests
         run.Metrics.PhaseBreakdown["reflection"].SessionCount.Should().Be(2);
     }
 
+    [Fact]
+    public async Task RunReflectionAsync_StaleCandidatesFile_DeletesItBeforeAgentAndReturnsNull()
+    {
+        // A candidates file can be left behind by an earlier run in the same workspace. RunReflectionAsync
+        // must delete it before the agent runs, so the stale lessons are never submitted as this run's.
+        using var tmp = new TempDirectory();
+        var (run, candidatesPath) = ReflectionFixture(tmp);
+        Directory.CreateDirectory(Path.GetDirectoryName(candidatesPath)!);
+        File.WriteAllText(candidatesPath, "- [repository] stale lesson from an earlier run (evidence-tag-stale).\n");
+
+        var staleExistedDuringAgentCall = true;
+        var agentProvider = CreateReflectionAgent(candidatesPath,
+            writeCandidates: () => staleExistedDuringAgentCall = File.Exists(candidatesPath));
+
+        var result = await _sut.RunReflectionAsync(run, agentProvider.Object,
+            new PipelineConfiguration { AgentTimeout = TimeSpan.FromMinutes(5) }, _ => { }, CancellationToken.None);
+
+        agentProvider.Verify(a => a.ExecuteAsync(It.Is<AgentRequest>(r => r.UseResume),
+            It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()), Times.Once);
+        staleExistedDuringAgentCall.Should().BeFalse("the stale candidates file is deleted before the reflection call");
+        result.Should().BeNull("the agent wrote nothing, so the stale content must not be submitted");
+        File.Exists(candidatesPath).Should().BeFalse("the stale candidates file must not survive this run");
+    }
+
+    [Fact]
+    public async Task RunReflectionAsync_CandidatesOverMaxInboxBytes_ReturnsNull()
+    {
+        // The size limit is exclusive on the upper side: MaxInboxBytes + 1 is ignored.
+        using var tmp = new TempDirectory();
+        var (run, candidatesPath) = ReflectionFixture(tmp);
+        var oversized = new byte[BrainLayout.MaxInboxBytes + 1];
+        System.Text.Encoding.UTF8.GetBytes("- [repository] valid candidate line\n").CopyTo(oversized, 0);
+        // The remaining NUL bytes are valid UTF-8: with the size guard removed the strict read would
+        // succeed and return text, so this test fails instead of passing for the wrong guard.
+        var agentProvider = CreateReflectionAgent(candidatesPath,
+            writeCandidates: () => File.WriteAllBytes(candidatesPath, oversized));
+
+        var result = await _sut.RunReflectionAsync(run, agentProvider.Object,
+            new PipelineConfiguration { AgentTimeout = TimeSpan.FromMinutes(5) }, _ => { }, CancellationToken.None);
+
+        agentProvider.Verify(a => a.ExecuteAsync(It.Is<AgentRequest>(r => r.UseResume),
+            It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()), Times.Once);
+        result.Should().BeNull("a candidates file larger than MaxInboxBytes is ignored");
+        _logger.Verify(l => l.Warning(It.Is<string>(s => s.Contains("Brain candidates file over {MaxBytes} bytes")),
+            It.IsAny<int>(), It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task RunReflectionAsync_CandidatesExactlyMaxInboxBytes_ReturnsText()
+    {
+        // The size limit is inclusive: a file of exactly MaxInboxBytes bytes is still read.
+        using var tmp = new TempDirectory();
+        var (run, candidatesPath) = ReflectionFixture(tmp);
+        const string validLine = "- [repository] For a situation, take the right action (evidence-tag-abc).\n";
+        var text = validLine + new string('\n', BrainLayout.MaxInboxBytes - validLine.Length); // ASCII: chars == bytes
+        System.Text.Encoding.UTF8.GetByteCount(text).Should().Be(BrainLayout.MaxInboxBytes);
+        var agentProvider = CreateReflectionAgent(candidatesPath,
+            writeCandidates: () => File.WriteAllText(candidatesPath, text));
+
+        var result = await _sut.RunReflectionAsync(run, agentProvider.Object,
+            new PipelineConfiguration { AgentTimeout = TimeSpan.FromMinutes(5) }, _ => { }, CancellationToken.None);
+
+        agentProvider.Verify(a => a.ExecuteAsync(It.Is<AgentRequest>(r => r.UseResume),
+            It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()), Times.Once);
+        result.Should().Be(text, "the size limit is inclusive: exactly MaxInboxBytes is accepted");
+        System.Text.Encoding.UTF8.GetByteCount(result!).Should().Be(BrainLayout.MaxInboxBytes);
+    }
+
+    [Fact]
+    public async Task RunReflectionAsync_CandidatesNotUtf8_ReturnsNullWithoutThrowing()
+    {
+        // The strict UTF-8 decoder throws on invalid bytes; the read must be caught and treated as
+        // "no candidates" rather than failing the step.
+        using var tmp = new TempDirectory();
+        var (run, candidatesPath) = ReflectionFixture(tmp);
+        // Latin-1 'é' is the lone byte 0xE9 — invalid as UTF-8. The agent writes raw bytes
+        // (WriteAllBytes, not WriteAllText) from inside the call, after the stale-delete guard.
+        var agentProvider = CreateReflectionAgent(candidatesPath,
+            writeCandidates: () => File.WriteAllBytes(candidatesPath, [0xE9, 0xE9, 0xE9]));
+
+        var result = await _sut.RunReflectionAsync(run, agentProvider.Object,
+            new PipelineConfiguration { AgentTimeout = TimeSpan.FromMinutes(5) }, _ => { }, CancellationToken.None);
+
+        agentProvider.Verify(a => a.ExecuteAsync(It.Is<AgentRequest>(r => r.UseResume),
+            It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()), Times.Once);
+        result.Should().BeNull("a non-UTF-8 candidates file is ignored, not thrown");
+        _logger.Verify(l => l.Warning(It.IsAny<Exception>(),
+            It.Is<string>(s => s.Contains("could not read brain candidates file")),
+            It.IsAny<string>(), It.IsAny<string>()), Times.Once);
+    }
+
     // ── CollectFeedbackAsync ──
 
     [Fact]
@@ -3233,11 +3324,58 @@ public class PullRequestFinalizationServiceTests
         occurrences.Should().Be(1, "the warning section must not be duplicated");
     }
 
+    [Fact]
+    public async Task RecheckGateConfigAfterRetryAsync_NonIntegerPullRequestNumber_MakesNoProviderCall()
+    {
+        // A non-integer PullRequestNumber must skip the re-check before touching the provider at all.
+        var run = CreateRun();
+        run.PullRequestNumber = "abc";
+        var repoProvider = new Mock<IRepositoryProvider>();
+        var emitted = new List<string>();
+
+        var act = () => _sut.RecheckGateConfigAfterRetryAsync(run, repoProvider.Object, emitted.Add, CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+        repoProvider.VerifyNoOtherCalls(); // no HEAD read, no changed-files read, no PR update
+        emitted.Should().BeEmpty();
+    }
+
     private sealed class TempDirectory : IDisposable
     {
         public string Path { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"pr-fin-test-{Guid.NewGuid():N}");
         public TempDirectory() => Directory.CreateDirectory(Path);
         public void Dispose() { try { Directory.Delete(Path, recursive: true); } catch { /* best-effort */ } GC.SuppressFinalize(this); }
+    }
+
+    /// <summary>Creates a unique workspace and this run's brain candidates file path.</summary>
+    private static (PipelineRun Run, string CandidatesPath) ReflectionFixture(TempDirectory tmp)
+    {
+        var run = CreateRun();
+        run.WorkspacePath = tmp.Path; // never the "/tmp/workspace" default, which other tests share
+        return (run, Path.Combine(tmp.Path, AgentWorkspacePaths.BrainCandidatesFilePath));
+    }
+
+    /// <summary>
+    /// Creates a reflection agent whose candidates write happens inside the agent call. Writing the
+    /// file before RunReflectionAsync would not work: the stale-file guard deletes it first.
+    /// GetHealthStatus is stubbed because AgentStallMonitor's poll loop dereferences a null status.
+    /// </summary>
+    private static Mock<IAgentProvider> CreateReflectionAgent(string candidatesPath, Action? writeCandidates = null)
+    {
+        var agent = new Mock<IAgentProvider>();
+        agent.Setup(a => a.GetHealthStatus())
+            .Returns(new AgentHealthStatus { IsExecuting = true, ProcessId = 1, IsProcessAlive = true, LastOutputTime = DateTime.UtcNow });
+        agent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()))
+            .Returns<AgentRequest, CancellationToken, Action<string>>((request, _, _) =>
+            {
+                if (request.UseResume && writeCandidates is not null)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(candidatesPath)!);
+                    writeCandidates();
+                }
+                return Task.FromResult(new AgentResult { ExitCode = 0, OutputLines = [] });
+            });
+        return agent;
     }
 
     // ── WriteBrainInboxAsync — rewrite composes from memory, not from disk ──
@@ -3598,6 +3736,49 @@ public class PullRequestFinalizationServiceTests
         // GetOpenPullRequestAsync never reached — exception before the inner try
         repoProvider.Verify(r => r.GetOpenPullRequestAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    [Fact]
+    public async Task RunPostPrSequenceAsync_DraftConversionThrows_FinalisationStillCompletes()
+    {
+        // The non-Clean guard converts the PR to draft before the remaining steps run. A transient
+        // provider failure there must not abort finalisation: the conversion is attempted once, the
+        // failure is logged, and the sequence still reaches its last step (feedback).
+        using var tmp = new TempDirectory();
+        var sut = new PullRequestFinalizationService(_logger.Object,
+            getChangedFiles: ChangedFiles("SonarQube.Analysis.xml"));
+        var run = CreateRun();
+        run.WorkspacePath = tmp.Path; // GeneratePrDescriptionAsync/reflection touch the workspace
+        run.PullRequestNumber = "42";
+        run.PullRequestBody = "original body";
+        var repoProvider = new Mock<IRepositoryProvider>();
+        repoProvider.Setup(r => r.UpdatePullRequestAsync(42, It.Is<string?>(b => b == null), false, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("API error"));
+        repoProvider.Setup(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MakeDraftPr(42));
+        var transitions = new List<PipelineStep>();
+        var request = CreatePostPrRequest(run, repoProvider.Object, _ => { }) with
+        {
+            TransitionCallback = step => { transitions.Add(step); return Task.CompletedTask; }
+        };
+
+        var act = () => sut.RunPostPrSequenceAsync(request, CancellationToken.None);
+        await act.Should().NotThrowAsync();
+
+        // The conversion was attempted exactly once (CheckGateConfigAsync), and the failure was swallowed.
+        repoProvider.Verify(r => r.UpdatePullRequestAsync(42, It.Is<string?>(b => b == null), false,
+            It.IsAny<CancellationToken>()), Times.Once);
+        _logger.Verify(l => l.Warning(It.IsAny<Exception>(),
+            It.Is<string>(s => s.Contains("could not convert PR {PrNumber} to draft")),
+            It.IsAny<string>(),   // RunId (string)
+            It.IsAny<int>()),      // PrNumber (int)
+            Times.Once);
+
+        // Finalisation continued: LeaveAsDraftAsync still ran, reflection + brain sync ran, feedback (last step) ran.
+        repoProvider.Verify(r => r.UpdatePullRequestAsync(42, It.Is<string>(b => b != null), false,
+            It.IsAny<CancellationToken>()), Times.Once);
+        transitions.Should().ContainInOrder(PipelineStep.ReflectingOnRun, PipelineStep.SyncingBrainRepoPostRun);
+        run.Feedback.Should().NotBeNull("feedback is the last step of the post-PR sequence");
     }
 
     [Fact]
