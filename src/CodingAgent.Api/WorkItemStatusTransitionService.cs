@@ -658,15 +658,6 @@ public sealed partial class WorkItemStatusTransitionService
     /// Caps a pod log tail to the last 100 lines, truncates each line to 1000 characters,
     /// and redacts common secret patterns. Returns null for null or empty input.
     /// </summary>
-    // TODO: [WARNING] AWS_ACCESS_KEY_ID values are not redacted by any SecretPatternRedactor pattern.
-    // KeyValueSecretRegex matches keywords token/password/passwd/secret/api[_-]?key/authorization;
-    // ACCESS_KEY_ID contains none of those words. AWS_SECRET_ACCESS_KEY is caught by the 'secret'
-    // keyword, but the corresponding key ID is not. If an agent pod is configured with
-    // AWS_ACCESS_KEY_ID=AKIA… (e.g., for S3 brain-repo access) and logs a startup configuration
-    // dump before crashing, that key ID would be stored unredacted in the run summary and shown on
-    // the run page to all users with run-read access. Consider adding an AWS key ID pattern
-    // (?i)\bAKIA[A-Z0-9]{16}\b or extending KeyValueSecretRegex to include ACCESS_KEY_ID.
-    // See security review finding [WARNING] #2.
     internal static IReadOnlyList<string>? SanitizePodLogTail(IReadOnlyList<string>? lines)
     {
         if (lines is null or { Count: 0 }) return null;
