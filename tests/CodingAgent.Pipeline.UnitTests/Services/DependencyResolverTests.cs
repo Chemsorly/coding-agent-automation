@@ -412,4 +412,36 @@ public class DependencyResolverTests
         deps4.Should().ContainSingle().Which.Should().Be("Depends on #102");
         resolver.Register("Write tests", "103", "https://github.com/acme/api/issues/103", ProviderA);
     }
+
+    // ─── 9. Round trip: the resolver's own lines stay parseable (issue #4551) ────
+
+    [Fact]
+    public void Resolve_SameTrackerOutput_IsParsedBackByDependencyParser()
+    {
+        var resolver = new DependencyResolver();
+        resolver.Register("Task A", "42", UrlA42, ProviderA);
+        var lines = resolver.Resolve(["Task A"], ProviderA, _logger);
+
+        // Mirror CreateSubIssuesStep: dependency lines are prepended to the body as plain text.
+        var body = $"{string.Join("\n", lines)}\n\n## Summary\n\nDo the work.";
+
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(42);
+    }
+
+    [Fact]
+    public void Resolve_CrossTrackerOutput_IsParsedBackByDependencyParser()
+    {
+        const string url = "https://github.com/acme/api/issues/40";
+        var resolver = new DependencyResolver();
+        resolver.Register("Task A", "40", url, ProviderA);
+        var lines = resolver.Resolve(["Task A"], ProviderB, _logger);
+
+        var body = $"{string.Join("\n", lines)}\n\n## Summary\n\nDo the work.";
+
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<UrlRef>()
+            .Which.Url.Should().Be(url);
+    }
 }

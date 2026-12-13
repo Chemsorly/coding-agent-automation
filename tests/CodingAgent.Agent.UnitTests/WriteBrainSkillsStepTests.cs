@@ -46,13 +46,20 @@ public class WriteBrainSkillsStepTests : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    private PipelineStepContext BuildContext(AgentProviderType providerType, string? brainSkillsText)
+    private PipelineStepContext BuildContext(
+        AgentProviderType providerType,
+        string? brainSkillsText,
+        IPipelineCallbacks? callbacks = null)
     {
         var run = new PipelineRun
         {
-            RunId = "r1", IssueIdentifier = "o/r#1", IssueTitle = "T",
-            IssueProviderConfigId = "ip", RepoProviderConfigId = "rp",
-            StartedAt = DateTime.UtcNow, WorkspacePath = _workspacePath,
+            RunId = "r1",
+            IssueIdentifier = "o/r#1",
+            IssueTitle = "T",
+            IssueProviderConfigId = "ip",
+            RepoProviderConfigId = "rp",
+            StartedAt = DateTime.UtcNow,
+            WorkspacePath = _workspacePath,
         };
         if (brainSkillsText is not null)
             run.BrainSkills = new BrainSkillsInjection(
@@ -75,7 +82,7 @@ public class WriteBrainSkillsStepTests : IDisposable
             Cts = new CancellationTokenSource(),
             ConfigStore = Mock.Of<IConfigurationStore>(),
             IssueProvider = null,
-            Callbacks = new NoOpCallbacks(),
+            Callbacks = callbacks ?? new NoOpCallbacks(),
             IssueOps = Mock.Of<IAgentIssueOperations>(),
             AgentExecution = new AgentPhaseExecutor(Serilog.Log.Logger),
             QualityGates = Mock.Of<IQualityGateExecutor>(),
@@ -126,6 +133,79 @@ public class WriteBrainSkillsStepTests : IDisposable
         await step.ExecuteAsync(ctx, CancellationToken.None);
 
         File.Exists(brainFile).Should().BeFalse("stale file should be removed when no skills");
+    }
+
+    // ── Output line ───────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Kiro_WithBrainSkills_EmitsBrainSkillsOutputLine()
+    {
+        var callbacks = new Mock<IPipelineCallbacks>();
+        var step = new WriteBrainSkillsStep();
+        var ctx = BuildContext(AgentProviderType.KiroCli, "- [2+] For X, do Y (#1).", callbacks.Object);
+
+        await step.ExecuteAsync(ctx, CancellationToken.None);
+
+        callbacks.Verify(
+            c => c.EmitOutputLine(It.Is<string>(line =>
+                line.Contains("📚 Brain skills")
+                && line.Contains("1 lines")
+                && line.Contains("1 file(s)")
+                && line.Contains(BrainSkillsResults.Injected))),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task Kiro_WithNoBrainSkills_DoesNotEmitOutputLine()
+    {
+        var callbacks = new Mock<IPipelineCallbacks>();
+        var step = new WriteBrainSkillsStep();
+        var ctx = BuildContext(AgentProviderType.KiroCli, brainSkillsText: null, callbacks.Object);
+
+        await step.ExecuteAsync(ctx, CancellationToken.None);
+
+        callbacks.Verify(c => c.EmitOutputLine(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Kiro_WithEmptyBrainSkills_DoesNotEmitOutputLine()
+    {
+        // run.BrainSkills is non-null but no file is written, so the line must stay silent.
+        var callbacks = new Mock<IPipelineCallbacks>();
+        var step = new WriteBrainSkillsStep();
+        var ctx = BuildContext(AgentProviderType.KiroCli, string.Empty, callbacks.Object);
+
+        await step.ExecuteAsync(ctx, CancellationToken.None);
+
+        callbacks.Verify(c => c.EmitOutputLine(It.IsAny<string>()), Times.Never);
+    }
+
+    // ── Write failure ─────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Kiro_WriteThrows_ContinuesWithoutOutputLineAndLogsWarning()
+    {
+        // A file where Directory.CreateDirectory expects the steering directory makes the
+        // Kiro write throw IOException. The step must warn and continue, not fail the run.
+        var steeringDir = Path.Combine(_workspacePath, ".kiro", "steering");
+        Directory.Delete(steeringDir);
+        File.WriteAllText(steeringDir, "block-dir-creation");
+
+        var callbacks = new Mock<IPipelineCallbacks>();
+        var logger = new Mock<Serilog.ILogger>();
+        var step = new WriteBrainSkillsStep(logger: logger.Object);
+        var ctx = BuildContext(AgentProviderType.KiroCli, "- [2+] For X, do Y (#1).", callbacks.Object);
+
+        var result = await step.ExecuteAsync(ctx, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        callbacks.Verify(c => c.EmitOutputLine(It.IsAny<string>()), Times.Never);
+        logger.Verify(
+            l => l.Warning(
+                It.IsAny<Exception>(),
+                It.Is<string>(s => s.Contains("brain skills")),
+                It.IsAny<string>()),
+            Times.Once);
     }
 
     // ── Claude Code ───────────────────────────────────────────────────────────

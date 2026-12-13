@@ -97,6 +97,13 @@ public class AgentPhaseExecutorCodeGenTests
         result.Should().BeFalse("every fix attempt would fail the same way");
         _run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
         _run.FailureReason.Should().Contain("Mode 'default' not found");
+        _run.FinalLabel.Should().BeNull("the API applies agent:error; the phase swaps no label");
+        _mockIssueOps.Verify(
+            o => o.SwapLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _mockCallbacks.Verify(
+            c => c.SwapAgentLabel(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
         _mockCallbacks.Verify(c => c.TransitionTo(PipelineStep.Failed), Times.Once);
     }
 
@@ -138,6 +145,22 @@ public class AgentPhaseExecutorCodeGenTests
 
         result.Should().BeFalse();
         _run.FailureReason.Should().Contain("timed out");
+    }
+
+    [Fact]
+    public async Task CodeGen_OperationCancelledWithoutOrchestratorCts_WhenHistoryWriteThrows_Propagates()
+    {
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ThrowsAsync(new OperationCanceledException());
+        _mockCallbacks.Setup(c => c.AddRunToHistoryAsync(It.IsAny<PipelineRun>()))
+            .ThrowsAsync(new InvalidOperationException("history down"));
+
+        var act = () => _executor.ExecuteCodeGenerationAsync(BuildContext(), CancellationToken.None);
+
+        // The OCE handler is not wrapped by the method's broader catch, so no catch around the
+        // shared helper's history write can swallow this.
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("history down");
+        _run.CompletedAt.Should().NotBeNull("the run is finalized before the history write");
     }
 
     [Fact]

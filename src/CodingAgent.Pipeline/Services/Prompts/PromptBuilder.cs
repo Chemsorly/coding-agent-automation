@@ -51,6 +51,15 @@ public static partial class PromptBuilder
     internal const string LinkedIssueAcceptanceCriteriaRule =
         "Evaluate only the acceptance criteria of `.agent/issue-context.md`. The `.agent/linked-issue-*.md` files are context for this issue; do not evaluate their acceptance criteria.";
 
+    /// <summary>
+    /// Rule for every prompt that asks an agent to write an issue body. Generated issue bodies are
+    /// parsed for dependencies, so a dependency phrase used as a plain-prose example can block the
+    /// issue on a placeholder reference (issue #4551). A code span alone is not enough for prose
+    /// that is not rendered as code, so the example must also use a placeholder.
+    /// </summary>
+    internal const string IssueBodyDependencyExampleRule =
+        "A dependency phrase used as an example or quote (\"Blocked by\", \"Depends on\", \"Requires\", \"After\" followed by an issue URL or `#N`) must be written inside an inline code span or fenced code block, with a placeholder such as `<url>` or `<n>` instead of a real URL or number. Never write such an example in plain prose: the dependency parser reads it as a real dependency and can block the issue permanently.";
+
     // Non-configurable evaluation rules for the acceptance criteria compliance agent (issue #3534 lessons).
     internal const string AcceptanceCriteriaEvaluationRules = """
         ## Evaluation Rules

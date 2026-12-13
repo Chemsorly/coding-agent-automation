@@ -95,10 +95,13 @@ public partial class AgentPhaseExecutor
 
                 if (agentResult.ExitCode == ExitCodes.Timeout)
                 {
-                    return await FailPhaseAsync(new FailPhaseRequest(
+                    return await RunFailure.FailAsync(new FailPhaseRequest(
                         run,
                         $"Agent timed out after {config.AgentTimeout}. Implementation is incomplete.",
-                        AgentLabels.Error, PipelineStep.Failed, context.IssueOps, context.Callbacks, ct));
+                        PipelineStep.Failed, context.Callbacks, ct)
+                    {
+                        Swap = LabelSwap.ViaIssueOps(context.IssueOps, run.IssueIdentifier, AgentLabels.Error)
+                    });
                 }
             }
         }
@@ -114,10 +117,13 @@ public partial class AgentPhaseExecutor
                 Role = ChatRole.System,
                 Content = $"Agent timed out after {config.AgentTimeout}"
             });
-            return await FailPhaseAsync(new FailPhaseRequest(
+            return await RunFailure.FailAsync(new FailPhaseRequest(
                 run,
                 $"Agent timed out after {config.AgentTimeout}. Implementation is incomplete.",
-                AgentLabels.Error, PipelineStep.Failed, context.IssueOps, context.Callbacks, ct));
+                PipelineStep.Failed, context.Callbacks, ct)
+            {
+                Swap = LabelSwap.ViaIssueOps(context.IssueOps, run.IssueIdentifier, AgentLabels.Error)
+            });
         }
         catch (Exception ex)
         {
@@ -132,10 +138,13 @@ public partial class AgentPhaseExecutor
             await context.Callbacks.UpdateFileChangeStats(run);
             if (run.FilesChangedCount == 0)
             {
-                return await FailPhaseAsync(new FailPhaseRequest(
+                return await RunFailure.FailAsync(new FailPhaseRequest(
                     run,
                     $"Code generation failed with no file changes: {ex.Message}",
-                    AgentLabels.Error, PipelineStep.Failed, context.IssueOps, context.Callbacks, ct));
+                    PipelineStep.Failed, context.Callbacks, ct)
+                {
+                    Swap = LabelSwap.ViaIssueOps(context.IssueOps, run.IssueIdentifier, AgentLabels.Error)
+                });
             }
         }
 

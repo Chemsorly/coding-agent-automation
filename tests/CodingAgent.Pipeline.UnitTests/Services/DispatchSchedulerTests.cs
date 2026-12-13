@@ -1487,6 +1487,164 @@ public class DispatchSchedulerTests
             "tracker b is asked about its own #12 instead of reusing tracker a's answer");
     }
 
+    // ── Cross-tracker URL dependencies resolved by the dispatch loop (#4535) ──
+
+    [Fact]
+    public async Task IssueRound_UrlDependencyClosedInSecondProvider_DispatchesCandidate()
+    {
+        // The candidate lives in provider-t1 and depends on a URL that belongs to provider-t2.
+        // The prefix map is populated by the production reconcile path, so this covers the whole
+        // chain: ProviderCacheManager prefix derivation -> routing context -> matched provider.
+        var (defaultProvider, secondProvider, dispatched) = await ArrangeTwoTrackersAsync(
+            secondProviderReportsClosed: true);
+        var scheduler = CreateSchedulerWithDependencyChecker();
+
+        var template = CreateTemplate("t1");
+        var project = CreateProject("p1");
+        var candidate = new IssueSummary
+        {
+            Identifier = "30",
+            Title = "Depends on another tracker",
+            Labels = [],
+            Description = "Depends on https://github.com/acme/second/issues/7"
+        };
+
+        await scheduler.DispatchFairRoundRobinAsync(
+            new DispatchScheduler.DispatchRoundRobinRequest
+            {
+                PollableTemplates = [template],
+                FlattenedTemplates = [(template, project)],
+                Config = new PipelineConfiguration { MinIssueSlots = 0 },
+                MaxRunsPerCycle = 10,
+                ActiveIssueIdentifiers = new HashSet<(IssueIdentifier, ProviderConfigId)>(),
+                IssueQueues = new Dictionary<string, List<IssueSummary>> { ["t1"] = [candidate] },
+                PrQueues = new Dictionary<string, List<PullRequestSummary>>(),
+                DecompositionQueues = new Dictionary<string, List<EpicCandidate>>(),
+                ReportStatus = _ => { },
+                ReportIssue = _ => { },
+                NotifyChange = () => { }
+            },
+            CancellationToken.None, CancellationToken.None);
+
+        dispatched.Should().Equal(new[] { "provider-t1#30" },
+            "the URL dependency is closed in the second provider, so the candidate is eligible");
+        secondProvider.Verify(p => p.IsIssueClosedAsync(
+                It.Is<IssueIdentifier>(id => id.Value == "7"), It.IsAny<CancellationToken>()),
+            Times.Once,
+            "the URL dependency must be checked against the provider that owns the URL prefix");
+        defaultProvider.Verify(p => p.IsIssueClosedAsync(
+                It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()),
+            Times.Never,
+            "the default provider must not be asked about a URL that belongs to another tracker");
+    }
+
+    [Fact]
+    public async Task IssueRound_UrlDependencyOpenInSecondProvider_BlocksCandidate()
+    {
+        var (_, secondProvider, dispatched) = await ArrangeTwoTrackersAsync(
+            secondProviderReportsClosed: false);
+        var scheduler = CreateSchedulerWithDependencyChecker();
+
+        var template = CreateTemplate("t1");
+        var project = CreateProject("p1");
+        var candidate = new IssueSummary
+        {
+            Identifier = "30",
+            Title = "Depends on another tracker",
+            Labels = [],
+            Description = "Depends on https://github.com/acme/second/issues/7"
+        };
+
+        await scheduler.DispatchFairRoundRobinAsync(
+            new DispatchScheduler.DispatchRoundRobinRequest
+            {
+                PollableTemplates = [template],
+                FlattenedTemplates = [(template, project)],
+                Config = new PipelineConfiguration { MinIssueSlots = 0 },
+                MaxRunsPerCycle = 10,
+                ActiveIssueIdentifiers = new HashSet<(IssueIdentifier, ProviderConfigId)>(),
+                IssueQueues = new Dictionary<string, List<IssueSummary>> { ["t1"] = [candidate] },
+                PrQueues = new Dictionary<string, List<PullRequestSummary>>(),
+                DecompositionQueues = new Dictionary<string, List<EpicCandidate>>(),
+                ReportStatus = _ => { },
+                ReportIssue = _ => { },
+                NotifyChange = () => { }
+            },
+            CancellationToken.None, CancellationToken.None);
+
+        dispatched.Should().BeEmpty("the URL dependency is still open in the second provider");
+        secondProvider.Verify(p => p.IsIssueClosedAsync(
+                It.Is<IssueIdentifier>(id => id.Value == "7"), It.IsAny<CancellationToken>()),
+            Times.Once,
+            "the blocking decision must come from the provider that owns the URL prefix");
+    }
+
+    /// <summary>
+    /// Seeds the fixture cache manager with the template's provider and a second GitHub provider,
+    /// reconciles them through the production path so their URL prefixes are registered, and hooks
+    /// the dispatch orchestration to record which provider/issue pairs were dispatched.
+    /// </summary>
+    private async Task<(Mock<IIssueProvider> DefaultProvider, Mock<IIssueProvider> SecondProvider, List<string> Dispatched)>
+        ArrangeTwoTrackersAsync(bool secondProviderReportsClosed)
+    {
+        var defaultProvider = new Mock<IIssueProvider>();
+        defaultProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
+        var secondProvider = new Mock<IIssueProvider>();
+        secondProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        secondProvider
+            .Setup(p => p.IsIssueClosedAsync(
+                It.Is<IssueIdentifier>(id => id.Value == "7"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(secondProviderReportsClosed);
+
+        _cacheManager.IssueProviders["provider-t1"] = defaultProvider.Object;
+        _cacheManager.IssueProviders["provider-t2"] = secondProvider.Object;
+
+        var configs = new List<ProviderConfig>
+        {
+            CreateGitHubIssueConfig("provider-t1", repo: "first"),
+            CreateGitHubIssueConfig("provider-t2", repo: "second"),
+        };
+        await _cacheManager.ReconcileIssueProvidersAsync(
+            new HashSet<string>(StringComparer.Ordinal) { "provider-t1", "provider-t2" },
+            configs,
+            CancellationToken.None);
+
+        var dispatched = new List<string>();
+        _mockDispatchOrchestration
+            .Setup(d => d.PrepareDistributionRequestAsync(
+                It.IsAny<ImplementationDispatchOrchestrationRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ImplementationDispatchOrchestrationRequest req, CancellationToken _) =>
+            {
+                dispatched.Add($"{req.IssueProviderId.Value}#{req.IssueIdentifier.Value}");
+                return CreateMinimalJobDistributionRequest(req.IssueIdentifier);
+            });
+
+        return (defaultProvider, secondProvider, dispatched);
+    }
+
+    private DispatchScheduler CreateSchedulerWithDependencyChecker() =>
+        new(
+            _mockOrchestration.Object,
+            _mockDispatchOrchestration.Object,
+            new DependencyChecker(Serilog.Core.Logger.None),
+            _cacheManager,
+            Serilog.Core.Logger.None);
+
+    private static ProviderConfig CreateGitHubIssueConfig(string id, string repo) => new()
+    {
+        Id = id,
+        DisplayName = $"GitHub {id}",
+        Kind = ProviderKind.Issue,
+        ProviderType = ProviderTypes.GitHub,
+        Settings = new Dictionary<string, string>
+        {
+            [ProviderSettingKeys.ApiUrl] = ProviderSettingKeys.DefaultApiUrl,
+            [ProviderSettingKeys.Owner] = "acme",
+            [ProviderSettingKeys.Repo] = repo,
+        }
+    };
+
     [Fact]
     public async Task PrRound_AnActiveIssueWithTheSameNumber_DoesNotBlockThePullRequest()
     {

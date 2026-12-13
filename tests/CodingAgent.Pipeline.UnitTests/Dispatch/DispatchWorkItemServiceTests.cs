@@ -41,12 +41,8 @@ public sealed class DispatchWorkItemServiceTests
 {
     // ── Helpers ──────────────────────────────────────────────────────────────
 
-    private static DispatchWorkItemService CreateService(
-        string labels = "kiro,dotnet",
-        int maxConcurrent = 5,
-        string providerType = "kiro",
-        IAgentStartGate? gate = null) =>
-        new DispatchWorkItemService(CreateTemplateStore(labels, maxConcurrent, providerType), gate ?? AgentStartGateFakes.AllowAll());
+    private static DispatchWorkItemService CreateService(IAgentStartGate? gate = null) =>
+        new(gate ?? AgentStartGateFakes.AllowAll());
 
     /// <summary>
     /// Spec 057: the real <see cref="AgentStartGate"/> over <paramref name="locks"/>, a Job client that lists no Jobs
@@ -100,11 +96,6 @@ public sealed class DispatchWorkItemServiceTests
             .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))
             .Options;
     }
-
-    private static PvcAvailabilityResult MakePvcResult(int available, int claimed = 0) =>
-        new PvcAvailabilityResult(
-            Enumerable.Range(0, available).Select(i => $"pvc-{i}").ToList(),
-            claimed);
 
     private static JobTemplate ResolveTemplate(JobTemplateStore store, string selector = "kiro,dotnet")
         => store.Resolve(JobTemplateStore.NormalizeLabels(selector))!;
@@ -185,32 +176,6 @@ public sealed class DispatchWorkItemServiceTests
         });
         await db.SaveChangesAsync();
         return id;
-    }
-
-    // ── ApplyGates (PVC gate only since spec 057) ─────────────────────────────
-
-    [Fact]
-    public void ApplyGates_KiroAgentNoPvc_Returns503()
-    {
-        var result = CreateService().ApplyGates("kiro,dotnet", MakePvcResult(available: 0), isKiroAgent: true, callerName: "Test");
-
-        var statusResult = result as Microsoft.AspNetCore.Http.HttpResults.StatusCodeHttpResult;
-        statusResult.Should().NotBeNull("PVC exhaustion for a kiro agent must fire the gate");
-        statusResult!.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
-    }
-
-    [Fact]
-    public void ApplyGates_KiroAgentWithAPvc_ReturnsNull()
-    {
-        CreateService().ApplyGates("kiro,dotnet", MakePvcResult(available: 1), isKiroAgent: true, callerName: "Test")
-            .Should().BeNull("a free PVC passes the gate");
-    }
-
-    [Fact]
-    public void ApplyGates_NonKiroAgentNoPvc_ReturnsNull()
-    {
-        CreateService(providerType: "opencode").ApplyGates("kiro,dotnet", MakePvcResult(available: 0), isKiroAgent: false, callerName: "Test")
-            .Should().BeNull("non-kiro agents skip the PVC gate — zero PVCs must not block dispatch");
     }
 
     // ── QueryDispatchablePvcsAsync (spec 057 DD1: held PVCs from the gate's Job list) ──
@@ -445,6 +410,31 @@ public sealed class DispatchWorkItemServiceTests
 
         (result as Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>)!.Value.Should()
             .Be(new DispatchPendingResponse(false, "pvc_unavailable", "No Kiro credential is free", "dotnet,kiro", AgentCredentials.Kiro));
+    }
+
+    // Spec 056 DD8: a Kiro template with zero available PVCs is held (not dispatched, not a 503) and no Job is created.
+    [Fact]
+    public async Task DispatchPendingWorkItemAsync_KiroTemplateWithNoAvailablePvcs_IsHeldPvcUnavailable_AndCreatesNoJob()
+    {
+        var dbFactory = CreateDbFactory();
+        var id = await SeedPendingAsync(dbFactory, "kiro,dotnet");
+        var kube = new Mock<IKubernetesJobClient>();
+        // An empty credential pool: no PVC is available for the kiro template.
+        var lifecycle = CreateLifecycleService(pvcPool: [], kubeClient: kube.Object);
+
+        var result = await CreateService().DispatchPendingWorkItemAsync(
+            id, dbFactory, lifecycle, CreateRouter(dbFactory, CreateTemplateStore()), CancellationToken.None);
+
+        (result as Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>)!.Value.Should()
+            .Be(new DispatchPendingResponse(false, "pvc_unavailable", "No Kiro credential is free", "dotnet,kiro", AgentCredentials.Kiro));
+        kube.Verify(k => k.CreateJobAsync(It.IsAny<k8s.Models.V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never(), "the item is held before the lifecycle, so no K8s Job may be created");
+
+        await using var db = await dbFactory.CreateDbContextAsync();
+        var held = await db.WorkItems.SingleAsync(w => w.Id == id);
+        held.Status.Should().Be(WorkItemStatus.Pending, "a held item stays Pending");
+        held.HoldReason.Should().Be(HoldReasons.PvcUnavailable, "the pvc_unavailable hold is recorded on the item");
+        held.HoldText.Should().Be(HoldTexts.PvcUnavailable);
     }
 
     // ── HandleUniqueViolationFallback ─────────────────────────────────────────
@@ -863,7 +853,7 @@ public sealed class DispatchWorkItemServiceTests
             LogPrefix: "test-");
 
         var lifecycle = CreateLifecycleService();
-        var svc = CreateService("opencode,python", providerType: "opencode");
+        var svc = CreateService();
 
         // Act
         var result = await svc.RunDispatchLifecycleAsync(

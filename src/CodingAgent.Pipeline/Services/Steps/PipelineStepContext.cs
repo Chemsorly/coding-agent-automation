@@ -275,16 +275,15 @@ public sealed class PipelineStepContext
     /// </summary>
     public async Task FailRunAsync(string reason, CancellationToken ct = default)
     {
-        Run.FailureReason = reason;
-        Run.MarkCompleted();
-        Run.FinalLabel = AgentLabels.Error;
         Logger.Information(
             "Pipeline {RunId} FailRunAsync swapping label to agent:error for issue {IssueIdentifier} (reason={Reason}, step={CurrentStep})",
             Run.RunId, Run.IssueIdentifier, reason, Run.CurrentStep);
-        await Callbacks.SwapAgentLabel(Run.IssueIdentifier, AgentLabels.Error, ct);
-        Callbacks.EmitOutputLine($"❌ Pipeline failed: {reason}");
-        Callbacks.TransitionTo(PipelineStep.Failed);
-        await Callbacks.AddRunToHistoryAsync(Run);
+        await RunFailure.FailAsync(new FailPhaseRequest(
+            Run, reason, PipelineStep.Failed, Callbacks, ct)
+        {
+            Swap = LabelSwap.ViaCallbacks(Callbacks, Run.IssueIdentifier, AgentLabels.Error),
+            OutputLine = $"❌ Pipeline failed: {reason}"
+        });
     }
 
     /// <summary>

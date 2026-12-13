@@ -45,7 +45,7 @@ public partial class AgentPhaseExecutor
             return true;
         }
 
-        // RunAgentAnalysisWithRetriesAsync returns null when FailPhaseAsync was already called internally
+        // RunAgentAnalysisWithRetriesAsync returns null when RunFailure.FailAsync was already called internally
         var (analysisSucceeded, assessment) = await RunAgentAnalysisWithRetriesAsync(context, ct);
         if (!analysisSucceeded)
             return false;
@@ -142,7 +142,7 @@ public partial class AgentPhaseExecutor
 
     /// <summary>
     /// Runs the agent analysis with retries. Returns (true, assessment) on success,
-    /// or (false, null) if FailPhaseAsync was called (pipeline should stop).
+    /// or (false, null) if RunFailure.FailAsync was called (pipeline should stop).
     /// </summary>
     private async Task<(bool Succeeded, AnalysisAssessment? Assessment)> RunAgentAnalysisWithRetriesAsync(
         AgentPhaseContext context,
@@ -200,10 +200,13 @@ public partial class AgentPhaseExecutor
                 var terminalLogException = ex.InnerException ?? ex;
                 _logger.Error(terminalLogException, "Pipeline {RunId} analysis failed after {Attempts} attempt(s)",
                     run.RunId, attempt + 1);
-                await FailPhaseAsync(new FailPhaseRequest(
+                await RunFailure.FailAsync(new FailPhaseRequest(
                     run,
                     $"Analysis failed after {attempt + 1} attempt(s): {ex.Message}",
-                    AgentLabels.Error, PipelineStep.Failed, context.IssueOps, context.Callbacks, CancellationToken.None));
+                    PipelineStep.Failed, context.Callbacks, CancellationToken.None)
+                {
+                    Swap = LabelSwap.ViaIssueOps(context.IssueOps, run.IssueIdentifier, AgentLabels.Error)
+                });
                 return (false, null);
             }
         }
@@ -303,12 +306,12 @@ public partial class AgentPhaseExecutor
     {
         var run = context.Run;
         _logger.Error("Pipeline {RunId} stopped: {Message}", run.RunId, ex.Message);
-        context.Callbacks.EmitOutputLine($"❌ {ex.Message} — an infrastructure failure, not a problem with the issue");
-        run.FailureReason = ex.Message;
-        run.FailureCategory = FailureReason.InfrastructureFailure;
-        run.MarkCompleted();
-        context.Callbacks.TransitionTo(PipelineStep.Failed);
-        await context.Callbacks.AddRunToHistoryAsync(run);
+        await RunFailure.FailAsync(new FailPhaseRequest(
+            run, ex.Message, PipelineStep.Failed, context.Callbacks, CancellationToken.None)
+        {
+            FailureCategory = FailureReason.InfrastructureFailure,
+            OutputLine = $"❌ {ex.Message} — an infrastructure failure, not a problem with the issue"
+        });
     }
 
     /// <summary>Validates that analysis.md exists and meets minimum length. Throws AnalysisIncompleteException if not.</summary>
@@ -474,10 +477,13 @@ public partial class AgentPhaseExecutor
         // Blocking issues force this path whatever the recommendation; record the verdict acted on,
         // so telemetry, the stored outcome and the Attention page see a not-ready run.
         run.AnalysisRecommendation = AnalysisGateResult.NotReady;
-        return await FailPhaseAsync(new FailPhaseRequest(
+        return await RunFailure.FailAsync(new FailPhaseRequest(
             run,
             $"Analysis gate: needs refinement — {assessment.Reason ?? "issue not ready"}",
-            AgentLabels.NeedsRefinement, PipelineStep.Completed, context.IssueOps, context.Callbacks, ct));
+            PipelineStep.Completed, context.Callbacks, ct)
+        {
+            Swap = LabelSwap.ViaIssueOps(context.IssueOps, run.IssueIdentifier, AgentLabels.NeedsRefinement)
+        });
     }
 
     /// <summary>Handles the won't-do gate path: posts comment and fails the phase.</summary>
@@ -505,10 +511,13 @@ public partial class AgentPhaseExecutor
         // HasAgentErrorSince only queries Status == Failed && FailureReason == AgentError, so
         // writing GateRejected on a Succeeded row is harmless for that check.
         run.FailureCategory = FailureReason.GateRejected;
-        return await FailPhaseAsync(new FailPhaseRequest(
+        return await RunFailure.FailAsync(new FailPhaseRequest(
             run,
             $"Analysis gate: won't do — {assessment.Reason ?? "no code changes needed"}",
-            AgentLabels.WontDo, PipelineStep.Completed, context.IssueOps, context.Callbacks, ct));
+            PipelineStep.Completed, context.Callbacks, ct)
+        {
+            Swap = LabelSwap.ViaIssueOps(context.IssueOps, run.IssueIdentifier, AgentLabels.WontDo)
+        });
     }
 
     private async Task<AnalysisAssessment> ReadAssessmentAsync(PipelineRun run, CancellationToken ct)

@@ -556,6 +556,46 @@ public class QualityGateExecutorRetryTests
             Times.Once, "no failure-feedback call asks the paused provider again");
         _run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
         _run.FailureReason.Should().Be(reason);
+        // DD14: the API turns this category into ProviderUnavailable and queues the run again, so the
+        // phase records no final label and swaps nothing on either channel (issue #4558).
+        _run.FinalLabel.Should().BeNull();
+        _mockIssueOps.Verify(
+            o => o.SwapLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _mockCallbacks.Verify(
+            c => c.SwapAgentLabel(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ProviderUnavailable_WhenAddRunToHistoryAsyncThrows_Propagates()
+    {
+        var config = CreateConfig(maxRetries: 3);
+        SetupValidatorAlwaysFails();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult
+            {
+                ExitCode = 1,
+                OutputLines = ["error"],
+                ErrorCategory = AgentErrorCategory.ProviderQuotaExhausted,
+                ProviderFailure = new AgentProviderFailure(AgentProviderFailure.QuotaExhausted, null, "monthly usage limit"),
+            });
+
+        var emittedLines = new List<string>();
+        _mockCallbacks.Setup(c => c.EmitOutputLine(It.IsAny<string>()))
+            .Callback<string>(emittedLines.Add);
+        _mockCallbacks.Setup(c => c.AddRunToHistoryAsync(It.IsAny<PipelineRun>()))
+            .ThrowsAsync(new InvalidOperationException("history down"));
+
+        var act = () => _executor.ProceedToQualityGatesAsync(BuildContext(config), CancellationToken.None);
+
+        // No catch was added around the shared helper's history write on the provider-unavailable path.
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("history down");
+        // Positive control: the provider-unavailable arm is the one that ran, not another terminal
+        // path that also writes history (it stores the category and emits its own line first).
+        _run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+        emittedLines.Should().Contain(
+            "⛔ The agent provider's quota is used up. The run ends here and is queued again once the credential is available.");
     }
 
     // DD14 regression: a CLI that refused its configuration keeps today's draft PR.

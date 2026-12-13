@@ -43,7 +43,8 @@ public sealed record AttentionResult(
 /// 3. Pick the most-recent run per group (by <see cref="PipelineRunSummary.StartedAtOffset"/>).
 /// 4. Classify the representative:
 ///    - NeedsRefinement  → AnalysisRecommendation == NotReady
-///    - FailedRuns       → FinalStep == Failed, except NotReady runs (those are NeedsRefinement)
+///    - FailedRuns       → <see cref="RunOutcomeDisplay.Classify(PipelineRunSummary)"/> == Failed,
+///                         except NotReady runs (those are NeedsRefinement)
 ///    - PlansToApprove   → RunType == DecompositionAnalysis &amp;&amp; FinalStep == Completed
 ///      (once Phase-2 ran, the representative is a Decomposition run, automatically excluded)
 /// </summary>
@@ -85,8 +86,11 @@ public static class AttentionAggregator
             .Where(r => r.AnalysisRecommendation == AnalysisGateResult.NotReady)
             .ToList();
 
+        // Classified by the stored outcome, like Runs, Insights and About: a requeued run is carried on
+        // by the system, while a draft-PR, timeout or failed outcome still needs a person. Runs without
+        // a stored outcome fall back to their final step inside RunOutcomeDisplay.Classify.
         var failedRuns = representatives
-            .Where(r => r.FinalStep == PipelineStep.Failed && r.AnalysisRecommendation != AnalysisGateResult.NotReady)
+            .Where(r => RunOutcomeDisplay.Classify(r) == RunOutcomeGroup.Failed && r.AnalysisRecommendation != AnalysisGateResult.NotReady)
             .ToList();
 
         var plansToApprove = representatives

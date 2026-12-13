@@ -57,6 +57,16 @@ public sealed class TriagePromptAndParserTests
     }
 
     [Fact]
+    public void InvestigationPrompt_RequiresDependencyExamplesInCodeWithPlaceholders()
+    {
+        var prompt = TriagePromptBuilder.BuildInvestigationPrompt(false, Project);
+
+        prompt.Should().Contain("must be written inside an inline code span or fenced code block")
+            .And.Contain("placeholder such as `<url>` or `<n>`")
+            .And.Contain("Never write such an example in plain prose");
+    }
+
+    [Fact]
     public void InvestigationPrompt_ForATracker_ForbidsPastedLogsAndQuotesOfOtherTriages()
     {
         var tracker = TriagePromptBuilder.BuildInvestigationPrompt(reportToTracker: true, Project);
