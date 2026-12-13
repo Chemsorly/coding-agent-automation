@@ -227,6 +227,8 @@ public static class DecompositionPromptBuilder
             s.AppendLine("- **## Suggested Approach** — One possible implementation path");
             s.AppendLine("- **## Out of Scope** — What this issue intentionally does NOT cover");
             s.AppendLine("- **## Related Issues** — References to related issues");
+            s.AppendLine();
+            s.AppendLine($"- {PromptBuilder.IssueBodyDependencyExampleRule}");
         });
 
         // Dependency ordering

@@ -373,4 +373,398 @@ public class DependencyParserTests
             .Which.Should().BeOfType<UrlRef>()
             .Which.Url.Should().Be("https://github.com/acme/repo/issues/40");
     }
+
+    // ─── 17. Markdown code spans, fenced blocks and blockquotes are ignored (#4551) ───
+
+    [Theory]
+    [InlineData("See `Blocked by #42` for an example")]
+    [InlineData("An issue with `Depends on https://github.com/acme/repo/issues/40` never dispatches")]
+    public void Parse_DependencyInsideInlineCodeSpan_Ignored(string body)
+    {
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_DependencyInsideDoubleBacktickCodeSpan_Ignored()
+    {
+        DependencyParser.Parse("Example: ``Depends on #42``").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_DoubleBacktickSpanContainingSingleBackticks_Ignored()
+    {
+        DependencyParser.Parse("``Depends on `#42` ``").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_MultiLineInlineCodeSpan_Ignored()
+    {
+        DependencyParser.Parse("`Blocked by\n#42`").Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("```\nDepends on #42\n```")]
+    [InlineData("```text\nBlocked by https://github.com/acme/repo/issues/40\n```")]
+    [InlineData("Before\n\n```\nRequires #42\n```\n\nAfter")]
+    [InlineData("```\r\nDepends on #42\r\n```")]
+    public void Parse_DependencyInsideBacktickFence_Ignored(string body)
+    {
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_DependencyInsideTildeFence_Ignored()
+    {
+        DependencyParser.Parse("~~~\nRequires #42\n~~~").Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("```\ncode\n~~~\nDepends on #7\n```")]
+    [InlineData("~~~\ncode\n```\nDepends on #7\n~~~")]
+    public void Parse_MismatchedFenceLine_DoesNotCloseFence(string body)
+    {
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_LongerClosingFence_ClosesFence()
+    {
+        // A closer may be longer than the opener; the dependency after it is plain text again.
+        var body = "```\ncode\n````\nDepends on #7";
+
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(7);
+    }
+
+    [Fact]
+    public void Parse_ClosingFenceWithTrailingText_StaysOpen()
+    {
+        // "``` trailing" is not a closer, so the fence runs to the end of the body.
+        DependencyParser.Parse("```\ncode\n``` trailing\nDepends on #7").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_UnclosedFence_MasksToEnd()
+    {
+        DependencyParser.Parse("```\nDepends on #42").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_FenceInfoStringWithBacktick_IsNotAFence()
+    {
+        // A backtick fence's info string cannot contain a backtick, so this is a paragraph
+        // and the dependency on the next line is real.
+        var body = "``` a`b\nDepends on #42";
+
+        var result = DependencyParser.Parse(body);
+
+        result.Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(42);
+    }
+
+    [Fact]
+    public void Parse_FenceIndentedUpToThreeSpaces_Ignored()
+    {
+        DependencyParser.Parse("   ```\nDepends on #42\n   ```").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_FenceIndentedFourSpaces_IsMasked()
+    {
+        // A fence-like block indented under a list item or a block is still code on the page.
+        var body = "    ```\nDepends on #42\n    ```";
+
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("> Depends on #42")]
+    [InlineData("> > Blocked by #42")]
+    [InlineData("  > Requires #42")]
+    [InlineData(">Depends on #42")]
+    public void Parse_DependencyInsideBlockquoteLine_Ignored(string body)
+    {
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_BlockquoteLazyContinuation_Ignored()
+    {
+        // Issue #4535 shape: a quoted multi-line example whose later lines omit the ">" marker.
+        var body = """
+            > Example: an issue whose body says
+            Depends on https://github.com/org/other/issues/40
+            never dispatches.
+            """;
+
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_BlockquoteLazyContinuationEndsAtBlankLine()
+    {
+        var body = "> Example\n\nDepends on #1";
+
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("> Example\n# Heading\nDepends on #1")]
+    [InlineData("> Example\n- item\nDepends on #1")]
+    [InlineData("> Example\n---\nDepends on #1")]
+    [InlineData("> Example\n```\ncode\n```\nDepends on #1")]
+    public void Parse_BlockquoteLazyContinuationEndsAtBlockStart(string body)
+    {
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(1);
+    }
+
+    [Fact]
+    public void Parse_UnclosedQuotedFence_DoesNotContinueLazyParagraph()
+    {
+        // The quoted fence is unclosed inside the quote; the unquoted line is outside it and real.
+        var body = "> ```\n> Depends on #1\nDepends on #2";
+
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData("Blocked by `x` #42")]
+    [InlineData("Blocked by `#` 42")]
+    public void Parse_InlineCodeSpanBetweenKeywordAndNumber_DoesNotJoin(string body)
+    {
+        // A whitespace/delete mask would join the keyword and the number; the sentinel must not.
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_UnmatchedBacktickBeforeFence_DoesNotMaskPlainDependency()
+    {
+        var body = "`start\n```\ncode\n```\nDepends on #7 and end`";
+
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(7);
+    }
+
+    [Fact]
+    public void Parse_CodeSpanDoesNotCrossBlankLine()
+    {
+        var body = "`start\n\nDepends on #7 and `end`";
+
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(7);
+    }
+
+    [Fact]
+    public void Parse_EscapedBackticks_AreNotCodeSpanDelimiters()
+    {
+        DependencyParser.Parse("\\`Depends on #5\\`").Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(5);
+    }
+
+    [Fact]
+    public void Parse_EscapedBacktick_DoesNotOpenPhantomSpan()
+    {
+        var body = "\\`start\nDepends on #7 and `end`";
+
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(7);
+    }
+
+    [Fact]
+    public void Parse_PlainProseSingleQuotedExample_IsStillParsed()
+    {
+        // Documented residual: only the generator prompt rule prevents this case.
+        var body = "An issue whose body says 'Depends on https://github.com/org/other/issues/40' never dispatches.";
+
+        var result = DependencyParser.Parse(body);
+
+        result.Should().ContainSingle()
+            .Which.Should().BeOfType<UrlRef>()
+            .Which.Url.Should().Be("https://github.com/org/other/issues/40");
+    }
+
+    [Fact]
+    public void Parse_PrependedDependencyAboveUnclosedFence_StillParsed()
+    {
+        // CreateSubIssuesStep prepends the resolver's plain "Depends on #N" line above the body.
+        var body = "Depends on #2\n\n```\nDepends on #3";
+
+        var result = DependencyParser.Parse(body);
+
+        result.Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(2);
+    }
+
+    [Fact]
+    public void Parse_PlainDependencyLineOutsideFencedExample_StillParsed()
+    {
+        var body = """
+            Blocked by #7
+
+            ```
+            Depends on #99
+            ```
+            """;
+
+        var result = DependencyParser.Parse(body);
+
+        result.Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(7);
+    }
+
+    [Fact]
+    public void Parse_DependencyAfterClosedFence_IsParsed()
+    {
+        var body = "```\ncode\n```\nDepends on #12";
+
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(12);
+    }
+
+    [Fact]
+    public void Parse_InlineCodeSpanInsideListItem_Ignored()
+    {
+        // Inside a list item, four spaces is ordinary item content, so the span is rendered as code.
+        var body = """
+            1. Verify:
+                An issue with `Depends on https://github.com/org/other/issues/40` never dispatches.
+            """;
+
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("1. item\n\n    Example `Depends on #42` here")]
+    [InlineData("1. item\r\n\r\n    Example `Depends on #42` here")]
+    [InlineData("1. item\n   \n    Example `Depends on #42` here")]
+    public void Parse_InlineCodeSpanInListContinuationAfterBlankLine_Ignored(string body)
+    {
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_TildeFenceInsideListItem_Ignored()
+    {
+        var body = """
+            - Example:
+
+                ~~~
+                Depends on https://github.com/org/other/issues/40
+                ~~~
+            """;
+
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_BacktickFenceWithBlankLineInsideListItem_Ignored()
+    {
+        var body = """
+            1. Check:
+
+                ```
+                Depends on #40
+
+                ```
+            """;
+
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_FenceOpenedOnListItemMarkerLine_Ignored()
+    {
+        var body = """
+            - ```
+              Depends on #42
+              ```
+            """;
+
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_BlockquoteInsideListItem_Ignored()
+    {
+        var body = """
+            - Example:
+
+                > Depends on #42
+            """;
+
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Depends on https://github.com/acme/repo/issues/4`0`")]
+    [InlineData("Blocked by #4`2`")]
+    public void Parse_ReferenceTruncatedByInlineCodeSpan_IsNotReported(string body)
+    {
+        // Masking the code span must not turn .../issues/4`0` into a valid reference to issue 4.
+        DependencyParser.Parse(body).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_ReferenceContainingMaskedRegion_IsNotReported()
+    {
+        DependencyParser.Parse("Depends on https://github.com/acme/re`po`/issues/40").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_ClosedQuotedFence_EndsAtItsCloser()
+    {
+        var body = "> ```\n> Depends on #1\n> ```\nDepends on #2";
+
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(2);
+    }
+
+    [Fact]
+    public void Parse_CodeSpanContentEndingInBackslash_ClosesAtTheBacktick()
+    {
+        // Backslashes are literal inside a code span, so the backtick after "temp\" closes it.
+        var body = "Use `C:\\temp\\` for the log\nDepends on #42\nSee `README` for details.";
+
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(42);
+    }
+
+    [Fact]
+    public void Parse_DependencyInsideIndentedCodeBlock_IsStillParsed()
+    {
+        // Documented residual: four-space indented code blocks are not masked.
+        var body = "    Depends on #42";
+
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(42);
+    }
+
+    [Fact]
+    public void Parse_DependencyInsideIndentedCodeBlockAfterParagraph_IsStillParsed()
+    {
+        // Same residual in the middle of a body: after a blank line, four spaces start indented code.
+        var body = "text\n\n    Depends on #42";
+
+        DependencyParser.Parse(body).Should().ContainSingle()
+            .Which.Should().BeOfType<NumberRef>()
+            .Which.Number.Should().Be(42);
+    }
 }
