@@ -6,6 +6,7 @@ using Bunit.TestDoubles;
 using CodingAgent.Web.UnitTests.Auth;
 using CodingAgent.Api.Client;
 using CodingAgent.Web.Components.Layout;
+using CodingAgent.Web.Models;
 using CodingAgent.Orchestration.Registry;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.Services;
@@ -73,6 +74,7 @@ public class CockpitLayoutComponentTests : BunitContext
 
         // JS runtime — shared mock; configure per-test for specific return values.
         Services.AddSingleton<IJSRuntime>(_mockJs.Object);
+        Services.AddSingleton(new BuildInfo());
 
         // Spec 049: the layout renders by access; global admin keeps every link and control.
         Services.AddTestAccess();

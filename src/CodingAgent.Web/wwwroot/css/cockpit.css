@@ -260,6 +260,16 @@
 }
 .cockpit-theme-toggle:hover { background: var(--bg-hover); color: var(--text); }
 
+.cockpit-sidebar-footer-row { display: flex; align-items: stretch; border-top: 1px solid var(--border); }
+.cockpit-sidebar-footer-row .cockpit-theme-toggle { flex: 1; min-width: 0; border-top: none; }
+.cockpit-footer-about {
+    display: flex; align-items: center; gap: 6px; flex-shrink: 1; min-width: 0; max-width: 55%;
+    padding: 11px 10px; color: var(--text-faint); font: 600 12px 'Manrope', sans-serif;
+    text-decoration: none; white-space: nowrap;
+}
+.cockpit-footer-about span { overflow: hidden; text-overflow: ellipsis; }
+.cockpit-footer-about:hover, .cockpit-footer-about.active { background: var(--bg-hover); color: var(--text); }
+
 /* ---- content column -------------------------------------------------------- */
 .cockpit-main {
     flex: 1;
@@ -817,6 +827,7 @@
     .cockpit-nav-group { display: none; }
     .cockpit-nav-sep { display: none; }
     .cockpit-theme-toggle span { display: none; }
+    .cockpit-footer-about span { display: none; }
     .cockpit-nav-link { justify-content: center; gap: 0; padding: 11px; }
     .cockpit-brand { justify-content: center; padding: 12px; }
     /* Health: dots only in the 60px rail (each dot's title names the service). */
@@ -858,6 +869,7 @@
     .cockpit-sidebar.is-open .cockpit-nav-link { justify-content: flex-start; gap: 11px; padding: 9px 11px; }
     .cockpit-sidebar.is-open .cockpit-brand { justify-content: flex-start; padding: 12px 18px; }
     .cockpit-sidebar.is-open .cockpit-theme-toggle span { display: inline; }
+    .cockpit-sidebar.is-open .cockpit-footer-about span { display: inline; }
     .cockpit-sidebar.is-open .sidebar-health-title { display: block; }
     .cockpit-sidebar.is-open .sidebar-health-label { display: inline; }
     .cockpit-sidebar.is-open .sidebar-health { padding: 12px 16px 8px; }

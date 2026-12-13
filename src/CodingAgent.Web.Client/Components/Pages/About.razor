@@ -5,7 +5,6 @@
 @using CodingAgent.Pipeline.Models
 @using CodingAgent.Pipeline.Interfaces
 @using CodingAgent.Web.Services
-@using System.Reflection
 @using System.Runtime.InteropServices
 @inject IUiRunClient Runs
 @inject BuildInfo BuildInfo
@@ -40,7 +39,7 @@
             <div class="about-section-body">
             <div class="about-info-grid">
                 <span class="about-label">App Version</span>
-                <span class="about-value">@_appVersion</span>
+                <span class="about-value">@BuildInfo.Version</span>
                 <span class="about-label">.NET Runtime</span>
                 <span class="about-value">@_runtimeVersion</span>
             </div>
@@ -119,7 +118,7 @@
             <div class="about-section-body">
             <div class="about-links">
                 <a href="https://github.com/Chemsorly/coding-agent-automation" target="_blank" rel="noopener noreferrer">GitHub Repository <span aria-hidden="true">↗</span></a>
-                <a href="https://kiro.dev/docs/cli/" target="_blank" rel="noopener noreferrer">Kiro CLI Docs <span aria-hidden="true">↗</span></a>
+                <a href="https://github.com/Chemsorly/coding-agent-automation/tree/main/docs" target="_blank" rel="noopener noreferrer">Documentation <span aria-hidden="true">↗</span></a>
             </div>
             </div>
         </section>
@@ -130,7 +129,10 @@
             <div class="about-badges">
                 <span class="tech-badge">.NET 11</span>
                 <span class="tech-badge">Blazor WebAssembly</span>
+                <span class="tech-badge">Kubernetes</span>
                 <span class="tech-badge">Kiro CLI</span>
+                <span class="tech-badge">OpenCode</span>
+                <span class="tech-badge">Claude Code</span>
                 <span class="tech-badge">Docker</span>
             </div>
             </div>
@@ -139,7 +141,6 @@
 </div>
 
 @code {
-    private string _appVersion = "";
     private string _runtimeVersion = "";
     private int _totalRuns;
     private int _successCount;
@@ -150,10 +151,6 @@
 
     protected override async Task OnInitializedAsync()
     {
-        _appVersion = Assembly.GetExecutingAssembly()
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-            ?? Assembly.GetExecutingAssembly().GetName().Version?.ToString()
-            ?? "unknown";
         _runtimeVersion = RuntimeInformation.FrameworkDescription;
 
         if (!Access.HasGlobalRead)

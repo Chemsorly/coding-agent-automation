@@ -5,6 +5,7 @@ using CodingAgent.Orchestration.Registry;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.Auth;
 using CodingAgent.Web.Components.Layout;
+using CodingAgent.Web.Models;
 using CodingAgent.Web.Services;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Configuration;
@@ -59,6 +60,7 @@ public class CockpitLayoutAccessTests : BunitContext
             s.GetFirstRunStateAsync(It.IsAny<CancellationToken>()) == Task.FromResult(new CodingAgent.Contracts.Ui.UiFirstRunState(true, false))));
         Services.AddSingleton(CodingAgent.Web.UnitTests.TestUtilities.UiAgentClientStub.With().Object);
         Services.AddSingleton(_js.Object);
+        Services.AddSingleton(new BuildInfo());
     }
 
     private IRenderedComponent<CockpitLayout> RenderLayout(AccessGrant grant, string? storedProjectId = null, string? page = null)
@@ -168,10 +170,42 @@ public class CockpitLayoutAccessTests : BunitContext
         _uiConfig.Verify(c => c.GetProjectsAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public void AnyAccess_FooterLinksAboutWithVersion()
+    {
+        Services.AddSingleton(new BuildInfo { Version = "v9.9.9-test" });
+        var cut = RenderLayout(TestAccess.Global(AccessRole.ReadOnly));
+
+        cut.WaitForAssertion(() =>
+        {
+            var link = cut.Find("[data-testid=sidebar-about-link]");
+            link.GetAttribute("href").Should().Be("about");
+            link.QuerySelector("span")!.TextContent.Should().Be("v9.9.9-test");
+        });
+    }
+
+    [Fact]
+    public void ScopedUser_FooterLinksAbout()
+    {
+        // #4491: the footer link is gated on AnyAccess, not HasGlobalRead, so a scoped operator
+        // keeps the About entry.
+        var cut = RenderLayout(TestAccess.Scoped((PaymentsId, AccessRole.ReadOnly)));
+
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid=sidebar-about-link]").Should().ContainSingle());
+    }
+
+    [Fact]
+    public void NoAccess_FooterHasNoAboutLink()
+    {
+        var cut = RenderLayout(AccessGrant.None);
+
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid=sidebar-about-link]").Should().BeEmpty());
+    }
+
     [Theory]
-    [InlineData(AccessRole.Admin, new[] { "Overview", "Work", "Runs", "Triage", "Fleet", "Attention", "Insights", "Pipelines", "Consolidation", "Settings", "Knowledge", "Agent Chat", "About" })]
-    [InlineData(AccessRole.Operator, new[] { "Overview", "Work", "Runs", "Triage", "Fleet", "Attention", "Insights", "Pipelines", "Consolidation", "Knowledge", "Agent Chat", "About" })]
-    [InlineData(AccessRole.ReadOnly, new[] { "Overview", "Work", "Runs", "Triage", "Fleet", "Attention", "Insights", "Pipelines", "Consolidation", "Knowledge", "About" })]
+    [InlineData(AccessRole.Admin, new[] { "Overview", "Work", "Runs", "Triage", "Fleet", "Attention", "Insights", "Pipelines", "Consolidation", "Settings", "Knowledge", "Agent Chat" })]
+    [InlineData(AccessRole.Operator, new[] { "Overview", "Work", "Runs", "Triage", "Fleet", "Attention", "Insights", "Pipelines", "Consolidation", "Knowledge", "Agent Chat" })]
+    [InlineData(AccessRole.ReadOnly, new[] { "Overview", "Work", "Runs", "Triage", "Fleet", "Attention", "Insights", "Pipelines", "Consolidation", "Knowledge" })]
     public void GlobalRole_NavigationFollowsPagePolicies(AccessRole role, string[] expected)
     {
         var cut = RenderLayout(TestAccess.Global(role));
@@ -185,7 +219,7 @@ public class CockpitLayoutAccessTests : BunitContext
         var cut = RenderLayout(TestAccess.Scoped((PaymentsId, AccessRole.Operator)));
 
         cut.WaitForAssertion(() => NavLabels(cut).Should().Equal(
-            "Overview", "Work", "Runs", "Triage", "Attention", "Insights", "Pipelines", "Knowledge", "Agent Chat", "About"));
+            "Overview", "Work", "Runs", "Triage", "Attention", "Insights", "Pipelines", "Knowledge", "Agent Chat"));
     }
 
     [Fact]
@@ -195,7 +229,7 @@ public class CockpitLayoutAccessTests : BunitContext
         var cut = RenderLayout(TestAccess.Scoped((PaymentsId, AccessRole.Admin)));
 
         cut.WaitForAssertion(() => NavLabels(cut).Should().Equal(
-            "Overview", "Work", "Runs", "Triage", "Attention", "Insights", "Pipelines", "Project settings", "Knowledge", "Agent Chat", "About"));
+            "Overview", "Work", "Runs", "Triage", "Attention", "Insights", "Pipelines", "Project settings", "Knowledge", "Agent Chat"));
     }
 
     [Theory]

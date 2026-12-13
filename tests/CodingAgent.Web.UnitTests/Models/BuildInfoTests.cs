@@ -170,6 +170,17 @@ public class BuildInfoTests
     }
 
     [Fact]
+    public void BuildInfo_JsonDeserialization_BindsTheDockerfileVersionKey()
+    {
+        // dockerfiles/web.Dockerfile writes the BUILD_VERSION build arg under the literal "version"
+        // key in build-info.json; the sidebar footer and About page read BuildInfo.Version.
+        var info = JsonSerializer.Deserialize<BuildInfo>("""{"version":"v1.2.3"}""");
+
+        info.Should().NotBeNull();
+        info!.Version.Should().Be("v1.2.3");
+    }
+
+    [Fact]
     public void BuildInfo_Load_WhenFileDoesNotExist_ReturnsDefaults()
     {
         // Load looks for build-info.json in AppContext.BaseDirectory
