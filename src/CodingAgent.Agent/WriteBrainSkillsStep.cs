@@ -33,31 +33,24 @@ internal sealed class WriteBrainSkillsStep : IPipelineStep
     {
         var run = context.Run;
 
-        try
-        {
-            var written = BrainSkillsWriter.Write(
-                context.AgentProvider.ProviderType,
-                run.WorkspacePath!,
-                run.BrainSkills?.Text,
-                _claudeRulesDirectory,
-                _openCodeDirectory);
+        var written = BrainSkillsWriter.TryWrite(
+            context.AgentProvider.ProviderType,
+            run.WorkspacePath!,
+            run.BrainSkills?.Text,
+            _logger ?? Serilog.Log.Logger,
+            $"Pipeline {run.RunId}",
+            _claudeRulesDirectory,
+            _openCodeDirectory);
 
-            if (written && run.BrainSkills is not null)
-            {
-                var lineCount = run.BrainSkills.Text
-                    .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                    .Count(l => l.TrimStart().StartsWith("- [", StringComparison.Ordinal));
-                var fileCount = run.BrainSkills.FilesInjected.Count;
-                var result = run.BrainSkills.Result;
-                context.Callbacks.EmitOutputLine(
-                    $"📚 Brain skills: {lineCount} lines from {fileCount} file(s) ({result})");
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        if (written && run.BrainSkills is not null)
         {
-            (_logger ?? Serilog.Log.Logger).Warning(
-                ex, "Pipeline {RunId} failed to write brain skills steering file, continuing without it",
-                run.RunId);
+            var lineCount = run.BrainSkills.Text
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .Count(l => l.TrimStart().StartsWith("- [", StringComparison.Ordinal));
+            var fileCount = run.BrainSkills.FilesInjected.Count;
+            var result = run.BrainSkills.Result;
+            context.Callbacks.EmitOutputLine(
+                $"📚 Brain skills: {lineCount} lines from {fileCount} file(s) ({result})");
         }
 
         return Task.FromResult(StepResult.Continue);
