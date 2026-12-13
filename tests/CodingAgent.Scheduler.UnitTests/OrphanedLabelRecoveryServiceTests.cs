@@ -2427,6 +2427,52 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     }
 
     /// <summary>
+    /// A valid SwapTargets override (agent:needs-refinement) must be honoured by the delegated
+    /// resolver rather than falling back to agent:done.
+    /// </summary>
+    [Fact]
+    public async Task Sweep_OrphanedIssueWithLatestSucceededAndNeedsRefinementLabel_SwapsToNeedsRefinement()
+    {
+        var issue = new IssueSummary
+        {
+            Identifier = "7004",
+            Title = "Issue with lost hub completion (Succeeded, FinalLabel = agent:needs-refinement)",
+            Labels = [AgentLabels.InProgress]
+        };
+
+        WireProviders(BuildProvider(issue).Object, EmptyProvider().Object);
+
+        _mockWorkItemClient
+            .Setup(w => w.GetLatestOutcomeAsync(
+                It.IsAny<IssueIdentifier>(),
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemLatestOutcome { Status = WorkItemStatus.Succeeded, FinalLabel = AgentLabels.NeedsRefinement });
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.Is<IssueIdentifier>(i => i.Value == "7004"),
+                AgentLabels.NeedsRefinement,
+                LabelTargetKind.Issue,
+                It.IsAny<CancellationToken>()),
+            Times.Once,
+            "Succeeded with FinalLabel = agent:needs-refinement must swap to agent:needs-refinement");
+
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<IssueIdentifier>(),
+                AgentLabels.Done,
+                It.IsAny<LabelTargetKind>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never,
+            "agent:done must not be applied when FinalLabel resolves to agent:needs-refinement");
+    }
+
+    /// <summary>
     /// When the Succeeded payload carries agent:generated as FinalLabel, that label is not in
     /// SwapTargets, so the sweep must fall back to agent:done.
     /// </summary>

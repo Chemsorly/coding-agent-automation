@@ -3257,19 +3257,21 @@ public class ChatJobDispatcherTests
 
     /// <summary>
     /// When the agent selector produces an invalid Kubernetes label value after normalisation,
-    /// NormalizeSelector must throw ArgumentException before any K8s API call is made.
+    /// NormalizeSelector must throw ArgumentException before any K8s API call is made. The input mixes a
+    /// comma and an internal space: normalisation sorts it to "dotnet bad,kiro" and the shared encoder
+    /// makes "dotnet bad_kiro", so the message proves validation runs on the encoded value.
     /// </summary>
     [Fact]
     public async Task DispatchChatPodAsync_SelectorProducingInvalidLabelValue_ThrowsArgumentException()
     {
-        // "kiro dotnet" contains a space within the token — NormalizeLabels does NOT strip
-        // internal spaces (only trims token edges), so selectorLabelValue = "kiro dotnet" fails
-        // the K8s label pattern ^[a-zA-Z0-9._\-]{1,63}$.
+        // NormalizeLabels does NOT strip internal spaces (only trims token edges), so
+        // "kiro,dotnet bad" -> "dotnet bad,kiro" -> "dotnet bad_kiro" fails the K8s label
+        // pattern ^[a-zA-Z0-9._\-]{1,63}$.
         // NormalizeSelector throws before ListJobsAsync is called, so no job-client setup needed.
         await using var dispatcher = CreateDispatcher();
-        var act = () => dispatcher.DispatchChatPodAsync("kiro dotnet", null, null, CancellationToken.None);
+        var act = () => dispatcher.DispatchChatPodAsync("kiro,dotnet bad", null, null, CancellationToken.None);
         await act.Should().ThrowAsync<ArgumentException>()
-            .WithMessage("*invalid k8s label value*");
+            .WithMessage("*invalid k8s label value 'dotnet bad_kiro'*");
     }
 
     // ─── AC4: ForceDeleteAndCleanupAsync — concurrent calls delete the job exactly once ────────

@@ -86,10 +86,11 @@ internal sealed class OrphanedRunCompletionHandler
         //   - Decomposition (Phase 2) sends no FinalLabel → falls back to agent:done (Completed default).
         //   - Review sends no FinalLabel → falls back to agent:done (same as the normal completion path).
         //   - Implementation / Consolidation → agent:done.
-        // SwapTargets is All minus agent:generated. agent:generated is a provenance/kind label that must
-        // not be used as a pipeline status — using All.Contains would allow it to corrupt the label
-        // state machine by stripping every real status label and writing the provenance label instead.
-        var finalLabel = payload.FinalLabel is not null && AgentLabels.SwapTargets.Contains(payload.FinalLabel)
+        // CompletionOutcomeResolver.IsApplicableFinalLabel uses AgentLabels.SwapTargets (All minus
+        // agent:generated). agent:generated is a provenance/kind label that must not be used as a
+        // pipeline status — accepting it would corrupt the label state machine by stripping every
+        // real status label and writing the provenance label instead.
+        var finalLabel = CompletionOutcomeResolver.IsApplicableFinalLabel(payload.FinalLabel)
             ? payload.FinalLabel
             : null;
         // This method is reached only when workItemStatus == WorkItemStatus.Succeeded.
