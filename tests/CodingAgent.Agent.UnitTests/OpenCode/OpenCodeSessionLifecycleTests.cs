@@ -1,5 +1,7 @@
+using System.Net;
 using AwesomeAssertions;
 using CodingAgent.Agent.OpenCode;
+using KiroCliLib.Core;
 
 namespace CodingAgent.Agent.UnitTests.OpenCode;
 
@@ -62,6 +64,58 @@ public class OpenCodeSessionLifecycleTests
 
         result.ExitCode.Should().Be(0);
         result.OutputLines.Should().Equal("ok");
+    }
+
+    [Fact]
+    public async Task CallerCancellationWhileTheStreamWithholdsConnected_ClosesTheEventStream_AndDoesNotInterrupt()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.WithholdServerConnected = true;
+        // Keep the connect timeout from ending the wait normally before the cancellation does.
+        ctx.Provider.SseConnectWait = TimeSpan.FromSeconds(30);
+        using var cts = new CancellationTokenSource();
+
+        var execution = ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), cts.Token);
+        await OpenCodeSessionStatusTests.WaitUntilAsync(() => ctx.Server.OpenStreams == 1);
+        await cts.CancelAsync();
+
+        await FluentActions.Awaiting(() => execution).Should().ThrowAsync<OperationCanceledException>();
+        ctx.Server.OpenStreams.Should().Be(0, "the event reader is torn down even when the call is cancelled before it connects");
+        // The connect-window cancel is the one cancel that does not interrupt: no prompt was sent, so the
+        // OperationCanceledException arm must not be repurposed to stop the session tree.
+        ctx.Server.Requests.Should().NotContain(r => r.Method == HttpMethod.Post && r.Path == "/api/session/ses_1/interrupt");
+    }
+
+    [Fact]
+    public async Task WaitRouteAnswersHttp500_AfterThePromptWasAccepted_ReturnsGeneralFailure_AndInterruptsTheSession()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EnqueueRun(new FakeRun { Gate = new TaskCompletionSource() });
+        ctx.Server.WaitFailure = HttpStatusCode.InternalServerError;
+
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
+
+        ctx.Server.Session("ses_1").Prompts.Should().ContainSingle("the prompt was accepted before the wait failed");
+        result.ExitCode.Should().Be(ExitCodes.GeneralFailure);
+        result.OutputLines.Should().ContainSingle().Which.Should().StartWith("HTTP error: ");
+        ctx.Server.Requests.Should().Contain(r => r.Method == HttpMethod.Post && r.Path == "/api/session/ses_1/interrupt");
+    }
+
+    [Fact]
+    public async Task WaitRouteThrowsNonHttpException_AfterThePromptWasAccepted_ReturnsGeneralFailure_AndInterruptsTheSession()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EnqueueRun(new FakeRun { Gate = new TaskCompletionSource() });
+        ctx.Server.Intercept = request => request.RequestUri!.AbsolutePath.EndsWith("/wait", StringComparison.Ordinal)
+            ? throw new IOException("The connection was reset")
+            : null;
+
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
+
+        ctx.Server.Session("ses_1").Prompts.Should().ContainSingle("the prompt was accepted before the wait failed");
+        result.ExitCode.Should().Be(ExitCodes.GeneralFailure);
+        result.OutputLines.Should().ContainSingle().Which.Should().StartWith("Unexpected error: IOException");
+        ctx.Server.Requests.Should().Contain(r => r.Method == HttpMethod.Post && r.Path == "/api/session/ses_1/interrupt");
     }
 
     [Fact]
