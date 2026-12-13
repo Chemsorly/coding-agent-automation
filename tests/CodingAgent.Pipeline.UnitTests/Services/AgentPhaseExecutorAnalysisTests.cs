@@ -245,7 +245,7 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
     }
 
     [Fact]
-    public async Task Analysis_RetryExhausted_SwapsNeedsRefinementLabel()
+    public async Task Analysis_RetryExhausted_SwapsErrorLabel()
     {
         // Agent executes but produces no output files on any attempt — exhausts all retries.
         // With MaxAnalysisRetries = 1 (set in the test constructor), ExecuteAsync is called
@@ -262,15 +262,30 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
         // that still reaches FailPhaseAsync (e.g. via a different early-exit code path) would pass all assertions below
         // without actually exhausting both retries. Add:
         //   _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Exactly(2));
-        // Retry exhaustion is a semantic failure (agent did not produce required outputs), not an
-        // infrastructure crash. Must label agent:needs-refinement, not agent:error.
-        _mockIssueOps.Verify(o => o.SwapLabelAsync("42", AgentLabels.NeedsRefinement, It.IsAny<CancellationToken>()), Times.Once);
-        // Note: The Times.Never assertion below is a weak guard — it only proves AgentLabels.Error
+        // Retry exhaustion means the agent could not produce the analysis; the gate never ran, so
+        // this is an agent error, not a verdict on the issue.
+        _mockIssueOps.Verify(o => o.SwapLabelAsync("42", AgentLabels.Error, It.IsAny<CancellationToken>()), Times.Once);
+        // Note: The Times.Never assertion below is a weak guard — it only proves AgentLabels.NeedsRefinement
         // was not called, but would pass even if the production code used a third label constant.
-        // The meaningful safety net is the Times.Once check on NeedsRefinement above. If stronger
+        // The meaningful safety net is the Times.Once check on Error above. If stronger
         // exclusivity is needed, enumerate all other AgentLabels constants and assert Times.Never
         // for each, or capture the actual label argument and assert strict equality.
-        _mockIssueOps.Verify(o => o.SwapLabelAsync("42", AgentLabels.Error, It.IsAny<CancellationToken>()), Times.Never);
+        _mockIssueOps.Verify(o => o.SwapLabelAsync("42", AgentLabels.NeedsRefinement, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Analysis_RetryExhausted_SetsFinalLabelError()
+    {
+        // Same exhaustion setup as Analysis_RetryExhausted_SwapsErrorLabel: the agent exits 0
+        // and writes no files on either attempt.
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var result = await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+        result.Should().BeFalse();
+        _run.FinalLabel.Should().Be(AgentLabels.Error);
+        _run.AnalysisRecommendation.Should().BeNull("the gate never ran, so there is no recommendation to record");
     }
 
     [Fact]

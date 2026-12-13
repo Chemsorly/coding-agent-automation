@@ -48,7 +48,7 @@ public sealed class OpenCodeConfigModelLister(
             throw new AgentModelListException(NoConfigText);
 
         var models = OpenCodeConfigModels.Parse(json);
-        var variants = await ReadServerVariantsAsync(ct);
+        var variants = await ReadServerVariantsAsync(models, ct);
         if (variants.Count == 0)
             return models;
 
@@ -58,27 +58,45 @@ public sealed class OpenCodeConfigModelLister(
     }
 
     /// <summary>
-    /// The variants by model from the server's list; empty when the server cannot be reached or lists nothing. A fresh
-    /// OpenCode 2 server answers the first request for a location it has not booted yet with an empty list (the
-    /// model-fetch pod's call is that first request), so an empty list is asked for again, a few times.
+    /// The variants by model from the server's list; empty when the server cannot be reached. OpenCode 2 fills its list
+    /// in stages: first nothing, then only its built-in <c>opencode</c> provider, then the config's providers. So the
+    /// list is asked for again until every provider of <paramref name="models"/> is in it, at most
+    /// <see cref="ServerListAttempts"/> times; then the variants read so far are used and the missing providers logged.
     /// </summary>
-    private async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> ReadServerVariantsAsync(CancellationToken ct)
+    private async Task<IReadOnlyDictionary<string, IReadOnlyList<string>>> ReadServerVariantsAsync(
+        IReadOnlyList<AgentModelInfo> models, CancellationToken ct)
     {
         if (listServerModels is null)
             return new Dictionary<string, IReadOnlyList<string>>();
+        var configProviders = models.Select(m => ProviderOf(m.ModelId)).ToHashSet(StringComparer.Ordinal);
         for (var attempt = 1; ; attempt++)
         {
             if (await listServerModels(ct) is not { } body)
                 return new Dictionary<string, IReadOnlyList<string>>();
             var variants = OpenCodeModelVariants.Parse(body);
-            if (variants.Count > 0 || attempt >= ServerListAttempts)
+            var missing = configProviders.Except(variants.Keys.Select(ProviderOf), StringComparer.Ordinal).ToList();
+            if (missing.Count == 0)
                 return variants;
+            if (attempt >= ServerListAttempts)
+            {
+                Serilog.Log.ForContext<OpenCodeConfigModelLister>().Warning(
+                    "OpenCode's model list still lacks the provider(s) {Providers} after {Attempts} requests; their models are listed without efforts",
+                    string.Join(", ", missing), attempt);
+                return variants;
+            }
             await Task.Delay(ServerListRetryDelay, ct);
         }
     }
 
-    /// <summary>How often the server's model list is asked for while it comes back empty.</summary>
-    internal const int ServerListAttempts = 5;
+    /// <summary>The provider of a <c>provider/model</c> ID: the part before the first <c>/</c>.</summary>
+    internal static string ProviderOf(string modelId)
+    {
+        var slash = modelId.IndexOf('/', StringComparison.Ordinal);
+        return slash < 0 ? modelId : modelId[..slash];
+    }
+
+    /// <summary>How often the server's model list is asked for while a provider the config names is missing from it.</summary>
+    internal const int ServerListAttempts = 30;
 
     /// <summary>Pause between those requests. Test seam.</summary>
     internal TimeSpan ServerListRetryDelay { get; init; } = TimeSpan.FromSeconds(1);
