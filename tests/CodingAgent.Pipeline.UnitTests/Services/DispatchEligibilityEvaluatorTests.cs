@@ -183,27 +183,28 @@ public sealed class DispatchEligibilityEvaluatorTests
 
     // ── EvaluateDependencyAsync ─────────────────────────────────────────────
 
+    private static DependencyRoutingContext Routing() => new()
+    {
+        DefaultProvider = Mock.Of<IIssueProvider>(),
+        DefaultProviderId = "p-default",
+        AllProviders = new Dictionary<string, IIssueProvider>(),
+        ProviderUrlPrefixes = new Dictionary<string, string>(),
+        StateCaches = new Dictionary<string, Dictionary<int, bool>>(),
+    };
+
     [Fact]
     public async Task EvaluateDependencyAsync_WhenBlockingIssueIsOpen_ReturnsBlockedByDependency()
     {
         // Arrange: issue body references #5, issue #5 is still open
-        // TODO: [WARNING] The providerMock.Setup below is dead code — the evaluator delegates entirely
-        // to checkerMock.CheckAsync and never calls provider methods directly. Remove this setup or
-        // replace providerMock with Mock<IIssueProvider>(MockBehavior.Strict) to document that
-        // the provider is a pass-through and prevent false test confidence.
-        var providerMock = new Mock<IIssueProvider>();
-        providerMock.Setup(p => p.IsIssueClosedAsync(
-                It.Is<IssueIdentifier>(id => id.Value == "5"),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);  // open
-
         var checkerMock = new Mock<IDependencyChecker>();
+        DependencyRoutingContext? captured = null;
         checkerMock.Setup(c => c.CheckAsync(
                 It.IsAny<IssueIdentifier>(),
                 It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(),
-                It.IsAny<Dictionary<int, bool>>(),
+                It.IsAny<DependencyRoutingContext>(),
                 It.IsAny<CancellationToken>()))
+            .Callback<IssueIdentifier, string?, DependencyRoutingContext, CancellationToken>(
+                (_, _, routingArgument, _) => captured = routingArgument)
             .ReturnsAsync(new DependencyCheckResult
             {
                 IsReady = false,
@@ -211,16 +212,13 @@ public sealed class DispatchEligibilityEvaluatorTests
                 TotalDependencies = 1,
             });
 
+        var routing = Routing();
+
         // Act
-        // TODO: [WARNING] The stateCache identity is not verified — the checker mock uses It.IsAny<Dictionary<int,bool>>(),
-        // so the evaluator could silently create its own internal dictionary and discard the provided cache without
-        // any test failing. Add a test that pre-populates stateCache, captures the argument via It.Is<>(d => d == cache)
-        // or MockBehavior.Strict, and confirms the same instance is forwarded to checker.CheckAsync.
         var result = await _sut.EvaluateDependencyAsync(
             identifier: "42",
             issueBody: "Blocked by #5",
-            provider: providerMock.Object,
-            stateCache: new Dictionary<int, bool>(),
+            routing: routing,
             checker: checkerMock.Object,
             ct: CancellationToken.None);
 
@@ -228,6 +226,13 @@ public sealed class DispatchEligibilityEvaluatorTests
         result.Verdict.Should().Be(EligibilityVerdict.BlockedByDependency);
         result.IsEligible.Should().BeFalse();
         result.Reason.Should().Contain("#5");
+
+        captured.Should().BeSameAs(routing, "the caller's routing context must be forwarded unchanged");
+        captured!.DefaultProvider.Should().BeSameAs(routing.DefaultProvider);
+        captured.DefaultProviderId.Should().Be(routing.DefaultProviderId);
+        captured.AllProviders.Should().BeSameAs(routing.AllProviders);
+        captured.ProviderUrlPrefixes.Should().BeSameAs(routing.ProviderUrlPrefixes);
+        captured.StateCaches.Should().BeSameAs(routing.StateCaches);
     }
 
     [Fact]
@@ -237,16 +242,14 @@ public sealed class DispatchEligibilityEvaluatorTests
         checkerMock.Setup(c => c.CheckAsync(
                 It.IsAny<IssueIdentifier>(),
                 It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(),
-                It.IsAny<Dictionary<int, bool>>(),
+                It.IsAny<DependencyRoutingContext>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var result = await _sut.EvaluateDependencyAsync(
             identifier: "10",
             issueBody: "No blockers here",
-            provider: Mock.Of<IIssueProvider>(),
-            stateCache: new Dictionary<int, bool>(),
+            routing: Routing(),
             checker: checkerMock.Object,
             ct: CancellationToken.None);
 
@@ -261,8 +264,7 @@ public sealed class DispatchEligibilityEvaluatorTests
         checkerMock.Setup(c => c.CheckAsync(
                 It.IsAny<IssueIdentifier>(),
                 It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(),
-                It.IsAny<Dictionary<int, bool>>(),
+                It.IsAny<DependencyRoutingContext>(),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DependencyCheckResult
             {
@@ -274,12 +276,71 @@ public sealed class DispatchEligibilityEvaluatorTests
         var result = await _sut.EvaluateDependencyAsync(
             identifier: "11",
             issueBody: "Blocked by #3 (closed)",
-            provider: Mock.Of<IIssueProvider>(),
-            stateCache: new Dictionary<int, bool>(),
+            routing: Routing(),
             checker: checkerMock.Object,
             ct: CancellationToken.None);
 
         result.Verdict.Should().Be(EligibilityVerdict.Eligible);
+    }
+
+    [Fact]
+    public async Task EvaluateDependencyAsync_WhenOnlyUrlDependencyIsOpen_ReturnsBlockedByDependency()
+    {
+        // A URL-only block leaves BlockedBy empty, so the verdict carries the generic reason.
+        // This is the outcome the dispatch loop now produces for cross-tracker URL dependencies.
+        var checkerMock = new Mock<IDependencyChecker>();
+        checkerMock.Setup(c => c.CheckAsync(
+                It.IsAny<IssueIdentifier>(),
+                It.IsAny<string?>(),
+                It.IsAny<DependencyRoutingContext>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DependencyCheckResult
+            {
+                IsReady = false,
+                BlockedBy = Array.Empty<int>(),
+                BlockedByUrls = new[] { "https://github.com/acme/second/issues/7" },
+                TotalDependencies = 1,
+            });
+
+        var result = await _sut.EvaluateDependencyAsync(
+            identifier: "12",
+            issueBody: "Depends on https://github.com/acme/second/issues/7",
+            routing: Routing(),
+            checker: checkerMock.Object,
+            ct: CancellationToken.None);
+
+        result.Verdict.Should().Be(EligibilityVerdict.BlockedByDependency);
+        result.IsEligible.Should().BeFalse();
+        result.Reason.Should().Be("Blocked by open dependency");
+    }
+
+    // Guard clauses for the routing-context overload (issue #3345)
+    [Fact]
+    public async Task EvaluateDependencyAsync_NullRouting_ThrowsArgumentNullException()
+    {
+        var checkerMock = new Mock<IDependencyChecker>();
+
+        var act = () => _sut.EvaluateDependencyAsync(
+            identifier: "13",
+            issueBody: "No blockers here",
+            routing: null!,
+            checker: checkerMock.Object,
+            ct: CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentNullException>();
+    }
+
+    [Fact]
+    public async Task EvaluateDependencyAsync_NullChecker_ThrowsArgumentNullException()
+    {
+        var act = () => _sut.EvaluateDependencyAsync(
+            identifier: "14",
+            issueBody: "No blockers here",
+            routing: Routing(),
+            checker: null!,
+            ct: CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentNullException>();
     }
 
     // ── EvaluateConcurrencyLimit ────────────────────────────────────────────
