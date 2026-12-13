@@ -1,4 +1,6 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using AwesomeAssertions;
 using CodingAgent.Web.Models;
 
@@ -178,6 +180,59 @@ public class BuildInfoTests
 
         info.Should().NotBeNull();
         info!.Version.Should().Be("v1.2.3");
+    }
+
+    [Fact]
+    public void CiWorkflow_DockerBuildJob_ShouldPassBuildVersionFromGitDescribe()
+    {
+        // Without this arg web.Dockerfile falls back to ARG BUILD_VERSION=local and every CI-built
+        // image shows "local" on the About page and in the sidebar footer (#4556).
+        var job = DockerBuildJob();
+
+        job.Should().Contain(
+            "BUILD_ARGS=\"${BUILD_ARGS} --build-arg BUILD_VERSION=$(git describe --tags --always)\"");
+    }
+
+    [Fact]
+    public void CiWorkflow_DockerBuildJobCheckout_ShouldFetchTags()
+    {
+        // A shallow checkout has no tags, so git describe --tags --always would print only the short SHA.
+        // Scoped to the docker-build checkout step: the gitleaks job already sets fetch-depth: 0.
+        var lines = DockerBuildJob().Split('\n');
+        var start = Array.FindIndex(lines, l => l.Contains("uses: actions/checkout@", StringComparison.Ordinal));
+        start.Should().BeGreaterThanOrEqualTo(0, "the docker-build job checks out the repository");
+        var end = Array.FindIndex(lines, start + 1, l => l.StartsWith("      - ", StringComparison.Ordinal));
+        var checkoutStep = string.Join('\n', lines[start..(end < 0 ? lines.Length : end)]);
+
+        checkoutStep.Should().Contain("fetch-depth: 0");
+    }
+
+    [Theory]
+    [InlineData("BUILD_COMMIT_SHA=${{ github.sha }}")]
+    [InlineData("BUILD_BRANCH=${{ github.ref_name }}")]
+    [InlineData("BUILD_TIMESTAMP=$(date -u +%Y-%m-%dT%H:%M:%SZ)")]
+    [InlineData("BUILD_RUN_ID=${{ github.run_id }}")]
+    [InlineData("BUILD_RUN_NUMBER=${{ github.run_number }}")]
+    [InlineData("BUILD_IMAGE_TAG=chemsorly/coding-agent:${{ matrix.image.tag }}-latest")]
+    [InlineData("BUILD_REPOSITORY_URL=${{ github.server_url }}/${{ github.repository }}")]
+    public void CiWorkflow_DockerBuildJob_ShouldKeepEveryExistingBuildArg(string buildArg)
+    {
+        DockerBuildJob().Should().Contain($"BUILD_ARGS=\"${{BUILD_ARGS}} --build-arg {buildArg}\"");
+    }
+
+    /// <summary>The docker-build job of .github/workflows/ci.yml, from its header to the next top-level job.</summary>
+    private static string DockerBuildJob([CallerFilePath] string thisFile = "")
+    {
+        var path = Path.GetFullPath(Path.Combine(
+            Path.GetDirectoryName(thisFile)!, "..", "..", "..", ".github", "workflows", "ci.yml"));
+        var lines = File.ReadAllLines(path).Select(l => l.TrimEnd()).ToArray();
+        var start = Array.FindIndex(lines, l => l == "  docker-build:");
+        start.Should().BeGreaterThanOrEqualTo(0, "ci.yml has a top-level docker-build job");
+        var end = Array.FindIndex(lines, start + 1, l => Regex.IsMatch(l, "^  [A-Za-z0-9_-]+:$"));
+
+        var job = string.Join('\n', lines[start..(end < 0 ? lines.Length : end)]);
+        job.Should().Contain("buildah build", "the slice must be the image build job");
+        return job;
     }
 
     [Fact]
