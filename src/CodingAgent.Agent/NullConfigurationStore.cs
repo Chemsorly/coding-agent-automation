@@ -17,9 +17,10 @@ namespace CodingAgent.Agent;
 ///   <item><see cref="CodingAgent.Pipeline.Services.Steps.VerifyBaselineStep"/> — uses
 ///     <c>PreResolvedQualityGateConfigs</c> from the job assignment; returns a safe skip when the
 ///     store returns an empty list.</item>
-///   <item><see cref="CodingAgent.Pipeline.Services.Steps.RunEnvironmentSetupStep"/> — calls
-///     <c>GetProviderConfigByIdAsync</c>; a <c>null</c> result is handled by null-safe operators and
-///     an early <c>return Continue</c> — no secrets or setup steps are run.</item>
+///   <item><see cref="CodingAgent.Agent.RunEnvironmentSetupStep"/> — runs on the agent side and
+///     reads the repo config from the job assignment rather than this store; a missing config is
+///     handled by null-safe operators and an early <c>return Continue</c> — no secrets or setup
+///     steps are run.</item>
 /// </list>
 /// </para>
 /// <para>

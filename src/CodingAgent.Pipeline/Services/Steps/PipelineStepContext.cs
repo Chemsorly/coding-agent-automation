@@ -179,7 +179,7 @@ public sealed class PipelineStepContext
     public IReadOnlyList<QualityGateConfiguration>? PreResolvedQualityGateConfigs { get; set; }
 
     /// <summary>
-    /// Key→value pairs of secrets injected by <see cref="RunEnvironmentSetupStep"/>.
+    /// Key→value pairs of secrets injected by the agent-side <c>RunEnvironmentSetupStep</c>.
     /// Used by the executor to mask secret values in ALL pipeline output (not just the setup step).
     /// Values shorter than 4 characters are not masked to avoid excessive false-positive redaction.
     /// </summary>
