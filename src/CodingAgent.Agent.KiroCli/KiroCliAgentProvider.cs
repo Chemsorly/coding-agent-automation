@@ -33,7 +33,7 @@ public partial class KiroCliAgentProvider : IAgentProvider
     private readonly string? _agentName;
     private readonly IProcessStarter _processStarter;
     private readonly ConcurrentDictionary<string, byte> _establishedSessions = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, string> _mainSessionByWorkspace = new(StringComparer.OrdinalIgnoreCase);
+    private readonly WorkspaceSessionRegistry _mainSessions = new();
     private readonly ConcurrentDictionary<IKiroCliOrchestrator, byte> _activeOrchestrators = new();
     private long _lastRunEndedTicks;
 
@@ -194,7 +194,7 @@ public partial class KiroCliAgentProvider : IAgentProvider
             }
 
             _establishedSessions[normalizedPath] = 0;
-            if (!_mainSessionByWorkspace.ContainsKey(normalizedPath))
+            if (!_mainSessions.HasMainSession(normalizedPath))
                 await TrackMainSessionAsync(workspacePath, normalizedPath, replace: false, ct);
             _logger.Information("Session established via warm-up prompt for workspace {WorkspacePath}", normalizedPath);
         }
@@ -240,7 +240,8 @@ public partial class KiroCliAgentProvider : IAgentProvider
         ArgumentNullException.ThrowIfNull(request);
 
         var normalizedPath = Path.GetFullPath(request.WorkspacePath);
-        var (resumeSessionId, onMainConversation) = ResolveSession(request, normalizedPath);
+        var (resumeSessionId, onMainConversation) =
+            _mainSessions.Resolve(request.ResumeSessionId, request.UseResume, normalizedPath);
         var outputLines = new List<string>();
         var callStart = DateTimeOffset.UtcNow;
 
@@ -249,7 +250,7 @@ public partial class KiroCliAgentProvider : IAgentProvider
         // its own kiro-cli process without conflicting on the shared _orchestrator's single
         // _activeProcess field. Resume calls must use the shared orchestrator to maintain
         // session continuity.
-        var isIsolatedCall = !request.UseResume && request.ResumeSessionId is null;
+        var isIsolatedCall = !request.UseResume && resumeSessionId is null;
         var orchestrator = isIsolatedCall ? CreateEphemeralOrchestrator(request.EffortOverride, request.AppliesLightTier) : _orchestrator;
         _activeOrchestrators[orchestrator] = 0;
 
@@ -370,28 +371,17 @@ public partial class KiroCliAgentProvider : IAgentProvider
     }
 
     /// <summary>
-    /// The session a call runs in, and whether that is the workspace's main conversation. An explicit
-    /// ID wins. <c>UseResume</c> continues the main conversation, or starts it when there is none; an
-    /// isolated call starts it only in a workspace that has none yet.
+    /// Remembers the newest session the CLI lists as the workspace's main conversation: kept only
+    /// when none is known, or replaced after a resumed run started a fresh session instead.
     /// </summary>
-    private (string? ResumeSessionId, bool OnMainConversation) ResolveSession(AgentRequest request, string normalizedPath)
-    {
-        var hasMain = _mainSessionByWorkspace.TryGetValue(normalizedPath, out var mainSessionId);
-        if (request.ResumeSessionId is not null)
-            return (request.ResumeSessionId, hasMain && request.ResumeSessionId == mainSessionId);
-        if (request.UseResume)
-            return (hasMain ? mainSessionId : null, true);
-        return (null, !hasMain);
-    }
-
     private async Task TrackMainSessionAsync(string workspacePath, string normalizedPath, bool replace, CancellationToken ct)
     {
         if (await QueryNewestSessionIdAsync(workspacePath, ct) is not { } sessionId)
             return;
         if (replace)
-            _mainSessionByWorkspace[normalizedPath] = sessionId;
+            _mainSessions.ReplaceMainSession(normalizedPath, sessionId);
         else
-            _mainSessionByWorkspace.TryAdd(normalizedPath, sessionId);
+            _mainSessions.TryAddMainSession(normalizedPath, sessionId);
     }
 
     /// <summary>
@@ -468,7 +458,7 @@ public partial class KiroCliAgentProvider : IAgentProvider
     /// </remarks>
     public Task<string?> GetLatestSessionIdAsync(WorkspacePath workspacePath, CancellationToken ct)
     {
-        return _mainSessionByWorkspace.TryGetValue(Path.GetFullPath(workspacePath), out var mainSessionId)
+        return _mainSessions.GetMainSession(Path.GetFullPath(workspacePath)) is { } mainSessionId
             ? Task.FromResult<string?>(mainSessionId)
             : QueryNewestSessionIdAsync(workspacePath, ct);
     }
@@ -619,6 +609,7 @@ public partial class KiroCliAgentProvider : IAgentProvider
     /// <inheritdoc />
     public ValueTask DisposeAsync()
     {
+        _mainSessions.Clear();
         GC.SuppressFinalize(this);
         return ValueTask.CompletedTask;
     }

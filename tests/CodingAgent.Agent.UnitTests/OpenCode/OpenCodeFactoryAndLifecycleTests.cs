@@ -157,6 +157,24 @@ public class OpenCodeFactoryAndLifecycleTests
         await act.Should().NotThrowAsync("KillAsync is best-effort and must swallow HTTP errors");
     }
 
+    /// <summary>
+    /// KillAsync stops every workspace's main session, not only the last one used.
+    /// </summary>
+    [Fact]
+    public async Task KillAsync_TwoWorkspacesWithMainSessions_InterruptsBoth()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        var other = Path.Combine(Path.GetTempPath(), "other-workspace");
+
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(workspacePath: other), CancellationToken.None);
+
+        await ctx.Provider.KillAsync();
+
+        ctx.Server.Requests.Should().Contain(r => r.Method == HttpMethod.Post && r.Path == "/api/session/ses_1/interrupt");
+        ctx.Server.Requests.Should().Contain(r => r.Method == HttpMethod.Post && r.Path == "/api/session/ses_2/interrupt");
+    }
+
     // ── GetLatestSessionIdAsync Tests ───────────────────────────────────
 
     /// <summary>
