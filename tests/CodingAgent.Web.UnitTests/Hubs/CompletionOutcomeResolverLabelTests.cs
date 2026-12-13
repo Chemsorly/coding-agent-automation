@@ -83,7 +83,7 @@ public class CompletionOutcomeResolverLabelTests
     [Fact]
     public void ResolveAgentLabel_Succeeded_InvalidFinalLabel_FallsBackToAgentDone()
     {
-        // A string that is not in AgentLabels.All is treated as absent and the
+        // A string that is not in AgentLabels.SwapTargets is treated as absent and the
         // outcome-based fallback applies.
         var label = CompletionOutcomeResolver.ResolveAgentLabel(
             WorkItemStatus.Succeeded, finalLabel: "not-an-agent-label");
@@ -100,21 +100,82 @@ public class CompletionOutcomeResolverLabelTests
         label.Should().Be(AgentLabels.Error);
     }
 
-    // ── All known AgentLabels.All members are accepted ────────────────────
+    // ── agent:generated is a provenance label, never a status label ──────
+
+    [Fact]
+    public void ResolveAgentLabel_Succeeded_GeneratedFinalLabel_ReturnsAgentDone()
+    {
+        // agent:generated is a provenance/kind label, not a pipeline status. It is in
+        // AgentLabels.All but not in AgentLabels.SwapTargets, so the outcome-based fallback
+        // must apply instead of honouring it as the issue's status label.
+        var label = CompletionOutcomeResolver.ResolveAgentLabel(
+            WorkItemStatus.Succeeded, AgentLabels.Generated);
+
+        label.Should().Be(AgentLabels.Done);
+    }
 
     [Theory]
-    [MemberData(nameof(AllAgentLabels))]
-    public void ResolveAgentLabel_AnyKnownAgentLabel_IsHonoured(string knownLabel)
+    [InlineData(WorkItemStatus.Failed, AgentLabels.Error)]
+    [InlineData(WorkItemStatus.Cancelled, AgentLabels.Cancelled)]
+    public void ResolveAgentLabel_GeneratedFinalLabel_FallsBackToOutcomeLabel(
+        WorkItemStatus terminalStatus, string expected)
     {
-        // Every label in AgentLabels.All must be returned as-is when passed as finalLabel,
-        // regardless of the terminal status. This guards against AgentLabels.All growing a new
-        // entry that the FinalLabel precedence logic does not honour.
+        var label = CompletionOutcomeResolver.ResolveAgentLabel(terminalStatus, AgentLabels.Generated);
+
+        label.Should().Be(expected,
+            "agent:generated must never be honoured over the outcome-based fallback");
+    }
+
+    [Theory]
+    [InlineData("AGENT:GENERATED")]
+    [InlineData("Agent:Generated")]
+    [InlineData("agent:GeNeRaTeD")]
+    public void ResolveAgentLabel_GeneratedFinalLabel_AnyCasing_ReturnsAgentDone(string generated)
+    {
+        // AgentLabels.SwapTargets compares case-insensitively, so every casing of
+        // agent:generated was honoured before the fix and must be rejected after it.
+        var label = CompletionOutcomeResolver.ResolveAgentLabel(WorkItemStatus.Succeeded, generated);
+
+        label.Should().Be(AgentLabels.Done);
+    }
+
+    // ── IsApplicableFinalLabel helper ────────────────────────────────────
+
+    [Fact]
+    public void IsApplicableFinalLabel_Null_ReturnsFalse()
+    {
+        CompletionOutcomeResolver.IsApplicableFinalLabel(null).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(AgentLabels.NeedsRefinement, true)]
+    [InlineData(AgentLabels.Next, true)]
+    [InlineData(AgentLabels.Generated, false)]
+    [InlineData("AGENT:GENERATED", false)]
+    [InlineData("not-an-agent-label", false)]
+    [InlineData("", false)]
+    public void IsApplicableFinalLabel_MatchesSwapTargetsAllowList(string label, bool expected)
+    {
+        CompletionOutcomeResolver.IsApplicableFinalLabel(label).Should().Be(expected,
+            $"IsApplicableFinalLabel must return {expected} for '{label}' (only AgentLabels.SwapTargets members are applicable)");
+    }
+
+    // ── All swap-target AgentLabels members are accepted ──────────────────
+
+    [Theory]
+    [MemberData(nameof(SwapTargetAgentLabels))]
+    public void ResolveAgentLabel_AnySwapTargetAgentLabel_IsHonoured(string knownLabel)
+    {
+        // Every label in AgentLabels.SwapTargets must be returned as-is when passed as finalLabel,
+        // regardless of the terminal status. This guards against AgentLabels.SwapTargets growing a
+        // new entry that the FinalLabel precedence logic does not honour. agent:generated is
+        // intentionally absent (it is a provenance label) and is covered by the rejection tests above.
         var label = CompletionOutcomeResolver.ResolveAgentLabel(WorkItemStatus.Succeeded, knownLabel);
 
         label.Should().Be(knownLabel,
-            $"'{knownLabel}' is in AgentLabels.All and must be honoured over the outcome fallback");
+            $"'{knownLabel}' is in AgentLabels.SwapTargets and must be honoured over the outcome fallback");
     }
 
-    public static IEnumerable<object[]> AllAgentLabels()
-        => AgentLabels.All.Select(l => new object[] { l });
+    public static IEnumerable<object[]> SwapTargetAgentLabels()
+        => AgentLabels.SwapTargets.Select(l => new object[] { l });
 }

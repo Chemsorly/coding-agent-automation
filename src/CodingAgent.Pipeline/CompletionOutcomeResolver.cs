@@ -72,11 +72,28 @@ public static class CompletionOutcomeResolver
     }
 
     /// <summary>
+    /// Determines whether <paramref name="label"/> may be used as the final agent label for a
+    /// terminal run.
+    /// </summary>
+    /// <remarks>
+    /// The allow-list is <see cref="AgentLabels.SwapTargets"/>, not <see cref="AgentLabels.All"/>.
+    /// <c>agent:generated</c> is a provenance/kind label that is orthogonal to pipeline status.
+    /// Applying it as a status label would strip every real status label while adding the
+    /// provenance label, leaving the issue with no status. Only this helper should decide whether
+    /// an agent-supplied FinalLabel may be honoured.
+    /// </remarks>
+    /// <param name="label">The candidate label from an agent or pipeline completion payload.</param>
+    /// <returns><c>true</c> when the label is a swap-target agent label; otherwise <c>false</c>.</returns>
+    public static bool IsApplicableFinalLabel(string? label) =>
+        label is not null && AgentLabels.SwapTargets.Contains(label);
+
+    /// <summary>
     /// Resolves the agent label for a terminal run outcome.
     /// </summary>
     /// <remarks>
-    /// Returns <paramref name="finalLabel"/> when it is a known agent label (present in
-    /// <see cref="AgentLabels.All"/>); otherwise falls back to the outcome-based mapping:
+    /// Returns <paramref name="finalLabel"/> when <see cref="IsApplicableFinalLabel"/> accepts it
+    /// (it is a member of <see cref="AgentLabels.SwapTargets"/>); otherwise falls back to the
+    /// outcome-based mapping:
     /// <list type="bullet">
     ///   <item><see cref="WorkItemStatus.Succeeded"/> → <see cref="AgentLabels.Done"/></item>
     ///   <item><see cref="WorkItemStatus.Failed"/> → <see cref="AgentLabels.Error"/></item>
@@ -84,26 +101,27 @@ public static class CompletionOutcomeResolver
     /// </list>
     /// Returns <c>null</c> for any other status value.
     /// <para>
-    /// This centralises the "honour FinalLabel iff it is in AgentLabels.All, else map the terminal
-    /// outcome to Done/Error/Cancelled" pattern that was previously duplicated across
+    /// This centralises the "honour FinalLabel iff it is a swap-target agent label, else map the
+    /// terminal outcome to Done/Error/Cancelled" pattern that was previously duplicated across
     /// <c>RunLifecycleManager.FailRunCoreAsync</c>, <c>RunLifecycleManager.CompleteRunAsync</c>,
     /// and <c>AgentJobLifecycleService.SwapLabelAndPostCommentAsync</c> (issue #3261).
     /// </para>
     /// <para>
-    /// Note: <see cref="AgentLabels.All"/> is used (not <see cref="AgentLabels.SwapTargets"/>) to
-    /// preserve existing behaviour at all call sites. Migrating to <c>SwapTargets</c> (which
-    /// excludes <c>agent:generated</c>) should be tracked as a separate issue.
+    /// <see cref="AgentLabels.SwapTargets"/> is used rather than <see cref="AgentLabels.All"/>
+    /// because <c>agent:generated</c> is a provenance/kind label: it is orthogonal to pipeline
+    /// status and must never be written as an issue's status label (issue #4542).
     /// </para>
     /// </remarks>
     /// <param name="terminalStatus">The terminal <see cref="WorkItemStatus"/> for the run.</param>
     /// <param name="finalLabel">
     /// An optional label override set by the agent or pipeline (e.g. <c>agent:needs-refinement</c>).
-    /// Honoured only when it is a member of <see cref="AgentLabels.All"/>.
+    /// Honoured only when <see cref="IsApplicableFinalLabel"/> accepts it (it is a member of
+    /// <see cref="AgentLabels.SwapTargets"/>); <c>agent:generated</c> is rejected.
     /// </param>
     /// <returns>The resolved agent label string, or <c>null</c> when <paramref name="terminalStatus"/> is unrecognised.</returns>
     public static string? ResolveAgentLabel(WorkItemStatus terminalStatus, string? finalLabel)
     {
-        if (finalLabel is not null && AgentLabels.All.Contains(finalLabel))
+        if (IsApplicableFinalLabel(finalLabel))
             return finalLabel;
 
         return terminalStatus switch
