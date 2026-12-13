@@ -172,12 +172,108 @@ public class DroppedIdentifierExtractorTests
         result.Should().Contain("WorkItemDispatchEndpointHelperCoverageTests");
         result.Should().Contain("WhenNoHelper_ReturnsNull");
         result.Should().Contain("WhenHelperExists_ReturnsValue");
-        // TODO: The MethodDeclaration regex has a known false-positive bug (documented in
-        // DroppedIdentifierExtractor.cs) where a method with a generic return type such as
-        // "public static IReadOnlyList<string> DoWork(" causes the regex to capture the return-type
-        // token ("IReadOnlyList") instead of the method name ("DoWork"). No test exercises this path,
-        // so a regression when the TODO is fixed would go undetected. Add a test case with a method
-        // using a generic return type to lock in the correct behavior once the TODO is resolved.
+    }
+
+    [Fact]
+    public void ExtractAddedIdentifiers_AsyncGenericReturnType_ReturnsMethodName()
+    {
+        var diff = "+    public async Task<Result> ProcessAsync(\n";
+
+        var result = DroppedIdentifierExtractor.ExtractAddedIdentifiers(diff);
+
+        result.Should().Contain("ProcessAsync");
+        result.Should().NotContain("Task");
+    }
+
+    [Fact]
+    public void ExtractAddedIdentifiers_StaticGenericReturnType_ReturnsMethodName()
+    {
+        var diff = "+    public static IReadOnlyList<string> DoWork(\n";
+
+        var result = DroppedIdentifierExtractor.ExtractAddedIdentifiers(diff);
+
+        result.Should().Contain("DoWork");
+        result.Should().NotContain("IReadOnlyList");
+    }
+
+    [Fact]
+    public void ExtractAddedIdentifiers_MultipleModifiersNestedGenericReturnType_ReturnsMethodName()
+    {
+        var diff = "+    protected override async Task<IReadOnlyList<string>> LoadAsync(\n";
+
+        var result = DroppedIdentifierExtractor.ExtractAddedIdentifiers(diff);
+
+        result.Should().Contain("LoadAsync");
+    }
+
+    [Fact]
+    public void ExtractAddedIdentifiers_GenericReturnType_ReturnsMethodName()
+    {
+        var diff = "+    public Task<Result> Foo(\n";
+
+        var result = DroppedIdentifierExtractor.ExtractAddedIdentifiers(diff);
+
+        result.Should().Contain("Foo");
+    }
+
+    [Fact]
+    public void ExtractAddedIdentifiers_AsyncTaskReturnType_ReturnsMethodName()
+    {
+        var diff = "+    public async Task FooAsync(\n";
+
+        var result = DroppedIdentifierExtractor.ExtractAddedIdentifiers(diff);
+
+        result.Should().Contain("FooAsync");
+    }
+
+    [Fact]
+    public void ExtractAddedIdentifiers_MultiArgumentGenericReturnType_ReturnsMethodName()
+    {
+        var diff = "+    public Dictionary<string, int> Map(\n";
+
+        var result = DroppedIdentifierExtractor.ExtractAddedIdentifiers(diff);
+
+        result.Should().Contain("Map");
+    }
+
+    [Fact]
+    public void ExtractAddedIdentifiers_ProtectedInternal_ReturnsMethodName()
+    {
+        var diff = "+    protected internal void Run(\n";
+
+        var result = DroppedIdentifierExtractor.ExtractAddedIdentifiers(diff);
+
+        result.Should().Contain("Run");
+    }
+
+    [Fact]
+    public void ExtractAddedIdentifiers_PrivateProtected_ReturnsMethodName()
+    {
+        var diff = "+    private protected void Stop(\n";
+
+        var result = DroppedIdentifierExtractor.ExtractAddedIdentifiers(diff);
+
+        result.Should().Contain("Stop");
+    }
+
+    [Fact]
+    public void ExtractAddedIdentifiers_NestedMultiCommaGenericReturnType_ReturnsMethodName()
+    {
+        var diff = "+    public async Task<Dictionary<string, List<int>>> Nested(\n";
+
+        var result = DroppedIdentifierExtractor.ExtractAddedIdentifiers(diff);
+
+        result.Should().Contain("Nested");
+    }
+
+    [Fact]
+    public void ExtractAddedIdentifiers_GenericMethodName_ReturnsMethodName()
+    {
+        var diff = "+    public T Get<T>(string key)\n";
+
+        var result = DroppedIdentifierExtractor.ExtractAddedIdentifiers(diff);
+
+        result.Should().Contain("Get");
     }
 
     // ── ExtractFromMergeResult ───────────────────────────────────────────────

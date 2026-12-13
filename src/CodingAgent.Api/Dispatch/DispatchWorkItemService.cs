@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using CodingAgent.Api;
 using CodingAgent.Infrastructure.Common;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Entities;
@@ -18,13 +17,13 @@ namespace CodingAgent.Api.Dispatch;
 
 /// <summary>
 /// The dispatch of a Pending work item:
-/// <see cref="CodingAgent.Api.WorkItemDispatchEndpoints.DispatchPendingWorkItem"/>, which the
+/// <c>POST /api/work-items/{id}/dispatch</c>, which the
 /// Scheduler's dispatch loop calls. Spec 051 2.3c deleted the synchronous
 /// <c>POST /api/work-items/dispatch</c>, which created items directly as Dispatched; every dispatch
 /// now starts from the Pending queue.
 ///
 /// <para>
-/// Extracted from <c>WorkItemDispatchEndpoints.cs</c> (issue #2743).
+/// Extracted from the dispatch endpoints (issue #2743).
 /// <see cref="BuildProjectionFromQuickCheck"/> builds the
 /// <see cref="CodingAgent.Orchestration.Dispatch.PendingWorkItemProjection"/>.
 /// </para>
@@ -202,14 +201,12 @@ internal sealed class DispatchWorkItemService
         {
             await lifecycle.ExecuteDispatchLifecycleAsync(
                 ctx,
-                prepareVariant: workItem => WorkItemDispatchEndpoints.PrepareDispatchVariantAsync(ctx.Db, workItem, ct),
                 onDispatchSuccess: _ =>
                 {
                     dispatched = true;
                     return Task.CompletedTask;
                 },
-                ct,
-                onFailure: null);
+                ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -302,7 +299,7 @@ internal sealed class DispatchWorkItemService
     /// <summary>
     /// Encapsulates the full orchestration body of
     /// <c>POST /api/work-items/{id}/dispatch</c> (the claim-by-CAS Scheduler path).
-    /// Extracted from <see cref="CodingAgent.Api.WorkItemDispatchEndpoints.DispatchPendingWorkItem"/>
+    /// Extracted from the dispatch endpoint
     /// by issue #3286 to satisfy Clean Architecture (presentation layer must not own orchestration).
     ///
     /// <para>
@@ -550,11 +547,11 @@ internal sealed class DispatchWorkItemService
         return TypedResults.Ok(new DispatchPendingResponse(true, "none"));
     }
 
-    // ── Moved helpers (from WorkItemDispatchEndpoints, issue #3286) ──────────────
+    // ── Moved helpers (from the dispatch endpoints, issue #3286) ────────────────
 
     /// <summary>
     /// Enters the agent start gate (spec 057; before: a per-selector advisory lock) and performs the post-lock
-    /// TOCTOU status re-read. Moved from <see cref="CodingAgent.Api.WorkItemDispatchEndpoints"/> (issue #3286).
+    /// TOCTOU status re-read. Moved from the dispatch endpoint class (issue #3286).
     ///
     /// <para>
     /// Returns <c>(null, earlyReturn)</c> when the lock timed out (503), the running agents could not be counted
@@ -673,7 +670,7 @@ internal sealed class DispatchWorkItemService
     /// <summary>
     /// Interprets the raw <see cref="IResult"/> returned by
     /// <see cref="DispatchResolvedWorkItemAsync"/> and applies path-specific telemetry (issue #3235, moved from
-    /// <see cref="CodingAgent.Api.WorkItemDispatchEndpoints"/> by issue #3286). Concurrency limits never reach this
+    /// the dispatch endpoint class by issue #3286). Concurrency limits never reach this
     /// method: the agent start gate answers them before the lifecycle runs (spec 057).
     ///
     /// <para>

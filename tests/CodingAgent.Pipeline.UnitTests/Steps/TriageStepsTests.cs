@@ -296,7 +296,10 @@ public sealed class TriageStepsTests : IDisposable
     [Fact]
     public async Task Investigation_ReviewHitByProviderRateLimit_IsRetriedAndStillRefines()
     {
-        var context = Context(config: Config(review: true) with { TransientRetryDelay = TimeSpan.Zero });
+        var events = new List<Serilog.Events.LogEvent>();
+        var context = Context(
+            config: Config(review: true) with { TransientRetryDelay = TimeSpan.Zero },
+            logger: new Serilog.LoggerConfiguration().WriteTo.Sink(new ListSink(events)).CreateLogger());
         var reviewPath = Path.Combine(_workspace, AgentWorkspacePaths.TriageReviewFilePath);
         var call = 0;
         _agent.Setup(p => p.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
@@ -323,6 +326,65 @@ public sealed class TriageStepsTests : IDisposable
         call.Should().Be(4, "the rate-limited review is sent again, and its findings still trigger the refinement");
         context.Run.Metrics.PhaseBreakdown["triage_review"].SessionCount.Should().Be(2);
         context.Run.Metrics.PhaseBreakdown["triage_refinement"].SessionCount.Should().Be(1);
+        events.Should().Contain(
+            e => e.RenderMessage().Contains("Triage review agent", StringComparison.Ordinal),
+            "the review call is monitored under the triage review label");
+    }
+
+    [Fact]
+    public async Task Investigation_ReviewThrows_FailsTheRun()
+    {
+        var context = Context(config: Config(review: true));
+        var call = 0;
+        _agent.Setup(p => p.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Returns<AgentRequest, CancellationToken, Action<string>?>((_, _, _) =>
+            {
+                if (call++ == 0)
+                {
+                    File.WriteAllText(ResultPath, ValidResult);
+                    return Task.FromResult(Ok());
+                }
+                throw new InvalidOperationException("the review agent crashed");
+            });
+
+        var result = await new TriageInvestigationStep(false).ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Stop);
+        context.Run.FailureReason.Should().Be("Adversarial review failed to execute");
+        _callbacks.Verify(c => c.EmitOutputLine("❌ The review of the root cause analysis failed to execute"), Times.Once);
+    }
+
+    [Fact]
+    public async Task Investigation_ReviewWithoutRefinement_DoesNotReReadTheResultFile()
+    {
+        var context = Context(config: Config(review: true));
+        var reviewPath = Path.Combine(_workspace, AgentWorkspacePaths.TriageReviewFilePath);
+        var refinedResult = ValidResult.Replace(
+            "The worker acks before it updates the order.", "This refined summary must not be read.", StringComparison.Ordinal);
+        var call = 0;
+        _agent.Setup(p => p.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(() =>
+            {
+                switch (call++)
+                {
+                    case 0: // investigation
+                        File.WriteAllText(ResultPath, ValidResult);
+                        break;
+                    case 1: // review finds only a suggestion, so no refinement runs
+                        File.WriteAllText(reviewPath, "[SUGGESTION] Name the consumer group.");
+                        File.WriteAllText(ResultPath, refinedResult);
+                        break;
+                }
+                return Ok();
+            });
+
+        var result = await new TriageInvestigationStep(false).ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        call.Should().Be(2, "a review that finds no critical or warning issue must not dispatch a refinement");
+        var final = TriageResultParser.Parse(await File.ReadAllTextAsync(ResultPath)).Result!;
+        final.Summary.Should().Be("The worker acks before it updates the order.",
+            "without a refinement the reviewed result stays current, even if the file changed after the review");
     }
 
     [Fact]
