@@ -145,22 +145,6 @@ public partial class AgentPhaseExecutor : IAgentPhaseExecutor
         return agentResult;
     }
 
-    /// <summary>
-    /// Unified failure helper that encapsulates the standard fail-phase pattern:
-    /// set FailureReason → set CompletedAt → swap label → transition step → add to history → return false.
-    /// </summary>
-    private static async Task<bool> FailPhaseAsync(FailPhaseRequest request)
-    {
-        var run = request.Run;
-        run.FailureReason = request.FailureReason;
-        run.FinalLabel = request.Label;
-        run.MarkCompleted();
-        await request.IssueOps.SwapLabelAsync(run.IssueIdentifier, request.Label, request.Ct);
-        request.Callbacks.TransitionTo(request.Step);
-        await request.Callbacks.AddRunToHistoryAsync(run);
-        return false;
-    }
-
     private static void DeleteIfExists(string path)
     {
         if (File.Exists(path))
