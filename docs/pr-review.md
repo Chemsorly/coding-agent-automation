@@ -90,7 +90,7 @@ The pipeline runs an acceptance criteria compliance check in each code review it
 |---------|------|---------|-------------|
 | `acceptanceCriteriaEnabled` | bool | `true` | Enable/disable the compliance check |
 
-The AC check runs on every review iteration. In implementation runs, non-compliant criteria are re-injected as `[CRITICAL]` findings into the fix prompt, and the compliance table in the PR body reflects the updated code state after each pass.
+The AC check runs on every review iteration. In implementation runs, non-compliant criteria are re-injected as `[CRITICAL]` findings into the fix prompt, and the compliance table in the PR body reflects the updated code state after each pass. When the last iteration's fix was for a non-compliant criterion, the check runs once more after that fix, sends no further fix, and its report is the one in the PR body.
 
 ### Output Format
 

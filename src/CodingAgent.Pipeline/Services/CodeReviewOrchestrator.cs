@@ -60,6 +60,7 @@ internal class CodeReviewOrchestrator
 
             var iterationFindings = new System.Text.StringBuilder();
             var iterationCriticalCount = 0;
+            var acceptanceInjectedCount = 0;
             var agentsRun = new List<string>();
 
             try
@@ -89,7 +90,8 @@ internal class CodeReviewOrchestrator
                     var acceptanceResult = acceptanceTask is not null
                         ? await acceptanceTask
                         : await ExecuteAcceptanceCriteriaSafeAsync(context, ct);
-                    iterationCriticalCount += await InjectAcceptanceCriteriaFindingsAsync(context, acceptanceResult, iterationFindings, ct);
+                    acceptanceInjectedCount = await InjectAcceptanceCriteriaFindingsAsync(context, acceptanceResult, iterationFindings, ct);
+                    iterationCriticalCount += acceptanceInjectedCount;
                     iterationFindingsText = iterationFindings.ToString();
                 }
 
@@ -98,6 +100,13 @@ internal class CodeReviewOrchestrator
 
                 var decision = AgentPhaseExecutor.DetermineFixPromptAction(skipFixPrompt, config.CodeReview.FixPrompt, iterationCriticalCount, iterationFindingsText);
                 var shouldContinue = await HandleIterationDecisionAsync(context, decision, i, iterationFindingsText, config, run, ct);
+                if (decision == AgentPhaseExecutor.FixPromptDecision.SendFixAndContinue
+                    && acceptanceInjectedCount > 0
+                    && i == maxIterations - 1)
+                {
+                    await RecheckAcceptanceCriteriaAfterFinalFixAsync(context, ct);
+                }
+
                 if (!shouldContinue)
                     return;
             }
@@ -311,6 +320,48 @@ internal class CodeReviewOrchestrator
 
         run.AddCodeReviewCounts(nonCompliant.Count, 0, 0);
         return nonCompliant.Count;
+    }
+
+    /// <summary>
+    /// Runs the acceptance criteria check once more after the final iteration's fix, so the PR body shows the
+    /// state of the code that ships. Sends no fix prompt and adds no CRITICAL count.
+    /// </summary>
+    private async Task RecheckAcceptanceCriteriaAfterFinalFixAsync(AgentPhaseContext context, CancellationToken ct)
+    {
+        var run = context.Run;
+
+        // The fix agent changed the code, so the diff artifacts are stale.
+        await AgentPhaseExecutor.PreComputeDiffArtifactsAsync(run, _logger, ct);
+
+        // Delete the previous report: a re-check that writes no file would otherwise re-read the old one and
+        // look like a fresh report.
+        var acceptanceCriteriaPath = Path.Combine(run.WorkspacePath!, AgentWorkspacePaths.AcceptanceCriteriaFilePath);
+        if (File.Exists(acceptanceCriteriaPath))
+            File.Delete(acceptanceCriteriaPath);
+
+        _logger.Information("Pipeline {RunId} re-checking acceptance criteria after the final fix", run.RunId);
+        context.Callbacks.EmitOutputLine("📋 Re-checking acceptance criteria after the final fix...");
+
+        var result = await ExecuteAcceptanceCriteriaSafeAsync(context, ct);
+        if (result is null)
+            return;
+
+        run.AccumulateTokenUsage(result, phase: "acceptance_criteria");
+
+        var report = await AcceptanceCriteriaParser.ParseAsync(run.WorkspacePath!, _logger, ct);
+        if (report is null)
+        {
+            _logger.Warning("Pipeline {RunId} acceptance criteria re-check wrote no valid report, keeping the previous one", run.RunId);
+        }
+        else
+        {
+            run.AcceptanceCriteriaReport = report;
+            var nonCompliantCount = report.Criteria.Count(c => c.Status == CriterionStatus.NonCompliant);
+            _logger.Information("Pipeline {RunId} acceptance criteria re-check: {Count} non-compliant", run.RunId, nonCompliantCount);
+            context.Callbacks.EmitOutputLine($"📋 Acceptance criteria after the final fix: {nonCompliantCount} non-compliant");
+        }
+
+        context.Callbacks.NotifyChange();
     }
 
     /// <summary>
