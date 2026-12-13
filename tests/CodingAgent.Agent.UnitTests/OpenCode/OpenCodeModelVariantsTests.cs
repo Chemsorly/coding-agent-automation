@@ -50,12 +50,22 @@ public sealed class OpenCodeModelVariantsTests
         }}
         """;
 
+    /// <summary>The server's list with both providers of <see cref="GoConfig"/>; <c>local/m1</c> has no variants.</summary>
+    private const string GoAndLocalList = """
+        {"location":{"directory":"/app"},"data":[
+          {"id":"deepseek-v4.1-flash","providerID":"opencode-go","variants":[{"id":"low","settings":{}},{"id":"high","settings":{}},{"id":"max","settings":{}}]},
+          {"id":"glm-5.2","providerID":"opencode-go","variants":[]},
+          {"id":"kimi-k3","providerID":"opencode-go","variants":[{"id":"max","settings":{}}]},
+          {"id":"m1","providerID":"local","variants":[]}
+        ]}
+        """;
+
     [Fact]
     public async Task Lister_AddsEachConfigModelsVariants_FromTheServersModelList()
     {
         var calls = 0;
         var lister = new OpenCodeConfigModelLister(_ => GoConfig, _ => null,
-            _ => { calls++; return Task.FromResult<string?>(ModelList); });
+            _ => { calls++; return Task.FromResult<string?>(GoAndLocalList); });
 
         var models = await lister.ListModelsAsync(CancellationToken.None);
 
@@ -65,7 +75,7 @@ public sealed class OpenCodeModelVariantsTests
         models[0].Efforts.Should().Equal("low", "high", "max");
         models[1].Efforts.Should().Equal("max");
         models[2].Efforts.Should().BeNull("a model without variants has no efforts");
-        models[3].Efforts.Should().BeNull("the server does not list that model");
+        models[3].Efforts.Should().BeNull("the server lists that model without variants");
         models[3].Description.Should().Be("M One");
     }
 
@@ -83,7 +93,7 @@ public sealed class OpenCodeModelVariantsTests
     public async Task Lister_FirstAnswerIsTheEmptySnapshotOfAFreshServer_AsksAgain()
     {
         // OpenCode 2.5.1 answers the first request for a location it has not booted yet with "data": [].
-        var answers = new Queue<string>(["""{"location":{"directory":"/app"},"data":[]}""", ModelList]);
+        var answers = new Queue<string>(["""{"location":{"directory":"/app"},"data":[]}""", GoAndLocalList]);
         var lister = new OpenCodeConfigModelLister(_ => GoConfig, _ => null, _ => Task.FromResult<string?>(answers.Dequeue()))
         {
             ServerListRetryDelay = TimeSpan.FromMilliseconds(1)
@@ -124,4 +134,49 @@ public sealed class OpenCodeModelVariantsTests
 
         (await lister.ListModelsAsync(CancellationToken.None)).Should().AllSatisfy(m => m.Efforts.Should().BeNull());
     }
+
+    [Fact]
+    public async Task Lister_FirstAnswersLackTheConfigsProvider_AsksAgainUntilItIsListed()
+    {
+        const string config = """{"provider":{"commandcode":{"models":{"deepseek/deepseek-v4.1-flash":{}}}}}""";
+        var answers = new Queue<string>([
+            """{"location":{"directory":"/app"},"data":[]}""",
+            """{"data":[{"id":"big-pickle","providerID":"opencode","variants":[]}]}""",
+            """{"data":[{"id":"big-pickle","providerID":"opencode","variants":[]},{"id":"deepseek/deepseek-v4.1-flash","providerID":"commandcode","variants":[{"id":"low","settings":{}},{"id":"high","settings":{}},{"id":"max","settings":{}}]}]}""",
+        ]);
+        var lister = new OpenCodeConfigModelLister(_ => config, _ => null, _ => Task.FromResult<string?>(answers.Dequeue()))
+        {
+            ServerListRetryDelay = TimeSpan.FromMilliseconds(1)
+        };
+
+        var models = await lister.ListModelsAsync(CancellationToken.None);
+
+        models.Should().ContainSingle().Which.ModelId.Should().Be("commandcode/deepseek/deepseek-v4.1-flash");
+        models[0].Efforts.Should().Equal("low", "high", "max");
+        answers.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Lister_AConfigProviderNeverAppears_GivesUpAfterServerListAttempts_KeepsTheOthersVariants()
+    {
+        var calls = 0;
+        var lister = new OpenCodeConfigModelLister(_ => GoConfig, _ => null,
+            _ => { calls++; return Task.FromResult<string?>(ModelList); })
+        {
+            ServerListRetryDelay = TimeSpan.FromMilliseconds(1)
+        };
+
+        var models = await lister.ListModelsAsync(CancellationToken.None);
+
+        calls.Should().Be(OpenCodeConfigModelLister.ServerListAttempts);
+        models.Single(m => m.ModelId == "opencode-go/deepseek-v4.1-flash").Efforts.Should().Equal("low", "high", "max");
+        models.Single(m => m.ModelId == "local/m1").Efforts.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("commandcode/deepseek/deepseek-v4.1-flash", "commandcode")]
+    [InlineData("opencode-go/kimi-k3", "opencode-go")]
+    [InlineData("noslash", "noslash")]
+    public void ProviderOf_IsThePartBeforeTheFirstSlash(string modelId, string provider)
+        => OpenCodeConfigModelLister.ProviderOf(modelId).Should().Be(provider);
 }
