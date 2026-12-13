@@ -417,6 +417,51 @@ public class DecompositionAnalysisStepTokenAccumulationTests : IDisposable
     }
 
     [Fact]
+    public void AccumulateReviewTokenUsage_RecordsEachAgentResultUnderItsPhase()
+    {
+        var run = MakeBaseRun();
+        var options = new AdversarialReviewAgentOptions("review", "refinement", "x_review", "x_refinement");
+
+        AgentPhaseExecutor.AccumulateReviewTokenUsage(
+            run, MakeReviewResult(Usage(600, 300), Usage(800, 400)), options);
+
+        run.Metrics.PhaseBreakdown.Should().ContainKeys("x_review", "x_refinement");
+        run.Metrics.PhaseBreakdown["x_review"].Tokens.Should().Be(900);
+        run.Metrics.PhaseBreakdown["x_refinement"].Tokens.Should().Be(1200);
+        run.Metrics.PhaseBreakdown["x_review"].Cost.Should().Be(0.25m);
+        run.Metrics.PhaseBreakdown["x_refinement"].Cost.Should().Be(0.10m);
+        run.TotalCost.Should().Be(0.35m);
+    }
+
+    [Fact]
+    public void AccumulateReviewTokenUsage_NullRefinement_AddsOnlyReviewPhase()
+    {
+        var run = MakeBaseRun();
+        var options = new AdversarialReviewAgentOptions("review", "refinement", "x_review", "x_refinement");
+
+        AgentPhaseExecutor.AccumulateReviewTokenUsage(run, MakeReviewResult(Usage(100, 50)), options);
+
+        run.Metrics.PhaseBreakdown.Should().ContainKey("x_review");
+        run.Metrics.PhaseBreakdown.Should().NotContainKey("x_refinement");
+        run.Metrics.PhaseBreakdown["x_review"].Tokens.Should().Be(150);
+    }
+
+    [Fact]
+    public void AccumulateReviewTokenUsage_SamePhaseForBoth_MergesIntoOnePhase()
+    {
+        var run = MakeBaseRun();
+        var options = new AdversarialReviewAgentOptions("review", "refinement", "analysis", "analysis");
+
+        AgentPhaseExecutor.AccumulateReviewTokenUsage(
+            run, MakeReviewResult(Usage(600, 300), Usage(800, 400)), options);
+
+        run.Metrics.PhaseBreakdown.Should().ContainKey("analysis");
+        run.Metrics.PhaseBreakdown.Should().HaveCount(1);
+        run.Metrics.PhaseBreakdown["analysis"].Tokens.Should().Be(2100,
+            "the Analysis phase records both the review and the refinement under one key");
+    }
+
+    [Fact]
     public void AccumulateTokenUsage_TokenUsageOverload_AccumulatesTotalTokens()
     {
         var run = MakeBaseRun();
@@ -434,6 +479,32 @@ public class DecompositionAnalysisStepTokenAccumulationTests : IDisposable
         run.CacheReadTokens.Should().Be(500);
         run.CacheWriteTokens.Should().Be(200);
     }
+
+    private static TokenUsage Usage(int inputTokens, int outputTokens) =>
+        new() { InputTokens = inputTokens, OutputTokens = outputTokens };
+
+    private static AdversarialReviewResult MakeReviewResult(TokenUsage reviewUsage, TokenUsage? refinementUsage = null) =>
+        new()
+        {
+            ReviewExecuted = true,
+            RefinementTriggered = refinementUsage is not null,
+            ReviewAgentResult = new AgentResult
+            {
+                ExitCode = 0,
+                OutputLines = [],
+                Usage = reviewUsage,
+                Cost = 0.25m
+            },
+            RefinementAgentResult = refinementUsage is null
+                ? null
+                : new AgentResult
+                {
+                    ExitCode = 0,
+                    OutputLines = [],
+                    Usage = refinementUsage,
+                    Cost = 0.10m
+                }
+        };
 
     private static PipelineRun MakeBaseRun() => new()
     {

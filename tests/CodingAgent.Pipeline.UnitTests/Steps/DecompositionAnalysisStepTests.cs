@@ -414,7 +414,9 @@ public class DecompositionAnalysisStepCapWiringTests : IDisposable
                 }
             });
 
-        var context = BuildContext(maxSubIssues: 10, transientRetryDelay: TimeSpan.Zero);
+        var sink = new CollectingSink();
+        using var logger = new Serilog.LoggerConfiguration().WriteTo.Sink(sink).CreateLogger();
+        var context = BuildContext(maxSubIssues: 10, transientRetryDelay: TimeSpan.Zero, logger: logger);
 
         var result = await new DecompositionAnalysisStep().ExecuteAsync(context, CancellationToken.None);
 
@@ -427,6 +429,33 @@ public class DecompositionAnalysisStepCapWiringTests : IDisposable
         _callbacks.Verify(
             c => c.EmitOutputLine("⏳ Model provider busy (ProviderRateLimit), retrying in 0 s (1/10)"),
             Times.Once);
+        sink.Events.Should().Contain(
+            e => e.RenderMessage().Contains("Decomposition review agent", StringComparison.Ordinal),
+            "the review call is monitored under the decomposition review label");
+    }
+
+    [Fact]
+    public async Task ReviewThrows_FailsTheRunWithTheAdversarialReviewMessage()
+    {
+        WriteValidPlanFile();
+        var callIndex = 0;
+
+        _agentProvider
+            .Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Returns<AgentRequest, CancellationToken, Action<string>?>((_, _, _) =>
+            {
+                if (++callIndex == 2)
+                    throw new InvalidOperationException("the review agent crashed");
+                return Task.FromResult(new AgentResult { ExitCode = 0, OutputLines = [] });
+            });
+
+        var context = BuildContext(maxSubIssues: 10);
+
+        var result = await new DecompositionAnalysisStep().ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Stop);
+        context.Run.FailureReason.Should().Be("Adversarial review failed to execute");
+        _callbacks.Verify(c => c.EmitOutputLine("❌ Adversarial review failed to execute"), Times.Once);
     }
 
     [Fact]
