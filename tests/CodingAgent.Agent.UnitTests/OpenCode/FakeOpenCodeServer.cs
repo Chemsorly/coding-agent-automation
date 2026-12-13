@@ -49,8 +49,14 @@ public sealed class FakeOpenCodeServer : HttpMessageHandler, IHttpClientFactory
     /// <summary>When true, the experimental wait route answers 404, as if a later version dropped it.</summary>
     public bool WaitRouteMissing { get; set; }
 
+    /// <summary>When set, the experimental wait route answers this status instead of waiting for the session.</summary>
+    public HttpStatusCode? WaitFailure { get; set; }
+
     /// <summary>When false, <c>/api/event</c> answers 500.</summary>
     public bool EventStreamAvailable { get; set; } = true;
+
+    /// <summary>When true, <c>/api/event</c> opens without sending <c>server.connected</c>, so the reader never connects.</summary>
+    public bool WithholdServerConnected { get; set; }
 
     /// <summary>First chance at every request; a non-null response is returned as it is (a thrown exception is thrown).</summary>
     public Func<HttpRequestMessage, HttpResponseMessage?>? Intercept { get; set; }
@@ -138,9 +144,7 @@ public sealed class FakeOpenCodeServer : HttpMessageHandler, IHttpClientFactory
             ("GET", ["api", "session", var id, "inbox"]) => WithSession(id, _ => Json(new { data = Array.Empty<object>() })),
             ("POST", ["api", "session", _, "permission", _, "reply"]) => NoContent(),
             ("DELETE", ["api", "session", _, "form", _]) => NoContent(),
-            ("POST", ["api", "experimental", "session", var id, "wait"]) => WaitRouteMissing
-                ? new HttpResponseMessage(HttpStatusCode.NotFound)
-                : await WaitAsync(id, ct),
+            ("POST", ["api", "experimental", "session", var id, "wait"]) => await WaitRouteAsync(id, ct),
             ("GET", ["api", "experimental", "job"]) => Jobs(query),
             ("POST", ["api", "experimental", "job", var id, "cancel"]) => CancelJob(id),
             ("GET", ["api", "mcp"]) => McpServers is null
@@ -160,7 +164,8 @@ public sealed class FakeOpenCodeServer : HttpMessageHandler, IHttpClientFactory
         if (!EventStreamAvailable)
             return new HttpResponseMessage(HttpStatusCode.InternalServerError);
         var channel = Channel.CreateUnbounded<string>();
-        channel.Writer.TryWrite($"data: {JsonSerializer.Serialize(new { id = "evt_0", type = "server.connected", data = new { stream = "s" } })}\n\n");
+        if (!WithholdServerConnected)
+            channel.Writer.TryWrite($"data: {JsonSerializer.Serialize(new { id = "evt_0", type = "server.connected", data = new { stream = "s" } })}\n\n");
         lock (_lock)
             _streams.Add(channel);
         return new HttpResponseMessage(HttpStatusCode.OK)
@@ -192,6 +197,15 @@ public sealed class FakeOpenCodeServer : HttpMessageHandler, IHttpClientFactory
         else
             session.Start(run);
         return Json(new { data = new { id = "msg_prompt_" + created, sessionID = session.Id, time = new { created }, type = "user" } });
+    }
+
+    private async Task<HttpResponseMessage> WaitRouteAsync(string id, CancellationToken ct)
+    {
+        if (WaitFailure is { } failure)
+            return new HttpResponseMessage(failure);
+        if (WaitRouteMissing)
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        return await WaitAsync(id, ct);
     }
 
     private async Task<HttpResponseMessage> WaitAsync(string id, CancellationToken ct)
