@@ -13,6 +13,7 @@
 @inject NavigationManager Nav
 @inject VersionWatch Version
 @inject CurrentAccess Access
+@inject BuildInfo BuildInfo
 
 @*
     Cockpit shell — the redesigned frontend's layout (see docs/frontend-redesign-handoff.md).
@@ -102,12 +103,6 @@
                     <span class="cockpit-nav-icon"><Icon Name="message-circle" Size="18" /></span><span class="cockpit-nav-text">Agent Chat</span>
                 </NavLink>
             }
-            @if (Access.Grant.HasAnyAccess)
-            {
-                <NavLink class="cockpit-nav-link" href="about" Match="NavLinkMatch.Prefix" aria-label="About" title="About">
-                    <span class="cockpit-nav-icon"><Icon Name="info" Size="18" /></span><span class="cockpit-nav-text">About</span>
-                </NavLink>
-            }
         </div>
 
         <div class="cockpit-sidebar-footer">
@@ -115,10 +110,19 @@
             {
                 <SidebarHealthIndicators />
             }
-            <button class="cockpit-theme-toggle" @onclick="ToggleTheme" title="Toggle light / dark">
-                <Icon Name="@(_theme == "dark" ? "sun" : "moon")" Size="16" />
-                <span>@(_theme == "dark" ? "Light" : "Dark") mode</span>
-            </button>
+            <div class="cockpit-sidebar-footer-row">
+                <button class="cockpit-theme-toggle" @onclick="ToggleTheme" title="Toggle light / dark">
+                    <Icon Name="@(_theme == "dark" ? "sun" : "moon")" Size="16" />
+                    <span>@(_theme == "dark" ? "Light" : "Dark") mode</span>
+                </button>
+                @if (Access.Grant.HasAnyAccess)
+                {
+                    <NavLink class="cockpit-footer-about" href="about" Match="NavLinkMatch.Prefix" aria-label="About" title="@($"About · {BuildInfo.Version}")" data-testid="sidebar-about-link">
+                        <Icon Name="info" Size="16" />
+                        <span>@BuildInfo.Version</span>
+                    </NavLink>
+                }
+            </div>
         </div>
     </nav>
 

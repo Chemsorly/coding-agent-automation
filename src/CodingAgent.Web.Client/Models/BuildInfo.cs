@@ -28,6 +28,9 @@ public record BuildInfo
     [JsonPropertyName("imageTag")]
     public string ImageTag { get; init; } = LocalValue;
 
+    [JsonPropertyName("version")]
+    public string Version { get; init; } = LocalValue;
+
     [JsonPropertyName("repositoryUrl")]
     public string RepositoryUrl { get; init; } = "https://github.com/Chemsorly/coding-agent-automation";
 

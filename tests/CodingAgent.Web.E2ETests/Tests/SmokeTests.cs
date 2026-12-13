@@ -152,7 +152,8 @@ public sealed class SmokeTests : E2ETestBase
             // the circuit has rendered CockpitLayout, so NavLink's active class is reliable
             // without an additional explicit wait.
             var navHref = route.TrimStart('/');
-            var navLink = Page.Locator($".cockpit-nav-link[href='{navHref}']");
+            var navSelector = navHref == "about" ? ".cockpit-footer-about" : ".cockpit-nav-link";
+            var navLink = Page.Locator($"{navSelector}[href='{navHref}']");
             var navClasses = await navLink.GetAttributeAsync("class") ?? "";
             Assert.True(
                 navClasses.Contains("active"),

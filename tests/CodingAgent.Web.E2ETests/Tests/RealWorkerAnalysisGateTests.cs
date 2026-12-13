@@ -268,7 +268,7 @@ public sealed class RealWorkerAnalysisGateTests : HeadlessE2ETestBase
 
     /// <summary>
     /// The agent exits 0 and writes nothing. The pipeline retries the analysis until the attempts are used up
-    /// (<c>MaxAnalysisRetries</c> defaults to 2, so 3 attempts) and ends with <c>agent:needs-refinement</c>.
+    /// (<c>MaxAnalysisRetries</c> defaults to 2, so 3 attempts) and ends with <c>agent:error</c>.
     ///
     /// <para>
     /// <c>FailureReason</c> is not asserted: this path sets no failure category, so the persisted value is the resolver's
@@ -276,7 +276,7 @@ public sealed class RealWorkerAnalysisGateTests : HeadlessE2ETestBase
     /// </para>
     /// </summary>
     [Fact]
-    public async Task WhenAnalysisFileIsNeverWritten_ShouldRetryThenLabelNeedsRefinement()
+    public async Task WhenAnalysisFileIsNeverWritten_ShouldRetryThenLabelError()
     {
         const string issueId = "6103";
         await SeedIssueAsync(issueId, "The agent writes no analysis", "real-gate-no-analysis-template");
@@ -286,7 +286,7 @@ public sealed class RealWorkerAnalysisGateTests : HeadlessE2ETestBase
 
         var entity = await WaitForWorkItemStatusAsync(workItemId, WorkItemStatus.Failed);
 
-        AgentLabelsOn(issueId).Should().Equal(AgentLabels.NeedsRefinement);
+        AgentLabelsOn(issueId).Should().Equal(AgentLabels.Error);
 
         entity.ErrorMessage.Should().Be("Analysis failed after 3 attempt(s): analysis.md not found after agent execution");
 

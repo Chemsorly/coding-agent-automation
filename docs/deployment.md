@@ -107,7 +107,7 @@ helm install coding-agent ./helm/coding-agent-automation \
 
 The Pipeline API and the web UI default to two replicas each. Several API replicas need Redis; the web UI does not. For an install without Redis, set `api.replicas=1` instead of `signalr.redis.connectionString`.
 
-> **Docker build args:** All service images (`api.Dockerfile`, `web.Dockerfile`, `jobcontroller.Dockerfile`, `scheduler.Dockerfile`) accept a `BUILD_COMMIT_SHA` build arg at image build time. This arg is exposed as the `SERVICE_VERSION` runtime environment variable and is reported in `build-info.json` inside the container for version identification. Pass it via `--build-arg BUILD_COMMIT_SHA=$(git rev-parse HEAD)` in CI. Omitting it defaults to `"local"` (safe for dev builds).
+> **Docker build args:** All service images (`api.Dockerfile`, `web.Dockerfile`, `jobcontroller.Dockerfile`, `scheduler.Dockerfile`) accept a `BUILD_COMMIT_SHA` build arg at image build time. This arg is exposed as the `SERVICE_VERSION` runtime environment variable and is reported in `build-info.json` inside the container for version identification. Pass it via `--build-arg BUILD_COMMIT_SHA=$(git rev-parse HEAD)` in CI. Omitting it defaults to `"local"` (safe for dev builds). The web image also accepts BUILD_VERSION (CI passes the output of git describe --tags), shown as the version in the sidebar footer and on the About page; it defaults to "local".
 
 ### Verify Images
 
