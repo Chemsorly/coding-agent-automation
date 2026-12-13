@@ -164,7 +164,7 @@ internal sealed class ChatService( // NOSONAR S107 — DI primary constructor; e
             return;
 
         ChatTelemetry.LaunchRefusals.Add(1,
-            new KeyValuePair<string, object?>("agent_selector", JobTemplateStore.NormalizeLabels(profile.JobTemplateKey()).Replace(',', '_')),
+            new KeyValuePair<string, object?>("agent_selector", AgentJobSnapshot.SelectorLabelValue(JobTemplateStore.NormalizeLabels(profile.JobTemplateKey()))),
             new KeyValuePair<string, object?>("reason", "credential_paused"));
         var text = HoldTexts.CredentialPaused(pause);
         if (logger.IsEnabled(LogLevel.Information))

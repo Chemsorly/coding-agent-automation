@@ -208,4 +208,31 @@ public sealed class AgentJobSnapshotTests
 
         collisions.Should().ContainSingle().Which.Should().Equal("a,b", "a.b");
     }
+
+    // Issue #4544: the shared chat label names are the K8s keys ChatJobDispatcher writes.
+    [Fact]
+    public void ChatJobLabelNames_ShouldBeTheK8sKeys()
+    {
+        AgentJobSnapshot.ChatSessionIdLabel.Should().Be("caa/chat-session-id");
+        AgentJobSnapshot.ChatSelectorLabel.Should().Be("caa/chat-selector");
+    }
+
+    // Issue #4544: one shared encoding for the chat selector label and the agent_selector metric tag.
+    [Theory]
+    [InlineData("a,b,c", "a_b_c")]
+    [InlineData("dotnet,kiro", "dotnet_kiro")]
+    [InlineData("single", "single")]
+    [InlineData("", "")]
+    [InlineData("a.b", "a.b")]
+    public void SelectorLabelValue_ShouldReplaceCommasWithUnderscores(string selector, string expected)
+    {
+        AgentJobSnapshot.SelectorLabelValue(selector).Should().Be(expected);
+    }
+
+    // Issue #4544: the agent-selector Job label keeps its dot encoding; the two encodings stay distinct.
+    [Fact]
+    public void AgentSelectorLabelValue_ShouldStillReplaceCommasWithDots()
+    {
+        AgentJobSnapshot.LabelValue("a,b,c").Should().Be("a.b.c");
+    }
 }
