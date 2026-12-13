@@ -2106,10 +2106,6 @@ public class PipelineOrchestrationServiceTests : IDisposable
         run.CompletedAt.Should().NotBeNull();
         _mockIssueProvider.Verify(p => p.AddLabelAsync("42", AgentLabels.Error, It.IsAny<CancellationToken>()), Times.AtLeastOnce);
         _mockIssueProvider.Verify(p => p.AddLabelAsync("42", AgentLabels.NeedsRefinement, It.IsAny<CancellationToken>()), Times.Never);
-        // TODO [WARNING]: The label is asserted as a string literal "agent:needs-refinement" rather than
-        // AgentLabels.NeedsRefinement. A future rename of the constant that changes its string value would leave
-        // this assertion silently wrong. Use AgentLabels.NeedsRefinement instead (see AgentPhaseExecutorAnalysisTests
-        // for the consistent pattern).
     }
 
     [Fact]
