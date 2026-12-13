@@ -26,21 +26,17 @@ public static class DroppedIdentifierExtractor
         RegexOptions.Compiled | RegexOptions.Multiline, RegexTimeout);
 
     // Matches C# method declarations on added diff lines:
-    //   + [access-modifier] [modifiers] ReturnType MethodName(
+    //   + [access-modifier] [second-access-modifier] [modifiers] ReturnType MethodName(
+    // The return type may contain generics (including multi-argument generics such as
+    // Dictionary<string, int>), arrays, nullables and dots. The comma separators are matched
+    // outside the base token so a return type cannot run across a line break.
     // Excludes property accessors (get/set/init) and common keywords used as return types
-    // that have no following identifier.
-    // TODO: The lazy quantifier (?:[\s\w<>\[\],?.]+?) captures the return type token when a modifier
-    // keyword (static, async, override, etc.) is combined with a generic return type, e.g.
-    // "public static IReadOnlyList<string> DoWork(" captures "IReadOnlyList" instead of "DoWork".
-    // This is a false-positive risk: if the captured token (e.g. a custom generic) doesn't appear
-    // elsewhere in the file, it is incorrectly reported as not re-applied. Consider splitting the
-    // pattern into a modifier group and a return-type group to reliably skip to the method name.
-    // TODO: The pattern anchors with ^\+ which does NOT exclude +++ unified-diff file headers (e.g.
-    // "+++ b/src/Foo.cs"). If a path segment after the last '/' is not filtered by IsKeyword, it can
-    // be captured as a spurious method identifier and reported as missing. Add a negative lookahead
-    // ^\+(?!\+\+) or an explicit "+++ " prefix check to exclude file header lines.
+    // that have no following identifier. The "+++ b/path" file header cannot match because an
+    // access modifier is required after ^\+.
     private static readonly Regex MethodDeclaration = new(
-        @"^\+\s*(?:public|internal|protected|private)(?:[\s\w<>\[\],?.]+?)\s+(\w+)\s*[(<]",
+        @"^\+\s*(?:public|internal|protected|private)(?:\s+(?:internal|protected|private))?\s+" +
+        @"(?:(?:static|async|override|virtual|sealed|new|extern|unsafe|partial|readonly|abstract)\s+)*" +
+        @"(?:[\w<>\[\]?.]+(?:[ \t]*,[ \t]*[\w<>\[\]?.]+)*)\s+(\w+)\s*[(<]",
         RegexOptions.Compiled | RegexOptions.Multiline, RegexTimeout);
 
     // Matches xUnit / NUnit test attribute lines on added diff lines:

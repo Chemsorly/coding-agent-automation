@@ -88,26 +88,18 @@ internal sealed class DispatchLifecycleService : IDisposable
 
     /// <summary>
     /// Shared dispatch lifecycle for WorkItems.
-    /// Handles: PVC selection, WorkItem load, pre-write, K8s Job creation, secret creation,
-    /// race detection, status transition to Dispatched, and metric recording.
-    /// Variant-specific behavior is injected via delegates.
+    /// Handles: PVC selection, WorkItem load, project-secret loading, pre-write, K8s Job creation,
+    /// secret creation, race detection, status transition to Dispatched, and metric recording.
     /// Once the K8s Job is created, the remaining steps ignore <c>ct</c>, so a cancelled request cannot leave a running Job behind a Pending WorkItem.
     /// </summary>
-    /// <param name="prepareVariant">
-    /// Called after WorkItem is loaded. Returns (shouldContinue, projectSecrets).
-    /// May mutate workItem entity fields (e.g., Payload). Return (false, null) to abort.
-    /// Must handle its own error logging and FailWorkItem calls before returning false.
-    /// </param>
     /// <param name="onDispatchSuccess">
     /// Called inside the final try block after successful Dispatched save.
-    /// For regular: resets StartedAt + swaps label. For consolidation: transitions run to Running.
+    /// The only production caller uses it to mark the dispatch as successful.
     /// </param>
     public async Task ExecuteDispatchLifecycleAsync(
         DispatchLifecycleContext ctx,
-        Func<WorkItemEntity, Task<(bool shouldContinue, Dictionary<string, string>? projectSecrets)>> prepareVariant,
         Func<WorkItemEntity, Task>? onDispatchSuccess,
-        CancellationToken ct,
-        Func<Guid, string, Task>? onFailure = null)
+        CancellationToken ct)
     {
         var db = ctx.Db;
         var item = ctx.Item;
@@ -124,9 +116,10 @@ internal sealed class DispatchLifecycleService : IDisposable
         if (isKiroAgent && claimedPvc is null)
             return;
 
-        // Load full WorkItem and run variant-specific preparation.
+        // Load the full WorkItem and its project secrets. A throwing secret load releases the
+        // claimed PVC like any other failure before the Job exists.
         WorkItemEntity? workItem;
-        (bool shouldProceed, Dictionary<string, string>? projectSecrets) prepareResult;
+        Dictionary<string, string>? projectSecrets = null;
         try
         {
             workItem = await db.WorkItems.FindAsync([item.Id], ct);
@@ -138,19 +131,13 @@ internal sealed class DispatchLifecycleService : IDisposable
                 return;
             }
 
-            // Variant-specific preparation (may mutate workItem, load secrets, or signal abort)
-            prepareResult = await prepareVariant(workItem);
+            if (workItem.ProjectId.HasValue)
+                projectSecrets = await LoadProjectSecretsAsync(db, workItem.ProjectId.Value.ToString(), ct);
         }
         catch
         {
             ReleaseClaimedPvc(claimedPvc, availablePvcs);
             throw;
-        }
-        var (shouldProceed, projectSecrets) = prepareResult;
-        if (!shouldProceed)
-        {
-            ReleaseClaimedPvc(claimedPvc, availablePvcs);
-            return;
         }
 
         // Pre-write K8sJobName to WorkItem BEFORE K8s API call.
@@ -158,8 +145,7 @@ internal sealed class DispatchLifecycleService : IDisposable
         // in FinalizeDispatchAsync (see below) so that a Pending WorkItem never holds a
         // non-null ClaimedPvcName in the database. Pre-writing ClaimedPvcName would pin the
         // item to a specific PVC for its entire queue lifetime, causing starvation if that
-        // PVC stays busy. EF change tracking also persists any entity mutations from
-        // prepareVariant (e.g., Payload).
+        // PVC stays busy.
         workItem.K8sJobName = jobName;
 
         try
@@ -179,7 +165,7 @@ internal sealed class DispatchLifecycleService : IDisposable
         }
 
         // Create K8s Job via JobSpecBuilder, together with its agent key Secret
-        var (jobCreated, jobUid) = await CreateK8sJobAsync(db, new K8sJobCreationContext(item, workItem, template, jobName, claimedPvc, availablePvcs, projectSecrets, logPrefix, onFailure), ct);
+        var (jobCreated, jobUid) = await CreateK8sJobAsync(db, new K8sJobCreationContext(item, workItem, template, jobName, claimedPvc, availablePvcs, projectSecrets, logPrefix), ct);
         if (!jobCreated)
             return;
 
@@ -349,8 +335,7 @@ internal sealed class DispatchLifecycleService : IDisposable
         string? ClaimedPvc,
         List<string> AvailablePvcs,
         Dictionary<string, string>? ProjectSecrets,
-        string LogPrefix,
-        Func<Guid, string, Task>? OnFailure);
+        string LogPrefix);
 
     /// <summary>
     /// Creates a K8s Job via JobSpecBuilder, then the Job's agent key Secret
@@ -449,8 +434,8 @@ internal sealed class DispatchLifecycleService : IDisposable
     }
 
     /// <summary>
-    /// Releases the claimed PVC, fails the WorkItem and invokes the caller's failure callback after
-    /// the Job or its agent key Secret could not be created.
+    /// Releases the claimed PVC and fails the WorkItem after the Job or its agent key Secret
+    /// could not be created.
     /// </summary>
     private async Task HandleJobCreationFailureAsync(
         PipelineDbContext db, K8sJobCreationContext ctx, string reason, CancellationToken ct)
@@ -471,8 +456,6 @@ internal sealed class DispatchLifecycleService : IDisposable
                 "DispatchLifecycleService: FailWorkItemAsync threw for WorkItem {WorkItemId} after K8s Job creation failure — item remains Pending for reconciliation",
                 ctx.Item.Id);
         }
-        if (ctx.OnFailure is not null)
-            await ctx.OnFailure(ctx.Item.Id, reason);
     }
 
     /// <summary>

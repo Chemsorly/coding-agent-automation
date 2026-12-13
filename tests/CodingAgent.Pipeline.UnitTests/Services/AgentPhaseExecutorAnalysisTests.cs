@@ -970,8 +970,106 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
         call.Should().Be(4, "the rate-limited review is sent again, and its findings still trigger the refinement");
         _run.Metrics.PhaseBreakdown["analysis"].SessionCount.Should().Be(4,
             "the analysis, both attempts of the review and the refinement are monitored sessions of the analysis phase");
+        _run.Metrics.PhaseBreakdown["analysis"].Tokens.Should().Be(450,
+            "the analysis (150), the retried review (150) and the refinement (150) are all recorded under the analysis phase");
+        _run.Metrics.PhaseBreakdown["analysis"].Cost.Should().Be(1.35m,
+            "the analysis (1.00), the review (0.25) and the refinement (0.10) are all recorded under the analysis phase");
         _run.TotalCost.Should().Be(1.35m,
             because: "the run cost is the analysis (1.00) plus the review (0.25) and the refinement (0.10)");
+    }
+
+    [Fact]
+    public async Task BuildReviewExecuteAgent_ReviewAndRefinement_RecordSessionsUnderTheirOwnPhases()
+    {
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+        var options = new AdversarialReviewAgentOptions(
+            "review agent", "refinement agent", "factory_review", "factory_refinement");
+        var executeAgent = AgentPhaseExecutor.BuildReviewExecuteAgent(
+            _mockAgent.Object, _run, _config, _mockCallbacks.Object, null, _mockLogger.Object, options);
+        var request = new AgentRequest { Prompt = "prompt", WorkspacePath = _workspacePath, Timeout = _config.AgentTimeout };
+
+        var review = await executeAgent(request, AdversarialReviewCall.Review, CancellationToken.None);
+        var refinement = await executeAgent(request, AdversarialReviewCall.Refinement, CancellationToken.None);
+
+        review.ExitCode.Should().Be(0);
+        refinement.ExitCode.Should().Be(0);
+        _run.Metrics.PhaseBreakdown.Should().ContainKeys("factory_review", "factory_refinement");
+        _run.Metrics.PhaseBreakdown["factory_review"].SessionCount.Should().Be(1,
+            "the review call is monitored under its own phase key");
+        _run.Metrics.PhaseBreakdown["factory_refinement"].SessionCount.Should().Be(1,
+            "the refinement call is monitored under its own phase key");
+    }
+
+    [Fact]
+    public async Task BuildReviewExecuteAgent_ReviewAndRefinement_ReportUnderTheirOwnLabels()
+    {
+        // A provider that stays busy makes the stall monitor log the phase description it was built with,
+        // which is the only way the label reaches the outside once the delegate has been created.
+        var events = new List<Serilog.Events.LogEvent>();
+        using var logger = new Serilog.LoggerConfiguration().WriteTo.Sink(new ListSink(events)).CreateLogger();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult
+            {
+                ExitCode = 1,
+                OutputLines = Array.Empty<string>(),
+                ErrorCategory = AgentErrorCategory.ProviderRateLimit
+            });
+        var options = new AdversarialReviewAgentOptions(
+            "Analysis review agent", "Analysis refinement agent", "analysis", "analysis");
+        var executeAgent = AgentPhaseExecutor.BuildReviewExecuteAgent(
+            _mockAgent.Object, _run, _config with { TransientRetryDelay = TimeSpan.Zero },
+            _mockCallbacks.Object, null, logger, options);
+        var request = new AgentRequest { Prompt = "prompt", WorkspacePath = _workspacePath, Timeout = _config.AgentTimeout };
+
+        await executeAgent(request, AdversarialReviewCall.Review, CancellationToken.None);
+        await executeAgent(request, AdversarialReviewCall.Refinement, CancellationToken.None);
+
+        events.Should().Contain(
+            e => e.RenderMessage().Contains("Analysis review agent", StringComparison.Ordinal),
+            "the review call is monitored under the review label, not the refinement label");
+        events.Should().Contain(
+            e => e.RenderMessage().Contains("Analysis refinement agent", StringComparison.Ordinal),
+            "the refinement call is monitored under the refinement label, not the review label");
+    }
+
+    [Fact]
+    public async Task Analysis_ReviewWithoutRefinement_DoesNotReReadTheAnalysisFile()
+    {
+        var analysisFilePath = Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisFilePath);
+        var reviewFilePath = Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisReviewFilePath);
+        var originalAnalysis = new string('a', PipelineConstants.MinAnalysisLength + 100);
+        var rewrittenAnalysis = new string('b', PipelineConstants.MinAnalysisLength + 100);
+        var call = 0;
+        _mockAgent.Setup(a => a.GetLatestSessionIdAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("generator-session");
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(() =>
+            {
+                switch (++call)
+                {
+                    case 1: // the analysis
+                        WriteValidAnalysisFiles();
+                        File.WriteAllText(analysisFilePath, originalAnalysis);
+                        break;
+                    default: // the review finds only a suggestion, so no refinement runs
+                        File.WriteAllText(reviewFilePath, "[SUGGESTION] Minor wording improvement.");
+                        File.WriteAllText(analysisFilePath, rewrittenAnalysis);
+                        break;
+                }
+                return new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() };
+            });
+        var context = BuildContext() with
+        {
+            Config = _config with { AnalysisReviewEnabled = true, TransientRetryDelay = TimeSpan.Zero }
+        };
+
+        var result = await _executor.ExecuteAnalysisPhaseAsync(context, Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+        result.Should().BeTrue();
+        call.Should().Be(2, "a review that finds no critical or warning issue must not dispatch a refinement");
+        _run.AnalysisContent.Should().Be(originalAnalysis,
+            "without a refinement there is nothing to re-read, so the reviewed analysis stays current");
     }
 
     // --- ReadAssessmentAsync error paths ---
@@ -1251,5 +1349,10 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
         File.WriteAllText(
             Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisAssessmentFilePath),
             JsonSerializer.Serialize(assessment));
+    }
+
+    private sealed class ListSink(List<Serilog.Events.LogEvent> events) : Serilog.Core.ILogEventSink
+    {
+        public void Emit(Serilog.Events.LogEvent logEvent) => events.Add(logEvent);
     }
 }
