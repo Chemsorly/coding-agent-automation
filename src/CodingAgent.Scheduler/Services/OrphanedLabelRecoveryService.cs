@@ -412,9 +412,10 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
 
         if (latest?.Status == WorkItemStatus.Succeeded)
         {
-            var label = latest.FinalLabel is not null && AgentLabels.SwapTargets.Contains(latest.FinalLabel)
-                ? latest.FinalLabel
-                : AgentLabels.Done;
+            // ResolveAgentLabel uses the same swap-target allow-list as every other completion
+            // path (agent:generated is rejected) and falls back to agent:done for Succeeded.
+            var label = CompletionOutcomeResolver.ResolveAgentLabel(
+                WorkItemStatus.Succeeded, latest.FinalLabel) ?? AgentLabels.Done;
             _logger.Warning(
                 "Orphaned label recovery: issue {Identifier} on provider {ProviderId} has a Succeeded work item but no terminal label — swapping to {Label}",
                 issue.Identifier, providerConfigId, label);

@@ -582,6 +582,31 @@ public sealed class RunLifecycleManagerTests
     }
 
     [Fact]
+    public async Task CompleteRunAsync_GeneratedFinalLabel_FallsBackToAgentDone()
+    {
+        // agent:generated is a provenance label, not a pipeline status. A hub completion payload
+        // with that FinalLabel reaches run.FinalLabel via JobCompletionMapper.Apply unchecked; the
+        // label swap must apply agent:done instead of stripping every status label and writing the
+        // provenance label.
+        var run = CreateRun("run-generated-label", PipelineRunType.Implementation);
+        run.CurrentStep = PipelineStep.Completed;
+        run.FinalLabel = AgentLabels.Generated;
+        _runService.AddRun(run);
+
+        await _sut.CompleteRunAsync("run-generated-label", WorkItemStatus.Succeeded);
+
+        _mockLabelService.Verify(l => l.SwapLabelAsync(
+            "ip-1", "org/repo#1", AgentLabels.Done, LabelTargetKind.Issue,
+            It.IsAny<CancellationToken>()), Times.Once,
+            "a generated FinalLabel must fall back to the Succeeded outcome label");
+
+        _mockLabelService.Verify(l => l.SwapLabelAsync(
+            It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), AgentLabels.Generated,
+            It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()), Times.Never,
+            "agent:generated must never be applied as a swap target");
+    }
+
+    [Fact]
     public async Task CompleteRunAsync_ReviewRun_SwapsLabelViaRepoProviderAndPullRequestTarget()
     {
         // Review runs swap labels on the PR (via repo provider), not the issue.
@@ -804,6 +829,38 @@ public sealed class RunLifecycleManagerTests
         _mockLabelService.Verify(l => l.SwapLabelAsync(
             It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), AgentLabels.NeedsRefinement,
             It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task FailRunWithLabelAsync_WithGeneratedResolvedLabel_IgnoresItAndSwapsToAgentError()
+    {
+        // agent:generated is a provenance label and must not be recorded as the run's FinalLabel
+        // or applied as a status label. The swap result is agent:error either way (the resolver
+        // rejects generated), so the assertion on run.FinalLabel is what proves the L104 guard
+        // was narrowed from AgentLabels.All to AgentLabels.SwapTargets.
+        var run = CreateRun("run-generated-fail", PipelineRunType.Implementation);
+        _runService.AddRun(run);
+
+        var result = await _sut.FailRunWithLabelAsync(
+            "run-generated-fail",
+            "Failure with a generated label",
+            AgentLabels.Generated);
+
+        result.Should().NotBeNull();
+        result!.FinalLabel.Should().NotBe(AgentLabels.Generated,
+            "a provenance label must not be recorded as the run's final label");
+        result.FinalLabel.Should().BeNull(
+            "the rejected resolvedFinalLabel must be ignored rather than stored");
+
+        _mockLabelService.Verify(l => l.SwapLabelAsync(
+            "ip-1", "org/repo#1", AgentLabels.Error, LabelTargetKind.Issue,
+            It.IsAny<CancellationToken>()), Times.Once,
+            "a rejected resolvedFinalLabel must fall back to agent:error");
+
+        _mockLabelService.Verify(l => l.SwapLabelAsync(
+            It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), AgentLabels.Generated,
+            It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()), Times.Never,
+            "agent:generated must never be applied as a swap target");
     }
 
     [Fact]

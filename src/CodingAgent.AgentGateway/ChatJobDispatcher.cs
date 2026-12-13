@@ -59,7 +59,6 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
     private readonly TimeProvider _timeProvider;
 
     private const string TagAgentSelector = "agent_selector";
-    private const string LabelChatSessionId = "caa/chat-session-id";
     private const string TagOutcome = "outcome";
 
     // ── Minimal session tracking ──────────────────────────────────────────────
@@ -292,7 +291,7 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
     private static (string normalized, string selectorLabelValue) NormalizeSelector(string agentSelector)
     {
         var normalized = JobTemplateStore.NormalizeLabels(agentSelector);
-        var selectorLabelValue = normalized.Replace(',', '_');
+        var selectorLabelValue = AgentJobSnapshot.SelectorLabelValue(normalized);
 
         if (!K8sLabelValuePattern().IsMatch(selectorLabelValue))
             throw new ArgumentException(
@@ -366,8 +365,8 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
                 _logger.Warning("ChatJobDispatcher: invalid effort value rejected: {Effort}", LogSanitizer.SanitizeForLog(effort));
         }
 
-        job.Metadata.Labels[LabelChatSessionId] = dispatchId.ToString();
-        job.Metadata.Labels["caa/chat-selector"] = selectorLabelValue;
+        job.Metadata.Labels[AgentJobSnapshot.ChatSessionIdLabel] = dispatchId.ToString();
+        job.Metadata.Labels[AgentJobSnapshot.ChatSelectorLabel] = selectorLabelValue;
         if (claimedPvc is not null)
             job.Metadata.Labels["caa/claimed-pvc"] = claimedPvc;
 
@@ -529,7 +528,7 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
                 watcherCts.Token),
             CancellationToken.None);
 
-        var selectorTag = new KeyValuePair<string, object?>(TagAgentSelector, identity.NormalizedSelector.Replace(',', '_'));
+        var selectorTag = new KeyValuePair<string, object?>(TagAgentSelector, AgentJobSnapshot.SelectorLabelValue(identity.NormalizedSelector));
         ChatTelemetry.SessionsActive.Add(1, selectorTag);
         if (identity.ClaimedPvc is not null)
             ChatTelemetry.PvcUtilization.Add(1, new KeyValuePair<string, object?>("pool", identity.PoolName ?? "unknown"));
@@ -647,7 +646,7 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
 
         foreach (var (_, entry) in entries)
         {
-            var selectorEncoded = entry.NormalizedSelector.Replace(',', '_');
+            var selectorEncoded = AgentJobSnapshot.SelectorLabelValue(entry.NormalizedSelector);
             CleanupSession(entry.AgentId, entry, selectorEncoded, "shutdown");
         }
     }
@@ -752,7 +751,7 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
             "ChatJobDispatcher: force delete", CancellationToken.None);
 
         // Record force-delete telemetry (incremented once per force-delete, not per cleanup path).
-        var selectorEncoded = entry.NormalizedSelector.Replace(',', '_');
+        var selectorEncoded = AgentJobSnapshot.SelectorLabelValue(entry.NormalizedSelector);
         ChatTelemetry.PodForceTerminations.Add(1,
             new KeyValuePair<string, object?>(TagAgentSelector, selectorEncoded));
 
