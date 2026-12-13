@@ -498,6 +498,47 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
     }
 
     [Fact]
+    public async Task WhenOrchestratorCancelledDuringSecondAgent_OCEPropagatesAndKeepsOnlyTheAgentsThatRan()
+    {
+        // Cancelling OrchestratorCts while AgentB runs must break out of the loop through the orchestrator
+        // catch: the OCE propagates (it is not swallowed by the generic iteration catch) and CodeReviewAgentsRun
+        // records only the agents that returned. Agents are added after their call (CodeReviewOrchestrator L497-498),
+        // so the agent running at the cancel is not in the list.
+        using var orchestratorCts = new CancellationTokenSource();
+        using var agentCallCts = CancellationTokenSource.CreateLinkedTokenSource(orchestratorCts.Token);
+
+        var prompts = new List<string>();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Returns<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+            {
+                prompts.Add(req.Prompt);
+                if (req.Prompt.Contains("Review as AgentB"))
+                {
+                    orchestratorCts.Cancel(); // cancel while AgentB's call runs
+                    throw new OperationCanceledException(agentCallCts.Token);
+                }
+                return Task.FromResult(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+            });
+
+        var config = _config with { CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = null } };
+        var context = BuildContext(config) with { OrchestratorCts = orchestratorCts };
+
+        // Act
+        var act = () => _executor.ExecuteCodeReviewAsync(context, agentCallCts.Token, CreateReviewers("AgentA", "AgentB"));
+
+        // Assert: the OCE reaches the caller. Deleting the orchestrator catch would let the generic iteration
+        // catch swallow it and the review would return normally.
+        await act.Should().ThrowAsync<OperationCanceledException>();
+
+        // Assert: exactly the agent that already returned is recorded (the catch assigns agentsRun before rethrowing).
+        _run.CodeReviewAgentsRun.Should().Equal("AgentA");
+
+        // The iteration never completed, and the loop threw before the caller's review-summary step.
+        _run.CodeReviewIterationsCompleted.Should().Be(0);
+        prompts.Should().NotContain(p => p.StartsWith(ReviewSummaryPromptStart));
+    }
+
+    [Fact]
     public async Task CodeReview_ParallelMode_IsolatesAgentFailures()
     {
         _mockAgent.SetupGet(a => a.SupportsParallelExecution).Returns(true);
@@ -1197,6 +1238,118 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
 
         // Assert: fix prompt dispatched (review + AC + fix + summary = 4 calls)
         _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Exactly(4));
+    }
+
+    [Fact]
+    public async Task CodeReview_AcceptanceCriteriaCheckThrows_ReviewCompletesWithoutInjection()
+    {
+        // The acceptance criteria agent crashes. The safe wrapper logs, returns null and lets the review
+        // continue: the previous report survives and no acceptance-criteria CRITICAL is injected.
+        var priorReport = new AcceptanceCriteriaReport
+        {
+            Criteria = [new CriterionResult { Criterion = "Feature works", Status = CriterionStatus.NonCompliant, Reasoning = "Not done" }],
+            Summary = "0 of 1 criteria addressed."
+        };
+        _run.AcceptanceCriteriaReport = priorReport;
+
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Returns<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+            {
+                if (req.Prompt.Contains(AgentWorkspacePaths.AcceptanceCriteriaFilePath))
+                    throw new InvalidOperationException("acceptance check crashed");
+                WriteFindingsFile("Correctness", "");
+                return Task.FromResult(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+            });
+
+        var config = _config with
+        {
+            AcceptanceCriteriaEnabled = true,
+            CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = "Fix the issues" }
+        };
+
+        // Act
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config), CancellationToken.None, CreateReviewers("Correctness"));
+
+        // Assert 1: the acceptance-criteria catch ran. A regression that let the crash escape would be absorbed
+        // by the iteration catch instead, which logs "code review iteration 1 failed" and skips the fix decision.
+        _mockLogger.Verify(
+            l => l.Warning(
+                It.Is<Exception>(e => e.Message == "acceptance check crashed"),
+                It.Is<string>(msg => msg.Contains("acceptance criteria check failed")),
+                It.IsAny<string>()),
+            Times.Once);
+        _run.ChatHistory.Should().NotContain(e => e.Content.Contains("Code review iteration 1 failed"));
+
+        // Assert 2: the iteration completed, the previous report is untouched and nothing was injected.
+        _run.AcceptanceCriteriaReport.Should().BeSameAs(priorReport);
+        _run.CodeReviewCriticalCount.Should().Be(0);
+        _run.CodeReviewIterationsCompleted.Should().Be(1);
+        File.Exists(Path.Combine(_workspacePath, AgentWorkspacePaths.ReviewFindingsFilePath))
+            .Should().BeFalse("no findings means no fix round is dispatched");
+
+        // Assert 3: the acceptance-criteria call was actually made — positive control for the branch above.
+        _mockAgent.Verify(
+            a => a.ExecuteAsync(
+                It.Is<AgentRequest>(r => r.Prompt.Contains(AgentWorkspacePaths.AcceptanceCriteriaFilePath)),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<string>?>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task CodeReview_AcceptanceCriteria_WithReviewerFindings_AppendsTheSeparator()
+    {
+        // A reviewer returns a WARNING and the AC report has a non-compliant criterion. The injected CRITICAL
+        // must be separated from the reviewer block by the AcceptanceCriteria header, in the consolidated
+        // findings file the fix prompt points the agent at.
+        var requests = new List<AgentRequest>();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Returns<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+            {
+                requests.Add(req);
+                if (req.Prompt.Contains("Review as Correctness"))
+                {
+                    WriteFindingsFile("Correctness", "[WARNING] Minor style issue");
+                }
+                else if (req.Prompt.Contains(AgentWorkspacePaths.AcceptanceCriteriaFilePath))
+                {
+                    WriteAcceptanceCriteriaJson("""
+                    {
+                        "criteria": [
+                            { "criterion": "Feature works", "status": "non_compliant", "reasoning": "Not done" }
+                        ],
+                        "summary": "0 of 1 criteria addressed."
+                    }
+                    """);
+                }
+                return Task.FromResult(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+            });
+
+        var config = _config with
+        {
+            AcceptanceCriteriaEnabled = true,
+            CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = "Fix the issues" }
+        };
+
+        // Act
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config), CancellationToken.None, CreateReviewers("Correctness"));
+
+        // Assert: the AC block sits after the reviewer findings and appears exactly once.
+        var written = File.ReadAllText(Path.Combine(_workspacePath, AgentWorkspacePaths.ReviewFindingsFilePath));
+        const string separator = "--- Agent: AcceptanceCriteria ---";
+        var warningAt = written.IndexOf("[WARNING] Minor style issue", StringComparison.Ordinal);
+        var separatorAt = written.IndexOf(separator, StringComparison.Ordinal);
+        var criticalAt = written.IndexOf("[CRITICAL] — Acceptance criterion not met: \"Feature works\". Not done", StringComparison.Ordinal);
+        warningAt.Should().BeGreaterThanOrEqualTo(0);
+        separatorAt.Should().BeGreaterThan(warningAt);
+        criticalAt.Should().BeGreaterThan(separatorAt);
+        written.Split(separator, StringSplitOptions.None).Should().HaveCount(2);
+
+        // Assert: the fix round ran with the prompt that points at that file, and the counts match the findings.
+        requests.Should().ContainSingle(r => r.Prompt == PromptBuilder.BuildFixPrompt(config.CodeReview.FixPrompt!));
+        _run.CodeReviewCriticalCount.Should().Be(1);
+        _run.CodeReviewWarningCount.Should().Be(1);
+        _run.CodeReviewIterationsCompleted.Should().Be(1);
     }
 
     [Fact]
