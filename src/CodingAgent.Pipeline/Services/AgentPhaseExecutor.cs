@@ -182,4 +182,66 @@ public partial class AgentPhaseExecutor : IAgentPhaseExecutor
                 Stage = phase,
                 Result = kind
             });
+
+    /// <summary>
+    /// Builds the <c>ExecuteAgent</c> delegate every reviewed phase passes to
+    /// <see cref="AdversarialReviewHelper.ExecuteReviewAsync"/>: the review and refinement calls run through
+    /// <see cref="AgentStallMonitor"/> with their own human-readable label and phase key, so they get the
+    /// provider retry, stall monitoring and per-phase session accounting.
+    /// </summary>
+    internal static Func<AgentRequest, AdversarialReviewCall, CancellationToken, Task<AgentResult>>
+        BuildReviewExecuteAgent(
+            IAgentProvider agentProvider,
+            PipelineRun run,
+            PipelineConfiguration config,
+            IPipelineCallbacks callbacks,
+            Action<PipelineRunEventReport>? reportPipelineRunEvent,
+            Serilog.ILogger logger,
+            AdversarialReviewAgentOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(agentProvider);
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(callbacks);
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(options);
+
+        return (request, call, callToken) => AgentStallMonitor.ExecuteWithMonitoringAsync(
+            new AgentMonitorContext(agentProvider, run, config,
+                call == AdversarialReviewCall.Review ? options.ReviewLabel : options.RefinementLabel,
+                callbacks.NotifyChange, logger),
+            request,
+            callbacks.EmitOutputLine,
+            reportStallEvent: BuildStallEventReporter(reportPipelineRunEvent),
+            phase: call == AdversarialReviewCall.Review ? options.ReviewPhase : options.RefinementPhase,
+            ct: callToken);
+    }
+
+    /// <summary>
+    /// Counts the review and refinement agent calls toward the run's token usage and cost, each under
+    /// its own phase key. Uses the <see cref="AgentResult"/> overload so cost, tool calls, rate limits
+    /// and context-only usage are recorded too.
+    /// </summary>
+    internal static void AccumulateReviewTokenUsage(
+        PipelineRun run,
+        AdversarialReviewResult result,
+        AdversarialReviewAgentOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(options);
+
+        run.AccumulateTokenUsage(result.ReviewAgentResult, phase: options.ReviewPhase);
+        run.AccumulateTokenUsage(result.RefinementAgentResult, phase: options.RefinementPhase);
+    }
 }
+
+/// <summary>
+/// The labels and phase keys of the two agent calls an adversarial review pass makes. The phase keys
+/// are also the keys the calls' token usage and session counts are recorded under.
+/// </summary>
+internal sealed record AdversarialReviewAgentOptions(
+    string ReviewLabel,
+    string RefinementLabel,
+    string ReviewPhase,
+    string RefinementPhase);

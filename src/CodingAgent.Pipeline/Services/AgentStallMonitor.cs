@@ -150,11 +150,6 @@ internal static class AgentStallMonitor
         }
         catch (Exception ex)
         {
-            // TODO: Passing ct here resolves to RecordError(Exception, TagList) with the token
-            // implicitly converted to an ActivityTagsCollection. If ct is already cancelled when
-            // the provider throws a non-cancellation exception, the span may receive an incorrect
-            // cancelled status instead of an error tag. Consider passing escaped: false (or no
-            // second argument) to unconditionally record the error status.
             sessionSpan?.RecordError(ex, ct);
             throw;
         }

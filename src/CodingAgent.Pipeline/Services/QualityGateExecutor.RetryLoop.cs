@@ -66,11 +66,6 @@ public partial class QualityGateExecutor
         }
         catch (Exception ex)
         {
-            // NOTE (issue #3243): The guard only checks Failed and Cancelled. Other terminal states
-            // (e.g. ConflictRestart) are not included. If a future inner call sets CurrentStep to
-            // another terminal value and then throws a non-OCE exception, FinalizeRunAsync will
-            // still be re-entered. Consider extending the guard to cover all terminal states, or
-            // replace the explicit list with a helper method like run.IsTerminal().
             if (run.CurrentStep.IsTerminal()) return;
             _logger.Error(ex, "Pipeline {RunId} quality gate validation failed", run.RunId);
             run.FailureReason = $"Quality gate validation error: {ex.Message}";
