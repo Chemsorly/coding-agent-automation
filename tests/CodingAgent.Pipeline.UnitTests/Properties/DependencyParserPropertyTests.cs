@@ -160,4 +160,31 @@ public class DependencyParserPropertyTests
             result.OfType<NumberRef>().Should().Contain(nr => nr.Number == 42,
                 "numeric refs alongside alpha refs must still be parsed");
     }
+
+    /// <summary>
+    /// A dependency phrase inside a Markdown code span, fenced block or blockquote line is not
+    /// a dependency, while the same plain-text line still is (issue #4551).
+    /// </summary>
+    [Property(MaxTest = 20)]
+    public Property Parse_CodeWrappedDependency_ProducesNoReferences()
+    {
+        var gen =
+            from keyword in Gen.Elements("Blocked by", "Depends on", "Requires", "After")
+            from number in Gen.Choose(1, 9999)
+            select (keyword, number);
+
+        return Prop.ForAll(gen.ToArbitrary(), pair =>
+        {
+            var line = $"{pair.Item1} #{pair.Item2}";
+
+            DependencyParser.Parse(line).Should().ContainSingle(
+                $"the plain line [{line}] must still be a real dependency");
+            DependencyParser.Parse($"`{line}`").Should().BeEmpty(
+                $"an inline code span must hide [{line}]");
+            DependencyParser.Parse($"```\n{line}\n```").Should().BeEmpty(
+                $"a fenced block must hide [{line}]");
+            DependencyParser.Parse($"> {line}").Should().BeEmpty(
+                $"a blockquote line must hide [{line}]");
+        });
+    }
 }

@@ -417,6 +417,16 @@ public class ConsolidationPromptBuilderRefactoringTests
     }
 
     [Fact]
+    public void BuildRefactoringAggregationPrompt_RequiresDependencyExamplesInCodeWithPlaceholders()
+    {
+        var result = ConsolidationPromptBuilder.BuildRefactoringAggregationPrompt();
+
+        result.Should().Contain("must be written inside an inline code span or fenced code block")
+            .And.Contain("placeholder such as `<url>` or `<n>`")
+            .And.Contain("Never write such an example in plain prose");
+    }
+
+    [Fact]
     public void BuildRefactoringAggregationPrompt_WritesAnalysisLogToConstantPath()
     {
         var result = ConsolidationPromptBuilder.BuildRefactoringAggregationPrompt();

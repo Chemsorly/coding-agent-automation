@@ -209,7 +209,17 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             //    connect: the prompt starts the agent at once, and events sent before the stream connects are lost.
             var sseCts = new CancellationTokenSource();
             var sseTask = ConnectAndProcessSseAsync(sessionId, onOutputLine, sseCts.Token, sseState);
-            await sseState.WaitConnectedAsync(SseConnectWait, sseTask, ct);
+            try
+            {
+                await sseState.WaitConnectedAsync(SseConnectWait, sseTask, ct);
+            }
+            catch
+            {
+                // Every exit after the reader starts must tear it down: sseCts is not linked to ct, so a
+                // cancelled connect wait would otherwise leave GET /api/event open.
+                await TearDownSseAsync(sseCts, sseTask);
+                throw;
+            }
 
             // 3. Send the prompt and wait until the session and its background jobs have settled.
             AgentResult result;
@@ -238,6 +248,9 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             }
             catch (HttpRequestException ex)
             {
+                // The prompt is queued before it is waited for: a transport or 5xx failure here leaves the
+                // session and its subagents running, for the same reason as the cancellation arm above.
+                await StopSessionTreeAsync(sessionId);
                 result = new AgentResult
                 {
                     ExitCode = ExitCodes.GeneralFailure,
@@ -246,6 +259,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             }
             catch (Exception ex)
             {
+                await StopSessionTreeAsync(sessionId);
                 result = new AgentResult
                 {
                     ExitCode = ExitCodes.GeneralFailure,

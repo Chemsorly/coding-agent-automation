@@ -91,6 +91,8 @@ public static class TriagePromptBuilder
             s.AppendLine("- **## Before You Start** — how to check that the problem still exists; report `wont_do` if it no longer does");
             s.AppendLine("- **## Suggested Approach** — one concrete change");
             s.AppendLine("- **## Acceptance Criteria** — checkboxes; when you reproduced the problem, the reproduction passing is one of them");
+            s.AppendLine();
+            s.AppendLine(PromptBuilder.IssueBodyDependencyExampleRule);
         });
 
         PromptBuilder.AppendSection(sb, "## Output", s =>

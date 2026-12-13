@@ -178,11 +178,11 @@ public class QualityGateExecutorConflictRestartPreRetryTests
             Times.Never,
             "Fix agent must not be invoked — ConflictRestart must prevent RunRetryLoopAsync from being entered");
 
-        // FinalizeRunAsync must not be re-entered — the run is already finalized as ConflictRestart.
+        // RunFailure.FailAsync must not be re-entered — the run is already finalized as ConflictRestart.
         _mockIssueOps.Verify(
             o => o.SwapLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never,
-            "SwapLabelAsync must not be called — FinalizeRunAsync must not be entered after ConflictRestart");
+            "SwapLabelAsync must not be called — the terminal helper must not run after ConflictRestart");
     }
 
     // ── Test 3 (No-finalize guard): FinalizePullRequest must not be called ───────────────────

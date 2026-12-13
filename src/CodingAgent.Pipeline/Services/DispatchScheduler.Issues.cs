@@ -153,12 +153,19 @@ internal sealed partial class DispatchScheduler
         }
 
         // Issue numbers are unique only within a tracker, so each tracker keeps its own cache:
-        // "#12 is closed" in one tracker says nothing about #12 in another.
-        if (!cycleStateCaches.TryGetValue(template.IssueProviderId, out var trackerStateCache))
-            cycleStateCaches[template.IssueProviderId] = trackerStateCache = new Dictionary<int, bool>();
+        // "#12 is closed" in one tracker says nothing about #12 in another. The checker creates
+        // the buckets lazily for the default provider and any URL-matched provider.
+        var routing = new DependencyRoutingContext
+        {
+            DefaultProvider = provider,
+            DefaultProviderId = template.IssueProviderId,
+            AllProviders = _cacheManager.IssueProviders,
+            ProviderUrlPrefixes = _cacheManager.IssueProviderUrlPrefixes,
+            StateCaches = cycleStateCaches,
+        };
 
         var depResult = await _eligibilityEvaluator.EvaluateDependencyAsync(
-            candidate.Identifier, candidate.Description, provider, trackerStateCache, _dependencyChecker, ct);
+            candidate.Identifier, candidate.Description, routing, _dependencyChecker, ct);
         if (!depResult.IsEligible)
         {
             // TODO: [WARNING] The structured log property {BlockedBy} is now bound to depResult.Reason

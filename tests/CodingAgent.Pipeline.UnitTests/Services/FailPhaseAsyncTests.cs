@@ -8,8 +8,8 @@ using KiroCliLib.Core;
 namespace CodingAgent.Pipeline.UnitTests;
 
 /// <summary>
-/// Unit tests for <see cref="AgentPhaseExecutor.FailPhaseAsync"/> (private helper).
-/// Tested indirectly via <see cref="AgentPhaseExecutor.ExecuteCodeGenerationAsync"/>
+/// Unit tests for the terminal failure sequence that <see cref="RunFailure.FailAsync"/> owns, exercised
+/// indirectly via <see cref="AgentPhaseExecutor.ExecuteCodeGenerationAsync"/>
 /// by triggering a timeout exit code from the agent provider.
 /// Validates: Requirements 27.3
 /// </summary>

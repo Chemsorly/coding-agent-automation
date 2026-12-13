@@ -143,22 +143,24 @@ public sealed class DispatchEligibilityEvaluator
     /// </summary>
     /// <param name="identifier">The issue's own identifier (for self-reference filtering).</param>
     /// <param name="issueBody">The issue body text containing dependency references.</param>
-    /// <param name="provider">Provider to check referenced issue states.</param>
-    /// <param name="stateCache">Shared cache for issue state lookups within a poll cycle.</param>
+    /// <param name="routing">
+    /// Default provider and ID, all cached providers with their URL prefixes, and the per-provider
+    /// state caches for this poll cycle. Supplying the full context lets URL dependencies resolve
+    /// to the tracker that owns them instead of blocking forever.
+    /// </param>
     /// <param name="checker">The dependency checker implementation.</param>
     /// <param name="ct">Cancellation token.</param>
     public async Task<DispatchEligibilityResult> EvaluateDependencyAsync( // NOSONAR S2325 — instance API: callers and tests use an instance
         IssueIdentifier identifier,
         string? issueBody,
-        IIssueProvider provider,
-        Dictionary<int, bool> stateCache,
+        DependencyRoutingContext routing,
         IDependencyChecker checker,
         CancellationToken ct)
     {
-        // NOTE (issue #3345): provider, checker, and stateCache have no null guards. A null argument would
-        // cause a NullReferenceException inside checker.CheckAsync rather than at the guard boundary.
-        // Add ArgumentNullException.ThrowIfNull(provider), ThrowIfNull(checker), ThrowIfNull(stateCache).
-        var depResult = await checker.CheckAsync(identifier, issueBody, provider, stateCache, ct);
+        ArgumentNullException.ThrowIfNull(routing);
+        ArgumentNullException.ThrowIfNull(checker);
+
+        var depResult = await checker.CheckAsync(identifier, issueBody, routing, ct);
         if (!depResult.IsReady)
             return DispatchEligibilityResult.BlockedByDependency(depResult.BlockedBy);
         return DispatchEligibilityResult.Eligible();
