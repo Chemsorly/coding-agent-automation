@@ -8,6 +8,7 @@ using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Web.TestUtilities;
 using k8s.Autorest;
 using k8s.Models;
 using Microsoft.EntityFrameworkCore;
@@ -129,7 +130,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
         var service = CreateServiceWithApiKey(k8sMock.Object, masterKey);
         using var _ = service;
 
-        await RunDispatchAsync(entity, service, projectSecrets: null);
+        await RunDispatchAsync(entity, service);
 
         // Assert: a Secret was created
         capturedSecret.Should().NotBeNull("per-job key Secret must be created when AgentApiKeyValue is set");
@@ -171,7 +172,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
         var service = CreateServiceWithApiKey(k8sMock.Object, agentApiKeyValue: ""); // no master key
         using var _ = service;
 
-        await RunDispatchAsync(entity, service, projectSecrets: null);
+        await RunDispatchAsync(entity, service);
 
         k8sMock.Verify(
             k => k.CreateJobAsync(It.IsAny<V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
@@ -206,7 +207,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
         var service = CreateServiceWithApiKey(k8sMock.Object, "super-secret-master");
         using var _ = service;
 
-        await RunDispatchAsync(entity, service, projectSecrets: null);
+        await RunDispatchAsync(entity, service);
 
         k8sMock.Verify(k => k.DeleteJobAsync(expectedJobName, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once,
             "a Job whose agent key could not be issued must be deleted");
@@ -237,7 +238,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
         var service = CreateServiceWithApiKey(k8sMock.Object, "super-secret-master");
         using var _ = service;
 
-        await RunDispatchAsync(entity, service, projectSecrets: null);
+        await RunDispatchAsync(entity, service);
 
         k8sMock.Verify(k => k.DeleteJobAsync(expectedJobName, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once,
             "a Job whose agent key could not be issued must be deleted");
@@ -273,7 +274,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
         var service = CreateServiceWithApiKey(k8sMock.Object, "super-secret-master");
         using var _ = service;
 
-        await RunDispatchAsync(entity, service, projectSecrets: null);
+        await RunDispatchAsync(entity, service);
 
         k8sMock.Verify(k => k.DeleteSecretAsync(secretName, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
         var secretCreates = k8sMock.Invocations
@@ -293,8 +294,9 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
     public async Task WhenBothKeyAndProjectSecretNeeded_BothSecretsAreCreated()
     {
         const string masterKey = "super-secret-master";
-        var entity = await SeedPendingWorkItemAsync();
         var projectSecrets = new Dictionary<string, string> { ["DB_PASS"] = "secret-value" };
+        var projectId = await ProjectTestData.SeedProjectWithSecretsAsync(_dbFactory, projectSecrets);
+        var entity = await SeedPendingWorkItemAsync(projectId);
 
         var k8sMock = new Mock<IKubernetesJobClient>(MockBehavior.Strict);
         k8sMock.Setup(k => k.CreateJobAsync(It.IsAny<V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -310,18 +312,21 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
         var service = CreateServiceWithApiKey(k8sMock.Object, masterKey);
         using var _ = service;
 
-        await RunDispatchAsync(entity, service, projectSecrets);
+        await RunDispatchAsync(entity, service);
 
         capturedSecrets.Should().HaveCount(2, "both per-job key and project-secrets Secrets must be created");
 
         var expectedJobName = DispatchLifecycleService.GenerateJobName(entity.Id);
         capturedSecrets.Should().Contain(s => s.Metadata.Name == $"caa-key-{expectedJobName}",
             "per-job key Secret must be one of the created Secrets");
-        // TODO: Also assert that the second Secret follows the project-secrets naming convention
-        // (e.g. capturedSecrets.Should().Contain(s => s.Metadata.Name.StartsWith("caa-secrets-")))
-        // and that it contains the expected project secret data (e.g. "DB_PASS" key). Without this,
-        // the test would pass even if two per-job key Secrets were created with duplicate names,
-        // or if the project-secrets Secret was malformed or missing its data keys.
+
+        var projectSecret = capturedSecrets.Single(
+            s => s.Metadata.Name.StartsWith("caa-secrets-", StringComparison.Ordinal));
+        projectSecret.Metadata.Name.Should().Be(
+            $"caa-secrets-{entity.Id.ToString("N")[..8]}",
+            "the project-secrets Secret must follow the caa-secrets-{{shortId}} convention");
+        projectSecret.StringData["DB_PASS"].Should().Be("secret-value",
+            "the project's secrets must be written to the project-secrets Secret");
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────────────────────────────
@@ -349,7 +354,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
         return await db.WorkItems.AsNoTracking().SingleAsync(w => w.Id == id);
     }
 
-    private async Task<WorkItemEntity> SeedPendingWorkItemAsync()
+    private async Task<WorkItemEntity> SeedPendingWorkItemAsync(Guid? projectId = null)
     {
         var entity = new WorkItemEntity
         {
@@ -361,7 +366,8 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
             Status = WorkItemStatus.Pending,
             TimeoutSeconds = 3600,
             CreatedAt = DateTimeOffset.UtcNow,
-            Payload = "{}"
+            Payload = "{}",
+            ProjectId = projectId
         };
         await using var db = await _dbFactory.CreateDbContextAsync();
         db.WorkItems.Add(entity);
@@ -371,8 +377,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
 
     private async Task RunDispatchAsync(
         WorkItemEntity entity,
-        DispatchLifecycleService service,
-        Dictionary<string, string>? projectSecrets)
+        DispatchLifecycleService service)
     {
         await using var db = await _dbFactory.CreateDbContextAsync();
 
@@ -403,7 +408,6 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
 
         await service.ExecuteDispatchLifecycleAsync(
             ctx,
-            prepareVariant: _ => Task.FromResult((shouldContinue: true, projectSecrets)),
             onDispatchSuccess: null,
             CancellationToken.None);
     }
