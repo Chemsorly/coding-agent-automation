@@ -913,6 +913,19 @@ public class ClaudeCodeAgentProviderTests : IDisposable
     }
 
     [Fact]
+    public async Task DisposeAsync_ClearsTheWorkspacesMainSession()
+    {
+        var provider = CreateProvider();
+        _launcher.Enqueue(Init("s1"), Result("s1", 1, 1, 0, 0.01m, 1));
+        await provider.ExecuteAsync(Request(), CancellationToken.None);
+        (await provider.GetLatestSessionIdAsync(_workspace, CancellationToken.None)).Should().Be("s1");
+
+        await provider.DisposeAsync();
+
+        (await provider.GetLatestSessionIdAsync(_workspace, CancellationToken.None)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task ExecuteAsync_IsolatedCallAfterTheMainSession_DoesNotBecomeWhatUseResumeContinues()
     {
         // Analysis starts the main conversation, an isolated reviewer runs, then codegen resumes.
