@@ -11,7 +11,11 @@ namespace CodingAgent.Pipeline.Services.Steps;
 /// Only runs on Linux — skipped with a debug log on non-Linux orchestrators.
 /// Secrets from the repo config are injected as environment variables into each setup step process.
 /// </summary>
-public sealed class RunEnvironmentSetupStep : IPipelineStep
+/// <remarks>
+/// The agent-side counterpart, which additionally merges project-level secrets and populates
+/// <see cref="PipelineStepContext.InjectedSecrets"/>, is <c>CodingAgent.Agent.RunEnvironmentSetupStep</c>.
+/// </remarks>
+public sealed class OrchestratorEnvironmentSetupStep : IPipelineStep
 {
     public string StepName => "RunEnvironmentSetup";
 
