@@ -12,15 +12,14 @@ using ILogger = Serilog.ILogger;
 namespace CodingAgent.Pipeline.UnitTests.Services.Steps;
 
 /// <summary>
-/// Tests for the orchestrator-side <see cref="RunEnvironmentSetupStep"/>.
-/// Targets <c>src/CodingAgent.Pipeline/Services/Steps/RunEnvironmentSetupStep.cs</c> — NOT
-/// the same-named class in CodingAgent.Agent (which takes AgentJobState in its constructor).
+/// Tests for the orchestrator-side <see cref="OrchestratorEnvironmentSetupStep"/>.
+/// Targets <c>src/CodingAgent.Pipeline/Services/Steps/OrchestratorEnvironmentSetupStep.cs</c>.
 ///
-/// Tests (a), (b), (c) spawn real shell processes because <see cref="SetupCommandRunner"/> is
+/// Several tests spawn real shell processes because <see cref="SetupCommandRunner"/> is
 /// a static class with no injection seam. They are NOT tagged Integration so that they run
 /// during the SonarQube coverage phase (CI filters out the Integration category).
 /// </summary>
-public class RunEnvironmentSetupStepTests : IDisposable
+public class OrchestratorEnvironmentSetupStepTests : IDisposable
 {
     private readonly string _tempDir;
     private readonly Mock<IPipelineCallbacks> _callbacks = new();
@@ -29,7 +28,7 @@ public class RunEnvironmentSetupStepTests : IDisposable
     private readonly ConcurrentBag<Activity> _activities = [];
     private static readonly ILogger Logger = new Serilog.LoggerConfiguration().CreateLogger();
 
-    public RunEnvironmentSetupStepTests()
+    public OrchestratorEnvironmentSetupStepTests()
     {
         _tempDir = Path.Combine(Path.GetTempPath(), $"env-setup-pipeline-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempDir);
@@ -130,7 +129,7 @@ public class RunEnvironmentSetupStepTests : IDisposable
             SetupSteps = [new SetupStep { Command = "echo hello", Name = "greet-step" }]
         };
         var context = BuildContext(_tempDir, repoConfig);
-        var step = new RunEnvironmentSetupStep();
+        var step = new OrchestratorEnvironmentSetupStep();
 
         // Act
         var result = await step.ExecuteAsync(context, CancellationToken.None);
@@ -171,7 +170,7 @@ public class RunEnvironmentSetupStepTests : IDisposable
             SetupSteps = [new SetupStep { Command = "echo hello", Name = "step-1" }]
         };
         var context = BuildContext(nonExistentDir, repoConfig);
-        var step = new RunEnvironmentSetupStep();
+        var step = new OrchestratorEnvironmentSetupStep();
 
         // Act
         var result = await step.ExecuteAsync(context, CancellationToken.None);
@@ -215,7 +214,7 @@ public class RunEnvironmentSetupStepTests : IDisposable
         // by injecting "timed out" into stderr. SetupCommandRunner embeds truncatedStderr in the exit-code
         // FailureMessage, which makes Contains("timed out") true without waiting for the 120-second timeout.
         //
-        // TODO: RunEnvironmentSetupStep.cs line 62 has a TODO to replace string-matching with a structured
+        // TODO: OrchestratorEnvironmentSetupStep.cs line 63 has a TODO to replace string-matching with a structured
         // FailureKind/IsTimeout property on SetupCommandResult. If that refactor removes stderr from
         // FailureMessage, this test will fail at the activity status assertion (Status == Unset) rather than
         // at the StepResult assertion, pointing to the broken branch rather than to this test.
@@ -235,7 +234,7 @@ public class RunEnvironmentSetupStepTests : IDisposable
             ]
         };
         var context = BuildContext(_tempDir, repoConfig);
-        var step = new RunEnvironmentSetupStep();
+        var step = new OrchestratorEnvironmentSetupStep();
 
         // Act
         var result = await step.ExecuteAsync(context, CancellationToken.None);
@@ -268,7 +267,7 @@ public class RunEnvironmentSetupStepTests : IDisposable
         // Arrange — repoConfig with steps would normally trigger execution,
         // but the non-Linux guard returns before reaching the config store
         var context = BuildContext(_tempDir, repoConfig: null);
-        var step = new RunEnvironmentSetupStep();
+        var step = new OrchestratorEnvironmentSetupStep();
 
         // Act
         var result = await step.ExecuteAsync(context, CancellationToken.None);
@@ -289,5 +288,160 @@ public class RunEnvironmentSetupStepTests : IDisposable
                 It.IsAny<string>(), It.IsAny<ProviderKind>(), It.IsAny<CancellationToken>()),
             Times.Never,
             "the config store must not be queried when the non-Linux guard fires");
+    }
+
+    // ── Step name and branch behaviour ────────────────────────────────────────
+
+    /// <summary>
+    /// The step name is a stable metric tag and the step-output label. The class was renamed from
+    /// RunEnvironmentSetupStep to OrchestratorEnvironmentSetupStep; the observable name must not change.
+    /// </summary>
+    [Fact]
+    public void StepName_IsRunEnvironmentSetup()
+    {
+        var step = new OrchestratorEnvironmentSetupStep();
+
+        step.StepName.Should().Be("RunEnvironmentSetup",
+            "the rename must not change the step name used in trace tags and pipeline output");
+    }
+
+    /// <summary>
+    /// No repo config at all: both hasSecrets and hasSetupSteps are false, so the step returns
+    /// before any transition, output or failure handling.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_NoSecretsAndNoSetupSteps_ReturnsContinueWithoutTransition()
+    {
+        // Arrange
+        var context = BuildContext(_tempDir, repoConfig: null);
+        var step = new OrchestratorEnvironmentSetupStep();
+
+        // Act
+        var result = await step.ExecuteAsync(context, CancellationToken.None);
+
+        // Assert
+        result.Should().Be(StepResult.Continue,
+            "a repo without secrets or setup steps has nothing to run");
+        _callbacks.Verify(
+            c => c.TransitionTo(It.IsAny<PipelineStep>()),
+            Times.Never,
+            "the step must not transition when there is nothing to run");
+        _callbacks.Verify(
+            c => c.EmitOutputLine(It.IsAny<string>()),
+            Times.Never,
+            "the step must not emit output when there is nothing to run");
+    }
+
+    /// <summary>
+    /// Secrets but a null SetupSteps list (not an empty list): the loop has nothing to iterate,
+    /// so the null-coalescing fallback runs and the banner reports zero steps.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_SecretsButNoSetupSteps_EmitsZeroStepBannerAndReturnsContinue()
+    {
+        if (!OperatingSystem.IsLinux())
+            return; // the step returns before reading config on non-Linux orchestrators
+
+        // Arrange — SetupSteps must be null, not empty, to exercise the '?? []' operand
+        var repoConfig = new ProviderConfig
+        {
+            DisplayName = "test-repo",
+            Kind = ProviderKind.Repository,
+            ProviderType = "github",
+            Secrets = new Dictionary<string, string> { ["MY_KEY"] = "secret-value" },
+            SetupSteps = null
+        };
+        var context = BuildContext(_tempDir, repoConfig);
+        var step = new OrchestratorEnvironmentSetupStep();
+
+        // Act
+        var result = await step.ExecuteAsync(context, CancellationToken.None);
+
+        // Assert
+        result.Should().Be(StepResult.Continue);
+        _callbacks.Verify(
+            c => c.TransitionTo(PipelineStep.RunningEnvironmentSetup),
+            Times.Once,
+            "secrets alone still transition the run to environment setup");
+        _callbacks.Verify(
+            c => c.EmitOutputLine(It.Is<string>(s => s.Contains("complete (0 steps)"))),
+            Times.Once,
+            "the banner must report the exact number of steps that ran");
+    }
+
+    /// <summary>
+    /// Setup steps but a null Secrets dictionary (not an empty dictionary): the step still runs
+    /// the commands with an empty secret set, exercising the '?? new()' operand.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_SetupStepsButNoSecrets_StillRunsSteps()
+    {
+        if (!OperatingSystem.IsLinux())
+            return; // bash-based step commands (echo via /bin/bash -c) require Linux
+
+        // Arrange — Secrets must be null, not empty, to exercise the '?? new()' operand
+        var repoConfig = new ProviderConfig
+        {
+            DisplayName = "test-repo",
+            Kind = ProviderKind.Repository,
+            ProviderType = "github",
+            Secrets = null,
+            SetupSteps = [new SetupStep { Command = "echo hello", Name = "no-secret-step" }]
+        };
+        var context = BuildContext(_tempDir, repoConfig);
+        var step = new OrchestratorEnvironmentSetupStep();
+
+        // Act
+        var result = await step.ExecuteAsync(context, CancellationToken.None);
+
+        // Assert
+        result.Should().Be(StepResult.Continue);
+        _callbacks.Verify(
+            c => c.EmitOutputLine(It.Is<string>(s => s.Contains("Running setup: no-secret-step"))),
+            Times.Once,
+            "the setup step must run even when the repo has no secrets");
+        _callbacks.Verify(
+            c => c.EmitOutputLine(It.Is<string>(s => s.Contains("complete (1 steps)"))),
+            Times.Once);
+    }
+
+    /// <summary>
+    /// A non-zero exit without the 'timed out' marker: the step stops the pipeline but must not
+    /// mark the activity as an error, because only an exception or a timeout does that.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_FailsWithNonTimeoutMessage_ReturnsStopWithoutActivityError()
+    {
+        if (!OperatingSystem.IsLinux())
+            return; // bash-based stderr redirection (>&2) requires /bin/bash on Linux
+
+        // Arrange — exit 1 with stderr that does not contain "timed out"
+        var repoConfig = new ProviderConfig
+        {
+            DisplayName = "test-repo",
+            Kind = ProviderKind.Repository,
+            ProviderType = "github",
+            Secrets = new Dictionary<string, string> { ["MY_KEY"] = "secret-value" },
+            SetupSteps = [new SetupStep { Command = "echo 'boom' >&2; exit 1", Name = "failing-step" }]
+        };
+        var context = BuildContext(_tempDir, repoConfig);
+        var step = new OrchestratorEnvironmentSetupStep();
+
+        // Act
+        var result = await step.ExecuteAsync(context, CancellationToken.None);
+
+        // Assert — only an exception (RecordMaskedError) or a "timed out" message sets Error status
+        var setupActivity = _activities.FirstOrDefault(a =>
+            a.DisplayName == "RunEnvironmentSetup" && Equals(a.GetTagItem("pipeline.run_id"), context.Run.RunId));
+        setupActivity.Should().NotBeNull("the ActivityListener must capture the RunEnvironmentSetup span");
+        setupActivity!.Status.Should().Be(ActivityStatusCode.Unset,
+            "a non-timeout exit failure is reported by FailRunAsync, not as an activity error");
+
+        result.Should().Be(StepResult.Stop);
+        _callbacks.Verify(
+            c => c.SwapAgentLabel(
+                It.IsAny<IssueIdentifier>(), AgentLabels.Error, It.IsAny<CancellationToken>()),
+            Times.Once,
+            "FailRunAsync must still be called for a non-timeout setup failure");
     }
 }

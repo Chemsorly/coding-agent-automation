@@ -270,7 +270,7 @@ public sealed class TestPipelineRunner : IDisposable, IAsyncDisposable
         {
             new FetchIssueStep(_issueParser, new IssueImageExtractor()),
             new CloneRepositoryStep(),
-            new RunEnvironmentSetupStep(),
+            new OrchestratorEnvironmentSetupStep(),
             new SyncBrainPreRunStep(),
         };
         steps.AddRange(PipelineStepFactory.CreateCoreImplementationSteps());

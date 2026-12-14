@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 
 namespace CodingAgent.Agent.OpenCode;
 
@@ -25,21 +26,17 @@ public sealed partial class OpenCodeAgentProvider
     private async Task<string?> ResolveSessionIdAsync(AgentRequest request, string workspacePath, CancellationToken ct)
     {
         var model = await ResolveModelAsync(request, workspacePath, ct);
+        var selection = _mainSessions.Resolve(request.ResumeSessionId, request.UseResume, workspacePath);
 
-        // ResumeSessionId takes precedence (explicit session targeting, e.g., adversarial review refinement)
-        if (!string.IsNullOrEmpty(request.ResumeSessionId))
+        // An explicit ResumeSessionId or UseResume-with-a-main-session targets a session that exists:
+        // explicit session targeting (e.g. adversarial review refinement), or the workspace's main one.
+        if (selection.ResumeSessionId is { } resumeSessionId)
         {
-            await EnsureSessionModelAsync(request.ResumeSessionId, model, ct);
-            return request.ResumeSessionId;
-        }
-
-        // UseResume=true within the same workspace → reuse the cached session for that workspace
-        if (request.UseResume && _sessionByWorkspace.TryGetValue(workspacePath, out var cachedSessionId))
-        {
-            _logger.Debug("Reusing cached session {SessionId} for workspace {WorkspacePath}",
-                cachedSessionId, workspacePath);
-            await EnsureSessionModelAsync(cachedSessionId, model, ct);
-            return cachedSessionId;
+            if (string.IsNullOrEmpty(request.ResumeSessionId))
+                _logger.Debug("Reusing cached session {SessionId} for workspace {WorkspacePath}",
+                    resumeSessionId, workspacePath);
+            await EnsureSessionModelAsync(resumeSessionId, model, ct);
+            return resumeSessionId;
         }
 
         // Create a fresh session for this workspace (UseResume=false, or no cached session yet)
@@ -48,7 +45,7 @@ public sealed partial class OpenCodeAgentProvider
         {
             // The first session in a workspace is its main conversation, which UseResume=true calls
             // reuse. Later fresh sessions are isolated calls (reviewers) and must not replace it.
-            _sessionByWorkspace.TryAdd(workspacePath, sessionId);
+            _mainSessions.TryAddMainSession(workspacePath, sessionId);
             _lastKnownSessionId = sessionId;
         }
         return sessionId;

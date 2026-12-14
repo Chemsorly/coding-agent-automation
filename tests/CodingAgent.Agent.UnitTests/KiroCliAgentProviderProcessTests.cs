@@ -171,6 +171,68 @@ public class KiroCliAgentProviderProcessTests
     }
 
     [Fact]
+    public async Task DisposeAsync_ClearsTheTrackedMainSession()
+    {
+        var calls = RecordRunsAndListNewestSession();
+        var provider = CreateProvider();
+
+        await provider.ExecuteAsync(Continue("analysis"), CancellationToken.None);
+        calls.Should().Equal((false, (string?)null));
+
+        await provider.DisposeAsync();
+        await provider.ExecuteAsync(Continue("after"), CancellationToken.None);
+
+        // A disposed provider no longer knows the workspace's main session and starts a fresh one.
+        calls.Should().Equal((false, (string?)null), (false, (string?)null));
+    }
+
+    [Fact]
+    public async Task EnsureSessionAsync_WhenTheWorkspaceHasAMainSession_KeepsItWithoutListingAgain()
+    {
+        RecordRunsAndListNewestSession();
+        var provider = CreateProvider();
+        await provider.ExecuteAsync(Continue("analysis"), CancellationToken.None); // tracks main-1
+        _mockProcessStarter.Invocations.Clear();
+
+        _newestSession = "reviewer-2"; // an isolated reviewer ran in the workspace since
+        await provider.EnsureSessionAsync("/workspace", CancellationToken.None);
+
+        // The warm-up tracks the main session only when none is known.
+        _mockProcessStarter.Verify(
+            p => p.Start(It.Is<ProcessStartInfo>(psi => psi.Arguments.Contains("--list-sessions", StringComparison.Ordinal))),
+            Times.Never);
+        (await provider.GetLatestSessionIdAsync("/workspace", CancellationToken.None)).Should().Be("main-1");
+    }
+
+    [Fact]
+    public async Task EnsureSessionAsync_WhenTheWorkspaceHasNoMainSession_TracksTheNewestListedSession()
+    {
+        var calls = RecordRunsAndListNewestSession();
+        _newestSession = "first-session"; // the warm-up prompt started it
+        var provider = CreateProvider();
+
+        await provider.EnsureSessionAsync("/workspace", CancellationToken.None);
+
+        // The warm-up ran as a fresh call.
+        calls.Should().Equal((false, (string?)null));
+
+        // The newest session it listed became the workspace's main conversation: it is returned
+        // without listing again, though a newer isolated session has run in the workspace since.
+        _mockProcessStarter.Invocations.Clear();
+        _newestSession = "reviewer-2";
+        (await provider.GetLatestSessionIdAsync("/workspace", CancellationToken.None)).Should().Be("first-session");
+        _mockProcessStarter.Verify(
+            p => p.Start(It.Is<ProcessStartInfo>(psi => psi.Arguments.Contains("--list-sessions", StringComparison.Ordinal))),
+            Times.Never);
+
+        // A second warm-up neither runs nor lists again: the session is already established.
+        await provider.EnsureSessionAsync("/workspace", CancellationToken.None);
+
+        calls.Should().Equal((false, (string?)null));
+        _mockProcessStarter.Verify(p => p.Start(It.IsAny<ProcessStartInfo>()), Times.Never);
+    }
+
+    [Fact]
     public async Task GetHealthStatus_IdleAfterARun_ReportsTheRunsEndAsLastOutput()
     {
         RecordRunsAndListNewestSession();
