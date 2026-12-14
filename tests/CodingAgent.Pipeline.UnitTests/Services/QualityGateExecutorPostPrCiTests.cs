@@ -1,11 +1,8 @@
-using System.Diagnostics.Metrics;
 using AwesomeAssertions;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using CodingAgent.Pipeline.Telemetry;
-using CodingAgent.Web.TestUtilities;
-using Microsoft.Extensions.Diagnostics.Metrics.Testing;
 using Moq;
 
 namespace CodingAgent.Pipeline.UnitTests;
@@ -613,26 +610,26 @@ public class QualityGateExecutorPostPrCiTests
         int ciNotStartedMaxRetries = PipelineConstants.DefaultCiNotStartedMaxRetries,
         TimeSpan? ciNotStartedTimeout = null,
         TimeSpan? externalCiPollInterval = null) => new()
-    {
-        Run = _run,
-        Config = new PipelineConfiguration
         {
-            AgentTimeout = TimeSpan.FromMinutes(10),
-            MaxRetries = 0,
-            MaxInfrastructureRetries = 0,
-            ExternalCiTimeout = TimeSpan.FromMinutes(5),
-            CiNotStartedTimeout = ciNotStartedTimeout ?? TimeSpan.FromMilliseconds(50),
-            CiNotStartedMaxRetries = ciNotStartedMaxRetries,
-            ExternalCiPollInterval = externalCiPollInterval ?? TimeSpan.FromMilliseconds(50), // prevent 30s default delay in tests
-            StallPollInterval = TimeSpan.FromMilliseconds(50),
-            StallWarningInterval = TimeSpan.FromHours(1)
-        },
-        AgentProvider = _mockAgent.Object,
-        IssueOps = _mockIssueOps.Object,
-        Callbacks = _mockCallbacks.Object,
-        RepoProvider = _mockRepoProvider.Object,
-        PipelineProvider = useRealProvider ? (pipelineProvider ?? _mockPipelineProvider.Object) : null,
-        QualityGateConfigs = new[]
+            Run = _run,
+            Config = new PipelineConfiguration
+            {
+                AgentTimeout = TimeSpan.FromMinutes(10),
+                MaxRetries = 0,
+                MaxInfrastructureRetries = 0,
+                ExternalCiTimeout = TimeSpan.FromMinutes(5),
+                CiNotStartedTimeout = ciNotStartedTimeout ?? TimeSpan.FromMilliseconds(50),
+                CiNotStartedMaxRetries = ciNotStartedMaxRetries,
+                ExternalCiPollInterval = externalCiPollInterval ?? TimeSpan.FromMilliseconds(50), // prevent 30s default delay in tests
+                StallPollInterval = TimeSpan.FromMilliseconds(50),
+                StallWarningInterval = TimeSpan.FromHours(1)
+            },
+            AgentProvider = _mockAgent.Object,
+            IssueOps = _mockIssueOps.Object,
+            Callbacks = _mockCallbacks.Object,
+            RepoProvider = _mockRepoProvider.Object,
+            PipelineProvider = useRealProvider ? (pipelineProvider ?? _mockPipelineProvider.Object) : null,
+            QualityGateConfigs = new[]
         {
             new QualityGateConfiguration
             {
@@ -643,15 +640,15 @@ public class QualityGateExecutorPostPrCiTests
                 TestArguments = new[] { "test" }
             }
         },
-        Issue = new IssueDetail
-        {
-            IsAuthorVerified = true,
-            Identifier = "2106",
-            Title = "Post-PR CI wait test",
-            Description = "Test description",
-            Labels = new[] { "bug" }
-        }
-    };
+            Issue = new IssueDetail
+            {
+                IsAuthorVerified = true,
+                Identifier = "2106",
+                Title = "Post-PR CI wait test",
+                Description = "Test description",
+                Labels = new[] { "bug" }
+            }
+        };
 
     // ── Issue #3909: post-PR CI status-read errors must not consume agent retries ──
 
