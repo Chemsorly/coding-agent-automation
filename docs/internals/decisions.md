@@ -388,7 +388,7 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### NonCompliant acceptance criteria as CRITICAL: hard contract, retry budget bounds cost
 <!-- 2026-07-25 -->
-**Rule:** A non-compliant acceptance criterion becomes a CRITICAL finding that forces another fix attempt. If it is still non-compliant when the retries run out, the PR ships with that status visible.
+**Rule:** A non-compliant acceptance criterion becomes a CRITICAL finding that forces another fix attempt. If it is still non-compliant when the retries run out, the PR ships with that status visible. The check runs once more after the last fix, so the status shown is that of the shipped code.
 **Why:** Acceptance criteria are both the Definition of Ready and the Definition of Done. An agent that is still sure after several rounds is valid signal: the criterion may be infeasible, or the evaluator wrong. **Accepting:** the retry budget bounds the cost of evaluator false negatives.
 **Not:** downgrading to a warning; confidence thresholds.
 **Revisit when:** correct implementations regularly exhaust their retries on evaluator false negatives.

@@ -1207,6 +1207,7 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
                 // Call 1: review agent — no findings
                 // Call 2: AC agent — writes non-compliant
                 // Call 3: fix agent
+                // Call 4: AC re-check (writes nothing, report from call 2 stays)
                 if (callCount == 2)
                 {
                     WriteAcceptanceCriteriaJson("""
@@ -1236,8 +1237,8 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
 
         // TODO: Add assertion _run.AcceptanceCriteriaReport.Should().NotBeNull() to verify report is stored alongside CRITICAL injection
 
-        // Assert: fix prompt dispatched (review + AC + fix + summary = 4 calls)
-        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Exactly(4));
+        // Assert: fix prompt dispatched (review + AC + fix + AC re-check + summary = 5 calls)
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Exactly(5));
     }
 
     [Fact]
@@ -1489,7 +1490,8 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
                 // Call 4: review agent (iteration 2) — no findings
                 // Call 5: AC agent (iteration 2) — writes invalid JSON (parse returns null)
                 // Call 6: fix agent (iteration 2) — CRITICAL re-injected from preserved stale report
-                // Call 7: summary agent
+                // Call 7: AC re-check (writes nothing, report from iteration 1 stays)
+                // Call 8: summary agent
                 if (callCount == 2)
                 {
                     WriteAcceptanceCriteriaJson("""
@@ -1524,9 +1526,211 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
         _run.AcceptanceCriteriaReport.Criteria.Should().AllSatisfy(c => c.Status.Should().Be(CriterionStatus.NonCompliant));
         _run.AcceptanceCriteriaReport.Summary.Should().Be("0 of 2 criteria addressed.");
 
-        // Assert: 7 calls total (review + AC + fix) × 2 iterations + summary
-        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Exactly(7));
+        // Assert: 8 calls total: (review + AC + fix) × 2 iterations + AC re-check + summary
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Exactly(8));
         _run.CodeReviewIterationsCompleted.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task CodeReview_AcceptanceCriteria_NonCompliantOnLastIteration_RechecksAfterFix_ReportShowsRecheck()
+    {
+        // Arrange: the only iteration's AC check is non-compliant → fix → the re-check sees the fixed code.
+        var callCount = 0;
+        var prompts = new List<string>();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+            {
+                prompts.Add(req.Prompt);
+                callCount++;
+                // Call 1: review agent — no findings
+                // Call 2: AC agent — writes non-compliant
+                // Call 3: fix agent
+                // Call 4: AC re-check — writes compliant
+                if (callCount == 2)
+                {
+                    WriteAcceptanceCriteriaJson("""
+                    {
+                        "criteria": [
+                            { "criterion": "Feature works", "status": "non_compliant", "reasoning": "Not done" }
+                        ],
+                        "summary": "0 of 1 criteria addressed."
+                    }
+                    """);
+                }
+                else if (callCount == 4)
+                {
+                    WriteAcceptanceCriteriaJson("""
+                    {
+                        "criteria": [
+                            { "criterion": "Feature works", "status": "compliant", "evidence": "Done" }
+                        ],
+                        "summary": "1 of 1 criteria addressed."
+                    }
+                    """);
+                }
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var config = _config with
+        {
+            AcceptanceCriteriaEnabled = true,
+            CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = "Fix the issues" }
+        };
+
+        // Act
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config), CancellationToken.None, CreateReviewers("Correctness"));
+
+        // Assert: the report is the re-check's, not the one the fix was based on
+        _run.AcceptanceCriteriaReport.Should().NotBeNull();
+        _run.AcceptanceCriteriaReport!.Criteria.Should().AllSatisfy(c => c.Status.Should().Be(CriterionStatus.Compliant));
+        _run.CodeReviewCriticalCount.Should().Be(1);
+
+        // Assert: review + AC + fix + AC re-check + summary = 5 calls
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Exactly(5));
+        prompts[3].Should().Contain(AgentWorkspacePaths.AcceptanceCriteriaFilePath);
+
+        // Assert: the re-check re-ran PreComputeDiffArtifactsAsync before the call above, as every review
+        // iteration does. This workspace has no .git, so both calls (iteration 1 and the re-check) stop at
+        // the not-a-repository guard and log it; a re-check without the recompute would log once.
+        _mockLogger.Verify(
+            l => l.Debug<string>(
+                It.Is<string>(m => m.Contains("workspace is not a git repository, skipping diff pre-computation")),
+                It.IsAny<string>()),
+            Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task CodeReview_AcceptanceCriteria_RecheckStillNonCompliant_SendsNoFurtherFix()
+    {
+        // Arrange: the re-check still finds the criterion non-compliant. It must not send another fix
+        // and must not add another CRITICAL count.
+        var callCount = 0;
+        var usage = new TokenUsage { InputTokens = 100, OutputTokens = 50 };
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+            {
+                callCount++;
+                // Call 1: review agent — no findings
+                // Call 2: AC agent — writes non-compliant
+                // Call 3: fix agent
+                // Call 4: AC re-check — writes non-compliant again
+                if (callCount == 2 || callCount == 4)
+                {
+                    WriteAcceptanceCriteriaJson("""
+                    {
+                        "criteria": [
+                            { "criterion": "Feature works", "status": "non_compliant", "reasoning": "Still missing" }
+                        ],
+                        "summary": "0 of 1 criteria addressed."
+                    }
+                    """);
+                }
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>(), Usage = usage });
+
+        var config = _config with
+        {
+            AcceptanceCriteriaEnabled = true,
+            CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = "Fix the issues" }
+        };
+
+        // Act
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config), CancellationToken.None, CreateReviewers("Correctness"));
+
+        // Assert: review + AC + fix + AC re-check + summary = 5 calls, so no second fix was sent
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Exactly(5));
+        _run.CodeReviewCriticalCount.Should().Be(1);
+        _run.AcceptanceCriteriaReport.Should().NotBeNull();
+        _run.AcceptanceCriteriaReport!.Criteria.Should().AllSatisfy(c => c.Status.Should().Be(CriterionStatus.NonCompliant));
+
+        // Assert: the re-check's call is charged to the run. 5 calls × 150 tokens = 750; without the
+        // re-check's AccumulateTokenUsage the total would be the 4 pre-existing calls' 600.
+        _run.TotalTokens.Should().Be(750);
+    }
+
+    [Fact]
+    public async Task CodeReview_AcceptanceCriteria_RecheckWritesNoReport_KeepsPreviousReport()
+    {
+        // Arrange: the re-check writes no file. The report from before the fix stays.
+        var callCount = 0;
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+            {
+                callCount++;
+                // Call 1: review agent — no findings
+                // Call 2: AC agent — writes non-compliant
+                // Call 3: fix agent
+                // Call 4: AC re-check — writes nothing
+                if (callCount == 2)
+                {
+                    WriteAcceptanceCriteriaJson("""
+                    {
+                        "criteria": [
+                            { "criterion": "Feature works", "status": "non_compliant", "reasoning": "Not done" }
+                        ],
+                        "summary": "0 of 1 criteria addressed."
+                    }
+                    """);
+                }
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var config = _config with
+        {
+            AcceptanceCriteriaEnabled = true,
+            CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = "Fix the issues" }
+        };
+
+        // Act
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config), CancellationToken.None, CreateReviewers("Correctness"));
+
+        // Assert: the report from before the fix is kept
+        _run.AcceptanceCriteriaReport.Should().NotBeNull();
+        _run.AcceptanceCriteriaReport!.Criteria.Should().AllSatisfy(c => c.Status.Should().Be(CriterionStatus.NonCompliant));
+
+        // Assert: the report was deleted before the re-check, so it was not re-read as a fresh one.
+        File.Exists(Path.Combine(_workspacePath, AgentWorkspacePaths.AcceptanceCriteriaFilePath)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task CodeReview_AcceptanceCriteria_NonCompliantWithoutFixPrompt_DoesNotRecheck()
+    {
+        // Arrange: no fix prompt is configured, so the non-compliant criterion sends no fix and
+        // there is nothing to re-check.
+        var callCount = 0;
+        var prompts = new List<string>();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+            {
+                prompts.Add(req.Prompt);
+                callCount++;
+                // Call 1: review agent — no findings
+                // Call 2: AC agent — writes non-compliant
+                if (callCount == 2)
+                {
+                    WriteAcceptanceCriteriaJson("""
+                    {
+                        "criteria": [
+                            { "criterion": "Feature works", "status": "non_compliant", "reasoning": "Not done" }
+                        ],
+                        "summary": "0 of 1 criteria addressed."
+                    }
+                    """);
+                }
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var config = _config with
+        {
+            AcceptanceCriteriaEnabled = true,
+            CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = null }
+        };
+
+        // Act
+        await _executor.ExecuteCodeReviewAsync(BuildContext(config), CancellationToken.None, CreateReviewers("Correctness"));
+
+        // Assert: exactly one acceptance criteria check — no re-check without a fix prompt
+        prompts.Should().ContainSingle(p => p.Contains(AgentWorkspacePaths.AcceptanceCriteriaFilePath));
     }
 
     private void WriteAcceptanceCriteriaJson(string json)
