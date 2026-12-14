@@ -253,6 +253,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # tags for git describe (BUILD_VERSION)
 
       - name: Build and push ${{ matrix.image.tag }} (${{ matrix.arch }})
         env:
@@ -274,6 +276,7 @@ jobs:
           BUILD_ARGS="${BUILD_ARGS} --build-arg BUILD_RUN_NUMBER=${{ github.run_number }}"
           BUILD_ARGS="${BUILD_ARGS} --build-arg BUILD_IMAGE_TAG=chemsorly/coding-agent:${{ matrix.image.tag }}-latest"
           BUILD_ARGS="${BUILD_ARGS} --build-arg BUILD_REPOSITORY_URL=${{ github.server_url }}/${{ github.repository }}"
+          BUILD_ARGS="${BUILD_ARGS} --build-arg BUILD_VERSION=$(git describe --tags --always)"
 
           # Agent images share one Dockerfile and pick their stage with --target
           TARGET_ARGS=""
