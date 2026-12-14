@@ -104,6 +104,23 @@ public class OpenCodeSessionSelectionTests
     }
 
     [Fact]
+    public async Task UseResume_False_NotFoundOnAnIsolatedSession_KeepsTheMainSession()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: true), CancellationToken.None);
+
+        // A 404 on the isolated call's own session says nothing about the workspace's main session.
+        ctx.Server.PromptFailure = (HttpStatusCode.NotFound, """{"_tag":"SessionNotFoundError","message":"Session not found"}""");
+        var isolated = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: false), CancellationToken.None);
+        ctx.Server.PromptFailure = null;
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: true), CancellationToken.None);
+
+        isolated.ExitCode.Should().Be(ExitCodes.GeneralFailure);
+        PromptPaths(ctx).Should().Equal(
+            "/api/session/ses_1/prompt", "/api/session/ses_2/prompt", "/api/session/ses_1/prompt");
+    }
+
+    [Fact]
     public async Task SessionCreationFails_ReturnsAFailure_WithoutAPrompt()
     {
         var ctx = OpenCodeTestHelpers.CreateFake();

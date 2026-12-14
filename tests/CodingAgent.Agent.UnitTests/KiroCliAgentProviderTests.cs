@@ -324,6 +324,37 @@ public class KiroCliAgentProviderTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_EmptyResumeSessionIdWithNoResume_RunsAsAnIsolatedCall()
+    {
+        // An empty ID names no session to resume, so the call must run isolated like a null one.
+        var ephemeral = new Mock<IKiroCliOrchestrator>();
+        ephemeral
+            .Setup(o => o.ExecutePromptAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(),
+                It.IsAny<CancellationToken>(), It.IsAny<Func<string, Task>?>(), It.IsAny<string?>()))
+            .ReturnsAsync(0);
+        var provider = new KiroCliAgentProvider(
+            _mockOrchestrator.Object, _mockLogger.Object, null,
+            "/usr/bin/fake-kiro-cli", AgentEffortLevel.High, _mockProcessStarter.Object)
+        {
+            CreateEphemeralOrchestratorWith = _ => ephemeral.Object
+        };
+
+        var request = new AgentRequest
+        {
+            Prompt = "review", WorkspacePath = "/workspace", UseResume = false, ResumeSessionId = ""
+        };
+        await provider.ExecuteAsync(request, CancellationToken.None);
+
+        ephemeral.Verify(o => o.ExecutePromptAsync(
+            "review", "/workspace", false,
+            It.IsAny<CancellationToken>(), It.IsAny<Func<string, Task>?>(), null), Times.Once);
+        _mockOrchestrator.Verify(o => o.ExecutePromptAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(),
+            It.IsAny<CancellationToken>(), It.IsAny<Func<string, Task>?>(), It.IsAny<string?>()), Times.Never);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_CapturesOutputLines()
     {
         _mockOrchestrator
