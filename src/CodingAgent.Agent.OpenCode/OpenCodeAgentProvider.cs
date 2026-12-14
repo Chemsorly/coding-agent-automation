@@ -70,11 +70,10 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     private volatile string? _lastKnownSessionId;
 
     /// <summary>
-    /// Per-workspace session cache. Maps absolute workspace path → session ID.
-    /// Sessions are scoped to their workspace: different workspaces always get fresh sessions.
-    /// UseResume=true within the same workspace reuses the cached session.
+    /// Per-workspace main session. The first session in a workspace is its main conversation, which
+    /// <c>UseResume</c> continues; later fresh sessions are isolated calls.
     /// </summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _sessionByWorkspace = new(StringComparer.Ordinal);
+    private readonly WorkspaceSessionRegistry _mainSessions = new();
 
     /// <summary>Test-only: sets _lastKnownSessionId for verifying diff/kill behavior.</summary>
     internal void SetLastKnownSessionIdForTest(string? sessionId) => _lastKnownSessionId = sessionId;
@@ -420,12 +419,14 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
         HttpResponseMessage response, string sessionId, string workspacePath, Action<string>? onOutputLine)
     {
         // 404/410: session no longer exists (e.g., opencode server restarted).
-        // Evict the stale cached session and let the caller retry via the pipeline retry logic.
+        // Evict the stale main session and let the caller retry via the pipeline retry logic.
+        // A call that targeted another session (an isolated one, or an explicit ID) says nothing
+        // about the workspace's main session, which is kept.
         if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
         {
-            _logger.Warning("Session {SessionId} not found on server (HTTP {Status}) — evicting from cache",
-                sessionId, (int)response.StatusCode);
-            _sessionByWorkspace.TryRemove(workspacePath, out _);
+            var evicted = _mainSessions.TryEvict(workspacePath, sessionId);
+            _logger.Warning("Session {SessionId} not found on server (HTTP {Status}); the workspace's main session is {Disposition}",
+                sessionId, (int)response.StatusCode, evicted ? "evicted" : "left alone");
             if (_lastKnownSessionId == sessionId)
                 _lastKnownSessionId = null;
         }
@@ -566,7 +567,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     {
         // Stop every session with a call in progress (isolated calls included), plus the workspace
         // sessions and the last one used, in case a call is between requests.
-        var sessions = new HashSet<string>(_sessionByWorkspace.Values, StringComparer.Ordinal);
+        var sessions = new HashSet<string>(_mainSessions.MainSessionIds, StringComparer.Ordinal);
         if (_lastKnownSessionId is { } lastKnown)
             sessions.Add(lastKnown);
         foreach (var sessionId in _activeSessions.Keys)
@@ -652,15 +653,13 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     /// <remarks>The workspace's main conversation; the last session used when the workspace has none.</remarks>
     public Task<string?> GetLatestSessionIdAsync(WorkspacePath workspacePath, CancellationToken ct)
     {
-        return Task.FromResult(_sessionByWorkspace.TryGetValue(Path.GetFullPath(workspacePath), out var sessionId)
-            ? sessionId
-            : _lastKnownSessionId);
+        return Task.FromResult(_mainSessions.GetMainSession(Path.GetFullPath(workspacePath)) ?? _lastKnownSessionId);
     }
 
     public ValueTask DisposeAsync()
     {
         _lastKnownSessionId = null;
-        _sessionByWorkspace.Clear();
+        _mainSessions.Clear();
         return ValueTask.CompletedTask;
     }
 

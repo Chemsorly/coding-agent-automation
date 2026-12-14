@@ -79,7 +79,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
     private readonly ClaudeExitTimings _timings;
 
     private readonly ConcurrentDictionary<IClaudeProcess, byte> _activeProcesses = new();
-    private readonly ConcurrentDictionary<string, string> _sessionByWorkspace = new(StringComparer.OrdinalIgnoreCase);
+    private readonly WorkspaceSessionRegistry _mainSessions = new();
     private readonly ConcurrentDictionary<string, ClaudeUsageTotals> _sessionTotals = new(StringComparer.Ordinal);
     private volatile string? _lastKnownSessionId;
 
@@ -180,7 +180,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
             return MissingCredentialResult();
 
         var workspacePath = Path.GetFullPath(request.WorkspacePath);
-        var resumeSessionId = ResolveResumeSessionId(request, workspacePath);
+        var resumeSessionId = _mainSessions.Resolve(request.ResumeSessionId, request.UseResume, workspacePath).ResumeSessionId;
         var state = new ClaudeStreamState();
         var outputLines = new List<string>();
         var stderrLines = new List<string>();
@@ -314,9 +314,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
     public Task<string?> GetLatestSessionIdAsync(WorkspacePath workspacePath, CancellationToken ct)
     {
         var normalizedPath = Path.GetFullPath(workspacePath);
-        return Task.FromResult(_sessionByWorkspace.TryGetValue(normalizedPath, out var sessionId)
-            ? sessionId
-            : _lastKnownSessionId);
+        return Task.FromResult(_mainSessions.GetMainSession(normalizedPath) ?? _lastKnownSessionId);
     }
 
     /// <inheritdoc />
@@ -332,7 +330,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
     {
         foreach (var process in _activeProcesses.Keys)
             process.Kill();
-        _sessionByWorkspace.Clear();
+        _mainSessions.Clear();
         _lastKnownSessionId = null;
         return ValueTask.CompletedTask;
     }
@@ -368,16 +366,6 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
         return args;
     }
 
-    private string? ResolveResumeSessionId(AgentRequest request, string workspacePath)
-    {
-        if (!string.IsNullOrEmpty(request.ResumeSessionId))
-            return request.ResumeSessionId;
-
-        return request.UseResume && _sessionByWorkspace.TryGetValue(workspacePath, out var sessionId)
-            ? sessionId
-            : null;
-    }
-
     /// <summary>
     /// The first session started in a workspace is its main conversation, which <c>UseResume</c>
     /// continues. Later fresh sessions are isolated calls (reviewers, review agents) and must not
@@ -385,9 +373,10 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
     /// </summary>
     private void RememberSession(string? sessionId, string workspacePath, bool isFreshSession)
     {
-        if (sessionId is null || !isFreshSession || !_sessionByWorkspace.TryAdd(workspacePath, sessionId))
+        if (sessionId is null || !isFreshSession)
             return;
-        _lastKnownSessionId = sessionId;
+        if (_mainSessions.TryAddMainSession(workspacePath, sessionId))
+            _lastKnownSessionId = sessionId;
     }
 
     private ProcessStartInfo BuildStartInfo(
