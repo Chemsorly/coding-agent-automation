@@ -526,8 +526,15 @@ public class QualityGateExecutorPostPrCiTests
                 It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(),
                 It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
             .ReturnsAsync(Array.Empty<string>() as IReadOnlyList<string>);
+        _mockRepoProvider.Setup(r => r.CommitAllAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(),
+                true, It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
+            .ReturnsAsync(Array.Empty<string>() as IReadOnlyList<string>);
         _mockRepoProvider.Setup(r => r.PushBranchAsync(
                 It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _mockRepoProvider.Setup(r => r.PushBranchAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(), true, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
         _mockRepoProvider.Setup(r => r.GetHeadCommitShaAsync(
                 It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
@@ -600,7 +607,12 @@ public class QualityGateExecutorPostPrCiTests
             .ReturnsAsync(Array.Empty<string>() as IReadOnlyList<string>);
     }
 
-    private QualityGateContext BuildContext(IPipelineProvider? pipelineProvider = null, bool useRealProvider = true) => new()
+    private QualityGateContext BuildContext(
+        IPipelineProvider? pipelineProvider = null,
+        bool useRealProvider = true,
+        int ciNotStartedMaxRetries = PipelineConstants.DefaultCiNotStartedMaxRetries,
+        TimeSpan? ciNotStartedTimeout = null,
+        TimeSpan? externalCiPollInterval = null) => new()
     {
         Run = _run,
         Config = new PipelineConfiguration
@@ -609,8 +621,9 @@ public class QualityGateExecutorPostPrCiTests
             MaxRetries = 0,
             MaxInfrastructureRetries = 0,
             ExternalCiTimeout = TimeSpan.FromMinutes(5),
-            CiNotStartedTimeout = TimeSpan.FromMilliseconds(50),
-            ExternalCiPollInterval = TimeSpan.FromMilliseconds(50), // prevent 30s default delay in tests
+            CiNotStartedTimeout = ciNotStartedTimeout ?? TimeSpan.FromMilliseconds(50),
+            CiNotStartedMaxRetries = ciNotStartedMaxRetries,
+            ExternalCiPollInterval = externalCiPollInterval ?? TimeSpan.FromMilliseconds(50), // prevent 30s default delay in tests
             StallPollInterval = TimeSpan.FromMilliseconds(50),
             StallWarningInterval = TimeSpan.FromHours(1)
         },
@@ -688,9 +701,12 @@ public class QualityGateExecutorPostPrCiTests
     }
 
     /// <summary>
-    /// Regression guard (issue #3909): when PollAndHandleInfraRetryAsync always throws
-    /// (persistent provider outage), the post-PR exhaustion gate must carry
+    /// Regression guard (issue #3909, issue #4564): when the post-PR CI status read always throws
+    /// (persistent provider outage), the post-PR exhaustion gate built by
+    /// <c>CiPollingCoordinator.BuildInfraPollFailureGate</c> must carry
     /// <c>IsInfrastructureFailure = true</c> so the retry-loop short-circuit skips LLM invocation.
+    /// Only the post-PR calls throw: the pre-PR CI poll (which runs before <c>FinalizePullRequest</c>)
+    /// must pass, otherwise the test exercises the pre-PR "External CI" gate instead.
     /// </summary>
     [Fact]
     public async Task PostPrCi_StatusReadAlwaysThrows_FinalizesDraftPrAsInfrastructureFailure()
@@ -706,25 +722,186 @@ public class QualityGateExecutorPostPrCiTests
                 Jobs = new List<PipelineJobResult> { new() { Name = "build", State = PipelineRunState.Running } }
             });
 
-        // Call #1 (pre-PR CI): passes. All subsequent post-PR CI attempts always throw.
-        _mockPipelineProvider
-            .SetupSequence(p => p.WaitForCompletionAsync(
-                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PipelineRunStatus { State = PipelineRunState.Passed, Jobs = new List<PipelineJobResult>() });
+        // Track whether the PR has been promoted: the pre-PR poll runs before FinalizePullRequest(false)
+        // and must pass; every post-PR attempt afterwards must throw. A plain SetupSequence cannot express
+        // "throw on every later call" (Moq returns null once the sequence is exhausted).
+        var prFinalized = false;
+        _mockCallbacks
+            .Setup(c => c.FinalizePullRequest(_run, false, It.IsAny<CancellationToken>()))
+            .Callback(() => prFinalized = true)
+            .Returns(Task.CompletedTask);
+
         _mockPipelineProvider
             .Setup(p => p.WaitForCompletionAsync(
                 It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpRequestException("Server Error"));
+            .ReturnsAsync(() =>
+            {
+                if (!prFinalized)
+                    return CiPassed; // pre-PR CI: exactly one successful poll
+                throw new HttpRequestException("Server Error"); // every post-PR attempt
+            });
 
-        await _executor.ProceedToQualityGatesAsync(BuildContextForStatusReadTests(), CancellationToken.None);
+        // MaxRetries = 1 so the "no fix-agent call" assertion is non-vacuous: the retry loop is
+        // entered, the infrastructure guard breaks before the fix agent runs, and the draft is finalized.
+        var context = BuildContextForStatusReadTests(maxRetries: 1);
 
+        await _executor.ProceedToQualityGatesAsync(context, CancellationToken.None);
+
+        // Positive controls: the post-PR path really ran (the pre-PR gate path never promotes the PR).
+        _mockCallbacks.Verify(
+            c => c.FinalizePullRequest(_run, false, It.IsAny<CancellationToken>()),
+            Times.Once,
+            "the post-PR CI wait only runs after the PR is promoted to ready-for-review");
         _mockCallbacks.Verify(
             c => c.FinalizePullRequest(_run, true, It.IsAny<CancellationToken>()),
             Times.Once,
             "persistent post-PR CI status-read failure must finalize as draft PR");
-        _run.RetryErrors.Should().Contain(
-            e => e.Contains("CI status unavailable"),
-            "the gate failure summary must identify the status-read exhaustion");
+
+        // One successful pre-PR call plus 1 initial + MaxInfrastructureRetries post-PR attempts.
+        _mockPipelineProvider.Verify(
+            p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(context.Config.MaxInfrastructureRetries + 2),
+            "one pre-PR pass plus 1 initial + N post-PR retries");
+
+        // The failure text must come from the post-PR producer (BuildInfraPollFailureGate).
+        // BuildQualityGateErrorSummary prefixes every CI failure with "External CI: ", so the
+        // summary entry is "External CI: Post-PR CI error: ..."; the gate details after that
+        // prefix must begin with "Post-PR CI" and never be the pre-PR "External CI error: ..."
+        // producer.
+        var failureSummary = _run.RetryErrors.Should().ContainSingle().Subject;
+        failureSummary.Should().StartWith(
+            "External CI: Post-PR CI error: CI status unavailable",
+            "the gate failure summary must identify the post-PR status-read exhaustion");
+        failureSummary["External CI: ".Length..].Should().StartWith(
+            "Post-PR CI",
+            "the gate details must start with the post-PR CI gate name, not the pre-PR gate name");
+        _run.RetryErrors.Should().NotContain(e => e.Contains("External CI: External CI error"),
+            "the pre-PR external-CI producer must not be the source of the failure text");
+
+        // The infrastructure guard must prevent the LLM fix agent from consuming a retry slot.
+        _run.RetryCount.Should().Be(0, "an unreadable CI status is an infrastructure failure, not a code fix");
+        _mockAgent.Verify(
+            a => a.ExecuteAsync(
+                It.Is<AgentRequest>(r => r.Prompt.Contains("Quality gates failed")),
+                It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()),
+            Times.Never,
+            "the fix agent must not be invoked when the post-PR CI status is unavailable");
+        _run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+    }
+
+    /// <summary>
+    /// When the mergeability query throws, <c>CheckForMergeConflictAsync</c> fails open: the loop
+    /// continues and performs the normal empty-commit re-trigger instead of restarting for a conflict
+    /// or propagating the exception.
+    /// </summary>
+    [Fact]
+    public async Task CheckForMergeConflict_WhenMergeabilityQueryThrows_PushesNormalReTrigger()
+    {
+        _run.PullRequestNumber = "77";
+
+        var context = BuildContext(
+            ciNotStartedMaxRetries: 1,
+            ciNotStartedTimeout: TimeSpan.Zero,
+            externalCiPollInterval: TimeSpan.Zero);
+
+        _mockPipelineProvider
+            .Setup(p => p.GetRunStatusAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineRunStatus { State = PipelineRunState.Pending, Jobs = [] });
+        _mockRepoProvider
+            .Setup(r => r.IsPullRequestBehindBaseAsync(77, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("mergeability unavailable"));
+        _mockRepoProvider
+            .Setup(r => r.GetPullRequestStateAsync(77, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PullRequestState.Open);
+
+        var result = await BuildCoordinator().PollCiWithNotStartedRetryAsync(
+            context, pollSha: null, context.Config, _mockCallbacks.Object, CancellationToken.None);
+
+        // Normal exhaustion, not a conflict restart and not a propagated exception.
+        result.State.Should().Be(PipelineRunState.Failed);
+        result.IsInfrastructureFailure.Should().BeTrue();
+
+        // Positive control: the throwing check ran once per loop iteration, and fell through each time.
+        _mockRepoProvider.Verify(
+            r => r.IsPullRequestBehindBaseAsync(77, It.IsAny<CancellationToken>()),
+            Times.Exactly(context.Config.CiNotStartedMaxRetries + 1),
+            "the throwing mergeability check must run once per iteration and fall through each time");
+
+        // The normal re-trigger is both the empty commit and the push.
+        _mockRepoProvider.Verify(
+            r => r.CommitAllAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(),
+                true, It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()),
+            Times.Once,
+            "the fail-open catch must fall through to the normal empty re-trigger commit");
+        _mockRepoProvider.Verify(
+            r => r.PushBranchAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(), true, It.IsAny<CancellationToken>()),
+            Times.Once,
+            "the normal re-trigger must also push the branch");
+    }
+
+    /// <summary>
+    /// When <c>GetRunStatusAsync</c> throws once while waiting for CI runs to appear, the transient
+    /// error is swallowed and the next poll continues, so a subsequent Running status is treated as
+    /// "CI started" and the completion wait runs.
+    /// </summary>
+    /// <remarks>
+    /// <c>ciNotStartedMaxRetries: 0</c> is deliberate: it removes the re-trigger fallback, so a
+    /// give-up inside <c>WaitForCiRunsToAppearAsync</c> (e.g. <c>return false</c> in the catch) ends
+    /// in <c>BuildNotStartedFailureStatus</c> (Failed) after a single status read. With a retry
+    /// budget, that give-up path would instead reach <c>TryDetectAlreadyRunningCiAsync</c>, consume
+    /// the stubbed Running status, and still produce Passed with the same call counts — passing this
+    /// test while the behaviour it names is broken.
+    /// </remarks>
+    [Fact]
+    public async Task WaitForCiRunsToAppear_WhenGetRunStatusThrowsOnce_KeepsPollingAndTreatsCiAsStarted()
+    {
+        var context = BuildContext(
+            ciNotStartedMaxRetries: 0,
+            ciNotStartedTimeout: TimeSpan.FromMilliseconds(50),
+            externalCiPollInterval: TimeSpan.Zero);
+
+        _mockPipelineProvider
+            .SetupSequence(p => p.GetRunStatusAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("transient"))
+            .ReturnsAsync(new PipelineRunStatus
+            {
+                State = PipelineRunState.Running,
+                Jobs = [new() { Name = "build", State = PipelineRunState.Running }]
+            });
+        _mockPipelineProvider
+            .Setup(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiPassed);
+
+        var result = await BuildCoordinator().PollCiWithNotStartedRetryAsync(
+            context, pollSha: null, context.Config, _mockCallbacks.Object, CancellationToken.None);
+
+        result.State.Should().Be(PipelineRunState.Passed);
+
+        // The transient error must be swallowed and the immediately following poll must be the second call.
+        _mockPipelineProvider.Verify(
+            p => p.GetRunStatusAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(2),
+            "the transient error must be swallowed and polling must continue with a second status read");
+        _mockPipelineProvider.Verify(
+            p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Once,
+            "CI is treated as started once the retry returns Running");
+
+        // A transient appear-poll error is not an infrastructure retry and must not trigger a re-push.
+        _run.InfrastructureRetryCount.Should().Be(0);
+        _mockRepoProvider.Verify(
+            r => r.CommitAllAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(),
+                true, It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()),
+            Times.Never,
+            "a transient status-read error must not trigger an empty re-trigger commit");
     }
 
     /// <summary>
@@ -732,13 +909,13 @@ public class QualityGateExecutorPostPrCiTests
     /// <c>MaxInfrastructureRetries = 2</c> and <c>ExternalCiPollInterval = TimeSpan.Zero</c>
     /// so re-poll loops complete instantly in tests.
     /// </summary>
-    private QualityGateContext BuildContextForStatusReadTests() => new()
+    private QualityGateContext BuildContextForStatusReadTests(int maxRetries = 0) => new()
     {
         Run = _run,
         Config = new PipelineConfiguration
         {
             AgentTimeout = TimeSpan.FromMinutes(10),
-            MaxRetries = 0,
+            MaxRetries = maxRetries,
             MaxInfrastructureRetries = 2,
             ExternalCiTimeout = TimeSpan.FromMinutes(5),
             CiNotStartedTimeout = TimeSpan.FromMilliseconds(50),
@@ -771,6 +948,9 @@ public class QualityGateExecutorPostPrCiTests
             Labels = new[] { "bug" }
         }
     };
+
+    private CiPollingCoordinator BuildCoordinator() =>
+        new(_mockLogger.Object, new CiLogWriter(_mockLogger.Object));
 }
 
 /// <summary>
