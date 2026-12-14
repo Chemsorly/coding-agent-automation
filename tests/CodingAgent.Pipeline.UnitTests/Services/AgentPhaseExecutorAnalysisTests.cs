@@ -803,6 +803,48 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
             "won't-do gate must categorise the run as GateRejected; HTTP reporter persists it via FailureCategory fallback");
     }
 
+    /// <summary>
+    /// A provider failure while posting the won't-do comment is non-fatal: the run still ends Completed
+    /// with agent:wont-do and GateRejected, not Failed.
+    /// </summary>
+    [Fact]
+    public async Task HandleWontDoGate_PostCommentThrows_EndsRunCompletedWithWontDoLabel()
+    {
+        SetupAgentWithValidAnalysis("wont_do");
+
+        var wontDoPostAttempts = 0;
+        _mockIssueOps
+            .Setup(o => o.PostCommentAsync(
+                "42",
+                It.Is<string>(body => body.Contains(CommentMarkers.GateWontDo)),
+                It.IsAny<CancellationToken>()))
+            .Callback(() => wontDoPostAttempts++)
+            .ThrowsAsync(new HttpRequestException("simulated provider failure"));
+
+        // The mocked callbacks do not write run.CurrentStep; mirror the real lifecycle service so the
+        // "run ends Completed" assertion observes what production would store.
+        _mockCallbacks
+            .Setup(c => c.TransitionTo(It.IsAny<PipelineStep>()))
+            .Callback<PipelineStep>(step => _run.CurrentStep = step);
+
+        var result = await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+        result.Should().BeFalse();
+        _run.FinalLabel.Should().Be(AgentLabels.WontDo);
+        _run.FailureCategory.Should().Be(FailureReason.GateRejected);
+        _run.CurrentStep.Should().Be(PipelineStep.Completed, "a gate verdict ends the run Completed, not Failed");
+        _run.CompletedAtOffset.Should().NotBeNull("the run was marked completed before the label swap");
+        _mockCallbacks.Verify(c => c.TransitionTo(PipelineStep.Completed), Times.Once);
+        _mockCallbacks.Verify(c => c.TransitionTo(PipelineStep.Failed), Times.Never);
+        _mockIssueOps.Verify(o => o.SwapLabelAsync("42", AgentLabels.WontDo, It.IsAny<CancellationToken>()), Times.Once);
+        // Counts only the GateWontDo-marked gate post; the analysis post uses the catch-all stub.
+        wontDoPostAttempts.Should().Be(1, "the gate attempted the won't-do comment post, whose failure is swallowed");
+        _mockLogger.Verify(l => l.Warning(
+            It.IsAny<Exception>(),
+            It.Is<string>(t => t.Contains("failed to post won't-do comment")),
+            _run.RunId), Times.Once);
+    }
+
     [Fact]
     public async Task Analysis_EnableNativeImagePartsTrue_ImagePathsPassedToAgent()
     {
@@ -1070,6 +1112,90 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
         call.Should().Be(2, "a review that finds no critical or warning issue must not dispatch a refinement");
         _run.AnalysisContent.Should().Be(originalAnalysis,
             "without a refinement there is nothing to re-read, so the reviewed analysis stays current");
+    }
+
+    // --- Adversarial refinement: post-refinement re-read fallbacks ---
+
+    /// <summary>
+    /// A refinement that truncates analysis.md below MinAnalysisLength must not replace the analysis the
+    /// gate already read.
+    /// </summary>
+    [Fact]
+    public async Task Analysis_RefinementWritesTooShortAnalysis_KeepsOriginalAnalysisContent()
+    {
+        var analysisPath = Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisFilePath);
+        var shortAnalysis = new string('y', PipelineConstants.MinAnalysisLength - 1);
+
+        var (result, requests, originalAnalysis) = await RunAnalysisThroughRefinementAsync(
+            () => File.WriteAllText(analysisPath, shortAnalysis));
+
+        result.Should().BeTrue("a too-short refinement keeps the assessment and the gate still says ready");
+        requests.Should().HaveCount(3);
+        requests[2].Prompt.Should().Be(
+            PromptBuilder.BuildAnalysisRefinementPrompt(_config.AnalysisRefinementPrompt),
+            "the third agent call is the refinement, not a second review");
+        _run.AnalysisContent.Should().Be(originalAnalysis,
+            "a refined analysis below MinAnalysisLength must not replace the good analysis");
+        File.ReadAllText(analysisPath).Should().Be(shortAnalysis,
+            "the refinement did rewrite analysis.md with the short text");
+        _mockLogger.Verify(l => l.Warning(
+            It.Is<string>(t => t.Contains("refined analysis too short")),
+            _run.RunId,
+            It.IsAny<object>()), Times.Once);
+    }
+
+    /// <summary>
+    /// A refinement that writes at least MinAnalysisLength bytes replaces the reviewed analysis. The
+    /// exactly-MinAnalysisLength case pins the inclusive boundary of the length guard.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(200)]
+    public async Task Analysis_RefinementWritesLongEnoughAnalysis_AdoptsRefinedAnalysisContent(int extraBytes)
+    {
+        var analysisPath = Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisFilePath);
+        var refinedAnalysis = new string('z', PipelineConstants.MinAnalysisLength + extraBytes);
+
+        var (result, requests, originalAnalysis) = await RunAnalysisThroughRefinementAsync(
+            () => File.WriteAllText(analysisPath, refinedAnalysis));
+
+        result.Should().BeTrue("a long-enough refinement keeps the gate assessment saying ready");
+        requests.Should().HaveCount(3);
+        requests[2].Prompt.Should().Be(
+            PromptBuilder.BuildAnalysisRefinementPrompt(_config.AnalysisRefinementPrompt),
+            "the third agent call is the refinement");
+        _run.AnalysisContent.Should().Be(refinedAnalysis,
+            "a refined analysis at or above MinAnalysisLength replaces the reviewed analysis");
+        _run.AnalysisContent.Should().NotBe(originalAnalysis,
+            "the adopted content must be the refined text, not the pre-refinement analysis");
+    }
+
+    /// <summary>
+    /// A refinement that writes malformed analysis-assessment.json must not fail the phase: the gate
+    /// decision follows the assessment read before refinement.
+    /// </summary>
+    [Fact]
+    public async Task Analysis_RefinementWritesMalformedAssessment_KeepsPreRefinementAssessmentAndContinues()
+    {
+        var assessmentPath = Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisAssessmentFilePath);
+        const string malformedAssessment = "this is not valid analysis-assessment json {{{";
+
+        var (result, requests, _) = await RunAnalysisThroughRefinementAsync(
+            () => File.WriteAllText(assessmentPath, malformedAssessment));
+
+        result.Should().BeTrue("the phase must not fail when the refined assessment cannot be read");
+        requests.Should().HaveCount(3);
+        requests[2].Prompt.Should().Be(PromptBuilder.BuildAnalysisRefinementPrompt(_config.AnalysisRefinementPrompt));
+        _run.AnalysisRecommendation.Should().Be(AnalysisGateResult.Ready,
+            "the gate decision comes from the pre-refinement assessment (ready)");
+        _run.FailureCategory.Should().BeNull();
+        _mockCallbacks.Verify(c => c.TransitionTo(PipelineStep.Failed), Times.Never);
+        File.ReadAllText(assessmentPath).Should().Be(malformedAssessment,
+            "the refinement wrote malformed JSON, so the re-read really threw");
+        _mockLogger.Verify(l => l.Warning(
+            It.IsAny<Exception>(),
+            It.Is<string>(t => t.Contains("failed to re-read assessment after refinement")),
+            _run.RunId), Times.Once);
     }
 
     // --- ReadAssessmentAsync error paths ---
@@ -1349,6 +1475,50 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
         File.WriteAllText(
             Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisAssessmentFilePath),
             JsonSerializer.Serialize(assessment));
+    }
+
+    private const string ReviewFindingThatTriggersRefinement = "[CRITICAL] The plan misses the migration";
+
+    /// <summary>
+    /// Runs the analysis phase with the adversarial review enabled: the analysis writes valid files, the
+    /// review writes a CRITICAL finding that triggers refinement, and the refinement runs
+    /// <paramref name="refine"/>. Returns the phase result, the captured agent requests in call order and
+    /// the original analysis text.
+    /// </summary>
+    private async Task<(bool Result, IReadOnlyList<AgentRequest> Requests, string OriginalAnalysis)>
+        RunAnalysisThroughRefinementAsync(Action refine)
+    {
+        var requests = new List<AgentRequest>();
+        var reviewFilePath = Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisReviewFilePath);
+        var originalAnalysis = new string('x', PipelineConstants.MinAnalysisLength + 100);
+
+        _mockAgent.Setup(a => a.GetLatestSessionIdAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("generator-session");
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((request, _, _) =>
+            {
+                requests.Add(request);
+                switch (requests.Count)
+                {
+                    case 1: // the analysis
+                        WriteValidAnalysisFiles();
+                        break;
+                    case 2: // the review: a CRITICAL finding triggers the refinement
+                        File.WriteAllText(reviewFilePath, ReviewFindingThatTriggersRefinement);
+                        break;
+                    default: // the refinement
+                        refine();
+                        break;
+                }
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var context = BuildContext() with
+        {
+            Config = _config with { AnalysisReviewEnabled = true, TransientRetryDelay = TimeSpan.Zero }
+        };
+        var result = await _executor.ExecuteAnalysisPhaseAsync(context, Array.Empty<IssueComment>(), false, CancellationToken.None);
+        return (result, requests, originalAnalysis);
     }
 
     private sealed class ListSink(List<Serilog.Events.LogEvent> events) : Serilog.Core.ILogEventSink
