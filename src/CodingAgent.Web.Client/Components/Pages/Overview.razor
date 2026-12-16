@@ -265,7 +265,7 @@
             _anyRunHasTokens = items.Any(r => r.TotalTokens > 0);
 
             var triages = await AttentionAggregator.LoadTriagesNeedingYouAsync(Triages, State.SelectedProjectId, Logger, _cts.Token);
-            var attn = AttentionAggregator.Aggregate(_recentRuns, triages);
+            var attn = await AttentionAggregator.DropClosedIssuesAsync(AttentionAggregator.Aggregate(_recentRuns, triages), RunHistory, Logger, _cts.Token);
             _attnNeedsRefinement = attn.NeedsRefinement.Count;
             _attnFailed = attn.FailedRuns.Count;
             _attnPlans = attn.PlansToApprove.Count;

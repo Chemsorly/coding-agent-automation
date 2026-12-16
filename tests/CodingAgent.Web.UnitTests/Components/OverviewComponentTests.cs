@@ -252,6 +252,37 @@ public class OverviewComponentTests : BunitContext
     }
 
     /// <summary>
+    /// Issue #4585: the Overview attention card must drop runs whose issue is closed, like the
+    /// Attention page does.
+    /// </summary>
+    [Fact]
+    public void AttentionTile_ClosedIssueRun_IsDroppedFromTheCard()
+    {
+        var run = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "owner/repo#closed",
+            IssueTitle = "Closed issue",
+            RunType = PipelineRunType.Implementation,
+            FinalStep = PipelineStep.Cancelled,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddHours(-1),
+            AnalysisRecommendation = AnalysisGateResult.NotReady,
+        };
+        var mockHistory = HistoryMock([run]);
+        mockHistory.Setup(c => c.GetRunsWithClosedIssuesAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([run.RunId]);
+        RegisterOverviewServices(EmptyAgentsMock(), mockHistory);
+
+        var cut = Render<Overview>();
+
+        cut.FindAll("[data-testid=overview-attn-needs-refinement]").Should().BeEmpty(
+            "the run's issue is closed, so the Needs attention card must not count it");
+        mockHistory.Verify(c => c.GetRunsWithClosedIssuesAsync(
+            It.Is<IReadOnlyList<string>>(ids => ids.Contains(run.RunId)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
     /// An in-progress (active) run and a completed run for the same issue: the active run
     /// must be excluded from the attention count. Active runs are filtered via IsActive()
     /// before being passed to AttentionAggregator.

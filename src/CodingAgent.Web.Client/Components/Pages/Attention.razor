@@ -280,7 +280,7 @@
             // For consistency with Overview.razor, consider applying a client-side IsActive() filter before
             // passing to Aggregate, or document that includeActive: false is the sole guard.
             var triages = await AttentionAggregator.LoadTriagesNeedingYouAsync(Triages, State.SelectedProjectId, Logger, _cts.Token);
-            var attn = AttentionAggregator.Aggregate(items, triages);
+            var attn = await AttentionAggregator.DropClosedIssuesAsync(AttentionAggregator.Aggregate(items, triages), RunHistory, Logger, _cts.Token);
             _triages = attn.TriagesNeedingYou;
             _mcpProblems = attn.McpServerProblems;
 

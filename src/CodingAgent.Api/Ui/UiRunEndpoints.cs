@@ -1,3 +1,4 @@
+using CodingAgent.Api.Browse;
 using CodingAgent.Api.Dispatch;
 using CodingAgent.Contracts.Auth;
 using CodingAgent.Contracts.Ui;
@@ -19,9 +20,12 @@ namespace CodingAgent.Api.Ui;
 /// </summary>
 internal static class UiRunEndpoints
 {
+    internal const int MaxClosedIssueRuns = 100;
+
     public static RouteGroupBuilder MapUiRunEndpoints(this RouteGroupBuilder group)
     {
         group.MapGet("/runs", GetRuns);
+        group.MapPost("/runs/closed-issues", GetRunsWithClosedIssues);
         group.MapGet("/runs/{runId:guid}", GetRun);
         group.MapPost("/runs/{runId:guid}/redispatch", RedispatchRun).RequireAuthorization(UiPolicies.AnyOperator);
         group.MapGet("/work-items/pending", GetPendingWorkItems);
@@ -42,6 +46,34 @@ internal static class UiRunEndpoints
         return result is Ok<PagedResult<PipelineRunSummary>> ok
             ? TypedResults.Ok(BrainReviewVisibility.Apply(ok.Value!, access))
             : result;
+    }
+
+    /// <summary>
+    /// POST /api/ui/runs/closed-issues — of the given runs, the ones whose issue is closed in its issue provider.
+    /// A run that does not exist, or whose project the user cannot read, is left out silently (never 404), so the
+    /// answer reveals nothing about other projects' runs. At most <see cref="MaxClosedIssueRuns"/> run IDs.
+    /// </summary>
+    internal static async Task<IResult> GetRunsWithClosedIssues(
+        UiClosedIssueRunsRequest request, IUserAccess access,
+        IPipelineRunHistoryService history, IOrchestratorRunService runService,
+        ClosedIssueService closedIssues, CancellationToken ct)
+    {
+        if (request.RunIds is null || request.RunIds.Count > MaxClosedIssueRuns)
+            return TypedResults.BadRequest("At most 100 run IDs.");
+
+        var seen = new HashSet<Guid>();
+        var runs = new List<PipelineRunSummary>();
+        foreach (var rawId in request.RunIds)
+        {
+            if (!Guid.TryParse(rawId, out var runId) || !seen.Add(runId))
+                continue;
+            var run = await PipelineRunEndpoints.FindRunAsync(runId, history, runService, ct);
+            if (run is null || !access.CanRead(run.ProjectId))
+                continue;
+            runs.Add(run);
+        }
+
+        return TypedResults.Ok(await closedIssues.FindRunsWithClosedIssuesAsync(runs, ct));
     }
 
     /// <summary>

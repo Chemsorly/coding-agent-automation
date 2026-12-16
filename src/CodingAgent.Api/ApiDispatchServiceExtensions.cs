@@ -129,6 +129,7 @@ public static class ApiDispatchServiceExtensions
         // ── Browse (spec 051 2.3b) ─────────────────────────────────────────────
         // The pages' provider browsing runs here with the stored credentials.
         services.AddSingleton<CodingAgent.Api.Browse.BacklogService>();
+        services.AddSingleton<CodingAgent.Api.Browse.ClosedIssueService>();
         services.AddSingleton<CodingAgent.Api.Browse.TemplateBrowseService>();
 
         // ── Manual dispatch (spec 051 2.3c) ────────────────────────────────────
