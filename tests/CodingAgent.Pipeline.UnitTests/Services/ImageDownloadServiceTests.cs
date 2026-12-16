@@ -517,8 +517,8 @@ public class ImageDownloadServiceTests : IDisposable
         webpHeader[2] = 0x46; // F
         webpHeader[3] = 0x46; // F
         // bytes 4-7 = file size (not checked)
-        webpHeader[8]  = (byte)'W';
-        webpHeader[9]  = (byte)'E';
+        webpHeader[8] = (byte)'W';
+        webpHeader[9] = (byte)'E';
         webpHeader[10] = (byte)'B';
         webpHeader[11] = (byte)'P';
 
@@ -533,8 +533,8 @@ public class ImageDownloadServiceTests : IDisposable
     {
         // 12 bytes but wrong RIFF prefix
         var badHeader = new byte[12];
-        badHeader[8]  = (byte)'W';
-        badHeader[9]  = (byte)'E';
+        badHeader[8] = (byte)'W';
+        badHeader[9] = (byte)'E';
         badHeader[10] = (byte)'B';
         badHeader[11] = (byte)'P';
         // bytes 0-3 are all zeros — not RIFF
