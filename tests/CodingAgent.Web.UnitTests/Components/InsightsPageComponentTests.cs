@@ -127,6 +127,21 @@ public class InsightsPageComponentTests : BunitContext
     }
 
     [Theory]
+    [InlineData("Kiro")]
+    [InlineData("OpenCode")]
+    [InlineData("Claude")]
+    public void CostCard_WhenShown_ShouldNotNameAnAgentTool(string toolName)
+    {
+        Returns(Run(PipelineStep.Completed, tokens: 1200));
+
+        var cut = Render<Insights>();
+
+        var costCard = cut.FindAll(".cockpit-card").Single(c => c.QuerySelector("h2")?.TextContent.Trim() == "Cost");
+        costCard.TextContent.Should().NotContain(toolName,
+            "which agent tools report cost depends on the deployment; the card shows the share of runs with cost instead");
+    }
+
+    [Theory]
     [InlineData("168", "Last 7d", 7)]
     [InlineData("0", "All runs", 1)]
     public void TimeWindow_DailyWindows_UseDailyBucketsAndDateLabels(string windowValue, string windowLabel, int expectedBuckets)
