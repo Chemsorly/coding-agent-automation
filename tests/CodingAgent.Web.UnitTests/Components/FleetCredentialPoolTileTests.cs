@@ -31,7 +31,7 @@ public class FleetCredentialPoolTileTests : BunitContext
         JSInterop.Setup<string?>("localStorageGet", _ => true).SetResult(null);
     }
 
-    private IEnumerable<string> StatLabels(IRenderedComponent<Fleet> cut) =>
+    private static IEnumerable<string> StatLabels(IRenderedComponent<Fleet> cut) =>
         cut.FindAll(".cockpit-stat .cockpit-stat-l").Select(l => l.TextContent.Trim());
 
     [Fact]
