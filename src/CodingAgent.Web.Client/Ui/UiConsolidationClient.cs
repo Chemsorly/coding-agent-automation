@@ -22,7 +22,7 @@ public interface IUiConsolidationClient
     /// Queues a run and returns the message to show. A refused trigger (already running, a configuration
     /// error, or an unknown template) throws <see cref="InvalidOperationException"/> with the reason.
     /// </summary>
-    Task<string> TriggerAsync(ConsolidationRunType type, string? templateId, bool autoDispatch, CancellationToken ct = default, RefactoringScanFocus focus = RefactoringScanFocus.All);
+    Task<string> TriggerAsync(ConsolidationRunType type, string? templateId, bool autoDispatch, RefactoringScanFocus focus = RefactoringScanFocus.All, CancellationToken ct = default);
 }
 
 public sealed class UiConsolidationClient(HttpClient http, IUiAccessTokenSource tokens) : UiApiClient(http, tokens), IUiConsolidationClient
@@ -38,7 +38,7 @@ public sealed class UiConsolidationClient(HttpClient http, IUiAccessTokenSource 
     public Task<UiRefactoringScanSettings> GetRefactoringScanSettingsAsync(string templateId, CancellationToken ct = default) =>
         GetAsync($"{Consolidation}/templates/{Uri.EscapeDataString(templateId)}/refactoring-scan", UiJsonContext.Default.UiRefactoringScanSettings, ct);
 
-    public Task<string> TriggerAsync(ConsolidationRunType type, string? templateId, bool autoDispatch, CancellationToken ct = default, RefactoringScanFocus focus = RefactoringScanFocus.All) =>
+    public Task<string> TriggerAsync(ConsolidationRunType type, string? templateId, bool autoDispatch, RefactoringScanFocus focus = RefactoringScanFocus.All, CancellationToken ct = default) =>
         SendForResultAsync(
             HttpMethod.Post,
             $"{Consolidation}/runs",

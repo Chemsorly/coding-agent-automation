@@ -649,7 +649,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
     // The private overload already returns a Task directly (no async state machine), so this
     // overload could drop async/await and return the private overload's Task as-is.
     public async Task ConfirmDistributionLabelAsync(JobDistributionRequest request, CancellationToken ct)
-        => await ConfirmDistributionLabelAsync(request, ct, swallowCancellation: false);
+        => await ConfirmDistributionLabelAsync(request, swallowCancellation: false, ct);
 
     /// <param name="swallowCancellation">
     /// When <c>true</c>, <see cref="OperationCanceledException"/> is also swallowed.
@@ -657,7 +657,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
     /// the best-effort reasoning applies fully (there is nothing safe to revert).
     /// </param>
     private Task ConfirmDistributionLabelAsync(
-        JobDistributionRequest request, CancellationToken ct, bool swallowCancellation)
+        JobDistributionRequest request, bool swallowCancellation, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
 

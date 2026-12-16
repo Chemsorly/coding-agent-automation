@@ -124,7 +124,7 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
         if (gate.Task.IsCompleted)
             return;
 
-        await ReconnectionHelper.WaitWithTimeoutAsync(gate.Task, ct, _agentId, _logger);
+        await ReconnectionHelper.WaitWithTimeoutAsync(gate.Task, _agentId, _logger, ct);
     }
 
     /// <summary>

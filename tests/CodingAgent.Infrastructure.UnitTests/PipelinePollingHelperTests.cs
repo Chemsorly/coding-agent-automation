@@ -204,8 +204,8 @@ public class PipelinePollingHelperTests
             status,
             (_, _) => { fetchCalled = true; return Task.FromResult<string?>(null); },
             "job",
-            CancellationToken.None,
-            SilentLogger);
+            SilentLogger,
+            CancellationToken.None);
 
         result.Should().BeSameAs(status, "no failed jobs means no enrichment and original object returned");
         fetchCalled.Should().BeFalse();
@@ -229,8 +229,8 @@ public class PipelinePollingHelperTests
             status,
             (_, _) => { fetchCalled = true; return Task.FromResult<string?>("logs"); },
             "job",
-            CancellationToken.None,
-            SilentLogger);
+            SilentLogger,
+            CancellationToken.None);
 
         result.Should().BeSameAs(status, "jobs with JobId=0 have no valid API identifier and must be skipped");
         fetchCalled.Should().BeFalse();
@@ -253,8 +253,8 @@ public class PipelinePollingHelperTests
             status,
             (_, _) => Task.FromResult<string?>(null),
             "job",
-            CancellationToken.None,
-            SilentLogger);
+            SilentLogger,
+            CancellationToken.None);
 
         // When all fetches return null, logsByJobId is empty → original status returned
         result.Should().BeSameAs(status);
@@ -281,8 +281,8 @@ public class PipelinePollingHelperTests
             status,
             (id, _) => Task.FromResult<string?>(id == jobId ? expectedLog : null),
             "job",
-            CancellationToken.None,
-            SilentLogger);
+            SilentLogger,
+            CancellationToken.None);
 
         result.Should().NotBeSameAs(status, "a new status instance with enriched jobs must be returned");
         result.State.Should().Be(PipelineRunState.Failed);
@@ -316,8 +316,8 @@ public class PipelinePollingHelperTests
             status,
             (id, _) => { fetchedIds.Add(id); return Task.FromResult<string?>(id == e2eJobId ? e2eLog : null); },
             "job",
-            CancellationToken.None,
-            SilentLogger);
+            SilentLogger,
+            CancellationToken.None);
 
         fetchedIds.Should().Equal(e2eJobId);
         result.Jobs.Single(j => j.Name == "e2e").LogContent.Should().Be(e2eLog);
@@ -342,8 +342,8 @@ public class PipelinePollingHelperTests
             status,
             (_, _) => Task.FromResult<string?>(null),
             "job",
-            CancellationToken.None,
-            SilentLogger);
+            SilentLogger,
+            CancellationToken.None);
 
         result.Should().BeSameAs(status,
             "when all fetches return null the original status is returned unchanged");

@@ -789,7 +789,7 @@ public class QualityGateValidatorTests
         public enum ProcessBehavior { Succeed, Timeout, Cancel, ThrowError }
 
         private protected override Task<(int ExitCode, string Stdout, string Stderr)> RunProcessAsync(
-            string fileName, string arguments, string workingDirectory, CancellationToken ct, TimeSpan timeout) =>
+            string fileName, string arguments, string workingDirectory, TimeSpan timeout, CancellationToken ct) =>
             behavior switch
             {
                 ProcessBehavior.Timeout => throw new TimeoutException($"Process '{fileName} {arguments}' timed out after {timeout.TotalSeconds}s"),
@@ -812,7 +812,7 @@ public class QualityGateValidatorTests
         public List<bool> QualityGatesDirExistedAtProcessStart { get; } = [];
 
         private protected override Task<(int ExitCode, string Stdout, string Stderr)> RunProcessAsync(
-            string fileName, string arguments, string workingDirectory, CancellationToken ct, TimeSpan timeout)
+            string fileName, string arguments, string workingDirectory, TimeSpan timeout, CancellationToken ct)
         {
             TestResultsExistedAtProcessStart.Add(Directory.Exists(Path.Combine(workingDirectory, "TestResults")));
             QualityGatesDirExistedAtProcessStart.Add(
@@ -869,7 +869,7 @@ public class QualityGateValidatorTests
         }
 
         private protected override Task<(int ExitCode, string Stdout, string Stderr)> RunProcessAsync(
-            string fileName, string arguments, string workingDirectory, CancellationToken ct, TimeSpan timeout)
+            string fileName, string arguments, string workingDirectory, TimeSpan timeout, CancellationToken ct)
         {
             if (_simulateTimeout)
                 throw new TimeoutException($"Process '{fileName} {arguments}' timed out after {timeout.TotalSeconds}s");
@@ -919,7 +919,7 @@ public class QualityGateValidatorInfraKillTests
         }
 
         private protected override Task<(int ExitCode, string Stdout, string Stderr)> RunProcessAsync(
-            string fileName, string arguments, string workingDirectory, CancellationToken ct, TimeSpan timeout)
+            string fileName, string arguments, string workingDirectory, TimeSpan timeout, CancellationToken ct)
             => Task.FromResult((_exitCode, _stdout, _stderr));
     }
 
@@ -1206,7 +1206,7 @@ public class ValidateAsyncStallReportingTests
             : base(Serilog.Log.Logger) => _simulateTimeout = simulateTimeout;
 
         private protected override Task<(int ExitCode, string Stdout, string Stderr)> RunProcessAsync(
-            string fileName, string arguments, string workingDirectory, CancellationToken ct, TimeSpan timeout)
+            string fileName, string arguments, string workingDirectory, TimeSpan timeout, CancellationToken ct)
         {
             if (_simulateTimeout)
                 throw new TimeoutException($"Process '{fileName} {arguments}' timed out after {timeout.TotalSeconds}s");
@@ -1376,7 +1376,7 @@ public class QualityGateValidatorCleanupExceptionTests
         public NoOpProcessValidator(Serilog.ILogger logger) : base(logger) { }
 
         private protected override Task<(int ExitCode, string Stdout, string Stderr)> RunProcessAsync(
-            string fileName, string arguments, string workingDirectory, CancellationToken ct, TimeSpan timeout)
+            string fileName, string arguments, string workingDirectory, TimeSpan timeout, CancellationToken ct)
             => Task.FromResult((0, "Passed: 1\nTest summary: total: 1; failed: 0; succeeded: 1; skipped: 0; duration: 0.0s", ""));
     }
 

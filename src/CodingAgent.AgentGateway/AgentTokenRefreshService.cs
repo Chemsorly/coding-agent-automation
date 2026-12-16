@@ -168,7 +168,7 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
         if (targetConfig.Settings.ContainsKey(ProviderSettingKeys.PrivateKeyBase64))
         {
             var (token, expiresAt) = await VendGitHubAppTokenAsync(
-                jobId, providerKind, targetConfig, ct, includeIssuePermission, brainReadOnly);
+                jobId, providerKind, targetConfig, includeIssuePermission, brainReadOnly, ct);
 
             _logger.Information("Token refreshed for job {JobId} (kind: {ProviderKind}), expires at {ExpiresAt}",
                 jobId, providerKind, expiresAt);
@@ -199,8 +199,8 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
     }
 
     private async Task<(string token, DateTimeOffset expiresAt)> VendGitHubAppTokenAsync(
-        string jobId, ProviderKind providerKind, ProviderConfig targetConfig, CancellationToken ct,
-        bool includeIssuePermission, bool brainReadOnly)
+        string jobId, ProviderKind providerKind, ProviderConfig targetConfig,
+        bool includeIssuePermission, bool brainReadOnly, CancellationToken ct)
     {
         if (brainReadOnly && providerKind == ProviderKind.Brain)
             return await VendReadOnlyBrainTokenAsync(jobId, targetConfig, ct);

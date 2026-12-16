@@ -60,8 +60,8 @@ public abstract class ConsolidationExecutorBase
         AgentRequest request,
         TimeSpan retryDelay,
         string jobId,
-        CancellationToken ct,
-        Action<string>? onOutputLine)
+        Action<string>? onOutputLine,
+        CancellationToken ct)
     {
         var delaySeconds = (int)retryDelay.TotalSeconds;
         return ProviderBusyRetry.ExecuteAsync(
@@ -93,7 +93,7 @@ public abstract class ConsolidationExecutorBase
         TimeSpan? providerRetryDelay = null,
         CancellationToken ct = default)
     {
-        var agentResult = await ExecuteWithProviderRetryAsync(agentProvider, request, providerRetryDelay ?? TimeSpan.FromSeconds(30), jobId, ct, onOutputLine);
+        var agentResult = await ExecuteWithProviderRetryAsync(agentProvider, request, providerRetryDelay ?? TimeSpan.FromSeconds(30), jobId, onOutputLine, ct);
 
         if (usagePhase is not null) Progress?.AccumulateTokenUsage(agentResult, usagePhase);
 

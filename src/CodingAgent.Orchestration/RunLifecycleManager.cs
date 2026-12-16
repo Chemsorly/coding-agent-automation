@@ -52,16 +52,16 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
     /// <inheritdoc />
     public async Task<PipelineRun?> FailRunAsync(RunId runId, string failureReason, FailureReason? failureReasonEnum = null, CancellationToken ct = default)
     {
-        return await FailRunCoreAsync(runId, failureReason, resolvedFinalLabel: null, ct, failureReasonEnum);
+        return await FailRunCoreAsync(runId, failureReason, resolvedFinalLabel: null, failureReasonEnum: failureReasonEnum, ct: ct);
     }
 
     /// <inheritdoc />
     public async Task<PipelineRun?> FailRunWithLabelAsync(RunId runId, string failureReason, string? resolvedFinalLabel, FailureReason? failureReasonEnum = null, IReadOnlyList<string>? podLogTail = null, CancellationToken ct = default)
     {
-        return await FailRunCoreAsync(runId, failureReason, resolvedFinalLabel, ct, failureReasonEnum, podLogTail);
+        return await FailRunCoreAsync(runId, failureReason, resolvedFinalLabel, failureReasonEnum, podLogTail, ct);
     }
 
-    private async Task<PipelineRun?> FailRunCoreAsync(RunId runId, string failureReason, string? resolvedFinalLabel, CancellationToken ct, FailureReason? failureReasonEnum, IReadOnlyList<string>? podLogTail = null)
+    private async Task<PipelineRun?> FailRunCoreAsync(RunId runId, string failureReason, string? resolvedFinalLabel, FailureReason? failureReasonEnum, IReadOnlyList<string>? podLogTail = null, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(runId.Value);
 
