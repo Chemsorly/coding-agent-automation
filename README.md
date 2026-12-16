@@ -1,36 +1,39 @@
 # Coding Agent Automation
 
-An automated development pipeline that uses AI coding agents to implement issues end-to-end: analyze the issue, generate code, run quality gates, and create a pull request — all orchestrated through a web UI running in Containers.
+A Kubernetes-native pipeline that lets AI coding agents work issues end to end: it analyzes the issue, writes the code, runs quality gates and code review, and opens a pull request. It also reviews pull requests, breaks epics into sub-issues, triages problem reports and keeps a shared knowledge base across runs. Every agent run is its own short-lived Kubernetes Job, installed with one Helm chart and operated from a web UI.
 
-Note: This system has been build with a little help of AI. Just kidding, it's entirely made by it.
+- **Agent tools:** Kiro CLI, OpenCode and Claude Code, picked per task type by a routing table
+- **Issue trackers and repositories:** GitHub and GitLab, with GitHub Actions or GitLab CI as optional external CI
+- **Stacks:** .NET, Java and Python; every agent image carries all of them
+
+Note: This system has been built with a little help of AI. Just kidding, it's entirely made by it.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Cluster["Kubernetes cluster"]
+        App[Coding Agent Automation]
+        Agents[[Agent pods<br/>one Job per run]]
+        App -->|starts| Agents
+    end
+    App --- PG[(PostgreSQL)]
+    App -.- Redis[(Redis<br/>optional)]
+    App --> Providers[GitHub / GitLab<br/>issues, repositories, CI]
+    Agents --> Providers
+```
 
 ## How It Works
 
-1. **Pick an issue** — Select an issue from the web UI (or let closed-loop mode pick the next one automatically)
-2. **Analysis** — The agent reads the issue, explores the codebase, and writes an analysis
-3. **Implementation** — The agent implements the changes, guided by the analysis
-4. **Quality gates** — Automated checks run: build, tests, code review (multi-agent), external CI
-5. **Retry loop** — If quality gates fail, the agent gets feedback and retries (configurable max retries)
-6. **Pull request** — On success, a PR is created with the changes, linked to the original issue
-
-## Documentation
-
-Detailed documentation lives in the [`docs/`](docs/) folder:
-
-1. [Pipeline Orchestration](docs/pipeline-orchestration.md) — Core state machine, step descriptions, retry logic, error handling
-2. [PR Review](docs/pr-review.md) — PR review pipeline, inline comments, configuration
-3. [Epic Decomposition](docs/epic-decomposition.md) — Two-phase workflow, label state machine, approval process
-4. [Triage](docs/triage.md) — Problem reports turned into a root cause analysis and proposed issue drafts
-5. [Issue Workflows](docs/github-issue-workflows.md) — Label system, user flows, closed-loop mode
-6. [Agent Routing](docs/agent-routing.md) — Agent profiles, routing per task type, stack labels for quality gates and reviewers
-7. [Configuration](docs/configuration.md) — Pipeline settings, job templates, provider setup, MCP servers
-8. [Pipeline Projects](docs/projects.md) — Multi-repository grouping, project-level configuration
-9. [Feedback & Consolidation](docs/feedback-and-consolidation.md) — Agent feedback loops, brain consolidation
-10. [Observability](docs/observability.md) — Metrics, traces, OTLP configuration
-11. [Deployment](docs/deployment.md) — Helm chart, Kubernetes setup, scaling agents, local development
-    - [Authentication](docs/authentication.md) — Sign-in (OIDC, local admin) and role bindings
-12. [Bootstrap](docs/bootstrap.md) — Migrating config from an existing instance, fresh-install setup
-13. [HTTP API Reference](docs/api-reference.md) — REST endpoints, authentication, request/response examples
+0. **Set up your connections** — Connect your issue tracker, repository and optionally CI and a brain repository, then bind them in a pipeline job template
+1. **Pick an issue** — Dispatch an issue from the web UI, or label it `agent:next` and let the pipeline loop pick it up
+2. **Analysis** — The agent reads the issue and its linked issues, explores the codebase and writes an analysis, which a second agent critiques
+3. **Confidence gate** — Unclear issues go back with `agent:needs-refinement`; issues that need no code change close as `agent:wont-do`
+4. **Implementation** — The agent implements the change, guided by the analysis
+5. **Code review** — Review agents (correctness, security, acceptance criteria, plus per-stack reviewers) run in parallel; the agent fixes critical findings
+6. **Quality gates** — Build, tests and optionally external CI; on failure the agent gets the errors and retries (configurable max retries)
+7. **Pull request** — On success a PR with a generated description, linked to the issue; when retries run out, a draft PR
+8. **Reflection** — The agent writes what it learned to the brain repository for later runs
 
 ## Agent Execution Flow
 
@@ -39,6 +42,7 @@ A single implementation run orchestrates multiple agent sessions across three ph
 ```mermaid
 flowchart TD
     subgraph Phase1["Phase 1 — Analysis"]
+        A0[🏗️ Baseline build + test<br/>runs alongside analysis]
         A1[🤖 Analysis Agent<br/>analyze issue + codebase]
         A2[🔍 Review Agent<br/>adversarial critique]
         A3[🤖 Analysis Agent<br/>implements feedback]
@@ -55,9 +59,9 @@ flowchart TD
 
     subgraph Phase2["Phase 2 — Code Generation"]
         B1[🤖 Implementation Agent<br/>write code]
-        C1[🔍 Review Agents<br/>N agents in parallel]
+        C1[🔍 Review Agents + AC check<br/>N agents in parallel]
         C2[🤖 Implementation Agent<br/>implements feedback]
-        D1[🏗️ Build + Test]
+        D1[🏗️ Build + Test + CI]
         D2[🤖 Implementation Agent<br/>implements error feedback]
 
         B1 --> C1
@@ -68,104 +72,84 @@ flowchart TD
         D2 --> D1
     end
 
-    D1 -->|pass| E1
+    D1 -->|pass| E0
     D1 -->|fail, exhausted| E2
 
     subgraph Phase3["Phase 3 — Finalization"]
+        E0[🧹 Cleanup<br/>final gate if code changed]
         E1[✅ Create PR]
         E2[📝 Draft PR]
         E3[🤖 Generate PR Description]
+        E4[🧠 Reflect + update brain]
 
+        E0 --> E1
         E1 --> E3
+        E3 --> E4
+        E2 --> E4
     end
 ```
 
 **Session design:** One persistent session carries context from analysis → implementation → fixes. All review/critique agents use isolated sessions (no shared context with the generator) to avoid bias.
 
-### PR Review Flow
+### Other Workflows
 
-```mermaid
-flowchart TD
-    subgraph Review["PR Review Pipeline"]
-        R1[🤖 Review Agents<br/>N agents in parallel]
-        R2[📝 Post Findings<br/>as PR review comment]
-
-        R1 --> R2
-    end
-```
-
-The PR review pipeline is read-only — agents analyze the diff and post findings but never modify code. See [PR Review](docs/pr-review.md) for details.
-
-### Epic Decomposition Flow
-
-```mermaid
-flowchart TD
-    subgraph Phase1D["Phase 1 — Analysis"]
-        D1[🤖 Analysis Agent<br/>explore codebase, generate plan]
-        D2[🔍 Review Agent<br/>adversarial critique]
-        D3[🤖 Analysis Agent<br/>implements feedback]
-        D4[📝 Post Plan<br/>for human review]
-
-        D1 --> D2
-        D2 --> D3
-        D3 --> D4
-    end
-
-    D4 -->|human approves| E1
-
-    subgraph Phase2D["Phase 2 — Creation"]
-        E1[🤖 Decomposition Agent<br/>generate sub-issue JSONs]
-        E2[📝 Create Sub-Issues<br/>on issue tracker]
-
-        E1 --> E2
-    end
-```
-
-Phase 1 produces a plan for human review. Phase 2 runs only after explicit approval (`agent:epic-approved` label). See [Epic Decomposition](docs/epic-decomposition.md) for details.
+- **PR review** — Label a PR `agent:next` and review agents post their findings as a PR review with inline comments. Read-only: they never change code. See [PR Review](docs/pr-review.md).
+- **Epic decomposition** — An agent explores the codebase and posts a plan for human review; after approval (`agent:epic-approved`) it creates implementation-ready sub-issues. See [Epic Decomposition](docs/epic-decomposition.md).
+- **Triage** — A problem report (from the Triage page or an `agent:triage` issue) becomes a root cause analysis with proposed issue drafts. See [Triage](docs/triage.md).
+- **Consolidation** — On-demand runs that prune and merge the brain repository and look for refactoring candidates. See [Feedback & Consolidation](docs/feedback-and-consolidation.md).
+- **Chat** — An interactive session with any agent profile, in its own pod.
 
 ## Key Concepts
 
-- **Brain repository** — A separate repository (the pipeline job template's brain provider) with markdown files (lessons learned, architecture decisions, project context). Each run clones it into the workspace's `.brain/` folder, which is never committed to the target repo. Agents read it before starting and write to it after completing a run, accumulating knowledge across runs.
-- **Confidence gate** — After analysis, the pipeline evaluates whether the issue is clear enough to implement. Vague or blocked issues are rejected with feedback (`agent:needs-refinement`), and issues that don't require code changes are closed as won't-do (`agent:wont-do`).
-- **Quality gates** — Automated checks that must pass before a PR is created: compilation, tests, and optionally external CI pipelines.
-- **Closed-loop mode** — The pipeline polls for labeled issues and processes them autonomously without manual dispatch. Configurable poll interval and circuit breaker.
-- **Agent routing** — A routing table picks the agent profile, model and effort per task type, globally or per repository; a repository's stack labels pick its quality gates and review agents.
+- **Pipeline job template** — Binds an issue tracker, a repository and optionally a brain repository and CI, and switches the workflows (implementation, review, decomposition, triage, housekeeping) on or off. Managed on the Pipelines page. Not to be confused with the Helm `jobTemplates[]`, which define agent pods.
+- **Brain repository** — A separate repository with markdown knowledge (lessons learned, architecture decisions, project context). Each run clones it into the workspace's `.brain/` folder, never committed to the target repo; agents read it before starting and write to it after the run. One brain can serve several projects.
+- **Agent routing** — A routing table picks the agent profile, model and effort per task type, globally or per repository. A repository's stack labels pick its quality gates and review agents. When an agent reports a used-up quota or rejected login, its credential is paused and the work waits instead of failing. See [Agent Routing](docs/agent-routing.md).
+- **Closed-loop mode** — The pipeline loop polls for labelled issues, PRs and epics and processes them without manual dispatch, honouring `Blocked by #N` / `Depends on #N` dependencies and a circuit breaker.
+- **Projects** — Group repositories that belong to one product, optionally with an epic tracker, and share project-level configuration. See [Pipeline Projects](docs/projects.md).
 
-## Features
+## Web UI
 
-- **Multi-agent architecture** — Multiple agent containers run in parallel, picking jobs from a shared queue
-- **Multi-stack support** — Every agent image carries every stack (dotnet, python, java) for Kiro CLI, OpenCode and Claude Code; stack labels pick stack-specific quality gates
-- **PR review pipeline** — Automated code review for pull requests, triggered by labeling PRs with `agent:next`
-- **Epic decomposition** — Two-phase workflow that breaks epics into implementation-ready sub-issues with human approval
-- **Multi-agent code review** — Specialized review agents (Correctness, Security, etc.) run in parallel with inline PR comments
-- **Issue dependency tracking** — `Blocked by #N` / `Depends on #N` patterns hold dispatch until dependencies close
-- **Closed-loop automation** — Polls for labeled issues and PRs, processing them autonomously
-- **External CI integration** — Optionally waits for CI pipelines to pass before creating the final PR
-- **Brain repository** — Shared knowledge repo that agents read/write across runs
-- **Agent feedback & consolidation** — Structured feedback, brain pruning, refactoring detection
-- **Real-time web UI** — Live output streaming, pipeline step sidebar, agent monitoring, interactive chat
-- **Pipeline projects** — Multi-repository grouping with shared configuration and project-level context
-- **MCP server & steering injection** — Agents receive tool configs and context conventions per workspace
+- **Overview, Attention, Work, Fleet** — What is running, queued, waiting on you or paused; live agent output and pipeline step sidebar per run
+- **Runs and Insights** — Run history, cost and token usage, quality-gate outcomes and agent feedback per project
+- **Triage, Knowledge, Consolidation** — Problem reports, the brain's contents and review inbox, consolidation runs
+- **Chat** — Interactive agent sessions
+- **Settings** — Connections, agents and routing, projects, pipeline defaults, quality gates, system (import/export)
+
+Sign-in is OIDC (Keycloak, Entra ID) or a local admin, with read-only, operator and admin roles, globally or per project. See [Authentication](docs/authentication.md).
 
 ## Quick Start
 
 ### Prerequisites
 
-- **kubectl** ≥ 1.25 and **Helm** ≥ 3.12 — For deploying and managing the application
-- **Kubernetes cluster** — Local (Rancher Desktop, Docker Desktop) or production
-- **PostgreSQL** — Required; must be accessible from the cluster
-- **Redis** — Required with the default two replicas of the Pipeline API; without Redis, install with `api.replicas=1` (the web UI never needs Redis)
-- **.NET 11 SDK** — For local development only (`dotnet run`)
-- **Issue tracker credentials** — App credentials for issue/repository access and PR creation (e.g., a GitHub App with Issues + Contents + Pull Requests permissions)
-- **Agent CLI authentication** — Kiro credential PVCs need CLI auth tokens (see First-Time Setup below)
+- **Kubernetes cluster** ≥ 1.25 (k3s, Docker Desktop, Rancher Desktop or a managed cluster), **kubectl** and **Helm** ≥ 3.12
+- **PostgreSQL** — reachable from the cluster
+- **Redis** — only for more than one Pipeline API replica (the default is two); otherwise install with `api.replicas=1`
+- **Issue tracker / repository access** — a GitHub App (Issues, Contents, Pull Requests) or a GitLab access token
+- **Agent credentials** — for at least one agent tool: a Claude subscription token or API key, an OpenCode provider config, or Kiro credential volumes (see [Deployment](docs/deployment.md#credential-pool-initialization))
 
 ### Deploy with Helm
 
+Define at least one agent pod template; without one there is nothing to run work on. For example, `my-values.yaml`:
+
+```yaml
+jobTemplates:
+  - labels: "claude"
+    image: "chemsorly/coding-agent:coding-agent-claude-latest"
+    providerType: claude      # kiro, opencode or claude
+    maxConcurrent: 2
+    resources:
+      limits:
+        cpu: "4"
+        memory: "8Gi"
+
+secrets:
+  claudeOauthToken: "<token from `claude setup-token`>"
+```
+
 ```bash
-# 1. Install the chart
 helm install coding-agent ./helm/coding-agent-automation \
   --namespace coding-agent --create-namespace \
-  --set secrets.agentApiKey="$(openssl rand -hex 32)" \
+  -f my-values.yaml \
   --set database.host=<postgres-host> \
   --set database.auth.existingSecret=<k8s-secret-name> \
   --set signalr.redis.connectionString=<redis-host>:6379 \
@@ -173,23 +157,40 @@ helm install coding-agent ./helm/coding-agent-automation \
   --set scheduler.image.tag=coding-agent-scheduler-<version>
 ```
 
-Open the web UI in your browser (port-forward the web service, or set `web.ingress.enabled=true` and check `kubectl get ingress -n coding-agent`) and sign in as `admin` with the password from the `<release>-coding-agent-automation-admin` Secret. See [Authentication](docs/authentication.md) to connect Keycloak or Entra ID and bind roles.
+The agent API key and the web UI's signing keys are generated on first install. Open the web UI (port-forward the web service, or set `web.ingress.enabled=true`) and sign in as `admin` with the password from the `<release>-coding-agent-automation-admin` Secret. See [Deployment](docs/deployment.md) for all values, image verification and upgrade notes.
 
 ### First-Time Setup
 
-1. **Authenticate Kiro credential PVCs** — Each PVC in `credentialPools.kiro` must be authenticated once before the first dispatch. Create a temporary pod mounting the PVC and run the login flow:
-   ```bash
-   kubectl exec -it kiro-auth-1 -n coding-agent -- kiro-cli login
-   ```
-   Follow the device code flow in your browser. See [Deployment — Credential Pool Initialization](docs/deployment.md#credential-pool-initialization) for the full procedure. OpenCode agents authenticate via environment variables and don't require this step.
+1. **Connect providers** — Settings → Connections: the issue tracker, the repository, and optionally CI and a brain repository.
+2. **Set up agents** — Settings → Agents: an agent profile on your job template and the default route; then quality gates and reviewers for your stacks under Settings → Quality.
+3. **Create a pipeline job template** — On the Pipelines page, bind the issue tracker and repository and enable the workflows you want.
+4. **Start a run** — Browse issues and dispatch one, or start the pipeline loop to process `agent:next` issues automatically.
 
-2. **Configure providers** — Go to Settings → Connections in the web UI and set up the issue tracker, the repository and (optionally) CI. Agent tools are set up as agent profiles in the next step.
+The [Bootstrap](docs/bootstrap.md) guide covers moving configuration from an existing instance.
 
-3. **Configure agent routing** — Set up agent profiles and the default route (Settings → Agents), then quality gates and reviewers for your stacks (Settings → Quality).
+## Documentation
 
-4. **Create a pipeline job template** — In `jobTemplates[]` in `values.yaml`, define the pod spec for your agent stack. Then link providers in the web UI and enable the desired work types (implementation, review, decomposition).
+Detailed documentation lives in the [`docs/`](docs/) folder:
 
-5. **Start a run** — Select a template, browse issues, and dispatch. Or enable closed-loop mode to process `agent:next` issues automatically.
+1. [Deployment](docs/deployment.md) — Architecture, Helm chart, agent pod templates, capacity limits, network policy, local development
+    - [Authentication](docs/authentication.md) — Sign-in (OIDC, local admin) and role bindings
+    - [Concurrency Model](docs/architecture/concurrency-model.md) — Locking strategy of the orchestration layer
+2. [Configuration](docs/configuration.md) — Pipeline settings, pipeline job templates, provider setup, MCP servers
+3. [Agent Routing](docs/agent-routing.md) — Agent profiles, routing per task type, credentials and pauses, stack labels
+4. [Pipeline Orchestration](docs/pipeline-orchestration.md) — Core state machine, step descriptions, retry logic, error handling
+5. [Issue Workflows](docs/github-issue-workflows.md) — Label system, user flows, closed-loop mode
+6. [PR Review](docs/pr-review.md) — PR review pipeline, inline comments, configuration
+7. [Epic Decomposition](docs/epic-decomposition.md) — Two-phase workflow, label state machine, approval process
+8. [Triage](docs/triage.md) — Problem reports turned into a root cause analysis and proposed issue drafts
+9. [Pipeline Projects](docs/projects.md) — Multi-repository grouping, project-level configuration
+10. [Feedback & Consolidation](docs/feedback-and-consolidation.md) — Agent feedback loops, brain consolidation
+11. [Observability](docs/observability.md) — Metrics, traces, OTLP configuration
+12. [Bootstrap](docs/bootstrap.md) — Migrating config from an existing instance, fresh-install setup
+13. [HTTP API Reference](docs/api-reference.md) — REST endpoints, authentication, request/response examples
+
+## Development
+
+The services are .NET 11 (`CodingAgentAutomation.sln`). See [Deployment — Local Development](docs/deployment.md#local-development) to run the web host and Pipeline API locally.
 
 ## License
 
