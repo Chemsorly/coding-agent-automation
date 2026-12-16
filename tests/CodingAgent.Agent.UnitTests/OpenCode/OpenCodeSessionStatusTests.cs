@@ -95,7 +95,7 @@ public class OpenCodeSessionStatusTests
         using var cts = new CancellationTokenSource();
         await cts.CancelAsync();
 
-        await ctx.Provider.PollAllSessionStatusesAsyncForTest(cts.Token, TimeSpan.FromMilliseconds(10));
+        await ctx.Provider.PollAllSessionStatusesAsyncForTest(TimeSpan.FromMilliseconds(10), cts.Token);
 
         ctx.Server.Requests.Should().BeEmpty("a pre-cancelled token must exit before the first poll cycle");
     }
@@ -107,7 +107,7 @@ public class OpenCodeSessionStatusTests
         ctx.Provider.StatusPollInterval = TimeSpan.FromMilliseconds(20);
         using var cts = new CancellationTokenSource();
 
-        var poll = ctx.Provider.PollAllSessionStatusesAsyncForTest(cts.Token, TimeSpan.FromMilliseconds(10));
+        var poll = ctx.Provider.PollAllSessionStatusesAsyncForTest(TimeSpan.FromMilliseconds(10), cts.Token);
         await WaitUntilAsync(() => ctx.Server.Requests.Count(r => r.Path == "/api/session/active") >= 2);
         await cts.CancelAsync();
         await poll;

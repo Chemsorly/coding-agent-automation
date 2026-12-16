@@ -290,7 +290,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
                 ProviderFailure = result.ProviderFailure,
                 ToolCalls = toolCalls,
                 UnavailableMcpServers = unavailableMcpServers,
-                UsageDetails = sseState.AssistantMessageIds.Count > 0
+                UsageDetails = !sseState.AssistantMessageIds.IsEmpty
                     ? new AgentUsageDetails
                     {
                         Turns = sseState.AssistantMessageIds.Count,
@@ -475,27 +475,11 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
         if (idle?.Time?.Created < promptTime)
             idle = null;
 
-        var texts = assistant?.Content
-            .Where(c => string.Equals(c.Type, "text", StringComparison.OrdinalIgnoreCase))
-            .Select(c => c.Text ?? string.Empty)
-            .ToList() ?? [];
-        var outputLines = string.Join("\n", texts)
-            .ReplaceLineEndings("\n")
-            .Split('\n')
-            .Select(line => StripAnsiEscapes(line))
-            .ToList();
+        var texts = ExtractAssistantTexts(assistant);
+        var outputLines = BuildOutputLines(texts);
 
         // Dedup by text item: emit only the items the event stream did not already show.
-        if (onOutputLine is not null && assistant?.Id is { } messageId)
-        {
-            for (var ordinal = 0; ordinal < texts.Count; ordinal++)
-            {
-                if (!sseState.EmittedTextItems.TryAdd(SseCallState.TextItemKey(messageId, ordinal), 0))
-                    continue;
-                foreach (var line in texts[ordinal].ReplaceLineEndings("\n").Split('\n').Where(l => !string.IsNullOrWhiteSpace(l)))
-                    onOutputLine(StripAnsiEscapes(line));
-            }
-        }
+        EmitNewTextItems(assistant, texts, sseState, onOutputLine);
 
         var error = idle?.Error ?? assistant?.Error;
         if (error is not null || string.Equals(idle?.Outcome, "failed", StringComparison.Ordinal))
@@ -539,6 +523,33 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
             ExitCode = ExitCodes.Success,
             OutputLines = outputLines
         };
+    }
+
+    private static List<string> ExtractAssistantTexts(SessionMessage? assistant) =>
+        assistant?.Content
+            .Where(c => string.Equals(c.Type, "text", StringComparison.OrdinalIgnoreCase))
+            .Select(c => c.Text ?? string.Empty)
+            .ToList() ?? [];
+
+    private static List<string> BuildOutputLines(IReadOnlyList<string> texts) =>
+        string.Join("\n", texts)
+            .ReplaceLineEndings("\n")
+            .Split('\n')
+            .Select(line => StripAnsiEscapes(line))
+            .ToList();
+
+    private static void EmitNewTextItems(
+        SessionMessage? assistant, IReadOnlyList<string> texts, SseCallState state, Action<string>? onOutputLine)
+    {
+        if (onOutputLine is null || assistant?.Id is not { } messageId)
+            return;
+        for (var ordinal = 0; ordinal < texts.Count; ordinal++)
+        {
+            if (!state.EmittedTextItems.TryAdd(SseCallState.TextItemKey(messageId, ordinal), 0))
+                continue;
+            foreach (var line in texts[ordinal].ReplaceLineEndings("\n").Split('\n').Where(l => !string.IsNullOrWhiteSpace(l)))
+                onOutputLine(StripAnsiEscapes(line));
+        }
     }
 
     /// <summary>
