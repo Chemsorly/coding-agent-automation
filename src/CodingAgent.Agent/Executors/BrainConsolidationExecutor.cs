@@ -87,107 +87,166 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             var reviewResult = await RunAdversarialReviewPhaseAsync(job, agentProvider, workspacePath, skipReview, onOutputLine, ct);
 
             // 5. Capture token usage (preserved regardless of subsequent step outcomes)
-            RecordUsage(diffSummaryTokenUsage, "brain_diff_summary");
-            if (reviewResult is not null)
-            {
-                RecordUsage(reviewResult.ReviewAgentResult, "brain_review");
-                RecordUsage(reviewResult.RefinementAgentResult, "brain_refinement");
-            }
-            var reviewTokenUsage = reviewResult?.ReviewTokenUsage;
-            var refinementTokenUsage = reviewResult?.RefinementTokenUsage;
+            RecordReviewUsage(reviewResult, diffSummaryTokenUsage);
+            var usage = (Diff: diffSummaryTokenUsage, Review: reviewResult?.ReviewTokenUsage, Refinement: reviewResult?.RefinementTokenUsage);
 
             // 6. Validate and record review outcome (spec 054, Task 7B)
-            var (reviewRefusalReason, reviewRefusalDetail, reviewOutcome, reviewValidated) =
-                await ValidateBrainReviewAsync(job, workspacePath, ct);
+            var review = await ValidateBrainReviewAsync(job, workspacePath, ct);
 
             // A format problem in one skill file is mechanical: give the agent one repair round before refusing.
-            if (reviewRefusalReason is { } refusedReason
-                && CodingAgent.Pipeline.Brain.BrainReviewRefusalReasons.Repairable.Contains(refusedReason))
-            {
-                (reviewRefusalReason, reviewRefusalDetail, reviewOutcome, reviewValidated) = await RepairBrainReviewAsync(
-                    job, agentProvider, refusedReason, reviewRefusalDetail, reviewOutcome, onOutputLine, ct);
-            }
+            review = await RepairRefusedReviewAsync(job, agentProvider, review, onOutputLine, ct);
 
             // A refused review changes nothing: no commit, no push, and the inbox stays for a later run.
-            if (reviewRefusalReason is not null)
-            {
-                return new ConsolidationJobResult
-                {
-                    JobId = job.JobId,
-                    Success = false,
-                    ErrorMessage = $"Brain review refused: {reviewRefusalReason}",
-                    BrainReviewRefusalReason = reviewRefusalReason,
-                    DiffSummaryTokenUsage = diffSummaryTokenUsage,
-                    ReviewTokenUsage = reviewTokenUsage,
-                    RefinementTokenUsage = refinementTokenUsage
-                };
-            }
+            if (review.refusalReason is not null)
+                return CreateRefusalResult(job, review, usage);
 
             // Delete the inbox files the review was given (spec 054, req 7.8) so every review reads new
             // evidence. Only the returned list is touched: files another run pushed after the clone are
             // not in it and stay for a later review.
-            if (reviewValidated)
-            {
-                foreach (var inboxPath in reviewedInboxFiles)
-                {
-                    try
-                    {
-                        File.Delete(Path.Combine(workspacePath, inboxPath.Replace('/', Path.DirectorySeparatorChar)));
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        // An undeletable inbox file must not abort an otherwise valid, accepted review.
-                        Logger.Warning(ex, "Failed to delete reviewed inbox file {InboxFile} for run {RunId}, continuing",
-                            inboxPath, job.JobId);
-                    }
-                }
-                Logger.Information("Brain review deleted {InboxFiles} reviewed inbox files for run {RunId}",
-                    reviewedInboxFiles.Count, job.JobId);
-            }
-            else
-            {
-                Logger.Warning("Brain review kept the inbox for run {RunId}: validation did not complete", job.JobId);
-            }
+            DeleteReviewedInboxFiles(workspacePath, job, reviewedInboxFiles, review.validated);
 
             // 7. Commit and push
             var (pushAttempts, pushedSha, pushFailure) = await CommitAndPushBrainAsync(
-                job, brainProvider, workspacePath, diffSummaryTokenUsage, reviewTokenUsage, refinementTokenUsage, ct);
+                job, brainProvider, workspacePath, diffSummaryTokenUsage, usage.Review, usage.Refinement, ct);
             if (pushFailure is not null) return pushFailure;
 
-            // 8. Parse metrics from agent output
-            var responseText = string.Join("\n", agentResult.OutputLines);
-            var (filesModified, entriesMerged, contradictionsResolved, entriesPruned) = ParseMetrics(responseText);
-
-            // 9. Format summary and return
-            var summary = reviewOutcome is not null
-                ? ConsolidationPromptBuilder.FormatBrainReviewSummary(reviewOutcome)
-                : ConsolidationPromptBuilder.FormatBrainConsolidationSummary(
-                    filesModified, entriesMerged, contradictionsResolved, entriesPruned);
-
-            Logger.Information("{ExecutorName} run {RunId} completed: {Summary}", ExecutorName, job.JobId, summary);
-
-            return new ConsolidationJobResult
-            {
-                JobId = job.JobId,
-                Success = true,
-                Summary = summary,
-                DiffSummaryTokenUsage = diffSummaryTokenUsage,
-                ReviewTokenUsage = reviewTokenUsage,
-                RefinementTokenUsage = refinementTokenUsage,
-                BrainOutcome = reviewOutcome ?? new BrainConsolidationOutcome
-                {
-                    FilesModified = filesModified,
-                    EntriesMerged = entriesMerged,
-                    ContradictionsResolved = contradictionsResolved,
-                    EntriesPruned = entriesPruned,
-                    PushedCommitSha = pushedSha,
-                    PushedCommitUrl = pushedSha is null ? null : brainProvider.GetCommitWebUrl(pushedSha),
-                    PushAttempts = pushAttempts,
-                    BaseBranch = brainProvider.BaseBranch
-                }
-            };
+            // 8. Parse metrics from agent output and format the summary
+            return CreateSuccessResult(job, brainProvider, review.outcome, agentResult, (pushAttempts, pushedSha), usage);
         }, ct);
     }
+
+    /// <summary>
+    /// Gives a repairable refused review one repair round and returns the resulting review outcome.
+    /// A non-repairable refusal is returned unchanged.
+    /// </summary>
+    private async Task<(string? refusalReason, string? refusalDetail, BrainConsolidationOutcome? outcome, bool validated)> RepairRefusedReviewAsync(
+        ConsolidationJobMessage job,
+        IAgentProvider agentProvider,
+        (string? refusalReason, string? refusalDetail, BrainConsolidationOutcome? outcome, bool validated) review,
+        Action<string>? onOutputLine,
+        CancellationToken ct)
+    {
+        if (review.refusalReason is { } refusedReason
+            && CodingAgent.Pipeline.Brain.BrainReviewRefusalReasons.Repairable.Contains(refusedReason))
+        {
+            return await RepairBrainReviewAsync(
+                job, agentProvider, refusedReason, review.refusalDetail, review.outcome, onOutputLine, ct);
+        }
+
+        return review;
+    }
+
+    /// <summary>Builds the failure result for a refused review, carrying the token usages.</summary>
+    private static ConsolidationJobResult CreateRefusalResult(
+        ConsolidationJobMessage job,
+        (string? refusalReason, string? refusalDetail, BrainConsolidationOutcome? outcome, bool validated) review,
+        (TokenUsage? Diff, TokenUsage? Review, TokenUsage? Refinement) usage)
+    {
+        return new ConsolidationJobResult
+        {
+            JobId = job.JobId,
+            Success = false,
+            ErrorMessage = $"Brain review refused: {review.refusalReason}",
+            BrainReviewRefusalReason = review.refusalReason,
+            DiffSummaryTokenUsage = usage.Diff,
+            ReviewTokenUsage = usage.Review,
+            RefinementTokenUsage = usage.Refinement
+        };
+    }
+
+    /// <summary>
+    /// Deletes the inbox files the review was given (spec 054, req 7.8) so every review reads new
+    /// evidence. Only the returned list is touched: files another run pushed after the clone are not
+    /// in it and stay for a later review.
+    /// </summary>
+    private void DeleteReviewedInboxFiles(
+        string workspacePath,
+        ConsolidationJobMessage job,
+        IReadOnlyList<string> reviewedInboxFiles,
+        bool reviewValidated)
+    {
+        if (reviewValidated)
+        {
+            foreach (var inboxPath in reviewedInboxFiles)
+            {
+                try
+                {
+                    File.Delete(Path.Combine(workspacePath, inboxPath.Replace('/', Path.DirectorySeparatorChar)));
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // An undeletable inbox file must not abort an otherwise valid, accepted review.
+                    Logger.Warning(ex, "Failed to delete reviewed inbox file {InboxFile} for run {RunId}, continuing",
+                        inboxPath, job.JobId);
+                }
+            }
+            Logger.Information("Brain review deleted {InboxFiles} reviewed inbox files for run {RunId}",
+                reviewedInboxFiles.Count, job.JobId);
+        }
+        else
+        {
+            Logger.Warning("Brain review kept the inbox for run {RunId}: validation did not complete", job.JobId);
+        }
+    }
+
+    /// <summary>
+    /// Parses metrics from the agent output, formats the summary and builds the success result.
+    /// </summary>
+    private ConsolidationJobResult CreateSuccessResult(
+        ConsolidationJobMessage job,
+        IRepositoryProvider brainProvider,
+        BrainConsolidationOutcome? reviewOutcome,
+        AgentResult agentResult,
+        (int Attempts, string? Sha) push,
+        (TokenUsage? Diff, TokenUsage? Review, TokenUsage? Refinement) usage)
+    {
+        // Parse metrics from agent output
+        var responseText = string.Join("\n", agentResult.OutputLines);
+        var (filesModified, entriesMerged, contradictionsResolved, entriesPruned) = ParseMetrics(responseText);
+
+        // Format summary and return
+        var summary = reviewOutcome is not null
+            ? ConsolidationPromptBuilder.FormatBrainReviewSummary(reviewOutcome)
+            : ConsolidationPromptBuilder.FormatBrainConsolidationSummary(
+                filesModified, entriesMerged, contradictionsResolved, entriesPruned);
+
+        Logger.Information("{ExecutorName} run {RunId} completed: {Summary}", ExecutorName, job.JobId, summary);
+
+        return new ConsolidationJobResult
+        {
+            JobId = job.JobId,
+            Success = true,
+            Summary = summary,
+            DiffSummaryTokenUsage = usage.Diff,
+            ReviewTokenUsage = usage.Review,
+            RefinementTokenUsage = usage.Refinement,
+            BrainOutcome = reviewOutcome ?? new BrainConsolidationOutcome
+            {
+                FilesModified = filesModified,
+                EntriesMerged = entriesMerged,
+                ContradictionsResolved = contradictionsResolved,
+                EntriesPruned = entriesPruned,
+                PushedCommitSha = push.Sha,
+                PushedCommitUrl = push.Sha is null ? null : brainProvider.GetCommitWebUrl(push.Sha),
+                PushAttempts = push.Attempts,
+                BaseBranch = brainProvider.BaseBranch
+            }
+        };
+    }
+
+    /// <summary>
+    /// Captures the review phase token usage (preserved regardless of subsequent step outcomes).
+    /// </summary>
+    private void RecordReviewUsage(AdversarialReviewResult? reviewResult, TokenUsage? diffSummaryTokenUsage)
+    {
+        RecordUsage(diffSummaryTokenUsage, "brain_diff_summary");
+        if (reviewResult is null)
+            return;
+
+        RecordUsage(reviewResult.ReviewAgentResult, "brain_review");
+        RecordUsage(reviewResult.RefinementAgentResult, "brain_refinement");
+    }
+
 
     /// <summary>
     /// Step 1: Clones the brain repo and archives any v1 content (spec 054, Task 7A.2).
