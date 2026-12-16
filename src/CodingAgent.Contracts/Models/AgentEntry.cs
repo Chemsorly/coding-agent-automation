@@ -46,7 +46,7 @@ public sealed record AgentEntry
     /// <c>message.Labels?.ToArray() ?? Array.Empty&lt;string&gt;()</c> so label routing
     /// always reflects the labels the agent currently reports.
     /// </summary>
-    // TODO (WARNING): widening from { get; init; } to { get; set; } on this sealed record makes
+    // NOTE (WARNING): widening from { get; init; } to { get; set; } on this sealed record makes
     // Labels publicly settable by any code holding an AgentEntry reference — the compiler no
     // longer enforces the "assign an immutable copy" invariant. A caller that writes
     // entry.Labels = someList directly will alias the stored array to an external mutable

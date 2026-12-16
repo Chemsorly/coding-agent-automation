@@ -44,7 +44,7 @@ public interface IRunLifecycleManager
     /// the existing signature already carries one optional parameter (<c>failureReasonEnum</c>)
     /// and adding a second would break Moq expression-tree setups (CS0854) in test projects.
     /// </summary>
-    // TODO: [WARNING] This overload itself carries one optional parameter (failureReasonEnum = null),
+    // NOTE: [WARNING] This overload itself carries one optional parameter (failureReasonEnum = null),
     // which creates the same CS0854 hazard it was introduced to avoid. Any test that sets up
     // FailRunWithLabelAsync using a Moq Setup expression that omits failureReasonEnum will trigger
     // CS0854. Existing tests in PostStatusIdempotencyTests.cs and WorkItemStatusTransitionServiceTests.cs

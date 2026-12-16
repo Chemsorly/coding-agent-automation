@@ -35,7 +35,7 @@ public static class WorkItemQueryEndpoints
         group.MapGet("/{id:guid}/status", GetWorkItemStatus).RequireAuthorization(ApiAuthPolicies.Operator);
 
         // ── Decomposition concurrency enforcement (cross-cycle) ─────────────
-        // TODO [WARNING]: This endpoint is protected by ApiAuthPolicies.Operator, consistent with all
+        // NOTE [WARNING]: This endpoint is protected by ApiAuthPolicies.Operator, consistent with all
         // other endpoints in this group. If a misconfiguration causes authorization middleware to be
         // skipped (e.g. accidental re-registration without .RequireAuthorization, or an integration-test
         // host that disables auth globally), the active decomposition count would be readable by
@@ -54,7 +54,7 @@ public static class WorkItemQueryEndpoints
     /// Includes display fields (IssueTitle, InitiatedBy, ProjectName, ProjectId) extracted from
     /// the Payload JSONB column for the Agent Monitoring Job Queue UI.
     /// </summary>
-    // TODO: [WARNING] IConfiguration was removed from this method's parameter list as part of #2566
+    // NOTE: [WARNING] IConfiguration was removed from this method's parameter list as part of #2566
     // (the flag read was deleted). The MapGet registration uses a method group reference
     // (GetPendingWorkItems), so ASP.NET Core's minimal API binder resolves parameters by type from
     // DI/route/query — no IConfiguration argument is passed explicitly and none will leak. Confirmed
@@ -245,7 +245,7 @@ public static class WorkItemQueryEndpoints
                 InitiatedBy = initiatedBy,
                 ProjectId = w.ProjectId
             };
-            // TODO [WARNING]: ct is available and used in the SQL phase (ToListAsync(ct)) but is not
+            // NOTE [WARNING]: ct is available and used in the SQL phase (ToListAsync(ct)) but is not
             // propagated to this in-memory LINQ loop. Under normal payload sizes this is harmless because
             // the deserialization is synchronous and fast. If payload sizes grow significantly, consider
             // adding a cancellation check (ct.ThrowIfCancellationRequested()) inside the loop body.
@@ -268,7 +268,7 @@ public static class WorkItemQueryEndpoints
         // Fallback for items where DispatchedAt is null (e.g., claim write failed): use CreatedAt so they
         // are not permanently invisible to timeout enforcement.
         // 1C-001: NULL < cutoff evaluates to NULL (falsy) in SQL, excluding these rows.
-        // TODO [WARNING]: This fallback uses olderThanSeconds (TimeoutCanaryMinAgeSeconds=60s)
+        // NOTE [WARNING]: This fallback uses olderThanSeconds (TimeoutCanaryMinAgeSeconds=60s)
         // as the CreatedAt cutoff, but the reconciliation loop's grace window is
         // NullDispatchedAtGraceWindowSeconds (default 3600s). The query therefore
         // over-fetches null-DispatchedAt items (those aged 60s–3600s are returned but

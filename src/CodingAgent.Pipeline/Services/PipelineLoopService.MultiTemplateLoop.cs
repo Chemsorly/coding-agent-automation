@@ -14,7 +14,7 @@ public sealed partial class PipelineLoopService
     /// </summary>
     private async Task RunMultiTemplateLoopAsync(CancellationToken stoppingToken)
     {
-        // TODO [WARNING]: _loopCts is read here without holding _lock. This is safe only because
+        // NOTE [WARNING]: _loopCts is read here without holding _lock. This is safe only because
         // CleanupAsync is the sole disposer of _loopCts and it always runs *after* this method returns.
         // If that ordering ever changes (e.g. a concurrent StopLoop path that disposes _loopCts while
         // this method is still running), CreateLinkedTokenSource will throw ObjectDisposedException.
@@ -223,7 +223,7 @@ public sealed partial class PipelineLoopService
     /// </list>
     /// </para>
     /// </summary>
-    // TODO [WARNING] Test code (via InternalsVisibleTo) can now call Add/Remove on the outer map; the previous IReadOnlyDictionary<> compile-time guard against mutation of the returned container is gone.
+    // NOTE [WARNING] Test code (via InternalsVisibleTo) can now call Add/Remove on the outer map; the previous IReadOnlyDictionary<> compile-time guard against mutation of the returned container is gone.
     internal static Dictionary<string, HashSet<string>> BuildEligibilityMap(
         IReadOnlyList<PipelineJobTemplate> pollableTemplates,
         Dictionary<string, List<IssueSummary>> issueQueues,
@@ -254,7 +254,7 @@ public sealed partial class PipelineLoopService
     /// as a genuine empty set, not missing data.
     /// </para>
     /// </summary>
-    // TODO [WARNING] Same as BuildEligibilityMap: test code can now Add/Remove on the returned outer map; the IReadOnlyDictionary<> compile-time guard against mutation is gone.
+    // NOTE [WARNING] Same as BuildEligibilityMap: test code can now Add/Remove on the returned outer map; the IReadOnlyDictionary<> compile-time guard against mutation is gone.
     internal static Dictionary<string, HashSet<string>> BuildPrEligibilityMap(
         IReadOnlyList<PipelineJobTemplate> pollableTemplates,
         Dictionary<string, List<PullRequestSummary>> prQueues,
@@ -271,7 +271,7 @@ public sealed partial class PipelineLoopService
     /// <c>pr =&gt; pr.Identifier</c> for <see cref="PullRequestSummary"/>).
     /// </para>
     /// <para>
-    /// TODO [WARNING]: When <paramref name="templateStatuses"/> contains an entry for a template but
+    /// NOTE [WARNING]: When <paramref name="templateStatuses"/> contains an entry for a template but
     /// <paramref name="failuresBefore"/> does not (or vice versa), the ConsecutiveFailures check inside
     /// <see cref="IsSameEligibilityShouldSkip"/> is skipped and the template is included in the
     /// eligibility map with whatever the queue holds. If a template fails during this cycle
@@ -282,7 +282,7 @@ public sealed partial class PipelineLoopService
     /// dictionaries are always in sync — but this is not enforced by the type system.
     /// </para>
     /// <para>
-    /// TODO [WARNING] (PR-specific): The ConsecutiveFailures guard checks the issue-polling failure
+    /// NOTE [WARNING] (PR-specific): The ConsecutiveFailures guard checks the issue-polling failure
     /// counter. A PR-only polling failure (thrown inside <c>PollPrQueueAsync</c>) does NOT increment
     /// ConsecutiveFailures — it just omits the queue entry. When called for PR queues, the absent-key
     /// guard in <see cref="BuildPrEligibilityMap"/> (the <c>TryGetValue</c> check before this method
@@ -506,7 +506,7 @@ public sealed partial class PipelineLoopService
                         item.Id, (int?)((ex as HttpRequestException)?.StatusCode));
                     break;
                 case DispatchExceptionKind.Cancellation:
-                    // TODO: [WARNING] `throw;` (bare) inside a switch inside a catch block
+                    // NOTE: [WARNING] `throw;` (bare) inside a switch inside a catch block
                     // correctly re-throws the active exception in C# without losing the stack
                     // trace — this is well-defined language semantics, not an accident. A reader
                     // unfamiliar with this nuance might assume it loses the stack or doesn't
@@ -810,7 +810,7 @@ public sealed partial class PipelineLoopService
     /// Used to enforce <see cref="PipelineConfiguration.MaxConcurrentDecompositions"/> across cycles.
     /// On failure, returns 0 (fail-open: does not abort the cycle, but see TODO below).
     /// </summary>
-    // TODO [WARNING]: On API failure this returns 0, which is passed directly into
+    // NOTE [WARNING]: On API failure this returns 0, which is passed directly into
     // DispatchRoundRobinRequest.ActiveDecompositionCount. Because the concurrency check is
     // (activeDecompositionCount + additionalDecompDispatches >= MaxConcurrentDecompositions),
     // a transient API blip allows up to MaxConcurrentDecompositions *new* dispatches even when
@@ -828,7 +828,7 @@ public sealed partial class PipelineLoopService
             return await _workDistributor.GetActiveDecompositionCountAsync(ct);
         }
         catch (OperationCanceledException) { throw; }
-        // TODO [WARNING]: HttpClient raises TaskCanceledException (a subclass of OperationCanceledException)
+        // NOTE [WARNING]: HttpClient raises TaskCanceledException (a subclass of OperationCanceledException)
         // on a request timeout even when the passed CancellationToken has NOT been signalled. The guard
         // above only re-throws when ct.IsCancellationRequested — it does not inspect the exception's
         // inner CancellationToken. A timed-out HTTP call therefore falls into the catch (Exception ex)
@@ -941,7 +941,7 @@ public sealed partial class PipelineLoopService
     /// Skips disabled projects entirely. Skips missing template IDs with a warning.
     /// Only includes templates that are individually enabled.
     /// </summary>
-    // TODO [WARNING] Test code (via InternalsVisibleTo) can now append dummy tuples or truncate the returned list; the IReadOnlyList<> compile-time guard against mutation is gone.
+    // NOTE [WARNING] Test code (via InternalsVisibleTo) can now append dummy tuples or truncate the returned list; the IReadOnlyList<> compile-time guard against mutation is gone.
     internal List<(PipelineJobTemplate Template, PipelineProject Project)> FlattenTemplates(
         IReadOnlyList<PipelineProject> projects,
         IReadOnlyList<PipelineJobTemplate> templates)

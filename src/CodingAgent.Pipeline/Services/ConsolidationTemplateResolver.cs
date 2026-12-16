@@ -43,7 +43,7 @@ public sealed class ConsolidationTemplateResolver
     public async Task<(PipelineJobTemplate? Template, PipelineProject? Project)> ResolveTemplateAndProjectAsync(
         TemplateId templateId, CancellationToken ct)
     {
-        // TODO [WARNING]: LoadProjectsAsync and LoadAllTemplatesAsync are two separate async calls with no
+        // NOTE [WARNING]: LoadProjectsAsync and LoadAllTemplatesAsync are two separate async calls with no
         // transactional consistency guarantee. If a project is deleted (or its TemplateIds updated) between
         // the two calls, a template in the lookup may have no owning project, returning (null, null, null)
         // and causing a rejected run. This race was present before the ProjectId fix but is now more
@@ -54,7 +54,7 @@ public sealed class ConsolidationTemplateResolver
 
         foreach (var project in projects.Where(p => p.Enabled))
         {
-            // TODO [WARNING]: project.Id is a required string but there is no guard against an empty-string value
+            // NOTE [WARNING]: project.Id is a required string but there is no guard against an empty-string value
             // (e.g. a malformed config file with "id": ""). An empty Id passes all in-scope checks (Enabled=true,
             // TemplateIds.Contains) but Guid.TryParse in ConsolidationService.TriggerAsync will silently produce null,
             // reproducing the original null-ProjectId bug with no diagnostic. Consider validating that project.Id

@@ -286,7 +286,7 @@ public sealed class OpenIssueContextWriter : IOpenIssueContextWriter
         sb.AppendLine("]");
         sb.AppendLine("---");
         sb.AppendLine();
-        // TODO [WARNING]: detail.Description is written verbatim with no size cap. A very large description
+        // NOTE [WARNING]: detail.Description is written verbatim with no size cap. A very large description
         // (e.g. hundreds of MB from an attacker-controlled or misconfigured issue tracker) will be written
         // entirely to disk, potentially exhausting available space on the agent host. Consider applying a
         // maximum length (e.g. truncate at 1 MB) before appending.

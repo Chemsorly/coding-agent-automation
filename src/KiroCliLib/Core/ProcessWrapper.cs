@@ -53,7 +53,7 @@ public class ProcessWrapper : IProcessWrapper
         }
     }
     public int? ExitCode => _process?.HasExited == true ? _process.ExitCode : null;
-    // TODO: [WARNING] ProcessId still swallows every exception with a bare catch that returns null — the
+    // NOTE: [WARNING] ProcessId still swallows every exception with a bare catch that returns null — the
     // same pattern that was narrowed to InvalidOperationException for IsRunning in this diff. Process.Id
     // only throws InvalidOperationException (when the process was not started via Process.Start), so
     // the bare catch unnecessarily swallows serious runtime faults (OutOfMemoryException etc.).

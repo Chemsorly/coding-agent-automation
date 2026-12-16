@@ -1,52 +1,35 @@
 namespace CodingAgent.Pipeline.UnitTests.Architecture;
 
 /// <summary>
-/// Source-scan guard: enforces a non-increasing baseline on 'TODO [WARNING]' comments in src/.
+/// Source-scan guard: enforces that no legacy review-marker comments remain in src/**/*.cs.
 ///
 /// <para>
-/// Background: grep across src/**/*.cs found 309 'TODO [WARNING]' comments — review findings
-/// parked as comments that no quality gate tracks. The project convention is to use 'NOTE' (not
-/// 'TODO') in production code to satisfy SonarQube S1135. Full remediation of all files at once
-/// exceeds the scope limit, so this guard pins the current count as a non-increasing baseline.
+/// Background: review findings parked as comments originally used 'TODO [WARNING]' (and punctuation
+/// variants). The project convention is to use 'NOTE [WARNING]' (not 'TODO') in production code to
+/// satisfy SonarQube S1135. All legacy markers in src/**/*.cs have been migrated to 'NOTE [WARNING]'.
 /// </para>
 ///
 /// <para>
 /// HOW THE GUARD WORKS:
-/// The test fails when the actual count in src/**/*.cs EXCEEDS <see cref="BaselineCount"/>.
-/// Introductions of new 'TODO [WARNING]' comments fail the build immediately.
-/// Reductions lower the actual count below the baseline, causing the second assertion to fail —
-/// requiring the developer to re-pin <see cref="BaselineCount"/> to the new (lower) value so the
-/// guard cannot silently pass against a stale higher baseline.
+/// The test scans all *.cs files under src/ (not .razor, .css or .csproj files) and fails when any
+/// of the four legacy marker forms remains. The baseline is zero, so any reintroduction fails
+/// immediately.
 /// </para>
 ///
 /// <para>
 /// WHEN TO UPDATE THIS FILE:
-/// After converting a batch of 'TODO [WARNING]' comments to 'NOTE', run the tests. The second
-/// assertion will fail and report the new (lower) count. Set <see cref="BaselineCount"/> to that
-/// value and commit. The guard then enforces the new lower baseline going forward.
+/// If a legitimate exception is ever agreed, update <see cref="BaselineCount"/> and this
+/// documentation together.
 /// </para>
 ///
 /// <para>
-/// CONVENTION: Converted comments use 'NOTE' (not 'TODO') per the S1135 convention, and should
-/// include an issue reference, e.g.: // NOTE (issue #NNNN): ...
+/// CONVENTION: Converted comments use 'NOTE [WARNING]' (not 'TODO') per the S1135 convention.
 /// </para>
 /// </summary>
 public class TodoWarningBaselineTests
 {
-    // ── Baseline ─────────────────────────────────────────────────────────────
-    // Re-pin this constant downward whenever a legitimate reduction lands.
-    // The guard is upper-bound only: it fails when actual > baseline (new TODO [WARNING] added).
-    // NOTE (issue #3243): The pre-change baseline figure was inconsistent between sources: the issue
-    // description stated 309, but the arithmetic (288 + 13 WorkItemDispatchEndpoints conversions
-    // + 9 QualityGateExecutor.RetryLoop conversions = 310) was consistent with 310.
-    // NOTE: Re-pinned from 277 to 273 after the BranchName type-adoption PR (#3535), which
-    // converted 6 TODO [WARNING] comments in provider files to NOTE (issue #3535) format.
-    // grep -rE "TODO \[WARNING\]|TODO: \[WARNING\]" src --include="*.cs" | wc -l = 273
-    // NOTE (issue #3243): The CI merge-commit count may be lower (e.g. 285) when other PRs that
-    // also reduce TODO [WARNING] land on main between branch creation and merge. That is progress
-    // and does not need to block this PR. The guard enforces the upper bound only (no new TODOs
-    // above the baseline). Re-pin the baseline downward after each merge that reduces the count.
-    private const int BaselineCount = 273;
+    // Upper-bound only: fails when actual > baseline (any legacy marker added).
+    private const int BaselineCount = 0;
 
     // ── Repo-root resolution (identical to SonarGateBugConditionTests) ────────
     // NOTE (issue #3243): GetRepoRoot() is called during static property initialization.
@@ -71,13 +54,11 @@ public class TodoWarningBaselineTests
     // ── Guard test ────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Scans all *.cs files under src/ and asserts that the number of 'TODO [WARNING]' comment
+    /// Scans all *.cs files under src/ and asserts that the number of legacy review-marker comment
     /// lines does not exceed the pinned <see cref="BaselineCount"/>. Fails when:
     /// <list type="bullet">
-    ///   <item>Actual &gt; Baseline — a new 'TODO [WARNING]' was introduced; convert it to 'NOTE'.</item>
+    ///   <item>Actual &gt; Baseline — a legacy marker was introduced; convert it to 'NOTE [WARNING]'.</item>
     /// </list>
-    /// When legitimate reductions land (actual &lt; baseline), re-pin <see cref="BaselineCount"/>
-    /// downward to keep the guard tight.
     /// </summary>
     [Fact]
     public void TodoWarningCount_InSrc_MustNotExceedBaseline_AndBaselineMustBeAccurate()
@@ -91,6 +72,7 @@ public class TodoWarningBaselineTests
         // has no guard against symlink cycles. On a repo with symlinked directories this could loop
         // indefinitely. This is low-impact for normal CI runs; if symlinks are ever introduced under
         // src/, add EnumerationOptions with MaxRecursionDepth or detect and skip symlink entries.
+        // TODO [WARNING] The guard only enumerates `*.cs` files under `src/`, so the legacy-marker migrations in non-C# files are unguarded. Concretely, acceptance requires `src/CodingAgent.Web.Client/Components/Pages/Consolidation.razor` line 339 to be `NOTE(WARNING)` and no `TODO(WARNING` anywhere under `src`; reintroducing `@* TODO(WARNING ... *@` in that razor file (or `/* TODO: [WARNING] */` in `src/CodingAgent.Web/wwwroot/css/cockpit.css`, or `<!-- TODO [WARNING] -->` in `src/CodingAgent.Orchestration/CodingAgent.Orchestration.csproj`) would leave this test green while the acceptance greps over `src` fail. Scan all source file types (or at least `.razor`, `.css`, `.csproj`) or narrow the guard's documented contract.
         var matchingFiles = new List<(string RelativePath, int LineNumber, string Line)>();
         foreach (var file in Directory.EnumerateFiles(srcPath, "*.cs", SearchOption.AllDirectories))
         {
@@ -98,14 +80,14 @@ public class TodoWarningBaselineTests
             for (var i = 0; i < lines.Length; i++)
             {
                 var line = lines[i];
-                // Match both "TODO [WARNING]" and "TODO: [WARNING]" patterns used in the codebase.
+                // Match all four legacy marker forms used in the codebase.
                 // NOTE (issue #3243): This counts lines, not occurrences. If a source line contains
-                // "TODO [WARNING]" more than once (e.g. a concatenated comment or string literal), it
-                // is counted only once. The contract is "number of TODO [WARNING] comment lines";
-                // a second occurrence on one line would not change the count, silently allowing an
-                // extra TODO [WARNING] without a baseline violation. Impact is minimal in practice.
+                // more than one marker occurrence, it is counted only once. The contract is
+                // "number of legacy marker comment lines".
                 if (line.Contains("TODO [WARNING]", StringComparison.Ordinal) ||
-                    line.Contains("TODO: [WARNING]", StringComparison.Ordinal))
+                    line.Contains("TODO: [WARNING]", StringComparison.Ordinal) ||
+                    line.Contains("TODO (WARNING", StringComparison.Ordinal) ||
+                    line.Contains("TODO(WARNING", StringComparison.Ordinal))
                 {
                     var relativePath = Path.GetRelativePath(RepoRoot, file);
                     matchingFiles.Add((relativePath, i + 1, line.Trim()));
@@ -115,17 +97,18 @@ public class TodoWarningBaselineTests
 
         var actualCount = matchingFiles.Count;
 
+        // TODO [WARNING] The updated guard asserts only absence (`actualCount <= BaselineCount` with `BaselineCount = 0`) and never verifies that the migrated `NOTE [WARNING]` annotations exist. Because the issue requires `git grep -n -F "NOTE [WARNING]" -- src` to find the migrated markers, a migration that converted the legacy comments to plain `NOTE`/deleted them (or a later cleanup removing those comments) passes this test while silently losing all 273 parked review findings and failing the acceptance criterion. Add a positive assertion (e.g. a non-zero count or pinned lower bound of `NOTE [WARNING]` markers in `src/**/*.cs`).
         // NOTE (issue #3243): Single upper-bound assertion. The guard's purpose is to prevent NEW
-        // 'TODO [WARNING]' occurrences from being introduced (as stated in the issue). A lower-bound
-        // (strict equality) check was originally included to force re-pinning after reductions, but it
-        // causes merge-order sensitivity: when a parallel PR on main also reduces TODO [WARNING] count,
-        // the CI merge-commit sees a lower actual count than the branch baseline, failing the lower
-        // bound even though no new TODOs were added. Re-pin BaselineCount downward manually after
-        // each merge that reduces the count to keep the guard tight over time.
+        // legacy marker occurrences from being introduced. A lower-bound (strict equality) check was
+        // originally included to force re-pinning after reductions, but it causes merge-order
+        // sensitivity: when a parallel PR on main also reduces the count, the CI merge-commit sees a
+        // lower actual count than the branch baseline, failing the lower bound even though no new
+        // markers were added. Re-pin BaselineCount downward manually after each merge that reduces
+        // the count to keep the guard tight over time.
         Assert.True(
             actualCount <= BaselineCount,
-            $"TODO [WARNING] guard: count in src/ ({actualCount}) exceeds the pinned baseline ({BaselineCount}).\n" +
-            $"Convert the new occurrence(s) to 'NOTE (issue #NNNN): ...' per the S1135 convention.\n\n" +
+            $"Legacy review-marker guard: count in src/ ({actualCount}) exceeds the pinned baseline ({BaselineCount}).\n" +
+            $"Convert the new occurrence(s) to 'NOTE [WARNING]' per the S1135 convention.\n\n" +
             $"All {actualCount} occurrences:\n" +
             string.Join("\n", matchingFiles.Select(m => $"  {m.RelativePath}:{m.LineNumber}: {m.Line}")));
     }

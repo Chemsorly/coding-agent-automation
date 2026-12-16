@@ -171,7 +171,7 @@ public sealed partial class TokenVendingService : ITokenVendingService
         // so the IDisposable leak is negligible in practice.
         // SemaphoreSlim entries are removed (without disposal) periodically by TokenCacheHousekeepingService.
         var sem = _mintSemaphores.GetOrAdd(cacheKey, _ => new SemaphoreSlim(1, 1));
-        // TODO [WARNING]: The `await sem.WaitAsync(ct)` call below is placed immediately before the
+        // NOTE [WARNING]: The `await sem.WaitAsync(ct)` call below is placed immediately before the
         // `try` block so that if WaitAsync is cancelled, the OCE propagates *before* entering the try,
         // meaning `finally { sem.Release(); }` is never reached — which is correct because the slot was
         // never acquired. However, this correctness depends on the structural placement of a single
@@ -354,7 +354,7 @@ public sealed partial class TokenVendingService : ITokenVendingService
                 ? $"GitHub token exchange failed (HTTP {(int)statusCode.Value})"
                 : "GitHub token exchange failed";
             activity?.SetStatus(ActivityStatusCode.Error, spanMessage);
-            // TODO [WARNING]: AddException wraps the original HttpRequestException as InnerException. The OTel SDK
+            // NOTE [WARNING]: AddException wraps the original HttpRequestException as InnerException. The OTel SDK
             // serialises the full exception tree by default, so safeErrorBody (≤501 chars) is still reachable via
             // the inner exception chain in traces. Use activity?.AddException(new Exception(spanMessage)) without
             // an inner exception to fully suppress the truncated body from OTLP backends if required.

@@ -235,7 +235,7 @@
     {
         State.OnChange += HandleStateChanged;
         State.OnProjectChanged += HandleProjectChanged;
-        // TODO [WARNING]: Nav.LocationChanged is subscribed here (synchronous OnInitialized) but
+        // NOTE [WARNING]: Nav.LocationChanged is subscribed here (synchronous OnInitialized) but
         // unsubscribed only in DisposeAsync. If the component is disposed before OnInitializedAsync
         // completes (rapid navigation), HandleLocationChanged may fire on a partially-initialised or
         // disposed component. InvokeAsync(StateHasChanged) on a disposed component logs an
@@ -327,7 +327,7 @@
         }
     }
 
-    // TODO: [WARNING] HandleProjectChanged is declared async void. RefreshAttentionCountAsync wraps its
+    // NOTE: [WARNING] HandleProjectChanged is declared async void. RefreshAttentionCountAsync wraps its
     // body in a catch-all handler, so today's risk is low. However if RefreshAttentionCountAsync ever
     // rethrows, or if new awaitable work is added outside its try/catch, the exception will escape the
     // outer ObjectDisposedException guard here and be delivered to the Blazor renderer's unhandled-
@@ -482,7 +482,7 @@
             if (project is not null)
                 State.SetProject(project.Id, project.Name);
             else
-                // TODO [WARNING]: A transient config-API failure causes OnInitializedAsync to
+                // NOTE [WARNING]: A transient config-API failure causes OnInitializedAsync to
                 // degrade _projects to [] (documented). If that happens on a reload where a
                 // *valid* project ID is stored, this branch incorrectly treats it as "deleted"
                 // and permanently clears the saved preference. Consider tracking whether the

@@ -39,7 +39,7 @@ public static class DefaultPrompts
     public const string Fix =
         "Review the findings above. Fix only items marked [CRITICAL]. " +
         "For [WARNING] items, fix them if the fix is straightforward and low-risk; " +
-        "otherwise add a TODO comment at the relevant location. Ignore [SUGGESTION] items.";
+        "otherwise add a NOTE [WARNING] comment at the relevant location. Ignore [SUGGESTION] items.";
 
     public const string CorrectnessReview =
         "Review the changes against the original issue requirements. " +

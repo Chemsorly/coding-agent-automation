@@ -47,7 +47,7 @@ public sealed class HttpPrimaryCompletionReporter : IJobCompletionReporter
     public async Task ReportCompletionAsync(JobId jobId, JobCompletionPayload payload, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(payload);
-        // TODO: [WARNING] Add ArgumentException.ThrowIfNullOrEmpty(jobId.Value) guard here.
+        // NOTE: [WARNING] Add ArgumentException.ThrowIfNullOrEmpty(jobId.Value) guard here.
         // ThrowIfNull(jobId) was removed because JobId is a value type, but default(JobId)
         // (where Value is null) can still be passed. If that occurs, InvokeAsync below will
         // forward a null jobId to the SignalR secondary channel, which will fail in
@@ -69,7 +69,7 @@ public sealed class HttpPrimaryCompletionReporter : IJobCompletionReporter
                 AgentId = _agentId.Value,
                 BranchName = payload.BranchName
             };
-            // TODO: [WARNING] CancellationToken.None is passed here instead of the caller-supplied `ct`.
+            // NOTE: [WARNING] CancellationToken.None is passed here instead of the caller-supplied `ct`.
             // This is intentional (best-effort, non-fatal call) but means a hung intermediate POST cannot
             // be interrupted by agent shutdown, potentially delaying teardown. The resilience pipeline has
             // configured timeouts so the delay is bounded. Consider propagating `ct` here if tight shutdown

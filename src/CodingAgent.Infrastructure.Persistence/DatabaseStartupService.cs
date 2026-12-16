@@ -360,7 +360,7 @@ public sealed class DatabaseStartupService
         Serilog.ILogger logger,
         CancellationToken ct)
     {
-        // TODO: [WARNING] db and logger have no ArgumentNullException.ThrowIfNull guards; a null
+        // NOTE: [WARNING] db and logger have no ArgumentNullException.ThrowIfNull guards; a null
         // db causes NullReferenceException on the first db.ProviderConfigs access and a null logger
         // causes NullReferenceException on the first logger.Warning(...) call inside the loop.
         // Add ThrowIfNull guards for both parameters (DotNetSpecialist finding).

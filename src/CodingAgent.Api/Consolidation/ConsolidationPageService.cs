@@ -143,7 +143,7 @@ internal sealed class ConsolidationPageService(
         CancellationToken ct)
     {
         // Templates that share a brain share the count — compute it once per brain id.
-        // TODO [WARNING]: If CountBrainRunsSinceLastConsolidationAsync succeeds for a brain id
+        // NOTE [WARNING]: If CountBrainRunsSinceLastConsolidationAsync succeeds for a brain id
         // (populating seenBrainCounts) but a later template sharing that brain throws in
         // IsPausedAsync, the first template's counter was added while the second is silently dropped.
         // Two templates sharing one brain can then disagree (one shows a counter, one does not),
