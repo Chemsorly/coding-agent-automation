@@ -119,6 +119,10 @@ internal sealed class DispatchWorkItemService
     /// <param name="callerName">Short caller name for log messages (e.g. <c>"DispatchPendingWorkItem"</c>).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The success <see cref="IResult"/> on success; 503 on failure.</returns>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance API: callers and tests use an instance")]
     internal async Task<IResult> RunDispatchLifecycleAsync( // NOSONAR S2325 — instance API: callers and tests use an instance
         DispatchLifecycleContext ctx,
         DispatchLifecycleService lifecycle,

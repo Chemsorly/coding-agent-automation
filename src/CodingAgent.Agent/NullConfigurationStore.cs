@@ -55,13 +55,25 @@ internal sealed class NullConfigurationStore : IConfigurationStore
     public Task DeleteProviderConfigAsync(string id, ProviderKind kind, CancellationToken ct) =>
         Task.CompletedTask;
 
-    public Task<IReadOnlyList<AgentProfile>> LoadAgentProfilesAsync(CancellationToken ct) =>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance helper: tests call it through an instance; agent profiles are not part of IConfigurationStore")]
+    public Task<IReadOnlyList<AgentProfile>> LoadAgentProfilesAsync(CancellationToken ct) => // NOSONAR S2325 — instance helper: tests call it through an instance; agent profiles are not part of IConfigurationStore
         Task.FromResult<IReadOnlyList<AgentProfile>>([]);
 
-    public Task SaveAgentProfileAsync(AgentProfile profile, CancellationToken ct) =>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance helper: tests call it through an instance; agent profiles are not part of IConfigurationStore")]
+    public Task SaveAgentProfileAsync(AgentProfile profile, CancellationToken ct) => // NOSONAR S2325 — instance helper: tests call it through an instance; agent profiles are not part of IConfigurationStore
         Task.CompletedTask;
 
-    public Task DeleteAgentProfileAsync(string id, CancellationToken ct) =>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance helper: tests call it through an instance; agent profiles are not part of IConfigurationStore")]
+    public Task DeleteAgentProfileAsync(string id, CancellationToken ct) => // NOSONAR S2325 — instance helper: tests call it through an instance; agent profiles are not part of IConfigurationStore
         Task.CompletedTask;
 
     public Task<IReadOnlyList<QualityGateConfiguration>> LoadQualityGateConfigsAsync(CancellationToken ct)

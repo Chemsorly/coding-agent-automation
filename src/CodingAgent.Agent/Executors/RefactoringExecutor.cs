@@ -655,7 +655,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
     /// detectors from the Phase 1 <paramref name="phase1Results"/> array. Agents that were not dispatched
     /// (excluded by the focus filter) are marked as not succeeded with a null finding count.
     /// </summary>
-    private List<RefactoringDetectorOutcome> BuildDetectorOutcomesFromPhase1(
+    private static List<RefactoringDetectorOutcome> BuildDetectorOutcomesFromPhase1(
         AgentPhaseSpec[] phase1Specs,
         RefactoringScanFocus focus,
         (AgentResult Result, ConsolidationJobResult? Failure)[] phase1Results,
