@@ -68,7 +68,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
     // heartbeat's timestamp with a stale value (TOCTOU race, issue #4402).
     // Entries are lazily created and never removed — consistent with the other ConcurrentDictionary
     // fields in this class. The number of agents is bounded by cluster capacity.
-    // TODO [WARNING]: SemaphoreSlim implements IDisposable, but the instances stored here are never
+    // NOTE [WARNING]: SemaphoreSlim implements IDisposable, but the instances stored here are never
     // disposed and DistributedAgentRegistryService does not implement IDisposable. The practical
     // leak is minimal (SemaphoreSlim.Dispose() only releases an unmanaged WaitHandle when
     // AvailableWaitHandle has been accessed, which does not occur here), but accumulating undisposed
@@ -291,7 +291,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
         // (that would expose it to GetIdleAgents() and create a double-booking vector). This fixes
         // the CRITICAL gap identified in issue #2873 review where the old updateValueFactory
         // preserved ActiveJobId but left Status=Idle from `entry`.
-        // TODO (WARNING issue #2873 review): B2 updateValueFactory preserves current.ActiveJobId
+        // NOTE (WARNING issue #2873 review): B2 updateValueFactory preserves current.ActiveJobId
         // whenever it is non-null, but does NOT distinguish between a legitimately orphan-restored
         // ActiveJobId and a stale value from a prior run where UpdateAgentFieldAsync("activeJobId",null)
         // was silently lost (e.g. swallowed by UpdateAgentFieldAsync's catch block). If the prior run's
@@ -301,7 +301,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
         // catch-block silencing) amplified by the preservation logic. Resolving this requires either
         // reliable clear-on-completion writes or a TTL-based expiry of the snapshot ActiveJobId. (issue #2873)
         //
-        // TODO (WARNING issue #2873 review): `entry.BusySince` is always null in the updateValueFactory's
+        // NOTE (WARNING issue #2873 review): `entry.BusySince` is always null in the updateValueFactory's
         // preservation branch because the `entry` initializer above does not carry BusySince from
         // `existing` (existing is null when Fix B1's fallback fires, and BusySince is omitted from
         // the entry object initializer in all other cases). As a result, `entry.BusySince ?? now`
@@ -352,7 +352,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
     /// <inheritdoc />
     public bool Deregister(AgentId agentId)
     {
-        // TODO [WARNING]: ArgumentNullException.ThrowIfNull(agentId.Value) guards against default(AgentId)
+        // NOTE [WARNING]: ArgumentNullException.ThrowIfNull(agentId.Value) guards against default(AgentId)
         // (where Value is null), which is the correct intent. However, the guard name is misleading now
         // that the parameter is AgentId: the implicit operator AgentId(string) used at most call sites
         // throws ArgumentException (not ArgumentNullException) for null/empty strings. This mismatch
@@ -419,7 +419,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
         // written hash deleted by the pending DeleteAsync below, so the next heartbeat found a snapshot
         // without a hash and resurrected the deregistered agent. With this order, a snapshot written
         // by a Register during the awaits is cleared again below, so it can never outlive a deleted hash.
-        // TODO [WARNING]: The snapshot now stays visible across the three Redis round-trips. A heartbeat
+        // NOTE [WARNING]: The snapshot now stays visible across the three Redis round-trips. A heartbeat
         // that already passed AgentHub's ownership check can run UpdateHeartbeatAsync's ExistsAsync after
         // DeleteAsync completes, get false, still find the snapshot and call WriteRegistrationAsync,
         // re-creating the hash (600s TTL) and possibly leaving it out of agents:all/agents:idle depending
@@ -427,7 +427,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
         // Deregister on agents that are still heartbeating, so the overlap is plausible. Closing it needs
         // a design change (e.g. a "deregistering" tombstone that UpdateHeartbeatAsync checks before
         // re-registering), so it is not fixed here. Prescribed order and trade-off: issue #4250.
-        // TODO [WARNING]: A Register for the same agent id that lands during the awaits is handled
+        // NOTE [WARNING]: A Register for the same agent id that lands during the awaits is handled
         // inconsistently. (a) The TryRemove below wipes the snapshot the new registration just wrote: if
         // its HashSetAsync landed before DeleteAsync, the hash is deleted too and the next heartbeat hits
         // "unknown/deregistered — ignoring" with no snapshot to self-heal from, leaving a live reconnected
@@ -484,7 +484,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
 
         // Fast path: hash exists — no serialisation needed.
         // This is the common case; the semaphore is only acquired when the hash appears absent.
-        // TODO [WARNING]: Two concurrent heartbeat tasks that both observe ExistsAsync==true will
+        // NOTE [WARNING]: Two concurrent heartbeat tasks that both observe ExistsAsync==true will
         // both call HashSetFieldAsync(lastHeartbeatAt) without semaphore serialisation, reproducing
         // a narrower TOCTOU race: whichever write reaches Redis last wins, so the earlier task's
         // stale timestamp can overwrite the later one. The window is much smaller than the full
@@ -516,7 +516,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
         // WriteRegistrationAsync with different timestamps; because Redis last-write-wins, the earlier
         // task's write may arrive last and overwrite the later timestamp with a stale value (TOCTOU).
         var sem = _heartbeatLocks.GetOrAdd(agentId.Value, _ => new SemaphoreSlim(1, 1));
-        // TODO [WARNING]: sem.WaitAsync() is called without a CancellationToken. UpdateHeartbeatAsync
+        // NOTE [WARNING]: sem.WaitAsync() is called without a CancellationToken. UpdateHeartbeatAsync
         // has no CT parameter, so this cannot be trivially fixed inline. The absence means that if the
         // semaphore holder is blocked on a slow or stalled Redis call, the host stopping token cannot
         // interrupt this wait during application shutdown, potentially delaying StopAsync for the full
@@ -684,7 +684,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
 
     private void SyncLocalSnapshotStatus(string agentId, AgentStatus newStatus, DateTimeOffset now)
     {
-        // TODO (WARNING issue #2873 review): ContainsKey + AddOrUpdate is not atomic.
+        // NOTE (WARNING issue #2873 review): ContainsKey + AddOrUpdate is not atomic.
         // A concurrent DeregisterAsync can remove the key between ContainsKey and AddOrUpdate,
         // causing addValueFactory to fire. The addValueFactory must NOT throw — concurrent
         // deregistration mid-async-await is a normal production event (agent disconnects while
@@ -737,7 +737,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
     public async Task<AgentEntry?> GetByAgentIdAsync(AgentId agentId, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(agentId.Value);
-        // TODO (WARNING #2144): GetByAgentIdAsync does not apply the _localSnapshot fallback
+        // NOTE (WARNING #2144): GetByAgentIdAsync does not apply the _localSnapshot fallback
         // added to GetAgentRaw (sync path). The async path therefore still has the same
         // fire-and-forget gap: a just-registered agent is invisible until the background
         // WriteRegistrationAsync write lands in Redis. Apply the same fallback here when
@@ -858,7 +858,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
             // SetMembersAsync → []; (2) Register → lock → _allAgentsCache=[A] → release; (3) this
             // lock → _allAgentsCache=[]. The agent disappears from sync reads until the next
             // write-path update. Acceptable: dispatch reads Redis directly; OTel gauge self-corrects.
-            // TODO (WARNING): A transient empty SetMembersAsync result (e.g. agents:all temporarily
+            // NOTE (WARNING): A transient empty SetMembersAsync result (e.g. agents:all temporarily
             // inconsistent, or a Redis blip) will also wipe the cache here — distinct from the
             // concurrent-Register scenario above. If agents:all returns [] spuriously while live
             // agents exist, _allAgentsCache is cleared and the OTel gauge will under-count until the
@@ -968,7 +968,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
             // The ContainsKey guard preserves the existing "skip if not present" semantics.
             if (_localSnapshot.ContainsKey(agentId.Value))
             {
-                // TODO (WARNING issue #2873 review): ContainsKey + AddOrUpdate is not atomic;
+                // NOTE (WARNING issue #2873 review): ContainsKey + AddOrUpdate is not atomic;
                 // a concurrent DeregisterAsync between ContainsKey and AddOrUpdate will cause
                 // addValueFactory to throw — acceptable here because the surrounding try/catch
                 // swallows InvalidOperationException and logs at Warning, preventing propagation.
@@ -1033,7 +1033,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
         // DetectAndRestoreOrphans). Callers must NOT use this method for disabled or
         // activeChatSessionId as a substitute for UpdateAgentFieldAsync — SetLocalSnapshotField
         // is local-only and never writes to Redis. (Correctness WARNING)
-        // TODO (WARNING issue #2873 review): Fix A guarantees atomicity (no lost update between
+        // NOTE (WARNING issue #2873 review): Fix A guarantees atomicity (no lost update between
         // two concurrent writers) but does NOT prevent a caller from passing value=null for
         // activeJobId — that would atomically clobber an orphan-restored ActiveJobId back to null.
         // The issue invariant ("no write path may overwrite ActiveJobId back to null unless the run
@@ -1042,7 +1042,7 @@ public sealed class DistributedAgentRegistryService : IAgentRegistryService
         // The only current caller (DetectAndRestoreOrphans) always passes the restored runId, so
         // this is safe today. Document this contract if new callers are added. (correctness review WARNING #5)
         if (!_localSnapshot.ContainsKey(agentId.Value)) return;
-        // TODO (WARNING issue #2873 review): ContainsKey + AddOrUpdate is not atomic.
+        // NOTE (WARNING issue #2873 review): ContainsKey + AddOrUpdate is not atomic.
         // A concurrent DeregisterAsync can remove the key between ContainsKey and AddOrUpdate,
         // causing addValueFactory to fire. The addValueFactory must NOT throw — concurrent
         // deregistration racing SetLocalSnapshotField (called from DetectAndRestoreOrphans inside

@@ -148,13 +148,13 @@ internal class CodeReviewOrchestrator
         // being silently treated as legitimately clean code (NoFindingsBreak).
         // Uses return (not break) to skip remaining iterations — a structural crash is
         // unlikely to resolve in subsequent iterations.
-        // TODO: [WARNING] The condition `crashedCount == agentsRun.Count` relies on agentsRun being
+        // NOTE: [WARNING] The condition `crashedCount == agentsRun.Count` relies on agentsRun being
         // populated unconditionally (including for failed agents) inside DispatchReviewAgentsAsync.
         // If a future refactor changes agentsRun to exclude failed agents (to match CodeReviewAgentFindings
         // semantics), both sides of the comparison would be 0 for an all-crash case and the guard would
         // never fire. The issue's suggested approach used `!run.CodeReviewAgentFindings.Keys.Any(k =>
         // agentsRun.Contains(k))` as a more robust discriminator. Consider aligning with that pattern.
-        // TODO: [WARNING] This guard only fires when ALL agents crash. A partial-crash scenario where some
+        // NOTE: [WARNING] This guard only fires when ALL agents crash. A partial-crash scenario where some
         // agents crash and some succeed with zero findings still exits via DetermineFixPromptAction →
         // NoFindingsBreak with no crash signal — indistinguishable from legitimately clean code. This is
         // within scope per issue #2660 (only "all agents crash" is required), but the silent path for
@@ -616,7 +616,7 @@ internal class CodeReviewOrchestrator
 
             if (result.Failed)
             {
-                // TODO: [WARNING] This AccumulateTokenUsage call is not exercised by any test.
+                // NOTE: [WARNING] This AccumulateTokenUsage call is not exercised by any test.
                 // SupportsParallelExecution is hardcoded to false in the test class constructor, so
                 // all three new tests (issue #3649) run through the sequential dispatcher only. A
                 // regression that removes or misplaces this call in the parallel path would go

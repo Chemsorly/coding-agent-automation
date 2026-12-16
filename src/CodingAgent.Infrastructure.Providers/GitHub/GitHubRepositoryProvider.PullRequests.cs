@@ -185,7 +185,7 @@ public partial class GitHubRepositoryProvider
 
                 var projected = new List<Pipeline.Models.PullRequestReviewComment>();
 
-                // TODO [WARNING]: IsVerifiedAuthorAsync deliberately propagates a lookup failure other than a
+                // NOTE [WARNING]: IsVerifiedAuthorAsync deliberately propagates a lookup failure other than a
                 // 404 or a "push access" 403 (a rate-limit 403, a 5xx that outlasts the retries), so one failed
                 // lookup faults this whole listing. DetectReworkStep catches every non-cancellation exception
                 // and falls back to RunMode.New, so a transient permission lookup can make an existing agent PR
@@ -193,7 +193,7 @@ public partial class GitHubRepositoryProvider
                 // "not verified" (GetAgentPullRequestsAsync_LookupFails_Throws pins the throw). Decide whether
                 // DetectReworkStep should tell this failure apart from "no PR found".
 
-                // TODO [WARNING]: c.Body is the raw Octokit PullRequestReviewComment.Body,
+                // NOTE [WARNING]: c.Body is the raw Octokit PullRequestReviewComment.Body,
                 // which can be null for certain approval reviews. The null-coalescing guard
                 // here (Body = c.Body ?? string.Empty) is already present, so this arm is
                 // safe. However, note that the reviews concat arm below assigns r.Body
@@ -231,7 +231,7 @@ public partial class GitHubRepositoryProvider
                     });
                 }
 
-                // TODO [WARNING]: The pre-refactoring code also had
+                // NOTE [WARNING]: The pre-refactoring code also had
                 // !string.IsNullOrWhiteSpace(r.Body) in a .Where() guard before projecting
                 // reviews, which meant reviews with null/whitespace bodies were excluded before
                 // reaching FinalizeReviewComments. The current code keeps the guard but feeds

@@ -154,7 +154,7 @@ public sealed class AgentConnectionManager : IAgentConnectionManager
     public async Task InvokeAsync(Func<HubConnection, CancellationToken, Task> action, CancellationToken ct)
     {
         await _coordinator.WaitForRegistrationAsync(ct);
-        // TODO [WARNING]: TOCTOU gap between WaitForRegistrationAsync returning and reading CurrentManager.
+        // NOTE [WARNING]: TOCTOU gap between WaitForRegistrationAsync returning and reading CurrentManager.
         // If the coordinator is disposed in this window, ObjectDisposedException is thrown (correct).
         // If a fresh reconnect CAS-swaps in a new manager and resets the gate in this window, the action
         // proceeds on the new manager before its own registration completes. This matches pre-refactor
@@ -170,7 +170,7 @@ public sealed class AgentConnectionManager : IAgentConnectionManager
     public async Task<T> InvokeAsync<T>(Func<HubConnection, CancellationToken, Task<T>> action, CancellationToken ct)
     {
         await _coordinator.WaitForRegistrationAsync(ct);
-        // TODO [WARNING]: Same TOCTOU gap as the non-generic InvokeAsync overload above. See comment there.
+        // NOTE [WARNING]: Same TOCTOU gap as the non-generic InvokeAsync overload above. See comment there.
         // (AgentConnectionManager.cs:149 — DotNetSpecialist review)
         var hubManager = _coordinator.CurrentManager
             ?? throw new ObjectDisposedException(nameof(AgentConnectionManager));
@@ -214,7 +214,7 @@ public sealed class AgentConnectionManager : IAgentConnectionManager
         await StopHeartbeatAsync();
 
         // Deregister (best-effort) — read manager before coordinator disposes it
-        // TODO [WARNING]: TOCTOU race between reading _coordinator.CurrentManager here and
+        // NOTE [WARNING]: TOCTOU race between reading _coordinator.CurrentManager here and
         // _coordinator.DisposeAsync() below. If HandleTerminalClosedAsync CAS-swaps _hubManager to a
         // new manager between these two calls, the old manager is stopped/deregistered but never
         // disposed (the coordinator will dispose the new one). This race existed pre-refactor and is

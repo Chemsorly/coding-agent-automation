@@ -532,7 +532,7 @@ internal sealed class DispatchLifecycleService : IDisposable
     /// Set to <see cref="TimeSpan.Zero"/> in tests to prevent real wall-clock delays.
     /// Must be reset to <see langword="null"/> in test teardown.
     /// </summary>
-    // TODO [WARNING]: TestRetryDelayOverride is a static mutable field on a production type.
+    // NOTE [WARNING]: TestRetryDelayOverride is a static mutable field on a production type.
     // xUnit runs test classes in parallel by default; a concurrent test class that also
     // exercises GetJobUidAsync could observe an unexpected TimeSpan.Zero or null depending
     // on set/reset ordering. Also, this field is reachable in production builds — consider
@@ -609,7 +609,7 @@ internal sealed class DispatchLifecycleService : IDisposable
             }
             catch (Exception ex)
             {
-                // TODO [WARNING]: OperationCanceledException (from ReadJobAsync or Task.Delay) is
+                // NOTE [WARNING]: OperationCanceledException (from ReadJobAsync or Task.Delay) is
                 // caught here and treated as a retryable failure. If ct is cancelled mid-retry,
                 // Task.Delay throws OperationCanceledException which is caught, stored as
                 // lastException, and may trigger another Task.Delay on the now-cancelled token —

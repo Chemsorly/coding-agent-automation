@@ -100,7 +100,7 @@ internal sealed class ChatSessionWatcher : IChatSessionWatcher
                 if (killResult == IdleKillResult.GuardFired) continue;
 
                 var (job, readError) = await TryReadJobAsync(jobName).ConfigureAwait(false);
-                // TODO [WARNING]: TryReadJobAsync forwards CancellationToken.None to ReadJobAsync.
+                // NOTE [WARNING]: TryReadJobAsync forwards CancellationToken.None to ReadJobAsync.
                 // If ct is cancelled while ReadJobAsync is in-flight (e.g. host shutdown with a slow K8s API),
                 // the read will not be interrupted — the watcher cannot observe cancellation until the next
                 // Task.Delay. Fix: forward ct into TryReadJobAsync (pre-existing design gap).
@@ -188,7 +188,7 @@ internal sealed class ChatSessionWatcher : IChatSessionWatcher
             _logger.Debug(
                 "ChatSessionWatcher: idle-kill skipped for {JobName} — termination already in progress",
                 jobName);
-            // TODO [WARNING]: OCE is intentionally swallowed here — if ct is cancelled during this
+            // NOTE [WARNING]: OCE is intentionally swallowed here — if ct is cancelled during this
             // delay, the cancellation signal is dropped and GuardFired is returned, letting the
             // while (!ct.IsCancellationRequested) condition exit the loop on the next iteration.
             // This is one extra evaluation rather than a direct exit. The behavior is correct for
@@ -202,7 +202,7 @@ internal sealed class ChatSessionWatcher : IChatSessionWatcher
         _logger.Warning(
             "ChatSessionWatcher: chat pod {JobName} idle for {IdleSeconds:F0}s (threshold={Threshold}s) — terminating",
             jobName, idleSince.TotalSeconds, _options.ChatIdleTimeoutSeconds);
-        // TODO [WARNING]: terminateCallback in production wiring is TerminateChatSessionAsync, which
+        // NOTE [WARNING]: terminateCallback in production wiring is TerminateChatSessionAsync, which
         // awaits entry.WatcherTask.WaitAsync(gracePeriod). This method runs *inside* entry.WatcherTask,
         // so the watcher task awaits itself and can never complete cleanly — every idle-kill goes down
         // the force-delete path after ChatTerminationGracePeriodSeconds. Behavior is pre-existing

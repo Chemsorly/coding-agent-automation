@@ -372,7 +372,7 @@ public sealed class PullRequestFinalizationService
     {
         try
         {
-            // TODO [WARNING]: TaskCanceledException is a subclass of OperationCanceledException, so the
+            // NOTE [WARNING]: TaskCanceledException is a subclass of OperationCanceledException, so the
             // "when (ex is not OperationCanceledException)" filter correctly excludes both. This is the
             // intended behavior matching all other UpdatePullRequestAsync guards in this file.
             await repoProvider.UpdatePullRequestAsync(prNum, null, true, ct);
@@ -380,7 +380,7 @@ public sealed class PullRequestFinalizationService
             // Record the mark-ready timestamp so post-PR CI polling can use it as the
             // notBefore anchor (filters out push-event CI runs that completed before
             // mark-ready, ensuring only the pull_request-event CI is observed).
-            // TODO [WARNING] (DotNetSpecialist): DateTime.UtcNow is captured after the
+            // NOTE [WARNING] (DotNetSpecialist): DateTime.UtcNow is captured after the
             // async continuation resumes, not at the exact instant the HTTP call returned.
             // On a busy thread pool the delta between HTTP completion and this assignment
             // can be a few ms. This cannot produce a false-negative (timestamp is always

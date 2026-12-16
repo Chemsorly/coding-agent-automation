@@ -75,7 +75,7 @@ internal sealed partial class DispatchScheduler
         if (request is null) return DispatchAttemptOutcome.Failed;
         var outcome = await _dispatchOrchestration.DistributeAndFinalizeAsync(request, ct);
         if (!outcome.Success) return DispatchAttemptOutcome.Failed;
-        // TODO [WARNING]: The AlreadyExists check relies on the invariant that AlreadyExists → Success=true
+        // NOTE [WARNING]: The AlreadyExists check relies on the invariant that AlreadyExists → Success=true
         // (documented in DistributionResult). If a future distributor variant returns Success=false,
         // AlreadyExists=true, the AlreadyExists signal is silently swallowed here under the Failed branch
         // above, causing budget/telemetry miscounting. Consider asserting or enforcing this invariant at
@@ -100,7 +100,7 @@ internal sealed partial class DispatchScheduler
     /// The caller is responsible for emitting the success log line (message differs per work type)
     /// before or after calling this method. Work-type-specific spans (e.g. Loop.Enqueue in Issues)
     /// must also remain in the caller.
-    /// TODO [WARNING]: On AlreadyQueued, <c>ActiveIssueIdentifiers</c> is not updated here. If a
+    /// NOTE [WARNING]: On AlreadyQueued, <c>ActiveIssueIdentifiers</c> is not updated here. If a
     /// second template in the same cycle also queues the same item, it will reach the prepare API
     /// again and receive a second 409. This is safe but results in an extra round-trip per
     /// duplicate per cycle. Consider adding the identifier on AlreadyQueued to short-circuit the

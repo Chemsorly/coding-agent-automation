@@ -224,7 +224,7 @@ public sealed class LeaderElectionService : ILeaderElectionService, IHostedServi
     private void HandleStartedLeading()
     {
         Log.Information("LeaderElectionService: This instance is now the LEADER");
-        // TODO: [WARNING] The previous term's CancellationTokenSource is overwritten here without being disposed.
+        // NOTE: [WARNING] The previous term's CancellationTokenSource is overwritten here without being disposed.
         // EndLeadershipTermAsync cancels it but never disposes it, and Dispose() only disposes the current CTS.
         // Each completed term beyond the first leaks one CancellationTokenSource. Fix: capture the old value before
         // overwriting and dispose it after releasing the lock (or dispose termCts at the end of EndLeadershipTermAsync

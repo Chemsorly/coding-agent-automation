@@ -107,7 +107,7 @@ public class AssignmentEnricher
         _infra = null!;
         _agentProfileStore = null!;
         _consolidationPreparer = consolidationPreparer ?? NoOpConsolidationPreparer.Instance;
-        // TODO: [WARNING] _projectStore and _consolidationTemplateResolver are intentionally null here
+        // NOTE: [WARNING] _projectStore and _consolidationTemplateResolver are intentionally null here
         // because this protected constructor is for test subclasses that override EnrichAsync entirely.
         // If any such subclass calls InjectProjectSecretsAsync without passing a storeOverride, both
         // _projectStore and storeOverride will be null, causing secret injection to silently return the

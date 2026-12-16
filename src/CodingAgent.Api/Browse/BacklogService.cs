@@ -93,7 +93,7 @@ internal sealed class BacklogService(
         // Dedupe by (tracker, number): issue numbers are unique only within a tracker, so #5 in two
         // trackers are two different issues and both belong in the backlog.
         var seen = new HashSet<(string ProviderId, string Identifier)>();
-        // TODO: [WARNING] isTruncated is a single flag shared across all providers. If a provider
+        // NOTE: [WARNING] isTruncated is a single flag shared across all providers. If a provider
         // throws mid-pagination (exception on page 2+), the catch block skips setting isTruncated
         // even though that provider's backlog is incomplete — the UI will show an exact count with
         // no indication that results are partial. Consider setting isTruncated=true in the catch
@@ -165,7 +165,7 @@ internal sealed class BacklogService(
             {
                 if (!seen.Add((providerId, issue.Identifier)))
                     continue;
-                // TODO: [WARNING] Cancellation is not checked between per-issue dependency
+                // NOTE: [WARNING] Cancellation is not checked between per-issue dependency
                 // checks within a page. With PageSize=50 and a slow provider, a cancellation
                 // request (e.g. the request is aborted) may not be honoured for up to 50× the
                 // per-issue check latency. Consider adding ct.ThrowIfCancellationRequested()
@@ -177,7 +177,7 @@ internal sealed class BacklogService(
             if (!pageResult.HasMore || providerFetched >= MaxIssuesPerProvider)
             {
                 // Truncated when we stopped because we hit the cap and more pages still exist.
-                // TODO: [WARNING] providerFetched can exceed MaxIssuesPerProvider by up to
+                // NOTE: [WARNING] providerFetched can exceed MaxIssuesPerProvider by up to
                 // PageSize-1 (49 extra issues) because the cap check fires after processing
                 // all items in the current page, not before each item. The constant's doc
                 // comment says "200 is a pragmatic balance" but up to 249 can be fetched.

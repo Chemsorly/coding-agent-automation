@@ -115,7 +115,7 @@ public class QualityGateValidator : IQualityGateValidator
     /// Runs compilation, tests, and coverage for a single QGC.
     /// Returns the result record and whether processing should stop (i.e., a gate failed).
     /// </summary>
-    // TODO [WARNING]: WorkspacePath is implicitly converted to string when passed into RunSingleQgcAsync
+    // NOTE [WARNING]: WorkspacePath is implicitly converted to string when passed into RunSingleQgcAsync
     // and all further private helpers (RunQgcCompilationAsync, RunQgcTestsAsync, etc.). The WorkspacePath
     // value type is accepted at the public surface (ValidateAsync) but not carried through the call chain,
     // so the validated-absolute-path invariant is lost at the first private boundary. Consider propagating
@@ -268,7 +268,7 @@ public class QualityGateValidator : IQualityGateValidator
     }
 
     /// <summary>Thrown by <see cref="RunQgcProcessAsync"/> when the process exceeds its timeout.</summary>
-    // TODO [WARNING]: This class was changed from private to public. It is an internal implementation
+    // NOTE [WARNING]: This class was changed from private to public. It is an internal implementation
     // detail of QualityGateValidator and is not referenced outside the file. Exposing it as public
     // widens the API surface unnecessarily and may encourage callers in other assemblies to catch it
     // by type, creating coupling to an internal timeout protocol. Consider reverting to internal (with

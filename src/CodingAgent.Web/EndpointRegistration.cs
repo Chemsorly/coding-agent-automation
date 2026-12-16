@@ -26,7 +26,7 @@ internal static class EndpointRegistration
         app.MapHealthEndpoints();
 
         // Redirect root "/" to the main page (relative redirect — works behind any reverse proxy)
-        // TODO [WARNING]: The issue requirement states "keep /agent-coding working as an alias".
+        // NOTE [WARNING]: The issue requirement states "keep /agent-coding working as an alias".
         // No alias redirect from /agent-coding to /overview (or vice versa) was added. If existing
         // bookmarks, CI health checks, or external links target /agent-coding expecting the Overview
         // page, they will land on the Pipelines page instead (AgentCoding.razor is still at /agent-coding).

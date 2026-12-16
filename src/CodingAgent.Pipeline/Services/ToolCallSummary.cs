@@ -38,7 +38,7 @@ public static class ToolCallSummary
             return null;
 
         // Redact before cutting, so a secret that straddles the cut is never half-shown.
-        // TODO [WARNING] Secret redaction is incomplete for multi-word secret values: SecretPatternRedactor's key/value regex uses \S+, so it replaces only the first whitespace-delimited token, leaving the rest (e.g. "correct horse battery staple") visible in run output and logs.
+        // NOTE [WARNING] Secret redaction is incomplete for multi-word secret values: SecretPatternRedactor's key/value regex uses \S+, so it replaces only the first whitespace-delimited token, leaving the rest (e.g. "correct horse battery staple") visible in run output and logs.
         var text = SecretPatternRedactor.Redact(string.Join(", ", parts));
         return text.Length <= MaxLength ? text : text[..MaxLength] + "…";
     }

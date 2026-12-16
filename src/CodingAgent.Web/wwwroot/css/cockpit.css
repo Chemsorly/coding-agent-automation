@@ -466,7 +466,7 @@
 .diagnosis-chip.diagnosis-configuration { background: var(--warning-bg); color: var(--warning); }
 .diagnosis-chip.diagnosis-repository    { background: var(--bg-active);  color: var(--nav-active-fg); }
 .diagnosis-chip.diagnosis-agent         { background: var(--error-bg);   color: var(--error); }
-/* TODO: [WARNING] .diagnosis-chip.diagnosis-unknown is missing. The requirement lists all five verdict
+/* NOTE: [WARNING] .diagnosis-chip.diagnosis-unknown is missing. The requirement lists all five verdict
    classes and requires one colour entry per class. Add distinct colours for the Unknown verdict.
    Example: { background: var(--surface-alt); color: var(--text-faint); } or similar low-emphasis token. */
 
@@ -785,7 +785,7 @@
 .cockpit-hamburger:hover { background: var(--bg-hover); color: var(--accent); }
 
 /* Sidebar backdrop — hidden by default; shown only at ≤640px when sidebar is open.
-   TODO [WARNING]: The backdrop element is rendered conditionally in Razor (@if (_sidebarOpen)),
+   NOTE [WARNING]: The backdrop element is rendered conditionally in Razor (@if (_sidebarOpen)),
    so at 641–1024px if _sidebarOpen is somehow true (e.g. user resizes after opening on mobile),
    the backdrop DOM node would be present but have display:none from this base rule — the click-to-
    close handler would silently not fire. If the hamburger button ever becomes accessible at tablet
@@ -877,7 +877,7 @@
 
     /* Show hamburger button and backdrop */
     .cockpit-hamburger { display: inline-flex; }
-    /* TODO [WARNING]: The backdrop is set to display:block unconditionally here, but the element
+    /* NOTE [WARNING]: The backdrop is set to display:block unconditionally here, but the element
        is only in the DOM when _sidebarOpen=true (Razor @if). Between 641px and 1024px the backdrop
        element may be present-but-invisible if _sidebarOpen gets stuck true (e.g. after a resize).
        See the base .cockpit-sidebar-backdrop rule above for the full discussion. */
@@ -887,7 +887,7 @@
     .cockpit-topbar { padding: 0 12px; gap: 8px; }
 
     /* Prevent page scroll behind the open sidebar */
-    /* TODO [WARNING]: .cockpit.sidebar-open sets overflow:hidden only at ≤640px. The C# _sidebarOpen
+    /* NOTE [WARNING]: .cockpit.sidebar-open sets overflow:hidden only at ≤640px. The C# _sidebarOpen
        state and sidebar-open root class are not viewport-gated in Razor. If the user opens the sidebar
        on mobile and then resizes to a wider viewport, _sidebarOpen remains true but the overflow:hidden
        and overlay CSS no longer apply — the state is visually invisible but the class stays on the root

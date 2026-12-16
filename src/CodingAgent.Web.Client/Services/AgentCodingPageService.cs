@@ -211,7 +211,7 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     }
 
     /// <summary>Applies the five repository-settings fields from <paramref name="form"/> to <paramref name="template"/>.</summary>
-    // TODO: [WARNING] Repository secrets stored on PipelineJobTemplate are returned in plaintext by
+    // NOTE: [WARNING] Repository secrets stored on PipelineJobTemplate are returned in plaintext by
     // the template GET endpoint (/api/config/projects/{id}/templates). The provider-config path ran
     // secrets through UiSecretMask (replacing values with "****") in GET responses; no equivalent
     // masking was added for templates. An operator-level API credential can read plaintext secret

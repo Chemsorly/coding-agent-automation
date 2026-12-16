@@ -43,7 +43,7 @@ public sealed class RedisStore : IRedisStore
     public async Task<HashEntry[]> HashGetAllAsync(string key, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        // TODO (WARNING): WaitAsync(ct) provides "observe and abandon" cancellation, not true abort.
+        // NOTE (WARNING): WaitAsync(ct) provides "observe and abandon" cancellation, not true abort.
         // If ct fires after the Redis command has been sent, WaitAsync throws OperationCanceledException
         // and discards the Task, but StackExchange.Redis continues the in-flight read on its multiplexer
         // thread until completion. The result is silently discarded and the connection is not freed early.
@@ -73,7 +73,7 @@ public sealed class RedisStore : IRedisStore
     public async Task<string[]> SetMembersAsync(string key, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        // TODO (WARNING): WaitAsync(ct) provides "observe and abandon" cancellation, not true abort.
+        // NOTE (WARNING): WaitAsync(ct) provides "observe and abandon" cancellation, not true abort.
         // If ct fires after the Redis command has been sent, WaitAsync throws OperationCanceledException
         // and discards the Task, but StackExchange.Redis continues the in-flight read on its multiplexer
         // thread until completion. The result is silently discarded and the connection is not freed early.
@@ -95,7 +95,7 @@ public sealed class RedisStore : IRedisStore
     public async Task<string[]> ListRangeAsync(string key, long start, long stop, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        // TODO (WARNING): WaitAsync(ct) provides "observe and abandon" cancellation, not true abort.
+        // NOTE (WARNING): WaitAsync(ct) provides "observe and abandon" cancellation, not true abort.
         // If ct fires after the Redis command has been sent, WaitAsync throws OperationCanceledException
         // and discards the Task, but StackExchange.Redis continues the in-flight read on its multiplexer
         // thread until completion. The result is silently discarded and the connection is not freed early.
