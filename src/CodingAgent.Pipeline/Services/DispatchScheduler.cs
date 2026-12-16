@@ -226,7 +226,7 @@ internal sealed partial class DispatchScheduler
             }
 
             if (ct.IsCancellationRequested || remaining <= 0) break;
-            // TODO [WARNING]: Treating a 409 as DispatchAttemptResult.Skip (Attempted=false) means
+            // NOTE [WARNING]: Treating a 409 as DispatchAttemptResult.Skip (Attempted=false) means
             // AnyProgress stays false when every template in a round returns Skip (AlreadyQueued).
             // For PR and decomposition queues (which have no floor pass), a single leading 409 in
             // the queue causes the outer while-loop to break here, stranding subsequent items in that
@@ -386,7 +386,7 @@ internal sealed partial class DispatchScheduler
         };
         var (_, count, p, f) = await DispatchIssueRoundAsync(
             floorCtx, request.IssueQueues, cycleStateCaches, stoppingToken, ct);
-        // TODO: [WARNING] In the unlimited-budget path, `remaining` in the caller is
+        // NOTE: [WARNING] In the unlimited-budget path, `remaining` in the caller is
         // `int.MaxValue - n` (still effectively int.MaxValue), so subtracting `count`
         // does not change the observable value. For telemetry, `totalRemaining` in the
         // unlimited-budget branch uses `remaining` directly, which is not meaningful

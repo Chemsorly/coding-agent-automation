@@ -134,7 +134,7 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
     /// </summary>
     public void ResetRegistrationGate()
     {
-        // TODO [WARNING]: Callers that captured the old gate reference before this assignment
+        // NOTE [WARNING]: Callers that captured the old gate reference before this assignment
         // (e.g. in WaitForRegistrationAsync) will now wait forever (or until their own timeout)
         // because the old TCS object will never be completed — only the new one will receive
         // TrySetResult. Fix: keep a reference to the old TCS, install the new one, then cancel
@@ -216,7 +216,7 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
         }
 
         _logger.Error("All {MaxAttempts} reconnection attempts exhausted, shutting down agent", maxAttempts);
-        // TODO [WARNING]: Consider TrySetCanceled() here instead of TrySetResult() so that callers
+        // NOTE [WARNING]: Consider TrySetCanceled() here instead of TrySetResult() so that callers
         // unblocked by the gate know the connection is terminal rather than "registered". Using
         // TrySetResult() allows callers to proceed into hub invocations on a dead connection,
         // generating noisy errors before shutdown completes. (Correctness Review)
@@ -280,7 +280,7 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
         }
         catch (OperationCanceledException) when (appStoppingToken.IsCancellationRequested)
         {
-            // TODO [WARNING]: Behavioral difference from old AgentConnectionManager on this path.
+            // NOTE [WARNING]: Behavioral difference from old AgentConnectionManager on this path.
             // Pre-refactor, AgentConnectionManager used CancellationToken.None for Task.Delay/StartAsync
             // and had no OCE-specific catch, so ApplicationStopping mid-reconnect fell into the generic
             // catch, logged a failure, and the loop continued (eventually completing the gate via

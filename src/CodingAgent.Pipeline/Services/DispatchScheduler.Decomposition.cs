@@ -30,7 +30,7 @@ internal sealed partial class DispatchScheduler
                 return DispatchAttemptResult.Skip;
 
             // Re-check concurrency limit before each dispatch.
-            // TODO: [WARNING] additionalDecompDispatches is a closure variable mutated inside this lambda and
+            // NOTE: [WARNING] additionalDecompDispatches is a closure variable mutated inside this lambda and
             // read here for the concurrency guard. DispatchRoundAsync invokes the lambda sequentially, so
             // this is safe today. If DispatchRoundAsync is ever changed to invoke delegates concurrently,
             // this unsynchronised read/write becomes a race condition. Consider passing a ref-counted guard

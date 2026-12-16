@@ -84,7 +84,7 @@ internal static class SharedPrOperations
     // GitLab's note author (note.Author.Username) carries no Octokit AccountType, so the original
     // Contains("bot", OrdinalIgnoreCase) heuristic gap for names like "gitlab-bot"/"ci-bot" is a
     // separate concern and is addressed in its own proposal.
-    // TODO [WARNING]: This method has no explicit null guard on `author`. In practice all call sites
+    // NOTE [WARNING]: This method has no explicit null guard on `author`. In practice all call sites
     // pass `... ?? string.Empty` so null never reaches here, but for defensive consistency and to
     // match the ArgumentNullException.ThrowIfNull guards used by other helpers in this class, either
     // add ArgumentNullException.ThrowIfNull(author) or annotate the parameter as non-nullable and

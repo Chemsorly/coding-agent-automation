@@ -124,7 +124,7 @@ public static class AttentionAggregator
         var eligible = items.Where(r => r.RunType != PipelineRunType.Consolidation);
 
         // Step 2 & 3: group and pick the latest representative per group.
-        // TODO: [WARNING] If a PipelineRunSummary has a null IssueIdentifier.Value (e.g. from a
+        // NOTE: [WARNING] If a PipelineRunSummary has a null IssueIdentifier.Value (e.g. from a
         // deserialization edge-case where the JSON field is absent), all such rows will bucket under
         // the same (null, runType) key and only one representative will survive, silently discarding
         // others. Guard against this with a null-coalesce (r.IssueIdentifier.Value ?? "") or by

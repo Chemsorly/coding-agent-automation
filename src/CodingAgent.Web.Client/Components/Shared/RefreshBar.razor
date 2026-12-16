@@ -64,7 +64,7 @@
     [Parameter] public string? StorageKey { get; set; }
 
     // 60 = 1 minute (default). 0 = Off (no auto-refresh).
-    // TODO [WARNING]: The acceptance criterion states "defaults to Off", but the original
+    // NOTE [WARNING]: The acceptance criterion states "defaults to Off", but the original
     // implementation (pre-#2491) used 60s as the default and the existing tests assert 60s.
     // Confirm whether the pre-existing default was 0 or 60 and align the criterion, the field
     // initialiser, and the tests. This is a pre-existing ambiguity, not introduced by this PR.
@@ -79,7 +79,7 @@
 
     private async Task HandleManualRefresh() => await OnRefresh.InvokeAsync();
 
-    // TODO [WARNING]: OnAfterRenderAsync fires once per component lifetime (firstRender==true), which
+    // NOTE [WARNING]: OnAfterRenderAsync fires once per component lifetime (firstRender==true), which
     // is the correct hook here. If SetParametersAsync or OnParametersSetAsync triggers a synchronous
     // re-render before this async path completes, RestartTimer can be called while the first-render
     // timer setup is still in-flight. RestartTimer handles concurrent re-entry safely (it cancels the

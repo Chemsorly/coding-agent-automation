@@ -26,7 +26,7 @@ public sealed record ActiveWorkItemDto
     /// value. Rows with TimeoutSeconds ≤ 0 are silently skipped by
     /// <c>ReconciliationLoop.EnforceTimeoutsAsync</c> rather than force-failed.
     /// </summary>
-    // TODO [WARNING]: The doc comment above does not describe the recovery path for skipped items.
+    // NOTE [WARNING]: The doc comment above does not describe the recovery path for skipped items.
     // Items with TimeoutSeconds <= 0 are permanently exempt from session-timeout enforcement;
     // they rely on orphan cleanup (K8s job TTL / orphan-detection pass) and
     // EnforceDispatchedTimeoutAsync for eventual recovery. Callers constructing an ActiveWorkItemDto

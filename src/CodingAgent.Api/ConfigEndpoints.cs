@@ -437,7 +437,7 @@ public static class ConfigEndpoints
     private static string? InvalidSecretOrSetupStep(PipelineJobTemplate template)
     {
         // Validate secret key names: must match ^[A-Za-z_][A-Za-z0-9_]*$ (same rule as project secrets).
-        // TODO: [WARNING] No server-side check for duplicate secret keys. Because Secrets is a
+        // NOTE: [WARNING] No server-side check for duplicate secret keys. Because Secrets is a
         // Dictionary<string,string>, duplicate keys in the JSON payload are silently resolved by the
         // serializer (last value wins) rather than reported as a validation error. The prior UI guard
         // in RepoProviderSection.razor ("Duplicate key.") was removed and not reintroduced on the
@@ -617,7 +617,7 @@ public static class ConfigEndpoints
         // CreateDbContext() checks out a pooled slot — callers must dispose it to return the slot.
         // The lambda re-creates the DbContext on each retry attempt so the change-tracker
         // starts clean even if a previous attempt left partial state.
-        // TODO [WARNING]: If dbFactory.CreateDbContextAsync(ct) itself fails (e.g. pool exhausted or
+        // NOTE [WARNING]: If dbFactory.CreateDbContextAsync(ct) itself fails (e.g. pool exhausted or
         // transient error), the ExecuteAsync wrapper is never reached and the caller gets an unhandled
         // exception without benefit of the retry strategy. Because CreateExecutionStrategy() is a pure
         // in-memory call, an alternative is to obtain the strategy from inside the lambda (from the
@@ -670,7 +670,7 @@ public static class ConfigEndpoints
     /// Returns a non-null <see cref="ConfigBundle"/> when successful (error is null),
     /// or a non-null <see cref="IResult"/> error when validation fails (bundle is a stub).
     /// </summary>
-    // TODO [WARNING]: The return type uses non-nullable ConfigBundle but returns a stub new ConfigBundle()
+    // NOTE [WARNING]: The return type uses non-nullable ConfigBundle but returns a stub new ConfigBundle()
     // on every error path. The type system does not enforce that callers check 'error' before using
     // 'bundle'. If the null-guard at the call site (if (error is not null) return error) is ever removed
     // or bypassed, the import would proceed with an empty bundle, silently clearing all config and
@@ -834,7 +834,7 @@ public static class ConfigEndpoints
     private static async Task ClearExistingConfig(PipelineDbContext db, CancellationToken ct)
     {
         // Clear existing config (not runs, consolidation data, or work items — those are preserved).
-        // TODO [WARNING]: db.PipelineConfig on a freshly created DbContext returns the change-tracker's
+        // NOTE [WARNING]: db.PipelineConfig on a freshly created DbContext returns the change-tracker's
         // local cache, which is empty. RemoveRange(db.PipelineConfig) is therefore a no-op against
         // tracked state. Verify that EF Core translates RemoveRange(DbSet<T>) into a bulk DELETE SQL
         // statement rather than relying on tracked entities — if the delete only fires via tracked

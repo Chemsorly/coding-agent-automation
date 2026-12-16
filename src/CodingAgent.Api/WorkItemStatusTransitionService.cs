@@ -106,7 +106,7 @@ public sealed partial class WorkItemStatusTransitionService
         if (await TryHandleProviderFailureAsync(id, request, agentCaller, ct) is { } providerOutcome)
             return providerOutcome;
 
-        // TODO: [WARNING] id is not validated for Guid.Empty. Passing Guid.Empty flows through to
+        // NOTE: [WARNING] id is not validated for Guid.Empty. Passing Guid.Empty flows through to
         // TryRecoverFromInfrastructureFailureAsync and then TransitionDetailedAsync, which will issue
         // a DB query returning null (not found) and return StatusTransitionOutcome.NotFound. This is the
         // correct observable outcome, but Guid.Empty reaching the persistence layer is a correctness
@@ -278,7 +278,7 @@ public sealed partial class WorkItemStatusTransitionService
             if (awaitTelemetry)
                 await emitTask;
             else
-                // TODO: [WARNING] The fire-and-forget discard (_ = emitTask) is safe as long as all
+                // NOTE: [WARNING] The fire-and-forget discard (_ = emitTask) is safe as long as all
                 // awaits inside EmitTerminalStatusTelemetryAsync are covered by the outer try/catch.
                 // If EmitTerminalStatusTelemetryAsync is ever modified to add an await outside that
                 // try/catch block (e.g. for a new enrichment read), an exception on that path would
@@ -325,7 +325,7 @@ public sealed partial class WorkItemStatusTransitionService
         Guid id,
         WorkItemStatusRequest request,
         IDbContextFactory<PipelineDbContext>? dbFactory,
-        // TODO: [WARNING] The production call site fires this method as Task.Run with CancellationToken.None
+        // NOTE: [WARNING] The production call site fires this method as Task.Run with CancellationToken.None
         // (fire-and-forget). The ct parameter is only meaningful on the awaitTelemetry=true integration-test
         // path. If a test passes a cancellable token and cancels it mid-flight during a slow DB read, the
         // telemetry emission will be silently dropped and the test will see a missing metric without a clear
@@ -540,7 +540,7 @@ public sealed partial class WorkItemStatusTransitionService
         ResolvePayloadAndFailureReason(WorkItemStatusRequest request)
     {
         // Prefer the typed FailureCategory from the payload; fall back to the string field.
-        // TODO: [WARNING] PipelineJsonOptions.Default is strict (PascalCase, case-sensitive). If agents
+        // NOTE: [WARNING] PipelineJsonOptions.Default is strict (PascalCase, case-sensitive). If agents
         // serialize JobCompletionPayload in camelCase, the deserialization will silently produce a null
         // payload — all payload-derived signals (PullRequestUrl, IsDraftPr, AnalysisRecommendation,
         // FailureCategory) will be lost and outcome derivation falls back to status-based heuristics
@@ -557,7 +557,7 @@ public sealed partial class WorkItemStatusTransitionService
             }
             catch (JsonException)
             {
-                // TODO: [WARNING] JsonException is thrown when the JSON is syntactically invalid OR
+                // NOTE: [WARNING] JsonException is thrown when the JSON is syntactically invalid OR
                 // when a required property (e.g. FinalStep, which is [required] on JobCompletionPayload)
                 // is missing. A valid Result payload that omits FinalStep will reach this catch and be
                 // discarded entirely, causing DeriveOutcome to fall back to status-based derivation and
@@ -626,7 +626,7 @@ public sealed partial class WorkItemStatusTransitionService
         }
         catch (JsonException ex)
         {
-            // TODO: [WARNING] System.Text.Json's JsonException.Message routinely embeds a snippet of
+            // NOTE: [WARNING] System.Text.Json's JsonException.Message routinely embeds a snippet of
             // the offending input (e.g. "'n' is an invalid start of a value. Path: $ | ..."). Passing
             // `ex` as the first arg to LogWarning causes structured-log sinks (Serilog, OpenTelemetry)
             // to render ex.Message in the log record, which may expose a fragment of the raw payload.

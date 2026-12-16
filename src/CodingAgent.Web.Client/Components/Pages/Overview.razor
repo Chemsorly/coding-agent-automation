@@ -256,7 +256,7 @@
             _activeCount = _activeRuns.Count;
 
             _successRate = RunOutcomeDisplay.SuccessRate(_recentRuns);
-            // TODO: [WARNING] _tokensRecent sums all fetched items including active (in-flight) runs, which
+            // NOTE: [WARNING] _tokensRecent sums all fetched items including active (in-flight) runs, which
             // have partial token counts that will fluctuate each refresh cycle. Previously only completed
             // runs were summed. The label "Tokens · recent" may be misleading since active-run tokens are
             // included and will visibly jump every 10 s for long-running jobs. Consider summing only
