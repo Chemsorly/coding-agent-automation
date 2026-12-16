@@ -425,7 +425,7 @@ public static partial class PromptBuilder
         sb.AppendLine(fixInstructions);
         sb.AppendLine("This round has no [CRITICAL] findings. The rules below take precedence over the instructions above.");
         sb.AppendLine($"Review findings are in {AgentWorkspacePaths.ReviewFindingsFilePath}. For context, read {AgentWorkspacePaths.IssueContextFilePath}. {AgentWorkspacePaths.DiffStatFilePath} and {AgentWorkspacePaths.FullDiffFilePath} show the branch's changes.");
-        sb.AppendLine("For each [WARNING]: fix it if it is a quick win: small, in one place, no design change. Otherwise add a comment at that location starting with TODO [WARNING] and the finding's text. Ignore [SUGGESTION] items.");
+        sb.AppendLine("For each [WARNING]: fix it if it is a quick win: small, in one place, no design change. Otherwise add a comment at that location starting with NOTE [WARNING] and the finding's text. Ignore [SUGGESTION] items.");
         sb.AppendLine("Run only the tests for the code you changed. The quality gates run the full build and test suite after this step.");
         sb.AppendLine(PipelineConstants.GitRestrictionFull);
         sb.AppendLine(PipelineConstants.GateIntegrityRule);

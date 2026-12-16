@@ -47,7 +47,7 @@ public static class ChildProcessEnvironment
 
         // Collect keys to remove in a separate pass to avoid mutating while enumerating.
         // ProcessStartInfo.Environment is IDictionary<string, string?> in .NET 10.
-        // TODO: [WARNING] This method is NOT thread-safe with respect to concurrent callers
+        // NOTE: [WARNING] This method is NOT thread-safe with respect to concurrent callers
         // sharing the same ProcessStartInfo instance. The two-pass pattern (enumerate Keys into a
         // List, then Remove) is safe against modification-during-enumeration within a single call,
         // but if two threads call StripTelemetry on the same psi concurrently the underlying

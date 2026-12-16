@@ -87,7 +87,7 @@ public sealed class ChatSlotManager
     /// <returns><c>true</c> if the slot was acquired; <c>false</c> otherwise.</returns>
     public bool TryAcquireChatSlot(string sessionId, out string? busyWith)
     {
-        // TODO [WARNING]: Add ArgumentNullException.ThrowIfNull(sessionId) guard here.
+        // NOTE [WARNING]: Add ArgumentNullException.ThrowIfNull(sessionId) guard here.
         // A null sessionId is stored in _activeChatSessionId and silently poisons the slot:
         // any subsequent call with a real session ID passes the `is not null` guard and
         // overwrites the null entry without detecting the prior state. Also, CancelChatIfSession
@@ -142,7 +142,7 @@ public sealed class ChatSlotManager
     {
         lock (_busyLock)
         {
-            // TODO [WARNING]: _activeChatTask is not declared volatile. On weakly-ordered
+            // NOTE [WARNING]: _activeChatTask is not declared volatile. On weakly-ordered
             // architectures (ARM) a stale cached value could be returned here even while
             // holding _busyLock, because the lock only provides a fence at acquire/release —
             // not between the Interlocked.Exchange of _chatCts (done outside the lock in

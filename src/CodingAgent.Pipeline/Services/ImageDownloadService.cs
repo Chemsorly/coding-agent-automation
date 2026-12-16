@@ -314,7 +314,7 @@ public sealed class ImageDownloadService : IDisposable
     /// When bytesDownloaded exceeds MaxImageSizeBytes, the loop breaks with a non-zero value;
     /// the caller must pass the result to PostDownloadValidate which performs the over-size check
     /// and cleans up the file in its finally block.
-    /// TODO: [WARNING] The file-cleanup contract is split: zero-bytes cleanup is documented here
+    /// NOTE: [WARNING] The file-cleanup contract is split: zero-bytes cleanup is documented here
     /// ("cleaned up by caller"), but over-size cleanup is silently delegated to PostDownloadValidate.
     /// Future callers that omit PostDownloadValidate will leave partial files on disk.
     /// </summary>

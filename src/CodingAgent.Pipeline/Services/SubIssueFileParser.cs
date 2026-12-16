@@ -115,7 +115,7 @@ public static class SubIssueFileParser
     /// <summary>
     /// Reads a required non-empty string property from a JSON object (case-insensitive: lower then Title).
     /// Logs a warning and returns null when the property is missing, wrong type, or empty.
-    /// TODO: [WARNING] No test exercises a JSON input where a required field (e.g. 'title') is present
+    /// NOTE: [WARNING] No test exercises a JSON input where a required field (e.g. 'title') is present
     /// but whitespace-only, verifying the "has empty '{Field}'" warning is logged and null is returned.
     /// Add a unit test for SubIssueFileParser with whitespace-only field values to lock in this behavior.
     /// </summary>

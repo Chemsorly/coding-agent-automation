@@ -340,7 +340,7 @@ public sealed class AgentRegistryService : IAgentRegistryService
                 return Task.CompletedTask;
             }
 
-            // TODO (WARNING): Maintenance trap — AgentEntry is a mutable record and the in-memory path
+            // NOTE (WARNING): Maintenance trap — AgentEntry is a mutable record and the in-memory path
             // cannot use the returned record directly (callers hold a reference to the live entry object),
             // so we copy back each field individually. If a new field is added to AgentEntryFieldApplier.Apply
             // without a corresponding copy-back line here, the in-memory implementation will silently drop

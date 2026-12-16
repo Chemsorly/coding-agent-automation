@@ -1011,7 +1011,7 @@ concrete issues that are wrong, dead, or misleading.
 
 1. **TODO/HACK/FIXME comments** — Left by previous work, indicating incomplete implementation.
    Not all TODOs are actionable — only flag ones that indicate a real gap or risk.
-   Some TODOs are deferred review findings (e.g. `TODO [WARNING]`). Treat them like any other TODO:
+   Some TODOs are deferred review findings (e.g. `NOTE [WARNING]`; legacy `TODO` markers also count). Treat them like any other TODO:
    verify the problem still exists in the current code, and drop it if the code already handles it.
 
 2. **Dead code & unused artifacts** — Unreferenced methods, classes, interfaces, or files.
@@ -1034,7 +1034,7 @@ Research shows LLM agents miss absences when scanning for bad patterns.
 Flip the approach: enumerate what exists, then verify each item.
 
 **For TODOs/HACKs/FIXMEs:**
-1. Search the codebase: grep/search for `TODO`, `HACK`, `FIXME`, `XXX`, `WORKAROUND`
+1. Search the codebase: grep/search for `TODO`, `HACK`, `FIXME`, `XXX`, `WORKAROUND`, `NOTE [WARNING]`
 2. For each result: read the surrounding context and assess if it indicates a real gap
 3. Discard TODOs that are aspirational ("TODO: nice to have") — keep ones indicating broken/incomplete behavior
 

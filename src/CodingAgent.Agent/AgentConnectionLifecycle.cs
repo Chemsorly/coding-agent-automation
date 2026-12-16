@@ -370,7 +370,7 @@ public sealed class AgentConnectionLifecycle : IAsyncDisposable
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
                     _logger.Information("Extended re-registration cancelled during shutdown for agent {AgentId}", _agentId); // NOSONAR S6667 — expected shutdown cancellation; the message says so
-                    // TODO [WARNING]: Consider TrySetCanceled() here instead of TrySetResult() to
+                    // NOTE [WARNING]: Consider TrySetCanceled() here instead of TrySetResult() to
                     // accurately signal waiters that registration did not complete due to shutdown.
                     // Using TrySetResult() suggests success to callers, which may then attempt hub
                     // invocations on a shutting-down connection. (Correctness Review)
@@ -385,7 +385,7 @@ public sealed class AgentConnectionLifecycle : IAsyncDisposable
             }
 
             _logger.Fatal("Agent {AgentId} cannot re-register after all recovery attempts, terminating for container restart", _agentId);
-            // TODO [WARNING]: Consider TrySetCanceled() here instead of TrySetResult() so that callers
+            // NOTE [WARNING]: Consider TrySetCanceled() here instead of TrySetResult() so that callers
             // unblocked by the gate know the connection is terminal rather than "registered". (Correctness Review)
             // Release waiters before stopping so they don't hang at shutdown
             _coordinator.CompleteRegistrationGate();

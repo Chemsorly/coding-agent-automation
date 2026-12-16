@@ -38,7 +38,7 @@
     @* Spec 056 req 4.1: a banner per paused credential. *@
     <CredentialPauseBanner @ref="_credentialBanner" OnChanged="RefreshQuietAsync" />
 
-    @* TODO: [WARNING] Work shows queue depth and in-flight counts that change on job dispatch/completion.
+    @* NOTE: [WARNING] Work shows queue depth and in-flight counts that change on job dispatch/completion.
        The run-scoped hub events (OnStepTransition, OnRunCompleted) are not wired here because the hub
        sends them only to run-specific groups (run-{jobId}), and subscribing per-run on a list page is
        impractical. A global "queue changed" broadcast event on the hub would enable push-based refresh.
@@ -60,7 +60,7 @@
                 <span class="cockpit-stat-v">@_active.Count</span>
                 @if (_active.Count > 0)
                 {
-                    @* TODO: [WARNING] If ALL active items have DispatchedAt == null (pre-dates the field),
+                    @* NOTE: [WARNING] If ALL active items have DispatchedAt == null (pre-dates the field),
                        this secondary line is silently omitted even when _active.Count > 0,
                        meaning the "at least one additional data point" criterion is not met. *@
                     var oldestActive = _active.Where(a => a.DispatchedAt.HasValue).MinBy(a => a.DispatchedAt);
@@ -108,7 +108,7 @@
                                     <td>
                                         @if (!string.IsNullOrEmpty(a.IssueUrl))
                                         {
-                                            @* TODO: [WARNING] IssueUrl is rendered directly into href without scheme validation.
+                                            @* NOTE: [WARNING] IssueUrl is rendered directly into href without scheme validation.
                                                Blazor HTML-encodes the attribute value but does NOT block javascript: URIs —
                                                a misconfigured or malicious issue provider could supply a javascript: URL that
                                                executes on click. Add a scheme allowlist check (http/https only) before rendering
@@ -350,7 +350,7 @@
                 </div>
                 @if (_backlog.IsTruncated)
                 {
-                    @* TODO: [WARNING] BacklogResult carries no TotalCount field so we cannot show
+                    @* NOTE: [WARNING] BacklogResult carries no TotalCount field so we cannot show
                        "Showing top N of M" — the provider API does not expose a total count directly.
                        The text below signals truncation without a misleading "N of N" redundancy. *@
                     <div style="padding: 8px 16px; font-size: 12px; color: var(--text-muted);">
@@ -377,11 +377,11 @@
 
     // The id of the in-flight run for which the cancel confirmation prompt is currently shown.
     // Only one confirmation is visible at a time; clicking Cancel on a different row replaces it.
-    // TODO: [WARNING] _confirmCancelId is not explicitly cleared on polling refresh. If the run
+    // NOTE: [WARNING] _confirmCancelId is not explicitly cleared on polling refresh. If the run
     // completes between the user clicking "Cancel" and "Yes", the confirmation silently disappears
     // with no feedback. Consider clearing _confirmCancelId (and optionally surfacing a notice)
     // in RefreshQuietAsync / RefreshAsync when the item is no longer in _active.
-    // TODO: [WARNING] Silently replacing the confirmation when a second row's Cancel is clicked
+    // NOTE: [WARNING] Silently replacing the confirmation when a second row's Cancel is clicked
     // could lead the user to accidentally cancel the wrong run (row B instead of intended row A).
     // Consider dismissing the previous confirmation explicitly and/or surfacing a brief notice.
     private Guid? _confirmCancelId;
@@ -616,7 +616,7 @@
 
     // WorkItem.Id == run id. NavigationManager.NavigateTo with a relative path resolves against
     // BaseUri, which is correct Blazor behaviour.
-    // TODO: [WARNING] Acceptance criterion "Clicking an active run row on the Overview page opens the run
+    // NOTE: [WARNING] Acceptance criterion "Clicking an active run row on the Overview page opens the run
     // detail / pipeline sidebar" was not changed by this PR. Overview.razor already had @onclick on its
     // active-run rows (cockpit-run-row → OpenRun) prior to this diff. If the criterion was genuinely
     // broken at time of filing, the root cause was not identified here and may still be present.

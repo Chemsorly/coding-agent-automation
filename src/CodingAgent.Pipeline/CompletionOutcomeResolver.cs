@@ -39,7 +39,7 @@ public static class CompletionOutcomeResolver
     public static (WorkItemStatus Status, string? ErrorMsg, FailureReason? FailureReason)
         Resolve(PipelineStep finalStep, string? failureReason, FailureReason? failureCategory, string failureFallback)
     {
-        // TODO: [WARNING] failureFallback is non-nullable but has no ArgumentNullException.ThrowIfNull guard.
+        // NOTE: [WARNING] failureFallback is non-nullable but has no ArgumentNullException.ThrowIfNull guard.
         // This class was promoted from internal (CodingAgent.AgentGateway) to public (CodingAgent.Pipeline)
         // as part of issue #2956, making it a cross-assembly API. A caller passing null for failureFallback
         // when status == Failed and failureReason is also null produces a null ErrorMessage with no diagnostic.

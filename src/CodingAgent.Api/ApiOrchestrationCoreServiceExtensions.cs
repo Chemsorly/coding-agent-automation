@@ -31,7 +31,7 @@ internal static class ApiOrchestrationCoreServiceExtensions
     internal static IAgentRegistryService CreateAgentRegistryService(
         IServiceProvider sp, IConfiguration config)
     {
-        // TODO [WARNING]: This internal method is called directly from test code as well as from the
+        // NOTE [WARNING]: This internal method is called directly from test code as well as from the
         // DI lambda. It has no ArgumentNullException.ThrowIfNull guards on sp or config. A test that
         // accidentally passes null for config would produce a NullReferenceException inside
         // DispatchServiceOptionsFactory.Create(config) with no actionable message. Consider adding
@@ -57,7 +57,7 @@ internal static class ApiOrchestrationCoreServiceExtensions
 
         if (replicaCount > 1)
         {
-            // TODO [WARNING]: Log.Warning is emitted here regardless of failOnMultiReplica, so the
+            // NOTE [WARNING]: Log.Warning is emitted here regardless of failOnMultiReplica, so the
             // fail-fast and log-only branches are asymmetric: the throw path always logs a Warning first.
             // This is benign (the warning reaches the sink before the process exits), but future readers
             // may remove the Log.Warning inside the fail-fast branch since "it's going to throw anyway",

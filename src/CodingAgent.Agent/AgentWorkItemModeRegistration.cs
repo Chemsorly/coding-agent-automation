@@ -47,7 +47,7 @@ internal static class AgentWorkItemModeRegistration
             options.Retry.UseJitter = true;
             // SamplingDuration must be >= 2 * AttemptTimeout per Polly validation rules.
             // With AttemptTimeout = 35s, minimum is 70s.
-            // TODO [WARNING]: Raising SamplingDuration from 30s to 70s increases the observation window
+            // NOTE [WARNING]: Raising SamplingDuration from 30s to 70s increases the observation window
             // required before the circuit can open. With MaxRetryAttempts = 5 and exponential backoff,
             // a sustained failure period may take several minutes to accumulate enough throughput to trip
             // the circuit (absent a MinimumThroughput adjustment). The circuit breaker may be slower to

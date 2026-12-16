@@ -7,7 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- TODO [WARNING]: CodingAgent.AgentGateway requires this InternalsVisibleTo because
+    <!-- NOTE [WARNING]: CodingAgent.AgentGateway requires this InternalsVisibleTo because
          ProviderConfigResolver is an internal class. TryResolveAsync and ResolveRequiredAsync are
          declared public but the class itself is internal, so access is entirely load-bearing on
          this attribute. If this attribute is removed, all ProviderConfigResolver call sites in

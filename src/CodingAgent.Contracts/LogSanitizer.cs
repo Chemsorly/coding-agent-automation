@@ -4,7 +4,7 @@ namespace CodingAgent.Infrastructure.Common;
 /// Escapes control characters from user-supplied strings before they are written to
 /// log entries or HTTP response bodies, preventing log injection (log forging) attacks.
 /// </summary>
-// TODO [WARNING]: The summary XML doc says "Escapes control characters" (plural/general) but the
+// NOTE [WARNING]: The summary XML doc says "Escapes control characters" (plural/general) but the
 // implementation only handles \r and \n. Other control characters that can affect some log
 // parsers or terminals (e.g. \0 null byte, \t tab used as field delimiter in CEF/syslog,
 // ANSI escape sequences starting with \x1b) are passed through unmodified. The mismatch

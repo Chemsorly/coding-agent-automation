@@ -165,7 +165,7 @@ public partial class GitLabRepositoryProvider
             client =>
             {
                 var mrClient = client.GetMergeRequest(ProjectId);
-                // TODO [WARNING] (DotNetSpecialist): Task.Run(() => mrClient[prNumber], ct) wraps a
+                // NOTE [WARNING] (DotNetSpecialist): Task.Run(() => mrClient[prNumber], ct) wraps a
                 // synchronous indexer in a thread-pool task. This is consistent with the pre-existing pattern
                 // used throughout this provider, but the CancellationToken is not respected for the synchronous
                 // portion — the indexer runs to completion regardless of cancellation. If the underlying GitLab
@@ -526,7 +526,7 @@ public partial class GitLabRepositoryProvider
                     Author = author,
                     CreatedAt = note.CreatedAt.ToUniversalTime(),
                     Body = note.Body,
-                    // TODO [WARNING]: IsBotAuthor uses EndsWith("[bot]") only. The original GitLab
+                    // NOTE [WARNING]: IsBotAuthor uses EndsWith("[bot]") only. The original GitLab
                     // code used Contains("bot", OrdinalIgnoreCase), which also flagged usernames
                     // like "gitlab-bot", "ci-bot", "release-bot", or "renovate-bot". Those accounts
                     // now return IsBot = false. If the broader Contains("bot") heuristic is needed

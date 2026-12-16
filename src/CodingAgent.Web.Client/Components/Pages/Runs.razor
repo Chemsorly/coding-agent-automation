@@ -107,7 +107,7 @@
                                 </select>
                             </th>
                             @* ── Initiated by column: filter only (not sortable) ────────────────── *@
-                            @* TODO: [WARNING] Using value="@_initiatedByFilter" + @onchange is not the idiomatic Blazor two-way binding
+                            @* NOTE: [WARNING] Using value="@_initiatedByFilter" + @onchange is not the idiomatic Blazor two-way binding
                                form. If _initiatedByFilter is reset programmatically, the <select> element's displayed value will not
                                update in all rendering scenarios. The safe idiomatic alternative is @bind-value="@_initiatedByFilter"
                                @bind-value:event="onchange". This is consistent with how the existing _typeFilter dropdown is
@@ -179,7 +179,7 @@
                                         <span class="run-type-badge run-type-impl" title="Implementation"><Icon Name="hammer" Size="14" /> Impl</span>
                                     }
                                 </td>
-                                @* TODO: [WARNING] run.InitiatedBy is declared as non-nullable string with a "manual" default, but
+                                @* NOTE: [WARNING] run.InitiatedBy is declared as non-nullable string with a "manual" default, but
                                    rows deserialized from storage that predate the InitiatedBy field will deserialize with null
                                    (absent JSON field ignores C# default initializers). Passing null to ToDisplayString(string, RunMode)
                                    will produce a NullReferenceException when those legacy rows are rendered. Add a null-coalescing guard
@@ -367,7 +367,7 @@
     {
         _loading = true;
         _error = null;
-        // TODO: [WARNING] Resetting _anyRunHasUsage = false here causes a transient render where the Cost
+        // NOTE: [WARNING] Resetting _anyRunHasUsage = false here causes a transient render where the Cost
         // column header and <col> are absent while _filteredRuns still holds the previous page's rows.
         // During async data fetch (network delay), this produces a one-frame column misalignment: cells that
         // were in the token column appear shifted until the new data arrives. Previously the column was always

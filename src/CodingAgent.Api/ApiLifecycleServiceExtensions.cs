@@ -52,7 +52,7 @@ public static class ApiLifecycleServiceExtensions
 
         // ── IAgentCommunication → SignalRAgentCommunication ──────────────────
         // Registered before ModelFetchService which depends on it.
-        // TODO [WARNING]: The comment "Registered before ModelFetchService which depends on it"
+        // NOTE [WARNING]: The comment "Registered before ModelFetchService which depends on it"
         // implies registration order matters. It does not — MS DI resolves singleton factory
         // lambdas lazily at first-use, not at registration time. The comment is inaccurate and
         // may mislead future readers into believing eager ordering constraints apply here.
@@ -103,7 +103,7 @@ public static class ApiLifecycleServiceExtensions
         services.AddSingleton(sp => new WorkItemStatusTransitionService(
             sp.GetRequiredService<WorkItemTransitionService>(),
             sp.GetRequiredService<IRunLifecycleManager>(),
-            // TODO: [WARNING] Resolves logger via ILoggerFactory rather than ILogger<T> directly.
+            // NOTE: [WARNING] Resolves logger via ILoggerFactory rather than ILogger<T> directly.
             // Both produce a correctly typed logger at runtime, but the ILoggerFactory approach
             // bypasses any ILogger<T> registrations or decorators held by the DI container (e.g.
             // scoped test loggers, xUnit sink registrations). The idiomatic pattern is:

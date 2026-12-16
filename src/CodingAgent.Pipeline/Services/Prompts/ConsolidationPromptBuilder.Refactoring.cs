@@ -243,7 +243,7 @@ $"""
             {
                 s.AppendLine("1. **TODO/HACK/FIXME comments** — Left by previous work, indicating incomplete implementation.");
                 s.AppendLine("   Not all TODOs are actionable — only flag ones that indicate a real gap or risk.");
-                s.AppendLine("   Some TODOs are deferred review findings (e.g. `TODO [WARNING]`). Treat them like any other TODO:");
+                s.AppendLine("   Some TODOs are deferred review findings (e.g. `NOTE [WARNING]`; legacy `TODO` markers also count). Treat them like any other TODO:");
                 s.AppendLine("   verify the problem still exists in the current code, and drop it if the code already handles it.");
                 s.AppendLine();
                 s.AppendLine("2. **Dead code & unused artifacts** — Unreferenced methods, classes, interfaces, or files.");
@@ -267,7 +267,7 @@ $"""
                 s.AppendLine("Flip the approach: enumerate what exists, then verify each item.");
                 s.AppendLine();
                 s.AppendLine("**For TODOs/HACKs/FIXMEs:**");
-                s.AppendLine("1. Search the codebase: grep/search for `TODO`, `HACK`, `FIXME`, `XXX`, `WORKAROUND`");
+                s.AppendLine("1. Search the codebase: grep/search for `TODO`, `HACK`, `FIXME`, `XXX`, `WORKAROUND`, `NOTE [WARNING]`");
                 s.AppendLine("2. For each result: read the surrounding context and assess if it indicates a real gap");
                 s.AppendLine("3. Discard TODOs that are aspirational (\"TODO: nice to have\") — keep ones indicating broken/incomplete behavior");
                 s.AppendLine();
