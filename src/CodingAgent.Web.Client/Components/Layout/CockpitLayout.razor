@@ -3,6 +3,7 @@
 @using CodingAgent.Pipeline.Models
 @using CodingAgent.Web.Components.Shared
 @using CodingAgent.Web.Services
+@using Microsoft.Extensions.DependencyInjection
 @inject ILogger<CockpitLayout> Logger
 @inject IUiConfigClient UiConfig
 @inject IUiRunClient RunHistory
@@ -13,7 +14,7 @@
 @inject NavigationManager Nav
 @inject VersionWatch Version
 @inject CurrentAccess Access
-@inject BuildInfo BuildInfo
+@inject IServiceProvider ServiceProvider
 
 @*
     Cockpit shell — the redesigned frontend's layout (see docs/frontend-redesign-handoff.md).
@@ -117,9 +118,9 @@
                 </button>
                 @if (Access.Grant.HasAnyAccess)
                 {
-                    <NavLink class="cockpit-footer-about" href="about" Match="NavLinkMatch.Prefix" aria-label="About" title="@($"About · {BuildInfo.Version}")" data-testid="sidebar-about-link">
+                    <NavLink class="cockpit-footer-about" href="about" Match="NavLinkMatch.Prefix" aria-label="About" title="@($"About · {_build.Version}")" data-testid="sidebar-about-link">
                         <Icon Name="info" Size="16" />
-                        <span>@BuildInfo.Version</span>
+                        <span>@_build.Version</span>
                     </NavLink>
                 }
             </div>
@@ -210,6 +211,7 @@
 
 @code {
     private IReadOnlyList<UiProject> _projects = [];
+    private BuildInfo _build = new();
 
     // Spec 049: set once the access grant and (for scoped users) the project scope are known.
     private bool _accessReady;
@@ -251,6 +253,7 @@
     protected override async Task OnInitializedAsync()
     {
         await Access.InitializeAsync();
+        _build = ServiceProvider.GetRequiredService<BuildInfo>();
         if (!Access.Grant.HasAnyAccess)
         {
             _accessReady = true;
