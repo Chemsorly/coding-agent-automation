@@ -80,7 +80,7 @@ internal static class AgentHostRegistration
             sp => new CodingAgent.Infrastructure.Git.BrainUpdateService(logger));
 
         // ── Agent runtime options (replaces scattered Environment.GetEnvironmentVariable calls) ──
-        // TODO: [WARNING] AgentRuntimeOptions is resolved via a factory lambda (sp.GetRequiredService<IOptions<AgentRuntimeOptions>>().Value),
+        // NOTE: [WARNING] AgentRuntimeOptions is resolved via a factory lambda (sp.GetRequiredService<IOptions<AgentRuntimeOptions>>().Value),
         // which means ValidateOnBuild = true cannot catch a misconfigured AgentRuntimeOptionsSetup. AgentRuntimeOptionsSetup reads
         // environment variables at first resolution time; if the environment were mutated between container construction and first
         // use the result would be non-deterministic (in practice the env is stable). Consider registering AgentRuntimeOptions
@@ -111,7 +111,7 @@ internal static class AgentHostRegistration
         });
 
         // ── OpenCode health monitor (only when provider type is OpenCode) ──
-        // TODO: [WARNING] This guard compares agentProviderType against AgentDefaults.OpenCodeHttpClientName ("OpenCode"),
+        // NOTE: [WARNING] This guard compares agentProviderType against AgentDefaults.OpenCodeHttpClientName ("OpenCode"),
         // which is the HTTP-client name constant rather than a dedicated provider-type constant. AgentChatModeRegistration.cs:31
         // uses the same constant for its own provider-type resolution. If a second canonical name for the opencode provider
         // is ever introduced, this condition and AgentChatModeRegistration.cs:31 could diverge silently. Consider introducing

@@ -28,14 +28,16 @@ internal sealed class ApiWorkDistributor(
             var (outcome, workItemId) = await store.CreateAsync(request, ct);
             if (outcome == WorkItemCreateOutcome.LiveItemExists)
             {
-                logger.LogInformation(
-                    "A live WorkItem already exists for issue {IssueIdentifier}; treating it as already queued",
-                    request.IssueIdentifier);
+                if (logger.IsEnabled(LogLevel.Information))
+                    logger.LogInformation(
+                        "A live WorkItem already exists for issue {IssueIdentifier}; treating it as already queued",
+                        request.IssueIdentifier);
                 return new DistributionResult(true, null, null, Queued: true, AlreadyExists: true);
             }
 
-            logger.LogInformation("WorkItem {WorkItemId} enqueued as Pending for issue {IssueIdentifier}",
-                workItemId, request.IssueIdentifier);
+            if (logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation("WorkItem {WorkItemId} enqueued as Pending for issue {IssueIdentifier}",
+                    workItemId, request.IssueIdentifier);
             return new DistributionResult(true, workItemId.ToString(), null, Queued: true);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

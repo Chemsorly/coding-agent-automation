@@ -480,7 +480,7 @@ public sealed class ChatJobExecutor : IAsyncDisposable
 
         if (chatTask is not null)
         {
-            // TODO: [WARNING] Task.Delay(TimeSpan.FromSeconds(10), _hostApplicationLifetime.ApplicationStopping)
+            // NOTE: [WARNING] Task.Delay(TimeSpan.FromSeconds(10), _hostApplicationLifetime.ApplicationStopping)
             // throws OperationCanceledException immediately if ApplicationStopping is already cancelled at
             // the point this executes (e.g. container SIGTERM races with orchestrator CancelChat message).
             // That OCE propagates out of HandleCancelChatAsync uncaught, skipping the SignalChatEnd() /

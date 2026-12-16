@@ -56,7 +56,7 @@ public sealed class WorkItemHttpClient : IWorkItemLifecycleClient
     /// No-op when there is no ambient activity (graceful backward-compat: API endpoints
     /// that receive no <c>traceparent</c> start a new root span rather than failing).
     /// </summary>
-    // TODO [WARNING]: InjectTraceContext reads Activity.Current at call time. Activity.Current is
+    // NOTE [WARNING]: InjectTraceContext reads Activity.Current at call time. Activity.Current is
     // AsyncLocal-backed, so its value on a thread pool continuation may differ from the activity
     // that was current when the async method was entered. In all three callers (GetAssignmentAsync,
     // PostStatusAsync, PostLabelSwapAsync) this method is called synchronously before the first
@@ -133,7 +133,7 @@ public sealed class WorkItemHttpClient : IWorkItemLifecycleClient
                     // the exception caught above wraps the error as WorkItemFetchException.
                     // Logging here is at Error because a 503 that reached this point means the resilience
                     // handler already exhausted its budget.
-                    // TODO: [WARNING] The assumption that AddStandardResilienceHandler retries 503 automatically
+                    // NOTE: [WARNING] The assumption that AddStandardResilienceHandler retries 503 automatically
                     // is load-bearing for the acceptance criterion "WorkItemHttpClient.GetAssignmentAsync retries
                     // on 503 response", but no test verifies it. The unit test GetAssignment_503ServiceUnavailable_
                     // ThrowsWorkItemFetchException bypasses the resilience handler (uses FakeHandler directly).

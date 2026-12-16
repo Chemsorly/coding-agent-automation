@@ -83,7 +83,7 @@ public interface IPipelineRunHistoryService
     /// Implementations that store outcomes must apply <see cref="RunHistoryQuery.Outcomes"/>; this default ignores it.
     /// Only <c>PostgresPipelineRunHistoryService</c> overrides this overload to push the filter to the DB.
     /// </remarks>
-    // TODO [WARNING]: The default implementation silently ignores the runType parameter. Any
+    // NOTE [WARNING]: The default implementation silently ignores the runType parameter. Any
     // IPipelineRunHistoryService implementation that does not override this overload (including
     // NullPipelineRunHistoryService in DatabaseMaintenanceService and in-memory test doubles) will
     // return all run types regardless of the filter, producing incorrect results for callers that

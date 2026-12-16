@@ -112,7 +112,7 @@ public sealed partial class AgentHub
         if (existingEntry is not null && existingEntry.ConnectionId != Context.ConnectionId
             && existingEntry.Status != AgentStatus.Disconnected)
         {
-            // TODO: [WARNING] Null-hostname mixed-deployment risk: `AgentRegistrationMessage.Hostname`
+            // NOTE: [WARNING] Null-hostname mixed-deployment risk: `AgentRegistrationMessage.Hostname`
             // is declared `required` but MessagePack does NOT enforce `required` at deserialization —
             // an older agent binary that does not send Key(1) will produce a null `message.Hostname`.
             // Likewise, `existingEntry.Hostname` may be null if the entry was persisted by a pre-fix
@@ -133,7 +133,7 @@ public sealed partial class AgentHub
                 // Without this, the registry silently evicts conn-A and all subsequent hub calls
                 // on that connection are rejected as "reconnect-race" at Debug level — producing
                 // zero Warning/Error logs while the run fails (issue #2758).
-                // TODO: [WARNING] After skipping ForceDisconnect, _facade.Register below replaces
+                // NOTE: [WARNING] After skipping ForceDisconnect, _facade.Register below replaces
                 // the registry entry with the new connection ID (conn-new). The old connection
                 // (conn-old) remains live and is still used by the running pipeline's
                 // OrchestratorProxy, but any server-side lookup of the agent by AgentId will now

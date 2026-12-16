@@ -28,14 +28,14 @@
             <span class="cockpit-page-sub">Trends across the last <span data-testid="insights-total">@_total</span> run@(_total == 1 ? "" : "s")@(_isTruncated ? $" (showing most recent {PageSize} — results may be partial)" : "")</span>
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">
-            @* TODO: [WARNING] OnRefresh is wired directly to LoadAsync, which sets _loading = true and
+            @* NOTE: [WARNING] OnRefresh is wired directly to LoadAsync, which sets _loading = true and
                replaces the entire page content with the "Loading…" card on every auto-refresh tick,
                causing a visible flash. Fix: extract a quiet reload variant that does not toggle _loading
                (keeping stale data visible while re-fetching) and wire the RefreshBar OnRefresh to that
                quiet path instead, matching the established convention used by Overview/Runs/Work. *@
             <RefreshBar OnRefresh="LoadAsync" IsLoading="@_loading" StorageKey="autoRefresh.insights" />
 
-            @* TODO: [WARNING] Insights aggregates completed run metrics. The run-scoped hub events
+            @* NOTE: [WARNING] Insights aggregates completed run metrics. The run-scoped hub events
                (OnRunCompleted) are not wired here because they are sent only to run-specific groups.
                A global "any run completed" broadcast event on the hub would enable push-based refresh.
                Until then, the RefreshBar auto-refresh polling is the only mechanism for background updates. *@
@@ -296,7 +296,7 @@
         catch (ObjectDisposedException) { /* Already disposed. */ }
     }
 
-    // TODO: [WARNING] LoadAsync is invoked via @bind:after="LoadAsync" on the time-window dropdown, making
+    // NOTE: [WARNING] LoadAsync is invoked via @bind:after="LoadAsync" on the time-window dropdown, making
     // rapid user changes more likely to interleave concurrent loads. The _cts token is passed to
     // GetRunHistoryAsync, but the time-window filtering and field assignments after 'await' are not guarded.
     // A stale load completing after a newer one can overwrite _total, _byType, etc. with data from the

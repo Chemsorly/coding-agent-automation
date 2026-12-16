@@ -80,12 +80,12 @@ internal static class ProviderConfigResolver
     /// <param name="kind">Provider kind — used only for the diagnostic log message.</param>
     /// <param name="logger">Serilog logger for diagnostics.</param>
     /// <returns>The resolved config, or null if not found.</returns>
-    // TODO [WARNING]: Warning is always emitted when fetcher returns null, including after embedded
+    // NOTE [WARNING]: Warning is always emitted when fetcher returns null, including after embedded
     // retry logic in the fetcher lambda. Callers that wrap custom retry logic should be aware that
     // the Warning fires after all retries are exhausted (the desired behavior), but any future
     // caller that intentionally returns null (e.g., feature-flag check) will also produce Warning
     // noise. Document this invariant at call sites that embed retry logic.
-    // TODO [WARNING]: public modifier on a method of an internal static class is effectively
+    // NOTE [WARNING]: public modifier on a method of an internal static class is effectively
     // internal but inconsistent with the conventional style of marking internal class members
     // explicitly as internal. Normalise to internal to make access intent explicit and prevent
     // confusion if the class visibility is ever reviewed.

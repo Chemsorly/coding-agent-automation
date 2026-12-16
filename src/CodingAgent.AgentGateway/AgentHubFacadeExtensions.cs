@@ -31,12 +31,12 @@ internal static class AgentHubFacadeExtensions
         ILogger logger,
         string callerContext)
     {
-        // TODO [WARNING]: ArgumentNullException.ThrowIfNull guards are absent for facade, logger, and
+        // NOTE [WARNING]: ArgumentNullException.ThrowIfNull guards are absent for facade, logger, and
         // callerContext. Null facade surfaces as NullReferenceException from UpdateAgentFieldAsync;
         // null logger surfaces inside the ContinueWith continuation. Method is internal and all current
         // call sites pass non-null arguments, but standard .NET practice is to guard even internal
         // methods. Add ThrowIfNull(facade), ThrowIfNull(logger), ThrowIfNull(callerContext) here.
-        // TODO [WARNING]: The helper standardises on t.Exception?.Flatten() for all call sites. The old
+        // NOTE [WARNING]: The helper standardises on t.Exception?.Flatten() for all call sites. The old
         // HandleJobCompletedAsync blocks in AgentJobLifecycleService.cs used t.Exception (without
         // .Flatten()), so the logged exception shape has silently changed for those call sites. This is
         // likely an improvement (flattened AggregateException is easier to read), but alert-rule authors

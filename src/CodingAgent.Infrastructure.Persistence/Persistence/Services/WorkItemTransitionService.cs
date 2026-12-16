@@ -145,9 +145,10 @@ public sealed class WorkItemTransitionService : IWorkItemQueryService, IWorkItem
             }
             catch (DbUpdateConcurrencyException) when (attempt < maxRetries)
             {
-                _logger.LogInformation( // NOSONAR S6667 — expected concurrency conflict, retried; the message says so
-                    "Concurrency conflict on WorkItem {WorkItemId} transition to {Target}, retry {Attempt}/{MaxRetries}",
-                    workItemId, target, attempt + 1, maxRetries);
+                if (_logger.IsEnabled(LogLevel.Information))
+                    _logger.LogInformation( // NOSONAR S6667 — expected concurrency conflict, retried; the message says so
+                        "Concurrency conflict on WorkItem {WorkItemId} transition to {Target}, retry {Attempt}/{MaxRetries}",
+                        workItemId, target, attempt + 1, maxRetries);
                 // Row modified by another writer — retry with fresh state
             }
             catch (DbUpdateConcurrencyException ex)
@@ -252,10 +253,11 @@ public sealed class WorkItemTransitionService : IWorkItemQueryService, IWorkItem
             }
             catch (DbUpdateConcurrencyException ex) when (attempt < maxRetries)
             {
-                _logger.LogInformation(
-                    ex,
-                    "Concurrency conflict on WorkItem {WorkItemId} TransitionIfAsync to {Target}, retry {Attempt}/{MaxRetries}",
-                    workItemId, target, attempt + 1, maxRetries);
+                if (_logger.IsEnabled(LogLevel.Information))
+                    _logger.LogInformation(
+                        ex,
+                        "Concurrency conflict on WorkItem {WorkItemId} TransitionIfAsync to {Target}, retry {Attempt}/{MaxRetries}",
+                        workItemId, target, attempt + 1, maxRetries);
                 // Row changed — retry; the loop will re-read and re-check both conditions
             }
             catch (DbUpdateConcurrencyException ex)
@@ -370,9 +372,10 @@ public sealed class WorkItemTransitionService : IWorkItemQueryService, IWorkItem
             catch (DbUpdateConcurrencyException) when (attempt < MaxRetries)
             {
                 var retryAttempt = attempt + 1;
-                _logger.LogInformation( // NOSONAR S6667 — expected concurrency conflict, retried; the message says so
-                    "Concurrency conflict on WorkItem {WorkItemId} recovery to {DesiredStatus}, retry {Attempt}/{MaxRetries}",
-                    workItemId, desiredStatus, retryAttempt, MaxRetries);
+                if (_logger.IsEnabled(LogLevel.Information))
+                    _logger.LogInformation( // NOSONAR S6667 — expected concurrency conflict, retried; the message says so
+                        "Concurrency conflict on WorkItem {WorkItemId} recovery to {DesiredStatus}, retry {Attempt}/{MaxRetries}",
+                        workItemId, desiredStatus, retryAttempt, MaxRetries);
                 // Row modified by another writer — retry with fresh state
             }
             catch (DbUpdateConcurrencyException ex)
@@ -488,10 +491,11 @@ public sealed class WorkItemTransitionService : IWorkItemQueryService, IWorkItem
                 lastConcurrencyEx = ex;
                 if (attempt < maxRetries)
                 {
-                    _logger.LogInformation(
-                        ex,
-                        "Concurrency conflict on WorkItem {WorkItemId} PriorityWeight update, retry {Attempt}/{MaxRetries}",
-                        workItemId, attempt + 1, maxRetries);
+                    if (_logger.IsEnabled(LogLevel.Information))
+                        _logger.LogInformation(
+                            ex,
+                            "Concurrency conflict on WorkItem {WorkItemId} PriorityWeight update, retry {Attempt}/{MaxRetries}",
+                            workItemId, attempt + 1, maxRetries);
                 }
             }
         }
