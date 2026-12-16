@@ -12,7 +12,7 @@
 @*
     Insights — trends over the most recent runs (see docs/frontend-redesign-handoff.md).
     All figures are computed from the fetched run window and labelled as such (not a fake 24h).
-    Cost coverage is honest: TotalCost is null for Kiro, set for OpenCode.
+    Cost coverage is honest: TotalCost is null when the agent reports no cost; "Runs with cost" shows the share.
     Per-gate failure ranking: PipelineRunSummary.QualityGateOutcomes (flattened from the run's
     LatestQualityReport at ToSummary) aggregated across the fetched window — failures counted per gate.
     Outcomes use RunOutcomeDisplay, so a merged PR counts as succeeded, a closed PR as cancelled and a
@@ -187,19 +187,13 @@
             @if (showCost)
             {
                 <div class="cockpit-card cockpit-card-pad">
-                    <div style="display: flex; align-items: center; justify-content: space-between;">
-                        <h2 style="margin: 0; font-size: 15px; font-weight: 700;">Cost</h2>
-                        <span style="font-size: 11px; font-weight: 600; color: var(--warning); background: var(--warning-bg); border: 1px solid var(--warning-border); padding: 2px 8px; border-radius: 999px;">OpenCode only</span>
-                    </div>
+                    <h2 style="margin: 0; font-size: 15px; font-weight: 700;">Cost</h2>
                     <div class="cockpit-two-col" style="margin-top: 14px; gap: 12px;">
                         <div><div class="cockpit-stat-l">Total (reported)</div><div style="font-size: 20px; font-weight: 800;">@CostFormatter.FormatCost(_totalCost)</div></div>
                         <div><div class="cockpit-stat-l">Runs with cost</div><div style="font-size: 20px; font-weight: 800;">@_costCoverage%</div></div>
                     </div>
                     <div style="margin-top: 14px; border-top: 1px solid var(--hairline); padding-top: 12px;">
                         <div style="height: 8px; border-radius: 4px; background: var(--surface-alt); overflow: hidden;"><div style="width: @_costCoverage%; height: 100%; background: var(--accent);"></div></div>
-                        <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 9px; line-height: 1.5;">
-                            Kiro runs don't report cost — the rest show tokens only. Coverage grows as OpenCode usage does.
-                        </div>
                     </div>
                 </div>
             }
