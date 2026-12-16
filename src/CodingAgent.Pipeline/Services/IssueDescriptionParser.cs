@@ -31,6 +31,10 @@ public partial class IssueDescriptionParser
     /// <summary>
     /// Parses an issue description to extract a requirements section and acceptance criteria.
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance API: callers and tests use an instance")]
     public ParsedIssue Parse(string? description)
     {
         if (string.IsNullOrWhiteSpace(description))
@@ -86,6 +90,10 @@ public partial class IssueDescriptionParser
     /// <summary>
     /// Formats a parsed issue into a structured prompt section suitable for agent consumption.
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance API: callers and tests use an instance")]
     public string Format(ParsedIssue parsed) // NOSONAR S2325 — instance API: callers and tests use an instance
     {
         ArgumentNullException.ThrowIfNull(parsed);

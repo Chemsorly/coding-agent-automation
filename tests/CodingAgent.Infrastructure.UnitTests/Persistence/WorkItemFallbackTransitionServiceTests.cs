@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 
 namespace CodingAgent.Infrastructure.UnitTests.Persistence;
 
@@ -147,6 +148,30 @@ public sealed class WorkItemFallbackTransitionServiceTests : IDisposable
         var item = await ReadItem(id);
         item!.Status.Should().Be(WorkItemStatus.Succeeded);
         item.CompletedAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task TryFallbackChainAsync_TwoStepSucceeds_WithEnabledLogger_LogsInformation()
+    {
+        // The two-step success log is wrapped in `if (_logger.IsEnabled(LogLevel.Information))`;
+        // NullLogger returns false, so this test uses an enabled logger to execute the body.
+        var logger = new Mock<ILogger<WorkItemFallbackTransitionService>>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        var sut = new WorkItemFallbackTransitionService(_transitionService, logger.Object);
+        var id = await SeedWorkItem(WorkItemStatus.Dispatched);
+
+        var result = await sut.TryFallbackChainAsync(id, WorkItemStatus.Succeeded, null, null, CancellationToken.None);
+
+        result.Should().BeTrue();
+        logger.Verify(
+            l => l.Log(
+                LogLevel.Information,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.AtLeastOnce,
+            "the two-step success log must be emitted when Information is enabled");
     }
 
     [Fact]
