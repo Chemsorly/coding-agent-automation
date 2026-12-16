@@ -951,6 +951,66 @@ public class ImageDownloadServiceTests : IDisposable
         VerifyDebugLogged(logger, Times.Exactly(2));
     }
 
+    [Fact]
+    public async Task DownloadAllAsync_ThroughputBelowFloor_WithEnabledDebugLogger_LogsThroughputAndAborts()
+    {
+        // StreamWithBudgetAsync samples throughput only after ThroughputWindowSeconds (5 s) have
+        // elapsed in the window. A stream that yields one byte, pauses past the window, then yields
+        // one more byte trips the minimum-throughput floor without downloading a large body.
+        var slowStream = new SlowStream([0x89, 0x50], delayMs: 5_100);
+        var handler = new MockHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Content = new StreamContent(slowStream);
+            response.Content.Headers.ContentLength = null;
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            return response;
+        });
+        var logger = EnabledLogger();
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.png")],
+            _tempDir, "token", null, null, DefaultConfig(), CancellationToken.None);
+
+        result.Should().BeEmpty();
+        // "Throughput below floor" then "Magic bytes mismatch" for the aborted 2-byte file
+        VerifyDebugLogged(logger, Times.Exactly(2));
+    }
+
+    /// <summary>Yields one byte per read and pauses once so the throughput window elapses.</summary>
+    private sealed class SlowStream(byte[] data, int delayMs) : Stream
+    {
+        private int _position;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_position >= data.Length) return 0;
+            if (_position > 0 && delayMs > 0) await Task.Delay(delayMs, cancellationToken);
+            buffer.Span[0] = data[_position++];
+            return 1;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+
     // ─── Helpers ────────────────────────────────────────────────────────────────
 
     private static bool IsVipsAvailable()
