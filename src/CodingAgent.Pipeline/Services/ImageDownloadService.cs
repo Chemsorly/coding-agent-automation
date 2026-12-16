@@ -146,7 +146,8 @@ public sealed class ImageDownloadService : IDisposable
         // Scheme validation: https only
         if (!string.Equals(url.Scheme, "https", StringComparison.OrdinalIgnoreCase))
         {
-            _logger?.LogDebug("Skipping non-HTTPS URL: {Url}", imageRef.Url);
+            if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                _logger.LogDebug("Skipping non-HTTPS URL: {Url}", imageRef.Url);
             return null;
         }
 
@@ -175,7 +176,8 @@ public sealed class ImageDownloadService : IDisposable
             var contentLength = response.Content.Headers.ContentLength;
             if (contentLength.HasValue && contentLength.Value > config.MaxImageSizeBytes)
             {
-                _logger?.LogDebug("Per-image size exceeded via Content-Length for {Url}: {Bytes} bytes", imageRef.Url, contentLength.Value);
+                if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                    _logger.LogDebug("Per-image size exceeded via Content-Length for {Url}: {Bytes} bytes", imageRef.Url, contentLength.Value);
                 return null;
             }
 
@@ -205,7 +207,8 @@ public sealed class ImageDownloadService : IDisposable
         {
             if (redirectCount == MaxRedirects)
             {
-                _logger?.LogDebug("Max redirects exceeded for {Url}", imageRef.Url);
+                if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                    _logger.LogDebug("Max redirects exceeded for {Url}", imageRef.Url);
                 return (null, null);
             }
 
@@ -244,7 +247,8 @@ public sealed class ImageDownloadService : IDisposable
         }
         catch (HttpRequestException ex)
         {
-            _logger?.LogDebug(ex, "HTTP request failed for {Url}", url);
+            if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                _logger.LogDebug(ex, "HTTP request failed for {Url}", url);
             return null;
         }
     }
@@ -259,7 +263,8 @@ public sealed class ImageDownloadService : IDisposable
 
         if (!string.Equals(redirectUri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
         {
-            _logger?.LogDebug("Redirect to non-HTTPS blocked: {Url}", redirectUri);
+            if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                _logger.LogDebug("Redirect to non-HTTPS blocked: {Url}", redirectUri);
             return (null, true);
         }
 
@@ -277,7 +282,8 @@ public sealed class ImageDownloadService : IDisposable
     {
         if (contentType is null || !AllowedContentTypes.Contains(contentType))
         {
-            _logger?.LogDebug("Invalid content type {ContentType} for {Url}", contentType, imageRef.Url);
+            if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                _logger.LogDebug("Invalid content type {ContentType} for {Url}", contentType, imageRef.Url);
             return null;
         }
 
@@ -286,14 +292,16 @@ public sealed class ImageDownloadService : IDisposable
 
         if (urlExtension is not null && expectedExtension is not null && !ExtensionMatchesContentType(urlExtension, contentType))
         {
-            _logger?.LogDebug("Extension/Content-Type mismatch: ext={Ext}, ct={CT}", urlExtension, contentType);
+            if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                _logger.LogDebug("Extension/Content-Type mismatch: ext={Ext}, ct={CT}", urlExtension, contentType);
             return null;
         }
 
         var finalExtension = urlExtension ?? expectedExtension ?? ".png";
         if (!AllowedExtensions.Contains(finalExtension))
         {
-            _logger?.LogDebug("Disallowed extension {Ext}", finalExtension);
+            if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                _logger.LogDebug("Disallowed extension {Ext}", finalExtension);
             return null;
         }
 
@@ -338,7 +346,8 @@ public sealed class ImageDownloadService : IDisposable
 
                 if (bytesDownloaded > config.MaxImageSizeBytes)
                 {
-                    _logger?.LogDebug("Per-image size exceeded during streaming for {Url}: {Bytes} bytes", imageRef.Url, bytesDownloaded);
+                    if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                        _logger.LogDebug("Per-image size exceeded during streaming for {Url}: {Bytes} bytes", imageRef.Url, bytesDownloaded);
                     break;
                 }
 
@@ -350,7 +359,8 @@ public sealed class ImageDownloadService : IDisposable
                     var bytesPerSecond = windowBytes * 1000.0 / elapsed;
                     if (bytesPerSecond < MinBytesPerSecond)
                     {
-                        _logger?.LogDebug("Throughput below floor for {Url}: {Bps} B/s", imageRef.Url, bytesPerSecond);
+                        if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                            _logger.LogDebug("Throughput below floor for {Url}: {Bps} B/s", imageRef.Url, bytesPerSecond);
                         break;
                     }
                     windowStart = Environment.TickCount64;
@@ -388,19 +398,22 @@ public sealed class ImageDownloadService : IDisposable
 
             if (!ValidateMagicBytes(filePath, contentType))
             {
-                _logger?.LogDebug("Magic bytes mismatch for {Url}", imageRef.Url);
+                if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                    _logger.LogDebug("Magic bytes mismatch for {Url}", imageRef.Url);
                 return null;
             }
 
             if (!budget.TryReserve(bytesDownloaded, config.MaxTotalImageSizeBytes))
             {
-                _logger?.LogDebug("Total budget would be exceeded for {Url}", imageRef.Url);
+                if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                    _logger.LogDebug("Total budget would be exceeded for {Url}", imageRef.Url);
                 return null;
             }
 
             if (!ValidateDimensions(filePath))
             {
-                _logger?.LogDebug("Dimension validation failed for {Url}", imageRef.Url);
+                if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                    _logger.LogDebug("Dimension validation failed for {Url}", imageRef.Url);
                 return null;
             }
 
@@ -571,13 +584,15 @@ public sealed class ImageDownloadService : IDisposable
 
             if (width > MaxDimension || height > MaxDimension)
             {
-                _logger?.LogDebug("Image too large: {W}x{H}", width, height);
+                if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                    _logger.LogDebug("Image too large: {W}x{H}", width, height);
                 return false;
             }
 
             if (width < MinDimension || height < MinDimension)
             {
-                _logger?.LogDebug("Image too small: {W}x{H}", width, height);
+                if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                    _logger.LogDebug("Image too small: {W}x{H}", width, height);
                 return false;
             }
 
