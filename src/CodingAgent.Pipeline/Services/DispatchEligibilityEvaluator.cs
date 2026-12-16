@@ -95,6 +95,10 @@ public sealed class DispatchEligibilityEvaluator
     /// <c>DispatchScheduler.Issues.cs</c> passes <c>{AgentLabels.Error, AgentLabels.NeedsRefinement}</c>;
     /// <c>BlockedIssuesService</c> passes its wider <c>NotReadyLabels</c> set.
     /// </param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance API: callers and tests use an instance")]
     public DispatchEligibilityResult EvaluateLabelFilter( // NOSONAR S2325 — instance API: callers and tests use an instance
         IReadOnlyCollection<string> labels,
         IReadOnlySet<string> filterSet)
@@ -129,6 +133,10 @@ public sealed class DispatchEligibilityEvaluator
     /// <c>IsIssueAlreadyActive</c> in <c>DispatchScheduler.Issues.cs</c>. Both must
     /// be preserved — do not collapse them into a single flag.
     /// </remarks>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance API: callers and tests use an instance")]
     public DispatchEligibilityResult EvaluateActiveElsewhere(bool isBeingProcessed, bool isInActiveSet) // NOSONAR S2325 — instance API: callers and tests use an instance
     {
         if (isBeingProcessed || isInActiveSet)
@@ -150,6 +158,10 @@ public sealed class DispatchEligibilityEvaluator
     /// </param>
     /// <param name="checker">The dependency checker implementation.</param>
     /// <param name="ct">Cancellation token.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance API: callers and tests use an instance")]
     public async Task<DispatchEligibilityResult> EvaluateDependencyAsync( // NOSONAR S2325 — instance API: callers and tests use an instance
         IssueIdentifier identifier,
         string? issueBody,
@@ -177,6 +189,10 @@ public sealed class DispatchEligibilityEvaluator
     /// (e.g. <c>activeDecompositionCount + additionalDecompDispatches</c>).
     /// </param>
     /// <param name="maxAllowed">Maximum allowed concurrent instances.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance API: callers and tests use an instance")]
     public DispatchEligibilityResult EvaluateConcurrencyLimit(int activeCount, int maxAllowed) // NOSONAR S2325 — instance API: callers and tests use an instance
     {
         if (activeCount >= maxAllowed)
@@ -192,6 +208,10 @@ public sealed class DispatchEligibilityEvaluator
     /// </summary>
     /// <param name="agentSelector">The WorkItem's agent selector string.</param>
     /// <param name="stoppedSelectors">The per-cycle set of stopped selectors.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance API: callers and tests use an instance")]
     public DispatchEligibilityResult EvaluateSelectorBlocked( // NOSONAR S2325 — instance API: callers and tests use an instance
         string agentSelector,
         IReadOnlySet<string> stoppedSelectors)

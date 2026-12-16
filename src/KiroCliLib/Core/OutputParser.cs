@@ -64,7 +64,7 @@ public class OutputParser : IOutputParser
         return null;
     }
 
-    private TestResult? DetectTestResults(string line)
+    private static TestResult? DetectTestResults(string line)
     {
         // TryParse: these handlers run on the process's output thread, where an exception (e.g. an
         // overflow from a 10-digit count in echoed text) would end the whole agent process.
