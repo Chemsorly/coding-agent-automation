@@ -1,0 +1,24 @@
+# Test projects are not shipped, so Roslyn analyzer suggestions that only reduce
+# allocations or suggest style changes are noise here. Source projects keep every analyzer.
+
+[*.cs]
+dotnet_diagnostic.CA1861.severity = none   # 449 constant array arguments
+dotnet_diagnostic.CA2027.severity = none   #  57 Task.WhenAny + Task.Delay
+dotnet_diagnostic.CA1859.severity = none   #  39 concrete types
+dotnet_diagnostic.CA1822.severity = none   #  33 members could be static
+dotnet_diagnostic.SYSLIB1045.severity = none # 19 generated regex
+dotnet_diagnostic.CA1869.severity = none   #  15 JsonSerializerOptions per call
+dotnet_diagnostic.CA1826.severity = none   #  14 Enumerable on indexable
+dotnet_diagnostic.CA2016.severity = none   #  13 CancellationToken not forwarded
+dotnet_diagnostic.CA2026.severity = none   #  12 JsonDocument.Parse().RootElement
+dotnet_diagnostic.CA1873.severity = none   #  12 logging argument allocation
+dotnet_diagnostic.CA1816.severity = none   #  11 GC.SuppressFinalize
+dotnet_diagnostic.CA1825.severity = none   #  10 zero-length arrays
+dotnet_diagnostic.CA1068.severity = none   #   4 CancellationToken not last
+dotnet_diagnostic.CA1866.severity = none   #   4 StartsWith(char)
+dotnet_diagnostic.CA1875.severity = none   #   3 Regex.Count
+dotnet_diagnostic.CA2263.severity = none   #   3 generic Enum.IsDefined
+dotnet_diagnostic.CA1860.severity = none   #   3 Count vs Any
+dotnet_diagnostic.CA1865.severity = none   #   2 StartsWith(char)
+dotnet_diagnostic.CA1836.severity = none   #   1 IsEmpty
+dotnet_diagnostic.CA1862.severity = none   #   1 case-insensitive comparison
