@@ -47,19 +47,16 @@
 
         <div class="cockpit-stat-strip">
             <div class="cockpit-stat"><span class="cockpit-stat-l">Agents</span><span class="cockpit-stat-v">@agents.Count</span></div>
-            <div class="cockpit-stat" title="@(_pool is { Total: > 0 } ? "Kiro credential (PVC) slots available / configured" : "Credential pooling not configured")">
-                <span class="cockpit-stat-l">Kiro Credentials <span class="cockpit-chip" style="font-size: 9.5px; padding: 1px 5px; vertical-align: middle;">kiro</span></span>
-                <span class="cockpit-stat-v">
-                    @if (_pool is { Total: > 0 } p)
-                    {
+            @* Only where a Kiro credential pool is configured: elsewhere the tile would be an empty Kiro stat. *@
+            @if (_pool is { Total: > 0 } p)
+            {
+                <div class="cockpit-stat" title="Kiro credential (PVC) slots available / configured">
+                    <span class="cockpit-stat-l">Kiro Credentials <span class="cockpit-chip" style="font-size: 9.5px; padding: 1px 5px; vertical-align: middle;">kiro</span></span>
+                    <span class="cockpit-stat-v">
                         <span style="color: @(p.Available == 0 ? "var(--error)" : "var(--success)");">@p.Available</span><span style="font-size: 15px; color: var(--text-faint);">/@p.Total</span>
-                    }
-                    else
-                    {
-                        <span style="font-size: 15px; color: var(--text-faint);">—</span>
-                    }
-                </span>
-            </div>
+                    </span>
+                </div>
+            }
         </div>
         @* Spec 056 req 4.2: every credential in use; Pause and Resume for global operators. *@
         <AgentCredentialsCard @ref="_credentialsCard" OnChanged="CredentialsChangedAsync" />
