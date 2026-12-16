@@ -81,7 +81,7 @@ Four sections, each from a real source; every row links to the provider:
 ### Insights  ·  *new — trends*
 - **Run outcomes over time / success rate / cycle time / retry rate** — aggregate `IPipelineApiRunHistoryClient.GetRunHistoryAsync` over a window. Outcomes come from `RunOutcomeDisplay` (shared with Runs, Overview and the Run page): **Succeeded** (Completed, PR merged) / **Rejected** (needs refinement, won't do; left out of the success rate) / **Failed** / **Cancelled** (incl. PR closed) / **Restarted** (conflict restart). The success rate leaves restarts and rejected issues out.
 - **Which gate fails most** — Build / Tests / External CI, from `QualityGateReport` per failed run.
-- **Cost** — `PipelineRunSummary.TotalCost`; show coverage honestly ("OpenCode only — Kiro runs report tokens"). This matches `TotalCost` being nullable.
+- **Cost** — `PipelineRunSummary.TotalCost`; show coverage honestly (share of runs with cost; runs whose agent reports none show tokens only). This matches `TotalCost` being nullable.
 
 ### Pipelines  ·  *re-shell of Agent Coding*
 - **Templates** — `IPipelineApiConfigClient.GetAllTemplatesAsync` / `GetTemplatesForProjectAsync` → `PipelineJobTemplate[]`; save/delete/move via the same client. Columns: Issue/Repo/Brain/CI providers + Features (Impl / Review / Decomposition / Housekeeping / Branch Cleanup toggles) + Enabled + polling Status.
