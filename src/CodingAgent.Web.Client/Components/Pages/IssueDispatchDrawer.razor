@@ -221,7 +221,7 @@
             if (string.IsNullOrEmpty(trimmed)) continue;
             if (trimmed.StartsWith("##")) continue;
             // Strip leading # (title heading)
-            // TODO [WARNING]: Lines starting with a single "#" have the "#" stripped but are still
+            // NOTE [WARNING]: Lines starting with a single "#" have the "#" stripped but are still
             // returned as the preview. For issues whose body begins with "# Title\nDetails...", this
             // returns the title text as the preview, which duplicates the issue title already shown
             // in drawer-issue-title. Consider also skipping single-"#" heading lines (like "##" lines

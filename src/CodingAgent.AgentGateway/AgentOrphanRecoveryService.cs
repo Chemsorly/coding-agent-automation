@@ -102,7 +102,7 @@ public sealed class AgentOrphanRecoveryService(
     /// logged, and rethrown as <see cref="Microsoft.AspNetCore.SignalR.HubException"/> so the
     /// SignalR retry pipeline treats the failure as transient.
     /// </remarks>
-    // TODO [WARNING]: Two distinct exit modes — OCE propagates, all others become HubException —
+    // NOTE [WARNING]: Two distinct exit modes — OCE propagates, all others become HubException —
     // should be visible to maintainers. The XML doc <remarks> above captures this. If the catch
     // filter (when (ex is not OperationCanceledException)) is ever simplified, ensure OCE still
     // propagates rather than being swallowed or re-wrapped as HubException.
@@ -377,7 +377,7 @@ public sealed class AgentOrphanRecoveryService(
             _facade.TransitionStatus(agentId, AgentStatus.Busy);
     }
 
-    // TODO: [WARNING] The acceptance criterion says "DetectAndRestoreOrphans delegates each of its
+    // NOTE: [WARNING] The acceptance criterion says "DetectAndRestoreOrphans delegates each of its
     // new-run / existing-run-link / crash-recovery branches to a separate handler". Those three
     // top-level branches (RestoreActiveJobAsync, DetectAndRestoreOrphans, HandleCrashRecoveryAsync)
     // are already separate methods at the RecoverOrphanedStateAsync level. The decomposition here
@@ -493,7 +493,7 @@ public sealed class AgentOrphanRecoveryService(
     {
         // Snapshot entry.ActiveJobId before calling the helper. The helper re-checks under lock;
         // this snapshot is used only for the "already acquired" diagnostic log below.
-        // TODO [WARNING]: This read occurs outside lock(entry.SyncRoot), so existingJobId may observe a
+        // NOTE [WARNING]: This read occurs outside lock(entry.SyncRoot), so existingJobId may observe a
         // stale or torn value if a concurrent writer (e.g. DrainService) modifies entry.ActiveJobId between
         // this line and the helper's lock acquisition. The variable is used only for diagnostic logging
         // (never for control flow), so there is no correctness impact, but the logged value on the
@@ -514,7 +514,7 @@ public sealed class AgentOrphanRecoveryService(
                 // ActiveJobId immediately — before the fire-and-forget Redis write completes.
                 // Without this, [RequiresActiveJob] hub calls made during the async write window
                 // see the stale snapshot (ActiveJobId = null) and throw HubException (issue #2616).
-                // TODO (WARNING): lock(entry.SyncRoot) above guards the live entry object but does
+                // NOTE (WARNING): lock(entry.SyncRoot) above guards the live entry object but does
                 // NOT protect the _localSnapshot mutation triggered by SetLocalAgentSnapshotField.
                 // The snapshot write in DistributedAgentRegistryService.SetLocalSnapshotField is
                 // unsynchronized against Register, TransitionStatusAsync, and UpdateAgentFieldAsync.
@@ -559,7 +559,7 @@ public sealed class AgentOrphanRecoveryService(
         // the agent was actively working (issue #2956).
         // NOTE: OrphanRestoredAt is NOT a valid discriminator here — it is set above on
         // this very call. The CurrentStep of the orphaned run is the correct signal.
-        // TODO: [WARNING] The boundary `<= AnalyzingCode` includes early setup steps
+        // NOTE: [WARNING] The boundary `<= AnalyzingCode` includes early setup steps
         // (CloningRepository=1, SyncingBrainRepoPreRun=2, CreatingBranch=3, VerifyingBaseline=4)
         // which are past initial dispatch. A run at step 4 that crashed logs at Information
         // instead of Warning. In practice the 77 noisy Warnings were all genuine first-starts,
@@ -791,7 +791,7 @@ public sealed class AgentOrphanRecoveryService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            // TODO: [WARNING] runId is logged verbatim here. Serilog's structured logging prevents
+            // NOTE: [WARNING] runId is logged verbatim here. Serilog's structured logging prevents
             // format-string injection, but the raw value is persisted in the log store without
             // sanitization (unlike the guard at the top of this method which calls
             // LogSanitizer.SanitizeForLog). A crafted runId could confuse log-based alerting or

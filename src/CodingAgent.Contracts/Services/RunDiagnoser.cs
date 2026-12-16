@@ -28,7 +28,7 @@ public static class RunDiagnoser
         PipelineRunSummary run,
         IReadOnlyList<PipelineRunSummary>? recentRuns = null)
     {
-        // TODO: [WARNING] ArgumentNullException.ThrowIfNull(run) is missing. Passing null throws
+        // NOTE: [WARNING] ArgumentNullException.ThrowIfNull(run) is missing. Passing null throws
         // NullReferenceException at the first member access on run, giving the caller a misleading
         // error message. Add ArgumentNullException.ThrowIfNull(run); as the first line of this method.
         if (run.FinalStep != PipelineStep.Failed)

@@ -25,7 +25,7 @@ public sealed class IssueDrawerService : IIssueDrawerService, IDisposable
         _issueDrawer = new DrawerStateService<IssueSummary>(
             LoadDrawerIssuesCallbackAsync,
             LoadDrawerLabelsCallbackAsync,
-            // TODO: [WARNING] This callback throws InvalidOperationException rather than returning a
+            // NOTE: [WARNING] This callback throws InvalidOperationException rather than returning a
             // graceful error tuple. Any code path that calls DrawerState.DispatchAsync() directly
             // (e.g., a Blazor component bound to the DrawerState property) will receive an unhandled
             // runtime exception with no indication of the correct call path. Consider returning

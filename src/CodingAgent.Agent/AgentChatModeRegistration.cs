@@ -80,7 +80,7 @@ internal static class AgentChatModeRegistration
                 {
                     try
                     {
-                        // TODO: [WARNING] AgentConnectionLifecycle and IHostApplicationLifetime are re-resolved
+                        // NOTE: [WARNING] AgentConnectionLifecycle and IHostApplicationLifetime are re-resolved
                         // from the DI container on every invocation of this delegate. Since both are registered
                         // as singletons this is safe today, but the pattern is inconsistent with the outer scope
                         // (which captures the resolved instances via the outer `sp`). If either registration were

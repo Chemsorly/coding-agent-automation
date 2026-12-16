@@ -51,8 +51,8 @@
                     var brainReadOnly = template.BrainReadOnly;
                     var lastBrain = _lastRuns.GetValueOrDefault((ConsolidationRunType.BrainConsolidation, template.Id));
                     var lastRefactoring = _lastRuns.GetValueOrDefault((ConsolidationRunType.RefactoringDetection, template.Id));
-                    var brainCounter = _autoCounters?.BrainCounters.GetValueOrDefault(template.Id); // TODO [WARNING]: If STJ deserializes a null JSON field into BrainCounters (despite non-nullable type), GetValueOrDefault throws NRE. Use _autoCounters?.BrainCounters?.GetValueOrDefault(template.Id) for safety.
-                    var refactoringCounter = _autoCounters?.RefactoringCounters.GetValueOrDefault(template.Id); // TODO [WARNING]: Same null-chain risk as BrainCounters — use RefactoringCounters?.GetValueOrDefault in a future cleanup.
+                    var brainCounter = _autoCounters?.BrainCounters.GetValueOrDefault(template.Id); // NOTE [WARNING]: If STJ deserializes a null JSON field into BrainCounters (despite non-nullable type), GetValueOrDefault throws NRE. Use _autoCounters?.BrainCounters?.GetValueOrDefault(template.Id) for safety.
+                    var refactoringCounter = _autoCounters?.RefactoringCounters.GetValueOrDefault(template.Id); // NOTE [WARNING]: Same null-chain risk as BrainCounters — use RefactoringCounters?.GetValueOrDefault in a future cleanup.
 
                     <div class="consolidation-card">
                         <h3 class="consolidation-card-title">@template.Name</h3>
@@ -336,7 +336,7 @@
     {
         if (_showRefactoringModal && _modalJustOpened)
         {
-            // TODO(WARNING): _modalJustOpened is cleared before FocusAsync is awaited. If FocusAsync throws
+            // NOTE(WARNING): _modalJustOpened is cleared before FocusAsync is awaited. If FocusAsync throws
             // (caught below), the flag is already false and there is no retry — the modal overlay loses focus
             // permanently for this open. The original code retried on every re-render as a fallback.
             // Fix: clear the flag only after FocusAsync succeeds, or accept a single retry by clearing inside

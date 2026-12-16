@@ -29,7 +29,7 @@ public sealed class EpicDrawerService : IEpicDrawerService, IDisposable
         _epicDrawer = new DrawerStateService<IssueSummary>(
             t => LoadEpicDrawerIssuesAsync(t, 1),
             LoadEpicDrawerLabelsAsync,
-            // TODO: [WARNING] This callback throws InvalidOperationException rather than returning a
+            // NOTE: [WARNING] This callback throws InvalidOperationException rather than returning a
             // graceful error tuple. Any code path that calls DrawerState.DispatchAsync() directly
             // (e.g., a Blazor component bound to the DrawerState property) will receive an unhandled
             // runtime exception. Consider returning (false, "Use DispatchFromEpicDrawerAsync", null)

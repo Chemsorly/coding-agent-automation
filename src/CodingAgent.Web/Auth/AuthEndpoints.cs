@@ -75,8 +75,9 @@ internal static class AuthEndpoints
             UserAuthenticationRegistration.CookieScheme,
             AuthPrincipals.CreateLocalAdmin(expiresAt),
             SessionProperties(expiresAt));
-        logger.LogInformation("Login succeeded for user '{Username}' ({IdentitySource}) from {ClientIp}",
-            LocalAdminOptions.Username, IdentitySources.Local, clientIp);
+        if (logger.IsEnabled(LogLevel.Information))
+            logger.LogInformation("Login succeeded for user '{Username}' ({IdentitySource}) from {ClientIp}",
+                LocalAdminOptions.Username, IdentitySources.Local, clientIp);
 
         return Results.LocalRedirect(returnUrl);
     }

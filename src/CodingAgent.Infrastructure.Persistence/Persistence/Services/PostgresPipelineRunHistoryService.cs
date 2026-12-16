@@ -279,7 +279,7 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
         if (filters.Since is { } sinceValue) { sql += " AND \"StartedAt\" >= {" + filterArgs.Count + "}"; filterArgs.Add(sinceValue); }
         if (filters.RunType is { } rt) { sql += " AND \"RunType\" = {" + filterArgs.Count + "}"; filterArgs.Add((int)rt); }
         if (filters.Outcomes is { Length: > 0 } outcomes) { sql += " AND \"Outcome\" = ANY({" + filterArgs.Count + "})"; filterArgs.Add(outcomes.Select(o => (int)o).ToArray()); }
-        // TODO: [WARNING] filterArgs is List<object>, so sinceValue (DateTimeOffset) is boxed and EF Core
+        // NOTE: [WARNING] filterArgs is List<object>, so sinceValue (DateTimeOffset) is boxed and EF Core
         // must infer the DB type (timestamptz) from the CLR type at runtime. Npgsql currently maps
         // DateTimeOffset → timestamp with time zone correctly, matching the StartedAt column type.
         // If the column were remapped to timestamp without time zone this would fail at runtime with

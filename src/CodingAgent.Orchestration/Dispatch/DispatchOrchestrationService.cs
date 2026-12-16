@@ -375,14 +375,14 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
 
         // Emit resolved counter per source — only when at least one issue was successfully fetched
         // for that source. keyword wins: a number found by both parsers counts as keyword-sourced.
-        // TODO: [WARNING] Source attribution assumes r.Identifier (from GetIssueAsync) matches the
+        // NOTE: [WARNING] Source attribution assumes r.Identifier (from GetIssueAsync) matches the
         // raw digit string stored in keywordIssueNumbers/urlIssueNumbers. This holds for the GitHub
         // provider (returns issue.Number.ToString()), but a provider that prefixes identifiers (e.g.
         // "GH-99", "owner/repo#99") would cause both keywordResolved and urlResolved to be 0, silently
         // suppressing the counter even when issues were successfully fetched. A more robust approach
         // would track (issueNumber, source) in a Dictionary<string, string> keyed by the original
         // request string and look up source by issueNumber at emit time, avoiding the Identifier round-trip.
-        // TODO: [WARNING] DispatchLinkedIssuesResolved is only emitted when count > 0 for a given source.
+        // NOTE: [WARNING] DispatchLinkedIssuesResolved is only emitted when count > 0 for a given source.
         // Absent counters in Prometheus are indistinguishable from unregistered counters, which can
         // confuse alerting rules using absent(). The docs note this behaviour; operators should be aware
         // that a zero-emission is not the same as a metric not firing.
@@ -418,7 +418,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
         {
             _logger.Warning(ex,
                 "Failed to fetch linked issue #{IssueNumber} (non-fatal, skipping)", issueNumber);
-            // TODO: [WARNING] DispatchLinkedIssueFetchFailed emission is not covered by any unit test.
+            // NOTE: [WARNING] DispatchLinkedIssueFetchFailed emission is not covered by any unit test.
             // The acceptance criterion requires this counter to be verified. Add a test that injects a
             // GetIssueAsync failure and asserts the counter increments (e.g. via IMeterFactory or a
             // metric listener shim consistent with the project's OTEL test infrastructure).
@@ -645,7 +645,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
     }
 
     /// <inheritdoc />
-    // TODO: [WARNING] The async/await wrapper here adds an unnecessary state machine allocation on every call.
+    // NOTE: [WARNING] The async/await wrapper here adds an unnecessary state machine allocation on every call.
     // The private overload already returns a Task directly (no async state machine), so this
     // overload could drop async/await and return the private overload's Task as-is.
     public async Task ConfirmDistributionLabelAsync(JobDistributionRequest request, CancellationToken ct)

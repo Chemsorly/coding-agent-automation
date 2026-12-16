@@ -184,6 +184,10 @@ public sealed class FeedbackService
     /// <summary>
     /// Creates a fallback <see cref="RunFeedback"/> when the agent call fails or times out.
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance API: callers and tests use an instance")]
     public RunFeedback CreateFallbackFeedback(
         FeedbackOutcome outcome,
         string stuckReason,
@@ -216,7 +220,7 @@ public sealed class FeedbackService
             || json.Contains("suggestions", StringComparison.OrdinalIgnoreCase);
     }
 
-    private RunFeedback DeserializeFeedback(string json, FeedbackOutcome outcome, DateTime collectedAtUtc)
+    private static RunFeedback DeserializeFeedback(string json, FeedbackOutcome outcome, DateTime collectedAtUtc)
     {
         var dto = JsonSerializer.Deserialize<FeedbackDto>(json, PipelineJsonOptions.Lenient);
 
@@ -379,7 +383,7 @@ public sealed class FeedbackService
         };
     }
 
-    private RunFeedback CreateFallbackForMissingJson(FeedbackOutcome outcome, DateTime collectedAtUtc)
+    private static RunFeedback CreateFallbackForMissingJson(FeedbackOutcome outcome, DateTime collectedAtUtc)
     {
         var stuckReason = outcome == FeedbackOutcome.Failure
             ? "Agent did not produce structured feedback"

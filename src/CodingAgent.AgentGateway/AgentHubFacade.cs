@@ -198,7 +198,8 @@ public sealed class AgentHubFacade : IAgentHubFacade
             return;
 
         await _transitionStore.RequeueAsync(workItemId, ct);
-        _logger.LogInformation("WorkItem {WorkItemId} re-queued as Pending (retry after rejection)", workItemId);
+        if (_logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation("WorkItem {WorkItemId} re-queued as Pending (retry after rejection)", workItemId);
     }
 
     /// <inheritdoc />

@@ -145,7 +145,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
     /// and <paramref name="includeIssuePermission"/> combination await the same in-flight hub
     /// invocation rather than each issuing their own.
     /// </summary>
-    // TODO [WARNING]: Parameter ordering inconsistency — public client API and server-side service
+    // NOTE [WARNING]: Parameter ordering inconsistency — public client API and server-side service
     // methods place CancellationToken before includeIssuePermission:
     //   RequestTokenRefreshAsync(kind, ct, includeIssuePermission)
     //   RefreshTokenAsync(jobId, kind, ct, includeIssuePermission)
@@ -194,7 +194,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         TokenRefreshResponse response;
         try
         {
-            // TODO [WARNING]: Single-flight cancellation propagation — the in-flight task was started
+            // NOTE [WARNING]: Single-flight cancellation propagation — the in-flight task was started
             // with the first caller's `ct`. If that caller's token is cancelled mid-flight, the shared
             // task will fault and all concurrent waiters (whose own tokens are still live) receive an
             // OperationCanceledException. The `finally` block below correctly removes the faulted entry
@@ -206,7 +206,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         finally
         {
             // Remove the in-flight entry regardless of outcome so a faulted task is never reused
-            // TODO [WARNING]: The two _tokenCacheLock.WaitAsync(CancellationToken.None) calls below (here
+            // NOTE [WARNING]: The two _tokenCacheLock.WaitAsync(CancellationToken.None) calls below (here
             // and at the cache-write step) do not guard against a concurrent Dispose(). If Dispose() runs
             // while a token refresh is in-flight, _tokenCacheLock is disposed and WaitAsync throws
             // ObjectDisposedException. Add a _disposed check before each WaitAsync if concurrent

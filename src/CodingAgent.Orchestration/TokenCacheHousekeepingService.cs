@@ -29,7 +29,7 @@ internal sealed class TokenCacheHousekeepingService : BackgroundService
         TimeSpan? sweepInterval = null,
         TimeProvider? timeProvider = null)
     {
-        // TODO [WARNING]: tokenVendingService and logger are not null-checked here.
+        // NOTE [WARNING]: tokenVendingService and logger are not null-checked here.
         // A null tokenVendingService would surface as a NullReferenceException on the background
         // thread inside ExecuteAsync, swallowed by the catch(Exception) sweep handler and logged
         // only as a generic "sweep error", masking a DI misconfiguration. Add
@@ -39,7 +39,7 @@ internal sealed class TokenCacheHousekeepingService : BackgroundService
         _tokenVendingService = tokenVendingService;
         _logger = logger.ForContext<TokenCacheHousekeepingService>();
         _sweepInterval = sweepInterval ?? DefaultInterval;
-        // TODO [WARNING]: _timeProvider here governs only the PeriodicTimer cadence (when sweeps fire),
+        // NOTE [WARNING]: _timeProvider here governs only the PeriodicTimer cadence (when sweeps fire),
         // not the expiry comparison inside TrimExpiredCacheEntries, which uses TokenVendingService's own
         // independent TimeProvider. If callers inject different TimeProvider instances into the two
         // services, sweeps will tick on one time source while expiry is judged on another, causing

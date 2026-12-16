@@ -124,7 +124,7 @@ public sealed class BrainReviewInputWriter
             taken);
     }
 
-    private async Task<(List<InboxFileEntry> inboxFiles, List<MalformedInboxEntry> malformed)> ReadInboxFilesAsync(
+    private static async Task<(List<InboxFileEntry> inboxFiles, List<MalformedInboxEntry> malformed)> ReadInboxFilesAsync(
         string workspacePath,
         IReadOnlyList<string> taken,
         CancellationToken ct)
