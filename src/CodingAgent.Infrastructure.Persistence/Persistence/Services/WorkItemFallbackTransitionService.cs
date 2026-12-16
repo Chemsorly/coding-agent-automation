@@ -111,9 +111,10 @@ public sealed class WorkItemFallbackTransitionService : IWorkItemFallbackTransit
 
         if (result)
         {
-            _logger.LogInformation(
-                "WorkItem {WorkItemId} transitioned to {Status}",
-                workItemId, status);
+            if (_logger.IsEnabled(LogLevel.Information))
+                _logger.LogInformation(
+                    "WorkItem {WorkItemId} transitioned to {Status}",
+                    workItemId, status);
         }
 
         return result;
@@ -140,9 +141,10 @@ public sealed class WorkItemFallbackTransitionService : IWorkItemFallbackTransit
 
         if (finalResult)
         {
-            _logger.LogInformation(
-                "WorkItem {WorkItemId} two-step transition to {Status} succeeded (via Running)",
-                workItemId, status);
+            if (_logger.IsEnabled(LogLevel.Information))
+                _logger.LogInformation(
+                    "WorkItem {WorkItemId} two-step transition to {Status} succeeded (via Running)",
+                    workItemId, status);
         }
         else
         {
