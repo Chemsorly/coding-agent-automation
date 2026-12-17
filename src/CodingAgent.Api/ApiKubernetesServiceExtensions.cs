@@ -15,7 +15,7 @@ namespace CodingAgent.Api;
 /// </summary>
 public static class ApiKubernetesServiceExtensions
 {
-    private sealed class ApiKubernetesRegisteredMarker { }
+    private sealed class ApiKubernetesRegisteredMarker { } // NOSONAR S2094 — DI idempotence marker; empty by design
 
     /// <summary>
     /// Registers Kubernetes client, job client, cleanup strategy, job template store,

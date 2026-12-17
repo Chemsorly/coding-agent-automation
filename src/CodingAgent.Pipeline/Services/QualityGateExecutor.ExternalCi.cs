@@ -233,7 +233,7 @@ public partial class QualityGateExecutor
         if (ciStatus.State == PipelineRunState.ConflictRestart) return CiTerminalOutcome.ConflictRestart;
         if (ciStatus.State == PipelineRunState.PrMerged)        return CiTerminalOutcome.PrMerged;
         if (ciStatus.State == PipelineRunState.PrClosed)        return CiTerminalOutcome.PrClosed;
-        if (ciStatus.IsInfrastructureFailure == true)           return CiTerminalOutcome.InfrastructureFailure;
+        if (ciStatus.IsInfrastructureFailure)           return CiTerminalOutcome.InfrastructureFailure;
         return CiTerminalOutcome.NormalResult;
     }
 

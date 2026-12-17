@@ -16,7 +16,7 @@ namespace CodingAgent.Api;
 /// </summary>
 public static class ApiDispatchServiceExtensions
 {
-    private sealed class ApiDispatchRegisteredMarker { }
+    private sealed class ApiDispatchRegisteredMarker { } // NOSONAR S2094 — DI idempotence marker; empty by design
 
     /// <summary>
     /// Registers the dispatch subsystem: resolvers, infrastructure, enricher, the queue,

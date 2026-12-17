@@ -205,6 +205,8 @@ public abstract class GitHubProviderBase : IAsyncDisposable
         bool isGraphQL = false)
     {
         var context = ResilienceContextPool.Shared.Get(operationName, ct);
+        // Authorization failure is propagated to the caller for handling and logging.
+        // Logging here would cause duplicate log entries since callers already handle this exception.
         try
         {
             return await _resiliencePipeline.ExecuteAsync(async ctx =>
@@ -265,12 +267,6 @@ public abstract class GitHubProviderBase : IAsyncDisposable
                     throw;
                 }
             }, context);
-        }
-        catch (Octokit.AuthorizationException)
-        {
-            // Authorization failure is propagated to the caller for handling and logging.
-            // Logging here would cause duplicate log entries since callers already handle this exception.
-            throw;
         }
         catch (Octokit.RateLimitExceededException ex)
         {

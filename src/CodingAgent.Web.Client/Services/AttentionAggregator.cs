@@ -343,11 +343,11 @@ public static class AttentionAggregator
         bool isUnavailable = false;
         string? status = null;
 
-        foreach (var phase in run.PhaseBreakdown.Values)
+        foreach (var unavailable in run.PhaseBreakdown.Values.Select(phase => phase.UnavailableMcpServers))
         {
-            if (phase.UnavailableMcpServers is null) continue;
+            if (unavailable is null) continue;
 
-            foreach (var (name, phaseStatus) in phase.UnavailableMcpServers)
+            foreach (var (name, phaseStatus) in unavailable)
             {
                 if (!string.Equals(name, server, StringComparison.OrdinalIgnoreCase)) continue;
 
@@ -373,11 +373,11 @@ public static class AttentionAggregator
         bool hasCalls = false;
         var total = new McpCallCounts();
 
-        foreach (var phase in run.PhaseBreakdown.Values)
+        foreach (var calls in run.PhaseBreakdown.Values.Select(phase => phase.ToolCalls))
         {
-            if (phase.ToolCalls is null) continue;
+            if (calls is null) continue;
 
-            foreach (var (key, counts) in phase.ToolCalls)
+            foreach (var (key, counts) in calls)
             {
                 if (!string.Equals(McpToolKeys.ServerOf(key), server, StringComparison.OrdinalIgnoreCase)) continue;
 

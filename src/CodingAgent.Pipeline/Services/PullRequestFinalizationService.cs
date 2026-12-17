@@ -705,7 +705,7 @@ public sealed class PullRequestFinalizationService
 
             activity?.SetTag("pipeline.brain.inbox_bytes", composition.Text.Length);
             activity?.SetTag("pipeline.brain.evidence_attempts", run.BrainEvidence?.Attempts.Count ?? 0);
-            activity?.SetTag("pipeline.brain.push_result", run.BrainUpdatesPushed == true ? "pushed" : "failed");
+            activity?.SetTag("pipeline.brain.push_result", run.BrainUpdatesPushed ? "pushed" : "failed");
 
             _logger.Information(
                 "Pipeline {RunId} wrote brain inbox {InboxFile}: {BrainCandidatesKept} candidates kept, {BrainCandidatesDropped} dropped, {EvidenceAttempts} attempts",
