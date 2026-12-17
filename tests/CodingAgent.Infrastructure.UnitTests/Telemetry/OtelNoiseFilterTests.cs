@@ -189,6 +189,29 @@ public class OtelNoiseFilterTests : IDisposable
             because: "a null URI should not crash and should default to kept");
     }
 
+    [Fact]
+    public void FilterHttpClientRequest_NotificationMarkedRequest_ReturnsFalse()
+    {
+        Environment.SetEnvironmentVariable("KUBERNETES_SERVICE_HOST", null);
+        using var request = new System.Net.Http.HttpRequestMessage(
+            System.Net.Http.HttpMethod.Post, "https://discord.com/api/v10/webhooks/1/x");
+        request.Options.Set(NotificationHttp.Marker, true);
+
+        OtelNoiseFilter.FilterHttpClientRequest(request).Should().BeFalse(
+            because: "notification webhook requests are marked and their client span must not carry the token");
+    }
+
+    [Fact]
+    public void FilterHttpClientRequest_UnmarkedRequestToDiscord_ReturnsTrue()
+    {
+        Environment.SetEnvironmentVariable("KUBERNETES_SERVICE_HOST", null);
+        using var request = new System.Net.Http.HttpRequestMessage(
+            System.Net.Http.HttpMethod.Post, "https://discord.com/api/v10/webhooks/1/x");
+
+        OtelNoiseFilter.FilterHttpClientRequest(request).Should().BeTrue(
+            because: "a webhook-shaped URL without the notification marker is kept");
+    }
+
     // ── ShouldDropSpan ─────────────────────────────────────────────────────────
 
     [Theory]
