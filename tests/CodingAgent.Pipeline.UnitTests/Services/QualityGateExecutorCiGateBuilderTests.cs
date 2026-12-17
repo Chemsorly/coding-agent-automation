@@ -95,6 +95,52 @@ public class QualityGateExecutorCiGateBuilderTests
         // verify BuildCiGateResult correctly forwards ciLogPaths to BuildCiFailureDetails.
     }
 
+    // ── CiPollingCoordinator gate-builder flags (issue #4676) ──────────────────
+
+    [Fact]
+    public void BuildCiGateResult_Failed_SetsFromCompletedCiRun()
+    {
+        var status = new PipelineRunStatus
+        {
+            State = PipelineRunState.Failed,
+            Jobs = [new() { Name = "build", State = PipelineRunState.Failed, FailureReason = "test error" }]
+        };
+        var callbacks = new Mock<IPipelineCallbacks>();
+
+        var gate = CiPollingCoordinator.BuildCiGateResult(
+            ciPassed: false, status, ciLogPaths: null, "CI", "CI", callbacks.Object);
+
+        gate.Passed.Should().BeFalse();
+        gate.FromCompletedCiRun.Should().BeTrue();
+    }
+
+    [Fact]
+    public void BuildCiGateResult_Passed_LeavesFromCompletedCiRunNull()
+    {
+        var status = new PipelineRunStatus
+        {
+            State = PipelineRunState.Passed,
+            Jobs = [new() { Name = "build", State = PipelineRunState.Passed }]
+        };
+        var callbacks = new Mock<IPipelineCallbacks>();
+
+        var gate = CiPollingCoordinator.BuildCiGateResult(
+            ciPassed: true, status, ciLogPaths: null, "CI", "CI", callbacks.Object);
+
+        gate.Passed.Should().BeTrue();
+        gate.FromCompletedCiRun.Should().BeNull();
+    }
+
+    [Fact]
+    public void BuildCiTimeoutAndErrorGateResults_LeaveFromCompletedCiRunNull()
+    {
+        var timeout = CiPollingCoordinator.BuildCiTimeoutGateResult(TimeSpan.FromMinutes(5), "CI");
+        var error = CiPollingCoordinator.BuildCiErrorGateResult("CI", "status error");
+
+        timeout.FromCompletedCiRun.Should().BeNull();
+        error.FromCompletedCiRun.Should().BeNull();
+    }
+
     // ── AppendExternalCiIfNeededAsync — timeout arm ───────────────────────────
 
     [Fact]

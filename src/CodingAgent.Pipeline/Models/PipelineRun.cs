@@ -193,6 +193,9 @@ public sealed partial class PipelineRun
     /// <summary>Whether the baseline health check passed (null if step was skipped/disabled).</summary>
     public bool? BaselineHealthPassed { get; set; }
 
+    /// <summary>Failure lines of the workspace baseline, set by AwaitBaselineStep; empty or null when it passed or could not run. Agent process only.</summary>
+    public IReadOnlyList<string>? BaselineFailureDetails { get; set; }
+
     /// <summary>Whether existing analysis was reused (skipped agent analysis).</summary>
     public bool AnalysisSkipped { get; set; }
 

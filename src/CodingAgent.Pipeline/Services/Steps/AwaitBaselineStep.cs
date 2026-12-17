@@ -17,7 +17,9 @@ public sealed class AwaitBaselineStep : IPipelineStep
         if (!baseline.IsCompleted)
             context.Callbacks.EmitOutputLine("⏳ Analysis done, waiting for the workspace baseline...");
 
-        context.Run.BaselineHealthPassed = await baseline.WaitAsync(ct);
+        var result = await baseline.WaitAsync(ct);
+        context.Run.BaselineHealthPassed = result.Healthy;
+        context.Run.BaselineFailureDetails = result.FailureDetails;
 
         context.RunningBaseline = null;
         await baseline.StopAsync();

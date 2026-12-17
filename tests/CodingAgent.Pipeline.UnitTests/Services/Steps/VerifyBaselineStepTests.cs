@@ -583,6 +583,172 @@ public class VerifyBaselineStepTests
         Assert.Null(context.RunningBaseline);
     }
 
+    [Fact]
+    public async Task FormatReportDetails_MatchesTheEmittedLines()
+    {
+        var multiQgcReport = new QualityGateReport
+        {
+            Compilation = new GateResult { GateName = "Compilation", Passed = true },
+            Tests = new GateResult { GateName = "Tests", Passed = true },
+            QgcResults =
+            [
+                new QgcExecutionResult
+                {
+                    QgcId = "qgc-1",
+                    DisplayName = "Failing Compilation",
+                    Compilation = new GateResult { GateName = "Compilation", Passed = false, Details = "Build failed" },
+                    Tests = new GateResult { GateName = "Tests", Passed = true }
+                },
+                new QgcExecutionResult
+                {
+                    QgcId = "qgc-2",
+                    DisplayName = "Passing QGC",
+                    Compilation = new GateResult { GateName = "Compilation", Passed = true },
+                    Tests = new GateResult { GateName = "Tests", Passed = true }
+                },
+                new QgcExecutionResult
+                {
+                    QgcId = "qgc-3",
+                    DisplayName = "Failing Tests",
+                    Compilation = new GateResult { GateName = "Compilation", Passed = true },
+                    Tests = new GateResult { GateName = "Tests", Passed = false, Details = "Tests failed: 1 failed" }
+                },
+                new QgcExecutionResult
+                {
+                    QgcId = "qgc-4",
+                    DisplayName = "Failing Both",
+                    Compilation = new GateResult { GateName = "Compilation", Passed = false, Details = "Both build failed" },
+                    Tests = new GateResult { GateName = "Tests", Passed = false, Details = "Both tests failed" }
+                }
+            ]
+        };
+        string[] expectedMultiQgcLines =
+        [
+            "  ▸ QGC 'Failing Compilation':",
+            "    ❌ Compilation: Build failed",
+            "  ▸ QGC 'Failing Tests':",
+            "    ❌ Tests: Tests failed: 1 failed",
+            "  ▸ QGC 'Failing Both':",
+            "    ❌ Compilation: Both build failed",
+            "    ❌ Tests: Both tests failed"
+        ];
+
+        var aggregateReport = new QualityGateReport
+        {
+            Compilation = new GateResult { GateName = "Compilation", Passed = false, Details = "Aggregate build failed" },
+            Tests = new GateResult { GateName = "Tests", Passed = false, Details = "Aggregate tests failed" },
+            ExternalCi = new GateResult { GateName = "External CI", Passed = false, Details = "Aggregate CI failed" }
+        };
+        string[] expectedAggregateLines =
+        [
+            "  ❌ Compilation: Aggregate build failed",
+            "  ❌ Tests: Aggregate tests failed",
+            "  ❌ External CI: Aggregate CI failed"
+        ];
+
+        var mixedAggregateReport = new QualityGateReport
+        {
+            Compilation = new GateResult { GateName = "Compilation", Passed = true },
+            Tests = new GateResult { GateName = "Tests", Passed = false, Details = "Mixed tests failed" },
+            ExternalCi = new GateResult { GateName = "External CI", Passed = true }
+        };
+        string[] expectedMixedAggregateLines =
+        [
+            "  ❌ Tests: Mixed tests failed"
+        ];
+
+        async Task<string[]> CaptureEmittedDetailLinesAsync(QualityGateReport report)
+        {
+            _outputLines.Clear();
+            _validator.Setup(v => v.ValidateAsync(
+                    It.IsAny<WorkspacePath>(),
+                    It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<Action<PipelineRunEventReport>?>()))
+                .ReturnsAsync(report);
+
+            var context = BuildContext(preResolvedQgcs: [CreateQgc()]);
+            await ExecuteAndAwaitBaselineAsync(new VerifyBaselineStep(), context);
+
+            // AwaitBaselineStep may emit the waiting line while the background baseline task is still
+            // finishing, so drop it before checking the exact sequence of report detail lines.
+            var emitted = _outputLines
+                .Where(l => l != "⏳ Analysis done, waiting for the workspace baseline...")
+                .ToArray();
+            var warningIndex = Array.FindIndex(emitted, l => l == "⚠️ Workspace baseline has pre-existing issues (non-fatal):");
+            Assert.True(warningIndex >= 0, "the failing baseline warning line must be emitted");
+            return emitted.Skip(warningIndex + 1).ToArray();
+        }
+
+        var multiQgcDetails = VerifyBaselineStep.FormatReportDetails(multiQgcReport);
+        Assert.Equal(expectedMultiQgcLines, multiQgcDetails);
+        Assert.Equal(expectedMultiQgcLines, await CaptureEmittedDetailLinesAsync(multiQgcReport));
+
+        var aggregateDetails = VerifyBaselineStep.FormatReportDetails(aggregateReport);
+        Assert.Equal(expectedAggregateLines, aggregateDetails);
+        Assert.Equal(expectedAggregateLines, await CaptureEmittedDetailLinesAsync(aggregateReport));
+
+        var mixedAggregateDetails = VerifyBaselineStep.FormatReportDetails(mixedAggregateReport);
+        Assert.Equal(expectedMixedAggregateLines, mixedAggregateDetails);
+        Assert.Equal(expectedMixedAggregateLines, await CaptureEmittedDetailLinesAsync(mixedAggregateReport));
+    }
+
+    [Fact]
+    public async Task Baseline_ExceptionPath_ReturnsNoFailureDetails()
+    {
+        var qgc = CreateQgc();
+        var context = BuildContext(preResolvedQgcs: [qgc]);
+
+        _validator.Setup(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<PipelineRunEventReport>?>()))
+            .ThrowsAsync(new InvalidOperationException("build tool not found"));
+
+        var result = await ExecuteAndAwaitBaselineAsync(new VerifyBaselineStep(), context);
+
+        Assert.Equal(StepResult.Continue, result);
+        Assert.False(context.Run.BaselineHealthPassed);
+        Assert.NotNull(context.Run.BaselineFailureDetails);
+        Assert.Empty(context.Run.BaselineFailureDetails);
+    }
+
+    [Fact]
+    public async Task AwaitBaselineStep_SetsFailureDetails()
+    {
+        var qgc = CreateQgc();
+        var failingContext = BuildContext(preResolvedQgcs: [qgc]);
+        _validator.Setup(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<PipelineRunEventReport>?>()))
+            .ReturnsAsync(CreateTestsFailedReport());
+
+        await ExecuteAndAwaitBaselineAsync(new VerifyBaselineStep(), failingContext);
+
+        Assert.False(failingContext.Run.BaselineHealthPassed);
+        Assert.NotNull(failingContext.Run.BaselineFailureDetails);
+        Assert.Equal(
+            new[] { "  ❌ Tests: Tests failed: 16948 passed, 1 failed" },
+            failingContext.Run.BaselineFailureDetails);
+
+        var passingContext = BuildContext(preResolvedQgcs: [qgc]);
+        _validator.Setup(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<PipelineRunEventReport>?>()))
+            .ReturnsAsync(CreatePassingReport());
+
+        await ExecuteAndAwaitBaselineAsync(new VerifyBaselineStep(), passingContext);
+
+        Assert.True(passingContext.Run.BaselineHealthPassed);
+        Assert.NotNull(passingContext.Run.BaselineFailureDetails);
+        passingContext.Run.BaselineFailureDetails!.Should().BeEmpty();
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     private static QualityGateConfiguration CreateQgc() => new()
@@ -606,6 +772,12 @@ public class VerifyBaselineStepTests
     {
         Compilation = new GateResult { GateName = "Compilation", Passed = false },
         Tests = new GateResult { GateName = "Tests", Passed = true }
+    };
+
+    private static QualityGateReport CreateTestsFailedReport() => new()
+    {
+        Compilation = new GateResult { GateName = "Compilation", Passed = true },
+        Tests = new GateResult { GateName = "Tests", Passed = false, Details = "Tests failed: 16948 passed, 1 failed" }
     };
 
     private sealed class DelegateStep(string name, Func<PipelineStepContext, StepResult> run) : IPipelineStep

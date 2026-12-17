@@ -10,16 +10,16 @@ namespace CodingAgent.Pipeline.Services.Steps;
 internal sealed class BackgroundBaseline
 {
     private readonly CancellationTokenSource _cts;
-    private readonly Task<bool?> _verification;
+    private readonly Task<BaselineResult> _verification;
 
-    private BackgroundBaseline(CancellationTokenSource cts, Task<bool?> verification)
+    private BackgroundBaseline(CancellationTokenSource cts, Task<BaselineResult> verification)
     {
         _cts = cts;
         _verification = verification;
     }
 
     /// <summary>Starts <paramref name="verify"/>. The returned baseline owns <paramref name="span"/> and ends it with the verification.</summary>
-    internal static BackgroundBaseline Start(Func<CancellationToken, Task<bool?>> verify, Activity? span, CancellationToken ct)
+    internal static BackgroundBaseline Start(Func<CancellationToken, Task<BaselineResult>> verify, Activity? span, CancellationToken ct)
     {
         var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var verification = Task.Run(async () =>
@@ -32,8 +32,8 @@ internal sealed class BackgroundBaseline
 
     internal bool IsCompleted => _verification.IsCompleted;
 
-    /// <summary>Waits for the verification and returns whether the baseline is healthy.</summary>
-    internal Task<bool?> WaitAsync(CancellationToken ct) => _verification.WaitAsync(ct);
+    /// <summary>Waits for the verification and returns the baseline result.</summary>
+    internal Task<BaselineResult> WaitAsync(CancellationToken ct) => _verification.WaitAsync(ct);
 
     /// <summary>Cancels the verification if it still runs and waits until it has ended.</summary>
     internal async Task StopAsync()
