@@ -285,7 +285,9 @@ public sealed class ExternalCiOutcomeTests : HeadlessE2ETestBase
         const string issueId = "7402";
         var ci = Fixture.FakeProviders.PipelineProvider;
         await ArrangeAsync(issueId);
-        ci.EnqueueFailure("unit", 42, "error CS1002: ; expected\nBuild FAILED.").EnqueuePass();
+        ci.EnqueueFailure("unit", 42, "error CS1002: ; expected\nBuild FAILED.")
+            .EnqueueFailure("unit", 42, "error CS1002: ; expected\nBuild FAILED.")
+            .EnqueuePass();
         var fixAgent = new CapturingFixScript();
         Fixture.AgentProvider.Enqueue(fixAgent);
 
