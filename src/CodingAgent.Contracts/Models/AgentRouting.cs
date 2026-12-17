@@ -53,14 +53,14 @@ public enum AgentRouteSource
     /// A work item created before spec 053, routed when an agent claimed it. Never produced since spec 056; kept because
     /// stored payloads carry the name.
     /// </summary>
-    [Obsolete("Never produced since spec 056; kept because stored payloads carry the name.")]
+    [Obsolete("Never produced since spec 056; kept because stored payloads carry the name.")] // NOSONAR S1133 — kept for backward-compatible stored payloads
     Claim,
 
     /// <summary>
     /// A work item a previous-release API stored without a selector, routed by the dispatcher. Never produced since
     /// spec 056; kept because stored payloads carry the name.
     /// </summary>
-    [Obsolete("Never produced since spec 056; kept because stored payloads carry the name.")]
+    [Obsolete("Never produced since spec 056; kept because stored payloads carry the name.")] // NOSONAR S1133 — kept for backward-compatible stored payloads
     Dispatch,
 }
 

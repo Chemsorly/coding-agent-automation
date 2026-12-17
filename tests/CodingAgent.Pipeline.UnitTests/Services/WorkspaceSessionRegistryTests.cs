@@ -142,12 +142,12 @@ public class WorkspaceSessionRegistryTests
     }
 
     [Fact]
-    public void MainSessionIds_ListsEveryWorkspacesMainConversation()
+    public void GetMainSessionIds_ListsEveryWorkspacesMainConversation()
     {
         var registry = WithMainSession("one", "/tmp/ws/a");
         registry.TryAddMainSession("/tmp/ws/b", "two");
 
-        registry.MainSessionIds.Should().BeEquivalentTo(["one", "two"]);
+        registry.GetMainSessionIds().Should().BeEquivalentTo(["one", "two"]);
     }
 
     [Fact]
@@ -160,6 +160,6 @@ public class WorkspaceSessionRegistryTests
 
         registry.HasMainSession("/tmp/ws/a").Should().BeFalse();
         registry.HasMainSession("/tmp/ws/b").Should().BeFalse();
-        registry.MainSessionIds.Should().BeEmpty();
+        registry.GetMainSessionIds().Should().BeEmpty();
     }
 }

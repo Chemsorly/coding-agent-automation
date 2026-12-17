@@ -9,7 +9,7 @@ namespace CodingAgent.Api;
 /// </summary>
 public static class ApiTokenVendingServiceExtensions
 {
-    private sealed class ApiTokenVendingRegisteredMarker { }
+    private sealed class ApiTokenVendingRegisteredMarker { } // NOSONAR S2094 — DI idempotence marker; empty by design
 
     /// <summary>
     /// Registers token-vending services: HTTP client defaults, named client, service, and

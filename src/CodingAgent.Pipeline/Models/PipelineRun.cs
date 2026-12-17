@@ -66,7 +66,7 @@ public sealed partial class PipelineRun
     /// <summary>Deprecated UTC timestamp. Use <see cref="StartedAtOffset"/> for timezone-safe comparisons.</summary>
     /// <remarks>Uses Interlocked on ticks for thread-safe reads, matching the pattern used by
     /// <see cref="StartedAtOffset"/> and <see cref="LastStepChangeAt"/>.</remarks>
-    [Obsolete("Use StartedAtOffset for timezone-safe comparisons")]
+    [Obsolete("Use StartedAtOffset for timezone-safe comparisons")] // NOSONAR S1133 — kept for stored payloads and the DateTime compatibility path
     public DateTime StartedAt
     {
         get => new DateTime(Interlocked.Read(ref _startedAtTicks), DateTimeKind.Utc);
@@ -74,7 +74,7 @@ public sealed partial class PipelineRun
     }
     private long _startedAtTicks;
 
-    [Obsolete("Use CompletedAtOffset for timezone-safe comparisons")]
+    [Obsolete("Use CompletedAtOffset for timezone-safe comparisons")] // NOSONAR S1133 — kept for stored payloads and the DateTime compatibility path
     public DateTime? CompletedAt { get; set; }
 
     /// <summary>Timezone-safe shadow of <see cref="StartedAt"/>. Set alongside the original property.</summary>

@@ -116,6 +116,8 @@ Recorded by the API when an agent reports a step, a quality gate result, a pipel
 
 A refused git credentials callback is a log line, since agents record no metrics: `Refused git credentials for remote host {RefusedRemoteHost}` at Warning. It means a git operation in the workspace pointed at a server other than the repository's provider. No credentials were sent. On the code repository the run fails with a message that says so. Elsewhere, the operation's usual failure handling applies.
 
+When External CI fails on a completed run, the pipeline may re-run CI once on unchanged code before starting a fix round. That re-run emits the Information log line `Pipeline {RunId} CI re-run on unchanged code: {Result}` (`Result` is `passed` or `failed`) and adds one `pre_pr` sample to `pipeline.run.ci.wait`, also for a re-run during post-PR CI.
+
 ### Tag Schema
 
 | Tag | Values | Description |

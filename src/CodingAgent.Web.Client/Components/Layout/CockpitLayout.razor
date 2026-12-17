@@ -15,6 +15,7 @@
 @inject VersionWatch Version
 @inject CurrentAccess Access
 @inject IServiceProvider ServiceProvider
+@inject TimeProvider Time
 
 @*
     Cockpit shell — the redesigned frontend's layout (see docs/frontend-redesign-handoff.md).
@@ -291,7 +292,12 @@
 
         _accessReady = true;
         if (!_noReadableProject)
+        {
+            _attentionRefreshCts = new CancellationTokenSource();
+            _attentionRefreshTimer = new PeriodicTimer(AttentionRefreshInterval, Time);
+            _ = RunAttentionRefreshLoopAsync(_attentionRefreshTimer, _attentionRefreshCts.Token);
             await RefreshAttentionCountAsync();
+        }
     }
 
     /// <summary>
@@ -314,10 +320,31 @@
         catch (InvalidOperationException) { /* JS interop unavailable: nothing to update. */ }
     }
 
+    /// <summary>How often the top-bar Attention count is recomputed while the layout is alive.</summary>
+    internal static readonly TimeSpan AttentionRefreshInterval = TimeSpan.FromSeconds(60);
+
+    private CancellationTokenSource? _attentionRefreshCts;
+    private PeriodicTimer? _attentionRefreshTimer;
+
+    /// <summary>
+    /// Recomputes the top-bar Attention count every <see cref="AttentionRefreshInterval"/>, so the badge follows
+    /// runs that finish while the user stays on one page. Started once, at the end of OnInitializedAsync.
+    /// </summary>
+    private async Task RunAttentionRefreshLoopAsync(PeriodicTimer timer, CancellationToken ct)
+    {
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+                await InvokeAsync(RefreshAttentionCountAsync);
+        }
+        catch (OperationCanceledException) { /* Layout disposed. */ }
+        catch (ObjectDisposedException) { /* Layout disposed. */ }
+    }
+
     private async Task RefreshAttentionCountAsync()
     {
         // Top-bar Attention count from recent run history, scoped to the selected project.
-        // Runs once at start and re-runs whenever the project scope changes.
+        // Runs at start, whenever the project scope changes, and every AttentionRefreshInterval.
         try
         {
             var runs = await RunHistory.GetRunHistoryAsync(new RunHistoryQuery(Page: 1, PageSize: 100, FeedbackOnly: false, IncludeActive: false, ProjectId: State.SelectedProjectId));
@@ -537,6 +564,9 @@
 
     public async ValueTask DisposeAsync()
     {
+        try { _attentionRefreshCts?.Cancel(); } catch (ObjectDisposedException) { /* Already disposed. */ }
+        _attentionRefreshTimer?.Dispose();
+        _attentionRefreshCts?.Dispose();
         State.OnChange -= HandleStateChanged;
         State.OnProjectChanged -= HandleProjectChanged;
         Nav.LocationChanged -= HandleLocationChanged;

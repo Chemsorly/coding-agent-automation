@@ -272,6 +272,39 @@ public class HubMessageSerializationTests
         deserialized.AllPassed.Should().BeFalse();
     }
 
+    [Fact]
+    public void GateResult_FromCompletedCiRun_RoundTrip()
+    {
+        var original = new GateResult
+        {
+            GateName = "External CI",
+            Passed = false,
+            Details = "CI failed",
+            FromCompletedCiRun = true
+        };
+
+        var deserialized = RoundTrip(original);
+
+        deserialized.GateName.Should().Be("External CI");
+        deserialized.Passed.Should().BeFalse();
+        deserialized.Details.Should().Be("CI failed");
+        deserialized.FromCompletedCiRun.Should().BeTrue();
+    }
+
+    [Fact]
+    public void GateResult_OldPayloadWithoutKey11_DeserializesFromCompletedCiRunNull()
+    {
+        var bytes = MessagePackSerializer.Serialize(
+            new object?[] { null, "d", "External CI", false }, MsgPackOptions);
+
+        var deserialized = MessagePackSerializer.Deserialize<GateResult>(bytes, MsgPackOptions);
+
+        deserialized.GateName.Should().Be("External CI");
+        deserialized.Passed.Should().BeFalse();
+        deserialized.Details.Should().Be("d");
+        deserialized.FromCompletedCiRun.Should().BeNull();
+    }
+
     /// <summary>
     /// Round-trip test for JobAssignmentMessage with ALL properties populated.
     /// Catches silent data loss from property renames, type mismatches, or missing

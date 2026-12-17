@@ -1298,12 +1298,14 @@ public class QualityGateExecutorEdgeCaseTests
         var ciPassed = new PipelineRunStatus { State = PipelineRunState.Passed, Jobs = [new() { Name = "build", State = PipelineRunState.Passed }] };
 
         // SEQUENCE: call #1 (pre-PR CI) → pass; call #2 (cleanup CI) → pass;
-        //           call #3+ (post-PR CI + retry CI) → fail
+        //           call #3 (post-PR CI) → fail; call #4 (CI re-run) → fail;
+        //           call #5 (retry CI after fix) → fail
         _mockPipelineProvider
             .SetupSequence(p => p.WaitForCompletionAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ciPassed)   // pre-PR CI passes
             .ReturnsAsync(ciPassed)   // cleanup-path AppendExternalCiIfNeededAsync passes
             .ReturnsAsync(ciFailure)  // WaitForPostPrCiAsync fails
+            .ReturnsAsync(ciFailure)  // CI re-run on unchanged code fails
             .ReturnsAsync(ciFailure); // retry RunRetryLoopAsync's AppendExternalCiIfNeededAsync also fails
 
         // MaxRetries=1: one post-PR CI retry fires but CI still fails → FinalizeDraftPrAsync
@@ -1396,6 +1398,7 @@ public class QualityGateExecutorEdgeCaseTests
             .ReturnsAsync(ciPassed)   // pre-PR CI passes
             .ReturnsAsync(ciPassed)   // cleanup-path CI passes
             .ReturnsAsync(ciFailure)  // post-PR CI fails → retry loop
+            .ReturnsAsync(ciFailure)  // CI re-run on unchanged code fails → fix round
             .ReturnsAsync(ciPassed);  // the retry's CI round passes
 
         await _executor.ProceedToQualityGatesAsync(BuildContext(maxRetries: 1), CancellationToken.None);
@@ -1433,6 +1436,7 @@ public class QualityGateExecutorEdgeCaseTests
             .ReturnsAsync(ciPassed)
             .ReturnsAsync(ciPassed)
             .ReturnsAsync(ciFailure)
+            .ReturnsAsync(ciFailure)
             .ReturnsAsync(ciPassed);
 
         var callOrder = new List<string>();
@@ -1466,6 +1470,7 @@ public class QualityGateExecutorEdgeCaseTests
             .ReturnsAsync(ciPassed)   // pre-PR CI passes
             .ReturnsAsync(ciPassed)   // cleanup CI passes
             .ReturnsAsync(ciFailure)  // WaitForPostPrCiAsync fails
+            .ReturnsAsync(ciFailure)  // CI re-run on unchanged code fails
             .ReturnsAsync(ciFailure); // retry CI also fails
 
         await _executor.ProceedToQualityGatesAsync(BuildContext(maxRetries: 1), CancellationToken.None);
@@ -1610,17 +1615,19 @@ public class QualityGateExecutorEdgeCaseTests
         var ciFailure = new PipelineRunStatus { State = PipelineRunState.Failed, Jobs = [new() { Name = "build", State = PipelineRunState.Failed, FailureReason = "CI failure" }] };
         var ciConflictRestart = new PipelineRunStatus { State = PipelineRunState.ConflictRestart, Jobs = [] };
 
-        // SEQUENCE (position-sensitive — must include all 4 entries in order):
+        // SEQUENCE (position-sensitive — must include all 5 entries in order):
         //   call #1 — pre-PR CI via ProceedToQualityGatesAsync → AppendExternalCiIfNeededAsync → pass
         //   call #2 — cleanup-path CI via RunPostRetryCleanupAndFinalizeAsync → AppendExternalCiIfNeededAsync → pass
         //   call #3 — post-PR CI via WaitForPostPrCiAsync → fail (enters retry loop)
-        //   call #4 — retry CI via RunRetryLoopAsync → AppendExternalCiIfNeededAsync → ConflictRestart (triggers the fix)
+        //   call #4 — CI re-run on unchanged code → fail (the fix round then runs)
+        //   call #5 — retry CI via RunRetryLoopAsync → AppendExternalCiIfNeededAsync → ConflictRestart (triggers the fix)
         _mockPipelineProvider
             .SetupSequence(p => p.WaitForCompletionAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ciPassed)           // call #1 — pre-PR CI passes
             .ReturnsAsync(ciPassed)           // call #2 — cleanup-path CI passes
             .ReturnsAsync(ciFailure)          // call #3 — post-PR CI fails → enters retry loop
-            .ReturnsAsync(ciConflictRestart); // call #4 — retry CI detects ConflictRestart
+            .ReturnsAsync(ciFailure)          // call #4 — CI re-run on unchanged code fails
+            .ReturnsAsync(ciConflictRestart); // call #5 — retry CI detects ConflictRestart
 
         // MaxRetries=1: one retry fires inside RunRetryLoopAsync on the post-PR CI failure.
         // AppendExternalCiIfNeededAsync receives ConflictRestart from WaitForCompletionAsync
@@ -1640,6 +1647,474 @@ public class QualityGateExecutorEdgeCaseTests
         // run state must reflect the ConflictRestart outcome
         _run.CurrentStep.Should().Be(PipelineStep.ConflictRestart);
         _run.FinalLabel.Should().Be(AgentLabels.Next);
+    }
+
+    // ── CI re-run before a fix round (issue #4676) ─────────────────────────────
+
+    private static readonly PipelineRunStatus CiFailedStatus = new()
+    {
+        State = PipelineRunState.Failed,
+        Jobs = [new() { Name = "build", State = PipelineRunState.Failed, FailureReason = "CI failure" }]
+    };
+
+    private static readonly PipelineRunStatus CiPassedStatus = new()
+    {
+        State = PipelineRunState.Passed,
+        Jobs = [new() { Name = "build", State = PipelineRunState.Passed }]
+    };
+
+    private static GateResult CompletedCiGate(bool passed = false, bool? fromCompletedCiRun = true,
+        bool? isInfrastructureFailure = null) => new()
+        {
+            GateName = "External CI",
+            Passed = passed,
+            Details = "CI failed",
+            FromCompletedCiRun = fromCompletedCiRun,
+            IsInfrastructureFailure = isInfrastructureFailure
+        };
+
+    private static QualityGateReport CreateReport(bool compilationPassed = true, bool testsPassed = true,
+        GateResult? externalCi = null) => new()
+        {
+            Compilation = new GateResult { GateName = "Compilation", Passed = compilationPassed, Details = "Compilation" },
+            Tests = new GateResult { GateName = "Tests", Passed = testsPassed, Details = "Tests" },
+            ExternalCi = externalCi
+        };
+
+    private void SetupCiAlwaysStarts()
+    {
+        _mockPipelineProvider
+            .Setup(p => p.GetRunStatusAsync(It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineRunStatus
+            {
+                State = PipelineRunState.Running,
+                Jobs = [new() { Name = "build", State = PipelineRunState.Running }]
+            });
+    }
+
+    private async Task AssertNoCiRerunAsync(QualityGateContext context, QualityGateReport report,
+        QualityGateExecutor.CiRerunState state)
+    {
+        var result = await _executor.TryRerunCiAsync(context, report, state, CancellationToken.None);
+        result.Should().BeNull();
+        _mockPipelineProvider.Verify(
+            p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task CiRerun_Passes_NoFixAgent_RetryCountZero()
+    {
+        SetupValidatorAlwaysPasses();
+        SetupCiAlwaysStarts();
+        _mockPipelineProvider
+            .SetupSequence(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiFailedStatus)
+            .ReturnsAsync(CiPassedStatus)
+            .ReturnsAsync(CiPassedStatus)
+            .ReturnsAsync(CiPassedStatus);
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(maxRetries: 3), CancellationToken.None);
+
+        _run.RetryCount.Should().Be(0);
+        _mockAgent.Verify(
+            a => a.ExecuteAsync(
+                It.Is<AgentRequest>(r => r.Prompt.Contains("Quality gates failed")),
+                It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task CiRerun_Fails_OneFixRound_PromptStartsWithRerunSentence()
+    {
+        SetupValidatorAlwaysPasses();
+        SetupCiAlwaysStarts();
+        _mockPipelineProvider
+            .SetupSequence(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiFailedStatus)
+            .ReturnsAsync(CiFailedStatus)
+            .ReturnsAsync(CiPassedStatus)
+            .ReturnsAsync(CiPassedStatus)
+            .ReturnsAsync(CiPassedStatus);
+
+        string? capturedPrompt = null;
+        _mockAgent
+            .Setup(a => a.ExecuteAsync(
+                It.Is<AgentRequest>(r => r.Prompt.Contains("Quality gates failed")),
+                It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((r, _, _) => capturedPrompt = r.Prompt)
+            .ReturnsAsync(new AgentResult
+            {
+                ExitCode = 0,
+                OutputLines = ["done"],
+                Usage = new TokenUsage { InputTokens = 10, OutputTokens = 5 }
+            });
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(maxRetries: 3), CancellationToken.None);
+
+        _run.RetryCount.Should().Be(1);
+        capturedPrompt.Should().StartWith("CI failed again on a re-run of unchanged code, so the failure is real.");
+    }
+
+    [Fact]
+    public async Task CiRerun_NotForTimeoutStatusErrorRefusedPushOrInfra()
+    {
+        var context = BuildContext(maxRetries: 3);
+        var gates = new[]
+        {
+            CiPollingCoordinator.BuildCiTimeoutGateResult(TimeSpan.FromMinutes(5), "CI"),
+            CiPollingCoordinator.BuildCiErrorGateResult("CI", "status error"),
+            new GateResult { GateName = "External CI", Passed = false, Details = "Push refused: workflow files" },
+            new GateResult
+            {
+                GateName = "External CI",
+                Passed = false,
+                Details = "Infrastructure failure",
+                FromCompletedCiRun = true,
+                IsInfrastructureFailure = true
+            }
+        };
+
+        foreach (var gate in gates)
+        {
+            var state = new QualityGateExecutor.CiRerunState();
+            await AssertNoCiRerunAsync(context, CreateReport(externalCi: gate), state);
+            state.Used.Should().Be(0);
+            state.LastReport.Should().BeNull();
+            state.Note.Should().BeNull();
+        }
+    }
+
+    [Fact]
+    public async Task CiRerun_NotWhenLocalTestsFailed()
+    {
+        var context = BuildContext(maxRetries: 3);
+        var state = new QualityGateExecutor.CiRerunState();
+        await AssertNoCiRerunAsync(context, CreateReport(testsPassed: false, externalCi: CompletedCiGate()), state);
+        state.Used.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CiRerun_NotWhenCompilationFailed()
+    {
+        var context = BuildContext(maxRetries: 3);
+        var state = new QualityGateExecutor.CiRerunState();
+        await AssertNoCiRerunAsync(context, CreateReport(compilationPassed: false, externalCi: CompletedCiGate()), state);
+        state.Used.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CiRerun_NotWhenPipelineProviderMissing()
+    {
+        var context = BuildContext(maxRetries: 3) with { PipelineProvider = null };
+        var state = new QualityGateExecutor.CiRerunState();
+        await AssertNoCiRerunAsync(context, CreateReport(externalCi: CompletedCiGate()), state);
+        state.Used.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CiRerun_NotWhenFromCompletedCiRunFalse()
+    {
+        var context = BuildContext(maxRetries: 3);
+        var state = new QualityGateExecutor.CiRerunState();
+        await AssertNoCiRerunAsync(context,
+            CreateReport(externalCi: CompletedCiGate(fromCompletedCiRun: false)), state);
+        state.Used.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CiRerun_RerunsCi_WhenTestsAreNull()
+    {
+        SetupCiAlwaysStarts();
+        _mockPipelineProvider
+            .Setup(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiPassedStatus);
+        _mockRepoProvider
+            .Setup(r => r.CommitAllAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
+            .ThrowsAsync(new InvalidOperationException("No changes to commit"));
+
+        var context = BuildContext(maxRetries: 3);
+        var state = new QualityGateExecutor.CiRerunState();
+        var report = new QualityGateReport
+        {
+            Compilation = new GateResult { GateName = "Compilation", Passed = true, Details = "Compilation" },
+            Tests = null!,
+            ExternalCi = CompletedCiGate()
+        };
+
+        var result = await _executor.TryRerunCiAsync(context, report, state, CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.ExternalCi.Should().NotBeNull();
+        result.ExternalCi!.Passed.Should().BeTrue();
+        state.Used.Should().Be(1);
+        _mockPipelineProvider.Verify(
+            p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task CiRerun_NotWhenExternalCiPassed()
+    {
+        var context = BuildContext(maxRetries: 3);
+        var state = new QualityGateExecutor.CiRerunState();
+        var gate = new GateResult
+        {
+            GateName = "External CI",
+            Passed = true,
+            Details = "CI passed",
+            FromCompletedCiRun = true
+        };
+        await AssertNoCiRerunAsync(context, CreateReport(externalCi: gate), state);
+        state.Used.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CiRerun_AtMostTwicePerLoop()
+    {
+        var context = BuildContext(maxRetries: 3);
+        var report = CreateReport(externalCi: CompletedCiGate());
+        var state = new QualityGateExecutor.CiRerunState { Used = 2 };
+        await AssertNoCiRerunAsync(context, report, state);
+        state.Used.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task CiRerun_TransientContinue_DoesNotRerunTwice()
+    {
+        var context = BuildContext(maxRetries: 3);
+        var report = CreateReport(externalCi: CompletedCiGate());
+        var state = new QualityGateExecutor.CiRerunState { LastReport = report };
+        await AssertNoCiRerunAsync(context, report, state);
+        state.Used.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task CiRerun_FinalGatesPath_RerunsCi()
+    {
+        SetupCiAlwaysStarts();
+        _mockPipelineProvider
+            .Setup(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiPassedStatus);
+        _mockRepoProvider
+            .Setup(r => r.CommitAllAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
+            .ThrowsAsync(new InvalidOperationException("No changes to commit"));
+
+        var context = BuildContext(maxRetries: 3);
+        var state = new QualityGateExecutor.CiRerunState();
+        var result = await _executor.TryRerunCiAsync(
+            context, CreateReport(externalCi: CompletedCiGate()), state, CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.ExternalCi.Should().NotBeNull();
+        result.ExternalCi!.Passed.Should().BeTrue();
+        result.ExternalCi.FromCompletedCiRun.Should().BeNull();
+        state.Used.Should().Be(1);
+        state.LastReport.Should().BeSameAs(result);
+        state.Note.Should().BeNull();
+        _mockPipelineProvider.Verify(
+            p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+        _mockRepoProvider.Verify(
+            r => r.CommitAllAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()),
+            Times.Once);
+        _mockCallbacks.Verify(
+            c => c.EmitOutputLine(It.Is<string>(s => s.Contains("re-running it once on unchanged code"))),
+            Times.Once);
+        _mockCallbacks.Verify(c => c.TransitionTo(PipelineStep.RunningQualityGates), Times.Once);
+    }
+
+    [Fact]
+    public async Task CiRerun_FailsAsInfrastructure_NoteIsNull()
+    {
+        SetupCiAlwaysStarts();
+        _mockPipelineProvider
+            .Setup(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineRunStatus
+            {
+                State = PipelineRunState.Failed,
+                IsInfrastructureFailure = true,
+                Jobs = [new() { Name = "build", State = PipelineRunState.Failed, FailureReason = "runner crashed" }]
+            });
+        _mockRepoProvider
+            .Setup(r => r.CommitAllAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>?>(),
+                It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
+            .ThrowsAsync(new InvalidOperationException("No changes to commit"));
+
+        var context = BuildContext(maxRetries: 3);
+        var state = new QualityGateExecutor.CiRerunState();
+        var result = await _executor.TryRerunCiAsync(
+            context, CreateReport(externalCi: CompletedCiGate()), state, CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.ExternalCi.Should().NotBeNull();
+        result.ExternalCi!.Passed.Should().BeFalse();
+        result.ExternalCi.FromCompletedCiRun.Should().BeNull();
+        result.ExternalCi.IsInfrastructureFailure.Should().BeTrue();
+        state.Used.Should().Be(1);
+        state.LastReport.Should().BeSameAs(result);
+        state.Note.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task CiRerun_ConflictRestart_StopsLoopWithoutFixAgent()
+    {
+        SetupValidatorAlwaysPasses();
+        SetupCiAlwaysStarts();
+        var ciConflictRestart = new PipelineRunStatus { State = PipelineRunState.ConflictRestart, Jobs = [] };
+        _mockPipelineProvider
+            .SetupSequence(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiFailedStatus)
+            .ReturnsAsync(ciConflictRestart);
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(maxRetries: 3), CancellationToken.None);
+
+        _run.CurrentStep.Should().Be(PipelineStep.ConflictRestart);
+        _run.FinalLabel.Should().Be(AgentLabels.Next);
+        _run.RetryCount.Should().Be(0);
+        _mockAgent.Verify(
+            a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()),
+            Times.Never);
+        _mockCallbacks.Verify(
+            c => c.FinalizePullRequest(It.IsAny<PipelineRun>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _mockPipelineProvider.Verify(
+            p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task PostPrCi_CiRerunPasses_RestoresCompletedStepAndSkipsFixAgent()
+    {
+        SetupValidatorAlwaysPasses();
+        SetupCiAlwaysStarts();
+        var reportedEvents = new List<PipelineRunEventReport>();
+        _mockCallbacks.Setup(c => c.TransitionTo(It.IsAny<PipelineStep>()))
+            .Callback<PipelineStep>(step => _run.CurrentStep = step);
+        _mockCallbacks.Setup(c => c.FinalizePullRequest(_run, false, It.IsAny<CancellationToken>()))
+            .Callback(() => _run.CurrentStep = PipelineStep.Completed)
+            .Returns(Task.CompletedTask);
+        _mockPipelineProvider
+            .SetupSequence(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiPassedStatus)
+            .ReturnsAsync(CiPassedStatus)
+            .ReturnsAsync(CiFailedStatus)
+            .ReturnsAsync(CiPassedStatus);
+
+        var callOrder = new List<string>();
+        _mockCallbacks.Setup(c => c.RecheckGateConfig(_run, It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("RecheckGateConfig"))
+            .Returns(Task.CompletedTask);
+        _mockCallbacks.Setup(c => c.RewriteBrainInbox(_run, It.IsAny<CancellationToken>()))
+            .Callback(() => callOrder.Add("RewriteBrainInbox"))
+            .Returns(Task.CompletedTask);
+
+        await _executor.ProceedToQualityGatesAsync(
+            BuildContext(maxRetries: 3) with { ReportPipelineRunEvent = reportedEvents.Add },
+            CancellationToken.None);
+
+        _run.RetryCount.Should().Be(0);
+        _run.CurrentStep.Should().Be(PipelineStep.Completed);
+        _mockCallbacks.Verify(
+            c => c.FinalizePullRequest(_run, false, It.IsAny<CancellationToken>()), Times.Once);
+        _mockCallbacks.Verify(
+            c => c.FinalizePullRequest(_run, true, It.IsAny<CancellationToken>()), Times.Never);
+        callOrder.Should().ContainInOrder("RecheckGateConfig", "RewriteBrainInbox");
+        _mockAgent.Verify(
+            a => a.ExecuteAsync(
+                It.Is<AgentRequest>(r => r.Prompt.Contains("Quality gates failed")),
+                It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()),
+            Times.Never);
+
+        var ciWaitEvents = reportedEvents.Where(e => e.Kind == PipelineRunEventKind.CiWait).ToList();
+        ciWaitEvents.Should().Contain(e =>
+            e.Stage == PipelineTelemetry.CiWaitStages.PostPr && e.Result == "fail");
+        var rerunEvent = ciWaitEvents.Last();
+        rerunEvent.Stage.Should().Be(PipelineTelemetry.CiWaitStages.PrePr);
+        rerunEvent.Result.Should().Be("pass");
+    }
+
+    [Fact]
+    public async Task CiRerun_StaleNoteNotPrependedToLaterFixPrompt()
+    {
+        SetupValidatorAlwaysPasses();
+        SetupCiAlwaysStarts();
+        _mockPipelineProvider
+            .Setup(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiFailedStatus);
+
+        var fixPrompts = new List<string>();
+        _mockAgent
+            .Setup(a => a.ExecuteAsync(
+                It.Is<AgentRequest>(r => r.Prompt.Contains("Quality gates failed (attempt")),
+                It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((r, _, _) => fixPrompts.Add(r.Prompt))
+            .ReturnsAsync(new AgentResult
+            {
+                ExitCode = 0,
+                OutputLines = ["done"],
+                Usage = new TokenUsage { InputTokens = 10, OutputTokens = 5 }
+            });
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(maxRetries: 3), CancellationToken.None);
+
+        _run.RetryCount.Should().Be(3);
+        fixPrompts.Should().HaveCount(3);
+        fixPrompts[0].Should().StartWith("CI failed again on a re-run of unchanged code, so the failure is real.");
+        fixPrompts[1].Should().StartWith("CI failed again on a re-run of unchanged code, so the failure is real.");
+        fixPrompts[2].Should().NotContain("CI failed again on a re-run of unchanged code");
+        fixPrompts[2].Should().StartWith("Quality gates failed (attempt 3/3):");
+    }
+
+    [Fact]
+    public async Task CiRerun_EmitsPrePrCiWaitEventAndLogLine()
+    {
+        SetupValidatorAlwaysPasses();
+        SetupCiAlwaysStarts();
+        _mockPipelineProvider
+            .SetupSequence(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiFailedStatus)
+            .ReturnsAsync(CiPassedStatus)
+            .ReturnsAsync(CiPassedStatus)
+            .ReturnsAsync(CiPassedStatus);
+
+        var reportedEvents = new List<PipelineRunEventReport>();
+        await _executor.ProceedToQualityGatesAsync(
+            BuildContext(maxRetries: 3) with { ReportPipelineRunEvent = reportedEvents.Add },
+            CancellationToken.None);
+
+        var ciWaitEvents = reportedEvents.Where(e => e.Kind == PipelineRunEventKind.CiWait).ToList();
+        ciWaitEvents.Should().HaveCount(4);
+        ciWaitEvents.Select(e => $"{e.Stage}:{e.Result}").Should().Equal(
+            $"{PipelineTelemetry.CiWaitStages.PrePr}:fail",
+            $"{PipelineTelemetry.CiWaitStages.PrePr}:pass",
+            $"{PipelineTelemetry.CiWaitStages.PrePr}:pass",
+            $"{PipelineTelemetry.CiWaitStages.PostPr}:pass");
+        _mockLogger.Verify(
+            l => l.Information(
+                It.Is<string>(s => s.Contains("CI re-run on unchanged code")),
+                It.IsAny<string>(), It.Is<string>(s => s == "passed")),
+            Times.Once);
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────
@@ -1685,7 +2160,7 @@ public class QualityGateExecutorEdgeCaseTests
     {
         _mockValidator.Setup(v => v.ValidateAsync(
                 It.IsAny<WorkspacePath>(), It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
-                It.IsAny<CancellationToken>()))
+                It.IsAny<CancellationToken>(), It.IsAny<Action<PipelineRunEventReport>?>()))
             .ReturnsAsync(new QualityGateReport
             {
                 Compilation = new GateResult { GateName = "Compilation", Passed = true, Details = "ok" },
