@@ -952,9 +952,20 @@ internal sealed class CiPollingCoordinator
         DateTime? notBefore,
         CancellationToken ct)
     {
+        if (timeout <= TimeSpan.Zero)
+            return false;
+
         var stopwatch = Stopwatch.StartNew();
-        while (stopwatch.Elapsed < timeout)
+        var firstAttempt = true;
+        var retryAfterTransient = false;
+        while (firstAttempt || stopwatch.Elapsed < timeout || retryAfterTransient)
         {
+            // The first poll always runs (even if scheduling delayed it past the deadline), and one poll
+            // after a transient error is allowed even if the deadline passed, so a transient API error
+            // is not mistaken for "CI never started".
+            var isDeadlineRetry = !firstAttempt && stopwatch.Elapsed >= timeout;
+            firstAttempt = false;
+            retryAfterTransient = false;
             ct.ThrowIfCancellationRequested();
 
             try
@@ -968,6 +979,8 @@ internal sealed class CiPollingCoordinator
             catch (Exception ex)
             {
                 _logger.Debug(ex, "WaitForCiRunsToAppearAsync transient error polling {Branch}, will retry", branchName);
+                if (!isDeadlineRetry)
+                    retryAfterTransient = true;
             }
 
             await Task.Delay(pollInterval, ct);
