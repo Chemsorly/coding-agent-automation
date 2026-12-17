@@ -16,7 +16,7 @@ namespace CodingAgent.Api;
 /// </summary>
 public static class ApiChatDispatchServiceExtensions
 {
-    private sealed class ApiChatDispatchRegisteredMarker { }
+    private sealed class ApiChatDispatchRegisteredMarker { } // NOSONAR S2094 — DI idempotence marker; empty by design
 
     /// <summary>
     /// Registers chat dispatch services: model fetch job service, ChatJobDispatcher hosted

@@ -183,7 +183,13 @@
                 }
                 @if (run.BrainRepoUsed && run.RunType != PipelineRunType.Consolidation)
                 {
-                    var _inboxStatus = run.BrainUpdatesPushed ? "pushed" : run.BrainPushFailed == true ? "failed" : "none";
+                    string _inboxStatus;
+                    if (run.BrainUpdatesPushed)
+                        _inboxStatus = "pushed";
+                    else if (run.BrainPushFailed == true)
+                        _inboxStatus = "failed";
+                    else
+                        _inboxStatus = "none";
                     var _skillsKb = run.BrainSkillsBytes is > 0 ? $", {run.BrainSkillsBytes.Value / 1024.0:F0} KB" : "";
                     <div class="cockpit-detail-item">
                         <div class="k">Brain</div>

@@ -62,7 +62,7 @@ public sealed class WorkspaceSessionRegistry
         _mainByWorkspace.TryRemove(new KeyValuePair<string, string>(Normalize(workspacePath), sessionId));
 
     /// <summary>Every main conversation of the provider, one per workspace; a snapshot for enumeration.</summary>
-    public IReadOnlyCollection<string> MainSessionIds => _mainByWorkspace.Values.ToArray();
+    public IReadOnlyCollection<string> GetMainSessionIds() => _mainByWorkspace.Values.ToArray();
 
     /// <summary>Forgets every workspace's main conversation.</summary>
     public void Clear() => _mainByWorkspace.Clear();

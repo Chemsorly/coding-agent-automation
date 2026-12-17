@@ -43,5 +43,5 @@ public static class HttpClientExtensions
     // Marker class — presence in the container indicates AddStandardHttpClientPoolDefaults has
     // already been called. Kept internal so InternalsVisibleTo grants test access without
     // polluting the public API surface.
-    internal sealed class HttpClientPoolDefaultsSentinel { }
+    internal sealed class HttpClientPoolDefaultsSentinel { } // NOSONAR S2094 — DI idempotence marker; empty by design
 }

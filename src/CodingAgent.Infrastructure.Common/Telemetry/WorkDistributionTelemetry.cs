@@ -338,7 +338,7 @@ public static class WorkDistributionTelemetry
     /// driven by the Scheduler leader via <c>WorkItemCountsService</c> using
     /// <see cref="RegisterCredentialPoolGaugeCallbacks"/>. This method is a no-op.
     /// </remarks>
-    [Obsolete("Use RegisterCredentialPoolGaugeCallbacks instead. The credential pool gauges are now emitted by the Scheduler leader.")]
+    [Obsolete("Use RegisterCredentialPoolGaugeCallbacks instead. The credential pool gauges are now emitted by the Scheduler leader.")] // NOSONAR S1133 — kept for binary compatibility during the credential-pool migration
     public static void UpdateCredentialPoolMetrics(int available, int claimed)
     {
         // No-op: credential pool gauges are now emitted by the Scheduler leader via

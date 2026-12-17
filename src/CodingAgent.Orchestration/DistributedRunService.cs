@@ -170,7 +170,7 @@ return 1
         // An empty result means the run was removed from the active set but its hash is gone —
         // log a warning and return null so the caller can handle the orphan rather than
         // silently dropping it with a partial/zero-initialized HashEntry array.
-        var entries = (RedisResult[])result!;
+        var entries = ((RedisResult[])result)!;
         if (entries.Length == 0)
         {
             _logger.Warning("RemoveRun: run {RunId} removed from active set but HGETALL returned empty — hash may have already expired", runId);
@@ -185,7 +185,7 @@ return 1
 
         var hashEntries = new HashEntry[entries.Length / 2];
         for (var i = 0; i < entries.Length - 1; i += 2)
-            hashEntries[i / 2] = new HashEntry((string)entries[i]!, (string)entries[i + 1]!);
+            hashEntries[i / 2] = new HashEntry(((string)entries[i])!, ((string)entries[i + 1])!);
 
         var run = PipelineRunHashExtensions.FromHash(hashEntries);
         if (run is null)
@@ -334,7 +334,7 @@ return 1
     /// Returns the full output backlog for a run from Redis (for SubscribeToRun cross-replica serving).
     public Task<IReadOnlyList<string>> GetOutputBacklogAsync(RunId runId, CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(runId.Value, nameof(runId));
+        ArgumentException.ThrowIfNullOrEmpty(runId.Value, nameof(runId)); // NOSONAR S3236 — names the parameter, not the .Value expression
         ct.ThrowIfCancellationRequested();
         return GetOutputBacklogInternalAsync(runId.Value, ct);
     }
@@ -371,7 +371,7 @@ return 1
     /// <inheritdoc />
     public async Task<IReadOnlyList<ChatEntry>> GetChatHistoryAsync(RunId runId, CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(runId.Value, nameof(runId));
+        ArgumentException.ThrowIfNullOrEmpty(runId.Value, nameof(runId)); // NOSONAR S3236 — names the parameter, not the .Value expression
         ct.ThrowIfCancellationRequested();
         var entries = await _store.ListRangeAsync(ChatKey(runId.Value), 0, -1, ct);
         var history = new BoundedConcurrentQueue<ChatEntry>(PipelineConstants.DefaultChatHistoryCapacity);
@@ -406,7 +406,7 @@ return 1
     /// <inheritdoc />
     public async Task<IReadOnlyList<QualityGateReport>> GetQualityGateHistoryAsync(RunId runId, CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(runId.Value, nameof(runId));
+        ArgumentException.ThrowIfNullOrEmpty(runId.Value, nameof(runId)); // NOSONAR S3236 — names the parameter, not the .Value expression
         ct.ThrowIfCancellationRequested();
         var entries = await _store.ListRangeAsync(QgKey(runId.Value), 0, -1, ct);
         var history = new BoundedConcurrentQueue<QualityGateReport>(PipelineConstants.DefaultQualityGateHistoryCapacity);
@@ -422,7 +422,7 @@ return 1
     /// is the authoritative source. See Spec 046 Req 4.12.
     public bool IsIssueBeingProcessed(IssueIdentifier issueIdentifier, ProviderConfigId issueProviderConfigId)
     {
-        ArgumentException.ThrowIfNullOrEmpty(issueIdentifier.Value, nameof(issueIdentifier));
+        ArgumentException.ThrowIfNullOrEmpty(issueIdentifier.Value, nameof(issueIdentifier)); // NOSONAR S3236 — names the parameter, not the .Value expression
         try
         {
             return _isIssueDistributedAsync(

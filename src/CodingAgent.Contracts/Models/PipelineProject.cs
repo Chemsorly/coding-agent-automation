@@ -1,3 +1,5 @@
+using CodingAgent.Contracts.Notifications;
+
 namespace CodingAgent.Pipeline.Models;
 
 /// <summary>
@@ -114,6 +116,12 @@ public sealed record PipelineProject
     /// Null = inherit profile MCPs only. Empty list = explicitly override with no project MCPs (passthrough).
     /// </summary>
     public IReadOnlyList<McpServerConfig>? McpServers { get; init; }
+
+    /// <summary>
+    /// Spec 059: the project's notification destinations and template overrides. Null = none. Never sent to agent pods:
+    /// the assignment takes only the project's secrets.
+    /// </summary>
+    public ProjectNotifications? Notifications { get; init; }
 
     /// <summary>
     /// Whether the project review runs. Its reviewers (<see cref="ActiveProjectReviewers"/>) join every code review
