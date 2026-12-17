@@ -220,7 +220,7 @@ public class ParameterObjectTests
         AgentJobRunner.PipelineExecuteDelegate executeFn =
             (_, _, _, _, ct) => Task.FromResult(new JobCompletionPayload { FinalStep = PipelineStep.Completed, CompletedAt = DateTimeOffset.UtcNow });
 
-        var req = new AgentJobExecutionRequest(executeFn, assignment, null!, new OutputBatcher(), null, null, CancellationToken.None);
+        var req = new AgentJobExecutionRequest(executeFn, assignment, null!, new OutputBatcher(), null, null, null, CancellationToken.None);
 
         req.RethrowOnSigterm.Should().Be(default(CancellationToken));
         req.CancelledLabel.Should().BeNull();

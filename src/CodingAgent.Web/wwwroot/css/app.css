@@ -612,9 +612,9 @@ select option { background: var(--surface); color: var(--text); }
 [data-theme="light"] .label-agent-epic { color: #5b21b6; border-color: #7057ff; }
 [data-theme="light"] .label-agent-epic-approved { color: #0e8a16; border-color: #0e8a16; }
 [data-theme="light"] .label-agent-epic-review { color: #92400e; border-color: #d97706; }
-.label-agent-triage { background: rgba(11, 114, 133, 0.15); color: #7dd3e3; border-color: #0b7285; }
+.label-agent-triage { background: #0b3b47; color: #7dd3e3; border-color: #0b7285; }
 .label-agent-triage-review { background: rgba(251, 202, 4, 0.12); color: var(--warning); border-color: var(--warning); }
-[data-theme="light"] .label-agent-triage { color: #0b5566; border-color: #0b7285; }
+[data-theme="light"] .label-agent-triage { background: #e6f4f6; color: #0b5566; border-color: #0b7285; }
 [data-theme="light"] .label-agent-triage-review { color: #92400e; border-color: #d97706; }
 
 /* ===== Agent Chat Page ===== */
@@ -1444,6 +1444,11 @@ body:has(.cockpit) #app-loading { display: none; }
 #app-loading.app-loading-slow .app-loading-error { display: block; }
 @keyframes app-loading-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { #app-loading .app-loading-spinner { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+    .settings-status-toast { animation: none; }
+    .agent-summary-bar { animation: none; }
+    .inline-status { animation: none; }
+}
 
 /* Spec 052 Req 1.7: Blazor shows this bar on an unhandled exception in the client. */
 #blazor-error-ui {

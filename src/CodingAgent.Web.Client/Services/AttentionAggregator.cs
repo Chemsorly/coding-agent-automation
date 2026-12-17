@@ -55,6 +55,59 @@ public static class AttentionAggregator
     private const string DecompBucket = "decomp";
 
     /// <summary>
+    /// Drops the runs whose issue is closed from Needs refinement, Failed runs and Plans to approve: closing an
+    /// issue creates no run, so run history alone keeps listing it. Degrades to <paramref name="result"/>
+    /// unchanged when the check fails.
+    /// </summary>
+    public static async Task<AttentionResult> DropClosedIssuesAsync(
+        AttentionResult result, IUiRunClient client, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        ArgumentNullException.ThrowIfNull(client);
+        ArgumentNullException.ThrowIfNull(logger);
+
+        var runIds = result.NeedsRefinement
+            .Concat(result.FailedRuns)
+            .Concat(result.PlansToApprove)
+            .Select(r => r.RunId)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (runIds.Count == 0)
+            return result;
+
+        IReadOnlyList<string>? closedIds;
+        try
+        {
+            closedIds = await client.GetRunsWithClosedIssuesAsync(runIds, ct);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            logger.LogDebug(ex, "Attention: failed to check closed issues");
+            return result;
+        }
+
+        if (closedIds is null || closedIds.Count == 0)
+            return result;
+
+        var closed = closedIds
+            .Where(id => id is not null)
+            .ToHashSet(StringComparer.Ordinal);
+
+        var needsRefinement = result.NeedsRefinement
+            .Where(r => !closed.Contains(r.RunId))
+            .ToList();
+        var failedRuns = result.FailedRuns
+            .Where(r => !closed.Contains(r.RunId))
+            .ToList();
+        var plansToApprove = result.PlansToApprove
+            .Where(r => !closed.Contains(r.RunId))
+            .ToList();
+
+        return new AttentionResult(needsRefinement, failedRuns, plansToApprove, result.TriagesNeedingYou, result.McpServerProblems);
+    }
+
+    /// <summary>
     /// Aggregates <paramref name="items"/> into de-duplicated attention sections.
     /// The caller is responsible for pre-filtering by project and for passing only
     /// non-active runs when that is the desired scope.

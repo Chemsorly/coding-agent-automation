@@ -323,7 +323,7 @@ public sealed class PipelineStepContext
     /// and invokes the optional <paramref name="onFailure"/> callback.
     /// Always returns <see cref="StepResult.Continue"/>.
     /// </summary>
-    public async Task<StepResult> TryNonCriticalAsync(Func<Task> action, string actionDescription, CancellationToken ct = default, Action? onFailure = null)
+    public async Task<StepResult> TryNonCriticalAsync(Func<Task> action, string actionDescription, Action? onFailure = null, CancellationToken ct = default)
     {
         try { await action(); }
         catch (Exception ex) when (ex is not OperationCanceledException)

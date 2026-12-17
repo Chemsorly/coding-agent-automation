@@ -277,7 +277,7 @@ public class ConsolidationExecutorBaseTests
 
         var result = await executor.InvokeExecuteWithProviderRetryAsync(
             mockAgent.Object, new AgentRequest { Prompt = "test", WorkspacePath = "/tmp" }, TimeSpan.Zero, "job-1",
-            CancellationToken.None, lines.Add);
+            lines.Add, CancellationToken.None);
 
         result.Should().BeSameAs(success);
         lines.Should().ContainSingle(l => l == "⏳ Model provider busy (ProviderOverload), retrying in 0 s (1/10)");
@@ -294,11 +294,11 @@ public class ConsolidationExecutorBaseTests
 
         var act = () => executor.InvokeExecuteWithProviderRetryAsync(
             mockAgent.Object, new AgentRequest { Prompt = "test", WorkspacePath = "/tmp" }, TimeSpan.FromMinutes(5), "job-1",
-            cts.Token, line =>
+            line =>
             {
                 // The busy line is written just before the wait, so cancelling here ends the call at the wait.
                 if (line.StartsWith("⏳", StringComparison.Ordinal)) cts.Cancel();
-            });
+            }, cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
         mockAgent.Verify(
@@ -451,8 +451,8 @@ public class ConsolidationExecutorBaseTests
 
         public Task<AgentResult> InvokeExecuteWithProviderRetryAsync(
             IAgentProvider agentProvider, AgentRequest request, TimeSpan retryDelay, string jobId,
-            CancellationToken ct, Action<string>? onOutputLine)
-            => ExecuteWithProviderRetryAsync(agentProvider, request, retryDelay, jobId, ct, onOutputLine);
+            Action<string>? onOutputLine, CancellationToken ct)
+            => ExecuteWithProviderRetryAsync(agentProvider, request, retryDelay, jobId, onOutputLine, ct);
 
         public Task<ConsolidationJobResult> InvokeWrapWithCancellationHandlingAsync(
             string jobId, Func<Task<ConsolidationJobResult>> action, CancellationToken ct)

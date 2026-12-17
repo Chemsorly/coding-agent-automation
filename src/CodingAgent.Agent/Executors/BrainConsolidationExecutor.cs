@@ -374,7 +374,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                     onOutputLine,
                     Logger,
                     ExecuteAgent: (r, _, c) => ExecuteWithProviderRetryAsync(
-                        agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, c, onOutputLine)),
+                        agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, onOutputLine, c)),
                 ct);
         });
     }
@@ -483,8 +483,8 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                     },
                     job.PipelineConfiguration.TransientRetryDelay,
                     job.JobId,
-                    ct,
-                    onOutputLine));
+                    onOutputLine,
+                    ct));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -624,7 +624,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
                     Timeout = job.PipelineConfiguration.AgentTimeout,
                     UseResume = true
                 },
-                job.PipelineConfiguration.TransientRetryDelay, job.JobId, ct, onOutputLine);
+                job.PipelineConfiguration.TransientRetryDelay, job.JobId, onOutputLine, ct);
 
             if (!File.Exists(diffFilePath))
             {
