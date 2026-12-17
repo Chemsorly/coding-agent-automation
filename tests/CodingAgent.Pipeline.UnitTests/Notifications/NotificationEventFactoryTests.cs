@@ -17,17 +17,17 @@ public class NotificationEventFactoryTests
         string issueProviderConfigId = "ip",
         string? projectId = ProjectId,
         string? projectName = "frontend") => new()
-    {
-        RunId = "3f2b8c1e-5d4a-4e7b-9c1d-2a6f8e0b4c71",
-        IssueIdentifier = "acme/frontend#812",
-        IssueTitle = "Add dark mode toggle",
-        IssueProviderConfigId = issueProviderConfigId,
-        RepoProviderConfigId = "rp",
-        StartedAt = DateTime.UtcNow,
-        ProjectId = projectId,
-        ProjectName = projectName,
-        RunType = runType,
-    };
+        {
+            RunId = "3f2b8c1e-5d4a-4e7b-9c1d-2a6f8e0b4c71",
+            IssueIdentifier = "acme/frontend#812",
+            IssueTitle = "Add dark mode toggle",
+            IssueProviderConfigId = issueProviderConfigId,
+            RepoProviderConfigId = "rp",
+            StartedAt = DateTime.UtcNow,
+            ProjectId = projectId,
+            ProjectName = projectName,
+            RunType = runType,
+        };
 
     private static TriageEditableDraft Draft(string id)
     {
