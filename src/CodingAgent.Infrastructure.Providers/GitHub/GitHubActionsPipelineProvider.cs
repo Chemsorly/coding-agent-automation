@@ -142,7 +142,7 @@ public class GitHubActionsPipelineProvider : GitHubProviderBase, IPipelineProvid
         return PipelinePollingHelper.PollUntilCompleteAsync(
             getRunStatusAsync: ct2 => GetRunStatusAsync(branchName, commitSha, ct2),
             enrichFailedJobsAsync: (status, ct2) => PipelinePollingHelper.EnrichFailedJobsWithLogsAsync(
-                status, GetJobLogsAsync, "job", ct2, _logger),
+                status, GetJobLogsAsync, "job", _logger, ct2),
             isTerminalState: s => s.State is PipelineRunState.Passed or PipelineRunState.Failed or PipelineRunState.Cancelled,
             settings: new PipelinePollingSettings(_pollInterval, timeout, "CI"),
             ct: ct,

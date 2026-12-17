@@ -45,6 +45,7 @@ namespace CodingAgent.Web.Ui;
 [JsonSerializable(typeof(IReadOnlyList<UiRepository>))]
 [JsonSerializable(typeof(PagedResult<PipelineRunSummary>))]
 [JsonSerializable(typeof(UiRunDetail))]
+[JsonSerializable(typeof(UiClosedIssueRunsRequest))]
 [JsonSerializable(typeof(IReadOnlyList<PendingWorkItemDto>))]
 [JsonSerializable(typeof(IReadOnlyList<ActiveWorkItemDto>))]
 [JsonSerializable(typeof(UiPriorityRequest))]

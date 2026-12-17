@@ -47,8 +47,8 @@ public sealed class PullRequestOrchestrator
         var closeRef = repoProvider.FormatCloseReference(run.IssueIdentifier);
 
         // Commit and push
-        var commitSuccess = await CommitAndPushAsync(run, effectiveIssueRef, repoProvider, config, ct,
-            "no uncommitted changes, skipping commit");
+        var commitSuccess = await CommitAndPushAsync(run, effectiveIssueRef, repoProvider, config,
+            "no uncommitted changes, skipping commit", ct);
         if (!commitSuccess)
             return null; // Blacklist fail
 
@@ -292,8 +292,8 @@ public sealed class PullRequestOrchestrator
         }
 
         // Commit and push
-        var commitSuccess = await CommitAndPushAsync(run, effectiveIssueRef, repoProvider, config, ct,
-            "no uncommitted changes during finalization, skipping commit");
+        var commitSuccess = await CommitAndPushAsync(run, effectiveIssueRef, repoProvider, config,
+            "no uncommitted changes during finalization, skipping commit", ct);
         if (!commitSuccess)
             return null; // Blacklist fail
 
@@ -357,8 +357,8 @@ public sealed class PullRequestOrchestrator
         string effectiveIssueRef,
         IRepositoryProvider repoProvider,
         PipelineConfiguration config,
-        CancellationToken ct,
-        string noCommitLogMessage)
+        string noCommitLogMessage,
+        CancellationToken ct)
     {
         try
         {

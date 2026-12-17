@@ -767,7 +767,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
                     onOutputLine,
                     Logger,
                     ExecuteAgent: (r, _, c) => ExecuteWithProviderRetryAsync(
-                        agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, c, onOutputLine)),
+                        agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, onOutputLine, c)),
                 ct);
         });
 

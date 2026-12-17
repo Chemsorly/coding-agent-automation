@@ -103,7 +103,7 @@ public static class AgentJobRunner
         string? cancelledLabel = null,
         CancellationToken rethrowOnSigterm = default,
         CancellationToken ct = default)
-        => ExecuteAsync(new AgentJobExecutionRequest(execute, assignment, connection, outputBatcher, onStepChanged, cancelledLabel, ct, rethrowOnSigterm));
+        => ExecuteAsync(new AgentJobExecutionRequest(execute, assignment, connection, outputBatcher, onStepChanged, cancelledLabel, ProviderFailureRecorder: null, Ct: ct, RethrowOnSigterm: rethrowOnSigterm));
 
     /// <summary>Convenience overload accepting <see cref="IPipelineExecutor"/> directly.</summary>
     public static Task<JobCompletionPayload> ExecuteAsync( // NOSONAR S107 — convenience overload delegates to AgentJobExecutionRequest
@@ -147,6 +147,6 @@ public sealed record AgentJobExecutionRequest(
     OutputBatcher OutputBatcher,
     Action<PipelineStep?>? OnStepChanged,
     string? CancelledLabel = null,
+    ProviderFailureRecorder? ProviderFailureRecorder = null,
     CancellationToken Ct = default,
-    CancellationToken RethrowOnSigterm = default,
-    ProviderFailureRecorder? ProviderFailureRecorder = null);
+    CancellationToken RethrowOnSigterm = default);

@@ -322,7 +322,8 @@
         {
             var runs = await RunHistory.GetRunHistoryAsync(new RunHistoryQuery(Page: 1, PageSize: 100, FeedbackOnly: false, IncludeActive: false, ProjectId: State.SelectedProjectId));
             var triages = await AttentionAggregator.LoadTriagesNeedingYouAsync(Triages, State.SelectedProjectId, Logger, CancellationToken.None);
-            State.SetAttentionCount(AttentionAggregator.Aggregate(runs.Items, triages).TotalCount);
+            var attn = await AttentionAggregator.DropClosedIssuesAsync(AttentionAggregator.Aggregate(runs.Items, triages), RunHistory, Logger, CancellationToken.None);
+            State.SetAttentionCount(attn.TotalCount);
         }
         catch (Exception ex)
         {

@@ -10,6 +10,7 @@ using CodingAgent.Pipeline.Services;
 using CodingAgent.Web.Services;
 using CodingAgent.Web.TestUtilities;
 using CodingAgent.Contracts.Ui;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
 using Moq;
@@ -240,6 +241,55 @@ public class AgentCodingValidationBannerTests : BunitContext
             ".settings-status-toast must declare position: fixed so toast overlays continue to work.");
     }
 
+    [Fact]
+    public void AppCss_ReducedMotion_DisablesToastAnimations_AndTriageLabelIsOpaque()
+    {
+        var assemblyDir = Path.GetDirectoryName(typeof(AgentCodingValidationBannerTests).Assembly.Location)!;
+        var cssPath = FindAppCss(assemblyDir);
+        Assert.True(File.Exists(cssPath), $"Could not locate app.css (searched from {assemblyDir})");
+
+        var css = File.ReadAllText(cssPath);
+
+        // Inspect the media block(s) themselves rather than the selector names elsewhere in the file.
+        var mediaBlocks = ExtractMediaBlocks(css, "@media (prefers-reduced-motion: reduce)");
+        Assert.NotEmpty(mediaBlocks);
+        var reducedMotionCss = string.Join("\n", mediaBlocks);
+
+        Assert.Matches(
+            @"#app-loading\s+\.app-loading-spinner\s*\{[^}]*animation\s*:\s*none",
+            reducedMotionCss);
+        foreach (var selector in new[] { ".settings-status-toast", ".agent-summary-bar", ".inline-status" })
+        {
+            Assert.Matches(
+                Regex.Escape(selector) + @"\s*\{[^}]*animation\s*:\s*none",
+                reducedMotionCss);
+        }
+
+        // Contrast: pin the opaque dark background, text colour and border, and the light-theme override.
+        var baseMatch = Regex.Match(
+            css,
+            @"(?m)^\s*\.label-agent-triage(?!-)\s*\{([^}]*)\}",
+            RegexOptions.None,
+            TimeSpan.FromSeconds(1));
+        Assert.True(baseMatch.Success, "Could not find the .label-agent-triage base rule.");
+        var baseBody = baseMatch.Groups[1].Value;
+        Assert.Contains("background: #0b3b47", baseBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("color: #7dd3e3", baseBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("border-color: #0b7285", baseBody, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("rgba(", baseBody, StringComparison.OrdinalIgnoreCase);
+
+        var lightMatch = Regex.Match(
+            css,
+            @"\[data-theme=""light""\]\s+\.label-agent-triage(?!-)\s*\{([^}]*)\}",
+            RegexOptions.None,
+            TimeSpan.FromSeconds(1));
+        Assert.True(lightMatch.Success, "Could not find the light-theme .label-agent-triage rule.");
+        var lightBody = lightMatch.Groups[1].Value;
+        Assert.Contains("background: #e6f4f6", lightBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("color: #0b5566", lightBody, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("border-color: #0b7285", lightBody, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// Extracts the declaration block of the first CSS rule whose selector exactly matches
     /// <paramref name="selector"/>. Returns null if the selector is not found.
@@ -272,6 +322,45 @@ public class AgentCodingValidationBannerTests : BunitContext
         if (braceOpen < 0 || braceClose < 0) return null;
 
         return css.Substring(braceOpen + 1, braceClose - braceOpen - 1);
+    }
+
+    /// <summary>
+    /// Extracts the inner text of every balanced-brace block following an at-rule such as
+    /// <c>@media (prefers-reduced-motion: reduce)</c>.
+    /// </summary>
+    private static IReadOnlyList<string> ExtractMediaBlocks(string css, string atRule)
+    {
+        var blocks = new List<string>();
+        var searchFrom = 0;
+        while (true)
+        {
+            var idx = css.IndexOf(atRule, searchFrom, StringComparison.Ordinal);
+            if (idx < 0) break;
+
+            var braceOpen = css.IndexOf('{', idx + atRule.Length);
+            if (braceOpen < 0) break;
+
+            var depth = 0;
+            var braceClose = -1;
+            for (var i = braceOpen; i < css.Length; i++)
+            {
+                if (css[i] == '{') depth++;
+                else if (css[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0)
+                    {
+                        braceClose = i;
+                        break;
+                    }
+                }
+            }
+            if (braceClose < 0) break;
+
+            blocks.Add(css.Substring(braceOpen + 1, braceClose - braceOpen - 1));
+            searchFrom = braceClose + 1;
+        }
+        return blocks;
     }
 
     /// <summary>

@@ -284,6 +284,47 @@ public sealed class InsightsAndAttentionTests : E2ETestBase
         Assert.Contains("#99", subline);
     }
 
+    /// <summary>
+    /// Issue #4585: a run whose issue is closed is not listed under Needs refinement.
+    /// Closing the issue creates no run, so the page checks the issue provider for the listed runs.
+    /// </summary>
+    [Fact]
+    public async Task Attention_ClosedIssue_IsNotListed()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var run = new PipelineRunSummary
+        {
+            RunId = NewRunId(),
+            IssueIdentifier = new IssueIdentifier("14"),
+            IssueTitle = "Issue 14",
+            FinalStep = PipelineStep.Cancelled,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = now.AddHours(-1),
+#pragma warning disable CS0618
+            StartedAt = now.AddHours(-1).DateTime,
+#pragma warning restore CS0618
+            AnalysisRecommendation = AnalysisGateResult.NotReady,
+            IssueProviderConfigId = "issue-e2e",
+        };
+        await Fixture.HistoryService.AddRunSummaryAsync(run);
+
+        Fixture.IssueProvider.ClosedIssueIdentifiers.Add("14");
+        try
+        {
+            var attention = new AttentionPage(Page, BaseUrl);
+            await attention.NavigateAsync();
+
+            Assert.False(await attention.IsSectionVisibleAsync("needs-refinement"),
+                "the run's issue is closed, so Needs refinement must not list it");
+            Assert.False(await attention.IsRowVisibleAsync("14"),
+                "the closed issue's run must not be listed");
+        }
+        finally
+        {
+            Fixture.IssueProvider.ClosedIssueIdentifiers.Remove("14");
+        }
+    }
+
     // ── Insights page scenarios ──────────────────────────────────────────────
 
     /// <summary>

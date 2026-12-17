@@ -102,7 +102,7 @@ public class QualityGateValidator : IQualityGateValidator
 
         foreach (var qgc in qualityGateConfigs)
         {
-            var (result, shouldStop) = await RunSingleQgcAsync(workspacePath, qgc, ct, reportEvent);
+            var (result, shouldStop) = await RunSingleQgcAsync(workspacePath, qgc, reportEvent, ct);
             qgcResults.Add(result);
             if (shouldStop)
                 break;
@@ -122,8 +122,8 @@ public class QualityGateValidator : IQualityGateValidator
     // WorkspacePath through the private helpers or at minimum documenting that the implicit conversion is
     // intentional and safe here.
     private async Task<(QgcExecutionResult Result, bool ShouldStop)> RunSingleQgcAsync(
-        string workspacePath, QualityGateConfiguration qgc, CancellationToken ct,
-        Action<PipelineRunEventReport>? reportEvent)
+        string workspacePath, QualityGateConfiguration qgc,
+        Action<PipelineRunEventReport>? reportEvent, CancellationToken ct)
     {
         var compilationResult = await RunQgcCompilationAsync(workspacePath, qgc, ct, reportEvent);
 
@@ -224,7 +224,7 @@ public class QualityGateValidator : IQualityGateValidator
         var timeout = TimeSpan.FromSeconds(ctx.TimeoutSeconds);
         try
         {
-            return await RunProcessAsync(command, arguments, ctx.WorkspacePath, ct, timeout);
+            return await RunProcessAsync(command, arguments, ctx.WorkspacePath, timeout, ct);
         }
         catch (TimeoutException ex)
         {
@@ -586,7 +586,7 @@ public class QualityGateValidator : IQualityGateValidator
         => BuildOutputParser.ParseBuildErrorCounts(output);
 
     private protected virtual async Task<(int ExitCode, string Stdout, string Stderr)> RunProcessAsync(
-        string fileName, string arguments, string workingDirectory, CancellationToken ct, TimeSpan timeout)
+        string fileName, string arguments, string workingDirectory, TimeSpan timeout, CancellationToken ct)
     {
         var psi = new ProcessStartInfo
         {

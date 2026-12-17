@@ -492,7 +492,7 @@ public class ConsolidationPageComponentTests : BunitContext
         RegisterServices(templates: templates);
 
         _mockConsolidationClient.Setup(s => s.TriggerAsync(
-                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()))
+                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException(Rejected));
 
         var cut = Render<Consolidation>();
@@ -522,8 +522,8 @@ public class ConsolidationPageComponentTests : BunitContext
         // test that exercises ConsolidationPageService.TriggerAsync directly and asserts on the returned
         // message content. See review finding (TestQualityReviewer, WARNING).
         _mockConsolidationClient
-            .Setup(s => s.TriggerAsync(It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()))
-            .Returns((ConsolidationRunType type, string? _, bool __, CancellationToken ___, RefactoringScanFocus ____) =>
+            .Setup(s => s.TriggerAsync(It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
+            .Returns((ConsolidationRunType type, string? _, bool __, RefactoringScanFocus ___, CancellationToken ____) =>
                 Task.FromException<string>(new InvalidOperationException(type switch
                 {
                     ConsolidationRunType.BrainConsolidation => "Brain consolidation rejected for Test Template — already running, a configuration error occurred, no job template matches the agent profile, or template not found.",
@@ -631,7 +631,7 @@ public class ConsolidationPageComponentTests : BunitContext
         RegisterServices(templates: templates);
 
         _mockConsolidationClient.Setup(s => s.TriggerAsync(
-                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()))
+                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Queued);
 
         var cut = Render<Consolidation>();
@@ -650,7 +650,7 @@ public class ConsolidationPageComponentTests : BunitContext
         // path. Consider adding a separate test (e.g. RefactoringModal_DefaultFocus_SendsAll) that opens
         // the modal without changing the select and verifies focus == RefactoringScanFocus.All is passed.
         _mockConsolidationClient.Verify(s => s.TriggerAsync(
-            ConsolidationRunType.RefactoringDetection, "t1", false, It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()), Times.Once);
+            ConsolidationRunType.RefactoringDetection, "t1", false, It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -663,7 +663,7 @@ public class ConsolidationPageComponentTests : BunitContext
         RegisterServices(templates: templates);
 
         _mockConsolidationClient.Setup(s => s.TriggerAsync(
-                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()))
+                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Queued);
 
         var cut = Render<Consolidation>();
@@ -679,7 +679,7 @@ public class ConsolidationPageComponentTests : BunitContext
         startButton.Click();
 
         _mockConsolidationClient.Verify(s => s.TriggerAsync(
-            ConsolidationRunType.RefactoringDetection, "t1", true, It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()), Times.Once);
+            ConsolidationRunType.RefactoringDetection, "t1", true, It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -692,7 +692,7 @@ public class ConsolidationPageComponentTests : BunitContext
         RegisterServices(templates: templates);
 
         _mockConsolidationClient.Setup(s => s.TriggerAsync(
-                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()))
+                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Queued);
 
         var cut = Render<Consolidation>();
@@ -708,7 +708,7 @@ public class ConsolidationPageComponentTests : BunitContext
         startButton.Click();
 
         _mockConsolidationClient.Verify(s => s.TriggerAsync(
-            ConsolidationRunType.RefactoringDetection, "t1", It.IsAny<bool>(), It.IsAny<CancellationToken>(), RefactoringScanFocus.Tests), Times.Once);
+            ConsolidationRunType.RefactoringDetection, "t1", It.IsAny<bool>(), RefactoringScanFocus.Tests, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -732,7 +732,7 @@ public class ConsolidationPageComponentTests : BunitContext
 
         Assert.Empty(cut.FindAll(".modal-overlay"));
         _mockConsolidationClient.Verify(s => s.TriggerAsync(
-            It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()), Times.Never);
+            It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -745,7 +745,7 @@ public class ConsolidationPageComponentTests : BunitContext
         RegisterServices(templates: templates);
 
         _mockConsolidationClient.Setup(s => s.TriggerAsync(
-                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()))
+                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Queued);
 
         var cut = Render<Consolidation>();
@@ -756,7 +756,7 @@ public class ConsolidationPageComponentTests : BunitContext
 
         Assert.Empty(cut.FindAll(".modal-overlay"));
         _mockConsolidationClient.Verify(s => s.TriggerAsync(
-            ConsolidationRunType.BrainConsolidation, "t1", false, It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()), Times.Once);
+            ConsolidationRunType.BrainConsolidation, "t1", false, It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ═══ Issue #1772: Modal focus and Enter-key bubble fixes ═══
@@ -838,7 +838,7 @@ public class ConsolidationPageComponentTests : BunitContext
 
         Assert.NotEmpty(cut.FindAll(".modal-overlay"));
         _mockConsolidationClient.Verify(s => s.TriggerAsync(
-            It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()), Times.Never);
+            It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -851,7 +851,7 @@ public class ConsolidationPageComponentTests : BunitContext
         RegisterServices(templates: templates);
 
         _mockConsolidationClient.Setup(s => s.TriggerAsync(
-                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()))
+                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Queued);
 
         var cut = Render<Consolidation>();
@@ -863,7 +863,7 @@ public class ConsolidationPageComponentTests : BunitContext
 
         Assert.Empty(cut.FindAll(".modal-overlay"));
         _mockConsolidationClient.Verify(s => s.TriggerAsync(
-            ConsolidationRunType.RefactoringDetection, It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()), Times.Once);
+            ConsolidationRunType.RefactoringDetection, It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -884,7 +884,7 @@ public class ConsolidationPageComponentTests : BunitContext
 
         Assert.Empty(cut.FindAll(".modal-overlay"));
         _mockConsolidationClient.Verify(s => s.TriggerAsync(
-            It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()), Times.Never);
+            It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ═══ Dispatch tests ═══
@@ -898,7 +898,7 @@ public class ConsolidationPageComponentTests : BunitContext
         };
         RegisterServices(templates: templates);
         _mockConsolidationClient.Setup(s => s.TriggerAsync(
-                ConsolidationRunType.BrainConsolidation, "t1", false, It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()))
+                ConsolidationRunType.BrainConsolidation, "t1", false, It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Queued);
 
         var cut = Render<Consolidation>();
@@ -907,7 +907,7 @@ public class ConsolidationPageComponentTests : BunitContext
 
         _mockConsolidationClient.Verify(
             s => s.TriggerAsync(
-                ConsolidationRunType.BrainConsolidation, "t1", false, It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()),
+                ConsolidationRunType.BrainConsolidation, "t1", false, It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()),
             Times.Once,
             "TriggerAsync must be called exactly once");
     }
@@ -922,7 +922,7 @@ public class ConsolidationPageComponentTests : BunitContext
         RegisterServices(templates: templates);
 
         _mockConsolidationClient.Setup(s => s.TriggerAsync(
-                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()))
+                It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException(Rejected));
 
         var cut = Render<Consolidation>();
@@ -930,7 +930,7 @@ public class ConsolidationPageComponentTests : BunitContext
         cut.FindAll(".btn-trigger").First(b => b.TextContent.Contains("Brain Consolidation")).Click();
 
         _mockConsolidationClient.Verify(
-            s => s.TriggerAsync(It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()),
+            s => s.TriggerAsync(It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
@@ -943,7 +943,7 @@ public class ConsolidationPageComponentTests : BunitContext
         };
         RegisterServices(templates: templates);
         _mockConsolidationClient.Setup(s => s.TriggerAsync(
-                ConsolidationRunType.RefactoringDetection, "t1", It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()))
+                ConsolidationRunType.RefactoringDetection, "t1", It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Queued);
 
         var cut = Render<Consolidation>();
@@ -953,7 +953,7 @@ public class ConsolidationPageComponentTests : BunitContext
 
         _mockConsolidationClient.Verify(
             s => s.TriggerAsync(
-                ConsolidationRunType.RefactoringDetection, "t1", It.IsAny<bool>(), It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()),
+                ConsolidationRunType.RefactoringDetection, "t1", It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
@@ -967,7 +967,7 @@ public class ConsolidationPageComponentTests : BunitContext
         RegisterServices(templates: templates);
 
         _mockConsolidationClient.Setup(s => s.TriggerAsync(
-                ConsolidationRunType.BrainConsolidation, "t1", false, It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()))
+                ConsolidationRunType.BrainConsolidation, "t1", false, It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Queued);
 
         var cut = Render<Consolidation>();
