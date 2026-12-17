@@ -1665,21 +1665,21 @@ public class QualityGateExecutorEdgeCaseTests
 
     private static GateResult CompletedCiGate(bool passed = false, bool? fromCompletedCiRun = true,
         bool? isInfrastructureFailure = null) => new()
-    {
-        GateName = "External CI",
-        Passed = passed,
-        Details = "CI failed",
-        FromCompletedCiRun = fromCompletedCiRun,
-        IsInfrastructureFailure = isInfrastructureFailure
-    };
+        {
+            GateName = "External CI",
+            Passed = passed,
+            Details = "CI failed",
+            FromCompletedCiRun = fromCompletedCiRun,
+            IsInfrastructureFailure = isInfrastructureFailure
+        };
 
     private static QualityGateReport CreateReport(bool compilationPassed = true, bool testsPassed = true,
         GateResult? externalCi = null) => new()
-    {
-        Compilation = new GateResult { GateName = "Compilation", Passed = compilationPassed, Details = "Compilation" },
-        Tests = new GateResult { GateName = "Tests", Passed = testsPassed, Details = "Tests" },
-        ExternalCi = externalCi
-    };
+        {
+            Compilation = new GateResult { GateName = "Compilation", Passed = compilationPassed, Details = "Compilation" },
+            Tests = new GateResult { GateName = "Tests", Passed = testsPassed, Details = "Tests" },
+            ExternalCi = externalCi
+        };
 
     private void SetupCiAlwaysStarts()
     {
