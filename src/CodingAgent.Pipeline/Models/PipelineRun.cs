@@ -267,6 +267,23 @@ public sealed partial class PipelineRun
     /// <summary>True when every review agent of the last review iteration failed, so no review was produced.</summary>
     public bool CodeReviewAllAgentsFailed { get; set; }
 
+    private AgentResult? _providerAbortResult;
+
+    /// <summary>
+    /// The first agent call of this run that failed because the credential's quota is used up or its login was
+    /// rejected (Spec 056 DD14); null when no call did. Every later call fails the same way, so the run must end
+    /// Failed before its PR is marked ready, and the API then pauses the credential and queues the work again.
+    /// </summary>
+    public AgentResult? ProviderAbortResult => Volatile.Read(ref _providerAbortResult);
+
+    /// <summary>Keeps <paramref name="result"/> when it is the run's first quota or login failure. Thread-safe: review agents run in parallel.</summary>
+    public void RecordProviderAbort(AgentResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (!result.Success && result.ErrorCategory is AgentErrorCategory.ProviderQuotaExhausted or AgentErrorCategory.PermanentAuthFailure)
+            Interlocked.CompareExchange(ref _providerAbortResult, result, null);
+    }
+
     /// <summary>AI-generated summary of what the PR changed (2-3 sentences), or null if generation failed/skipped.</summary>
     public string? CodeReviewChangeSummary { get; set; }
 

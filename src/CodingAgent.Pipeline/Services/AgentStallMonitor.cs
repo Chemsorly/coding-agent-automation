@@ -162,6 +162,8 @@ internal static class AgentStallMonitor
         if (sessionSpan is not null)
             TagSessionResult(sessionSpan, result);
 
+        run.RecordProviderAbort(result);
+
         // Accumulate session timing and count into the run's phase breakdown when a phase is known
         if (phase is not null)
         {

@@ -40,4 +40,28 @@ internal static class RunFailure
         await request.Callbacks.AddRunToHistoryAsync(run);
         return false;
     }
+
+    /// <summary>
+    /// Spec 056 DD14: ends the run Failed (InfrastructureFailure) because the provider refused further calls (quota
+    /// used up or login rejected). No label swap and no draft PR: the API pauses the credential and queues the work again.
+    /// </summary>
+    internal static Task<bool> FailForProviderAbortAsync(
+        PipelineRun run, IPipelineCallbacks callbacks, AgentErrorCategory category, string? detail)
+    {
+        var reason = category == AgentErrorCategory.PermanentAuthFailure
+            ? "The agent provider rejected the login"
+            : "The agent provider's quota is used up";
+        var text = string.IsNullOrWhiteSpace(detail) ? reason : $"{reason}: {detail}";
+
+        return FailAsync(new FailPhaseRequest(
+            run, text, PipelineStep.Failed, callbacks, CancellationToken.None)
+        {
+            FailureCategory = FailureReason.InfrastructureFailure,
+            OutputLine = $"⛔ {reason}. The run ends here and is queued again once the credential is available."
+        });
+    }
+
+    /// <summary>The provider's text of <paramref name="abort"/>, with key-shaped strings masked (it leaves the pod, req 9.4).</summary>
+    internal static string? ProviderAbortDetail(AgentResult abort) =>
+        abort.ProviderFailure?.Detail is { } detail ? SecretPatternRedactor.Redact(detail) : null;
 }

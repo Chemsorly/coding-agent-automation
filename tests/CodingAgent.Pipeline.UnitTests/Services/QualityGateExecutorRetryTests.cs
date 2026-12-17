@@ -1550,8 +1550,7 @@ public class QualityGateExecutorFailureCategoryTests
         _mockCallbacks.Verify(c => c.FinalizePullRequest(_run, true, It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    // PermanentAuthFailure reaches FinalizeDraftPrAsync through the final quality gate loop: the spec 056 DD14 guard
-    // only follows the first loop, so a first-loop failure never emits this line.
+    // ProviderMisconfigured reaches FinalizeDraftPrAsync through the final quality gate loop: only a used-up quota or a rejected login ends the run without a draft PR (spec 056 DD14).
     [Fact]
     public async Task ProviderFailure_EmitsProviderUnavailableOutputLine()
     {
@@ -1559,8 +1558,8 @@ public class QualityGateExecutorFailureCategoryTests
         SetupFixAgentResult(new AgentResult
         {
             ExitCode = 1,
-            OutputLines = ["HTTP 401: unauthorized"],
-            ErrorCategory = AgentErrorCategory.PermanentAuthFailure
+            OutputLines = ["provider refused its configuration"],
+            ErrorCategory = AgentErrorCategory.ProviderMisconfigured
         });
 
         await _executor.ProceedToQualityGatesAsync(BuildContext(CreateConfig(maxRetries: 3)), CancellationToken.None);
@@ -1574,11 +1573,9 @@ public class QualityGateExecutorFailureCategoryTests
             "a provider failure is not a quality gate exhaustion");
     }
 
-    // Requirement 3: the final quality gate loop has no DD14 guard, so every permanent provider failure reaches the flag.
+    // A misconfigured provider in the final quality gate loop still opens the draft PR; quota and login failures end the run (DD14).
     [Theory]
-    [InlineData(AgentErrorCategory.PermanentAuthFailure)]
     [InlineData(AgentErrorCategory.ProviderMisconfigured)]
-    [InlineData(AgentErrorCategory.ProviderQuotaExhausted)]
     public async Task FinalQualityGateLoop_PermanentProviderFailure_SetsFailureCategoryToInfrastructureFailure(
         AgentErrorCategory category)
     {
@@ -1591,6 +1588,28 @@ public class QualityGateExecutorFailureCategoryTests
         _run.RetryCount.Should().Be(0, "the provider failure is not a fix attempt");
         _mockCallbacks.Verify(c => c.FinalizePullRequest(_run, true, It.IsAny<CancellationToken>()), Times.Once,
             "the draft PR is still opened; only the category and the UI line change");
+    }
+
+    [Theory]
+    [InlineData(AgentErrorCategory.ProviderQuotaExhausted, "The agent provider's quota is used up: weekly usage limit")]
+    [InlineData(AgentErrorCategory.PermanentAuthFailure, "The agent provider rejected the login: weekly usage limit")]
+    public async Task FinalQualityGateLoop_QuotaOrLoginFailure_EndsTheRunFailedWithoutDraftPr_DD14(AgentErrorCategory category, string reason)
+    {
+        SetupValidatorPassesOnceThenFails();
+        SetupFixAgentResult(new AgentResult
+        {
+            ExitCode = 1,
+            OutputLines = ["provider refused the call"],
+            ErrorCategory = category,
+            ProviderFailure = new AgentProviderFailure(AgentProviderFailure.QuotaExhausted, null, "weekly usage limit")
+        });
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(CreateConfig(maxRetries: 3)), CancellationToken.None);
+
+        _mockCallbacks.Verify(c => c.FinalizePullRequest(_run, It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        _run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+        _run.FailureReason.Should().Be(reason);
+        _run.FinalLabel.Should().BeNull();
     }
 
     // The flag is set only when the loop stops: transient results that the loop waited out must not mark the run.

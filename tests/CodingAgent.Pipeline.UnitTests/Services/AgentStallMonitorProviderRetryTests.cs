@@ -241,6 +241,65 @@ public class AgentStallMonitorProviderRetryTests : IDisposable
         VerifyExecuteCalls(Times.Once());
     }
 
+    // ── Provider abort recording ──────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(AgentErrorCategory.ProviderQuotaExhausted)]
+    [InlineData(AgentErrorCategory.PermanentAuthFailure)]
+    public async Task QuotaOrLoginFailure_IsRecordedOnTheRun(AgentErrorCategory category)
+    {
+        var failure = new AgentResult { ExitCode = 1, OutputLines = ["failed"], ErrorCategory = category };
+        SetupResults(failure);
+
+        var result = await RunAsync(FreshRequest(), CreateConfig());
+
+        result.Should().BeSameAs(failure);
+        _run.ProviderAbortResult.Should().BeSameAs(failure);
+    }
+
+    [Theory]
+    [InlineData(AgentErrorCategory.ProviderMisconfigured)]
+    [InlineData(AgentErrorCategory.None)]
+    public async Task OtherResults_AreNotRecordedOnTheRun(AgentErrorCategory category)
+    {
+        var failure = new AgentResult { ExitCode = 1, OutputLines = ["failed"], ErrorCategory = category };
+        SetupResults(failure);
+
+        var result = await RunAsync(FreshRequest(), CreateConfig());
+
+        result.Should().BeSameAs(failure);
+        _run.ProviderAbortResult.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(AgentErrorCategory.ProviderQuotaExhausted)]
+    [InlineData(AgentErrorCategory.PermanentAuthFailure)]
+    public async Task SuccessfulResult_WithQuotaOrLoginCategory_IsNotRecordedOnTheRun(AgentErrorCategory category)
+    {
+        var succeeded = new AgentResult { ExitCode = 0, OutputLines = [], ErrorCategory = category };
+        SetupResults(succeeded);
+
+        var result = await RunAsync(FreshRequest(), CreateConfig());
+
+        result.Should().BeSameAs(succeeded);
+        _run.ProviderAbortResult.Should().BeNull("only a failed result is a provider abort");
+    }
+
+    [Fact]
+    public async Task SecondProviderAbort_KeepsTheFirst()
+    {
+        var first = new AgentResult { ExitCode = 1, OutputLines = ["first"], ErrorCategory = AgentErrorCategory.ProviderQuotaExhausted };
+        var second = new AgentResult { ExitCode = 1, OutputLines = ["second"], ErrorCategory = AgentErrorCategory.ProviderQuotaExhausted };
+        SetupResults(first, second);
+
+        var firstResult = await RunAsync(FreshRequest(), CreateConfig());
+        var secondResult = await RunAsync(FreshRequest(), CreateConfig());
+
+        firstResult.Should().BeSameAs(first);
+        secondResult.Should().BeSameAs(second);
+        _run.ProviderAbortResult.Should().BeSameAs(first);
+    }
+
     [Fact]
     public async Task ThrownException_IsNotRetried()
     {
