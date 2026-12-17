@@ -795,7 +795,7 @@ internal sealed class CiPollingCoordinator
         return new CiPollOutcome(pollResult, localRetry, lastEx);
     }
 
-    private GateResult BuildInfraPollFailureGate(Exception? lastEx)
+    private static GateResult BuildInfraPollFailureGate(Exception? lastEx)
     {
         var errorGate = BuildCiErrorGateResult(
             PostPrCiPrefix, "CI status unavailable — " + lastEx!.Message);
