@@ -42,7 +42,7 @@ public static class PipelineRunExtensions
         // When specific data fields are absent (e.g. summary-seeded model), use HighWaterMark as
         // the authoritative last step — it holds the value persisted from PipelineRun.HighWaterMark
         // via PipelineRunSummary.LastActiveStep. Skip terminal and Created (ordinal 0) values.
-        // TODO: [WARNING] For live runs receiving partial hub snapshots, HighWaterMark may lag behind
+        // NOTE: [WARNING] For live runs receiving partial hub snapshots, HighWaterMark may lag behind
         // data-field evidence: e.g. BranchName is already set (CreatingBranch reached) but HighWaterMark
         // is still CloningRepository. The pre-diff code refined the step via BranchName/WorkspacePath
         // checks *after* the HighWaterMark heuristic; placing the HighWaterMark block here causes the

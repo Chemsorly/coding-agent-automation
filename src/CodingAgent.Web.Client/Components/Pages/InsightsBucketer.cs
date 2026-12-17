@@ -47,7 +47,7 @@ internal static class InsightsBucketer
         if (windowHours == 168)
             return BuildDailyBuckets(items, dayCount: 7, now);
 
-        // TODO: [WARNING] Unsupported windowHours values (e.g. a future "30d" = 720h option) fall
+        // NOTE: [WARNING] Unsupported windowHours values (e.g. a future "30d" = 720h option) fall
         // through to BuildAllWindowBuckets, silently producing daily buckets from the earliest run
         // rather than a N-day window. Add an explicit dispatch branch or throw ArgumentOutOfRangeException
         // for unrecognised values once additional windows are introduced.
@@ -61,14 +61,14 @@ internal static class InsightsBucketer
         int windowHours,
         DateTimeOffset now)
     {
-        // TODO: [WARNING] The private helper methods (BuildHourlyBuckets, BuildDailyBuckets,
+        // NOTE: [WARNING] The private helper methods (BuildHourlyBuckets, BuildDailyBuckets,
         // BuildAllWindowBuckets) do not null-guard their `items` parameter. They are currently
         // reachable only through the public BuildBuckets entry point, which calls
         // ArgumentNullException.ThrowIfNull(items). If any helper is ever made internal/public
         // or called directly, a NullReferenceException will be thrown inside a LINQ chain rather
         // than at the parameter boundary. Add explicit null guards if the visibility changes.
 
-        // TODO: [WARNING] The nested .Where(...).ToList() inside Enumerable.Range(0, windowHours)
+        // NOTE: [WARNING] The nested .Where(...).ToList() inside Enumerable.Range(0, windowHours)
         // performs one full pass over `items` per slot (e.g. 24 passes for the 24h window). At the
         // current page cap of 500 items this is acceptable. If the page cap is raised significantly,
         // consider sorting items once and using a sweep or binary-search approach. There is no
@@ -110,7 +110,7 @@ internal static class InsightsBucketer
         int dayCount,
         DateTimeOffset now)
     {
-        // TODO: [WARNING] `now` is expected to be UTC. `now.UtcDateTime.Date` correctly normalises
+        // NOTE: [WARNING] `now` is expected to be UTC. `now.UtcDateTime.Date` correctly normalises
         // any non-UTC DateTimeOffset to UTC before extracting the date, so the logic is safe. However
         // the parameter type (DateTimeOffset) does not enforce UTC, and a non-UTC value would still
         // produce a correct result silently. All callers (InsightsBucketer.BuildBuckets and

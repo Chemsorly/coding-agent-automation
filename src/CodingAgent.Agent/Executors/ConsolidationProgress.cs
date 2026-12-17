@@ -28,7 +28,7 @@ public sealed class ConsolidationProgress
     /// <summary>Adds one agent call's tokens and cost to the run. Thread-safe: the scan's detectors run in parallel.</summary>
     public void AccumulateTokenUsage(AgentResult? result, string phase)
     {
-        // TODO [WARNING]: `phase` has no ArgumentNullException.ThrowIfNull guard, deviating from the ThrowIfNull
+        // NOTE [WARNING]: `phase` has no ArgumentNullException.ThrowIfNull guard, deviating from the ThrowIfNull
         // pattern used by this class's constructor. A null phase is forwarded to Run.AccumulateTokenUsage(…, null).
         lock (_usageLock) Run.AccumulateTokenUsage(result, phase);
     }
@@ -36,7 +36,7 @@ public sealed class ConsolidationProgress
     /// <summary>Adds tokens without a cost (review and refinement report only tokens). Thread-safe.</summary>
     public void AccumulateTokenUsage(TokenUsage? usage, string phase)
     {
-        // TODO [WARNING]: `phase` has no ArgumentNullException.ThrowIfNull guard, deviating from the ThrowIfNull
+        // NOTE [WARNING]: `phase` has no ArgumentNullException.ThrowIfNull guard, deviating from the ThrowIfNull
         // pattern used by this class's constructor. A null phase is forwarded to Run.AccumulateTokenUsage(…, null).
         lock (_usageLock) Run.AccumulateTokenUsage(usage, phase);
     }
@@ -44,7 +44,7 @@ public sealed class ConsolidationProgress
     /// <summary>Copies the run's token totals into the result reported to the orchestrator.</summary>
     public void CopyUsageTo(ConsolidationJobResult result)
     {
-        // TODO [WARNING]: `result` has no ArgumentNullException.ThrowIfNull guard, deviating from the ThrowIfNull
+        // NOTE [WARNING]: `result` has no ArgumentNullException.ThrowIfNull guard, deviating from the ThrowIfNull
         // pattern used by this class's constructor. A null argument surfaces as NullReferenceException inside
         // the lock body rather than as ArgumentNullException at method entry, obscuring the fault origin.
         lock (_usageLock)

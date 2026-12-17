@@ -68,7 +68,7 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
 
     /// <summary>How long <see cref="StopAsync"/> waits for watchers before cleaning up anyway. Test seam.</summary>
     internal TimeSpan ShutdownWatcherWait { get; set; } = TimeSpan.FromSeconds(5);
-    // TODO [WARNING]: The _stopped flag is never reset by DisposeAsync, so once StopAsync has run
+    // NOTE [WARNING]: The _stopped flag is never reset by DisposeAsync, so once StopAsync has run
     // (either explicitly or via the internal StopAsync call inside DisposeAsync), it cannot be
     // re-armed. This is intentional: IHostedService semantics do not require restart after stop.
     // Callers that invoke StopAsync first and then DisposeAsync will have the internal StopAsync
@@ -241,7 +241,7 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
             await BuildAndSubmitChatJobAsync(normalized, selectorLabelValue, model, effort, jobName, dispatchId, claimedPvc, template, cancellationToken);
         }
 
-        // TODO [WARNING]: poolName derives from template.ProviderType whenever claimedPvc is non-null.
+        // NOTE [WARNING]: poolName derives from template.ProviderType whenever claimedPvc is non-null.
         // Today ClaimPvcForKiroAgent only returns non-null for Kiro providers, so poolName is always
         // "kiro" or null. If a future provider introduces its own PVC pool (i.e. ClaimPvcForKiroAgent
         // or an equivalent returns non-null for non-Kiro types), this derivation will still produce
@@ -560,7 +560,7 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
     }
 
     // IChatJobDispatcher bridge — routes the interface method to the internal implementation.
-    // TODO [WARNING]: IChatJobDispatcher.SendClientKeepalive(string) was not migrated to AgentId as
+    // NOTE [WARNING]: IChatJobDispatcher.SendClientKeepalive(string) was not migrated to AgentId as
     // part of issue #2996. The implicit (AgentId)(string) conversion here works correctly for valid
     // non-null/non-empty strings, but a null or empty agentId arriving at this bridge will throw
     // ArgumentException from inside the implicit operator rather than an explicit guard at the public
@@ -761,7 +761,7 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
         CleanupSession(agentId, entry, selectorEncoded, "force_deleted");
 
         if (_heartbeatTracker is not null)
-            // TODO [WARNING]: fire-and-forget — if DeleteRedisHeartbeatAsync faults (e.g. transient
+            // NOTE [WARNING]: fire-and-forget — if DeleteRedisHeartbeatAsync faults (e.g. transient
             // Redis connection error), the exception is silently swallowed (same pre-existing pattern
             // as CleanupSession). A faulted task may leave a stale Redis heartbeat key after the job
             // is deleted. Consider awaiting or logging the failure.

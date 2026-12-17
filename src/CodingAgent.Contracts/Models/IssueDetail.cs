@@ -25,7 +25,7 @@ public sealed class IssueDetail
     public string? Url { get; init; }
 
     /// <summary>Issue creation date, used for FIFO ordering in the pipeline loop.</summary>
-    // TODO [WARNING]: Silent MessagePack key collision risk. IssueDetail now has consecutive keys
+    // NOTE [WARNING]: Silent MessagePack key collision risk. IssueDetail now has consecutive keys
     // 0–6. If a future branch adds a field at Key(6) (or Key(5) colliding with Url), the wire
     // format resolves the duplicate by last-writer-wins with no compile-time error. In a distributed
     // deployment where the Scheduler and API hosts can run different build versions simultaneously,

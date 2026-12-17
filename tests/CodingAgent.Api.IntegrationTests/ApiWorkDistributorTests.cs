@@ -8,6 +8,8 @@ using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Moq;
 using Xunit;
 
 namespace CodingAgent.Api.IntegrationTests;
@@ -92,6 +94,37 @@ public sealed class ApiWorkDistributorTests(ApiWebApplicationFactory factory)
         var second = await Distributor.DistributeAsync(Request(issue), CancellationToken.None);
 
         second.Should().BeEquivalentTo(new DistributionResult(true, null, null, Queued: true, AlreadyExists: true));
+    }
+
+    [Fact]
+    public async Task Distribute_WithEnabledInformationLogger_LogsEnqueueAndAlreadyQueued()
+    {
+        // Both LogInformation calls are wrapped in `if (logger.IsEnabled(LogLevel.Information))`.
+        // The API test host logs at Warning, so this test builds the distributor with an enabled
+        // logger to execute the two guarded bodies.
+        factory.SeedDefaultRoute();
+        var logger = new Mock<ILogger<ApiWorkDistributor>>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        var distributor = new ApiWorkDistributor(
+            factory.Services.GetRequiredService<WorkItemStore>(),
+            factory.Services.GetRequiredService<WorkItemStatusTransitionService>(),
+            logger.Object);
+        var issue = $"dist-log-{Guid.NewGuid():N}";
+
+        var first = await distributor.DistributeAsync(Request(issue), CancellationToken.None);
+        var second = await distributor.DistributeAsync(Request(issue), CancellationToken.None);
+
+        first.Success.Should().BeTrue();
+        second.AlreadyExists.Should().BeTrue();
+        logger.Verify(
+            l => l.Log(
+                LogLevel.Information,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Exactly(2),
+            "one log for the enqueue and one for the already-queued outcome");
     }
 
     [Fact]

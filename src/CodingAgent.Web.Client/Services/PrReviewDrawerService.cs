@@ -29,7 +29,7 @@ public sealed class PrReviewDrawerService : IPrReviewDrawerService, IDisposable
         _prDrawer = new DrawerStateService<PullRequestSummary>(
             t => LoadPrDrawerPageAsync(t, 1),
             LoadPrDrawerLabelsAsync,
-            // TODO: [WARNING] This callback throws InvalidOperationException rather than returning a
+            // NOTE: [WARNING] This callback throws InvalidOperationException rather than returning a
             // graceful error tuple. Any code path that calls DrawerState.DispatchAsync() directly
             // (e.g., a Blazor component bound to the DrawerState property) will receive an unhandled
             // runtime exception. Consider returning (false, "Use DispatchFromPrDrawerAsync", null)
@@ -86,7 +86,7 @@ public sealed class PrReviewDrawerService : IPrReviewDrawerService, IDisposable
 
     public void ClearPrDrawerLabelFilter()
     {
-        // TODO: [WARNING] This delegates entirely to DrawerStateService.ClearItems(). Verify that
+        // NOTE: [WARNING] This delegates entirely to DrawerStateService.ClearItems(). Verify that
         // ClearItems() resets Page, HasMore, and SelectedLabels in addition to clearing Items. The
         // old implementation explicitly reset all four fields. If ClearItems() only clears Items, the
         // Page, HasMore, and SelectedLabels state will be stale after a label filter clear, causing

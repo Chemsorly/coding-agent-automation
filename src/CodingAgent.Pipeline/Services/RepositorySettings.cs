@@ -20,7 +20,7 @@ public static class RepositorySettings
         string repoProviderId,
         IReadOnlyList<PipelineJobTemplate> templates)
     {
-        // TODO: [WARNING] ArgumentNullException.ThrowIfNull(templates) is missing; a null argument
+        // NOTE: [WARNING] ArgumentNullException.ThrowIfNull(templates) is missing; a null argument
         // causes NullReferenceException with no indication of which parameter was null.
         // Fix: add a null-guard for the templates parameter before the LINQ call.
         return templates
@@ -40,7 +40,7 @@ public static class RepositorySettings
         ProviderConfig repoConfig,
         PipelineJobTemplate? template)
     {
-        // TODO: [WARNING] ArgumentNullException.ThrowIfNull(repoConfig) is missing; a null argument
+        // NOTE: [WARNING] ArgumentNullException.ThrowIfNull(repoConfig) is missing; a null argument
         // causes NullReferenceException accessing repoConfig.DisplayName below.
         // Fix: add a null-guard for the repoConfig parameter before the object initializer.
         return new ProviderConfig

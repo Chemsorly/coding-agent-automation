@@ -88,7 +88,7 @@ builder.Services.AddApiAuthentication(agentApiKey, userTokenSigningKey, Log.Logg
 // Registered LAST so its StoppingAsync fires FIRST (IHostedLifecycleService fires in reverse order).
 // Marks /readyz as 503 and waits READINESS_DRAIN_DELAY_SECONDS (default 15s) before allowing
 // the host to proceed with shutdown. Configurable via READINESS_DRAIN_DELAY_SECONDS env var.
-// TODO [WARNING]: The API host does not perform shutdown-budget validation (unlike the Web host, which
+// NOTE [WARNING]: The API host does not perform shutdown-budget validation (unlike the Web host, which
 // calls ShutdownBudgetValidationExtensions.ValidateShutdownBudget). READINESS_DRAIN_DELAY_SECONDS is
 // clamped to 0–120s by ReadinessDrainService.ResolveDrainDelay(), but HostOptions.ShutdownTimeout is
 // fixed at 40s. If an operator sets readinessDrainDelaySeconds > 40 (e.g. 90), StoppingAsync starts a

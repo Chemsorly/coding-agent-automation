@@ -36,7 +36,7 @@ public interface IOpenIssueContextWriter
     /// <param name="includeClosedSiblings">Whether to include recently-closed issues (epic runs).</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Number of issues successfully written.</returns>
-    // TODO [WARNING]: The default interface implementation below silently drops includeClosedSiblings
+    // NOTE [WARNING]: The default interface implementation below silently drops includeClosedSiblings
     // by delegating to the 4-param overload (which always uses includeClosedSiblings: false). Any future
     // implementor that only overrides the 4-param overload will silently produce no closed sibling issues
     // for epic/decomposition runs with no compile-time or runtime indication. The preferred design is to

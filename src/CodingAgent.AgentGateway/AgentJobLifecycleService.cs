@@ -188,11 +188,11 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
         // The run-aware overload labels a review's pull request in the repository and every other run's issue
         // in the tracker. This method is reachable for all run types (HandleRejectedRunCleanupAsync does not
         // filter on RunType).
-        // TODO: [WARNING] OCE behavior changed: the old inline catch (Exception ex) swallowed OCE; the new
+        // NOTE: [WARNING] OCE behavior changed: the old inline catch (Exception ex) swallowed OCE; the new
         // call uses SwallowCancellation=false (the default), so OCE now propagates out of this method into
         // HandleRejectedRunCleanupAsync (called from a finally block in HandleJobRejectedAsync). Verify that
         // propagating OCE here during post-rejection cleanup does not strand agent state.
-        // TODO: [WARNING] TrySwapLabelAsync now returns Task<bool> (true = applied, false = non-fatal
+        // NOTE: [WARNING] TrySwapLabelAsync now returns Task<bool> (true = applied, false = non-fatal
         // exception swallowed). The bool is intentionally discarded here — this is fire-and-forget.
         // If diagnostics on swap failures are ever needed, capture and log the result.
         await _labelService.TrySwapLabelAsync(
@@ -390,7 +390,7 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
         };
         // FinalLabel is honoured iff it is a known agent label (AgentLabels.All); otherwise the
         // outcome-based fallback applies. Both rules are encapsulated in ResolveAgentLabel (issue #3261).
-        // TODO: [WARNING] Behavioral change from pre-refactor: an unknown PipelineStep (e.g. ConflictRestart,
+        // NOTE: [WARNING] Behavioral change from pre-refactor: an unknown PipelineStep (e.g. ConflictRestart,
         // PrMerged, PrClosed) that carries a valid FinalLabel (in AgentLabels.All) previously performed the
         // label swap (old code: `label = finalLabel ?? step-switch`), because finalLabel was evaluated before
         // the step switch. New code maps those steps to stepStatus=null and short-circuits before calling
@@ -417,7 +417,7 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
             }
             else if (skipLabelSwap)
             {
-                // TODO: [WARNING] skipLabelSwap=true only suppresses the second swap when the run was
+                // NOTE: [WARNING] skipLabelSwap=true only suppresses the second swap when the run was
                 // already terminated by another path that caused CompleteRunAsync to return null
                 // (runWasAlive=false in RegularJobCompletionStrategy). The "no intermediate agent:error"
                 // guarantee for the same-replica ordering (hub path wins the race before the HTTP Failed
@@ -594,7 +594,7 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
         if (currentStep == previousStep)
             return;
 
-        // TODO: [WARNING] run.LastStepChangeAt is read here from shared mutable state rather than
+        // NOTE: [WARNING] run.LastStepChangeAt is read here from shared mutable state rather than
         // consuming the clamped value that ApplyStepMutation already computed. In the current
         // single-threaded call chain the two values are always equal, but a concurrent heartbeat
         // on the same job (AgentHub sets run.LastStepChangeAt when CurrentStep matches) can

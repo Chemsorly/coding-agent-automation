@@ -67,10 +67,11 @@ internal static class OidcRegistration
             context.Properties.ExpiresUtc = expiresAt;
             context.Properties.AllowRefresh = false;
             // Log the opaque subject, not the username: the username can fall back to the email address.
-            logger.LogInformation(
-                "Login succeeded for subject '{Subject}' ({IdentitySource}) from {ClientIp} with {GroupCount} groups",
-                LogSanitizer.SanitizeForLog(result.Subject), IdentitySources.Oidc,
-                context.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown", result.GroupCount);
+            if (logger.IsEnabled(LogLevel.Information))
+                logger.LogInformation(
+                    "Login succeeded for subject '{Subject}' ({IdentitySource}) from {ClientIp} with {GroupCount} groups",
+                    LogSanitizer.SanitizeForLog(result.Subject), IdentitySources.Oidc,
+                    context.HttpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown", result.GroupCount);
             return Task.CompletedTask;
         };
 

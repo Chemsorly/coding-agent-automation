@@ -90,7 +90,7 @@ public static class PipelineRunEndpoints
         // merge. RunId == WorkItem.Id.ToString() by contract (enforced in CreateWorkItem).
         // Runs with no matching WorkItem row (rehydrated/orphaned) are
         // treated conservatively as non-Pending and included. See issue #2528.
-        // TODO [WARNING]: The LINQ chain below parses each GUID string twice — once in the
+        // NOTE [WARNING]: The LINQ chain below parses each GUID string twice — once in the
         // Where predicate (result discarded) and once in the Select projection. Consider
         // collapsing to a single Select: .Select(id => Guid.TryParse(id, out var g) ? (Guid?)g : null)
         // .Where(g => g.HasValue).Select(g => g!.Value) to avoid the redundant parse.

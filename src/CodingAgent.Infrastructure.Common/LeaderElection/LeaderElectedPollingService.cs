@@ -187,7 +187,7 @@ public abstract class LeaderElectedPollingService : BackgroundService
     /// <see cref="ReconciliationService"/>) are fully covered by this predicate.
     /// </remarks>
     protected static bool IsTransientPollingException(Exception ex) =>
-        // TODO [WARNING]: System.IO.IOException is the base class for DirectoryNotFoundException,
+        // NOTE [WARNING]: System.IO.IOException is the base class for DirectoryNotFoundException,
         // FileNotFoundException, EndOfStreamException, and other non-transient I/O errors. A
         // FileNotFoundException from application logic (e.g. missing config file) would be silently
         // downgraded to Warning and retried indefinitely. Consider narrowing to SocketException

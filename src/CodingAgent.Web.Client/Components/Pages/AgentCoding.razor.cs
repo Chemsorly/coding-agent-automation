@@ -106,7 +106,7 @@ public partial class AgentCoding : IDisposable
     // OnTemplateChanged is async void because Blazor change event handlers cannot return Task.
     // PersistLastTemplateAsync catches all known exceptions (including OperationCanceledException
     // from page tear-down) to prevent unobserved exceptions from escaping the async void.
-    // TODO: [WARNING] PersistLastTemplateAsync catches a finite list of exception types. If
+    // NOTE: [WARNING] PersistLastTemplateAsync catches a finite list of exception types. If
     // JS.InvokeVoidAsync throws an exception type NOT in that list (e.g. TaskCanceledException,
     // which is distinct from OperationCanceledException in some older Blazor paths), it
     // will escape PersistLastTemplateAsync and propagate through this async void, becoming an

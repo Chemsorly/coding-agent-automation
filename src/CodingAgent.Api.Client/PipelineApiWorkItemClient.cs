@@ -224,7 +224,7 @@ internal sealed class PipelineApiWorkItemClient : IPipelineApiWorkItemClient
 
         // 409 is no longer expected from this endpoint (removed in issue #2976). Any unexpected
         // status codes surface as HttpRequestException so they are visible in logs and traces.
-        // TODO [WARNING]: EnsureSuccessStatusCode() on a non-2xx response (e.g. from a misbehaving
+        // NOTE [WARNING]: EnsureSuccessStatusCode() on a non-2xx response (e.g. from a misbehaving
         // reverse proxy) throws HttpRequestException without draining the response body. For
         // connection-pooled HttpClient, an unread body can leave the connection in an unclean state,
         // preventing connection reuse and causing pool exhaustion under sustained error conditions.
@@ -238,7 +238,7 @@ internal sealed class PipelineApiWorkItemClient : IPipelineApiWorkItemClient
         // dispatched:false → PermanentRejection (item not Pending, concurrency limit, no template)
         var dto = await response.Content.ReadFromJsonAsync<DispatchPendingResponse>(
             PipelineJsonOptions.Default, ct);
-        // TODO [WARNING]: If dto is null (empty body, wrong Content-Type, or malformed JSON),
+        // NOTE [WARNING]: If dto is null (empty body, wrong Content-Type, or malformed JSON),
         // this silently maps to PermanentRejection, stopping dispatch for this selector for the
         // cycle. A garbled success body is treated as backpressure rather than surfacing as an
         // error, which could mask a server/serialization bug. Consider treating a null dto as

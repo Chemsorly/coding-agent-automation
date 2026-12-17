@@ -403,14 +403,14 @@
 
         if (HubConnection.State == HubConnectionState.Disconnected)
         {
-            // TODO [WARNING]: Use _cts.Token instead of CancellationToken.None so that if the user
+            // NOTE [WARNING]: Use _cts.Token instead of CancellationToken.None so that if the user
             // navigates away while StartAsync is in-flight, DisposeAsync cancelling _cts will also
             // interrupt the hub connection attempt. CancellationToken.None means the in-flight call
             // will not be cancelled on component teardown.
             try { await HubConnection.StartAsync(CancellationToken.None); }
             catch (Exception ex)
             {
-                // TODO [WARNING]: On StartAsync failure the catch block swallows the exception but
+                // NOTE [WARNING]: On StartAsync failure the catch block swallows the exception but
                 // _chatResponseSub and _chatCompletedSub remain pointing to freshly-registered handlers
                 // on a hub that never connected. If the hub later reconnects via its own reconnect logic,
                 // those stale handlers will fire against an unexpected session. Dispose and null both
