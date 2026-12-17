@@ -78,7 +78,8 @@ public sealed class SsrfGuard
 
     /// <summary>
     /// Returns <c>true</c> if the IPv4 address bytes fall within a blocked range:
-    /// 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, or 169.254.0.0/16 (link-local/cloud metadata).
+    /// 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16 (link-local/cloud metadata),
+    /// 0.0.0.0/8 ("this network"), or 100.64.0.0/10 (carrier-grade NAT, RFC 6598).
     /// </summary>
     private static bool IsBlockedIpv4(byte[] bytes)
     {
@@ -98,17 +99,25 @@ public sealed class SsrfGuard
         if (bytes[0] == 169 && bytes[1] == 254)
             return true;
 
+        // 0.0.0.0/8 ("this network")
+        if (bytes[0] == 0)
+            return true;
+
+        // 100.64.0.0/10 (carrier-grade NAT, RFC 6598)
+        if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127)
+            return true;
+
         return false;
     }
 
     /// <summary>
     /// Returns <c>true</c> if the IPv6 address bytes fall within a blocked range:
-    /// fe80::/10 (IPv6 link-local).
+    /// fe80::/10 (IPv6 link-local) or fc00::/7 (IPv6 unique local).
     /// </summary>
     private static bool IsBlockedIpv6(byte[] bytes)
     {
-        // fe80::/10 (IPv6 link-local)
-        return bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80;
+        // fe80::/10 (IPv6 link-local) or fc00::/7 (IPv6 unique local)
+        return (bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80) || (bytes[0] & 0xFE) == 0xFC;
     }
 
     /// <summary>

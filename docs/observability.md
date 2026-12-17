@@ -101,6 +101,8 @@ Recorded by the API when an agent reports a step, a quality gate result, a pipel
 | `label_swap_remove_exhausted_total` | Counter | `label`, `identifier` | API, Scheduler | Label swaps that could not remove the old `agent:*` label after 3 attempts (dual-label state) |
 | `github.api.requests` | Counter | `operation`, `outcome` | API, Scheduler, Job Controller | GitHub API attempts, retries included. `outcome`: `success`, `not_found`, `rate_limited`, `error` |
 | `github.rate_limit.remaining` | ObservableGauge | `resource` (`core`, `graphql`) | API, Scheduler, Job Controller | Remaining rate-limit quota; only emitted after the process made a GitHub call |
+| `pipeline.notifications.deliveries` | Counter | `event`, `target`, `scope`, `outcome` | API | One per notification delivery to one destination, at its end (spec 059). `event`: the seven event keys and `test`; `target`: `teams`, `discord`; `scope`: `global`, `project`; `outcome`: `delivered`, `failed`, `rejected`, `rate_limited` |
+| `pipeline.notifications.dropped` | Counter | `event`, `reason` | API | Notifications not sent: `queue_full` (the replica's queue of 500 was full) or `shutdown` (queued or being sent when the API stopped) |
 
 ### Agent connections and hub metrics
 
@@ -422,6 +424,8 @@ They are dropped at two points:
 
 `OnEnd` also renames kept outbound HTTP spans from the bare method to `"{METHOD} {host}"` (e.g. `"GET api.github.com"`): host-level detail without path cardinality.
 
+Notification webhook requests (spec 059) are dropped for another reason: the client span's `url.full` would carry the webhook token. `FilterHttpClientRequest` drops every request that carries `NotificationHttp.Marker` when its span starts; the `Notification.Deliver` span (see [API Spans](#api-spans)) records the result.
+
 Custom spans come from the `CodingAgent.Pipeline` ActivitySource.
 
 ### Web UI Requests
@@ -513,6 +517,7 @@ The Scheduler emits spans only when actual work occurs — idle ticks produce no
 | `TokenVending.GenerateToken` | — | `TokenVendingService` — GitHub App installation token minted for an agent |
 | `Chat.Dispatch` | `agent_selector`, `dispatch_id`, `job_name`, `model`, `effort`, `provider_type`; the agent limit attributes below when refused | `ChatJobDispatcher.DispatchChatPodAsync` — chat pod start. Status Error `Agent limit reached` or `Agent count unavailable` when the launch is refused |
 | `Chat.Terminate` | `agent_id` | `ChatJobDispatcher.TerminateChatSessionAsync` — chat pod stop |
+| `Notification.Deliver` | `notification.event`, `notification.target`, `notification.scope`, `notification.destination`, `notification.outcome`, `notification.attempts`, `http.response.status_code`; `pipeline.project_name` for project events | `NotificationDeliveryService` — one per delivery to one destination, parented to the trace that published the event; status Error unless delivered |
 
 The API has no span of its own around dispatch. When a work item is held by an agent limit, the ASP.NET Core server span of `POST /api/work-items/{id}/dispatch` gets these attributes; `Chat.Dispatch` gets them when a chat is refused by a Helm limit:
 
