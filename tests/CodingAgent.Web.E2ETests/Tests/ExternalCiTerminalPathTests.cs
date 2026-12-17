@@ -289,7 +289,9 @@ public sealed class ExternalCiTerminalPathTests : HeadlessE2ETestBase
         const string issueId = "7503";
         var ci = Fixture.FakeProviders.PipelineProvider;
         await ArrangeRunAsync(issueId);
-        ci.EnqueueFailure("unit", 42, "error CS1002: ; expected\nTemporary failure in name resolution").EnqueuePass();
+        ci.EnqueueFailure("unit", 42, "error CS1002: ; expected\nTemporary failure in name resolution")
+            .EnqueueFailure("unit", 42, "error CS1002: ; expected\nTemporary failure in name resolution")
+            .EnqueuePass();
 
         var (_, payload) = await RunWorkerAsync(issueId, WorkItemStatus.Succeeded);
 

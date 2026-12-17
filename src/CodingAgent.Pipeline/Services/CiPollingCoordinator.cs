@@ -338,7 +338,8 @@ internal sealed class CiPollingCoordinator
         {
             GateName = "External CI",
             Passed = ciPassed,
-            Details = details
+            Details = details,
+            FromCompletedCiRun = ciPassed ? null : true
         };
 
         callbacks.EmitOutputLine(ciPassed
