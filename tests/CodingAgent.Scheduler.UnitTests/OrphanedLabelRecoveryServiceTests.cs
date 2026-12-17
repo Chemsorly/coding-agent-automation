@@ -2734,6 +2734,362 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
         await service.StopAsync(CancellationToken.None);
     }
 
+    // ── Sweep: pull request review label recovery ──────────────────────────
+
+    [Fact]
+    public async Task Sweep_PullRequestWithInProgressAndNoActiveReview_LatestSucceeded_GetsDone()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        SetupLatestOutcome("repo-1", "77", WorkItemStatus.Succeeded);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyPullRequestSwap("repo-1", "77", AgentLabels.Done,
+            "Succeeded review work item with no FinalLabel must swap the PR to agent:done");
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestWithInProgressAndNoWorkItem_GetsError()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        _mockWorkItemClient
+            .Setup(w => w.GetLatestOutcomeAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "77"),
+                It.Is<ProviderConfigId>(p => p.Value == "repo-1"),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((WorkItemLatestOutcome?)null);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyPullRequestSwap("repo-1", "77", AgentLabels.Error,
+            "a PR with no review work item must swap to agent:error");
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestWithAnActiveReview_IsLeftAlone()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        var repoProvider = SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        _mockWorkItemClient
+            .Setup(w => w.IsIssueDistributedAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "77"),
+                It.Is<ProviderConfigId>(p => p.Value == "repo-1"),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyPullRequestListing(repoProvider);
+        _mockWorkItemClient.Verify(
+            w => w.IsIssueDistributedAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "77"),
+                It.Is<ProviderConfigId>(p => p.Value == "repo-1"),
+                It.IsAny<CancellationToken>()),
+            Times.Once,
+            "the active-review check must run for the scanned PR");
+        VerifyNoPullRequestSwap("a PR with an active review work item must be left alone");
+    }
+
+    [Fact]
+    public async Task Sweep_RepositoryWithoutConfig_DoesNotCreateAProvider()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyRepositoryConfigLookup();
+        _mockProviderFactory.Verify(
+            f => f.CreateRepositoryProvider(It.IsAny<ProviderConfig>()),
+            Times.Never,
+            "a repository provider without config must not be created");
+        VerifyNoPullRequestSwap("a repository provider without config must not be scanned");
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestWithTerminalLabel_IsLeftAlone()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        var repoProvider = SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false,
+            BuildPullRequest("77", [AgentLabels.InProgress, AgentLabels.Done])));
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyPullRequestListing(repoProvider);
+        VerifyNoPullRequestSwap("a PR that already carries a terminal label must be left alone");
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestBeingProcessed_IsLeftAlone()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        var repoProvider = SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        _mockRunService
+            .Setup(r => r.IsIssueBeingProcessed(
+                It.Is<IssueIdentifier>(i => i.Value == "77"),
+                It.Is<ProviderConfigId>(p => p.Value == "repo-1")))
+            .Returns(true);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyPullRequestListing(repoProvider);
+        VerifyNoPullRequestSwap("a PR with an active in-memory review run must be left alone");
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestRecentlyCompleted_IsLeftAlone()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        var repoProvider = SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        _mockRunService
+            .Setup(r => r.WasRecentlyCompleted(
+                It.Is<IssueIdentifier>(i => i.Value == "77"),
+                It.Is<ProviderConfigId>(p => p.Value == "repo-1")))
+            .Returns(true);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyPullRequestListing(repoProvider);
+        VerifyNoPullRequestSwap("a PR whose review completed recently must be left alone");
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestWhereIsDistributedThrows_IsSkipped()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider(
+            "repo-1",
+            PullRequestPage(1, hasMore: false, BuildPullRequest("77"), BuildPullRequest("78")));
+        SetupLatestOutcome("repo-1", "78", WorkItemStatus.Succeeded);
+        _mockWorkItemClient
+            .Setup(w => w.IsIssueDistributedAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "77"),
+                It.Is<ProviderConfigId>(p => p.Value == "repo-1"),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("transient"));
+
+        var act = () => CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+        VerifyNoPullRequestSwapFor("repo-1", "77", "a failed IsIssueDistributed check must not swap the failing PR");
+        VerifyPullRequestSwap("repo-1", "78", AgentLabels.Done,
+            "a failed IsIssueDistributed check must skip only the failing PR");
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestWhereGetLatestOutcomeThrows_IsSkipped()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider(
+            "repo-1",
+            PullRequestPage(1, hasMore: false, BuildPullRequest("77"), BuildPullRequest("78")));
+        SetupLatestOutcome("repo-1", "78", WorkItemStatus.Succeeded);
+        _mockWorkItemClient
+            .Setup(w => w.GetLatestOutcomeAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "77"),
+                It.Is<ProviderConfigId>(p => p.Value == "repo-1"),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("transient"));
+
+        var act = () => CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+        VerifyNoPullRequestSwapFor("repo-1", "77", "a failed latest-outcome check must not swap the failing PR");
+        VerifyPullRequestSwap("repo-1", "78", AgentLabels.Done,
+            "a failed latest-outcome check must skip only the failing PR");
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestWhereIsDistributedCancelled_PropagatesCancellation()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        _mockWorkItemClient
+            .Setup(w => w.IsIssueDistributedAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "77"),
+                It.Is<ProviderConfigId>(p => p.Value == "repo-1"),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        var act = () => CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestWhereGetLatestOutcomeCancelled_PropagatesCancellation()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        _mockWorkItemClient
+            .Setup(w => w.GetLatestOutcomeAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "77"),
+                It.Is<ProviderConfigId>(p => p.Value == "repo-1"),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        var act = () => CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestLatestSucceededWithFinalLabel_GetsFinalLabel()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        SetupLatestOutcome("repo-1", "77", WorkItemStatus.Succeeded, AgentLabels.Next);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyPullRequestSwap("repo-1", "77", AgentLabels.Next);
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestLatestFailed_GetsError()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        SetupLatestOutcome("repo-1", "77", WorkItemStatus.Failed, AgentLabels.Next);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyPullRequestSwap("repo-1", "77", AgentLabels.Error,
+            "a Failed review work item must swap the PR to agent:error");
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestsPaged_FiltersInProgressAndScansAllPages()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        var repoProvider = SetupRepositoryProvider(
+            "repo-1",
+            PullRequestPage(1, hasMore: true, BuildPullRequest("77")),
+            PullRequestPage(2, hasMore: false, BuildPullRequest("78")));
+        SetupLatestOutcomeAnyIdentifier("repo-1", WorkItemStatus.Succeeded);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        repoProvider.Verify(
+            p => p.ListOpenPullRequestsAsync(
+                1,
+                100,
+                It.Is<IReadOnlyList<string>?>(labels => labels != null && labels.Contains(AgentLabels.InProgress)),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+        repoProvider.Verify(
+            p => p.ListOpenPullRequestsAsync(
+                2,
+                100,
+                It.Is<IReadOnlyList<string>?>(labels => labels != null && labels.Contains(AgentLabels.InProgress)),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+        VerifyPullRequestSwap("repo-1", "77", AgentLabels.Done);
+        VerifyPullRequestSwap("repo-1", "78", AgentLabels.Done);
+    }
+
+    [Fact]
+    public async Task Sweep_RepositoryConfigListWithoutMatch_DoesNotCreateAProvider()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryConfigs("other-repo");
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyRepositoryConfigLookup();
+        _mockProviderFactory.Verify(
+            f => f.CreateRepositoryProvider(It.IsAny<ProviderConfig>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task Sweep_RepositoryProviderScanFailure_ContinuesWithOtherRepositories()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        _mockConfigClient
+            .Setup(c => c.GetAllTemplatesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<PipelineJobTemplate>
+            {
+                new() { Id = "t1", Name = "T1", IssueProviderId = "provider-1", RepoProviderId = "repo-1" },
+                new() { Id = "t2", Name = "T2", IssueProviderId = "provider-1", RepoProviderId = "repo-2" }
+            });
+        SetupRepositoryConfigs("repo-1", "repo-2");
+        _mockProviderFactory
+            .Setup(f => f.CreateRepositoryProvider(It.Is<ProviderConfig>(c => c.Id == "repo-1")))
+            .Throws(new InvalidOperationException("repository provider unavailable"));
+        WireRepositoryProvider("repo-2", PullRequestPage(1, hasMore: false, BuildPullRequest("88")));
+        SetupLatestOutcome("repo-2", "88", WorkItemStatus.Succeeded);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyPullRequestSwap("repo-2", "88", AgentLabels.Done,
+            "a failing repository scan must not block the remaining repositories");
+    }
+
+    [Fact]
+    public async Task Sweep_DuplicateAndEmptyRepoProviderIds_ScansRepositoryOnce()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        _mockConfigClient
+            .Setup(c => c.GetAllTemplatesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<PipelineJobTemplate>
+            {
+                new() { Id = "t1", Name = "T1", IssueProviderId = "provider-1", RepoProviderId = "repo-1" },
+                new() { Id = "t2", Name = "T2", IssueProviderId = "provider-1", RepoProviderId = "repo-1" },
+                new() { Id = "t3", Name = "T3", IssueProviderId = "provider-1", RepoProviderId = "" }
+            });
+        SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        SetupLatestOutcomeAnyIdentifier("repo-1", WorkItemStatus.Succeeded);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        _mockConfigClient.Verify(
+            c => c.GetProviderConfigsWithSecretsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()),
+            Times.Once);
+        _mockProviderFactory.Verify(
+            f => f.CreateRepositoryProvider(It.IsAny<ProviderConfig>()),
+            Times.Once);
+        VerifyPullRequestSwap("repo-1", "77", AgentLabels.Done);
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestSwapFailure_ContinuesAndDoesNotCountFailure()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider(
+            "repo-1",
+            PullRequestPage(1, hasMore: false, BuildPullRequest("91"), BuildPullRequest("92")));
+        SetupLatestOutcomeAnyIdentifier("repo-1", WorkItemStatus.Succeeded);
+        _mockLabelService
+            .Setup(l => l.SwapLabelAsync(
+                It.Is<ProviderConfigId>(p => p.Value == "repo-1"),
+                It.Is<IssueIdentifier>(i => i.Value == "91"),
+                AgentLabels.Done,
+                LabelTargetKind.PullRequest,
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("provider down"));
+        _mockLabelService
+            .Setup(l => l.SwapLabelAsync(
+                It.Is<ProviderConfigId>(p => p.Value == "repo-1"),
+                It.Is<IssueIdentifier>(i => i.Value == "92"),
+                AgentLabels.Done,
+                LabelTargetKind.PullRequest,
+                It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var (service, sink) = CreateServiceWithCapture();
+        await service.SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyPullRequestSwap("repo-1", "92", AgentLabels.Done,
+            "a failed PR swap must not block later PRs");
+        var completionEvent = sink.Events
+            .FirstOrDefault(e => e.MessageTemplate.Text.Contains("Orphaned label recovery complete"));
+        completionEvent.Should().NotBeNull("the completion log must always be emitted");
+        completionEvent!.Properties["Count"].ToString().Should().Be("1",
+            "only the successful PR swap must increment recoveredCount");
+    }
+
     // ── Helpers (capture logger) ──────────────────────────────────────────
 
     /// <summary>
@@ -2758,6 +3114,164 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             gracePeriod: TimeSpan.Zero);
 
         return (service, sink);
+    }
+
+    // ── Helpers (pull request recovery) ───────────────────────────────────
+
+    private void SetupLatestOutcome(
+        string repoProviderId, string identifier, WorkItemStatus status, string? finalLabel = null)
+    {
+        _mockWorkItemClient
+            .Setup(w => w.GetLatestOutcomeAsync(
+                It.Is<IssueIdentifier>(i => i.Value == identifier),
+                It.Is<ProviderConfigId>(p => p.Value == repoProviderId),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemLatestOutcome { Status = status, FinalLabel = finalLabel });
+    }
+
+    private void SetupLatestOutcomeAnyIdentifier(
+        string repoProviderId, WorkItemStatus status, string? finalLabel = null)
+    {
+        _mockWorkItemClient
+            .Setup(w => w.GetLatestOutcomeAsync(
+                It.IsAny<IssueIdentifier>(),
+                It.Is<ProviderConfigId>(p => p.Value == repoProviderId),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemLatestOutcome { Status = status, FinalLabel = finalLabel });
+    }
+
+    private void VerifyPullRequestSwap(
+        string repoProviderId, string identifier, string label, string because = "")
+    {
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.Is<ProviderConfigId>(p => p.Value == repoProviderId),
+                It.Is<IssueIdentifier>(i => i.Value == identifier),
+                label,
+                LabelTargetKind.PullRequest,
+                It.IsAny<CancellationToken>()),
+            Times.Once,
+            because);
+    }
+
+    private void VerifyNoPullRequestSwapFor(
+        string repoProviderId, string identifier, string because = "")
+    {
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.Is<ProviderConfigId>(p => p.Value == repoProviderId),
+                It.Is<IssueIdentifier>(i => i.Value == identifier),
+                It.IsAny<string>(),
+                LabelTargetKind.PullRequest,
+                It.IsAny<CancellationToken>()),
+            Times.Never,
+            because);
+    }
+
+    private void VerifyNoPullRequestSwap(string because)
+    {
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<IssueIdentifier>(),
+                It.IsAny<string>(),
+                LabelTargetKind.PullRequest,
+                It.IsAny<CancellationToken>()),
+            Times.Never,
+            because);
+    }
+
+    private void VerifyRepositoryConfigLookup()
+    {
+        _mockConfigClient.Verify(
+            c => c.GetProviderConfigsWithSecretsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    private static void VerifyPullRequestListing(Mock<IRepositoryProvider> repoProvider)
+    {
+        repoProvider.Verify(
+            p => p.ListOpenPullRequestsAsync(
+                1,
+                100,
+                It.Is<IReadOnlyList<string>?>(labels => labels != null && labels.Contains(AgentLabels.InProgress)),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    private static PullRequestSummary BuildPullRequest(
+        string identifier = "77", IReadOnlyList<string>? labels = null) => new()
+    {
+        Number = int.Parse(identifier, System.Globalization.CultureInfo.InvariantCulture),
+        Identifier = identifier,
+        Title = $"Pull request {identifier}",
+        Description = "",
+        Labels = labels ?? [AgentLabels.InProgress],
+        BranchName = $"feature/pr-{identifier}",
+        TargetBranch = "main",
+        Url = $"https://example.test/pr/{identifier}",
+        IsDraft = false
+    };
+
+    private static PagedResult<PullRequestSummary> PullRequestPage(
+        int page, bool hasMore, params PullRequestSummary[] items) => new()
+    {
+        Items = items,
+        Page = page,
+        PageSize = 100,
+        HasMore = hasMore
+    };
+
+    private static Mock<IRepositoryProvider> BuildRepositoryProvider(
+        PagedResult<PullRequestSummary> firstPage,
+        PagedResult<PullRequestSummary>? nextPage = null)
+    {
+        var mock = new Mock<IRepositoryProvider>();
+        mock.Setup(p => p.ListOpenPullRequestsAsync(
+                It.IsAny<int>(), It.IsAny<int>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .Returns((int page, int pageSize, IReadOnlyList<string>? labels, CancellationToken ct) =>
+                Task.FromResult(page == 1 || nextPage is null ? firstPage : nextPage!));
+        mock.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        return mock;
+    }
+
+    private void SetupRepositoryConfigs(params string[] repoProviderIds)
+    {
+        _mockConfigClient
+            .Setup(c => c.GetProviderConfigsWithSecretsAsync(
+                ProviderKind.Repository, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(repoProviderIds
+                .Select(id => new ProviderConfig
+                {
+                    Id = id,
+                    Kind = ProviderKind.Repository,
+                    DisplayName = $"Repo {id}",
+                    ProviderType = "GitHub",
+                    Settings = new Dictionary<string, string>()
+                })
+                .ToList());
+    }
+
+    private Mock<IRepositoryProvider> WireRepositoryProvider(
+        string repoProviderId,
+        PagedResult<PullRequestSummary> firstPage,
+        PagedResult<PullRequestSummary>? nextPage = null)
+    {
+        var provider = BuildRepositoryProvider(firstPage, nextPage);
+        _mockProviderFactory
+            .Setup(f => f.CreateRepositoryProvider(It.Is<ProviderConfig>(c => c.Id == repoProviderId)))
+            .Returns(provider.Object);
+        return provider;
+    }
+
+    private Mock<IRepositoryProvider> SetupRepositoryProvider(
+        string repoProviderId,
+        PagedResult<PullRequestSummary> firstPage,
+        PagedResult<PullRequestSummary>? nextPage = null)
+    {
+        SetupRepositoryConfigs(repoProviderId);
+        return WireRepositoryProvider(repoProviderId, firstPage, nextPage);
     }
 }
 

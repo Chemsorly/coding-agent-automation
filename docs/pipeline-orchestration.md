@@ -345,6 +345,7 @@ Each sweep:
 5. Otherwise, if the issue's latest work item Succeeded (its completion report was lost), swaps the label to that item's final label (for example `agent:next` after a conflict restart), else `agent:done`.
 6. Otherwise swaps the label to `agent:error`.
 7. Then scans open `agent:done`, `agent:error` and `agent:needs-refinement` issues and resolves any that carry a second status label (left behind by a label swap whose remove step failed) to one label, by `AgentLabels.DualLabelResolutionPrecedence`.
+8. Pull requests with `agent:in-progress` in the templates' repositories are checked the same way; their review work items are keyed by the repository.
 
 ### Error Handling
 
