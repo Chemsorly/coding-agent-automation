@@ -64,6 +64,7 @@ public class CockpitLayoutAccessTests : BunitContext
         Services.AddSingleton(CodingAgent.Web.UnitTests.TestUtilities.UiAgentClientStub.With().Object);
         Services.AddSingleton(_js.Object);
         Services.AddSingleton(new BuildInfo());
+        Services.AddSingleton(TimeProvider.System);
     }
 
     private IRenderedComponent<CockpitLayout> RenderLayout(AccessGrant grant, string? storedProjectId = null, string? page = null)
