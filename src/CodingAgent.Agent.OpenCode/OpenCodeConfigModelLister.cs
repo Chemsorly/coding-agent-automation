@@ -69,11 +69,12 @@ public sealed class OpenCodeConfigModelLister(
         if (listServerModels is null)
             return new Dictionary<string, IReadOnlyList<string>>();
         var configProviders = models.Select(m => ProviderOf(m.ModelId)).ToHashSet(StringComparer.Ordinal);
-        for (var attempt = 1; ; attempt++)
+        IReadOnlyDictionary<string, IReadOnlyList<string>> variants = new Dictionary<string, IReadOnlyList<string>>();
+        for (var attempt = 1; attempt <= ServerListAttempts; attempt++)
         {
             if (await listServerModels(ct) is not { } body)
                 return new Dictionary<string, IReadOnlyList<string>>();
-            var variants = OpenCodeModelVariants.Parse(body);
+            variants = OpenCodeModelVariants.Parse(body);
             var missing = configProviders.Except(variants.Keys.Select(ProviderOf), StringComparer.Ordinal).ToList();
             if (missing.Count == 0)
                 return variants;
@@ -86,6 +87,7 @@ public sealed class OpenCodeConfigModelLister(
             }
             await Task.Delay(ServerListRetryDelay, ct);
         }
+        return variants;
     }
 
     /// <summary>The provider of a <c>provider/model</c> ID: the part before the first <c>/</c>.</summary>

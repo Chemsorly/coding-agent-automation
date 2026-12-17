@@ -81,7 +81,7 @@ public sealed partial class OpenCodeAgentProvider
         try
         {
             using var client = CreateClient();
-            for (var attempt = 1; ; attempt++)
+            for (var attempt = 1; attempt <= 4; attempt++)
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 timeout.CancelAfter(ControlCallTimeout);
@@ -95,6 +95,8 @@ public sealed partial class OpenCodeAgentProvider
                     return null;
                 await Task.Delay(SettlePollInterval / 2, ct);
             }
+
+            return null;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -220,13 +222,8 @@ public sealed partial class OpenCodeAgentProvider
             }
 
             // A child can run again without a job (a follow-up joins its run), and so can a child's child.
-            var busy = await GetBusySessionsInTreeAsync(sessionId, ct);
-            if (busy.Count > 0)
-            {
-                foreach (var busySession in busy)
-                    await WaitForSessionAsync(busySession, ct);
+            if (await WaitForBusySessionsInTreeAsync(sessionId, ct))
                 continue;
-            }
 
             var after = await GetSessionAsync(sessionId, ct);
             if (before is null || after is null)
@@ -239,6 +236,17 @@ public sealed partial class OpenCodeAgentProvider
 
             return;
         }
+    }
+
+    /// <summary>Waits for any running session in the call's tree; true when one was found and waited for.</summary>
+    private async Task<bool> WaitForBusySessionsInTreeAsync(string sessionId, CancellationToken ct)
+    {
+        var busy = await GetBusySessionsInTreeAsync(sessionId, ct);
+        if (busy.Count == 0)
+            return false;
+        foreach (var busySession in busy)
+            await WaitForSessionAsync(busySession, ct);
+        return true;
     }
 
     /// <summary>
@@ -465,7 +473,7 @@ public sealed partial class OpenCodeAgentProvider
         TryRefreshAllSessionStatusSummaryAsync(rootSessionId, ct);
 
     /// <summary>Exposes PollAllSessionStatusesAsync for unit testing with a configurable initial delay.</summary>
-    internal Task PollAllSessionStatusesAsyncForTest(CancellationToken ct, TimeSpan initialDelay) =>
+    internal Task PollAllSessionStatusesAsyncForTest(TimeSpan initialDelay, CancellationToken ct) =>
         PollAllSessionStatusesAsync(null, initialDelay, ct);
 
     /// <summary>Exposes _allSessionsSummary for unit testing.</summary>
