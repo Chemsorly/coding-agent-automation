@@ -1,5 +1,8 @@
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.Services;
+using CodingAgent.Web.Ui;
+using Microsoft.Extensions.Logging;
+using Moq;
 
 namespace CodingAgent.Web.UnitTests.Services;
 
@@ -993,5 +996,147 @@ public class AttentionAggregatorTests
         var problem = Assert.Single(result);
         Assert.Equal("sonarqube", problem.Server);
         Assert.Equal("all 2 calls failed (unknown 2)", problem.Reason);
+    }
+
+    // ── DropClosedIssuesAsync ──────────────────────────────────────────────
+
+    private static PipelineRunSummary RunWithId(
+        string runId, string issueId, PipelineRunType runType, PipelineStep finalStep,
+        AnalysisGateResult? analysisRecommendation = null) => new()
+        {
+            RunId = runId,
+            IssueIdentifier = issueId,
+            IssueTitle = $"Issue {issueId}",
+            RunType = runType,
+            FinalStep = finalStep,
+            StartedAtOffset = T1,
+            AnalysisRecommendation = analysisRecommendation,
+        };
+
+    private static AttentionResult AttentionWithAllSections() => new(
+        [RunWithId("closed-refinement", "1", PipelineRunType.Implementation, PipelineStep.Cancelled, AnalysisGateResult.NotReady)],
+        [RunWithId("closed-failed", "2", PipelineRunType.Implementation, PipelineStep.Failed)],
+        [RunWithId("closed-plan", "3", PipelineRunType.DecompositionAnalysis, PipelineStep.Completed)],
+        [
+            new TriageListItem
+            {
+                Id = Guid.NewGuid(),
+                ProjectId = "p",
+                Source = TriageSource.Operator,
+                Title = "Triage",
+                Status = TriageStatus.NeedsInput,
+                Facts = new TriageListFacts(),
+                CreatedAt = T1,
+                UpdatedAt = T1,
+            },
+        ],
+        [new McpServerProblem("sonarqube", "unavailable (failed)", 1,
+            RunWithId("mcp-run", "9", PipelineRunType.Implementation, PipelineStep.Failed))]);
+
+    [Fact]
+    public async Task DropClosedIssuesAsync_RemovesClosedRunsFromAllThreeSections()
+    {
+        var result = AttentionWithAllSections();
+        var client = new Mock<IUiRunClient>();
+        client.Setup(c => c.GetRunsWithClosedIssuesAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["closed-refinement", "closed-failed", "closed-plan"]);
+
+        var filtered = await AttentionAggregator.DropClosedIssuesAsync(
+            result, client.Object, Mock.Of<ILogger>(), CancellationToken.None);
+
+        Assert.Empty(filtered.NeedsRefinement);
+        Assert.Empty(filtered.FailedRuns);
+        Assert.Empty(filtered.PlansToApprove);
+        Assert.Same(result.TriagesNeedingYou, filtered.TriagesNeedingYou);
+        Assert.Same(result.McpServerProblems, filtered.McpServerProblems);
+        client.Verify(c => c.GetRunsWithClosedIssuesAsync(
+            It.Is<IReadOnlyList<string>>(ids => ids.Count == 3
+                && ids.Contains("closed-refinement")
+                && ids.Contains("closed-failed")
+                && ids.Contains("closed-plan")),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DropClosedIssuesAsync_MixedClosedAndOpenRuns_KeepsOpenRuns()
+    {
+        var result = new AttentionResult(
+            [
+                RunWithId("closed-refinement", "1", PipelineRunType.Implementation, PipelineStep.Cancelled, AnalysisGateResult.NotReady),
+                RunWithId("open-refinement", "2", PipelineRunType.Implementation, PipelineStep.Cancelled, AnalysisGateResult.NotReady),
+            ],
+            [
+                RunWithId("closed-failed", "3", PipelineRunType.Implementation, PipelineStep.Failed),
+                RunWithId("open-failed", "4", PipelineRunType.Implementation, PipelineStep.Failed),
+            ],
+            [
+                RunWithId("closed-plan", "5", PipelineRunType.DecompositionAnalysis, PipelineStep.Completed),
+                RunWithId("open-plan", "6", PipelineRunType.DecompositionAnalysis, PipelineStep.Completed),
+            ]);
+        var client = new Mock<IUiRunClient>();
+        client.Setup(c => c.GetRunsWithClosedIssuesAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(["closed-refinement", "closed-failed", "closed-plan"]);
+
+        var filtered = await AttentionAggregator.DropClosedIssuesAsync(
+            result, client.Object, Mock.Of<ILogger>(), CancellationToken.None);
+
+        Assert.Equal("open-refinement", Assert.Single(filtered.NeedsRefinement).RunId);
+        Assert.Equal("open-failed", Assert.Single(filtered.FailedRuns).RunId);
+        Assert.Equal("open-plan", Assert.Single(filtered.PlansToApprove).RunId);
+    }
+
+    [Fact]
+    public async Task DropClosedIssuesAsync_NoCandidates_DoesNotCallTheClient()
+    {
+        var result = new AttentionResult([], [], []);
+        var client = new Mock<IUiRunClient>();
+
+        var filtered = await AttentionAggregator.DropClosedIssuesAsync(
+            result, client.Object, Mock.Of<ILogger>(), CancellationToken.None);
+
+        Assert.Same(result, filtered);
+        client.Verify(c => c.GetRunsWithClosedIssuesAsync(
+            It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task DropClosedIssuesAsync_ClientThrows_ReturnsResultUnchanged()
+    {
+        var result = AttentionWithAllSections();
+        var client = new Mock<IUiRunClient>();
+        client.Setup(c => c.GetRunsWithClosedIssuesAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("closed check failed"));
+
+        var filtered = await AttentionAggregator.DropClosedIssuesAsync(
+            result, client.Object, Mock.Of<ILogger>(), CancellationToken.None);
+
+        Assert.Same(result, filtered);
+    }
+
+    [Fact]
+    public async Task DropClosedIssuesAsync_ClientCancels_IsRethrown()
+    {
+        var result = AttentionWithAllSections();
+        var client = new Mock<IUiRunClient>();
+        client.Setup(c => c.GetRunsWithClosedIssuesAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            AttentionAggregator.DropClosedIssuesAsync(
+                result, client.Object, Mock.Of<ILogger>(), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task DropClosedIssuesAsync_ClientReturnsNull_ReturnsResultUnchanged()
+    {
+        var result = AttentionWithAllSections();
+        var client = new Mock<IUiRunClient>();
+        client.Setup(c => c.GetRunsWithClosedIssuesAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<string>)null!);
+
+        var filtered = await AttentionAggregator.DropClosedIssuesAsync(
+            result, client.Object, Mock.Of<ILogger>(), CancellationToken.None);
+
+        Assert.Same(result, filtered);
     }
 }

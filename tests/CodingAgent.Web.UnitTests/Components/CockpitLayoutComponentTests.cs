@@ -144,6 +144,44 @@ public class CockpitLayoutComponentTests : BunitContext
         });
     }
 
+    /// <summary>
+    /// Issue #4585: the top-bar badge must drop runs whose issue is closed, like the Attention page.
+    /// </summary>
+    [Fact]
+    public void AttentionBadge_ClosedIssueRun_IsDroppedFromTheCount()
+    {
+        var run = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "owner/repo#closed",
+            IssueTitle = "Closed issue",
+            RunType = PipelineRunType.Implementation,
+            FinalStep = PipelineStep.Cancelled,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddHours(-1),
+            AnalysisRecommendation = AnalysisGateResult.NotReady,
+        };
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary>
+            {
+                Items = [run],
+                Page = 1,
+                PageSize = 100,
+                HasMore = false
+            });
+        _mockRunHistory
+            .Setup(c => c.GetRunsWithClosedIssuesAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([run.RunId]);
+
+        var cut = Render<CockpitLayout>();
+
+        cut.WaitForAssertion(() => _state.AttentionCount.Should().Be(0,
+            "the run's issue is closed, so it must not count towards the badge"));
+        _mockRunHistory.Verify(c => c.GetRunsWithClosedIssuesAsync(
+            It.Is<IReadOnlyList<string>>(ids => ids.Contains(run.RunId)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ── localStorage project persistence tests (issue #2491) ─────────────────
 
     /// <summary>

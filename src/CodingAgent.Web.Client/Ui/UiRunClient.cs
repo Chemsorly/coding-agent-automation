@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net.Http.Json;
 using CodingAgent.Contracts.Ui;
 using CodingAgent.Pipeline.Models;
 
@@ -21,6 +22,9 @@ public interface IUiRunClient
     /// with the reason.
     /// </summary>
     Task<string> RedispatchAsync(Guid runId, CancellationToken ct = default);
+
+    /// <summary>Of <paramref name="runIds"/>, the runs whose issue is closed in its issue provider.</summary>
+    Task<IReadOnlyList<string>> GetRunsWithClosedIssuesAsync(IReadOnlyList<string> runIds, CancellationToken ct = default);
 }
 
 public sealed class UiRunClient(HttpClient http, IUiAccessTokenSource tokens) : UiApiClient(http, tokens), IUiRunClient
@@ -47,6 +51,14 @@ public sealed class UiRunClient(HttpClient http, IUiAccessTokenSource tokens) : 
 
     public Task<string> RedispatchAsync(Guid runId, CancellationToken ct = default) =>
         SendForResultAsync(HttpMethod.Post, $"/api/ui/runs/{runId}/redispatch", null, UiJsonContext.Default.String, ct);
+
+    public Task<IReadOnlyList<string>> GetRunsWithClosedIssuesAsync(IReadOnlyList<string> runIds, CancellationToken ct = default) =>
+        SendForResultAsync(
+            HttpMethod.Post,
+            "/api/ui/runs/closed-issues",
+            JsonContent.Create(new UiClosedIssueRunsRequest(runIds), UiJsonContext.Default.UiClosedIssueRunsRequest),
+            UiJsonContext.Default.IReadOnlyListString,
+            ct);
 }
 
 /// <summary>
