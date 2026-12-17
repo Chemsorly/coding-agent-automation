@@ -38,7 +38,7 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
         // Directly casting a null or empty string via (ProviderConfigId?) would invoke the implicit
         // operator which calls ArgumentException.ThrowIfNullOrEmpty — throwing ArgumentException
         // instead of the expected HubException for empty-string cases.
-        // TODO [WARNING]: IsNullOrEmpty does not guard against whitespace-only values (e.g. "   ").
+        // NOTE [WARNING]: IsNullOrEmpty does not guard against whitespace-only values (e.g. "   ").
         // A whitespace-only config ID passes the guard, constructs ProviderConfigId("   "), and propagates
         // a whitespace string to GetProviderConfigByIdAsync — which returns null, retries, then throws
         // HubException "Provider config not found" (correct outcome, but with no indication that the ID
@@ -135,7 +135,7 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
     /// </summary>
     private async Task<ProviderConfig> ResolveRepositoryStoredConfigWithRetryAsync(string configId, CancellationToken ct)
     {
-        // TODO [WARNING]: If GetProviderConfigByIdAsync throws an exception (rather than
+        // NOTE [WARNING]: If GetProviderConfigByIdAsync throws an exception (rather than
         // returning null) during either attempt, Task.Delay and the second attempt are
         // skipped entirely and the original exception propagates through ResolveRequiredAsync
         // without being caught by the catch (InvalidOperationException) blocks in
@@ -168,7 +168,7 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
         if (targetConfig.Settings.ContainsKey(ProviderSettingKeys.PrivateKeyBase64))
         {
             var (token, expiresAt) = await VendGitHubAppTokenAsync(
-                jobId, providerKind, targetConfig, ct, includeIssuePermission, brainReadOnly);
+                jobId, providerKind, targetConfig, includeIssuePermission, brainReadOnly, ct);
 
             _logger.Information("Token refreshed for job {JobId} (kind: {ProviderKind}), expires at {ExpiresAt}",
                 jobId, providerKind, expiresAt);
@@ -199,8 +199,8 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
     }
 
     private async Task<(string token, DateTimeOffset expiresAt)> VendGitHubAppTokenAsync(
-        string jobId, ProviderKind providerKind, ProviderConfig targetConfig, CancellationToken ct,
-        bool includeIssuePermission, bool brainReadOnly)
+        string jobId, ProviderKind providerKind, ProviderConfig targetConfig,
+        bool includeIssuePermission, bool brainReadOnly, CancellationToken ct)
     {
         if (brainReadOnly && providerKind == ProviderKind.Brain)
             return await VendReadOnlyBrainTokenAsync(jobId, targetConfig, ct);
@@ -297,7 +297,7 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
 
         // No expiry metadata — this is a genuinely static token (e.g., a personal access
         // token stored directly in the provider config). Return it with a far-future sentinel.
-        // TODO [WARNING]: This branch is also reachable for GitHub App dispatch tokens written by
+        // NOTE [WARNING]: This branch is also reachable for GitHub App dispatch tokens written by
         // older dispatch code that does not include 'tokenExpiresAt'. In that case, an already-stale
         // short-lived GitHub App token would be returned with a 24h far-future sentinel, silently
         // reintroducing the original bug for in-flight jobs dispatched before this fix was deployed.

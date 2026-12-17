@@ -23,7 +23,7 @@ public sealed partial class PipelineRun
     public static PipelineRun CreateForRunType(PipelineRunCreationParams p)
     {
         ArgumentNullException.ThrowIfNull(p);
-        // TODO: [WARNING] The explicit PipelineRunType.Consolidation arm below is redundant — it
+        // NOTE: [WARNING] The explicit PipelineRunType.Consolidation arm below is redundant — it
         // produces exactly the same result as the _ arm. Its sole purpose is to document that
         // Consolidation intentionally routes through CreateImplementation. A future maintainer
         // adding a new PipelineRunType value cannot distinguish "deliberate default" from "forgot

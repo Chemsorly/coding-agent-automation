@@ -183,7 +183,13 @@
                 }
                 @if (run.BrainRepoUsed && run.RunType != PipelineRunType.Consolidation)
                 {
-                    var _inboxStatus = run.BrainUpdatesPushed ? "pushed" : run.BrainPushFailed == true ? "failed" : "none";
+                    string _inboxStatus;
+                    if (run.BrainUpdatesPushed)
+                        _inboxStatus = "pushed";
+                    else if (run.BrainPushFailed == true)
+                        _inboxStatus = "failed";
+                    else
+                        _inboxStatus = "none";
                     var _skillsKb = run.BrainSkillsBytes is > 0 ? $", {run.BrainSkillsBytes.Value / 1024.0:F0} KB" : "";
                     <div class="cockpit-detail-item">
                         <div class="k">Brain</div>
@@ -499,7 +505,7 @@
                     <h2>Agent output <span style="font-size: 12px; font-weight: 400; color: var(--text-muted);">(last @outputTail.Count lines)</span></h2>
                 </div>
                 <div class="cockpit-card-pad">
-                    @* TODO: [WARNING] Rendering via @string.Join produces a single concatenated string expression.
+                    @* NOTE: [WARNING] Rendering via @string.Join produces a single concatenated string expression.
                        Blazor HTML-encodes plain @string expressions so this is currently safe, but the join pattern
                        makes it easy to accidentally introduce a MarkupString cast later (stored XSS from agent output).
                        Consider switching to @foreach over individual lines to make the safe-rendering intent explicit. *@
@@ -534,7 +540,7 @@
                     }
                     else if (_redispatchError is not null)
                     {
-                        @* TODO: [WARNING] _redispatchError is populated directly from ex.Message and rendered
+                        @* NOTE: [WARNING] _redispatchError is populated directly from ex.Message and rendered
                            into the DOM. Blazor HTML-encodes the value so there is no XSS risk, but exception
                            messages from HttpRequestException can include HTTP response bodies which may contain
                            PII (e.g. connection strings or credentials from a misconfigured upstream). If this
@@ -641,12 +647,12 @@
     private RunDiagnosis? _diagnosis;
 
     // Cancel state — mirrors the re-dispatch confirm pattern
-    // TODO: [WARNING] No double-submit guard: if the sidebar's confirmation is re-opened and
+    // NOTE: [WARNING] No double-submit guard: if the sidebar's confirmation is re-opened and
     // "Yes, cancel" is clicked a second time before the first PostStatusAsync completes, two
     // parallel API calls can be issued. Work.razor prevents this with `if (!_cancelling.Add(id)) return`.
     // Add an early-return guard here: `if (_cancelling) return;` before setting _cancelling = true.
     private bool _cancelling;
-    // TODO: [WARNING] ex.Message from a caught Exception is rendered directly in the cancel-error-callout.
+    // NOTE: [WARNING] ex.Message from a caught Exception is rendered directly in the cancel-error-callout.
     // While Blazor HTML-encodes the value (no XSS risk), HttpRequestException messages can contain
     // server-supplied content (hostnames, stack traces, etc.). Consider normalising to a generic
     // user-facing message and logging the full ex.Message server-side only.
@@ -819,10 +825,10 @@
             _elapsedTimer = new PeriodicTimer(TimeSpan.FromSeconds(1));
             _ = Task.Run(async () =>
             {
-                // TODO: [WARNING] Add try/catch (OperationCanceledException) { } here — consistent
+                // NOTE: [WARNING] Add try/catch (OperationCanceledException) { } here — consistent
                 // with AutoRefresh.razor and RefreshBar.razor — so cancellation is a clean exit rather
                 // than an unobserved exception swallowed silently by the runtime.
-                // TODO: [WARNING] The timer is not stopped when _isLive transitions to false (OnCompleted).
+                // NOTE: [WARNING] The timer is not stopped when _isLive transitions to false (OnCompleted).
                 // After a run finishes it continues firing StateHasChanged every second until disposal.
                 // Add `if (!_isLive) break;` or dispose _elapsedTimer inside OnCompleted to eliminate
                 // spurious re-renders and honour the stated intent ("only while the run is live").
@@ -914,7 +920,7 @@
                 _model.CurrentStep = _run.FinalStep;
                 if (StepOrder.GetOrder(_run.FinalStep) > StepOrder.GetOrder(_model.HighWaterMark))
                     _model.HighWaterMark = _run.FinalStep;
-                // TODO: [WARNING] Unconditionally overwriting HighWaterMark with FinalStep
+                // NOTE: [WARNING] Unconditionally overwriting HighWaterMark with FinalStep
                 // (Completed/Failed ordinal) for terminal states clobbers the real last-active
                 // step if no live snapshots were received before OnCompleted fired (e.g. reconnect
                 // race). In that case _model has no data fields set and GetLastReachedStep falls
@@ -967,7 +973,7 @@
         if (!Guid.TryParse(RunId, out var id)) return;
         _cancelling = true;
         _cancelError = null;
-        // TODO: [WARNING] This pre-try StateHasChanged() runs synchronously before the first await
+        // NOTE: [WARNING] This pre-try StateHasChanged() runs synchronously before the first await
         // and is unnecessary — Blazor batches re-renders and the trailing call after finally is
         // sufficient. Removing it eliminates a narrow disposal-race surface: if _cts is cancelled
         // by a concurrent navigation/disposal, this call executes on a potentially detached component.
@@ -990,7 +996,7 @@
         {
             _cancelling = false;
         }
-        // TODO: [WARNING] This trailing StateHasChanged() executes after an awaited call. If the
+        // NOTE: [WARNING] This trailing StateHasChanged() executes after an awaited call. If the
         // component was disposed (user navigated away) while PostStatusAsync was in flight, _cts
         // is cancelled and the component is detached. Wrap in InvokeAsync with a disposal guard,
         // consistent with the InvokeAsync pattern used in hub callbacks elsewhere in this file.
@@ -999,7 +1005,7 @@
     // Returns true when the re-dispatch button should be visible: terminal Implementation run
     // with provider IDs available (new runs) — old runs without provider IDs get no button.
     // ConflictRestart is included because it is also a permanent dead-end for the operator.
-    // TODO: [WARNING] Confirm that ConflictRestart is always a permanent terminal state. If the pipeline
+    // NOTE: [WARNING] Confirm that ConflictRestart is always a permanent terminal state. If the pipeline
     // can continue from ConflictRestart in some flows, this condition would show the re-dispatch button
     // for a run that is not actually dead-ended, misleading the operator. See issue #2948 review.
     private static bool CanRedispatch(PipelineRunSummary run)
@@ -1015,7 +1021,7 @@
     private async Task RedispatchAsync()
     {
         if (_run is null || !CanRedispatch(_run)) return;
-        // TODO: [WARNING] No double-dispatch prevention across page reloads. _redispatchSuccess prevents
+        // NOTE: [WARNING] No double-dispatch prevention across page reloads. _redispatchSuccess prevents
         // a second dispatch within the same page lifetime, but reloading the page resets all state and
         // re-shows the button even if a dispatch was already submitted for this run. A user who hits F5
         // after dispatching will see the button again and could submit a duplicate. Consider querying

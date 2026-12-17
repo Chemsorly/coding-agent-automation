@@ -53,7 +53,7 @@ jobs:
         if: ${{ always() && hashFiles('TestResults/**/coverage.cobertura.xml') != '' }}
 
       - name: Post coverage to PR
-        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: coverage-ci
           path: CoverageReport/Summary.md
@@ -110,7 +110,7 @@ jobs:
         if: ${{ always() && hashFiles('TestResults/**/coverage.cobertura.xml') != '' }}
 
       - name: Post coverage to PR
-        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: coverage-integration
           path: CoverageReport/AssembliesSummary.md
@@ -157,7 +157,7 @@ jobs:
         if: ${{ always() && hashFiles('TestResults/**/coverage.cobertura.xml') != '' }}
 
       - name: Post coverage to PR
-        uses: marocchino/sticky-pull-request-comment@ce9fea08e4be7d9049893dc16adce10d344b6b2c # v4.0.0
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: coverage-iam
           path: CoverageReport/AssembliesSummary.md
@@ -547,7 +547,7 @@ jobs:
             ${{ steps.image.outputs.ref }}
 
       - name: Upload scan result to code scanning
-        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy.sarif
           category: trivy-${{ matrix.tag }}

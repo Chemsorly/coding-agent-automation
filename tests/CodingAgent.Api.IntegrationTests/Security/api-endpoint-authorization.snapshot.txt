@@ -47,6 +47,7 @@ GET /api/ui/pipelines -> Ui: Ui.AnyAccess
 GET /api/ui/projects -> Ui: Ui.AnyAccess
 GET /api/ui/projects/{projectId}/templates -> Ui: Ui.AnyAccess
 GET /api/ui/runs -> Ui: Ui.AnyAccess
+POST /api/ui/runs/closed-issues -> Ui: Ui.AnyAccess
 GET /api/ui/runs/{runId:guid} -> Ui: Ui.AnyAccess
 POST /api/ui/runs/{runId:guid}/redispatch -> Ui: Ui.AnyAccess, Ui.AnyOperator
 GET /api/ui/settings/agent-capacity -> Ui: Ui.Admin, Ui.AnyAccess

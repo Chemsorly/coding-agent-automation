@@ -56,6 +56,26 @@ public class OpenCodeSseEventTests
     }
 
     [Fact]
+    public async Task SessionCreated_OfAnotherCallsSubagent_IsNotRecordedInThisCallsTree()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        var state = new SseCallState();
+        state.SetRoot(Session);
+        using var cts = new CancellationTokenSource();
+        var sse = ctx.Provider.ConnectAndProcessSseAsync(Session, null, cts.Token, state);
+
+        await OpenCodeSessionStatusTests.WaitUntilAsync(() => ctx.Server.OpenStreams == 1);
+        ctx.Server.Emit("session.created", new { sessionID = "ses_foreign", parentID = "ses_other", location = new { directory = "/ws" } });
+        ctx.Server.Emit("session.created", new { sessionID = "ses_child", parentID = Session, location = new { directory = "/ws" } });
+        await OpenCodeSessionStatusTests.WaitUntilAsync(() => state.ChildSessionIds.ContainsKey("ses_child"));
+
+        cts.Cancel();
+        await sse;
+
+        state.ChildSessionIds.Keys.Should().Equal("ses_child");
+    }
+
+    [Fact]
     public async Task EventsOfOtherSessions_AreIgnored()
     {
         var ctx = Fake(new FakeRun

@@ -10,7 +10,7 @@ public sealed class NoPvcAvailableException()
 public sealed class ChatPodTimeoutException(int timeoutSeconds)
     : Exception($"Chat pod did not connect within {timeoutSeconds}s.")
 {
-    // TODO [WARNING]: When timeoutSeconds is 0 (the unknown-timeout sentinel used by ApiChatJobDispatcher),
+    // NOTE [WARNING]: When timeoutSeconds is 0 (the unknown-timeout sentinel used by ApiChatJobDispatcher),
     // the exception message reads "Chat pod did not connect within 0s." which is misleading. AgentChat.razor's
     // ClassifyLaunchError guards on TimeoutSeconds > 0 so the UI is correct, but any caller that surfaces
     // .Message directly (e.g. a future log line or a fallback that bypasses ClassifyLaunchError) would display

@@ -175,6 +175,37 @@ public sealed class AgentHubFacadeJobIdMethodsTests : IDisposable
         item!.Status.Should().Be(WorkItemStatus.Pending);
     }
 
+    [Fact]
+    public async Task RequeueWorkItemAsync_WithEnabledLogger_LogsRequeued()
+    {
+        // The requeued LogInformation is wrapped in `if (_logger.IsEnabled(LogLevel.Information))`;
+        // NullLogger returns false, so this test supplies an enabled logger to execute the body.
+        var id = await SeedWorkItem(WorkItemStatus.Failed);
+        var serilogLogger = new Mock<Serilog.ILogger>();
+        var facadeLogger = new Mock<Microsoft.Extensions.Logging.ILogger<AgentHubFacadeDependencies>>();
+        facadeLogger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        var facade = new AgentHubFacade(new AgentHubFacadeDependencies(
+            new AgentRegistryService(serilogLogger.Object),
+            new OrchestratorRunService(serilogLogger.Object),
+            Mock.Of<IPipelineRunHistoryService>(),
+            Mock.Of<IConfigurationStore>(),
+            Mock.Of<IProviderFactory>(),
+            facadeLogger.Object,
+            TransitionStore: new PostgresWorkItemTransitionStore(_dbFactory, _transitionService)));
+
+        await facade.RequeueWorkItemAsync(id.ToString(), CancellationToken.None);
+
+        facadeLogger.Verify(
+            l => l.Log(
+                LogLevel.Information,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.Once,
+            "the re-queued log must be emitted when Information is enabled");
+    }
+
     // ── GetWorkItemProviderConfigIdsAsync ─────────────────────────────────
 
     [Fact]

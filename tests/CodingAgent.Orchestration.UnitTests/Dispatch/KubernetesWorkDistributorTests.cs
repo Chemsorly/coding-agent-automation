@@ -4,6 +4,7 @@ using CodingAgent.Orchestration.Dispatch;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -118,6 +119,72 @@ public sealed class KubernetesWorkDistributorTests
 
         result.Success.Should().BeFalse();
         result.ErrorMessage.Should().Contain("server error", "error message must propagate the underlying failure text");
+    }
+
+    // ── Enqueue logs are emitted when the level is enabled ────────────────
+    // The three LogInformation calls are wrapped in `if (_logger.IsEnabled(LogLevel.Information))`.
+    // NullLogger returns false for IsEnabled, so these tests pass an enabled logger to execute and
+    // assert the guarded bodies.
+
+    private static Mock<ILogger<KubernetesWorkDistributor>> EnabledLogger()
+    {
+        var logger = new Mock<ILogger<KubernetesWorkDistributor>>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        return logger;
+    }
+
+    private static void VerifyInformationLogged(Mock<ILogger<KubernetesWorkDistributor>> logger) =>
+        logger.Verify(
+            l => l.Log(
+                LogLevel.Information,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.AtLeastOnce,
+            "the enqueue log must be emitted when Information is enabled");
+
+    [Fact]
+    public async Task DistributeAsync_OnSuccess_WithEnabledLogger_LogsEnqueued()
+    {
+        var workItemId = Guid.NewGuid();
+        _client.Setup(c => c.CreateAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(workItemId);
+        var logger = EnabledLogger();
+        var sut = new KubernetesWorkDistributor(_client.Object, logger.Object);
+
+        var result = await sut.DistributeAsync(MakeRequest(), CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        VerifyInformationLogged(logger);
+    }
+
+    [Fact]
+    public async Task DistributeAsync_When409Conflict_WithEnabledLogger_LogsAlreadyQueued()
+    {
+        _client.Setup(c => c.CreateAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("conflict", null, System.Net.HttpStatusCode.Conflict));
+        var logger = EnabledLogger();
+        var sut = new KubernetesWorkDistributor(_client.Object, logger.Object);
+
+        var result = await sut.DistributeAsync(MakeRequest(), CancellationToken.None);
+
+        result.AlreadyExists.Should().BeTrue();
+        VerifyInformationLogged(logger);
+    }
+
+    [Fact]
+    public async Task DistributeAsync_When503ServiceUnavailable_WithEnabledLogger_LogsStatusCode()
+    {
+        _client.Setup(c => c.CreateAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("server error", null, System.Net.HttpStatusCode.ServiceUnavailable));
+        var logger = EnabledLogger();
+        var sut = new KubernetesWorkDistributor(_client.Object, logger.Object);
+
+        var result = await sut.DistributeAsync(MakeRequest(), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        VerifyInformationLogged(logger);
     }
 
     [Fact]

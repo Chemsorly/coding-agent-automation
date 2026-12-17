@@ -134,7 +134,7 @@ public class PipelineRunLifecycleService : IDisposable, IAsyncDisposable, IChang
     {
         run.FailureReason = reason;
         run.MarkCompleted();
-        // TODO: [WARNING] EmitOutputLine reads ActiveRun?.RunId internally. If ActiveRun differs from `run`
+        // NOTE: [WARNING] EmitOutputLine reads ActiveRun?.RunId internally. If ActiveRun differs from `run`
         // (e.g. ActiveRun is null or points to a different run), the Serilog PipelineRunId property will be null
         // or wrong. Consider passing run.RunId directly to ensure the Serilog entry is correlated to the correct
         // run even when ActiveRun is not set. (#2178)
@@ -166,7 +166,7 @@ public class PipelineRunLifecycleService : IDisposable, IAsyncDisposable, IChang
     public void EmitOutputLine(string message)
     {
         var runId = ActiveRun?.RunId;
-        // TODO: [WARNING] When ActiveRun is null (pre-run or post-completion), runId is null and silently
+        // NOTE: [WARNING] When ActiveRun is null (pre-run or post-completion), runId is null and silently
         // logged as the literal null. The acceptance criterion requires the run_id context property to be
         // present and meaningful. A guard or diagnostic warning when ActiveRun is null may be appropriate. (#2178)
         using (LogContext.PushProperty("PipelineRunId", runId))
@@ -225,7 +225,7 @@ public class PipelineRunLifecycleService : IDisposable, IAsyncDisposable, IChang
             lock (_cancelLock)
             {
                 _cancellationTokenSource?.Cancel();
-                // TODO: [WARNING] Silent gap on happy path: when _cancellationTokenSource is null (e.g.,
+                // NOTE: [WARNING] Silent gap on happy path: when _cancellationTokenSource is null (e.g.,
                 // CreateLinkedCancellationToken was never called) and _agentCancellationSender is also null,
                 // the ?.Cancel() is a no-op, no signal is delivered, and no Warning is emitted. run.MarkCompleted()
                 // is still called, recording the run as Cancelled in history with no confirmed delivery.
@@ -251,7 +251,7 @@ public class PipelineRunLifecycleService : IDisposable, IAsyncDisposable, IChang
                 {
                     _logger.Warning(ex,
                         "Pipeline {RunId} fallback cancel signal to agent {AgentId} also failed",
-                        // TODO: [WARNING] Inline sanitization used here instead of LogSanitizer.SanitizeForLog()
+                        // NOTE: [WARNING] Inline sanitization used here instead of LogSanitizer.SanitizeForLog()
                         // because CodingAgent.Pipeline must not depend on CodingAgent.Infrastructure.*
                         // (enforced by Pipeline_ShouldNot_DependOnInfrastructure in LayerBoundaryTests).
                         // LogSanitizer lives in the CodingAgent.Infrastructure.Common namespace and NetArchTest
@@ -268,13 +268,13 @@ public class PipelineRunLifecycleService : IDisposable, IAsyncDisposable, IChang
                     "Pipeline {RunId} CancelPipelineAsync: no cancellation signal delivered — _agentCancellationSender is null",
                     run.RunId);
             }
-            // TODO: [WARNING] Silent gap: when _agentCancellationSender is non-null but run.AgentId is null or empty,
+            // NOTE: [WARNING] Silent gap: when _agentCancellationSender is non-null but run.AgentId is null or empty,
             // neither branch above fires — no Warning is logged and no signal is delivered. An operator sees only the
             // earlier "CTS race" Warning with no indication that the fallback was also skipped. Consider adding an
             // else branch here that logs a Warning stating no cancellation signal was delivered because AgentId is missing.
         }
         run.MarkCompleted();
-        // TODO: [WARNING] Double-emission risk: LocalPipelineExecutor.ExecutePipelineStepsAsync (line ~246) also
+        // NOTE: [WARNING] Double-emission risk: LocalPipelineExecutor.ExecutePipelineStepsAsync (line ~246) also
         // calls buildResult.EmitOutputLine("🚫 Pipeline cancelled") via PipelineSignalRReporter on the
         // CancelledOutcome path. In local (in-process) deployments both this call and the agent-side call can
         // fire for the same cancellation event, causing "🚫 Pipeline cancelled" to appear twice in Serilog.

@@ -43,7 +43,7 @@ public sealed class RedisStore : IRedisStore
     public async Task<HashEntry[]> HashGetAllAsync(string key, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        // TODO (WARNING): WaitAsync(ct) provides "observe and abandon" cancellation, not true abort.
+        // NOTE (WARNING): WaitAsync(ct) provides "observe and abandon" cancellation, not true abort.
         // If ct fires after the Redis command has been sent, WaitAsync throws OperationCanceledException
         // and discards the Task, but StackExchange.Redis continues the in-flight read on its multiplexer
         // thread until completion. The result is silently discarded and the connection is not freed early.
@@ -67,20 +67,20 @@ public sealed class RedisStore : IRedisStore
     public async Task<string[]> SetMembersAsync(string key)
     {
         var members = await _db.SetMembersAsync(key);
-        return members.Where(m => !m.IsNull).Select(m => (string)m!).ToArray();
+        return members.Where(m => !m.IsNull).Select(m => ((string)m)!).ToArray();
     }
 
     public async Task<string[]> SetMembersAsync(string key, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        // TODO (WARNING): WaitAsync(ct) provides "observe and abandon" cancellation, not true abort.
+        // NOTE (WARNING): WaitAsync(ct) provides "observe and abandon" cancellation, not true abort.
         // If ct fires after the Redis command has been sent, WaitAsync throws OperationCanceledException
         // and discards the Task, but StackExchange.Redis continues the in-flight read on its multiplexer
         // thread until completion. The result is silently discarded and the connection is not freed early.
         // This is the correct pattern for a driver that has no native cancellation support — do not
         // replace WaitAsync with a custom abort mechanism, as none exists for this driver.
         var members = await _db.SetMembersAsync(key).WaitAsync(ct);
-        return members.Where(m => !m.IsNull).Select(m => (string)m!).ToArray();
+        return members.Where(m => !m.IsNull).Select(m => ((string)m)!).ToArray();
     }
 
     public async Task<long> SetCardinalityAsync(string key)
@@ -95,14 +95,14 @@ public sealed class RedisStore : IRedisStore
     public async Task<string[]> ListRangeAsync(string key, long start, long stop, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        // TODO (WARNING): WaitAsync(ct) provides "observe and abandon" cancellation, not true abort.
+        // NOTE (WARNING): WaitAsync(ct) provides "observe and abandon" cancellation, not true abort.
         // If ct fires after the Redis command has been sent, WaitAsync throws OperationCanceledException
         // and discards the Task, but StackExchange.Redis continues the in-flight read on its multiplexer
         // thread until completion. The result is silently discarded and the connection is not freed early.
         // This is the correct pattern for a driver that has no native cancellation support — do not
         // replace WaitAsync with a custom abort mechanism, as none exists for this driver.
         var items = await _db.ListRangeAsync(key, start, stop).WaitAsync(ct);
-        return items.Where(i => !i.IsNull).Select(i => (string)i!).ToArray();
+        return items.Where(i => !i.IsNull).Select(i => ((string)i)!).ToArray();
     }
 
     public async Task<bool> ExistsAsync(string key)

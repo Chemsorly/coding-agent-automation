@@ -69,11 +69,13 @@ public sealed class DependencyResolver
             if (_titleToRegistration.TryGetValue(normalized, out var reg))
             {
                 // Same tracker → short #N form; different tracker → full URL (or #N when URL is absent)
-                var line = string.Equals(reg.IssueProviderId, targetProviderId, StringComparison.Ordinal)
-                    ? $"Depends on #{reg.IssueNumber}"
-                    : reg.IssueUrl is not null
-                        ? $"Depends on {reg.IssueUrl}"
-                        : $"Depends on #{reg.IssueNumber}";
+                string line;
+                if (string.Equals(reg.IssueProviderId, targetProviderId, StringComparison.Ordinal))
+                    line = $"Depends on #{reg.IssueNumber}";
+                else if (reg.IssueUrl is not null)
+                    line = $"Depends on {reg.IssueUrl}";
+                else
+                    line = $"Depends on #{reg.IssueNumber}";
                 results.Add(line);
             }
             else

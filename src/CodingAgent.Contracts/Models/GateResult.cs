@@ -40,4 +40,9 @@ public sealed class GateResult
     /// <summary>Names of failed tests from the TRX output (at most 20). Wire-compat: additive.</summary>
     [Key(10)]
     public IReadOnlyList<string>? FailedTestNames { get; init; }
+
+    /// <summary>True when this External CI result comes from a CI run that finished with failed jobs, so re-running
+    /// the same code can tell a flaky run from a real failure. Null for every other gate. Wire-compat: additive.</summary>
+    [Key(11)]
+    public bool? FromCompletedCiRun { get; init; }
 }

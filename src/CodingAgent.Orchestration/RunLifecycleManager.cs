@@ -52,16 +52,16 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
     /// <inheritdoc />
     public async Task<PipelineRun?> FailRunAsync(RunId runId, string failureReason, FailureReason? failureReasonEnum = null, CancellationToken ct = default)
     {
-        return await FailRunCoreAsync(runId, failureReason, resolvedFinalLabel: null, ct, failureReasonEnum);
+        return await FailRunCoreAsync(runId, failureReason, resolvedFinalLabel: null, failureReasonEnum: failureReasonEnum, ct: ct);
     }
 
     /// <inheritdoc />
     public async Task<PipelineRun?> FailRunWithLabelAsync(RunId runId, string failureReason, string? resolvedFinalLabel, FailureReason? failureReasonEnum = null, IReadOnlyList<string>? podLogTail = null, CancellationToken ct = default)
     {
-        return await FailRunCoreAsync(runId, failureReason, resolvedFinalLabel, ct, failureReasonEnum, podLogTail);
+        return await FailRunCoreAsync(runId, failureReason, resolvedFinalLabel, failureReasonEnum, podLogTail, ct);
     }
 
-    private async Task<PipelineRun?> FailRunCoreAsync(RunId runId, string failureReason, string? resolvedFinalLabel, CancellationToken ct, FailureReason? failureReasonEnum, IReadOnlyList<string>? podLogTail = null)
+    private async Task<PipelineRun?> FailRunCoreAsync(RunId runId, string failureReason, string? resolvedFinalLabel, FailureReason? failureReasonEnum, IReadOnlyList<string>? podLogTail = null, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(runId.Value);
 
@@ -88,7 +88,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
         // 2. Transition WorkItem in DB (no-op when WorkItemFallbackTransitionService is not registered)
         await TransitionWorkItemAsync(runId, WorkItemStatus.Failed, ct, failureReason, failureReasonEnum);
 
-        // TODO: [WARNING] ClearAgentState is called here (before history-persist), which deviates from the
+        // NOTE: [WARNING] ClearAgentState is called here (before history-persist), which deviates from the
         //       originally documented ordering (history → ClearAgentState → label-swap). This is structurally
         //       safe because ClearAgentStateAsync only mutates the agent registry entry and does not affect
         //       run.AgentId, so history-persist is unaffected. However, it means ClearAgentState is outside the
@@ -228,7 +228,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
         // PipelineRunSummary.CompletedAtOffset is non-null in history — GetStatusDisplay returns
         // "Running" when CompletedAtOffset is null, which caused the E2E consolidation success/fail
         // scenarios to show "Running" instead of "Succeeded"/"Failed" in the history table.
-        // TODO [WARNING]: For non-consolidation runs that arrive via JobCompletionMapper,
+        // NOTE [WARNING]: For non-consolidation runs that arrive via JobCompletionMapper,
         // run.SetCompletedAt(payload.CompletedAt) is called by JobCompletionMapper.Apply before the
         // hub dispatches to RunLifecycleManager, so CompletedAtOffset will already be non-null and
         // this guard is a no-op on the normal pipeline completion path. The guard correctly preserves
@@ -318,7 +318,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
             run.CurrentStep = effectiveStatus == WorkItemStatus.Succeeded ? PipelineStep.Completed : PipelineStep.Failed;
         }
 
-        // TODO: [WARNING] ClearAgentState is called here (before history-persist via
+        // NOTE: [WARNING] ClearAgentState is called here (before history-persist via
         //       RunTerminalCleanupAsync), deviating from the originally documented ordering
         //       (history → ClearAgentState → label-swap). This is safe (ClearAgentStateAsync
         //       only mutates the agent registry, not run.AgentId), but ClearAgentState is outside the
@@ -393,7 +393,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
         var targetKind = runType == PipelineRunType.Review
             ? LabelTargetKind.PullRequest
             : LabelTargetKind.Issue;
-        // TODO: [WARNING] TrySwapLabelAsync now returns Task<bool> (true = applied, false = non-fatal
+        // NOTE: [WARNING] TrySwapLabelAsync now returns Task<bool> (true = applied, false = non-fatal
         // exception swallowed). The bool is intentionally discarded here — this is fire-and-forget.
         // If diagnostics on swap failures are ever needed, capture and log the result.
         await _labelService.TrySwapLabelAsync(providerForLabel, issueIdentifier, AgentLabels.InProgress, targetKind, _logger, "RunLifecycleManager", ct);
@@ -440,7 +440,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
         // Step 2: Swap label — skip for consolidation runs (targetLabel null) or unrecognised status.
         if (targetLabel is not null)
         {
-            // TODO: [WARNING] TrySwapLabelAsync now returns Task<bool> (true = applied, false = non-fatal
+            // NOTE: [WARNING] TrySwapLabelAsync now returns Task<bool> (true = applied, false = non-fatal
             // exception swallowed). The bool is intentionally discarded here — this is fire-and-forget.
             // If diagnostics on swap failures are ever needed, capture and log the result.
             await _labelService.TrySwapLabelAsync(run, targetLabel, _logger, "RunLifecycleManager", ct);

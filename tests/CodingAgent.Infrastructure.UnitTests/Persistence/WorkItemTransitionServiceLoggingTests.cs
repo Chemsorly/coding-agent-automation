@@ -127,6 +127,86 @@ public class WorkItemTransitionServiceLoggingTests
             "the caught DbUpdateConcurrencyException must be passed to LogWarning so the stack trace appears in structured logs");
     }
 
+    // ── Retry logs are emitted when the level is enabled ─────────────────────
+
+    // The retry LogInformation calls are wrapped in `if (_logger.IsEnabled(LogLevel.Information))`.
+    // A bare Mock<ILogger<T>> returns false for IsEnabled, so the guarded bodies above never run;
+    // these tests use an enabled logger and assert the retry log is still emitted.
+
+    private static Mock<ILogger<WorkItemTransitionService>> EnabledLogger()
+    {
+        var mockLogger = new Mock<ILogger<WorkItemTransitionService>>();
+        mockLogger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        return mockLogger;
+    }
+
+    private static void VerifyInformationLogged(Mock<ILogger<WorkItemTransitionService>> logger) =>
+        logger.Verify(
+            l => l.Log(
+                LogLevel.Information,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            Times.AtLeastOnce,
+            "the concurrency-retry log must be emitted when Information is enabled");
+
+    [Fact]
+    public async Task WhenConcurrencyRetriesExhausted_TransitionAsync_WithEnabledLogger_LogsRetry()
+    {
+        var opts = CreateDbOptions();
+        var item = await SeedWorkItemAsync(opts, WorkItemStatus.Dispatched);
+        var logger = EnabledLogger();
+        var svc = new WorkItemTransitionService(new AlwaysThrowDbContextFactory(opts), logger.Object);
+
+        var result = await svc.TransitionAsync(item.Id, WorkItemStatus.Running);
+
+        result.Should().BeFalse("all retries were exhausted");
+        VerifyInformationLogged(logger);
+    }
+
+    [Fact]
+    public async Task WhenConcurrencyRetriesExhausted_TransitionIfAsync_WithEnabledLogger_LogsRetry()
+    {
+        var opts = CreateDbOptions();
+        var item = await SeedWorkItemAsync(opts, WorkItemStatus.Dispatched);
+        var logger = EnabledLogger();
+        var svc = new WorkItemTransitionService(new AlwaysThrowDbContextFactory(opts), logger.Object);
+
+        var result = await svc.TransitionIfAsync(item.Id, WorkItemStatus.Dispatched, WorkItemStatus.Running);
+
+        result.Should().BeFalse("all retries were exhausted");
+        VerifyInformationLogged(logger);
+    }
+
+    [Fact]
+    public async Task WhenConcurrencyRetriesExhausted_Recovery_WithEnabledLogger_LogsRetry()
+    {
+        var opts = CreateDbOptions();
+        var item = await SeedWorkItemAsync(opts, WorkItemStatus.Failed);
+        var logger = EnabledLogger();
+        var svc = new WorkItemTransitionService(new AlwaysThrowDbContextFactory(opts), logger.Object);
+
+        var result = await svc.TryRecoverFromInfrastructureFailureAsync(item.Id, WorkItemStatus.Succeeded);
+
+        result.Should().BeFalse("all retries were exhausted");
+        VerifyInformationLogged(logger);
+    }
+
+    [Fact]
+    public async Task WhenConcurrencyRetriesExhausted_PriorityWeight_WithEnabledLogger_LogsRetry()
+    {
+        var opts = CreateDbOptions();
+        var item = await SeedWorkItemAsync(opts, WorkItemStatus.Pending);
+        var logger = EnabledLogger();
+        var svc = new WorkItemTransitionService(new AlwaysThrowDbContextFactory(opts), logger.Object);
+
+        var result = await svc.UpdatePriorityWeightAsync(item.Id, 50);
+
+        result.Should().Be(UpdatePriorityWeightResult.ConcurrencyConflict);
+        VerifyInformationLogged(logger);
+    }
+
     // ── Test infrastructure ───────────────────────────────────────────────────
 
     private class LogTestPipelineDbContext : PipelineDbContext

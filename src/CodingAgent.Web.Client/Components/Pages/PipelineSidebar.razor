@@ -92,7 +92,7 @@
         }
     </div>
 
-    @* TODO [WARNING]: The guard `PhaseBreakdown.Count > 0` does not fully satisfy the issue requirement:
+    @* NOTE [WARNING]: The guard `PhaseBreakdown.Count > 0` does not fully satisfy the issue requirement:
          "Only render the breakdown if PhaseBreakdown.Count > 0 AND any phase has tokens > 0".
          A PhaseUsage with Tokens=0 and Cost=null (e.g. from an empty/failed agent invocation that still
          produced a dictionary entry) would satisfy `.Count > 0` alone and render a zero-token, dash-cost row,

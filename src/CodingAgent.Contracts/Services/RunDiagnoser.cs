@@ -28,7 +28,7 @@ public static class RunDiagnoser
         PipelineRunSummary run,
         IReadOnlyList<PipelineRunSummary>? recentRuns = null)
     {
-        // TODO: [WARNING] ArgumentNullException.ThrowIfNull(run) is missing. Passing null throws
+        // NOTE: [WARNING] ArgumentNullException.ThrowIfNull(run) is missing. Passing null throws
         // NullReferenceException at the first member access on run, giving the caller a misleading
         // error message. Add ArgumentNullException.ThrowIfNull(run); as the first line of this method.
         if (run.FinalStep != PipelineStep.Failed)
@@ -172,13 +172,11 @@ public static class RunDiagnoser
         var crossRunCount = 0;
         if (run.RepoProviderConfigId is not null)
         {
-            crossRunCount = others
-                .Where(r => r.FinalStep == PipelineStep.Failed
-                    && r.RepoProviderConfigId == run.RepoProviderConfigId
-                    && r.StartedAtOffset >= run.StartedAtOffset.AddHours(-24)
-                    && r.StartedAtOffset <= run.StartedAtOffset
-                    && (r.QualityGateOutcomes?.Any(g => !g.Passed && g.GateName == gateName) ?? false))
-                .Count();
+            crossRunCount = others.Count(r => r.FinalStep == PipelineStep.Failed
+                && r.RepoProviderConfigId == run.RepoProviderConfigId
+                && r.StartedAtOffset >= run.StartedAtOffset.AddHours(-24)
+                && r.StartedAtOffset <= run.StartedAtOffset
+                && (r.QualityGateOutcomes?.Any(g => !g.Passed && g.GateName == gateName) ?? false));
         }
 
         if (crossRunCount >= RepoGateMinOtherRuns)

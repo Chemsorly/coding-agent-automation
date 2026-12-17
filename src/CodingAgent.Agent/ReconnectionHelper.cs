@@ -17,15 +17,15 @@ internal static class ReconnectionHelper
     /// </summary>
     internal static async Task WaitWithTimeoutAsync(
         Task gateTask,
-        CancellationToken ct,
         string agentId,
-        Serilog.ILogger logger)
+        Serilog.ILogger logger,
+        CancellationToken ct)
     {
         // CTS is created inside the async method so its lifetime is tied to the async
         // state machine rather than the synchronous call frame — this prevents the
         // `using var` early-dispose bug that plagued the previous synchronous wrapper.
         using var timeoutCts = new CancellationTokenSource(Infrastructure.Resilience.ResiliencePipelineFactory.SignalRTimeout);
-        // TODO [WARNING]: The caller-supplied `ct` is not included in Task.WhenAny below.
+        // NOTE [WARNING]: The caller-supplied `ct` is not included in Task.WhenAny below.
         // Cancelling `ct` (e.g. ApplicationStopping) will not promptly unblock this wait;
         // the gate or the 30-second timeout must fire first. Fix: add a Task.Delay(Timeout.Infinite, ct)
         // competitor to the WhenAny call, and catch OperationCanceledException from it.

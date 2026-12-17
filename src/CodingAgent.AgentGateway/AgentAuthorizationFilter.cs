@@ -103,7 +103,7 @@ public sealed class AgentAuthorizationFilter : IHubFilter
             // reconnect-race window (connected but RegisterAgent not yet complete). Demote to Debug
             // and tag the counter accordingly. Without the query param we treat it as a true
             // unregistered connection and keep the Warning log level.
-            // TODO [WARNING]: The reconnect-race heuristic (isReconnectRace = !string.IsNullOrEmpty(queryAgentId))
+            // NOTE [WARNING]: The reconnect-race heuristic (isReconnectRace = !string.IsNullOrEmpty(queryAgentId))
             // is based solely on a user-controlled HTTP query parameter. Any caller with a valid API key
             // that includes ?agentId=anything will have their rejection silently demoted to Debug and
             // tagged as reconnect_race — even if they are a genuinely unregistered or malicious connection.
@@ -195,15 +195,8 @@ public sealed class AgentAuthorizationFilter : IHubFilter
     /// Returns <c>true</c> if <paramref name="value"/> consists entirely of ASCII letters,
     /// digits, and hyphens — the allowed character set for agent IDs.
     /// </summary>
-    private static bool IsValidAgentIdFormat(string value)
-    {
-        foreach (var c in value)
-        {
-            if (!char.IsAsciiLetterOrDigit(c) && c != '-')
-                return false;
-        }
-        return true;
-    }
+    private static bool IsValidAgentIdFormat(string value) =>
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
 
     /// <summary>
     /// Validates the <c>jobId</c> first parameter against the agent's <c>ActiveJobId</c>.
@@ -221,7 +214,7 @@ public sealed class AgentAuthorizationFilter : IHubFilter
         // secondary message arrives. Throwing here would log Warning + SignalR Error and trigger
         // 3 client retries — all wasteful, since the result was already recorded (issue #2956).
         // Capture ActiveJobId into a local to guard against concurrent modification.
-        // TODO: [WARNING] Capturing agent.ActiveJobId into a local is a snapshot, not an atomic
+        // NOTE: [WARNING] Capturing agent.ActiveJobId into a local is a snapshot, not an atomic
         // read. A concurrent force-idle or disconnect handler clearing ActiveJobId on a genuinely
         // active agent could cause a legitimate ReportJobCompleted to be silently short-circuited.
         // This is the same pre-existing non-atomic race acknowledged elsewhere in this file

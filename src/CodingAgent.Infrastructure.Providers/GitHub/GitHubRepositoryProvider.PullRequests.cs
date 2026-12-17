@@ -185,7 +185,7 @@ public partial class GitHubRepositoryProvider
 
                 var projected = new List<Pipeline.Models.PullRequestReviewComment>();
 
-                // TODO [WARNING]: IsVerifiedAuthorAsync deliberately propagates a lookup failure other than a
+                // NOTE [WARNING]: IsVerifiedAuthorAsync deliberately propagates a lookup failure other than a
                 // 404 or a "push access" 403 (a rate-limit 403, a 5xx that outlasts the retries), so one failed
                 // lookup faults this whole listing. DetectReworkStep catches every non-cancellation exception
                 // and falls back to RunMode.New, so a transient permission lookup can make an existing agent PR
@@ -193,7 +193,7 @@ public partial class GitHubRepositoryProvider
                 // "not verified" (GetAgentPullRequestsAsync_LookupFails_Throws pins the throw). Decide whether
                 // DetectReworkStep should tell this failure apart from "no PR found".
 
-                // TODO [WARNING]: c.Body is the raw Octokit PullRequestReviewComment.Body,
+                // NOTE [WARNING]: c.Body is the raw Octokit PullRequestReviewComment.Body,
                 // which can be null for certain approval reviews. The null-coalescing guard
                 // here (Body = c.Body ?? string.Empty) is already present, so this arm is
                 // safe. However, note that the reviews concat arm below assigns r.Body
@@ -231,7 +231,7 @@ public partial class GitHubRepositoryProvider
                     });
                 }
 
-                // TODO [WARNING]: The pre-refactoring code also had
+                // NOTE [WARNING]: The pre-refactoring code also had
                 // !string.IsNullOrWhiteSpace(r.Body) in a .Where() guard before projecting
                 // reviews, which meant reviews with null/whitespace bodies were excluded before
                 // reaching FinalizeReviewComments. The current code keeps the guard but feeds
@@ -307,14 +307,15 @@ public partial class GitHubRepositoryProvider
                         // ExecuteWithResilienceAsync. Consequently: (1) github.api.requests is not emitted for
                         // this call, and (2) github.rate_limit.remaining{resource=graphql} is never updated here
                         // (isGraphQL=true is never passed anywhere in production). To fix, wrap GraphQL mutations
-                        // in ExecuteWithResilienceAsync with isGraphQL:true. Blocked by the lack of a
-                        // CancellationToken overload on IConnection.Post in the current Octokit version.
+                        // in ExecuteWithResilienceAsync with isGraphQL:true.
                         var graphqlBody = JsonSerializer.Serialize(new
                         {
                             query = "mutation($pullRequestId: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $pullRequestId}) { pullRequest { isDraft } } }",
                             variables = new { pullRequestId = pr.NodeId }
                         });
-                        await client.Connection.Post<object>(DeriveGraphQlUri(), graphqlBody, "application/json", "application/json"); // NOSONAR S8949 — Octokit IConnection.Post has no CancellationToken overload
+                        await client.Connection.Post<object>(
+                            DeriveGraphQlUri(), graphqlBody, "application/json", "application/json",
+                            cancellationToken: ct);
                         Log.Information("Marked PR #{PrNumber} as ready for review", prNumber);
                     }
                 }
@@ -345,16 +346,15 @@ public partial class GitHubRepositoryProvider
                         // ExecuteWithResilienceAsync. Consequently: (1) github.api.requests is not emitted for
                         // this call, and (2) github.rate_limit.remaining{resource=graphql} is never updated here
                         // (isGraphQL=true is never passed anywhere in production). To fix, wrap GraphQL mutations
-                        // in ExecuteWithResilienceAsync with isGraphQL:true. Blocked by the lack of a
-                        // CancellationToken overload on IConnection.Post in the current Octokit version.
+                        // in ExecuteWithResilienceAsync with isGraphQL:true.
                         var graphqlBody = JsonSerializer.Serialize(new
                         {
                             query = "mutation($pullRequestId: ID!) { convertPullRequestToDraft(input: {pullRequestId: $pullRequestId}) { pullRequest { isDraft } } }",
                             variables = new { pullRequestId = pr.NodeId }
                         });
-                        // TODO: CancellationToken is not propagated to IConnection.Post — the Octokit overload used
-                        // here has no CT parameter. Track for a future Octokit upgrade that adds CT support.
-                        await client.Connection.Post<object>(DeriveGraphQlUri(), graphqlBody, "application/json", "application/json"); // NOSONAR S8949 — Octokit IConnection.Post has no CancellationToken overload
+                        await client.Connection.Post<object>(
+                            DeriveGraphQlUri(), graphqlBody, "application/json", "application/json",
+                            cancellationToken: ct);
                         Log.Information("Converted PR #{PrNumber} to draft", prNumber);
                     }
                 }

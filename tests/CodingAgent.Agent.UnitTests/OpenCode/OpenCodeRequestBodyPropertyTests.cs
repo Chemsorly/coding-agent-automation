@@ -227,6 +227,28 @@ public class OpenCodeRequestBodyPropertyTests
     }
 
     [Fact]
+    public async Task EffortWithoutAModel_EmptyDefaultModelAnswer_IsAskedAtMostFourTimes()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake(variant: "max");
+        var attempts = 0;
+        ctx.Server.Intercept = request =>
+        {
+            if (!request.RequestUri!.AbsolutePath.EndsWith("/model/default", StringComparison.Ordinal))
+                return null;
+            attempts++;
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"location":{"directory":"/ws"},"data":null}""")
+            };
+        };
+
+        var body = await SessionModelBodyAsync(ctx, OpenCodeTestHelpers.CreateRequest());
+
+        attempts.Should().Be(4);
+        body.TryGetProperty("model", out _).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task EffortWithoutAModel_ServerHasNoDefault_LeavesBothToTheServer()
     {
         var ctx = OpenCodeTestHelpers.CreateFake(variant: "max");

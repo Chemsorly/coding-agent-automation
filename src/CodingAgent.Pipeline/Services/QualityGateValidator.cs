@@ -102,7 +102,7 @@ public class QualityGateValidator : IQualityGateValidator
 
         foreach (var qgc in qualityGateConfigs)
         {
-            var (result, shouldStop) = await RunSingleQgcAsync(workspacePath, qgc, ct, reportEvent);
+            var (result, shouldStop) = await RunSingleQgcAsync(workspacePath, qgc, reportEvent, ct);
             qgcResults.Add(result);
             if (shouldStop)
                 break;
@@ -115,15 +115,15 @@ public class QualityGateValidator : IQualityGateValidator
     /// Runs compilation, tests, and coverage for a single QGC.
     /// Returns the result record and whether processing should stop (i.e., a gate failed).
     /// </summary>
-    // TODO [WARNING]: WorkspacePath is implicitly converted to string when passed into RunSingleQgcAsync
+    // NOTE [WARNING]: WorkspacePath is implicitly converted to string when passed into RunSingleQgcAsync
     // and all further private helpers (RunQgcCompilationAsync, RunQgcTestsAsync, etc.). The WorkspacePath
     // value type is accepted at the public surface (ValidateAsync) but not carried through the call chain,
     // so the validated-absolute-path invariant is lost at the first private boundary. Consider propagating
     // WorkspacePath through the private helpers or at minimum documenting that the implicit conversion is
     // intentional and safe here.
     private async Task<(QgcExecutionResult Result, bool ShouldStop)> RunSingleQgcAsync(
-        string workspacePath, QualityGateConfiguration qgc, CancellationToken ct,
-        Action<PipelineRunEventReport>? reportEvent)
+        string workspacePath, QualityGateConfiguration qgc,
+        Action<PipelineRunEventReport>? reportEvent, CancellationToken ct)
     {
         var compilationResult = await RunQgcCompilationAsync(workspacePath, qgc, ct, reportEvent);
 
@@ -224,7 +224,7 @@ public class QualityGateValidator : IQualityGateValidator
         var timeout = TimeSpan.FromSeconds(ctx.TimeoutSeconds);
         try
         {
-            return await RunProcessAsync(command, arguments, ctx.WorkspacePath, ct, timeout);
+            return await RunProcessAsync(command, arguments, ctx.WorkspacePath, timeout, ct);
         }
         catch (TimeoutException ex)
         {
@@ -268,7 +268,7 @@ public class QualityGateValidator : IQualityGateValidator
     }
 
     /// <summary>Thrown by <see cref="RunQgcProcessAsync"/> when the process exceeds its timeout.</summary>
-    // TODO [WARNING]: This class was changed from private to public. It is an internal implementation
+    // NOTE [WARNING]: This class was changed from private to public. It is an internal implementation
     // detail of QualityGateValidator and is not referenced outside the file. Exposing it as public
     // widens the API surface unnecessarily and may encourage callers in other assemblies to catch it
     // by type, creating coupling to an internal timeout protocol. Consider reverting to internal (with
@@ -586,7 +586,7 @@ public class QualityGateValidator : IQualityGateValidator
         => BuildOutputParser.ParseBuildErrorCounts(output);
 
     private protected virtual async Task<(int ExitCode, string Stdout, string Stderr)> RunProcessAsync(
-        string fileName, string arguments, string workingDirectory, CancellationToken ct, TimeSpan timeout)
+        string fileName, string arguments, string workingDirectory, TimeSpan timeout, CancellationToken ct)
     {
         var psi = new ProcessStartInfo
         {

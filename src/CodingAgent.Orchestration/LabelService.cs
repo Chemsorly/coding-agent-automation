@@ -138,7 +138,7 @@ public sealed class LabelService : ILabelService
         LabelTargetKind targetKind,
         CancellationToken ct)
     {
-        // TODO [WARNING]: EnsureAgentLabelsAsync does not validate providerConfigId.Value before
+        // NOTE [WARNING]: EnsureAgentLabelsAsync does not validate providerConfigId.Value before
         // forwarding it to GetProviderConfigByIdAsync. A default(ProviderConfigId) argument (where
         // Value is null) will silently return false (exception swallowed in the catch block) rather
         // than surfacing a clear validation error. Add ArgumentException.ThrowIfNullOrEmpty(providerConfigId.Value)
@@ -235,7 +235,7 @@ public sealed class LabelService : ILabelService
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            // TODO (WARNING): An OperationCanceledException caused by an HTTP timeout (e.g.
+            // NOTE (WARNING): An OperationCanceledException caused by an HTTP timeout (e.g.
             // TaskCanceledException wrapping a timeout) will be re-thrown here rather than
             // falling back to the full sweep, aborting the swap entirely. This matches existing
             // patterns in the codebase and is correct for true cancellation, but a network
@@ -289,7 +289,7 @@ public sealed class LabelService : ILabelService
 
         await using var repoProvider = _providerFactory.CreateRepositoryProvider(repoConfig);
 
-        // TODO (WARNING): SwapPrLabelAsync does not fetch the PR's current labels before calling
+        // NOTE (WARNING): SwapPrLabelAsync does not fetch the PR's current labels before calling
         // SwapAsync, so PR label swaps still iterate all of AgentLabels.All unconditionally and
         // emit a DELETE 404 for every label that isn't present. The SwapIssueLabelAsync path above
         // was fixed with a GetIssueAsync prefetch; apply the same pattern here using

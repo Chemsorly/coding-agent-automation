@@ -34,15 +34,14 @@ public sealed class SyncBrainPreRunStep : IPipelineStep
         await context.TryNonCriticalAsync(
             () => context.BrainSync.SyncPreRunAsync(
                 context.Run, context.BrainProvider, context.Run.WorkspacePath!, ct, context.Callbacks.EmitOutputLine),
-            "brain sync", ct,
-            onFailure: () => context.Run.BrainContextLoaded = false);
+            "brain sync", onFailure: () => context.Run.BrainContextLoaded = false, ct: ct);
 
         // ── Assemble skills (spec 054, req 5) ──────────────────────────────
         if (context.Run.BrainContextLoaded && context.Run.WorkspacePath is not null)
         {
             await context.TryNonCriticalAsync(
                 () => AssembleSkillsAsync(context, ct),
-                "brain skills assembly", ct);
+                "brain skills assembly", ct: ct);
         }
         else
         {

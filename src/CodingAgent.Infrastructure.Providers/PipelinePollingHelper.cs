@@ -43,8 +43,8 @@ internal static class PipelinePollingHelper
         Func<PipelineRunStatus, CancellationToken, Task<PipelineRunStatus>> enrichFailedJobsAsync,
         Func<PipelineRunStatus, bool> isTerminalState,
         PipelinePollingSettings settings,
-        CancellationToken ct,
-        ILogger logger)
+        ILogger logger,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(getRunStatusAsync);
         ArgumentNullException.ThrowIfNull(enrichFailedJobsAsync);
@@ -129,8 +129,8 @@ internal static class PipelinePollingHelper
         PipelineRunStatus status,
         Func<long, CancellationToken, Task<string?>> getJobLogsAsync,
         string logPrefix,
-        CancellationToken ct,
-        ILogger logger)
+        ILogger logger,
+        CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(status);
         ArgumentNullException.ThrowIfNull(getJobLogsAsync);

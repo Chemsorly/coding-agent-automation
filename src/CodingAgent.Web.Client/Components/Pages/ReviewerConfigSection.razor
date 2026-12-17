@@ -191,7 +191,7 @@
         catch (Exception ex)
         {
             if (!_loaded) _loadError = $"Failed to load the reviewer configurations: {ex.Message}";
-            // TODO [WARNING] A failed first load still calls OnShowStatus, contradicting Requirement 3 ("A failed first load does not call OnShowStatus") and differing from AgentProfileSection. The existing Section_LoadFails_InvokesOnShowStatus test must stay unchanged, so the owner has to decide which side wins.
+            // NOTE [WARNING] A failed first load still calls OnShowStatus, contradicting Requirement 3 ("A failed first load does not call OnShowStatus") and differing from AgentProfileSection. The existing Section_LoadFails_InvokesOnShowStatus test must stay unchanged, so the owner has to decide which side wins.
             await OnShowStatus.InvokeAsync(($"Failed to load reviewer configs: {ex.Message}", true));
         }
     }

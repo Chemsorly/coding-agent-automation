@@ -1013,7 +1013,7 @@ public class RepositoryPageServiceTests
         SetupPage();
         _consolidation.Setup(c => c.TriggerAsync(
             ConsolidationRunType.RefactoringDetection, TemplateId, false,
-            It.IsAny<CancellationToken>(), RefactoringScanFocus.All))
+            RefactoringScanFocus.All, It.IsAny<CancellationToken>()))
             .ReturnsAsync("Queued.");
         var svc = CreateService(TestAccess.Scoped((ProjectId, AccessRole.Operator)));
         await svc.InitializeAsync(TemplateId);
@@ -1042,7 +1042,7 @@ public class RepositoryPageServiceTests
         SetupPage();
         _consolidation.Setup(c => c.TriggerAsync(
             It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(),
-            It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()))
+            It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("already running"));
         var svc = CreateService(TestAccess.Global(AccessRole.Operator));
         await svc.InitializeAsync(TemplateId);
@@ -1058,7 +1058,7 @@ public class RepositoryPageServiceTests
         SetupPage();
         _consolidation.Setup(c => c.TriggerAsync(
             It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(),
-            It.IsAny<CancellationToken>(), It.IsAny<RefactoringScanFocus>()))
+            It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new Exception("network failure"));
         var svc = CreateService(TestAccess.Global(AccessRole.Operator));
         await svc.InitializeAsync(TemplateId);

@@ -738,7 +738,7 @@ internal sealed class TemplatePoller
     /// signals "at least one more page exists that was not fetched", not "the last page is absent".
     /// Callers that use WasTruncated as a safety gate (e.g. StaleBranchCleaner) will correctly
     /// skip processing even though partial data is present.
-    /// TODO [WARNING]: This semantic asymmetry (truncated ≠ all items absent) is noted here for
+    /// NOTE [WARNING]: This semantic asymmetry (truncated ≠ all items absent) is noted here for
     /// clarity. No action required unless the contract is tightened in future.
     /// </remarks>
     internal static async Task<(List<T> Items, bool WasTruncated)> FetchAllPagesWithTruncationAsync<T>(

@@ -462,6 +462,39 @@ public class GitHubRepositoryProviderWireMockTests : WireMockTestBase
     }
 
     [Fact]
+    public Task UpdatePullRequestAsync_MarkReadyTrue_PropagatesCancellationToGraphQlPost() =>
+        AssertGraphQlPostCancellationPropagatesAsync(draft: true, markReady: true);
+
+    [Fact]
+    public Task UpdatePullRequestAsync_MarkReadyFalse_PropagatesCancellationToGraphQlPost() =>
+        AssertGraphQlPostCancellationPropagatesAsync(draft: false, markReady: false);
+
+    private async Task AssertGraphQlPostCancellationPropagatesAsync(bool draft, bool? markReady)
+    {
+        StubPatch(ApiPath($"/repos/{Owner}/{Repo}/pulls/42"),
+            BuildDetailedPullRequestJson(42, "feature/branch", draft, mergeable: true));
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls/42"),
+            BuildDetailedPullRequestJson(42, "feature/branch", draft, mergeable: true));
+
+        using var cts = new CancellationTokenSource();
+        var graphqlRequestCount = 0;
+        Server.Given(Request.Create().WithPath("/graphql").UsingPost())
+            .RespondWith(Response.Create().WithCallback(async _ =>
+            {
+                Interlocked.Increment(ref graphqlRequestCount);
+                cts.Cancel();
+                await Task.Delay(200);
+                return (WireMock.IResponseMessage)new WireMock.ResponseMessage { StatusCode = 200 };
+            }));
+
+        await using var provider = CreateProvider();
+        var act = () => provider.UpdatePullRequestAsync(42, "body", markReady, cts.Token);
+        await act.Should().ThrowAsync<OperationCanceledException>(
+            "cancellation during the GraphQL Post must propagate past the catch filter");
+        graphqlRequestCount.Should().Be(1, "the GraphQL Post must be reached before cancellation is triggered");
+    }
+
+    [Fact]
     public async Task UpdatePullRequestAsync_MarkReady_Draft_GraphQLBodyIsValidJsonWithVariables()
     {
         // Characterization test: markReady=true on a draft PR must POST a JSON body

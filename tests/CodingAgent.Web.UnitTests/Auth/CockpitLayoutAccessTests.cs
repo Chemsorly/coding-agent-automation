@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using AwesomeAssertions;
 using Bunit;
 using CodingAgent.Api.Client;
@@ -8,8 +9,10 @@ using CodingAgent.Web.Components.Layout;
 using CodingAgent.Web.Models;
 using CodingAgent.Web.Services;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.JSInterop;
 using Moq;
 using Serilog;
@@ -61,6 +64,7 @@ public class CockpitLayoutAccessTests : BunitContext
         Services.AddSingleton(CodingAgent.Web.UnitTests.TestUtilities.UiAgentClientStub.With().Object);
         Services.AddSingleton(_js.Object);
         Services.AddSingleton(new BuildInfo());
+        Services.AddSingleton(TimeProvider.System);
     }
 
     private IRenderedComponent<CockpitLayout> RenderLayout(AccessGrant grant, string? storedProjectId = null, string? page = null)
@@ -185,6 +189,37 @@ public class CockpitLayoutAccessTests : BunitContext
     }
 
     [Fact]
+    public void Footer_ShowsSessionVersion_WhenSessionLoadsAfterLayoutIsCreated()
+    {
+        // #4586: AuthorizeRouteView creates the layout before /bff/session answers. The layout must
+        // resolve BuildInfo after Access.InitializeAsync(), not inject it before the session loads.
+        Services.AddTestAccess(TestAccess.Global(AccessRole.Admin));
+        var authProvider = new DeferredAuthenticationStateProvider();
+        var rbac = new Mock<IRbacEvaluator>();
+        rbac.Setup(r => r.EvaluateAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(TestAccess.Global(AccessRole.Admin));
+        Services.RemoveAll<CurrentAccess>();
+        Services.AddSingleton(new CurrentAccess(authProvider, rbac.Object));
+
+        var build = new BuildInfo();
+        Services.RemoveAll<BuildInfo>();
+        Services.AddTransient(_ => build);
+
+        _js.Setup(j => j.InvokeAsync<string?>("localStorageGet", It.IsAny<object[]?>())).ReturnsAsync((string?)null);
+        var cut = Render<CockpitLayout>();
+
+        build = new BuildInfo { Version = "v1.2.3" };
+        authProvider.Complete(TestAccess.User("alice"));
+
+        cut.WaitForAssertion(() =>
+        {
+            var link = cut.Find("[data-testid=sidebar-about-link]");
+            link.QuerySelector("span")!.TextContent.Should().Contain("v1.2.3");
+            link.GetAttribute("title").Should().Be("About · v1.2.3");
+        });
+    }
+
+    [Fact]
     public void ScopedUser_FooterLinksAbout()
     {
         // #4491: the footer link is gated on AnyAccess, not HasGlobalRead, so a scoped operator
@@ -280,6 +315,16 @@ public class CockpitLayoutAccessTests : BunitContext
         name.ClassList.Should().Contain("cockpit-user-name");
         name.TextContent.Should().Be("alice");
         cut.FindAll(".cockpit-user-name").Should().ContainSingle();
+    }
+
+    private sealed class DeferredAuthenticationStateProvider : AuthenticationStateProvider
+    {
+        private readonly TaskCompletionSource<AuthenticationState> _completion =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override Task<AuthenticationState> GetAuthenticationStateAsync() => _completion.Task;
+
+        public void Complete(ClaimsPrincipal user) => _completion.SetResult(new AuthenticationState(user));
     }
 
     /// <summary>Stands in for a page: records the project scope when it first initializes.</summary>

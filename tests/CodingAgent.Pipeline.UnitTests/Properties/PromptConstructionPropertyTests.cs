@@ -498,7 +498,7 @@ public class PromptConstructionPropertyTests
             "Fix the issues.",
             "This round has no [CRITICAL] findings. The rules below take precedence over the instructions above.",
             "Review findings are in .agent/review-findings.md. For context, read .agent/issue-context.md. .agent/diff-stat.txt and .agent/full-diff.txt show the branch's changes.",
-            "For each [WARNING]: fix it if it is a quick win: small, in one place, no design change. Otherwise add a comment at that location starting with TODO [WARNING] and the finding's text. Ignore [SUGGESTION] items.",
+            "For each [WARNING]: fix it if it is a quick win: small, in one place, no design change. Otherwise add a comment at that location starting with NOTE [WARNING] and the finding's text. Ignore [SUGGESTION] items.",
             "Run only the tests for the code you changed. The quality gates run the full build and test suite after this step.",
             PipelineConstants.GitRestrictionFull,
             PipelineConstants.GateIntegrityRule);

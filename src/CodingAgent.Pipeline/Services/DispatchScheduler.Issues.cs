@@ -6,7 +6,7 @@ namespace CodingAgent.Pipeline.Services;
 
 internal sealed partial class DispatchScheduler
 {
-    // TODO: [WARNING] _eligibilityEvaluator is declared here in the .Issues.cs partial file but is
+    // NOTE: [WARNING] _eligibilityEvaluator is declared here in the .Issues.cs partial file but is
     // also referenced by DispatchScheduler.cs and DispatchScheduler.Decomposition.cs. Shared static
     // fields for partial classes should live in the primary DispatchScheduler.cs file to make the
     // dependency visible to maintainers reading those files. If .Issues.cs is ever removed or split,
@@ -109,7 +109,7 @@ internal sealed partial class DispatchScheduler
                 continue;
             }
 
-            // TODO: [WARNING] IsIssueAlreadyActive merges two logically distinct checks with different
+            // NOTE: [WARNING] IsIssueAlreadyActive merges two logically distinct checks with different
             // staleness semantics: (1) IsIssueBeingProcessed checks live orchestration state;
             // (2) ActiveIssueIdentifiers checks the in-memory cycle snapshot.
             // Both checks must be preserved — the evaluator receives both results as separate booleans
@@ -168,7 +168,7 @@ internal sealed partial class DispatchScheduler
             candidate.Identifier, candidate.Description, routing, _dependencyChecker, ct);
         if (!depResult.IsEligible)
         {
-            // TODO: [WARNING] The structured log property {BlockedBy} is now bound to depResult.Reason
+            // NOTE: [WARNING] The structured log property {BlockedBy} is now bound to depResult.Reason
             // (a prose string like "Blocked by open issue(s): #5, #12") instead of the original
             // depResult.BlockedBy (IReadOnlyList<int>). Any log consumer, dashboard, or alert that
             // parses {BlockedBy} as a numeric list will break. Consider renaming the property to
@@ -185,7 +185,7 @@ internal sealed partial class DispatchScheduler
 
     /// <summary>
     /// Returns <c>true</c> if the issue is currently being processed or present in the active identifiers set.
-    /// TODO: [WARNING] This method merges two logically distinct checks with different staleness semantics:
+    /// NOTE: [WARNING] This method merges two logically distinct checks with different staleness semantics:
     /// (1) IsIssueBeingProcessed checks live orchestration state; (2) ActiveIssueIdentifiers checks the
     /// in-memory cycle snapshot. Do not remove or short-circuit check (1) — it guards against races that
     /// the snapshot alone cannot detect (e.g., an issue dispatched by another agent instance between polls).

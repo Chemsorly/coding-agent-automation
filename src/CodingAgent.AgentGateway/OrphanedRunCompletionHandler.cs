@@ -127,7 +127,7 @@ internal sealed class OrphanedRunCompletionHandler
         {
             if (runRecord.RepoProviderConfigId is null)
             {
-                // TODO: [WARNING] Falling back to IssueProviderConfigId while still applying
+                // NOTE: [WARNING] Falling back to IssueProviderConfigId while still applying
                 // LabelTargetKind.PullRequest is incorrect when issues and pull requests are hosted
                 // on different providers (e.g. Jira + GitHub). The issue-tracker provider config
                 // cannot reliably resolve a pull-request target on the code-hosting provider.

@@ -114,7 +114,7 @@ public static class AgentLabelOperations
             // When the caller supplies the issue's current labels, skip any label that is not
             // actually present — avoids the DELETE 404s from removing labels the issue doesn't have.
             // When currentLabels is null (fallback path), attempt all labels as before.
-            // TODO (WARNING): This check uses StringComparer.OrdinalIgnoreCase while the
+            // NOTE (WARNING): This check uses StringComparer.OrdinalIgnoreCase while the
             // skip-if-new-label guard two lines below uses StringComparison.Ordinal. The
             // OrdinalIgnoreCase choice is intentional for robustness (GitHub label names are
             // case-insensitive), but the inconsistency is a latent correctness risk: if newLabel

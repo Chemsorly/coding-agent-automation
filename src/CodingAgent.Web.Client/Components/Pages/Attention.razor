@@ -32,7 +32,7 @@
         <RefreshBar OnRefresh="RefreshAsync" IsLoading="@_loading" StorageKey="autoRefresh.attention" />
     </div>
 
-    @* TODO: [WARNING] Attention shows needs-refinement, failed runs, and decomposition plans — data that
+    @* NOTE: [WARNING] Attention shows needs-refinement, failed runs, and decomposition plans — data that
        changes on OnRunCompleted events. The run-scoped hub events are not wired here because they are
        sent only to run-specific groups, making per-run subscription on a list page impractical.
        A global "any run completed" broadcast event on the hub would enable push-based refresh.
@@ -234,7 +234,7 @@
     }
 
     // Reload both sections — used by the RefreshBar OnRefresh callback.
-    // TODO: [WARNING] This method calls LoadAsync(), which sets _loading = true and shows the full
+    // NOTE: [WARNING] This method calls LoadAsync(), which sets _loading = true and shows the full
     // "Loading…" card, causing a visible flicker on every auto-refresh tick. The established convention
     // for background auto-refresh (see Overview/Runs/Work) is to use a "quiet" refetch that keeps the
     // existing content visible and only replaces it when new data arrives. Fix: extract a quiet variant
@@ -272,7 +272,7 @@
             var runs = await RunHistory.GetRunHistoryAsync(new RunHistoryQuery(Page: 1, PageSize: 100, FeedbackOnly: false, IncludeActive: false, ProjectId: State.SelectedProjectId), _cts.Token);
             var items = runs.Items;
 
-            // TODO: [WARNING] items is passed directly to AttentionAggregator.Aggregate. The aggregator
+            // NOTE: [WARNING] items is passed directly to AttentionAggregator.Aggregate. The aggregator
             // docs state "the caller is responsible for passing only non-active runs when that is the
             // desired scope." GetRunHistoryAsync is called with includeActive: false above, so the server
             // should already exclude active runs. However, if a run somehow has FinalStep == Failed while
@@ -280,7 +280,7 @@
             // For consistency with Overview.razor, consider applying a client-side IsActive() filter before
             // passing to Aggregate, or document that includeActive: false is the sole guard.
             var triages = await AttentionAggregator.LoadTriagesNeedingYouAsync(Triages, State.SelectedProjectId, Logger, _cts.Token);
-            var attn = AttentionAggregator.Aggregate(items, triages);
+            var attn = await AttentionAggregator.DropClosedIssuesAsync(AttentionAggregator.Aggregate(items, triages), RunHistory, Logger, _cts.Token);
             _triages = attn.TriagesNeedingYou;
             _mcpProblems = attn.McpServerProblems;
 

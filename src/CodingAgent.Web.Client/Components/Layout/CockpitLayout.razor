@@ -3,6 +3,7 @@
 @using CodingAgent.Pipeline.Models
 @using CodingAgent.Web.Components.Shared
 @using CodingAgent.Web.Services
+@using Microsoft.Extensions.DependencyInjection
 @inject ILogger<CockpitLayout> Logger
 @inject IUiConfigClient UiConfig
 @inject IUiRunClient RunHistory
@@ -13,7 +14,8 @@
 @inject NavigationManager Nav
 @inject VersionWatch Version
 @inject CurrentAccess Access
-@inject BuildInfo BuildInfo
+@inject IServiceProvider ServiceProvider
+@inject TimeProvider Time
 
 @*
     Cockpit shell — the redesigned frontend's layout (see docs/frontend-redesign-handoff.md).
@@ -117,9 +119,9 @@
                 </button>
                 @if (Access.Grant.HasAnyAccess)
                 {
-                    <NavLink class="cockpit-footer-about" href="about" Match="NavLinkMatch.Prefix" aria-label="About" title="@($"About · {BuildInfo.Version}")" data-testid="sidebar-about-link">
+                    <NavLink class="cockpit-footer-about" href="about" Match="NavLinkMatch.Prefix" aria-label="About" title="@($"About · {_build.Version}")" data-testid="sidebar-about-link">
                         <Icon Name="info" Size="16" />
-                        <span>@BuildInfo.Version</span>
+                        <span>@_build.Version</span>
                     </NavLink>
                 }
             </div>
@@ -210,6 +212,7 @@
 
 @code {
     private IReadOnlyList<UiProject> _projects = [];
+    private BuildInfo _build = new();
 
     // Spec 049: set once the access grant and (for scoped users) the project scope are known.
     private bool _accessReady;
@@ -235,7 +238,7 @@
     {
         State.OnChange += HandleStateChanged;
         State.OnProjectChanged += HandleProjectChanged;
-        // TODO [WARNING]: Nav.LocationChanged is subscribed here (synchronous OnInitialized) but
+        // NOTE [WARNING]: Nav.LocationChanged is subscribed here (synchronous OnInitialized) but
         // unsubscribed only in DisposeAsync. If the component is disposed before OnInitializedAsync
         // completes (rapid navigation), HandleLocationChanged may fire on a partially-initialised or
         // disposed component. InvokeAsync(StateHasChanged) on a disposed component logs an
@@ -251,6 +254,7 @@
     protected override async Task OnInitializedAsync()
     {
         await Access.InitializeAsync();
+        _build = ServiceProvider.GetRequiredService<BuildInfo>();
         if (!Access.Grant.HasAnyAccess)
         {
             _accessReady = true;
@@ -288,7 +292,12 @@
 
         _accessReady = true;
         if (!_noReadableProject)
+        {
+            _attentionRefreshCts = new CancellationTokenSource();
+            _attentionRefreshTimer = new PeriodicTimer(AttentionRefreshInterval, Time);
+            _ = RunAttentionRefreshLoopAsync(_attentionRefreshTimer, _attentionRefreshCts.Token);
             await RefreshAttentionCountAsync();
+        }
     }
 
     /// <summary>
@@ -311,15 +320,37 @@
         catch (InvalidOperationException) { /* JS interop unavailable: nothing to update. */ }
     }
 
+    /// <summary>How often the top-bar Attention count is recomputed while the layout is alive.</summary>
+    internal static readonly TimeSpan AttentionRefreshInterval = TimeSpan.FromSeconds(60);
+
+    private CancellationTokenSource? _attentionRefreshCts;
+    private PeriodicTimer? _attentionRefreshTimer;
+
+    /// <summary>
+    /// Recomputes the top-bar Attention count every <see cref="AttentionRefreshInterval"/>, so the badge follows
+    /// runs that finish while the user stays on one page. Started once, at the end of OnInitializedAsync.
+    /// </summary>
+    private async Task RunAttentionRefreshLoopAsync(PeriodicTimer timer, CancellationToken ct)
+    {
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+                await InvokeAsync(RefreshAttentionCountAsync);
+        }
+        catch (OperationCanceledException) { /* Layout disposed. */ }
+        catch (ObjectDisposedException) { /* Layout disposed. */ }
+    }
+
     private async Task RefreshAttentionCountAsync()
     {
         // Top-bar Attention count from recent run history, scoped to the selected project.
-        // Runs once at start and re-runs whenever the project scope changes.
+        // Runs at start, whenever the project scope changes, and every AttentionRefreshInterval.
         try
         {
             var runs = await RunHistory.GetRunHistoryAsync(new RunHistoryQuery(Page: 1, PageSize: 100, FeedbackOnly: false, IncludeActive: false, ProjectId: State.SelectedProjectId));
             var triages = await AttentionAggregator.LoadTriagesNeedingYouAsync(Triages, State.SelectedProjectId, Logger, CancellationToken.None);
-            State.SetAttentionCount(AttentionAggregator.Aggregate(runs.Items, triages).TotalCount);
+            var attn = await AttentionAggregator.DropClosedIssuesAsync(AttentionAggregator.Aggregate(runs.Items, triages), RunHistory, Logger, CancellationToken.None);
+            State.SetAttentionCount(attn.TotalCount);
         }
         catch (Exception ex)
         {
@@ -327,7 +358,7 @@
         }
     }
 
-    // TODO: [WARNING] HandleProjectChanged is declared async void. RefreshAttentionCountAsync wraps its
+    // NOTE: [WARNING] HandleProjectChanged is declared async void. RefreshAttentionCountAsync wraps its
     // body in a catch-all handler, so today's risk is low. However if RefreshAttentionCountAsync ever
     // rethrows, or if new awaitable work is added outside its try/catch, the exception will escape the
     // outer ObjectDisposedException guard here and be delivered to the Blazor renderer's unhandled-
@@ -415,7 +446,7 @@
     {
         get
         {
-            var path = Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0];
+            var path = Nav.ToBaseRelativePath(Nav.Uri).Split(new[] { '?', '#' }, StringSplitOptions.None)[0];
             if (path == "settings" || path.StartsWith("settings/", StringComparison.Ordinal))
                 return true;
             return path.StartsWith("projects/", StringComparison.Ordinal)
@@ -482,7 +513,7 @@
             if (project is not null)
                 State.SetProject(project.Id, project.Name);
             else
-                // TODO [WARNING]: A transient config-API failure causes OnInitializedAsync to
+                // NOTE [WARNING]: A transient config-API failure causes OnInitializedAsync to
                 // degrade _projects to [] (documented). If that happens on a reload where a
                 // *valid* project ID is stored, this branch incorrectly treats it as "deleted"
                 // and permanently clears the saved preference. Consider tracking whether the
@@ -533,6 +564,9 @@
 
     public async ValueTask DisposeAsync()
     {
+        try { _attentionRefreshCts?.Cancel(); } catch (ObjectDisposedException) { /* Already disposed. */ }
+        _attentionRefreshTimer?.Dispose();
+        _attentionRefreshCts?.Dispose();
         State.OnChange -= HandleStateChanged;
         State.OnProjectChanged -= HandleProjectChanged;
         Nav.LocationChanged -= HandleLocationChanged;

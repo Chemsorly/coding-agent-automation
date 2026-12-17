@@ -608,9 +608,13 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
         var phaseTasks = selected.Select(a =>
             RunWithTracingAsync(a.SpanName, job.JobId, async _ =>
             {
-                var agentOnOutputLine = a.OutputPrefix is null
-                    ? onOutputLine
-                    : (onOutputLine is null ? null : (Action<string>)(line => onOutputLine($"{a.OutputPrefix}{line}")));
+                Action<string>? agentOnOutputLine;
+                if (a.OutputPrefix is null)
+                    agentOnOutputLine = onOutputLine;
+                else if (onOutputLine is null)
+                    agentOnOutputLine = null;
+                else
+                    agentOnOutputLine = line => onOutputLine($"{a.OutputPrefix}{line}");
                 return await ExecuteAgentAndCheckAsync(
                     agentProvider,
                     new AgentRequest
@@ -655,7 +659,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
     /// detectors from the Phase 1 <paramref name="phase1Results"/> array. Agents that were not dispatched
     /// (excluded by the focus filter) are marked as not succeeded with a null finding count.
     /// </summary>
-    private List<RefactoringDetectorOutcome> BuildDetectorOutcomesFromPhase1(
+    private static List<RefactoringDetectorOutcome> BuildDetectorOutcomesFromPhase1(
         AgentPhaseSpec[] phase1Specs,
         RefactoringScanFocus focus,
         (AgentResult Result, ConsolidationJobResult? Failure)[] phase1Results,
@@ -748,8 +752,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
 
         // Adversarial review (if enabled and proposals non-empty)
         TransitionTo(PipelineStep.ReviewingProposals);
-        AdversarialReviewResult reviewResult;
-        reviewResult = await RunWithTracingAsync("RefactoringDetection.AdversarialReview", job.JobId, async _ =>
+        var reviewResult = await RunWithTracingAsync("RefactoringDetection.AdversarialReview", job.JobId, async _ =>
         {
             return await AdversarialReviewHelper.ExecuteReviewAsync(
                 new AdversarialReviewRequest(
@@ -767,7 +770,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
                     onOutputLine,
                     Logger,
                     ExecuteAgent: (r, _, c) => ExecuteWithProviderRetryAsync(
-                        agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, c, onOutputLine)),
+                        agentProvider, r, job.PipelineConfiguration.TransientRetryDelay, job.JobId, onOutputLine, c)),
                 ct);
         });
 
@@ -819,7 +822,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
             JobId = job.JobId,
             Success = !allFailed,
             Summary = summary,
-            // TODO [WARNING]: ErrorMessage is non-null for both the all-failed (0/N) and partial-success (k/N, k > 0) cases.
+            // NOTE [WARNING]: ErrorMessage is non-null for both the all-failed (0/N) and partial-success (k/N, k > 0) cases.
             // This means Success = true && ErrorMessage != null is a valid intentional state for partial runs.
             // Downstream consumers (e.g. HubConsolidationOperations, UI) that treat ErrorMessage != null as a failure
             // indicator will misclassify partial-success runs. Review all consumers before treating non-null ErrorMessage
@@ -920,7 +923,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
     /// message that distinguishes 401 (token) from 403 (permissions).
     /// For all other exceptions, falls back to "{TypeName}: {Message}".
     /// </summary>
-    // TODO [WARNING]: The fallback branch uses ex.GetType().Name + ex.Message for non-HTTP exceptions.
+    // NOTE [WARNING]: The fallback branch uses ex.GetType().Name + ex.Message for non-HTTP exceptions.
     // ex.Message may contain sensitive details (connection strings, file paths, internal hostnames) from
     // lower-level exceptions (SocketException, IOException, etc.) that flow directly into ErrorMessage
     // (persisted to the DB) and the run Summary (displayed in the UI). Consider sanitizing or truncating

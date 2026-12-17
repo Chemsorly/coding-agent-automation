@@ -57,6 +57,10 @@ public sealed partial class IssueImageExtractor
     /// <summary>
     /// Extracts image references from an issue/PR body and optional comments.
     /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance API: callers and tests use an instance")]
     public IReadOnlyList<ImageReference> Extract( // NOSONAR S2325 — instance API: callers and tests use an instance
         string body,
         IReadOnlyList<IssueComment>? comments,

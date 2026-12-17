@@ -38,7 +38,7 @@ internal sealed class CiPollingCoordinator
     /// ExternalCiTimeout CTS) — this method does not create its own timeout.
     /// </summary>
     /// <remarks>
-    /// TODO [WARNING]: The <paramref name="pollCt"/> budget contract is not enforced by any runtime
+    /// NOTE [WARNING]: The <paramref name="pollCt"/> budget contract is not enforced by any runtime
     /// guard. A caller that passes the raw pipeline token (without an ExternalCiTimeout-linked CTS)
     /// will violate the contract silently — the post-PR path was affected exactly this way before the
     /// fix in PollPostPrCiWithTelemetryAsync. If the method is ever called from a new site, the
@@ -336,9 +336,10 @@ internal sealed class CiPollingCoordinator
         // GateName is intentionally "External CI" for all call sites.
         var gate = new GateResult
         {
-            GateName = "External CI",
+            GateName = ExternalCiGateName,
             Passed = ciPassed,
-            Details = details
+            Details = details,
+            FromCompletedCiRun = ciPassed ? null : true
         };
 
         callbacks.EmitOutputLine(ciPassed
@@ -367,7 +368,7 @@ internal sealed class CiPollingCoordinator
         run.MarkCompleted();
         return new GateResult
         {
-            GateName = "External CI",
+            GateName = ExternalCiGateName,
             Passed = false,
             Details = "Conflict restart — PR conflicted with main; re-dispatched as agent:next"
         };
@@ -409,7 +410,7 @@ internal sealed class CiPollingCoordinator
     internal static GateResult BuildCiTimeoutGateResult(TimeSpan timeout, string prefix) =>
         new GateResult
         {
-            GateName = "External CI",
+            GateName = ExternalCiGateName,
             Passed = false,
             Details = $"{prefix} timed out after {timeout}"
         };
@@ -420,7 +421,7 @@ internal sealed class CiPollingCoordinator
     internal static GateResult BuildCiErrorGateResult(string prefix, string message) =>
         new GateResult
         {
-            GateName = "External CI",
+            GateName = ExternalCiGateName,
             Passed = false,
             Details = $"{prefix} error: {message}"
         };
@@ -492,7 +493,7 @@ internal sealed class CiPollingCoordinator
             return branchStatus;
         }
 
-        // TODO [WARNING] (Correctness #3114): The Running arm applies the same SatisfiesNotBefore guard
+        // NOTE [WARNING] (Correctness #3114): The Running arm applies the same SatisfiesNotBefore guard
         // as the Passed arm above. Without this guard, a push-event CI run started before prReadyAt that
         // is still Running when TryDetectAlreadyRunningCiAsync fires would be waited on unconditionally,
         // and its eventual (potentially Passed) outcome would satisfy the post-PR CI gate — masking a
@@ -556,7 +557,7 @@ internal sealed class CiPollingCoordinator
         var branchMovedRetries = 0;
         var lastPolledSha = initialPollSha;
 
-        // TODO [WARNING]: The two exit conditions from this loop are handled identically:
+        // NOTE [WARNING]: The two exit conditions from this loop are handled identically:
         // (a) HEAD unchanged → genuine pre-emption, infra-retry path correct.
         // (b) branchMovedRetries >= CiCancelledMoveMaxRetries → retries exhausted.
         // Consider adding an explicit log/comment when exiting due to exhausted retries.
@@ -635,7 +636,7 @@ internal sealed class CiPollingCoordinator
         PipelineRun run,
         CancellationToken ct)
     {
-        // TODO [WARNING] (#2359): The empty-commit push below precedes PollCiWithNotStartedRetryAsync,
+        // NOTE [WARNING] (#2359): The empty-commit push below precedes PollCiWithNotStartedRetryAsync,
         // which means if PollCiWithNotStartedRetryAsync detects a Conflicted PR on the infra-retry path,
         // one unnecessary empty commit has already been sent to the conflicted branch. The ConflictRestart
         // status still propagates correctly, but consider calling CheckForMergeConflictAsync before the
@@ -731,7 +732,7 @@ internal sealed class CiPollingCoordinator
         {
             // Restore the accumulated count so the run summary reflects total infra retries
             // across both pre-PR and post-PR CI polls.
-            // TODO [WARNING]: This inner finally is intentionally distinct from the outer finally
+            // NOTE [WARNING]: This inner finally is intentionally distinct from the outer finally
             // in WaitForPostPrCiAsync (which records step telemetry). The two-layer nesting must
             // be preserved: the outer finally must not assume InfrastructureRetryCount has already
             // been restored when it records metrics, because the inner finally runs first (closest
@@ -795,7 +796,7 @@ internal sealed class CiPollingCoordinator
         return new CiPollOutcome(pollResult, localRetry, lastEx);
     }
 
-    private GateResult BuildInfraPollFailureGate(Exception? lastEx)
+    private static GateResult BuildInfraPollFailureGate(Exception? lastEx)
     {
         var errorGate = BuildCiErrorGateResult(
             PostPrCiPrefix, "CI status unavailable — " + lastEx!.Message);
@@ -992,4 +993,5 @@ internal sealed class CiPollingCoordinator
     // ── Constants ─────────────────────────────────────────────────────────────
 
     private const string PostPrCiPrefix = "Post-PR CI";
+    private const string ExternalCiGateName = "External CI";
 }

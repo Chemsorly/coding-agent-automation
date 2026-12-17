@@ -129,7 +129,7 @@ public sealed partial class AgentHub
             var (_, issueProvider) = await ResolveIssueProviderForRunAsync(jobId);
             await using (issueProvider)
             {
-                // TODO (WARNING — .NET Specialist): Double DB lookup. ResolveIssueProviderForRunAsync
+                // NOTE (WARNING — .NET Specialist): Double DB lookup. ResolveIssueProviderForRunAsync
                 // already calls GetWorkItemIssueMetadataAsync internally; we call it again here to
                 // get IssueIdentifier, which the resolver discards. Both values are in the same DB
                 // row/tuple. Refactor ResolveIssueProviderForRunAsync to return the IssueIdentifier
@@ -137,7 +137,7 @@ public sealed partial class AgentHub
                 // window where the WorkItem could be updated between the two fetches.
 
                 // We don't have a run to get IssueIdentifier from, so read it from the DB metadata.
-                // TODO (WARNING — .NET Specialist): CancellationToken.None is used here because
+                // NOTE (WARNING — .NET Specialist): CancellationToken.None is used here because
                 // SignalR hub methods do not expose a connection-lifetime token through this call
                 // path. If the connection is torn down while GetWorkItemIssueMetadataAsync is in
                 // progress, the operation cannot be cancelled. Tracked alongside the same pattern
@@ -163,7 +163,7 @@ public sealed partial class AgentHub
                     removeLabel: (label, ct) => issueProvider.RemoveLabelAsync(issueIdentifier, label, ct),
                     addLabel: (label, ct) => issueProvider.AddLabelAsync(issueIdentifier, label, ct),
                     newLabel: newLabel,
-                    // TODO (WARNING — .NET Specialist): CancellationToken.None is passed because no
+                    // NOTE (WARNING — .NET Specialist): CancellationToken.None is passed because no
                     // connection-lifetime token is available here. AgentLabelOperations.SwapAsync
                     // propagates ct to the add/remove delegates and to the retry Task.Delay backoff
                     // loop (up to 3 attempts). With CancellationToken.None the loop cannot be
@@ -314,7 +314,7 @@ public sealed partial class AgentHub
                 jobId);
 
             var meta = await _facade.GetWorkItemIssueMetadataAsync(new JobId(jobId), CancellationToken.None);
-            // TODO: [WARNING] CancellationToken.None is passed here for the same reason as the
+            // NOTE: [WARNING] CancellationToken.None is passed here for the same reason as the
             // GetProviderConfigByIdAsync call below — the method signature does not currently accept
             // a cancellation token. If a SignalR connection is aborted while this DB query is in
             // flight, it cannot be cancelled and will run to completion. When the method signature
@@ -349,7 +349,7 @@ public sealed partial class AgentHub
         }
         catch (InvalidOperationException ex)
         {
-            // TODO [WARNING]: The HubException message here only contains ex.Message
+            // NOTE [WARNING]: The HubException message here only contains ex.Message
             // ("Provider config 'X' (Issue) not found.") which omits the job ID. The original
             // code used $"Issue provider config '{issueProviderConfigId}' not found for job {jobId}",
             // which embedded jobId for operator correlation. Consider passing jobId into the

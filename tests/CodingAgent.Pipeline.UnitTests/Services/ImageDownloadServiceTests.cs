@@ -4,6 +4,8 @@ using System.Net.Http.Headers;
 using AwesomeAssertions;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using Microsoft.Extensions.Logging;
+using Moq;
 
 namespace CodingAgent.Pipeline.UnitTests.Services;
 
@@ -515,8 +517,8 @@ public class ImageDownloadServiceTests : IDisposable
         webpHeader[2] = 0x46; // F
         webpHeader[3] = 0x46; // F
         // bytes 4-7 = file size (not checked)
-        webpHeader[8]  = (byte)'W';
-        webpHeader[9]  = (byte)'E';
+        webpHeader[8] = (byte)'W';
+        webpHeader[9] = (byte)'E';
         webpHeader[10] = (byte)'B';
         webpHeader[11] = (byte)'P';
 
@@ -531,8 +533,8 @@ public class ImageDownloadServiceTests : IDisposable
     {
         // 12 bytes but wrong RIFF prefix
         var badHeader = new byte[12];
-        badHeader[8]  = (byte)'W';
-        badHeader[9]  = (byte)'E';
+        badHeader[8] = (byte)'W';
+        badHeader[9] = (byte)'E';
         badHeader[10] = (byte)'B';
         badHeader[11] = (byte)'P';
         // bytes 0-3 are all zeros — not RIFF
@@ -676,23 +678,375 @@ public class ImageDownloadServiceTests : IDisposable
         result.Should().BeEmpty();
     }
 
+    // ─── Guarded debug logging (CA1873) ─────────────────────────────────────────
+    // Every LogDebug call is wrapped in `if (_logger?.IsEnabled(LogLevel.Debug) == true)`.
+    // NullLogger and Moq's default IsEnabled both return false, so the guarded bodies never run
+    // in the tests above; these tests pass an enabled logger and assert the log is still emitted.
+
+    private static Mock<ILogger<ImageDownloadService>> EnabledLogger()
+    {
+        var logger = new Mock<ILogger<ImageDownloadService>>();
+        logger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
+        return logger;
+    }
+
+    private static void VerifyDebugLogged(Mock<ILogger<ImageDownloadService>> logger, Times times) =>
+        logger.Verify(
+            l => l.Log(
+                LogLevel.Debug,
+                It.IsAny<EventId>(),
+                It.IsAny<It.IsAnyType>(),
+                It.IsAny<Exception?>(),
+                It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
+            times,
+            "the guarded Debug log must still be emitted when Debug is enabled");
+
+    [Fact]
+    public async Task DownloadAllAsync_NonHttpsUrl_WithEnabledDebugLogger_LogsSkippedUrl()
+    {
+        var handler = new MockHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK));
+        var logger = EnabledLogger();
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("http://example.com/image.png")],
+            _tempDir, "token", null, null, DefaultConfig(), CancellationToken.None);
+
+        result.Should().BeEmpty();
+        VerifyDebugLogged(logger, Times.Once());
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_ContentLengthExceedsMax_WithEnabledDebugLogger_LogsSize()
+    {
+        var handler = new MockHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Content = new ByteArrayContent(CreateMinimalPng());
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            return response;
+        });
+        var logger = EnabledLogger();
+        var config = DefaultConfig() with { MaxImageSizeBytes = 10 };
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.png")],
+            _tempDir, "token", null, null, config, CancellationToken.None);
+
+        result.Should().BeEmpty();
+        VerifyDebugLogged(logger, Times.Once());
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_MaxRedirectsExceeded_WithEnabledDebugLogger_LogsRedirects()
+    {
+        var handler = new MockHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Found);
+            response.Headers.Location = new Uri("https://example.com/next.png");
+            return response;
+        });
+        var logger = EnabledLogger();
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.png")],
+            _tempDir, "token", null, null, DefaultConfig(), CancellationToken.None);
+
+        result.Should().BeEmpty();
+        VerifyDebugLogged(logger, Times.Once());
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_HttpRequestFails_WithEnabledDebugLogger_LogsFailure()
+    {
+        var handler = new MockHttpMessageHandler(_ => throw new HttpRequestException("network down"));
+        var logger = EnabledLogger();
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.png")],
+            _tempDir, "token", null, null, DefaultConfig(), CancellationToken.None);
+
+        result.Should().BeEmpty();
+        VerifyDebugLogged(logger, Times.Once());
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_RedirectToNonHttps_WithEnabledDebugLogger_LogsBlockedRedirect()
+    {
+        var handler = new MockHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Found);
+            response.Headers.Location = new Uri("http://example.com/insecure.png");
+            return response;
+        });
+        var logger = EnabledLogger();
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.png")],
+            _tempDir, "token", null, null, DefaultConfig(), CancellationToken.None);
+
+        result.Should().BeEmpty();
+        VerifyDebugLogged(logger, Times.Once());
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_InvalidContentType_WithEnabledDebugLogger_LogsContentType()
+    {
+        var handler = new MockHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Content = new ByteArrayContent([0x00, 0x01, 0x02]);
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("text/html");
+            return response;
+        });
+        var logger = EnabledLogger();
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.png")],
+            _tempDir, "token", null, null, DefaultConfig(), CancellationToken.None);
+
+        result.Should().BeEmpty();
+        VerifyDebugLogged(logger, Times.Once());
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_ExtensionContentTypeMismatch_WithEnabledDebugLogger_LogsMismatch()
+    {
+        var handler = new MockHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Content = new ByteArrayContent(CreateMinimalPng());
+            // URL says .gif but Content-Type says image/png
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            return response;
+        });
+        var logger = EnabledLogger();
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.gif")],
+            _tempDir, "token", null, null, DefaultConfig(), CancellationToken.None);
+
+        result.Should().BeEmpty();
+        VerifyDebugLogged(logger, Times.Once());
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_StreamingSizeExceeded_WithEnabledDebugLogger_LogsSize()
+    {
+        var handler = new MockHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Content = new ByteArrayContent(new byte[200]);
+            // No Content-Length, so the pre-check cannot fire and the streaming loop must abort.
+            response.Content.Headers.ContentLength = null;
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            return response;
+        });
+        var logger = EnabledLogger();
+        var config = DefaultConfig() with { MaxImageSizeBytes = 100 };
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.png")],
+            _tempDir, "token", null, null, config, CancellationToken.None);
+
+        result.Should().BeEmpty();
+        VerifyDebugLogged(logger, Times.Once());
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_MagicBytesMismatch_WithEnabledDebugLogger_LogsMismatch()
+    {
+        var handler = new MockHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Content = new ByteArrayContent(JpegMagicBytes);
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            return response;
+        });
+        var logger = EnabledLogger();
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.png")],
+            _tempDir, "token", null, null, DefaultConfig(), CancellationToken.None);
+
+        result.Should().BeEmpty();
+        VerifyDebugLogged(logger, Times.Once());
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_TotalBudgetExceeded_WithEnabledDebugLogger_LogsBudget()
+    {
+        var handler = new MockHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Content = new ByteArrayContent(CreateMinimalPng());
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            return response;
+        });
+        var logger = EnabledLogger();
+        var config = DefaultConfig() with { MaxTotalImageSizeBytes = 50 };
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.png")],
+            _tempDir, "token", null, null, config, CancellationToken.None);
+
+        result.Should().BeEmpty();
+        VerifyDebugLogged(logger, Times.Once());
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_ImageTooLarge_WithEnabledDebugLogger_LogsDimensionFailure()
+    {
+        if (!IsVipsAvailable()) return; // Dimension validation needs the native libvips library
+
+        var handler = new MockHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Content = new ByteArrayContent(CreatePng(9000, 33));
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            return response;
+        });
+        var logger = EnabledLogger();
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.png")],
+            _tempDir, "token", null, null, DefaultConfig(), CancellationToken.None);
+
+        result.Should().BeEmpty();
+        // "Image too large" then "Dimension validation failed"
+        VerifyDebugLogged(logger, Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_ImageTooSmall_WithEnabledDebugLogger_LogsDimensionFailure()
+    {
+        if (!IsVipsAvailable()) return; // Dimension validation needs the native libvips library
+
+        var handler = new MockHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Content = new ByteArrayContent(CreatePng(16, 16));
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            return response;
+        });
+        var logger = EnabledLogger();
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.png")],
+            _tempDir, "token", null, null, DefaultConfig(), CancellationToken.None);
+
+        result.Should().BeEmpty();
+        // "Image too small" then "Dimension validation failed"
+        VerifyDebugLogged(logger, Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_ThroughputBelowFloor_WithEnabledDebugLogger_LogsThroughputAndAborts()
+    {
+        // StreamWithBudgetAsync samples throughput only after ThroughputWindowSeconds (5 s) have
+        // elapsed in the window. A stream that yields one byte, pauses past the window, then yields
+        // one more byte trips the minimum-throughput floor without downloading a large body.
+        var slowStream = new SlowStream([0x89, 0x50], delayMs: 5_100);
+        var handler = new MockHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK);
+            response.Content = new StreamContent(slowStream);
+            response.Content.Headers.ContentLength = null;
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            return response;
+        });
+        var logger = EnabledLogger();
+        using var service = new ImageDownloadService(handler, logger: logger.Object);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.png")],
+            _tempDir, "token", null, null, DefaultConfig(), CancellationToken.None);
+
+        result.Should().BeEmpty();
+        // "Throughput below floor" then "Magic bytes mismatch" for the aborted 2-byte file
+        VerifyDebugLogged(logger, Times.Exactly(2));
+    }
+
+    /// <summary>Yields one byte per read and pauses once so the throughput window elapses.</summary>
+    private sealed class SlowStream(byte[] data, int delayMs) : Stream
+    {
+        private int _position;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_position >= data.Length) return 0;
+            if (_position > 0 && delayMs > 0) await Task.Delay(delayMs, cancellationToken);
+            buffer.Span[0] = data[_position++];
+            return 1;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+
     // ─── Helpers ────────────────────────────────────────────────────────────────
+
+    private static bool IsVipsAvailable()
+    {
+        try
+        {
+            using var image = NetVips.Image.Black(1, 1);
+            return true;
+        }
+        catch (DllNotFoundException)
+        {
+            return false;
+        }
+        catch (TypeInitializationException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// Creates a minimal valid 1x1 PNG (cannot pass dimension validation of ≥32px).
     /// Use CreateValidPng for dimension-passing tests.
     /// </summary>
-    private static byte[] CreateMinimalPng()
+    private static byte[] CreateMinimalPng() => CreatePng(64, 64);
+
+    /// <summary>Creates a synthetic PNG with the given pixel dimensions.</summary>
+    private static byte[] CreatePng(int width, int height)
     {
-        // Minimal 64x64 PNG (valid magic bytes + IHDR with 64x64 dimensions)
-        // This is a synthetic valid PNG that NetVips can read
+        // Valid PNG (magic bytes + IHDR + zlib IDAT) that NetVips can read
         using var ms = new MemoryStream();
         // PNG Signature
         ms.Write(PngMagicBytes);
-        // IHDR chunk: length=13, type=IHDR, width=64, height=64, bit depth=8, color=2(RGB)
+        // IHDR chunk: length=13, type=IHDR, width, height, bit depth=8, color=2(RGB)
         WriteChunk(ms, "IHDR", [
-            0x00, 0x00, 0x00, 0x40, // width = 64
-            0x00, 0x00, 0x00, 0x40, // height = 64
+            (byte)(width >> 24), (byte)(width >> 16), (byte)(width >> 8), (byte)width,
+            (byte)(height >> 24), (byte)(height >> 16), (byte)(height >> 8), (byte)height,
             0x08,                    // bit depth = 8
             0x02,                    // color type = RGB
             0x00,                    // compression = deflate
@@ -700,9 +1054,8 @@ public class ImageDownloadServiceTests : IDisposable
             0x00                     // interlace = none
         ]);
         // IDAT chunk with minimal valid compressed data (empty image)
-        // zlib header (78 01) + deflate block for 64 rows of (filter_byte + 192 bytes RGB)
-        var idatData = CreateMinimalIdatData(64, 64);
-        WriteChunk(ms, "IDAT", idatData);
+        // zlib header (78 01) + deflate block for `height` rows of (filter_byte + width*3 bytes RGB)
+        WriteChunk(ms, "IDAT", CreateMinimalIdatData(width, height));
         // IEND chunk
         WriteChunk(ms, "IEND", []);
         return ms.ToArray();

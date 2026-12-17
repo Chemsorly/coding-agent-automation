@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Contracts.Auth;
@@ -345,5 +346,58 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
         var cancel = () => WorkItems(TestUserTokens.Global(AccessRole.Operator)).CancelAsync(Guid.NewGuid());
 
         await cancel.Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    // ── Closed issue runs ───────────────────────────────────────────────
+
+    // TODO [WARNING] No test exercises the cross-project access filter in GetRunsWithClosedIssues:
+    // SeedRunAsync leaves IssueProviderConfigId null, so ClosedIssueService discards the ProjectS run
+    // as a non-candidate and the response is empty whether or not the !access.CanRead guard runs; only
+    // the 200 status is verified. The shared factory's IProviderFactory is a loose mock, so a regression
+    // that answers with another project's closed run is not caught.
+    [Fact]
+    public async Task ClosedIssues_RunOfAnotherProject_AnswersOk_NotNotFound()
+    {
+        var runOfS = await SeedRunAsync(ProjectS);
+
+        using var response = await Http(ReaderOfR).PostAsJsonAsync(
+            "/api/ui/runs/closed-issues", new UiClosedIssueRunsRequest([runOfS.RunId]));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadFromJsonAsync<string[]>()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ClosedIssues_MoreThan100RunIds_IsBadRequest()
+    {
+        var runIds = Enumerable.Range(0, 101).Select(_ => Guid.NewGuid().ToString()).ToList();
+
+        using var response = await Http(ReaderOfR).PostAsJsonAsync(
+            "/api/ui/runs/closed-issues", new UiClosedIssueRunsRequest(runIds));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("At most 100 run IDs.");
+    }
+
+    [Fact]
+    public async Task ClosedIssues_Exactly100RunIds_IsOk()
+    {
+        var runIds = Enumerable.Range(0, 100).Select(_ => Guid.NewGuid().ToString()).ToList();
+
+        using var response = await Http(ReaderOfR).PostAsJsonAsync(
+            "/api/ui/runs/closed-issues", new UiClosedIssueRunsRequest(runIds));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadFromJsonAsync<string[]>()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ClosedIssues_NullRunIds_IsBadRequest()
+    {
+        using var response = await Http(ReaderOfR).PostAsJsonAsync(
+            "/api/ui/runs/closed-issues", new UiClosedIssueRunsRequest(null!));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("At most 100 run IDs.");
     }
 }

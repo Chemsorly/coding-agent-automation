@@ -200,21 +200,15 @@ public sealed partial class OpenCodeAgentProvider
                 return;
 
             case "permission.asked":
-                if (data.SessionId is { } permissionSession && data.Id is { } permissionId)
-                    await ReplyAsync($"/api/session/{permissionSession}/permission/{permissionId}/reply",
-                        new PermissionReply { Decision = "always" }, permissionId, isDelete: false, ct);
+                await HandlePermissionAskedAsync(data, ct);
                 return;
 
             case "form.created":
-                if (data.Form is { Id: { } formId, SessionId: { } formSession })
-                    await ReplyAsync<object?>(
-                        $"/api/session/{formSession}/form/{formId}?message={Uri.EscapeDataString(QuestionCancelMessage)}",
-                        null, formId, isDelete: true, ct);
+                await HandleFormCreatedAsync(data, ct);
                 return;
 
             case "session.created":
-                if (data.ParentId is not null && state.InTree(data.ParentId) && data.SessionId is { } childId)
-                    state.ChildSessionIds.TryAdd(childId, 0);
+                HandleSessionCreated(data, state);
                 break;
         }
 
@@ -226,11 +220,44 @@ public sealed partial class OpenCodeAgentProvider
         if (data.SessionId != state.RootSessionId)
             return;
 
-        switch (sseEvent.Type)
+        HandleRootSessionEvent(sseEvent.Type, data, state, onOutputLine);
+    }
+
+    /// <summary>Answers a permission request from any session of the server.</summary>
+    private async Task HandlePermissionAskedAsync(OpenCodeEventData data, CancellationToken ct)
+    {
+        if (data.SessionId is { } permissionSession && data.Id is { } permissionId)
+            await ReplyAsync($"/api/session/{permissionSession}/permission/{permissionId}/reply",
+                new PermissionReply { Decision = "always" }, permissionId, isDelete: false, ct);
+    }
+
+    /// <summary>Cancels a question from any session of the server.</summary>
+    private async Task HandleFormCreatedAsync(OpenCodeEventData data, CancellationToken ct)
+    {
+        if (data.Form is { Id: { } formId, SessionId: { } formSession })
+            await ReplyAsync<object?>(
+                $"/api/session/{formSession}/form/{formId}?message={Uri.EscapeDataString(QuestionCancelMessage)}",
+                null, formId, isDelete: true, ct);
+    }
+
+    /// <summary>Records a child session started by a session of the call's tree.</summary>
+    private static void HandleSessionCreated(OpenCodeEventData data, SseCallState state)
+    {
+        if (data.ParentId is not null && state.InTree(data.ParentId) && data.SessionId is { } childId)
+            state.ChildSessionIds.TryAdd(childId, 0);
+    }
+
+    /// <summary>Handles the events of the call's root session.</summary>
+    private void HandleRootSessionEvent(
+        string eventType,
+        OpenCodeEventData data,
+        SseCallState state,
+        Action<string>? onOutputLine)
+    {
+        switch (eventType)
         {
             case "session.step.started":
-                if (data.AssistantMessageId is { } messageId)
-                    state.AssistantMessageIds.TryAdd(messageId, 0);
+                HandleStepStarted(data, state);
                 break;
 
             case "session.step.ended":
@@ -242,34 +269,19 @@ public sealed partial class OpenCodeAgentProvider
                 break;
 
             case "session.tool.input.started":
-                if (data.Id is { } pendingId && !string.IsNullOrEmpty(data.Name))
-                    state.PendingToolNames.TryAdd(pendingId, data.Name);
+                HandleToolInputStarted(data, state);
                 break;
 
             case "session.tool.called":
-                if (ToolName(data, state) is { } calledTool)
-                {
-                    state.ToolCallNames.TryAdd(data.Id!, calledTool);
-                    AnnounceTool(calledTool, data.Input, onOutputLine);
-                }
+                HandleToolCalled(data, state, onOutputLine);
                 break;
 
             case "session.tool.success":
-                if (ToolName(data, state) is { } succeededTool)
-                {
-                    state.ToolCallNames.TryAdd(data.Id!, succeededTool);
-                    TrackCodeModeCalls(data, state);
-                }
+                HandleToolSucceeded(data, state);
                 break;
 
             case "session.tool.failed":
-                if (ToolName(data, state) is { } failedTool)
-                {
-                    state.ToolCallNames.TryAdd(data.Id!, failedTool);
-                    var error = data.Error?.Message ?? "";
-                    state.ToolCallErrors.TryAdd(data.Id!, error);
-                    onOutputLine?.Invoke(StripAnsiEscapes($"✖ {failedTool}: {error}"));
-                }
+                HandleToolFailed(data, state, onOutputLine);
                 break;
 
             case "session.retry.scheduled":
@@ -288,6 +300,47 @@ public sealed partial class OpenCodeAgentProvider
             default:
                 // Discard streaming fragments and metadata events (text/reasoning deltas, usage, inbox, ...)
                 break;
+        }
+    }
+
+    private static void HandleStepStarted(OpenCodeEventData data, SseCallState state)
+    {
+        if (data.AssistantMessageId is { } messageId)
+            state.AssistantMessageIds.TryAdd(messageId, 0);
+    }
+
+    private static void HandleToolInputStarted(OpenCodeEventData data, SseCallState state)
+    {
+        if (data.Id is { } pendingId && !string.IsNullOrEmpty(data.Name))
+            state.PendingToolNames.TryAdd(pendingId, data.Name);
+    }
+
+    private static void HandleToolCalled(OpenCodeEventData data, SseCallState state, Action<string>? onOutputLine)
+    {
+        if (ToolName(data, state) is { } calledTool)
+        {
+            state.ToolCallNames.TryAdd(data.Id!, calledTool);
+            AnnounceTool(calledTool, data.Input, onOutputLine);
+        }
+    }
+
+    private static void HandleToolSucceeded(OpenCodeEventData data, SseCallState state)
+    {
+        if (ToolName(data, state) is { } succeededTool)
+        {
+            state.ToolCallNames.TryAdd(data.Id!, succeededTool);
+            TrackCodeModeCalls(data, state);
+        }
+    }
+
+    private static void HandleToolFailed(OpenCodeEventData data, SseCallState state, Action<string>? onOutputLine)
+    {
+        if (ToolName(data, state) is { } failedTool)
+        {
+            state.ToolCallNames.TryAdd(data.Id!, failedTool);
+            var error = data.Error?.Message ?? "";
+            state.ToolCallErrors.TryAdd(data.Id!, error);
+            onOutputLine?.Invoke(StripAnsiEscapes($"✖ {failedTool}: {error}"));
         }
     }
 
@@ -351,9 +404,13 @@ public sealed partial class OpenCodeAgentProvider
     private void HandleRetry(OpenCodeEventData data, Action<string>? onOutputLine)
     {
         _sessionStatus = "retry";
-        var reason = data.Error is { } error
-            ? $"{error.Type ?? "error"}{(error.Status is { } status ? $" {status}" : "")}: {error.Message ?? "unknown error"}"
-            : "unknown error";
+        var reason = "unknown error";
+        if (data.Error is { } error)
+        {
+            var errorType = error.Type ?? "error";
+            var statusSuffix = error.Status is { } status ? $" {status}" : "";
+            reason = $"{errorType}{statusSuffix}: {error.Message ?? "unknown error"}";
+        }
         _sessionStatusMessage = $"attempt {data.Attempt}: {reason}";
         _logger.Warning("Session {SessionId} retry: {Message}", data.SessionId, _sessionStatusMessage);
         onOutputLine?.Invoke(StripAnsiEscapes($"[session.retry] {_sessionStatusMessage}"));

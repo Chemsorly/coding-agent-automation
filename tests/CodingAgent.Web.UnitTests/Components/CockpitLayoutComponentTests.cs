@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.JSInterop;
 using Moq;
 using Serilog;
@@ -75,6 +76,7 @@ public class CockpitLayoutComponentTests : BunitContext
         // JS runtime — shared mock; configure per-test for specific return values.
         Services.AddSingleton<IJSRuntime>(_mockJs.Object);
         Services.AddSingleton(new BuildInfo());
+        Services.AddSingleton(TimeProvider.System);
 
         // Spec 049: the layout renders by access; global admin keeps every link and control.
         Services.AddTestAccess();
@@ -142,6 +144,99 @@ public class CockpitLayoutComponentTests : BunitContext
             badge.ClassList.Should().Contain("is-disabled");
             badge.GetAttribute("aria-label").Should().Be("Attention");
         });
+    }
+
+    /// <summary>
+    /// Issue #4585: the top-bar badge must drop runs whose issue is closed, like the Attention page.
+    /// </summary>
+    [Fact]
+    public void AttentionBadge_ClosedIssueRun_IsDroppedFromTheCount()
+    {
+        var run = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "owner/repo#closed",
+            IssueTitle = "Closed issue",
+            RunType = PipelineRunType.Implementation,
+            FinalStep = PipelineStep.Cancelled,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddHours(-1),
+            AnalysisRecommendation = AnalysisGateResult.NotReady,
+        };
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary>
+            {
+                Items = [run],
+                Page = 1,
+                PageSize = 100,
+                HasMore = false
+            });
+        _mockRunHistory
+            .Setup(c => c.GetRunsWithClosedIssuesAsync(It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([run.RunId]);
+
+        var cut = Render<CockpitLayout>();
+
+        cut.WaitForAssertion(() => _state.AttentionCount.Should().Be(0,
+            "the run's issue is closed, so it must not count towards the badge"));
+        _mockRunHistory.Verify(c => c.GetRunsWithClosedIssuesAsync(
+            It.Is<IReadOnlyList<string>>(ids => ids.Contains(run.RunId)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    /// <summary>
+    /// Issue #4587: the top-bar Attention count must be recomputed every AttentionRefreshInterval
+    /// while the layout is alive, without a project change.
+    /// </summary>
+    [Fact]
+    public void AttentionCount_RefreshesEveryInterval_WithoutProjectChange()
+    {
+        var time = new FakeTimeProvider();
+        Services.AddSingleton<TimeProvider>(time);
+
+        var cut = Render<CockpitLayout>();
+
+        cut.WaitForAssertion(() => _mockRunHistory.Verify(
+            c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()),
+            Times.Once()));
+
+        time.Advance(CockpitLayout.AttentionRefreshInterval - TimeSpan.FromSeconds(1));
+        _mockRunHistory.Verify(
+            c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()),
+            Times.Once());
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        cut.WaitForAssertion(() => _mockRunHistory.Verify(
+            c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(2)));
+
+        time.Advance(CockpitLayout.AttentionRefreshInterval);
+        cut.WaitForAssertion(() => _mockRunHistory.Verify(
+            c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(3)));
+    }
+
+    /// <summary>
+    /// Issue #4587: disposing the layout stops the attention refresh timer.
+    /// </summary>
+    [Fact]
+    public async Task AttentionCount_StopsRefreshing_AfterLayoutIsDisposed()
+    {
+        var time = new FakeTimeProvider();
+        Services.AddSingleton<TimeProvider>(time);
+
+        var cut = Render<CockpitLayout>();
+
+        cut.WaitForAssertion(() => _mockRunHistory.Verify(
+            c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()),
+            Times.Once()));
+
+        await cut.InvokeAsync(async () => await cut.Instance.DisposeAsync());
+
+        time.Advance(CockpitLayout.AttentionRefreshInterval * 3);
+        _mockRunHistory.Verify(
+            c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()),
+            Times.Once());
     }
 
     // ── localStorage project persistence tests (issue #2491) ─────────────────
