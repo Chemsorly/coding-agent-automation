@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using CodingAgent.Contracts.Notifications;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Stores;
@@ -454,6 +455,49 @@ public class PostgresConfigurationStoreTests : IDisposable
         match.Name.Should().Be("MyProject");
         match.Description.Should().Be("A test project");
         match.Enabled.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SaveThenLoad_ProjectWithNotifications_RoundTrips()
+    {
+        var id = Guid.NewGuid().ToString();
+        var destination = new NotificationDestination
+        {
+            Id = Guid.NewGuid(),
+            Name = "ops",
+            Type = NotificationTargets.Discord,
+            Url = "https://discord.com/api/webhooks/123456789012345678/AbC_dEf-123",
+            Host = "discord.com",
+            Events = ["run.failed", "run.pr_ready"],
+            Enabled = true
+        };
+        var template = new NotificationTemplate("Custom: {{issue.title}}", "Body {{issue.id}}");
+        var project = new PipelineProject
+        {
+            Id = id,
+            Name = "NotifyProject",
+            Enabled = true,
+            TemplateIds = [],
+            Notifications = new ProjectNotifications
+            {
+                Destinations = [destination],
+                Templates = new Dictionary<string, NotificationTemplate>
+                {
+                    [NotificationEventKinds.RunFailed] = template
+                }
+            }
+        };
+
+        await _store.SaveProjectAsync(project, CancellationToken.None);
+        var loaded = await _store.GetProjectByIdAsync(id, CancellationToken.None);
+
+        loaded.Should().NotBeNull();
+        loaded!.Notifications.Should().NotBeNull();
+        var loadedDestination = loaded.Notifications!.Destinations.Should().ContainSingle().Subject;
+        loadedDestination.Should().BeEquivalentTo(destination);
+        loadedDestination.Events.Should().Equal(destination.Events);
+        loaded.Notifications.Templates.Should().ContainKey(NotificationEventKinds.RunFailed);
+        loaded.Notifications.Templates[NotificationEventKinds.RunFailed].Should().Be(template);
     }
 
     [Fact]

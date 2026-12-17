@@ -601,6 +601,12 @@ public sealed partial class PipelineRun
     };
 #pragma warning restore CS0618
 
+    /// <summary>
+    /// The outcome the run history stores for this run at its current step, or null while the step is not terminal.
+    /// Spec 059 uses it to pick the notification of a finished run.
+    /// </summary>
+    public RunOutcome? ResolveTerminalOutcome() => ResolveOutcome(CurrentStep);
+
     /// <summary>The run's outcome for <paramref name="finalStep"/>, or null when that step is not terminal.</summary>
     private RunOutcome? ResolveOutcome(PipelineStep finalStep)
     {
