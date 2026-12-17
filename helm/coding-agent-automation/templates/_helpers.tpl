@@ -202,15 +202,13 @@ Usage (inside an env: list, indented to 12):
   value: "/app/config/job-templates.yaml"
 - name: WorkDistribution__MaxConcurrentAgents
   value: {{ .Values.workDistribution.maxConcurrentAgents | default 0 | quote }}
-{{- /* TODO [WARNING]: WorkDistribution__Dispatch__IntervalSeconds and the other Dispatch__* env vars
+{{- /* TODO [WARNING]: The Dispatch__* env vars
      below are injected into the API container but the WorkItemDispatchService that consumed them was
      removed in issue #2547. The API no longer starts a dispatch background loop, so these values are
      dead configuration for the API container (they are still used by the Scheduler, which sources
      them via its own env block in scheduler-deployment.yaml). The dead env vars are harmlessly ignored
      at runtime but may confuse operators into thinking the API still dispatches. Consider moving these
      to the Scheduler-only env block when the workDistributionEnv helper is next refactored. */}}
-- name: WorkDistribution__Dispatch__IntervalSeconds
-  value: {{ .Values.workDistribution.dispatch.intervalSeconds | quote }}
 - name: WorkDistribution__Dispatch__RateLimitPerSecond
   value: {{ .Values.workDistribution.dispatch.rateLimitPerSecond | quote }}
 - name: WorkDistribution__Dispatch__ChatJobMaxDurationSeconds
@@ -226,43 +224,6 @@ Usage (inside an env: list, indented to 12):
 {{- range $i, $pvc := (.Values.credentialPools).kiro | default list }}
 - name: WorkDistribution__CredentialPools__Kiro__{{ $i }}
   value: {{ $pvc | quote }}
-{{- end }}
-{{- end }}
-
-{{/*
-WorkDistribution ConfigMap data block for web-env-configmap.
-Same values as workDistributionEnv but rendered as flat key: value pairs
-(no env list wrapper) for use in ConfigMap .data.
-Namespace is a literal release namespace here since fieldRef is not available in ConfigMaps.
-
-Usage (inside ConfigMap data:, indented to 2):
-  {{- include "coding-agent-automation.workDistributionConfigMapData" . | nindent 2 }}
-*/}}
-{{- define "coding-agent-automation.workDistributionConfigMapData" -}}
-WorkDistribution__OrchestratorUrl: {{ include "coding-agent-automation.agentOrchestratorUrl" . | quote }}
-WorkDistribution__AgentApiKeySecretName: {{ include "coding-agent-automation.secretName" . | quote }}
-WorkDistribution__AgentServiceAccountName: "{{ include "coding-agent-automation.fullname" . }}-agent"
-WorkDistribution__Namespace: {{ .Release.Namespace | quote }}
-WorkDistribution__OpencodeConfigSecretName: {{ include "coding-agent-automation.secretName" . | quote }}
-WorkDistribution__ClaudeAuthSecretName: {{ include "coding-agent-automation.secretName" . | quote }}
-WorkDistribution__JobTemplatesPath: "/app/config/job-templates.yaml"
-{{- /* TODO [WARNING]: WorkDistribution__Dispatch__IntervalSeconds and the other Dispatch__* keys
-     below are written into the API ConfigMap but the WorkItemDispatchService that consumed them was
-     removed in issue #2547. The API no longer starts a dispatch background loop, so these values are
-     dead configuration for the API container. They are still used by the Scheduler (sourced from the
-     same values.yaml section). The dead keys are harmlessly ignored at runtime but may mislead
-     operators. Consider moving them to the Scheduler-only ConfigMap when this helper is next refactored. */}}
-WorkDistribution__Dispatch__IntervalSeconds: {{ .Values.workDistribution.dispatch.intervalSeconds | quote }}
-WorkDistribution__Dispatch__RateLimitPerSecond: {{ .Values.workDistribution.dispatch.rateLimitPerSecond | quote }}
-WorkDistribution__Dispatch__ChatJobMaxDurationSeconds: {{ .Values.workDistribution.dispatch.chatJobMaxDurationSeconds | quote }}
-WorkDistribution__Dispatch__ChatPodConnectTimeoutSeconds: {{ .Values.workDistribution.dispatch.chatPodConnectTimeoutSeconds | quote }}
-WorkDistribution__Dispatch__ChatTerminationGracePeriodSeconds: {{ .Values.workDistribution.dispatch.chatTerminationGracePeriodSeconds | quote }}
-WorkDistribution__Dispatch__ChatIdleTimeoutSeconds: {{ .Values.workDistribution.dispatch.chatIdleTimeoutSeconds | quote }}
-WorkDistribution__Dispatch__ChatReplicaCount: {{ .Values.api.replicas | quote }}
-WorkDistribution__Reconciliation__IntervalSeconds: {{ .Values.workDistribution.reconciliation.intervalSeconds | quote }}
-WorkDistribution__Reconciliation__StaleRetentionDays: {{ .Values.workDistribution.reconciliation.staleRetentionDays | quote }}
-{{- range $i, $pvc := (.Values.credentialPools).kiro | default list }}
-WorkDistribution__CredentialPools__Kiro__{{ $i }}: {{ $pvc | quote }}
 {{- end }}
 {{- end }}
 
