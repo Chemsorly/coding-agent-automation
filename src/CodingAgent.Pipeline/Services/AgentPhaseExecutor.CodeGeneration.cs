@@ -28,8 +28,7 @@ public partial class AgentPhaseExecutor
             _logger.Debug("Pipeline {RunId} implementation prompt:\n{Prompt}", run.RunId, prompt);
             Activity.Current?.SetTag("pipeline.prompt_length_chars", prompt.Length);
 
-            AgentResult agentResult;
-            agentResult = await AgentStallMonitor.ExecuteWithMonitoringAsync(
+            var agentResult = await AgentStallMonitor.ExecuteWithMonitoringAsync(
                 new AgentMonitorContext(context.AgentProvider, run, config, "Code generation agent", context.Callbacks.NotifyChange, _logger),
                 new AgentRequest
                 {

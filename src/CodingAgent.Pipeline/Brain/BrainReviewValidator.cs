@@ -40,10 +40,10 @@ public static class BrainReviewValidator
 
     private static BrainReviewValidationResult CheckPaths(IReadOnlyList<BrainPathChange> changes)
     {
-        foreach (var change in changes)
+        foreach (var change in changes.Where(change =>
+            !BrainLayout.IsUnderAgentDirectory(change.Path) && !IsAllowedChange(change, changes)))
         {
-            if (!BrainLayout.IsUnderAgentDirectory(change.Path) && !IsAllowedChange(change, changes))
-                return new BrainReviewValidationResult(false, BrainReviewRefusalReasons.DisallowedPath, change.Path);
+            return new BrainReviewValidationResult(false, BrainReviewRefusalReasons.DisallowedPath, change.Path);
         }
         return Valid;
     }
@@ -102,10 +102,10 @@ public static class BrainReviewValidator
 
         if (!change.Path.StartsWith("projects/", StringComparison.Ordinal))
         {
-            foreach (var sl in check.Lines)
+            foreach (var sl in check.Lines.Where(sl =>
+                BrainLineFormat.FindSharedContentViolation(sl.Body, groupRepositoryNames) is not null))
             {
-                if (BrainLineFormat.FindSharedContentViolation(sl.Body, groupRepositoryNames) is not null)
-                    return new BrainReviewValidationResult(false, BrainReviewRefusalReasons.SharedLineContent, $"{change.Path}: {Shorten(sl.Body)}");
+                return new BrainReviewValidationResult(false, BrainReviewRefusalReasons.SharedLineContent, $"{change.Path}: {Shorten(sl.Body)}");
             }
         }
         return null;

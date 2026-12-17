@@ -79,13 +79,11 @@ public sealed class WorkItemFallbackTransitionService : IWorkItemFallbackTransit
         // states in the current state machine, so this branch is never exercised for Failed today.
         // If the state machine changes to block direct → Failed from some states, the two-step
         // Running → Failed path will activate. Verify this is intentional before any state-machine changes.
-        if (status is WorkItemStatus.Succeeded or WorkItemStatus.Cancelled or WorkItemStatus.Failed)
+        if ((status is WorkItemStatus.Succeeded or WorkItemStatus.Cancelled or WorkItemStatus.Failed)
+            && await TryTwoStepAsync(workItemId, status, errorMessage, failureReason, ct))
         {
-            if (await TryTwoStepAsync(workItemId, status, errorMessage, failureReason, ct))
-            {
-                await RecordOutcomeAsync(workItemId, status, failureReason);
-                return true;
-            }
+            await RecordOutcomeAsync(workItemId, status, failureReason);
+            return true;
         }
 
         // Step 3: infrastructure-failure recovery (last resort)

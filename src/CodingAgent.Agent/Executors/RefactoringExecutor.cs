@@ -608,9 +608,13 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
         var phaseTasks = selected.Select(a =>
             RunWithTracingAsync(a.SpanName, job.JobId, async _ =>
             {
-                var agentOnOutputLine = a.OutputPrefix is null
-                    ? onOutputLine
-                    : (onOutputLine is null ? null : (Action<string>)(line => onOutputLine($"{a.OutputPrefix}{line}")));
+                Action<string>? agentOnOutputLine;
+                if (a.OutputPrefix is null)
+                    agentOnOutputLine = onOutputLine;
+                else if (onOutputLine is null)
+                    agentOnOutputLine = null;
+                else
+                    agentOnOutputLine = line => onOutputLine($"{a.OutputPrefix}{line}");
                 return await ExecuteAgentAndCheckAsync(
                     agentProvider,
                     new AgentRequest
@@ -748,8 +752,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
 
         // Adversarial review (if enabled and proposals non-empty)
         TransitionTo(PipelineStep.ReviewingProposals);
-        AdversarialReviewResult reviewResult;
-        reviewResult = await RunWithTracingAsync("RefactoringDetection.AdversarialReview", job.JobId, async _ =>
+        var reviewResult = await RunWithTracingAsync("RefactoringDetection.AdversarialReview", job.JobId, async _ =>
         {
             return await AdversarialReviewHelper.ExecuteReviewAsync(
                 new AdversarialReviewRequest(
