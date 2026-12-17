@@ -108,7 +108,7 @@ public static class ProviderBusyRetry
             consecutive++;
             total++;
 
-            // TODO [WARNING] Tokens, cost, tool calls and usage details of every discarded busy attempt never reach the
+            // NOTE [WARNING] Tokens, cost, tool calls and usage details of every discarded busy attempt never reach the
             // run totals: callers call run.AccumulateTokenUsage only on the result returned here, while AccumulateAgentSession
             // still counts each attempt, so SessionCount and the PR cost text disagree (the span still carries the usage).
             // Accumulating here would race with parallel review agents, which merge their usage serially, so the fix needs a

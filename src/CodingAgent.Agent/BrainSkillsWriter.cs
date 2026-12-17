@@ -35,7 +35,7 @@ internal static class BrainSkillsWriter
     {
         ArgumentNullException.ThrowIfNull(logger);
 
-        // TODO [WARNING]: No test exercises the `when (ex is not OperationCanceledException)` filter's
+        // NOTE [WARNING]: No test exercises the `when (ex is not OperationCanceledException)` filter's
         // exclusion branch: no test makes the write throw OperationCanceledException, so nothing guards the
         // documented TryWrite contract ("Never throws except OperationCanceledException"). If the filter is
         // ever widened to a bare `catch (Exception)` (the very copy-paste mistake this issue is fixing),

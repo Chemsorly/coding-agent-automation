@@ -16,6 +16,10 @@ public sealed class ReviewerResolver
     /// <param name="jobRequiredLabels">The labels required by the job being dispatched.</param>
     /// <returns>Matching configurations ordered by <see cref="ReviewerConfiguration.ExecutionOrder"/> ascending,
     /// then <see cref="ReviewerConfiguration.DisplayName"/> alphabetically (case-insensitive).</returns>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage(
+        "Performance",
+        "CA1822:Mark members as static",
+        Justification = "Instance API: callers and tests use an instance")]
     public IReadOnlyList<ReviewerConfiguration> Resolve( // NOSONAR S2325 — instance API: callers and tests use an instance
         IReadOnlyList<ReviewerConfiguration> allConfigs,
         IReadOnlyList<string> jobRequiredLabels)

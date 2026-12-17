@@ -700,6 +700,7 @@ public sealed class WorkItemStatusTransitionServiceTests
     public async Task TransitionAsync_Failed_WithDisallowedFinalLabel_LogsInformationWithLabelAndWorkItemId()
     {
         var mockLogger = new Mock<ILogger<WorkItemStatusTransitionService>>();
+        mockLogger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
 
         var workItemId = await RunFailedTransitionWithFinalLabelAsync("agent:done", mockLogger.Object);
 
@@ -724,6 +725,7 @@ public sealed class WorkItemStatusTransitionServiceTests
         // plain-text console sink, where it would render as a separate, forged log line.
         var renderedMessages = new List<string>();
         var mockLogger = new Mock<ILogger<WorkItemStatusTransitionService>>();
+        mockLogger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true);
         mockLogger
             .Setup(l => l.Log(
                 LogLevel.Information,
@@ -748,6 +750,17 @@ public sealed class WorkItemStatusTransitionServiceTests
     [InlineData("agent:needs-refinement")]
     public async Task TransitionAsync_Failed_WithAllowedOrAbsentFinalLabel_DoesNotLogInformation(string? finalLabel)
     {
+        // TODO [WARNING] tests/CodingAgent.Api.IntegrationTests/WorkItemStatusTransitionServiceTests.cs:753 —
+        // `TransitionAsync_Failed_WithAllowedOrAbsentFinalLabel_DoesNotLogInformation` still creates a bare
+        // `Mock<ILogger<WorkItemStatusTransitionService>>` with `IsEnabled` defaulting to false. The newly
+        // added guard at `src/CodingAgent.Api/WorkItemStatusTransitionService.cs:621`
+        // (`if (_logger.IsEnabled(LogLevel.Information))`) means this test now never exercises the code path
+        // it claims to protect: `Log` cannot be called no matter what the service's FinalLabel logic does, so
+        // a regression that logs an Information line for an allowed/absent FinalLabel would still pass.
+        // Setting `mockLogger.Setup(l => l.IsEnabled(It.IsAny<LogLevel>())).Returns(true)` on this mock too
+        // (as done for the two positive tests above) would restore the test's effectiveness; note this third
+        // edit is outside the two test edits permitted by the issue text, so this is a gap to surface rather
+        // than an omission in the applied change.
         var mockLogger = new Mock<ILogger<WorkItemStatusTransitionService>>();
 
         await RunFailedTransitionWithFinalLabelAsync(finalLabel, mockLogger.Object);

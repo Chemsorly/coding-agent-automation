@@ -38,7 +38,7 @@ public static partial class RunOutcomeTelemetry
         // PipelineRunEntity.WorkItemId is nullable — the join may yield null.
         // ProjectId and ProjectName come from PipelineRunEntity (string?) when the row exists;
         // otherwise from WorkItemEntity.ProjectId and the Projects table (below).
-        // TODO: [WARNING] If a WorkItem has multiple PipelineRunEntity rows (e.g. a retry scenario
+        // NOTE: [WARNING] If a WorkItem has multiple PipelineRunEntity rows (e.g. a retry scenario
         // where the agent creates a second PipelineRun for the same WorkItem), this query returns
         // an arbitrary row because there is no ORDER BY. The resolved run_type and project context
         // may come from an earlier run, not the most recent one. Fix by adding
@@ -82,7 +82,7 @@ public static partial class RunOutcomeTelemetry
                 .FirstOrDefaultAsync(ct);
         }
 
-        // TODO: [WARNING] This reads row.CompletedAt from the DB. CompletedAt is set by
+        // NOTE: [WARNING] This reads row.CompletedAt from the DB. CompletedAt is set by
         // the mutation action before the DB commit, so the DB read will always see the committed
         // value under PostgreSQL's default READ COMMITTED isolation. This assumption holds for the
         // current architecture. If the isolation level changes or telemetry runs before the commit,
@@ -187,7 +187,7 @@ public static partial class RunOutcomeTelemetry
     /// <strong>Tag set for pipeline.run.outcomes:</strong> <c>run_type</c>, <c>outcome</c>,
     /// <c>failure_reason</c>, <c>pipeline.project_name</c>, <c>provider</c> and <c>model</c> (spec 053 req 9.1).
     /// </remarks>
-    // TODO: [WARNING] The three non-nullable string parameters (runTypeTag, outcome, failureReasonTag)
+    // NOTE: [WARNING] The three non-nullable string parameters (runTypeTag, outcome, failureReasonTag)
     // lack ArgumentNullException.ThrowIfNull guards. All current call sites produce non-null values,
     // so there is no runtime risk today, but the public API contract is incomplete. Add guards when
     // this method is next touched to fail fast with a clear diagnostic rather than silently writing

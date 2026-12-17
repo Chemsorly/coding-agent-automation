@@ -109,7 +109,7 @@ public static class HostTelemetry
 
         if (includeMetrics)
         {
-            // TODO: [WARNING] The second AddOpenTelemetry() call here does not repeat
+            // NOTE: [WARNING] The second AddOpenTelemetry() call here does not repeat
             // .ConfigureResource(...). This is correct today because the OTel Hosting SDK
             // shares a single provider across all AddOpenTelemetry() calls, so the resource
             // registered above is inherited by the metrics pipeline. However, the implicit

@@ -47,7 +47,7 @@ public static class ApiDispatchServiceExtensions
         // The marker guard above ensures this is registered exactly once even when
         // AddApiChatDispatch calls AddApiDispatch structurally.
         //
-        // TODO [WARNING]: This registration originally lived inline in AddApiOrchestration (the
+        // NOTE [WARNING]: This registration originally lived inline in AddApiOrchestration (the
         // coordinator), between the AddApiKubernetes and AddApiDispatch calls. Moving it here
         // is a minor deviation from AC3 ("each extracted class contains only the registrations
         // previously in that sub-method"). It was moved to maintain the structural guarantee

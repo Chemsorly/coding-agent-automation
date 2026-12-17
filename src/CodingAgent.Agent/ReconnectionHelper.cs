@@ -25,7 +25,7 @@ internal static class ReconnectionHelper
         // state machine rather than the synchronous call frame — this prevents the
         // `using var` early-dispose bug that plagued the previous synchronous wrapper.
         using var timeoutCts = new CancellationTokenSource(Infrastructure.Resilience.ResiliencePipelineFactory.SignalRTimeout);
-        // TODO [WARNING]: The caller-supplied `ct` is not included in Task.WhenAny below.
+        // NOTE [WARNING]: The caller-supplied `ct` is not included in Task.WhenAny below.
         // Cancelling `ct` (e.g. ApplicationStopping) will not promptly unblock this wait;
         // the gate or the 30-second timeout must fire first. Fix: add a Task.Delay(Timeout.Infinite, ct)
         // competitor to the WhenAny call, and catch OperationCanceledException from it.

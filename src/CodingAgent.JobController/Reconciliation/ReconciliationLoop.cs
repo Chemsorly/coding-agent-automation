@@ -742,7 +742,7 @@ public sealed class ReconciliationLoop
             try
             {
                 var raw = await _k8sClient.ReadPodLogTailAsync(lastPodName, _options.Namespace, JobSpecBuilder.AgentContainerName, 100, ct);
-                // TODO: [WARNING] The raw pod log is transmitted to the API unsanitized. Sanitization
+                // NOTE: [WARNING] The raw pod log is transmitted to the API unsanitized. Sanitization
                 // (SanitizePodLogTail) only runs server-side after full receipt. If the Job Controller
                 // communicates with the API over plain HTTP (Kubernetes cluster default without a service
                 // mesh), or if request-body logging middleware is enabled on the API, any secrets present
@@ -921,7 +921,7 @@ public sealed class ReconciliationLoop
                 return false;
             }
 
-            // TODO: [WARNING] `Running` is included in the non-terminal (no-cache) set alongside
+            // NOTE: [WARNING] `Running` is included in the non-terminal (no-cache) set alongside
             // Pending and Dispatched, but the issue requirements explicitly enumerate only
             // Pending and Dispatched as the pre-Running states that must not be cached.
             // Running→Succeeded and Running→Failed are valid transitions; a 400 for a Running

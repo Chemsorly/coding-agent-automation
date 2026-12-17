@@ -10,7 +10,7 @@ namespace CodingAgent.Pipeline.CodeReview;
 /// <remarks>
 /// A finding line starts with a severity marker — [CRITICAL], [WARNING] or [SUGGESTION], in any case — after
 /// optional indentation, heading hashes, a list bullet or number, and bold or a code span. A marker anywhere
-/// else is prose that names a severity ("No [CRITICAL] issues found", "// TODO [WARNING]: …", a quoted prior
+/// else is prose that names a severity ("No [CRITICAL] issues found", "// NOTE [WARNING]: …", a quoted prior
 /// finding) and is not a finding. A finding line that carries the upper-case status word RESOLVED reports a
 /// prior finding as fixed and is skipped; the lower-case word is ordinary prose ("are resolved from the root
 /// provider") and does not skip the line.

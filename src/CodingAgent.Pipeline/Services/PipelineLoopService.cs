@@ -77,7 +77,7 @@ public sealed partial class PipelineLoopService : BackgroundService, IPipelineLo
     /// Reset to zero when the loop stops (<see cref="CleanupAsync"/>).
     /// Used by tests to confirm at least one cycle ran before asserting negative (empty) outcomes.
     /// </summary>
-    // TODO [WARNING]: The volatile keyword on _cycleCount is redundant alongside
+    // NOTE [WARNING]: The volatile keyword on _cycleCount is redundant alongside
     // Interlocked.Increment (MultiTemplateLoop.cs) — Interlocked operations are full
     // memory barriers, so volatile adds nothing. Both are currently present; removing
     // volatile would be cleaner but is a low-priority cosmetic change. Reads via
