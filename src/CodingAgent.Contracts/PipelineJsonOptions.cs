@@ -26,10 +26,10 @@ public static class PipelineJsonOptions
     {
         if (info.Type != typeof(IssueDetail))
             return;
-        foreach (var property in info.Properties)
+        foreach (var property in info.Properties.Where(property =>
+            string.Equals(property.Name, nameof(IssueDetail.IsAuthorVerified), StringComparison.OrdinalIgnoreCase)))
         {
-            if (string.Equals(property.Name, nameof(IssueDetail.IsAuthorVerified), StringComparison.OrdinalIgnoreCase))
-                property.IsRequired = false;
+            property.IsRequired = false;
         }
     }
 

@@ -171,7 +171,7 @@ public static partial class PipelineTelemetry
     // in the root file, plus TraceContextPropagator = new() in Propagation.cs — none of which
     // depend on Meter — so Meter is guaranteed to be set before any Meter.CreateX<>() call here.
 
-    static PipelineTelemetry()
+    static PipelineTelemetry() // NOSONAR S3963 — static constructor orders Meter initialization across the partial files
     {
         // ── Run lifecycle ────────────────────────────────────────────────────────
         RunOutcomes = Meter.CreateCounter<long>(

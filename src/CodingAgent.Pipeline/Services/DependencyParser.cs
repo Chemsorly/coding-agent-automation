@@ -82,10 +82,10 @@ public static class DependencyParser
         try
         {
             var maskedBody = MaskIgnoredRegions(body);
-            foreach (Match match in DependencyPattern.Matches(maskedBody))
+            foreach (var match in DependencyPattern.Matches(maskedBody)
+                         .Where(m => !IsTruncatedByMask(m, maskedBody)))
             {
-                if (!IsTruncatedByMask(match, maskedBody))
-                    AddMatch(match, selfIdentifier, seenNumbers, seenUrls, results);
+                AddMatch(match, selfIdentifier, seenNumbers, seenUrls, results);
             }
         }
         catch (RegexMatchTimeoutException)
@@ -228,95 +228,160 @@ public static class DependencyParser
 
         while (position < text.Length)
         {
-            if (atLineStart)
-            {
-                var lineEnd = LineEnd(text, position);
-
-                if (IsBlank(text, position, lineEnd))
-                {
-                    previousLineBlank = true;
-                    position = lineEnd + 1;
-                    continue;
-                }
-
-                var indent = LeadingSpaces(text, position, lineEnd);
-                var contentStart = position + indent;
-                var maskedBlockLine = contentStart < lineEnd && text[contentStart] == MaskCharacter;
-
-                if (!maskedBlockLine)
-                {
-                    if (indent <= 3 && IsListMarker(text, contentStart, lineEnd))
-                        listContentColumn = ListContentColumn(text, contentStart, lineEnd);
-                    else if (listContentColumn < 0 || indent < listContentColumn)
-                        listContentColumn = -1;
-                }
-
-                var inListContent = listContentColumn >= 0 && indent >= listContentColumn;
-                if (!maskedBlockLine
-                    && !inListContent
-                    && IsIndentedCodeLine(text, position)
-                    && (inIndentedCode || previousLineBlank))
-                {
-                    // A real indented code block stays unmasked (a documented residual). Skip only
-                    // its own lines: the same indentation inside a list item is ordinary content,
-                    // where inline code spans must still be masked.
-                    inIndentedCode = true;
-                    previousLineBlank = false;
-                    position = lineEnd + 1;
-                    continue;
-                }
-
-                inIndentedCode = false;
-                previousLineBlank = false;
-                atLineStart = false;
-
-                if (maskedBlockLine)
-                {
-                    position = lineEnd + 1;
-                    continue;
-                }
-            }
-
-            var character = text[position];
-
-            if (character == '\n')
-            {
-                position++;
-                atLineStart = true;
-                previousLineBlank = false;
-                continue;
-            }
-
-            if (character == MaskCharacter)
-            {
-                position++;
-                continue;
-            }
-
-            if (character == '\\')
-            {
-                position += SkipBackslashRun(text, position);
-                continue;
-            }
-
-            if (character != '`')
-            {
-                position++;
-                continue;
-            }
-
-            var runStart = position;
-            while (position < text.Length && text[position] == '`')
-                position++;
-
-            var runLength = position - runStart;
-            var closerStart = FindCodeSpanCloser(text, position, runLength);
-            if (closerStart < 0)
+            if (atLineStart && TryConsumeLineStart(text, ref position, ref atLineStart, ref inIndentedCode, ref previousLineBlank, ref listContentColumn))
                 continue;
 
-            MaskRange(text, runStart, closerStart + runLength);
-            position = closerStart + runLength;
+            if (TryConsumeNonBacktickCharacter(text, ref position, ref atLineStart, ref previousLineBlank))
+                continue;
+
+            MaskBacktickSpan(text, ref position);
         }
+    }
+
+    /// <summary>
+    /// Consumes the start-of-line state for the inline-code scan: blank lines, indented
+    /// code blocks and lines already masked by fenced blocks or blockquotes. Returns <c>true</c> when
+    /// the caller should skip the rest of the line.
+    /// </summary>
+    private static bool TryConsumeLineStart(
+        char[] text,
+        ref int position,
+        ref bool atLineStart,
+        ref bool inIndentedCode,
+        ref bool previousLineBlank,
+        ref int listContentColumn)
+    {
+        var lineEnd = LineEnd(text, position);
+
+        if (IsBlank(text, position, lineEnd))
+        {
+            previousLineBlank = true;
+            position = lineEnd + 1;
+            return true;
+        }
+
+        var indent = LeadingSpaces(text, position, lineEnd);
+        var contentStart = position + indent;
+        var maskedBlockLine = contentStart < lineEnd && text[contentStart] == MaskCharacter;
+
+        UpdateListContentColumn(text, indent, contentStart, lineEnd, maskedBlockLine, ref listContentColumn);
+
+        var inListContent = listContentColumn >= 0 && indent >= listContentColumn;
+        if (ShouldSkipIndentedCodeLine(text, position, maskedBlockLine, inListContent, inIndentedCode, previousLineBlank))
+        {
+            // A real indented code block stays unmasked (a documented residual). Skip only
+            // its own lines: the same indentation inside a list item is ordinary content,
+            // where inline code spans must still be masked.
+            inIndentedCode = true;
+            previousLineBlank = false;
+            position = lineEnd + 1;
+            return true;
+        }
+
+        inIndentedCode = false;
+        previousLineBlank = false;
+        atLineStart = false;
+
+        if (maskedBlockLine)
+        {
+            position = lineEnd + 1;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Updates the tracked list-item content column for the current line.</summary>
+    private static void UpdateListContentColumn(
+        char[] text,
+        int indent,
+        int contentStart,
+        int lineEnd,
+        bool maskedBlockLine,
+        ref int listContentColumn)
+    {
+        if (maskedBlockLine)
+            return;
+
+        if (indent <= 3 && IsListMarker(text, contentStart, lineEnd))
+            listContentColumn = ListContentColumn(text, contentStart, lineEnd);
+        else if (listContentColumn < 0 || indent < listContentColumn)
+            listContentColumn = -1;
+    }
+
+    /// <summary>Returns whether the line is an indented code line that must stay unmasked.</summary>
+    private static bool ShouldSkipIndentedCodeLine(
+        char[] text,
+        int position,
+        bool maskedBlockLine,
+        bool inListContent,
+        bool inIndentedCode,
+        bool previousLineBlank)
+    {
+        return !maskedBlockLine
+            && !inListContent
+            && IsIndentedCodeLine(text, position)
+            && (inIndentedCode || previousLineBlank);
+    }
+
+    /// <summary>
+    /// Consumes a character that is not a backtick: line feeds, masked characters, backslash runs and
+    /// ordinary characters. Returns <c>true</c> when the caller should advance to the next character.
+    /// </summary>
+    private static bool TryConsumeNonBacktickCharacter(
+        char[] text,
+        ref int position,
+        ref bool atLineStart,
+        ref bool previousLineBlank)
+    {
+        var character = text[position];
+
+        if (character == '\n')
+        {
+            position++;
+            atLineStart = true;
+            previousLineBlank = false;
+            return true;
+        }
+
+        if (character == MaskCharacter)
+        {
+            position++;
+            return true;
+        }
+
+        if (character == '\\')
+        {
+            position += SkipBackslashRun(text, position);
+            return true;
+        }
+
+        if (character != '`')
+        {
+            position++;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Masks the backtick code span starting at <paramref name="position"/> and advances past it.
+    /// When no closer is found the cursor stays past the opening backtick run, as before.
+    /// </summary>
+    private static void MaskBacktickSpan(char[] text, ref int position)
+    {
+        var runStart = position;
+        while (position < text.Length && text[position] == '`')
+            position++;
+
+        var runLength = position - runStart;
+        var closerStart = FindCodeSpanCloser(text, position, runLength);
+        if (closerStart < 0)
+            return;
+
+        MaskRange(text, runStart, closerStart + runLength);
+        position = closerStart + runLength;
     }
 
     /// <summary>

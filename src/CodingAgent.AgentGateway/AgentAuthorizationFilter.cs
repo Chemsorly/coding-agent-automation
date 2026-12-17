@@ -195,15 +195,8 @@ public sealed class AgentAuthorizationFilter : IHubFilter
     /// Returns <c>true</c> if <paramref name="value"/> consists entirely of ASCII letters,
     /// digits, and hyphens — the allowed character set for agent IDs.
     /// </summary>
-    private static bool IsValidAgentIdFormat(string value)
-    {
-        foreach (var c in value)
-        {
-            if (!char.IsAsciiLetterOrDigit(c) && c != '-')
-                return false;
-        }
-        return true;
-    }
+    private static bool IsValidAgentIdFormat(string value) =>
+        value.All(c => char.IsAsciiLetterOrDigit(c) || c == '-');
 
     /// <summary>
     /// Validates the <c>jobId</c> first parameter against the agent's <c>ActiveJobId</c>.

@@ -170,7 +170,7 @@ return 1
         // An empty result means the run was removed from the active set but its hash is gone —
         // log a warning and return null so the caller can handle the orphan rather than
         // silently dropping it with a partial/zero-initialized HashEntry array.
-        var entries = (RedisResult[])result!;
+        var entries = ((RedisResult[])result)!;
         if (entries.Length == 0)
         {
             _logger.Warning("RemoveRun: run {RunId} removed from active set but HGETALL returned empty — hash may have already expired", runId);
@@ -185,7 +185,7 @@ return 1
 
         var hashEntries = new HashEntry[entries.Length / 2];
         for (var i = 0; i < entries.Length - 1; i += 2)
-            hashEntries[i / 2] = new HashEntry((string)entries[i]!, (string)entries[i + 1]!);
+            hashEntries[i / 2] = new HashEntry(((string)entries[i])!, ((string)entries[i + 1])!);
 
         var run = PipelineRunHashExtensions.FromHash(hashEntries);
         if (run is null)
