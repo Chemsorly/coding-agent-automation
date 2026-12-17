@@ -9,7 +9,7 @@ namespace CodingAgent.Api;
 /// </summary>
 public static class ApiLabelServiceExtensions
 {
-    private sealed class ApiLabelServicesRegisteredMarker { }
+    private sealed class ApiLabelServicesRegisteredMarker { } // NOSONAR S2094 — DI idempotence marker; empty by design
 
     /// <summary>
     /// Registers label services: <see cref="ILabelSwapService"/>.
