@@ -419,7 +419,7 @@
     {
         get
         {
-            var path = Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0];
+            var path = Nav.ToBaseRelativePath(Nav.Uri).Split(new[] { '?', '#' }, StringSplitOptions.None)[0];
             if (path == "settings" || path.StartsWith("settings/", StringComparison.Ordinal))
                 return true;
             return path.StartsWith("projects/", StringComparison.Ordinal)

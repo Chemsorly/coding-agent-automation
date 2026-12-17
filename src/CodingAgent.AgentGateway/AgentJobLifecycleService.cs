@@ -20,6 +20,8 @@ namespace CodingAgent.AgentGateway;
 /// </summary>
 public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
 {
+    private const string ResultTag = "result";
+
     private readonly IAgentHubFacade _facade;
     private readonly ILabelService _labelService;
     private readonly IHubIssueOperations _issueOps;
@@ -294,16 +296,16 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
             return;
 
         string updates;
-        if (payload.BrainUpdatesPushed == true)
+        if (payload.BrainUpdatesPushed)
             updates = "pushed";
         else if (payload.BrainPushFailed == true)
             updates = "failed";
         else
             updates = "none";
         PipelineTelemetry.RunBrainUpdates.Add(1,
-            new KeyValuePair<string, object?>("result", updates));
+            new KeyValuePair<string, object?>(ResultTag, updates));
         PipelineTelemetry.RunBrainSkills.Add(1,
-            new KeyValuePair<string, object?>("result", run.BrainSkillsResult ?? BrainSkillsResults.Unknown),
+            new KeyValuePair<string, object?>(ResultTag, run.BrainSkillsResult ?? BrainSkillsResults.Unknown),
             PipelineTelemetry.RunTypeTag(run.RunType));
     }
 
@@ -633,10 +635,10 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
             var failed = run.DecompositionSubIssuesAttempted - run.DecompositionSubIssuesCreated;
             if (run.DecompositionSubIssuesCreated > 0)
                 PipelineTelemetry.RunSubIssues.Add(run.DecompositionSubIssuesCreated,
-                    new KeyValuePair<string, object?>("result", "created"));
+                    new KeyValuePair<string, object?>(ResultTag, "created"));
             if (failed > 0)
                 PipelineTelemetry.RunSubIssues.Add(failed,
-                    new KeyValuePair<string, object?>("result", "failed"));
+                    new KeyValuePair<string, object?>(ResultTag, "failed"));
         }
     }
 }
