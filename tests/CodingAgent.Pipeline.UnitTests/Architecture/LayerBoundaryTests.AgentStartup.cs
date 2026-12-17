@@ -83,7 +83,7 @@ public partial class LayerBoundaryTests
     }
 
     [Fact]
-    public void AgentImage_SetsTheDiagnosticsSetting_InTheClaudeAndKiroStagesOnly()
+    public void AgentImage_SetsTheDiagnosticsSetting_InEveryAgentStage_ButNotTheToolchain()
     {
         var dockerfile = File.ReadAllText(Path.Combine(RepoRoot, "dockerfiles", "agent.Dockerfile"));
 
@@ -118,16 +118,16 @@ public partial class LayerBoundaryTests
         stages.Should().ContainKey("toolchain", "positive control: toolchain stage must exist");
         stages.Should().ContainKey("opencode", "positive control: opencode stage must exist");
 
-        // claude and kiro must have the setting.
+        // claude, kiro and opencode must have the setting.
         stages["claude"].Should().Contain("ENV DOTNET_EnableDiagnostics=0",
             "the claude stage must disable .NET diagnostics");
         stages["kiro"].Should().Contain("ENV DOTNET_EnableDiagnostics=0",
             "the kiro stage must disable .NET diagnostics");
+        stages["opencode"].Should().Contain("ENV DOTNET_EnableDiagnostics=0",
+            "the opencode stage must disable .NET diagnostics");
 
-        // toolchain and opencode must NOT have it.
+        // The toolchain must NOT have it.
         stages["toolchain"].Should().NotContain("DOTNET_EnableDiagnostics",
             "the toolchain stage must not set DOTNET_EnableDiagnostics");
-        stages["opencode"].Should().NotContain("DOTNET_EnableDiagnostics",
-            "the opencode stage must not set DOTNET_EnableDiagnostics");
     }
 }

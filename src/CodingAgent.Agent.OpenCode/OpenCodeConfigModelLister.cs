@@ -12,7 +12,7 @@ namespace CodingAgent.Agent.OpenCode;
 /// the config text is never logged.
 /// <para>
 /// Each model's efforts are its OpenCode variants, read from the pod's OpenCode server (<c>GET /api/model</c>, which
-/// the entrypoint starts before the agent): OpenCode builds them from the provider and the config, so the config alone
+/// the worker starts before it serves a request): OpenCode builds them from the provider and the config, so the config alone
 /// does not name them. When that call fails, the models are listed without efforts.
 /// </para>
 /// </summary>
@@ -105,7 +105,7 @@ public sealed class OpenCodeConfigModelLister(
 
     /// <summary>
     /// <c>GET /api/model</c> on the pod's OpenCode server (<c>OPENCODE_BASE_URL</c>, else the default address, with the
-    /// password the entrypoint generated); null when the server cannot be reached or fails (the list then has no
+    /// password the worker generated); null when the server cannot be reached or fails (the list then has no
     /// efforts, which is not an error). The body is returned unread and never logged: it holds provider API keys.
     /// </summary>
     private static async Task<string?> GetServerModelsAsync(CancellationToken ct)
