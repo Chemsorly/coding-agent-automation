@@ -7,8 +7,9 @@ namespace CodingAgent.Pipeline.Services.Steps;
 
 /// <summary>
 /// Verifies agent environment health (via IAgentProvider.ValidateAsync) and starts the workspace baseline
-/// (quality gates). Agent environment failure is fatal; workspace failure is non-fatal. The result only
-/// informs people, so the baseline does not hold up the run: it continues next to the analysis until
+/// (quality gates). Agent environment failure is fatal; workspace failure is non-fatal. The result sets
+/// the baseline status on the run and feeds any failure lines into the code generation prompt, so the
+/// baseline does not hold up the run: it continues next to the analysis until
 /// <see cref="AwaitBaselineStep"/> waits for it before code generation. The <c>VerifyBaseline</c> span
 /// covers it to its end.
 /// </summary>
@@ -72,42 +73,53 @@ public sealed class VerifyBaselineStep : IPipelineStep
         }
     }
 
-    private static void EmitReportDetails(PipelineStepContext context, QualityGateReport report)
+    private static void EmitReportDetails(PipelineStepContext context, IReadOnlyList<string> lines)
     {
+        foreach (var line in lines)
+            context.Callbacks.EmitOutputLine(line);
+    }
+
+    /// <summary>
+    /// Returns the failure output lines for a report, in the order they are emitted.
+    /// </summary>
+    internal static IReadOnlyList<string> FormatReportDetails(QualityGateReport report)
+    {
+        var lines = new List<string>();
         if (report.QgcResults.Count > 0)
         {
             foreach (var qgc in report.QgcResults.Where(r => !r.Passed))
-                EmitQgcFailureLines(context, qgc);
+                AppendQgcFailureLines(lines, qgc);
         }
         else
         {
-            EmitAggregateFailureLines(context, report);
+            AppendAggregateFailureLines(lines, report);
         }
+        return lines;
     }
 
     /// <summary>
-    /// Emits failure output lines for a single failing QGC execution result.
+    /// Appends failure output lines for a single failing QGC execution result.
     /// </summary>
-    private static void EmitQgcFailureLines(PipelineStepContext context, QgcExecutionResult qgc)
+    private static void AppendQgcFailureLines(List<string> lines, QgcExecutionResult qgc)
     {
-        context.Callbacks.EmitOutputLine($"  ▸ QGC '{qgc.DisplayName}':");
+        lines.Add($"  ▸ QGC '{qgc.DisplayName}':");
         if (qgc.Compilation is { Passed: false })
-            context.Callbacks.EmitOutputLine($"    ❌ Compilation: {qgc.Compilation.Details}");
+            lines.Add($"    ❌ Compilation: {qgc.Compilation.Details}");
         if (qgc.Tests is { Passed: false })
-            context.Callbacks.EmitOutputLine($"    ❌ Tests: {qgc.Tests.Details}");
+            lines.Add($"    ❌ Tests: {qgc.Tests.Details}");
     }
 
     /// <summary>
-    /// Emits failure output lines from the aggregate report fields (backward-compat fallback).
+    /// Appends failure output lines from the aggregate report fields (backward-compat fallback).
     /// </summary>
-    private static void EmitAggregateFailureLines(PipelineStepContext context, QualityGateReport report)
+    private static void AppendAggregateFailureLines(List<string> lines, QualityGateReport report)
     {
         if (report.Compilation is { Passed: false })
-            context.Callbacks.EmitOutputLine($"  ❌ Compilation: {report.Compilation.Details}");
+            lines.Add($"  ❌ Compilation: {report.Compilation.Details}");
         if (report.Tests is { Passed: false })
-            context.Callbacks.EmitOutputLine($"  ❌ Tests: {report.Tests.Details}");
+            lines.Add($"  ❌ Tests: {report.Tests.Details}");
         if (report.ExternalCi is { Passed: false })
-            context.Callbacks.EmitOutputLine($"  ❌ External CI: {report.ExternalCi.Details}");
+            lines.Add($"  ❌ External CI: {report.ExternalCi.Details}");
     }
 
     /// <summary>
@@ -138,8 +150,8 @@ public sealed class VerifyBaselineStep : IPipelineStep
         return true;
     }
 
-    /// <summary>Returns whether the baseline is healthy. Writes nothing to the run: <see cref="AwaitBaselineStep"/> does that.</summary>
-    private static async Task<bool?> RunWorkspaceBaselineAsync(
+    /// <summary>Returns the baseline result (health and failure details). Writes nothing to the run: <see cref="AwaitBaselineStep"/> does that.</summary>
+    private static async Task<BaselineResult> RunWorkspaceBaselineAsync(
         PipelineStepContext context,
         IQualityGateValidator validator,
         string workspacePath,
@@ -154,14 +166,13 @@ public sealed class VerifyBaselineStep : IPipelineStep
             if (report.AllPassed)
             {
                 context.Callbacks.EmitOutputLine("✅ Workspace baseline healthy");
-            }
-            else
-            {
-                context.Callbacks.EmitOutputLine("⚠️ Workspace baseline has pre-existing issues (non-fatal):");
-                EmitReportDetails(context, report);
+                return new(true, []);
             }
 
-            return report.AllPassed;
+            context.Callbacks.EmitOutputLine("⚠️ Workspace baseline has pre-existing issues (non-fatal):");
+            var failureDetails = FormatReportDetails(report);
+            EmitReportDetails(context, failureDetails);
+            return new(false, failureDetails);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -174,7 +185,7 @@ public sealed class VerifyBaselineStep : IPipelineStep
                 { "exception.stacktrace", ex.StackTrace ?? "" },
                 { "pipeline.non_critical", true }
             }));
-            return false;
+            return new(false, []);
         }
     }
 

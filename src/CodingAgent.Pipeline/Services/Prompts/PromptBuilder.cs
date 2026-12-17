@@ -413,6 +413,32 @@ public static partial class PromptBuilder
     }
 
     /// <summary>
+    /// Builds the code generation section that tells the agent which checks already failed before its
+    /// change, so it fixes those baseline failures as part of the change.
+    /// </summary>
+    public static string BuildBaselineFailureSection(IReadOnlyList<string> failureDetails)
+    {
+        ArgumentNullException.ThrowIfNull(failureDetails);
+
+        var lines = new List<string>
+        {
+            "## Checks that fail before your change",
+            "",
+            "The workspace was built and tested before you changed anything, and these checks already failed:"
+        };
+        lines.AddRange(failureDetails);
+        lines.Add("");
+        lines.Add("Their full output is in `.agent/quality-gates/`.");
+        lines.Add("");
+        lines.Add("- Fix these failures as part of this change, with the smallest change that fixes them.");
+        lines.Add("- Never delete, skip, disable or weaken a test or a check to make it pass.");
+        lines.Add("- Say in the PR description what you fixed and why it failed.");
+        lines.Add("- If a failure is clearly caused by the environment (a timeout, out of memory, an infrastructure or network error)");
+        lines.Add("  and not by the code, do not change code for it; say so in the PR description instead.");
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>
     /// Constructs the fix prompt for a review round with only [WARNING] findings. The agent runs in a
     /// fresh session, so the prompt points at the workspace files that give it context. The rules after
     /// the configured instructions override them, since saved installs may hold the old fix text.

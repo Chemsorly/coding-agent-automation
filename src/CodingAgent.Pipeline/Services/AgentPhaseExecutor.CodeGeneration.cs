@@ -25,6 +25,8 @@ public partial class AgentPhaseExecutor
         {
             var prompt = promptOverride
                 ?? PromptBuilder.BuildPrompt(config.ImplementationPrompt, context.Issue, context.ParsedIssue, imageCount: context.DownloadedImages?.Count ?? 0, hasLinkedIssues: context.Run.LinkedIssueContexts is { Count: > 0 });
+            if (run.BaselineFailureDetails is { Count: > 0 } details)
+                prompt += "\n\n" + PromptBuilder.BuildBaselineFailureSection(details);
             _logger.Debug("Pipeline {RunId} implementation prompt:\n{Prompt}", run.RunId, prompt);
             Activity.Current?.SetTag("pipeline.prompt_length_chars", prompt.Length);
 
