@@ -88,6 +88,34 @@ public class SsrfGuardTests
         SsrfGuard.IsBlocked(address).Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData("0.0.0.0")]
+    [InlineData("0.255.255.255")]
+    [InlineData("100.64.0.1")]
+    [InlineData("100.127.255.255")]
+    public void IsBlocked_ThisNetworkAndCarrierGradeNat_ReturnsTrue(string ip)
+    {
+        SsrfGuard.IsBlocked(IPAddress.Parse(ip)).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("fc00::1")]
+    [InlineData("fd12:3456:789a::1")]
+    public void IsBlocked_IPv6UniqueLocal_ReturnsTrue(string ip)
+    {
+        SsrfGuard.IsBlocked(IPAddress.Parse(ip)).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("1.0.0.1")]
+    [InlineData("100.63.255.255")]
+    [InlineData("100.128.0.1")]
+    [InlineData("fe00::1")]
+    public void IsBlocked_JustOutsideTheNewRanges_ReturnsFalse(string ip)
+    {
+        SsrfGuard.IsBlocked(IPAddress.Parse(ip)).Should().BeFalse();
+    }
+
     // ─── CreateHandler ──────────────────────────────────────────────────────────
 
     [Fact]

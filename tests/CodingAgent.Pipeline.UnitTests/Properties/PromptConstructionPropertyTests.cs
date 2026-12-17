@@ -790,4 +790,37 @@ public class PromptConstructionPropertyTests
 
         prompt.Should().Contain(PromptBuilder.ReviewEarlyStopRule);
     }
+
+    // --- BuildBaselineFailureSection tests ---
+
+    [Fact]
+    public void BuildBaselineFailureSection_MatchesExpectedText()
+    {
+        var details = new[]
+        {
+            "  ▸ QGC 'Test QGC':",
+            "    ❌ Tests: Tests failed: 1 failed"
+        };
+
+        var section = PromptBuilder.BuildBaselineFailureSection(details);
+
+        var expected =
+            """
+            ## Checks that fail before your change
+
+            The workspace was built and tested before you changed anything, and these checks already failed:
+              ▸ QGC 'Test QGC':
+                ❌ Tests: Tests failed: 1 failed
+
+            Their full output is in `.agent/quality-gates/`.
+
+            - Fix these failures as part of this change, with the smallest change that fixes them.
+            - Never delete, skip, disable or weaken a test or a check to make it pass.
+            - Say in the PR description what you fixed and why it failed.
+            - If a failure is clearly caused by the environment (a timeout, out of memory, an infrastructure or network error)
+              and not by the code, do not change code for it; say so in the PR description instead.
+            """;
+
+        section.Should().Be(expected);
+    }
 }
