@@ -3201,26 +3201,26 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
 
     private static PullRequestSummary BuildPullRequest(
         string identifier = "77", IReadOnlyList<string>? labels = null) => new()
-    {
-        Number = int.Parse(identifier, System.Globalization.CultureInfo.InvariantCulture),
-        Identifier = identifier,
-        Title = $"Pull request {identifier}",
-        Description = "",
-        Labels = labels ?? [AgentLabels.InProgress],
-        BranchName = $"feature/pr-{identifier}",
-        TargetBranch = "main",
-        Url = $"https://example.test/pr/{identifier}",
-        IsDraft = false
-    };
+        {
+            Number = int.Parse(identifier, System.Globalization.CultureInfo.InvariantCulture),
+            Identifier = identifier,
+            Title = $"Pull request {identifier}",
+            Description = "",
+            Labels = labels ?? [AgentLabels.InProgress],
+            BranchName = $"feature/pr-{identifier}",
+            TargetBranch = "main",
+            Url = $"https://example.test/pr/{identifier}",
+            IsDraft = false
+        };
 
     private static PagedResult<PullRequestSummary> PullRequestPage(
         int page, bool hasMore, params PullRequestSummary[] items) => new()
-    {
-        Items = items,
-        Page = page,
-        PageSize = 100,
-        HasMore = hasMore
-    };
+        {
+            Items = items,
+            Page = page,
+            PageSize = 100,
+            HasMore = hasMore
+        };
 
     private static Mock<IRepositoryProvider> BuildRepositoryProvider(
         PagedResult<PullRequestSummary> firstPage,

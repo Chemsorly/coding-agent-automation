@@ -290,13 +290,6 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
             .ToList();
         if (repoProviderIds.Count > 0)
         {
-            // NOTE [WARNING]: Cancellation from the new pull-request pass escapes the sweep:
-            // GetProviderConfigsWithSecretsAsync(ProviderKind.Repository, ct) is outside the try/catch,
-            // the per-repository catch filter below excludes OperationCanceledException, and
-            // ScanRepositoryForOrphanedReviewsAsync rethrows it. When _leaderGate.LeaderToken is cancelled
-            // mid-sweep, this OCE propagates out of RecoverOrphanedLabelsAsync and ExecuteAsync's outer catch
-            // only handles OCE when stoppingToken is cancelled, so the background service task faults instead
-            // of surviving leadership loss.
             var repoConfigs = await configClient.GetProviderConfigsWithSecretsAsync(ProviderKind.Repository, ct) ?? [];
             var recovered = 0;
             foreach (var repoProviderId in repoProviderIds)
