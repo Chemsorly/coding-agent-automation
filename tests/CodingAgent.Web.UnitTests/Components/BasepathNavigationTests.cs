@@ -91,7 +91,10 @@ public class BasepathNavigationTests : BunitContext
 
     private static PagedResult<PipelineRunSummary> EmptyHistory() => new()
     {
-        Items = new List<PipelineRunSummary>(), Page = 1, PageSize = 100, HasMore = false
+        Items = new List<PipelineRunSummary>(),
+        Page = 1,
+        PageSize = 100,
+        HasMore = false
     };
 
     // ── Overview ─────────────────────────────────────────────────────────────
