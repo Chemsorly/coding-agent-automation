@@ -126,129 +126,28 @@ public sealed class CreateSubIssuesStep : IPipelineStep
         // Create linked CancellationTokenSource with 5-minute timeout
         using var timeoutCts = new CancellationTokenSource(CreationTimeout);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
-        var creationCt = linkedCts.Token;
 
-        var resolver = new DependencyResolver();
-        var results = new List<SubIssueCreationResult>();
+        var run = new SubIssueCreationRun
+        {
+            Context = context,
+            AllProposals = allProposals,
+            Cap = cap,
+            Resolver = new DependencyResolver(),
+            TimeoutCts = timeoutCts,
+            OuterToken = ct,
+            CreationToken = linkedCts.Token
+        };
 
         foreach (var proposal in cappedProposals)
         {
-            // CHECK A: ct fired between iterations (user cancelled or agent shutting down).
-            // Commit what has been gathered so far and surface the cancellation to the caller.
-            // TODO: CHECK A is the detection point when ct is cancelled after results.Add
-            // completes and before the next iteration's dependency-registration block begins —
-            // a narrow window that the current test suite does not exercise directly. The
-            // primary cancellation scenarios (ct fires during a provider call) are covered by
-            // CHECK B / the catch block below. A dedicated test would require coordinating an
-            // external cancellation signal between the dependency-resolver registration and the
-            // top of the next iteration, which is difficult to do deterministically.
-            if (ct.IsCancellationRequested)
-            {
-                CommitSubIssueResults(context, results, results.Count);
-                ct.ThrowIfCancellationRequested();
-            }
-
-            // 11. On timeout: mark remaining as failed
-            if (timeoutCts.IsCancellationRequested)
-            {
-                context.Logger.Warning(
-                    "Creation timeout exceeded; marking remaining sub-issues as failed. Title: {Title}",
-                    proposal.Title);
-
-                results.Add(new SubIssueCreationResult
-                {
-                    Title = proposal.Title,
-                    Success = false,
-                    FailureReason = "creation timeout exceeded"
-                });
-                continue;
-            }
-
-            SubIssueCreationResult result;
-            try
-            {
-                result = await CreateSingleIssueAsync(proposal, resolver, context, _retryDelayOverride, creationCt);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                // OCE propagated directly (e.g. from Task.Delay during a transient-error retry
-                // wait). The outer ct is cancelled — commit partial results and surface it.
-                // TODO: This branch is not exercised by the current test suite. Triggering it
-                // requires a transient provider error (HTTP 5xx/429/timeout) on attempt 1,
-                // followed by ct being cancelled during the subsequent Task.Delay retry wait
-                // (1s on attempt 2, 3s on attempt 3). Tests suppress real delays via
-                // retryDelayOverride: TimeSpan.Zero, which means Task.Delay completes
-                // synchronously and cannot observe cancellation. A test would need a non-zero
-                // delay override and coordinated CancellationTokenSource.CancelAfter timing.
-                CommitSubIssueResults(context, results, results.Count);
-                throw;
-            }
-
-            // CHECK B (part 1): TryCreateIssueOnceAsync caught the OCE and returned a
-            // misattributed "creation timeout exceeded" result (Success = false). Discard it
-            // — the real cause is ct, not the 5-minute timeout.
-            // If the call succeeded despite ct firing (a race where the provider completed
-            // before observing the cancellation), fall through to results.Add so the already-
-            // created sub-issue is recorded in the run rather than being lost.
-            if (ct.IsCancellationRequested && !result.Success)
-            {
-                CommitSubIssueResults(context, results, results.Count);
-                ct.ThrowIfCancellationRequested();
-            }
-
-            results.Add(result);
-
-            // CHECK B (part 2): ct was cancelled during a call that returned a success. The
-            // sub-issue now exists in the issue tracker; record it before stopping so the run
-            // record stays consistent with the tracker state.
-            if (ct.IsCancellationRequested)
-            {
-                CommitSubIssueResults(context, results, results.Count);
-                ct.ThrowIfCancellationRequested();
-            }
-
-            // Register successful creations for dependency resolution.
-            // The resolved provider ID (either the targetProviderId from cross-repo routing or the
-            // run's own issue tracker) must be recorded alongside the URL so that Resolve() can
-            // distinguish same-tracker deps (#N form) from cross-tracker deps (full URL form).
-            // A null Url is tolerated: DependencyResolver.Register accepts string? and Resolve()
-            // falls back to the #N short form when no URL is available.
-            //
-            // TODO: ResolvedProviderId on SubIssueCreationResult stores null when the issue was
-            // created via the run's own tracker (no cross-repo routing). The fallback
-            // `?? context.Run.IssueProviderConfigId` below is correct, but a reader of
-            // SubIssueCreationResult.ResolvedProviderId cannot distinguish "default provider"
-            // from "not set". Consider normalising to the actual provider ID before storing, or
-            // documenting the nullable convention explicitly on the property.
-            if (result.Success && result.Identifier is not null)
-            {
-                var resolvedProviderId = result.ResolvedProviderId ?? context.Run.IssueProviderConfigId;
-                resolver.Register(proposal.Title, result.Identifier, result.Url, resolvedProviderId);
-            }
+            await CreateAndRecordProposalAsync(run, proposal, _retryDelayOverride);
         }
 
         // Record proposals beyond the cap as SkippedByCap — not counted as failures.
-        if (allProposals.Count > cap)
-        {
-            var skippedProposals = allProposals.Skip(cap);
-            foreach (var title in skippedProposals.Select(p => p.Title))
-            {
-                context.Logger.Information(
-                    "Sub-issue '{Title}' not created: exceeds MaxDecompositionSubIssues cap of {Cap}",
-                    title, cap);
-
-                results.Add(new SubIssueCreationResult
-                {
-                    Title = title,
-                    Success = false,
-                    SkippedByCap = true,
-                    FailureReason = $"Not created: exceeds the configured cap of {cap} sub-issues"
-                });
-            }
-        }
+        RecordProposalsSkippedByCap(run);
 
         // Store results on context for summary step
-        CommitSubIssueResults(context, results, cappedProposals.Count);
+        CommitSubIssueResults(context, run.Results, cappedProposals.Count);
 
         context.Logger.Information(
             "Sub-issue creation complete: {Created}/{Attempted} succeeded",
@@ -256,6 +155,156 @@ public sealed class CreateSubIssuesStep : IPipelineStep
             context.Run.DecompositionSubIssuesAttempted);
 
         return StepResult.Continue;
+    }
+
+    /// <summary>
+    /// Creates one sub-issue proposal and records its result, honouring cancellation and the
+    /// creation timeout. Every cancellation path commits the results gathered so far first.
+    /// </summary>
+    private async Task CreateAndRecordProposalAsync(
+        SubIssueCreationRun run,
+        SubIssueProposal proposal,
+        TimeSpan? retryDelayOverride)
+    {
+        var context = run.Context;
+        var ct = run.OuterToken;
+
+        // CHECK A: ct fired between iterations (user cancelled or agent shutting down).
+        // Commit what has been gathered so far and surface the cancellation to the caller.
+        // TODO: CHECK A is the detection point when ct is cancelled after results.Add
+        // completes and before the next iteration's dependency-registration block begins —
+        // a narrow window that the current test suite does not exercise directly. The
+        // primary cancellation scenarios (ct fires during a provider call) are covered by
+        // CHECK B / the catch block below. A dedicated test would require coordinating an
+        // external cancellation signal between the dependency-resolver registration and the
+        // top of the next iteration, which is difficult to do deterministically.
+        if (ct.IsCancellationRequested)
+            CommitAttemptedResults(run);
+
+        // 11. On timeout: mark remaining as failed
+        if (run.TimeoutCts.IsCancellationRequested)
+        {
+            context.Logger.Warning(
+                "Creation timeout exceeded; marking remaining sub-issues as failed. Title: {Title}",
+                proposal.Title);
+
+            run.Results.Add(new SubIssueCreationResult
+            {
+                Title = proposal.Title,
+                Success = false,
+                FailureReason = "creation timeout exceeded"
+            });
+            return;
+        }
+
+        SubIssueCreationResult result;
+        try
+        {
+            result = await CreateSingleIssueAsync(proposal, run.Resolver, context, retryDelayOverride, run.CreationToken);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // OCE propagated directly (e.g. from Task.Delay during a transient-error retry
+            // wait). The outer ct is cancelled — commit partial results and surface it.
+            // TODO: This branch is not exercised by the current test suite. Triggering it
+            // requires a transient provider error (HTTP 5xx/429/timeout) on attempt 1,
+            // followed by ct being cancelled during the subsequent Task.Delay retry wait
+            // (1s on attempt 2, 3s on attempt 3). Tests suppress real delays via
+            // retryDelayOverride: TimeSpan.Zero, which means Task.Delay completes
+            // synchronously and cannot observe cancellation. A test would need a non-zero
+            // delay override and coordinated CancellationTokenSource.CancelAfter timing.
+            CommitSubIssueResults(context, run.Results, run.Results.Count);
+            throw;
+        }
+
+        // CHECK B (part 1): TryCreateIssueOnceAsync caught the OCE and returned a
+        // misattributed "creation timeout exceeded" result (Success = false). Discard it
+        // — the real cause is ct, not the 5-minute timeout.
+        // If the call succeeded despite ct firing (a race where the provider completed
+        // before observing the cancellation), fall through to results.Add so the already-
+        // created sub-issue is recorded in the run rather than being lost.
+        if (ct.IsCancellationRequested && !result.Success)
+            CommitAttemptedResults(run);
+
+        run.Results.Add(result);
+
+        // CHECK B (part 2): ct was cancelled during a call that returned a success. The
+        // sub-issue now exists in the issue tracker; record it before stopping so the run
+        // record stays consistent with the tracker state.
+        if (ct.IsCancellationRequested)
+            CommitAttemptedResults(run);
+
+        // Register successful creations for dependency resolution.
+        // The resolved provider ID (either the targetProviderId from cross-repo routing or the
+        // run's own issue tracker) must be recorded alongside the URL so that Resolve() can
+        // distinguish same-tracker deps (#N form) from cross-tracker deps (full URL form).
+        // A null Url is tolerated: DependencyResolver.Register accepts string? and Resolve()
+        // falls back to the #N short form when no URL is available.
+        //
+        // TODO: ResolvedProviderId on SubIssueCreationResult stores null when the issue was
+        // created via the run's own tracker (no cross-repo routing). The fallback
+        // `?? context.Run.IssueProviderConfigId` below is correct, but a reader of
+        // SubIssueCreationResult.ResolvedProviderId cannot distinguish "default provider"
+        // from "not set". Consider normalising to the actual provider ID before storing, or
+        // documenting the nullable convention explicitly on the property.
+        if (result.Success && result.Identifier is not null)
+        {
+            var resolvedProviderId = result.ResolvedProviderId ?? context.Run.IssueProviderConfigId;
+            run.Resolver.Register(proposal.Title, result.Identifier, result.Url, resolvedProviderId);
+        }
+    }
+
+    /// <summary>
+    /// Commits the results gathered so far and surfaces cancellation, matching the original
+    /// early-exit behaviour of every cancellation path.
+    /// </summary>
+    private static void CommitAttemptedResults(SubIssueCreationRun run)
+    {
+        CommitSubIssueResults(run.Context, run.Results, run.Results.Count);
+        run.OuterToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>
+    /// Records proposals beyond the cap as SkippedByCap — not counted as failures.
+    /// </summary>
+    private static void RecordProposalsSkippedByCap(SubIssueCreationRun run)
+    {
+        if (run.AllProposals.Count <= run.Cap)
+            return;
+
+        var context = run.Context;
+        var cap = run.Cap;
+        var skippedProposals = run.AllProposals.Skip(cap);
+        foreach (var title in skippedProposals.Select(p => p.Title))
+        {
+            context.Logger.Information(
+                "Sub-issue '{Title}' not created: exceeds MaxDecompositionSubIssues cap of {Cap}",
+                title, cap);
+
+            run.Results.Add(new SubIssueCreationResult
+            {
+                Title = title,
+                Success = false,
+                SkippedByCap = true,
+                FailureReason = $"Not created: exceeds the configured cap of {cap} sub-issues"
+            });
+        }
+    }
+
+    /// <summary>
+    /// State threaded through one sub-issue creation run so the per-proposal helpers stay within
+    /// the parameter limit.
+    /// </summary>
+    private sealed class SubIssueCreationRun
+    {
+        public required PipelineStepContext Context { get; init; }
+        public required IReadOnlyList<SubIssueProposal> AllProposals { get; init; }
+        public required int Cap { get; init; }
+        public required DependencyResolver Resolver { get; init; }
+        public required CancellationTokenSource TimeoutCts { get; init; }
+        public required CancellationToken OuterToken { get; init; }
+        public required CancellationToken CreationToken { get; init; }
+        public List<SubIssueCreationResult> Results { get; } = [];
     }
 
     /// <summary>
