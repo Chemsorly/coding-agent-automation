@@ -1169,7 +1169,8 @@ public sealed class PipelineLoopServiceQueueSweepTests : IAsyncDisposable
     public async Task SweepPendingWorkItemsAsync_WhenReviewItemWasDispatchedManually_DoesNotCancel()
     {
         var item = MakePendingItem("101", "ip-1", taskType: WorkItemTaskType.Review)
-            with { InitiatedBy = InitiatedByConstants.Manual };
+            with
+        { InitiatedBy = InitiatedByConstants.Manual };
         _sweepClientMock
             .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync([item]);
