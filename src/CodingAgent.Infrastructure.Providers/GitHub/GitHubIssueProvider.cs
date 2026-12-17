@@ -16,6 +16,8 @@ namespace CodingAgent.Infrastructure.GitHub;
 /// </summary>
 public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
 {
+    private const string GitHubJsonMediaType = "application/vnd.github+json";
+
     public IssueProviderType ProviderType => IssueProviderType.GitHub;
 
     /// <summary>
@@ -46,7 +48,7 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
             async client =>
             {
                 var uri = new Uri(client.Connection.BaseAddress, $"repos/{Owner}/{Repo}/issues/{issueNumber}");
-                var response = await client.Connection.Get<GitHubIssueDto>(uri, null, "application/vnd.github+json", ct);
+                var response = await client.Connection.Get<GitHubIssueDto>(uri, null, GitHubJsonMediaType, ct);
                 return response.Body;
             },
             "GetIssue", ct);
@@ -66,7 +68,7 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
                 async client =>
                 {
                     var uri = new Uri(client.Connection.BaseAddress, $"repos/{Owner}/{Repo}/issues/{issueNumber}/parent");
-                    var response = await client.Connection.Get<GitHubIssueDto>(uri, null, "application/vnd.github+json", ct);
+                    var response = await client.Connection.Get<GitHubIssueDto>(uri, null, GitHubJsonMediaType, ct);
                     return response.Body;
                 },
                 "GetParentIssue", ct);
@@ -355,7 +357,7 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
             async client =>
             {
                 var uri = new Uri(client.Connection.BaseAddress, $"repos/{subOwner}/{subRepo}/issues/{subNumber}");
-                var response = await client.Connection.Get<GitHubIssueDto>(uri, null, "application/vnd.github+json", ct);
+                var response = await client.Connection.Get<GitHubIssueDto>(uri, null, GitHubJsonMediaType, ct);
                 return response.Body;
             },
             "GetIssue", ct);
@@ -418,7 +420,7 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
             async client =>
             {
                 var uri = new Uri(client.Connection.BaseAddress, $"repos/{Owner}/{Repo}/issues");
-                var response = await client.Connection.Get<List<GitHubIssueDto>>(uri, parameters, "application/vnd.github+json", ct);
+                var response = await client.Connection.Get<List<GitHubIssueDto>>(uri, parameters, GitHubJsonMediaType, ct);
                 return response.Body;
             },
             resilienceLabel, ct);

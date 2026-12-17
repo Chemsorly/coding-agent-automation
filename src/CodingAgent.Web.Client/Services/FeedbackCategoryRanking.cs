@@ -173,11 +173,6 @@ public static class FeedbackCategoryRanking
         return new FeedbackCategoryGroup(groupCategory, entries);
     }
 
-    private static string FirstNonBlank(params string?[] candidates)
-    {
-        foreach (var s in candidates)
-            if (!string.IsNullOrWhiteSpace(s))
-                return s;
-        return "";
-    }
+    private static string FirstNonBlank(params string?[] candidates) =>
+        candidates.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s)) ?? "";
 }

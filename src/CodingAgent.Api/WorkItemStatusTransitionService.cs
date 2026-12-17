@@ -235,6 +235,7 @@ public sealed partial class WorkItemStatusTransitionService
 
     private const string PhaseTag = "phase";
     private const string ProviderTag = "provider";
+    private const string ModelTag = "model";
 
     /// <summary>
     /// Dispatches the run lifecycle event for a real (<see cref="TransitionResult.Transitioned"/>)
@@ -425,7 +426,7 @@ public sealed partial class WorkItemStatusTransitionService
                     new KeyValuePair<string, object?>(RunOutcomeTelemetry.RunTypeTag, runTypeTag),
                     new KeyValuePair<string, object?>(PhaseTag, phase),
                     new KeyValuePair<string, object?>(ProviderTag, provider),
-                    new KeyValuePair<string, object?>("model", model));
+                    new KeyValuePair<string, object?>(ModelTag, model));
             }
 
             if (usage.Cost is { } cost && cost > 0)
@@ -434,7 +435,7 @@ public sealed partial class WorkItemStatusTransitionService
                     new KeyValuePair<string, object?>(RunOutcomeTelemetry.RunTypeTag, runTypeTag),
                     new KeyValuePair<string, object?>(PhaseTag, phase),
                     new KeyValuePair<string, object?>(ProviderTag, provider),
-                    new KeyValuePair<string, object?>("model", model));
+                    new KeyValuePair<string, object?>(ModelTag, model));
             }
 
             if (usage.SessionCount > 0)
@@ -443,7 +444,7 @@ public sealed partial class WorkItemStatusTransitionService
                     new KeyValuePair<string, object?>(RunOutcomeTelemetry.RunTypeTag, runTypeTag),
                     new KeyValuePair<string, object?>(PhaseTag, phase),
                     new KeyValuePair<string, object?>(ProviderTag, provider),
-                    new KeyValuePair<string, object?>("model", model));
+                    new KeyValuePair<string, object?>(ModelTag, model));
             }
 
             if (usage.AgentTimeSeconds > 0)
@@ -452,7 +453,7 @@ public sealed partial class WorkItemStatusTransitionService
                     new KeyValuePair<string, object?>(RunOutcomeTelemetry.RunTypeTag, runTypeTag),
                     new KeyValuePair<string, object?>(PhaseTag, phase),
                     new KeyValuePair<string, object?>(ProviderTag, provider),
-                    new KeyValuePair<string, object?>("model", model));
+                    new KeyValuePair<string, object?>(ModelTag, model));
             }
         }
     }

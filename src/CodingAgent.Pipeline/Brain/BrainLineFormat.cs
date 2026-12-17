@@ -137,27 +137,34 @@ public static partial class BrainLineFormat
                 continue;
             }
 
-            if (l.StartsWith("# ", StringComparison.Ordinal))
-            {
-                var h1Error = ProcessH1Heading(l, i + 1, ref title, seenH2);
-                if (h1Error is not null) return h1Error;
-                continue;
-            }
-
-            if (l.StartsWith("- ", StringComparison.Ordinal))
-            {
-                var entryError = ProcessSkillLineEntry(l, i + 1, skillLines);
-                if (entryError is not null) return entryError;
-                continue;
-            }
-
-            return new BrainSkillFileCheck(false, ReasonInvalidLine, null, [], i + 1, l);
+            var lineError = ProcessNonH2BodyLine(l, i + 1, ref title, seenH2, skillLines);
+            if (lineError is not null) return lineError;
         }
 
         if (!mostMissedFirst)
             return new BrainSkillFileCheck(false, ReasonInvalidLine, null, [], mostMissedLine, mostMissedText);
 
         return new BrainSkillFileCheck(true, null, title, skillLines);
+    }
+
+    /// <summary>
+    /// Dispatches a body line that is not an H2 heading: an H1 title, a skill list entry or an invalid
+    /// line. Returns null when the line is accepted, or the error result to return.
+    /// </summary>
+    private static BrainSkillFileCheck? ProcessNonH2BodyLine(
+        string line,
+        int lineNumber,
+        ref string? title,
+        bool seenH2,
+        List<BrainSkillLine> skillLines)
+    {
+        if (line.StartsWith("# ", StringComparison.Ordinal))
+            return ProcessH1Heading(line, lineNumber, ref title, seenH2);
+
+        if (line.StartsWith("- ", StringComparison.Ordinal))
+            return ProcessSkillLineEntry(line, lineNumber, skillLines);
+
+        return new BrainSkillFileCheck(false, ReasonInvalidLine, null, [], lineNumber, line);
     }
 
     private static void ProcessH2Heading(
@@ -229,15 +236,9 @@ public static partial class BrainLineFormat
         catch (RegexMatchTimeoutException) { return false; } // Timeout → no match
     }
 
-    private static bool ContainsPath(string body)
-    {
-        foreach (var token in body.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (IsPathToken(token.TrimEnd('.', ',', ';', ':', ')')))
-                return true;
-        }
-        return false;
-    }
+    private static bool ContainsPath(string body) =>
+        body.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Any(token => IsPathToken(token.TrimEnd('.', ',', ';', ':', ')')));
 
     private static bool ContainsRepositoryName(string body, IReadOnlyCollection<string> repositoryNames)
     {
