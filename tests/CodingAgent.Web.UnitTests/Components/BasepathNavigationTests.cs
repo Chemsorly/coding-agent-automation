@@ -39,6 +39,7 @@ public class BasepathNavigationTests : BunitContext
         Services.AddTestAccess();
         Services.AddNoCredentials();
         Services.AddSingleton(new BuildInfo());
+        Services.AddSingleton(TimeProvider.System);
     }
 
     // ── Helper ──────────────────────────────────────────────────────────────
