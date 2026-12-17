@@ -336,9 +336,10 @@ internal sealed class CiPollingCoordinator
         // GateName is intentionally "External CI" for all call sites.
         var gate = new GateResult
         {
-            GateName = "External CI",
+            GateName = ExternalCiGateName,
             Passed = ciPassed,
-            Details = details
+            Details = details,
+            FromCompletedCiRun = ciPassed ? null : true
         };
 
         callbacks.EmitOutputLine(ciPassed
@@ -367,7 +368,7 @@ internal sealed class CiPollingCoordinator
         run.MarkCompleted();
         return new GateResult
         {
-            GateName = "External CI",
+            GateName = ExternalCiGateName,
             Passed = false,
             Details = "Conflict restart — PR conflicted with main; re-dispatched as agent:next"
         };
@@ -409,7 +410,7 @@ internal sealed class CiPollingCoordinator
     internal static GateResult BuildCiTimeoutGateResult(TimeSpan timeout, string prefix) =>
         new GateResult
         {
-            GateName = "External CI",
+            GateName = ExternalCiGateName,
             Passed = false,
             Details = $"{prefix} timed out after {timeout}"
         };
@@ -420,7 +421,7 @@ internal sealed class CiPollingCoordinator
     internal static GateResult BuildCiErrorGateResult(string prefix, string message) =>
         new GateResult
         {
-            GateName = "External CI",
+            GateName = ExternalCiGateName,
             Passed = false,
             Details = $"{prefix} error: {message}"
         };
@@ -992,4 +993,5 @@ internal sealed class CiPollingCoordinator
     // ── Constants ─────────────────────────────────────────────────────────────
 
     private const string PostPrCiPrefix = "Post-PR CI";
+    private const string ExternalCiGateName = "External CI";
 }

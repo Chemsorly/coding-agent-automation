@@ -172,13 +172,11 @@ public static class RunDiagnoser
         var crossRunCount = 0;
         if (run.RepoProviderConfigId is not null)
         {
-            crossRunCount = others
-                .Where(r => r.FinalStep == PipelineStep.Failed
-                    && r.RepoProviderConfigId == run.RepoProviderConfigId
-                    && r.StartedAtOffset >= run.StartedAtOffset.AddHours(-24)
-                    && r.StartedAtOffset <= run.StartedAtOffset
-                    && (r.QualityGateOutcomes?.Any(g => !g.Passed && g.GateName == gateName) ?? false))
-                .Count();
+            crossRunCount = others.Count(r => r.FinalStep == PipelineStep.Failed
+                && r.RepoProviderConfigId == run.RepoProviderConfigId
+                && r.StartedAtOffset >= run.StartedAtOffset.AddHours(-24)
+                && r.StartedAtOffset <= run.StartedAtOffset
+                && (r.QualityGateOutcomes?.Any(g => !g.Passed && g.GateName == gateName) ?? false));
         }
 
         if (crossRunCount >= RepoGateMinOtherRuns)

@@ -20,7 +20,7 @@ namespace CodingAgent.Api;
 /// </summary>
 public static class ApiLifecycleServiceExtensions
 {
-    private sealed class ApiLifecycleAndConsolidationRegisteredMarker { }
+    private sealed class ApiLifecycleAndConsolidationRegisteredMarker { } // NOSONAR S2094 — DI idempotence marker; empty by design
 
     /// <summary>
     /// Registers lifecycle, consolidation, agent communication, and run management services.

@@ -171,7 +171,7 @@ public static partial class PipelineTelemetry
     // in the root file, plus TraceContextPropagator = new() in Propagation.cs — none of which
     // depend on Meter — so Meter is guaranteed to be set before any Meter.CreateX<>() call here.
 
-    static PipelineTelemetry()
+    static PipelineTelemetry() // NOSONAR S3963 — static constructor orders Meter initialization across the partial files
     {
         // ── Run lifecycle ────────────────────────────────────────────────────────
         RunOutcomes = Meter.CreateCounter<long>(
@@ -351,6 +351,14 @@ public static partial class PipelineTelemetry
         // ── Model lists (spec 058) ───────────────────────────────────────────────
         ModelListUpdates = Meter.CreateCounter<long>(
             "pipeline.model_list.updates", UnitUpdate, "Model list updates per tool and outcome");
+
+        // ── Notifications (spec 059) ─────────────────────────────────────────────
+        NotificationDeliveries = Meter.CreateCounter<long>(
+            "pipeline.notifications.deliveries", "{delivery}",
+            "Notification deliveries by event, target, scope and outcome");
+        NotificationsDropped = Meter.CreateCounter<long>(
+            "pipeline.notifications.dropped", UnitEvent,
+            "Notifications dropped from a full queue or left unsent at shutdown, by event and reason");
 
         // ── Observable gauges (must be last — gauge instruments are created on the Meter) ───────
         // ObservableGauge instruments must be created on the Meter; creating them in the static

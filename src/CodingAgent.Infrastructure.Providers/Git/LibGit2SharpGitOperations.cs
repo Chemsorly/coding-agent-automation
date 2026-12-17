@@ -371,11 +371,13 @@ public sealed class LibGit2SharpGitOperations : IGitOperations
         {
             if (entry.State is FileStatus.Ignored or FileStatus.Unaltered) continue;
             var path = entry.FilePath.Replace('\\', '/');
-            var kind = entry.State.HasFlag(FileStatus.NewInWorkdir) || entry.State.HasFlag(FileStatus.NewInIndex)
-                ? BrainPathChangeKind.Added
-                : entry.State.HasFlag(FileStatus.DeletedFromWorkdir) || entry.State.HasFlag(FileStatus.DeletedFromIndex)
-                    ? BrainPathChangeKind.Deleted
-                    : BrainPathChangeKind.Modified;
+            BrainPathChangeKind kind;
+            if (entry.State.HasFlag(FileStatus.NewInWorkdir) || entry.State.HasFlag(FileStatus.NewInIndex))
+                kind = BrainPathChangeKind.Added;
+            else if (entry.State.HasFlag(FileStatus.DeletedFromWorkdir) || entry.State.HasFlag(FileStatus.DeletedFromIndex))
+                kind = BrainPathChangeKind.Deleted;
+            else
+                kind = BrainPathChangeKind.Modified;
             changes.Add(new BrainPathChange(path, kind));
         }
         return changes;
@@ -398,15 +400,9 @@ public sealed class LibGit2SharpGitOperations : IGitOperations
         var commits = new List<Commit>();
 
         // Find the newest review commit
-        Commit? latestReview = null;
-        foreach (var commit in repo.Commits.QueryBy(new CommitFilter { SortBy = CommitSortStrategies.Topological }))
-        {
-            if (commit.Message.TrimStart().StartsWith("brain: review run", StringComparison.Ordinal))
-            {
-                latestReview = commit;
-                break;
-            }
-        }
+        var latestReview = repo.Commits.QueryBy(new CommitFilter { SortBy = CommitSortStrategies.Topological })
+            .FirstOrDefault(commit =>
+                commit.Message.TrimStart().StartsWith("brain: review run", StringComparison.Ordinal));
 
         // Collect skill commits newer than the review commit
         foreach (var commit in repo.Commits.QueryBy(new CommitFilter { SortBy = CommitSortStrategies.Topological }))

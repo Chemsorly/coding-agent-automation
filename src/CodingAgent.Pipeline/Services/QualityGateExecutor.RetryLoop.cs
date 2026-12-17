@@ -11,6 +11,15 @@ public partial class QualityGateExecutor
     /// <summary>Maximum consecutive transient provider errors before the retry loop is aborted.</summary>
     private const int MaxConsecutiveTransientRetries = 10;
 
+    private const int MaxCiRerunsPerLoop = 2;
+
+    internal sealed class CiRerunState
+    {
+        public int Used;
+        public QualityGateReport? LastReport;
+        public string? Note;
+    }
+
     /// <summary>
     /// Runs quality gate validation with retry logic and PR creation.
     /// </summary>
@@ -370,6 +379,60 @@ public partial class QualityGateExecutor
                 run.RunId, run.Feedback.Harness.Category ?? "(none)");
     }
 
+    private static bool CanRerunCi(QualityGateContext context, QualityGateReport report, CiRerunState state) =>
+        context.PipelineProvider is not null
+        && report.Compilation.Passed
+        && (report.Tests?.Passed ?? true)
+        && report.ExternalCi is { Passed: false, FromCompletedCiRun: true, IsInfrastructureFailure: not true }
+        && state.Used < MaxCiRerunsPerLoop
+        && !ReferenceEquals(report, state.LastReport);
+
+    internal async Task<QualityGateReport?> TryRerunCiAsync(
+        QualityGateContext context, QualityGateReport report, CiRerunState state, CancellationToken ct)
+    {
+        if (!CanRerunCi(context, report, state))
+            return null;
+
+        context.Callbacks.EmitOutputLine("♻️ CI failed — re-running it once on unchanged code before asking the agent to fix it");
+        context.Callbacks.TransitionTo(PipelineStep.RunningQualityGates);
+
+        var localOnly = new QualityGateReport
+        {
+            Compilation = report.Compilation,
+            Tests = report.Tests,
+            ExternalCi = null
+        };
+        var rerun = await AppendExternalCiIfNeededAsync(context, localOnly, allowEmptyCommit: true, ct: ct);
+        if (rerun.ExternalCi is null)
+            return null;
+
+        state.Used++;
+        state.LastReport = rerun;
+        state.Note = rerun.ExternalCi is { Passed: false, FromCompletedCiRun: true }
+            ? "CI failed again on a re-run of unchanged code, so the failure is real."
+            : null;
+
+        if (context.Run.CurrentStep.IsQualityGateExitState())
+            return rerun;
+
+        LogAndRecordReport(context, rerun, "CI re-run");
+        _logger.Information("Pipeline {RunId} CI re-run on unchanged code: {Result}",
+            context.Run.RunId, rerun.AllPassed ? "passed" : "failed");
+        return rerun;
+    }
+
+    private static string BuildRetryPromptSummary(QualityGateReport report, int pendingAttemptNum,
+        QualityGateContext context, IReadOnlyList<string> attemptFailures, CiRerunState ciRerun)
+    {
+        var retryPromptSummary = BuildQualityGateRetryPrompt(report, pendingAttemptNum, context.Config.MaxRetries,
+            attemptFailures);
+        if (context.Run.ChangedBySeparateAgent)
+            retryPromptSummary += $"\n\n{SeparateAgentRetryHint}";
+        if (ciRerun.Note is not null && ReferenceEquals(report, ciRerun.LastReport))
+            retryPromptSummary = ciRerun.Note + "\n\n" + retryPromptSummary;
+        return retryPromptSummary;
+    }
+
     /// <summary>
     /// Encapsulates the shared retry pattern: execute agent → run QG validation → append external CI → check results.
     /// Returns the final <see cref="QualityGateReport"/> after all retries are exhausted or the report passes,
@@ -400,8 +463,16 @@ public partial class QualityGateExecutor
 
         var attemptFailures = new List<string>();
         var lastRecordedAttempt = 0;
-        while (!report.AllPassed && run.RetryCount < config.MaxRetries)
+        var ciRerun = new CiRerunState();
+        while (!report.AllPassed && run.RetryCount < config.MaxRetries
+            && !run.CurrentStep.IsQualityGateExitState())
         {
+            if (await TryRerunCiAsync(context, report, ciRerun, ct) is { } rerunReport)
+            {
+                report = rerunReport;
+                continue;
+            }
+
             // Compute the pending attempt number for logging/prompts without modifying run.RetryCount
             // yet.  run.RetryCount is only incremented inside RunFixAgentIterationAsync, on the
             // RetryOutcome.Retry (default) branch, so that it reflects the number of real fix-agent
@@ -440,10 +511,7 @@ public partial class QualityGateExecutor
             // See review finding: Correctness WARNING — QualityGateExecutor.RetryLoop.cs
             // The priorRetryErrors overload derives hasQualityGateOutput the same way and, from the
             // second retry on, adds the "Prior attempt failures" history (issue #2364).
-            var retryPromptSummary = BuildQualityGateRetryPrompt(report, pendingAttemptNum, config.MaxRetries,
-                attemptFailures);
-            if (run.ChangedBySeparateAgent)
-                retryPromptSummary += $"\n\n{SeparateAgentRetryHint}";
+            var retryPromptSummary = BuildRetryPromptSummary(report, pendingAttemptNum, context, attemptFailures, ciRerun);
 
             run.ChatHistory.Enqueue(new ChatEntry
             {

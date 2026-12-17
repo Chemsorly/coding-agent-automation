@@ -360,7 +360,7 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### External CI re-push: workaround for GitHub Actions webhook unreliability
 <!-- 2026-07-04 -->
-**Rule:** When CI doesn't start for a pushed commit, the pipeline checks again and then pushes an empty commit to trigger it. Force-pushing agent feature branches is allowed.
+**Rule:** When CI doesn't start for a pushed commit, the pipeline checks again and then pushes an empty commit to trigger it. Force-pushing agent feature branches is allowed. The same empty-commit re-push is also used to re-run a failed CI once on unchanged code before a fix round.
 **Why:** GitHub Actions drops webhooks, and a dropped one never recovers, so waiting doesn't help. An empty commit works with any CI that triggers on push. **Accepting:** empty commits in agent branches.
 **Not:** longer timeouts; GitHub's workflow_dispatch API (not provider-agnostic); manual retry only.
 **Revisit when:** webhook delivery becomes reliable, or CI moves to a provider with guaranteed events.

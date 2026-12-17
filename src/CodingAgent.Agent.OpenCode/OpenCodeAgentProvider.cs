@@ -578,7 +578,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     {
         // Stop every session with a call in progress (isolated calls included), plus the workspace
         // sessions and the last one used, in case a call is between requests.
-        var sessions = new HashSet<string>(_mainSessions.MainSessionIds, StringComparer.Ordinal);
+        var sessions = new HashSet<string>(_mainSessions.GetMainSessionIds(), StringComparer.Ordinal);
         if (_lastKnownSessionId is { } lastKnown)
             sessions.Add(lastKnown);
         foreach (var sessionId in _activeSessions.Keys)

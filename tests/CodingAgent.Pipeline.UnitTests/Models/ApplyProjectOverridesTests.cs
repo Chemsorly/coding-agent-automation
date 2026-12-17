@@ -650,6 +650,8 @@ public class ApplyProjectOverridesTests
         // The project review adds reviewers to the code review at claim time; it overrides no global setting
         nameof(PipelineProject.ProjectReviewEnabled),
         nameof(PipelineProject.ProjectReviewers),
+        // Spec 059: notification destinations and templates; not a behavioural override
+        nameof(PipelineProject.Notifications),
     };
 
     [Fact]

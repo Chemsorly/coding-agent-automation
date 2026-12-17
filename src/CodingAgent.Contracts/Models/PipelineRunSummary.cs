@@ -21,10 +21,10 @@ public sealed class PipelineRunSummary
     /// </summary>
     public PipelineStep? LastActiveStep { get; init; }
 
-    [Obsolete("Use StartedAtOffset for timezone-safe comparisons")]
+    [Obsolete("Use StartedAtOffset for timezone-safe comparisons")] // NOSONAR S1133 — kept for stored payloads and the DateTime compatibility path
     public DateTime StartedAt { get; init; }
 
-    [Obsolete("Use CompletedAtOffset for timezone-safe comparisons")]
+    [Obsolete("Use CompletedAtOffset for timezone-safe comparisons")] // NOSONAR S1133 — kept for stored payloads and the DateTime compatibility path
     public DateTime? CompletedAt { get; init; }
 
     /// <summary>Timezone-safe shadow of <see cref="StartedAt"/>. Set alongside the original property.</summary>

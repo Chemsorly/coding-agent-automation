@@ -67,9 +67,7 @@ internal class CodeReviewOrchestrator
             {
                 // The acceptance criteria check reads the same code as the reviewers, in a session and with an
                 // output file of its own, so where the reviewers run in parallel it runs next to them.
-                var acceptanceTask = config.AcceptanceCriteriaEnabled && useParallel
-                    ? ExecuteAcceptanceCriteriaSafeAsync(context, ct)
-                    : null;
+                var acceptanceTask = StartAcceptanceCriteriaTaskIfParallel(context, config, useParallel, ct);
                 var dispatchTask = DispatchReviewAgentsAsync(
                     context, agents, i, useParallel, iterationFindings, agentsRun, ct);
                 await Task.WhenAll(dispatchTask, (Task?)acceptanceTask ?? Task.CompletedTask);
@@ -85,27 +83,16 @@ internal class CodeReviewOrchestrator
                     return;
 
                 // Run acceptance criteria check on every iteration so the report reflects current code state
-                if (config.AcceptanceCriteriaEnabled)
-                {
-                    var acceptanceResult = acceptanceTask is not null
-                        ? await acceptanceTask
-                        : await ExecuteAcceptanceCriteriaSafeAsync(context, ct);
-                    acceptanceInjectedCount = await InjectAcceptanceCriteriaFindingsAsync(context, acceptanceResult, iterationFindings, ct);
-                    iterationCriticalCount += acceptanceInjectedCount;
-                    iterationFindingsText = iterationFindings.ToString();
-                }
+                (acceptanceInjectedCount, iterationFindingsText) = await ApplyAcceptanceCriteriaAsync(
+                    context, config, acceptanceTask, iterationFindings, ct);
+                iterationCriticalCount += acceptanceInjectedCount;
 
                 // NOTE: [UX-16] CodeReview*Count fields are cumulative across iterations — per-iteration counters deferred to separate issue
                 context.Callbacks.EmitOutputLine($"📝 Code review: {run.CodeReviewCriticalCount} critical, {run.CodeReviewWarningCount} warning, {run.CodeReviewSuggestionCount} suggestion");
 
                 var decision = AgentPhaseExecutor.DetermineFixPromptAction(skipFixPrompt, config.CodeReview.FixPrompt, iterationCriticalCount, iterationFindingsText);
                 var shouldContinue = await HandleIterationDecisionAsync(context, decision, i, iterationFindingsText, config, run, ct);
-                if (decision == AgentPhaseExecutor.FixPromptDecision.SendFixAndContinue
-                    && acceptanceInjectedCount > 0
-                    && i == maxIterations - 1)
-                {
-                    await RecheckAcceptanceCriteriaAfterFinalFixAsync(context, ct);
-                }
+                await RecheckAcceptanceAfterFinalFixIfNeededAsync(context, decision, acceptanceInjectedCount, i, maxIterations, ct);
 
                 if (!shouldContinue)
                     return;
@@ -118,17 +105,87 @@ internal class CodeReviewOrchestrator
             catch (Exception ex)
             {
                 run.CodeReviewAgentsRun = agentsRun;
-                _logger.Warning(ex, "Pipeline {RunId} code review iteration {Iteration} failed, skipping remaining reviews",
-                    run.RunId, i + 1);
-                run.ChatHistory.Enqueue(new ChatEntry
-                {
-                    Role = ChatRole.System,
-                    Content = $"Code review iteration {i + 1} failed: {ex.Message}"
-                });
-                context.Callbacks.NotifyChange();
+                RecordIterationFailure(context, ex, i);
                 break;
             }
         }
+    }
+
+    /// <summary>
+    /// Starts the acceptance criteria task up front when the check is enabled and the reviewers run in
+    /// parallel, so it can run next to them. Returns null otherwise.
+    /// </summary>
+    private Task<AgentResult?>? StartAcceptanceCriteriaTaskIfParallel(
+        AgentPhaseContext context,
+        PipelineConfiguration config,
+        bool useParallel,
+        CancellationToken ct)
+    {
+        return config.AcceptanceCriteriaEnabled && useParallel
+            ? ExecuteAcceptanceCriteriaSafeAsync(context, ct)
+            : null;
+    }
+
+    /// <summary>
+    /// Applies the acceptance criteria check for this iteration: reuses the parallel task when one was
+    /// started, otherwise runs the check now, injects non-compliant criteria as CRITICAL findings, and
+    /// returns the injected count with the updated findings text.
+    /// </summary>
+    private async Task<(int injectedCount, string findingsText)> ApplyAcceptanceCriteriaAsync(
+        AgentPhaseContext context,
+        PipelineConfiguration config,
+        Task<AgentResult?>? acceptanceTask,
+        System.Text.StringBuilder iterationFindings,
+        CancellationToken ct)
+    {
+        var iterationFindingsText = iterationFindings.ToString();
+        var injectedCount = 0;
+
+        if (config.AcceptanceCriteriaEnabled)
+        {
+            var acceptanceResult = acceptanceTask is not null
+                ? await acceptanceTask
+                : await ExecuteAcceptanceCriteriaSafeAsync(context, ct);
+            injectedCount = await InjectAcceptanceCriteriaFindingsAsync(context, acceptanceResult, iterationFindings, ct);
+            iterationFindingsText = iterationFindings.ToString();
+        }
+
+        return (injectedCount, iterationFindingsText);
+    }
+
+    /// <summary>
+    /// Runs the acceptance criteria check once more after the final iteration's fix.
+    /// </summary>
+    private async Task RecheckAcceptanceAfterFinalFixIfNeededAsync(
+        AgentPhaseContext context,
+        AgentPhaseExecutor.FixPromptDecision decision,
+        int acceptanceInjectedCount,
+        int iteration,
+        int maxIterations,
+        CancellationToken ct)
+    {
+        if (decision == AgentPhaseExecutor.FixPromptDecision.SendFixAndContinue
+            && acceptanceInjectedCount > 0
+            && iteration == maxIterations - 1)
+        {
+            await RecheckAcceptanceCriteriaAfterFinalFixAsync(context, ct);
+        }
+    }
+
+    /// <summary>
+    /// Logs a failed review iteration, records it in chat history and notifies the UI.
+    /// </summary>
+    private void RecordIterationFailure(AgentPhaseContext context, Exception ex, int i)
+    {
+        var run = context.Run;
+        _logger.Warning(ex, "Pipeline {RunId} code review iteration {Iteration} failed, skipping remaining reviews",
+            run.RunId, i + 1);
+        run.ChatHistory.Enqueue(new ChatEntry
+        {
+            Role = ChatRole.System,
+            Content = $"Code review iteration {i + 1} failed: {ex.Message}"
+        });
+        context.Callbacks.NotifyChange();
     }
 
     /// <summary>

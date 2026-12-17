@@ -35,12 +35,7 @@ internal static class AgentEntryFieldApplier
         AgentFieldNames.ActiveChatSessionId =>
             current with { ActiveChatSessionId = string.IsNullOrEmpty(value) ? null : value },
 
-        AgentFieldNames.Disabled =>
-            string.IsNullOrEmpty(value)
-                ? current with { Disabled = false }
-                : bool.TryParse(value, out var d)
-                    ? current with { Disabled = d }
-                    : current,
+        AgentFieldNames.Disabled => ApplyDisabled(current, value),
 
         AgentFieldNames.OrphanRestoredAt =>
             ApplyTimestamp(current, value, ts => current with { OrphanRestoredAt = ts }),
@@ -50,6 +45,15 @@ internal static class AgentEntryFieldApplier
 
         _ => current
     };
+
+    private static AgentEntry ApplyDisabled(AgentEntry current, string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+            return current with { Disabled = false };
+        return bool.TryParse(value, out var d)
+            ? current with { Disabled = d }
+            : current;
+    }
 
     /// <summary>
     /// Returns a new <see cref="AgentEntry"/> with a <see cref="DateTimeOffset?"/> timestamp
