@@ -20,7 +20,8 @@ in_container() { local cmd="$1"; "${ENGINE}" exec "${NAME}" sh -c "${cmd}"; }
 
 # How many processes whose environment this user can read hold the variable $1 (the exec'd shell, $$, is skipped).
 readable_environ_with() {
-  in_container "n=0; for f in /proc/[0-9]*/environ; do [ \"\$f\" = \"/proc/\$\$/environ\" ] && continue; [ -r \"\$f\" ] && tr '\\0' '\\n' < \"\$f\" 2>/dev/null | grep -c '^$1=' >/dev/null && n=\$((n+1)); done; echo \$n"
+  local variable_name="$1"
+  in_container "n=0; for f in /proc/[0-9]*/environ; do [ \"\$f\" = \"/proc/\$\$/environ\" ] && continue; [ -r \"\$f\" ] && tr '\\0' '\\n' < \"\$f\" 2>/dev/null | grep -c '^$variable_name=' >/dev/null && n=\$((n+1)); done; echo \$n"
 }
 
 # Chat mode with an orchestrator that refuses connections keeps the worker alive without any stub: it

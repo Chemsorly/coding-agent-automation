@@ -16,9 +16,6 @@ public interface IOpenCodeServer
 
 public sealed class OpenCodeServerProcess : IOpenCodeServer, IAsyncDisposable
 {
-    private const string PasswordCharacters =
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-
     private readonly Serilog.ILogger _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private Process? _process;
@@ -48,7 +45,8 @@ public sealed class OpenCodeServerProcess : IOpenCodeServer, IAsyncDisposable
 
         Environment.SetEnvironmentVariable(
             AgentDefaults.EnvOpenCodeServerPassword,
-            RandomNumberGenerator.GetString(PasswordCharacters, 48));
+            RandomNumberGenerator.GetString(
+                "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", 48));
     }
 
     internal static ProcessStartInfo BuildStartInfo(IReadOnlyDictionary<string, string>? secrets)
