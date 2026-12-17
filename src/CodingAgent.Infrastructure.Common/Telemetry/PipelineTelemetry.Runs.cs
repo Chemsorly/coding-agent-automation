@@ -352,6 +352,14 @@ public static partial class PipelineTelemetry
         ModelListUpdates = Meter.CreateCounter<long>(
             "pipeline.model_list.updates", UnitUpdate, "Model list updates per tool and outcome");
 
+        // ── Notifications (spec 059) ─────────────────────────────────────────────
+        NotificationDeliveries = Meter.CreateCounter<long>(
+            "pipeline.notifications.deliveries", "{delivery}",
+            "Notification deliveries by event, target, scope and outcome");
+        NotificationsDropped = Meter.CreateCounter<long>(
+            "pipeline.notifications.dropped", UnitEvent,
+            "Notifications dropped from a full queue or left unsent at shutdown, by event and reason");
+
         // ── Observable gauges (must be last — gauge instruments are created on the Meter) ───────
         // ObservableGauge instruments must be created on the Meter; creating them in the static
         // constructor avoids duplicate-instrument warnings if the type is loaded by multiple hosts.

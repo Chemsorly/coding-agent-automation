@@ -161,6 +161,8 @@ The workspace baseline's build and tests run next to the analysis (`AnalyzingCod
 | **PrClosed** | Terminal state — the run's PR was closed without merging while the run was active. The run ends Cancelled, and the label becomes `agent:cancelled` |
 | **ConflictRestart** | Terminal-like state — PR branch became conflicted with main during CI polling (GitHub holds all CI checks in "Expected" state for dirty PRs). The pipeline terminates immediately without consuming a retry slot. `FinalLabel = agent:next` causes `PostCompletionBookkeepingAsync` to swap the issue label to `agent:next` automatically, re-queuing the run. The re-dispatched run enters `RunMode.Rework`, rebases (main wins), and re-enters the full pipeline. No human action required. |
 
+When the workspace baseline fails, its failure lines are added to the code generation prompt with instructions to fix them as part of the change, or to report them in the PR description if they are clearly environmental. The baseline never stops the run.
+
 ## Confidence Gate
 
 After the analysis phase, the pipeline evaluates the agent's structured assessment (`analysis-assessment.json`):
@@ -208,6 +210,8 @@ Quality gates checked (in order):
 > **Coverage enforcement:** The built-in coverage threshold gate was retired. To enforce coverage minimums, pass the appropriate flag via the `TestArguments` field on the QGC (e.g., `--minimum-coverage 80` for a test runner that supports it, or `--coverage-fail-below 80` for pytest-cov). The test command will fail with a non-zero exit code if the threshold is not met, which the Tests gate will catch.
 
 External CI is only evaluated after local gates (compilation, tests) pass. If any gate (including external CI) fails, the pipeline enters the retry loop — the agent gets error feedback and attempts to fix the code. After all retries are exhausted, the run falls back to a draft PR. Infrastructure-level CI failures (runner crashes, network errors) are counted separately via `MaxInfrastructureRetries` and do not consume the agent's code-fix retry budget. An error while reading the CI status (for example a provider API 5xx) is polled again up to `MaxInfrastructureRetries` times and never costs a code-fix retry; if it persists, the gate fails as an infrastructure failure without an LLM retry.
+
+Before a fix round starts for a completed but failed External CI run (local gates passed and a pipeline provider is configured), the pipeline re-runs CI once on the unchanged code using the same empty-commit re-push. A retry loop allows at most 2 such CI re-runs. If the re-run passes, no fix round runs and the retry budget is not consumed. If it fails again, the fix agent runs with a prompt that starts with `CI failed again on a re-run of unchanged code, so the failure is real.` CI timeouts, status-read errors, refused workflow pushes, and infrastructure failures are not re-run this way.
 
 **Post-PR CI:** When external CI is configured, the pipeline waits after `FinalizingPullRequest` for CI on the PR's head commit: runs that already ran on that commit count, and after a short grace period (`ExternalCiPollInterval`) runs that marking the PR ready triggers are waited for too. A result from an older commit never counts. If they fail, the retry loop runs again: a passing retry ends the run Completed; when the retries run out, the PR is finalized as a draft and the run ends Failed with `FailureCategory = QualityGateExhausted`.
 

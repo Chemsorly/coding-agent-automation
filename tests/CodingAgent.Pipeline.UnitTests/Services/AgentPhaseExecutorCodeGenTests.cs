@@ -3,6 +3,7 @@ using Moq;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Services.Prompts;
 using KiroCliLib.Core;
 
 namespace CodingAgent.Pipeline.UnitTests;
@@ -321,6 +322,74 @@ public class AgentPhaseExecutorCodeGenTests
         capturedRequest!.ImagePaths.Should().BeNull();
         context.DownloadedImages.Should().NotBeNull("context.DownloadedImages must remain populated when EnableNativeImageParts = false");
         context.DownloadedImages!.Should().Contain(testImage);
+    }
+
+    [Fact]
+    public async Task CodeGeneration_BaselineFailed_PromptContainsTheSection()
+    {
+        _run.BaselineFailureDetails = ["    ❌ Tests: Tests failed: 1 failed"];
+        var context = BuildContext();
+        var expectedBase = PromptBuilder.BuildPrompt(
+            context.Config.ImplementationPrompt, context.Issue, context.ParsedIssue);
+        string? capturedPrompt = null;
+        CapturePrompt(p => capturedPrompt = p);
+
+        await _executor.ExecuteCodeGenerationAsync(context, CancellationToken.None);
+
+        capturedPrompt.Should().NotBeNull();
+        capturedPrompt!.Should().Be(expectedBase + "\n\n" + PromptBuilder.BuildBaselineFailureSection(_run.BaselineFailureDetails));
+        capturedPrompt.Should().Contain("## Checks that fail before your change");
+        capturedPrompt.Should().Contain("    ❌ Tests: Tests failed: 1 failed");
+    }
+
+    [Fact]
+    public async Task CodeGeneration_BaselinePassed_PromptUnchanged()
+    {
+        var context = BuildContext();
+        var expected = PromptBuilder.BuildPrompt(
+            context.Config.ImplementationPrompt, context.Issue, context.ParsedIssue);
+        string? capturedPrompt = null;
+        CapturePrompt(p => capturedPrompt = p);
+
+        // Passing baseline with an empty details list (one false operand of Count > 0).
+        _run.BaselineHealthPassed = true;
+        _run.BaselineFailureDetails = [];
+        await _executor.ExecuteCodeGenerationAsync(context, CancellationToken.None);
+
+        capturedPrompt.Should().NotBeNull();
+        capturedPrompt!.Should().Be(expected);
+        capturedPrompt.Should().NotContain("## Checks that fail before your change");
+
+        // Null details (the other false operand of the guard).
+        capturedPrompt = null;
+        _run.BaselineFailureDetails = null;
+        await _executor.ExecuteCodeGenerationAsync(BuildContext(), CancellationToken.None);
+
+        capturedPrompt.Should().NotBeNull();
+        capturedPrompt!.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task CodeGeneration_Rework_BaselineFailed_SectionAppended()
+    {
+        _run.BaselineFailureDetails = ["  ❌ Tests: Rework baseline test failure"];
+        string? capturedPrompt = null;
+        CapturePrompt(p => capturedPrompt = p);
+
+        await _executor.ExecuteCodeGenerationAsync(
+            BuildContext(), CancellationToken.None, promptOverride: "custom prompt");
+
+        capturedPrompt.Should().NotBeNull();
+        capturedPrompt!.Should().Be("custom prompt\n\n" + PromptBuilder.BuildBaselineFailureSection(_run.BaselineFailureDetails));
+        capturedPrompt.Should().Contain("## Checks that fail before your change");
+        capturedPrompt.Should().Contain("  ❌ Tests: Rework baseline test failure");
+    }
+
+    private void CapturePrompt(Action<string?> onPrompt)
+    {
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, _, _) => onPrompt(req.Prompt))
+            .ReturnsAsync(new AgentResult { ExitCode = ExitCodes.Success, OutputLines = Array.Empty<string>() });
     }
 
     private AgentPhaseContext BuildContext(CancellationTokenSource? orchestratorCts = null)

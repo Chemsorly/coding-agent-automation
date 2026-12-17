@@ -13,7 +13,7 @@ namespace CodingAgent.Infrastructure.Telemetry;
 ///   <item><see cref="FilterAspNetCoreRequest"/> — drops health-probe and polling endpoints and static
 ///         client files when the request starts, so spans the request creates underneath are not
 ///         recorded either.</item>
-///   <item><see cref="FilterHttpClientRequest"/> — drops Kubernetes API server lease calls when they start.</item>
+///   <item><see cref="FilterHttpClientRequest"/> — drops Kubernetes API server lease calls and notification webhook requests when they start.</item>
 ///   <item><see cref="ShouldDropSpan"/> — name predicate for chatty agent-hub spans.</item>
 ///   <item><see cref="IsNoise"/> and <see cref="NameClientSpanByHost"/> — the end-of-span checks
 ///         <see cref="OtelNoiseSpanProcessor"/> applies to the finished span.</item>
@@ -67,6 +67,7 @@ public static class OtelNoiseFilter
     /// <summary>
     /// Returns <c>false</c> (drop) for outbound HTTP requests to the Kubernetes API server,
     /// which produces ~387k leader-election lease spans per day.
+    /// Also drops notification webhook requests (<see cref="NotificationHttp.Marker"/>), whose URL carries a secret.
     /// </summary>
     /// <remarks>
     /// Intended for <c>HttpClientTraceInstrumentationOptions.FilterHttpRequestMessage</c>.
@@ -77,7 +78,8 @@ public static class OtelNoiseFilter
     /// <param name="request">The outbound <see cref="System.Net.Http.HttpRequestMessage"/>.</param>
     /// <returns><c>true</c> to keep the span; <c>false</c> to drop it.</returns>
     public static bool FilterHttpClientRequest(System.Net.Http.HttpRequestMessage request) =>
-        !IsKubernetesApiHost(request.RequestUri?.Host, Environment.GetEnvironmentVariable("KUBERNETES_SERVICE_HOST"));
+        !NotificationHttp.IsMarked(request)
+        && !IsKubernetesApiHost(request.RequestUri?.Host, Environment.GetEnvironmentVariable("KUBERNETES_SERVICE_HOST"));
 
     private static bool IsKubernetesApiHost(string? host, string? kubernetesServiceHost) =>
         host is not null
