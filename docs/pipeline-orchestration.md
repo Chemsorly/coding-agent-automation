@@ -161,6 +161,8 @@ The workspace baseline's build and tests run next to the analysis (`AnalyzingCod
 | **PrClosed** | Terminal state — the run's PR was closed without merging while the run was active. The run ends Cancelled, and the label becomes `agent:cancelled` |
 | **ConflictRestart** | Terminal-like state — PR branch became conflicted with main during CI polling (GitHub holds all CI checks in "Expected" state for dirty PRs). The pipeline terminates immediately without consuming a retry slot. `FinalLabel = agent:next` causes `PostCompletionBookkeepingAsync` to swap the issue label to `agent:next` automatically, re-queuing the run. The re-dispatched run enters `RunMode.Rework`, rebases (main wins), and re-enters the full pipeline. No human action required. |
 
+When the workspace baseline fails, its failure lines are added to the code generation prompt with instructions to fix them as part of the change, or to report them in the PR description if they are clearly environmental. The baseline never stops the run.
+
 ## Confidence Gate
 
 After the analysis phase, the pipeline evaluates the agent's structured assessment (`analysis-assessment.json`):
