@@ -334,7 +334,7 @@ return 1
     /// Returns the full output backlog for a run from Redis (for SubscribeToRun cross-replica serving).
     public Task<IReadOnlyList<string>> GetOutputBacklogAsync(RunId runId, CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(runId.Value, nameof(runId));
+        ArgumentException.ThrowIfNullOrEmpty(runId.Value, nameof(runId)); // NOSONAR S3236 — names the parameter, not the .Value expression
         ct.ThrowIfCancellationRequested();
         return GetOutputBacklogInternalAsync(runId.Value, ct);
     }
@@ -371,7 +371,7 @@ return 1
     /// <inheritdoc />
     public async Task<IReadOnlyList<ChatEntry>> GetChatHistoryAsync(RunId runId, CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(runId.Value, nameof(runId));
+        ArgumentException.ThrowIfNullOrEmpty(runId.Value, nameof(runId)); // NOSONAR S3236 — names the parameter, not the .Value expression
         ct.ThrowIfCancellationRequested();
         var entries = await _store.ListRangeAsync(ChatKey(runId.Value), 0, -1, ct);
         var history = new BoundedConcurrentQueue<ChatEntry>(PipelineConstants.DefaultChatHistoryCapacity);
@@ -406,7 +406,7 @@ return 1
     /// <inheritdoc />
     public async Task<IReadOnlyList<QualityGateReport>> GetQualityGateHistoryAsync(RunId runId, CancellationToken ct = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(runId.Value, nameof(runId));
+        ArgumentException.ThrowIfNullOrEmpty(runId.Value, nameof(runId)); // NOSONAR S3236 — names the parameter, not the .Value expression
         ct.ThrowIfCancellationRequested();
         var entries = await _store.ListRangeAsync(QgKey(runId.Value), 0, -1, ct);
         var history = new BoundedConcurrentQueue<QualityGateReport>(PipelineConstants.DefaultQualityGateHistoryCapacity);
@@ -422,7 +422,7 @@ return 1
     /// is the authoritative source. See Spec 046 Req 4.12.
     public bool IsIssueBeingProcessed(IssueIdentifier issueIdentifier, ProviderConfigId issueProviderConfigId)
     {
-        ArgumentException.ThrowIfNullOrEmpty(issueIdentifier.Value, nameof(issueIdentifier));
+        ArgumentException.ThrowIfNullOrEmpty(issueIdentifier.Value, nameof(issueIdentifier)); // NOSONAR S3236 — names the parameter, not the .Value expression
         try
         {
             return _isIssueDistributedAsync(

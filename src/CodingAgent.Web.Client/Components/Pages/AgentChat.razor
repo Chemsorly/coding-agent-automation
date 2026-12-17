@@ -428,7 +428,7 @@
         _keepaliveTimer = new System.Threading.Timer(_ =>
         {
             if (!string.IsNullOrEmpty(agentIdForKeepalive))
-                _ = SendKeepaliveAsync(agentIdForKeepalive);
+                _ = SendKeepaliveAsync(agentIdForKeepalive); // NOSONAR S1854 — fire-and-forget keepalive in a timer callback
         }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
 
         // One subscription serves every prompt of this chat: replies carry their session ID. A reconnect is a
