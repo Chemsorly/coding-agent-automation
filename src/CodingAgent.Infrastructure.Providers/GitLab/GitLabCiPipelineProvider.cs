@@ -126,7 +126,7 @@ public class GitLabCiPipelineProvider : GitLabProviderBase, IPipelineProvider
         return PipelinePollingHelper.PollUntilCompleteAsync(
             getRunStatusAsync: ct2 => GetRunStatusAsync(branchName, commitSha, ct2),
             enrichFailedJobsAsync: (status, ct2) => PipelinePollingHelper.EnrichFailedJobsWithLogsAsync(
-                status, GetJobLogsAsync, "GitLab job", ct2, _logger),
+                status, GetJobLogsAsync, "GitLab job", _logger, ct2),
             isTerminalState: s => IsTerminalState(s.State),
             settings: new PipelinePollingSettings(_pollInterval, timeout, "GitLab CI"),
             ct: ct,

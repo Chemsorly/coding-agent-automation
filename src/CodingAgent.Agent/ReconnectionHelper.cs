@@ -17,9 +17,9 @@ internal static class ReconnectionHelper
     /// </summary>
     internal static async Task WaitWithTimeoutAsync(
         Task gateTask,
-        CancellationToken ct,
         string agentId,
-        Serilog.ILogger logger)
+        Serilog.ILogger logger,
+        CancellationToken ct)
     {
         // CTS is created inside the async method so its lifetime is tied to the async
         // state machine rather than the synchronous call frame — this prevents the

@@ -41,12 +41,12 @@ public sealed class QualityGateValidatorProcessTests
         if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
         {
             act = () => validator.RunProcessPublicAsync(
-                "cmd.exe", "/c ping -n 301 127.0.0.1", Directory.GetCurrentDirectory(), cts.Token, TimeSpan.FromMinutes(10));
+                "cmd.exe", "/c ping -n 301 127.0.0.1", Directory.GetCurrentDirectory(), TimeSpan.FromMinutes(10), cts.Token);
         }
         else
         {
             act = () => validator.RunProcessPublicAsync(
-                "sleep", "300", Directory.GetCurrentDirectory(), cts.Token, TimeSpan.FromMinutes(10));
+                "sleep", "300", Directory.GetCurrentDirectory(), TimeSpan.FromMinutes(10), cts.Token);
         }
 
         // Assert: OperationCanceledException is thrown within bounded time.
@@ -71,7 +71,7 @@ public sealed class QualityGateValidatorProcessTests
 
         // Act
         var (exitCode, stdout, stderr) = await validator.RunProcessPublicAsync(
-            "bash", $"-c \"{script}\"", Directory.GetCurrentDirectory(), CancellationToken.None, TimeSpan.FromSeconds(30));
+            "bash", $"-c \"{script}\"", Directory.GetCurrentDirectory(), TimeSpan.FromSeconds(30), CancellationToken.None);
 
         // Assert: both streams captured correctly
         exitCode.Should().Be(0);
@@ -102,7 +102,7 @@ public sealed class QualityGateValidatorProcessTests
         // Act
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var (exitCode, stdout, stderr) = await validator.RunProcessPublicAsync(
-            "bash", $"-c \"{script}\"", Directory.GetCurrentDirectory(), CancellationToken.None, TimeSpan.FromSeconds(30));
+            "bash", $"-c \"{script}\"", Directory.GetCurrentDirectory(), TimeSpan.FromSeconds(30), CancellationToken.None);
         sw.Stop();
 
         sw.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(60));
@@ -123,7 +123,7 @@ public sealed class QualityGateValidatorProcessTests
         // Act
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var (exitCode, stdout, stderr) = await validator.RunProcessPublicAsync(
-            "bash", $"-c \"{script}\"", Directory.GetCurrentDirectory(), CancellationToken.None, TimeSpan.FromSeconds(30));
+            "bash", $"-c \"{script}\"", Directory.GetCurrentDirectory(), TimeSpan.FromSeconds(30), CancellationToken.None);
         sw.Stop();
 
         sw.Elapsed.Should().BeGreaterThan(TimeSpan.FromSeconds(4)); // must actually wait for timeout
@@ -158,8 +158,8 @@ public sealed class QualityGateValidatorProcessTests
             var (exitCode, stdout, _) = await validator.RunProcessPublicAsync(
                 "bash", "-c \"echo $OTEL_SERVICE_NAME\"",
                 Directory.GetCurrentDirectory(),
-                CancellationToken.None,
-                TimeSpan.FromSeconds(10));
+                TimeSpan.FromSeconds(10),
+                CancellationToken.None);
 
             exitCode.Should().Be(0);
 
@@ -187,8 +187,8 @@ public sealed class QualityGateValidatorProcessTests
         protected override TimeSpan PipeDrainTimeout => _pipeDrainTimeout ?? base.PipeDrainTimeout;
 
         public Task<(int ExitCode, string Stdout, string Stderr)> RunProcessPublicAsync(
-            string fileName, string arguments, string workingDirectory, CancellationToken ct, TimeSpan timeout)
-            => RunProcessAsync(fileName, arguments, workingDirectory, ct, timeout);
+            string fileName, string arguments, string workingDirectory, TimeSpan timeout, CancellationToken ct)
+            => RunProcessAsync(fileName, arguments, workingDirectory, timeout, ct);
     }
 }
 
