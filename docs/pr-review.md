@@ -153,7 +153,7 @@ Each agent writes findings to a separate file: `.agent/review-findings-{agent-na
 
 ### Failure Isolation
 
-Individual agent failures are contained — if one agent crashes or times out, the remaining agents continue executing. Failed agents are logged and their findings are omitted from the review. When every agent fails, no review is posted and the run ends Failed with agent:error on the pull request. An implementation run in the same situation logs a warning and continues to its quality gates.
+Individual agent failures are contained — if one agent crashes or times out, the remaining agents continue executing. Failed agents are logged and their findings are omitted from the review. When every agent fails, no review is posted and the run ends Failed with agent:error on the pull request. An implementation run in the same situation logs a warning and continues to its quality gates. The same applies when the review cannot be posted to the pull request after its fallbacks (body only, Comment instead of Request changes).
 
 ## Reviewer Configurations
 
