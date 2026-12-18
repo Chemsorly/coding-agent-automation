@@ -346,7 +346,7 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### PR creation: draft-first then finalize, hybrid template + agent narrative
 <!-- 2026-07-25; description file 2026-08-29 -->
-**Rule:** The pipeline opens a minimal draft PR early. It then finalizes the PR with a generated body (test results, changed files, review findings, acceptance-criteria table) and the agent's Summary and Approach. The agent writes the narrative to `.agent/pr-description.md`; the narrative never comes from the agent's stdout.
+**Rule:** The pipeline opens a minimal draft PR early. It then finalizes the PR with a generated body (acceptance-criteria table) and the agent's Summary and Approach. The agent writes the narrative to `.agent/pr-description.md`; the narrative never comes from the agent's stdout.
 **Why:** The early draft makes progress visible, the template guarantees structure and metrics, and the narrative explains what and why. Stdout mixes in tool output and reasoning, which scrambled PR bodies in production. **Accepting:** without the file, the PR has only the generated part.
 **Not:** fully agent-written bodies; template-only bodies; parsing stdout with markers.
 **Revisit when:** reviewers find the narrative unhelpful; then drop it to save tokens.
