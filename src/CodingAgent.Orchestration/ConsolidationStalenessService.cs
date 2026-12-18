@@ -165,15 +165,24 @@ public class ConsolidationStalenessService
         // NOTE [WARNING]: no ArgumentNullException.ThrowIfNull(scopeKey) guard.
         // Passing null causes the LINQ Where to silently match nothing, returning false
         // (not paused) instead of surfacing the bad input as a parameter validation error.
-        var result = await _history.GetRunHistoryAsync(
-            new RunHistoryQuery(Page: 1, PageSize: 100, RunType: PipelineRunType.Consolidation),
-            ct);
+        for (var page = 1; page <= ConsolidationRunHistoryContext.ConsolidationHistoryMaxPages; page++)
+        {
+            var result = await _history.GetRunHistoryAsync(
+                new RunHistoryQuery(Page: page, PageSize: ConsolidationRunHistoryContext.ConsolidationHistoryPageSize,
+                    RunType: PipelineRunType.Consolidation),
+                ct);
 
-        var latestRun = result.Items
-            // Spec 056: a run ended because its credential was paused is queued again; it neither pauses nor clears.
-            .Where(r => r.IssueIdentifier == scopeKey && r.FailureCategory != FailureReason.ProviderUnavailable)
-            .MaxBy(r => r.StartedAtOffset);
+            var latestRun = result.Items
+                // Spec 056: a run ended because its credential was paused is queued again; it neither pauses nor clears.
+                .Where(r => r.IssueIdentifier == scopeKey && r.FailureCategory != FailureReason.ProviderUnavailable)
+                .MaxBy(r => r.StartedAtOffset);
 
-        return latestRun?.FinalStep == PipelineStep.Failed;
+            if (latestRun is not null)
+                return latestRun.FinalStep == PipelineStep.Failed;
+            if (!result.HasMore)
+                return false;
+        }
+
+        return false;
     }
 }

@@ -14,23 +14,31 @@ namespace CodingAgent.Pipeline.Services;
 /// </remarks>
 public static class ConsolidationRunHistoryContext
 {
-    /// <summary>How many of the newest successful consolidation runs are searched for the scope's last success.</summary>
-    public const int ConsolidationHistoryPageSize = 100;
+    /// <summary>Page size of the consolidation history reads.</summary>
+    public const int ConsolidationHistoryPageSize = 500;
+
+    /// <summary>The most pages a consolidation history read looks at (newest first).</summary>
+    public const int ConsolidationHistoryMaxPages = 20;
 
     /// <summary>
     /// Returns when the last consolidation with the key <paramref name="scopeKey"/> succeeded, or null when
-    /// none of the newest <see cref="ConsolidationHistoryPageSize"/> successful consolidations has it.
+    /// none of the newest <see cref="ConsolidationHistoryMaxPages"/> × <see cref="ConsolidationHistoryPageSize"/>
+    /// successful consolidations has it.
     /// </summary>
     public static async Task<DateTimeOffset?> GetLastSuccessfulRunAsync(
         IPipelineRunHistoryService history, IssueIdentifier scopeKey, CancellationToken ct)
     {
-        var runs = await history.GetRunHistoryAsync(
-            new RunHistoryQuery(Page: 1, PageSize: ConsolidationHistoryPageSize, FinalStep: PipelineStep.Completed,
-                RunType: PipelineRunType.Consolidation),
-            ct);
+        for (var page = 1; page <= ConsolidationHistoryMaxPages; page++)
+        {
+            var runs = await history.GetRunHistoryAsync(
+                new RunHistoryQuery(Page: page, PageSize: ConsolidationHistoryPageSize, FinalStep: PipelineStep.Completed,
+                    RunType: PipelineRunType.Consolidation),
+                ct);
+            var last = runs.Items.Where(r => r.IssueIdentifier == scopeKey).Max(r => r.CompletedAtOffset);
+            if (last is not null || !runs.HasMore)
+                return last;
+        }
 
-        return runs.Items
-            .Where(r => r.IssueIdentifier == scopeKey)
-            .Max(r => r.CompletedAtOffset);
+        return null;
     }
 }
