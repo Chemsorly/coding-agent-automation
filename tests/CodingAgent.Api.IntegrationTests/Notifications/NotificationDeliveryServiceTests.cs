@@ -36,15 +36,15 @@ public sealed class NotificationDeliveryServiceTests
         string url,
         bool enabled = true,
         params string[] events) => new()
-    {
-        Id = Guid.NewGuid(),
-        Name = name,
-        Type = type,
-        Url = url,
-        Host = "",
-        Events = [.. events],
-        Enabled = enabled,
-    };
+        {
+            Id = Guid.NewGuid(),
+            Name = name,
+            Type = type,
+            Url = url,
+            Host = "",
+            Events = [.. events],
+            Enabled = enabled,
+        };
 
     private static PipelineProject Project(Guid id, ProjectNotifications notifications) => new()
     {

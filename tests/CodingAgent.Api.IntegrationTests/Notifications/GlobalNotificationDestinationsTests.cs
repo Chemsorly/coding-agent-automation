@@ -13,12 +13,12 @@ public sealed class GlobalNotificationDestinationsTests
         string type,
         string url,
         params string[] events) => new()
-    {
-        Name = name,
-        Type = type,
-        Url = url,
-        Events = [.. events],
-    };
+        {
+            Name = name,
+            Type = type,
+            Url = url,
+            Events = [.. events],
+        };
 
     [Fact]
     public void ValidEntries_AreKeptWithHost_InOrder()
