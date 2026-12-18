@@ -2,7 +2,6 @@ using CodingAgent.Web.Auth;
 using AwesomeAssertions;
 using CodingAgent.Web.UnitTests.Auth;
 using Bunit;
-using CodingAgent.Api.Client;
 using CodingAgent.Web.Components.Shared;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
