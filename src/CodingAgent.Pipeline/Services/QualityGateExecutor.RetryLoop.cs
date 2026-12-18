@@ -170,6 +170,8 @@ public partial class QualityGateExecutor
             if (run.CurrentStep.IsQualityGateExitState()) return;
         }
 
+        if (await TryEndOnProviderAbortAsync(context)) return;
+
         if (report.AllPassed)
         {
             // Capture a fallback notBefore anchor before FinalizePullRequest runs.
@@ -271,18 +273,27 @@ public partial class QualityGateExecutor
     private async Task FailOnProviderUnavailableAsync(QualityGateContext context)
     {
         var run = context.Run;
-        var reason = context.AbortCategory == AgentErrorCategory.PermanentAuthFailure
-            ? "The agent provider rejected the login"
-            : "The agent provider's quota is used up";
-        var text = string.IsNullOrWhiteSpace(context.AbortDetail) ? reason : $"{reason}: {context.AbortDetail}";
+        _logger.Warning("Pipeline {RunId}: {Reason}; ending the run without a draft PR",
+            run.RunId, RunFailure.ProviderAbortReason(context.AbortCategory!.Value));
+        await RunFailure.FailForProviderAbortAsync(run, context.Callbacks, context.AbortCategory!.Value, context.AbortDetail);
+    }
 
-        _logger.Warning("Pipeline {RunId}: {Reason}; ending the run without a draft PR", run.RunId, reason);
-        await RunFailure.FailAsync(new FailPhaseRequest(
-            run, text, PipelineStep.Failed, context.Callbacks, CancellationToken.None)
+    /// <summary>
+    /// Spec 056 DD14: a used-up quota or rejected login in the cleanup, in the fix agent of the final gates or in any
+    /// earlier call of the run ends the run before the PR is marked ready; the API pauses the credential and queues the
+    /// work again. Returns true when the run was ended.
+    /// </summary>
+    private async Task<bool> TryEndOnProviderAbortAsync(QualityGateContext context)
+    {
+        if (context.AbortCategory is null && context.Run.ProviderAbortResult is { } abort)
         {
-            FailureCategory = FailureReason.InfrastructureFailure,
-            OutputLine = $"⛔ {reason}. The run ends here and is queued again once the credential is available."
-        });
+            context.AbortCategory = abort.ErrorCategory;
+            context.AbortDetail = RunFailure.ProviderAbortDetail(abort);
+        }
+        if (context.AbortCategory is not (AgentErrorCategory.ProviderQuotaExhausted or AgentErrorCategory.PermanentAuthFailure))
+            return false;
+        await FailOnProviderUnavailableAsync(context);
+        return true;
     }
 
     /// <summary>

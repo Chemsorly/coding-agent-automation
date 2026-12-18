@@ -229,6 +229,58 @@ public class AgentStallMonitorProviderRetryTests : IDisposable
         VerifyExecuteCalls(Times.Once());
     }
 
+    [Theory]
+    [InlineData(AgentErrorCategory.ProviderQuotaExhausted)]
+    [InlineData(AgentErrorCategory.PermanentAuthFailure)]
+    public async Task QuotaOrLoginFailure_IsRecordedOnTheRun(AgentErrorCategory category)
+    {
+        var failure = new AgentResult { ExitCode = 1, OutputLines = ["provider refused the call"], ErrorCategory = category };
+        SetupResults(failure);
+
+        await RunAsync(FreshRequest(), CreateConfig());
+
+        _run.ProviderAbortResult.Should().BeSameAs(failure);
+    }
+
+    [Theory]
+    [InlineData(AgentErrorCategory.ProviderMisconfigured)]
+    [InlineData(AgentErrorCategory.None)]
+    public async Task OtherResults_AreNotRecordedOnTheRun(AgentErrorCategory category)
+    {
+        var failure = new AgentResult { ExitCode = 1, OutputLines = ["failed"], ErrorCategory = category };
+        SetupResults(failure);
+
+        await RunAsync(FreshRequest(), CreateConfig());
+
+        _run.ProviderAbortResult.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(AgentErrorCategory.ProviderQuotaExhausted)]
+    [InlineData(AgentErrorCategory.PermanentAuthFailure)]
+    public async Task SuccessfulProviderCategoryResult_IsNotRecordedOnTheRun(AgentErrorCategory category)
+    {
+        var succeeded = new AgentResult { ExitCode = 0, OutputLines = ["ok"], ErrorCategory = category };
+        SetupResults(succeeded);
+
+        await RunAsync(FreshRequest(), CreateConfig());
+
+        _run.ProviderAbortResult.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SecondProviderAbort_KeepsTheFirst()
+    {
+        var first = new AgentResult { ExitCode = 1, OutputLines = ["quota first"], ErrorCategory = AgentErrorCategory.ProviderQuotaExhausted };
+        var second = new AgentResult { ExitCode = 1, OutputLines = ["quota second"], ErrorCategory = AgentErrorCategory.ProviderQuotaExhausted };
+        SetupResults(first, second);
+
+        await RunAsync(FreshRequest(), CreateConfig());
+        await RunAsync(FreshRequest(), CreateConfig());
+
+        _run.ProviderAbortResult.Should().BeSameAs(first);
+    }
+
     [Fact]
     public async Task SuccessfulResult_IsNotRetried_EvenWithABusyCategory()
     {
