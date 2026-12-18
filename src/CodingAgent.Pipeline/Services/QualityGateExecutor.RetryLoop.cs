@@ -836,6 +836,7 @@ public partial class QualityGateExecutor
 
         run.LatestQualityReport = report;
         run.QualityGateHistory.Enqueue(report);
+        callbacks.ReportQualityGateResult(report);
         callbacks.EmitOutputLine(PipelineFormatting.FormatQualityGateSummary(report));
 
         // Brain v2 evidence recording (spec 054, req 4)
