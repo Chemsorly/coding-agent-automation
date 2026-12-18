@@ -46,9 +46,7 @@ public sealed class ReportTriageResultStep : IPipelineStep
         }
 
         // Mask the raw values first: sanitizing and cutting change the text, so a secret would no longer match
-        var secrets = new Dictionary<string, string>(_extraSecrets, StringComparer.Ordinal);
-        foreach (var (key, value) in context.InjectedSecrets ?? new Dictionary<string, string>())
-            secrets[key] = value;
+        var secrets = TriageSecretMasking.RunSecrets(_extraSecrets, context.InjectedSecrets);
         var result = TriageSecretMasking.Mask(parsed.Result, secrets);
 
         var json = System.Text.Json.JsonSerializer.Serialize(result, TriageResultParser.WriteOptions);
