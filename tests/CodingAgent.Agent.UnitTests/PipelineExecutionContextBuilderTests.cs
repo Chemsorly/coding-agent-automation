@@ -130,6 +130,22 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Build_CopiesRepositoryBaseBranchToRun()
+    {
+        SetupReporterFactory();
+        var repo = new Mock<IRepositoryProvider>();
+        repo.SetupGet(r => r.RepositoryFullName).Returns("test/repo");
+        repo.SetupGet(r => r.BaseBranch).Returns("develop");
+        var agent = new Mock<IAgentProvider>();
+        agent.SetupGet(a => a.PipelineInjectedPaths).Returns(Array.Empty<string>());
+        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var result = await CreateBuilder().Build(
+            CreateTestJob(), new PipelineConfiguration(), repo.Object, agent.Object,
+            null, null, proxy, _connection, _batcher, null, CancellationToken.None);
+        result.Run.BaseBranch.Should().Be("develop");
+    }
+
+    [Fact]
     public async Task Build_CreatesReporterViaFactory()
     {
         SetupReporterFactory();
