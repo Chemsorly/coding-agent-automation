@@ -69,13 +69,20 @@ public class KnowledgePageTests : BunitContext
     /// Creates a non-consolidation run.
     /// <paramref name="skillsBytes"/> &gt; 0 means "with skills" in the v2 comparison.
     /// </summary>
-    private static PipelineRunSummary MakeRun(string id, int skillsBytes = 0, bool completed = true, string? brainId = "brain-1") => new()
+    private static PipelineRunSummary MakeRun(
+        string id,
+        int skillsBytes = 0,
+        bool completed = true,
+        string? brainId = "brain-1",
+        RunOutcome? outcome = null,
+        PipelineStep? finalStep = null) => new()
     {
         RunId = id,
         IssueIdentifier = "1",
         IssueTitle = "Test",
         RunType = PipelineRunType.Implementation,
-        FinalStep = completed ? PipelineStep.Completed : PipelineStep.Failed,
+        FinalStep = finalStep ?? (completed ? PipelineStep.Completed : PipelineStep.Failed),
+        Outcome = outcome,
         StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-10),
         BrainRepoUsed = skillsBytes > 0,
         BrainSkillsBytes = skillsBytes > 0 ? skillsBytes : null,
@@ -110,7 +117,7 @@ public class KnowledgePageTests : BunitContext
             "when all runs got skills, the placeholder message about needing comparison data must appear");
 
         // Must NOT show the percentage-lift text which only appears when both groups are non-empty
-        cut.Markup.Should().NotContain("completed-rate on runs",
+        cut.Markup.Should().NotContain("success rate on runs",
             "the completed-rate lift must be hidden when there are no skill-less runs to compare against");
     }
 
@@ -129,6 +136,50 @@ public class KnowledgePageTests : BunitContext
             "the 'With skills' bar must appear when both skills and no-skills runs exist (spec 054 8B.2)");
         cut.Markup.Should().Contain("Without skills",
             "the 'Without skills' bar must appear when both groups exist (spec 054 8B.2)");
+    }
+
+    [Fact]
+    public void BrainHelp_NeedsRefinementRun_IsNotCountedAsSuccess()
+    {
+        _mockHistory.Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PagedHistory(
+                MakeRun("r1", skillsBytes: 1024, outcome: RunOutcome.PrCreated),
+                MakeRun("r2", skillsBytes: 1024, outcome: RunOutcome.NeedsRefinement),
+                MakeRun("r3", skillsBytes: 0, completed: false, outcome: RunOutcome.Failed)));
+
+        var cut = Render<Knowledge>();
+
+        cut.Markup.Should().Contain("100% · 2 runs");
+        cut.Markup.Should().Contain("0% · 1 runs");
+    }
+
+    [Fact]
+    public void BrainHelp_OnlyRejectedRuns_ShowsZeroSuccessRate()
+    {
+        _mockHistory.Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PagedHistory(
+                MakeRun("r1", skillsBytes: 1024, outcome: RunOutcome.NeedsRefinement),
+                MakeRun("r2", skillsBytes: 0, outcome: RunOutcome.WontDo)));
+
+        var cut = Render<Knowledge>();
+
+        cut.Markup.Should().Contain("0% · 1 runs");
+    }
+
+    [Fact]
+    public void BrainHelp_MergedPullRequest_CountsAsSuccess()
+    {
+        _mockHistory.Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PagedHistory(
+                MakeRun("r1", skillsBytes: 1024, finalStep: PipelineStep.PrMerged),
+                MakeRun("r2", skillsBytes: 0, completed: false)));
+
+        var cut = Render<Knowledge>();
+
+        cut.Markup.Should().Contain("100% · 1 runs");
+        cut.Markup.Should().Contain("success rate over the recent window");
+        cut.Markup.Should().Contain("success rate on runs that got brain skills");
+        cut.Markup.Should().NotContain("completed-rate");
     }
 
     [Fact]
