@@ -107,6 +107,12 @@ public static class TriageContextRenderer
             var result = attempt.Result!;
             sb.AppendLine($"### Attempt {n++} · {Time(attempt.CompletedAt ?? attempt.StartedAt)} · {Verdict(result.Verdict)}");
             sb.AppendLine();
+            if (attempt.Feedback is { } feedback)
+            {
+                sb.AppendLine($"Feedback from {feedback.Author ?? "a person"} that started this attempt:");
+                sb.AppendLine();
+                AppendFeedbackBody(sb, feedback);
+            }
             sb.AppendLine(Cut(result.Summary));
             if (result.Questions.Count > 0)
             {
@@ -134,6 +140,11 @@ public static class TriageContextRenderer
         sb.AppendLine();
         sb.AppendLine($"From {feedback.Author ?? "a person"} — take it into account; it may correct an earlier attempt.");
         sb.AppendLine();
+        AppendFeedbackBody(sb, feedback);
+    }
+
+    private static void AppendFeedbackBody(StringBuilder sb, TriageFeedback feedback)
+    {
         if (!string.IsNullOrWhiteSpace(feedback.Text))
         {
             sb.AppendLine(feedback.Text.Trim());
