@@ -114,8 +114,46 @@ public class KiroCliAgentProviderProcessTests
 
         var act = () => CreateProvider().ValidateAsync(CancellationToken.None);
 
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*not logged in*");
+        var ex = await act.Should().ThrowAsync<ProviderCredentialMissingException>();
+        ex.Which.Credential.Should().Be(AgentCredentials.Kiro);
+        ex.WithMessage("*not logged in*");
         arguments.Should().Equal("whoami");
+    }
+
+    [Fact]
+    public async Task ValidateAsync_WhoamiFailsWithoutNotLoggedIn_ThrowsInvalidOperation()
+    {
+        _mockProcessStarter.Setup(p => p.Start(It.IsAny<ProcessStartInfo>()))
+            .Returns(() => StartShellProcess(stderr: "network unreachable", exitCode: 1));
+
+        var act = () => CreateProvider().ValidateAsync(CancellationToken.None);
+
+        var ex = await act.Should().ThrowAsync<InvalidOperationException>();
+        ex.Which.Should().NotBeOfType<ProviderCredentialMissingException>();
+    }
+
+    [Fact]
+    public async Task ValidateAsync_DoctorSaysNotLoggedIn_ThrowsInvalidOperation()
+    {
+        var calls = 0;
+        _mockProcessStarter.Setup(p => p.Start(It.IsAny<ProcessStartInfo>()))
+            .Returns(() => calls++ == 0
+                ? StartShellProcess(exitCode: 0)
+                : StartShellProcess(stdout: "Not logged in", exitCode: 1));
+
+        var act = () => CreateProvider().ValidateAsync(CancellationToken.None);
+
+        var ex = await act.Should().ThrowAsync<InvalidOperationException>();
+        ex.Which.Should().NotBeOfType<ProviderCredentialMissingException>();
+    }
+
+    [Theory]
+    [InlineData("Not logged in", "", true)]
+    [InlineData("", "error: NOT LOGGED IN", true)]
+    [InlineData("logged in as x", "", false)]
+    public void IsSignedOut_MatchesCaseInsensitive(string stdout, string stderr, bool expected)
+    {
+        KiroCliAgentProvider.IsSignedOut(stdout, stderr).Should().Be(expected);
     }
 
     private string _newestSession = "main-1";

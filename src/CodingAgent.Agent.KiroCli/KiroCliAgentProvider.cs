@@ -46,6 +46,9 @@ public partial class KiroCliAgentProvider : IAgentProvider
     /// <summary>Bounds the session list, which runs after main-conversation runs.</summary>
     internal static readonly TimeSpan SessionListTimeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>Bounds each login and health check (<c>whoami</c>, <c>doctor</c>) at the start of a run.</summary>
+    internal static readonly TimeSpan CliCheckTimeout = TimeSpan.FromSeconds(60);
+
     public AgentProviderType ProviderType => AgentProviderType.KiroCli;
 
     /// <inheritdoc />
@@ -404,11 +407,11 @@ public partial class KiroCliAgentProvider : IAgentProvider
     /// </remarks>
     public async Task ValidateAsync(CancellationToken ct)
     {
-        await RunCliCheckAsync("whoami", "kiro-cli is not logged in", ct);
-        await RunCliCheckAsync("doctor --all --strict", "kiro-cli doctor failed", ct);
+        await RunCliCheckAsync("whoami", "kiro-cli is not logged in", signedOutPausesCredential: true, ct);
+        await RunCliCheckAsync("doctor --all --strict", "kiro-cli doctor failed", signedOutPausesCredential: false, ct);
     }
 
-    private async Task RunCliCheckAsync(string arguments, string failure, CancellationToken ct)
+    private async Task RunCliCheckAsync(string arguments, string failure, bool signedOutPausesCredential, CancellationToken ct)
     {
         var psi = new System.Diagnostics.ProcessStartInfo
         {
@@ -429,13 +432,19 @@ public partial class KiroCliAgentProvider : IAgentProvider
         }
 
         string stdout, stderr;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(CliCheckTimeout);
         try
         {
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(ct);
-            var stderrTask = process.StandardError.ReadToEndAsync(ct);
-            await process.WaitForExitAsync(ct);
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(timeout.Token);
+            var stderrTask = process.StandardError.ReadToEndAsync(timeout.Token);
+            await process.WaitForExitAsync(timeout.Token);
             stdout = await stdoutTask;
             stderr = await stderrTask;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new InvalidOperationException($"{failure}: kiro-cli {arguments} did not finish within {CliCheckTimeout.TotalSeconds:0} s");
         }
         finally
         {
@@ -445,11 +454,23 @@ public partial class KiroCliAgentProvider : IAgentProvider
         if (process.ExitCode != 0)
         {
             var details = !string.IsNullOrWhiteSpace(stderr) ? stderr.Trim() : stdout.Trim();
+            if (signedOutPausesCredential && IsSignedOut(stdout, stderr))
+            {
+                _logger.Error("kiro-cli is not logged in: {Details}", details);
+                throw new ProviderCredentialMissingException(AgentCredentials.Kiro, $"{failure}: {details}");
+            }
             _logger.Error("kiro-cli {Arguments} exited with code {ExitCode}. {Details}", arguments, process.ExitCode, details);
             throw new InvalidOperationException(
                 $"{failure}: kiro-cli {arguments} exited with code {process.ExitCode}. {details}");
         }
     }
+
+    /// <summary>True when kiro-cli's own output says the credential is signed out.</summary>
+    internal static bool IsSignedOut(string stdout, string stderr) =>
+        stdout.Contains(NotLoggedInText, StringComparison.OrdinalIgnoreCase)
+        || stderr.Contains(NotLoggedInText, StringComparison.OrdinalIgnoreCase);
+
+    private const string NotLoggedInText = "not logged in";
 
     /// <inheritdoc />
     /// <remarks>
