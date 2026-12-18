@@ -101,6 +101,12 @@ internal static class RepositoryGitOperations
         }, ct);
     }
 
+    /// <summary>
+    /// Holds, per branch, the remote commit this workspace last checked out or pushed. Outside the fetch refspec, so a
+    /// fetch never moves it. A force push is refused when the remote moved past it (someone else pushed).
+    /// </summary>
+    internal static string LeaseRefName(BranchName branchName) => $"refs/coding-agent/lease/{branchName}";
+
     public static string CreateBranch(WorkspacePath workspacePath, BranchName branchName)
     {
         using var repo = new Repository(workspacePath);
@@ -129,6 +135,7 @@ internal static class RepositoryGitOperations
         {
             CheckoutModifiers = CheckoutModifiers.Force
         });
+        repo.Refs.Add(LeaseRefName(branchName), remoteBranch.Tip.Id, allowOverwrite: true);
     }
 
     // NOTE [WARNING] Callers using var inference now receive a mutable List<string> and can call Add/Remove/Clear on the result — operations that were previously a compile error against IReadOnlyList<string>. SharedRepositoryOperations.CommitAllAsync preserves the read-only contract via Task.Run<IReadOnlyList<string>>(...); direct callers of CommitAll lose that guarantee.
@@ -311,12 +318,20 @@ internal static class RepositoryGitOperations
             {
                 GitRemoteBinding.ResetRemoteConfig(repo, canonicalCloneUrl);
                 var remote = repo.Network.Remotes["origin"];
+                var credentials = GitRemoteBinding.CredentialsFor(canonicalCloneUrl, tokenUsername, token);
+                if (forcePush)
+                {
+                    var remoteTipSha = repo.Network.ListReferences(remote, credentials)
+                        .FirstOrDefault(r => r.CanonicalName == $"refs/heads/{branchName}")
+                        ?.TargetIdentifier;
+                    EnsureForcePushLease(repo, branchName, remoteTipSha);
+                }
                 // Declare pushError and PushOptions inside the lambda so each retry attempt
                 // gets a fresh error slot, and so static analysis can track the callback assignment.
                 string? pushError = null;
                 var options = new PushOptions
                 {
-                    CredentialsProvider = GitRemoteBinding.CredentialsFor(canonicalCloneUrl, tokenUsername, token),
+                    CredentialsProvider = credentials,
                     OnPushStatusError = error =>
                         pushError = $"Push failed for ref '{error.Reference}': {error.Message}"
                 };
@@ -329,11 +344,36 @@ internal static class RepositoryGitOperations
                     throw new LibGit2SharpException(pushError);
                 }
 
+                repo.Refs.Add(LeaseRefName(branchName), repo.Head.Tip.Id, allowOverwrite: true);
+
                 return Task.CompletedTask;
             },
             pipeline: pipeline,
             branchName: branchName,
             ct: ct);
+    }
+
+    /// <summary>
+    /// Refuses a force push that would drop commits this workspace has not seen: the remote tip must be missing, equal
+    /// to the lease, or already part of HEAD's history. A branch without a lease is not checked.
+    /// </summary>
+    internal static void EnsureForcePushLease(Repository repo, BranchName branchName, string? remoteTipSha)
+    {
+        if (remoteTipSha is null) return;
+
+        var lease = repo.Refs[LeaseRefName(branchName)];
+        if (lease is null) return;
+
+        if (remoteTipSha == lease.TargetIdentifier) return;
+
+        var remoteCommit = repo.Lookup<Commit>(remoteTipSha);
+        if (remoteCommit is not null
+            && repo.ObjectDatabase.FindMergeBase(remoteCommit, repo.Head.Tip)?.Sha == remoteTipSha) return;
+
+        Log.Error("Not force-pushing {BranchName}: the remote tip {RemoteSha} is not the commit this run last saw ({LeaseSha})",
+            branchName, remoteTipSha[..8], lease.TargetIdentifier![..8]);
+        throw new InvalidOperationException(
+            $"Not pushing {branchName}: someone pushed to the branch during this run (remote tip {remoteTipSha[..8]}). Their commits are kept; push again after integrating them.");
     }
 
     /// <summary>
