@@ -107,10 +107,6 @@ spec:
                   fieldPath: metadata.namespace
             # WorkDistribution env vars — required by DispatchServiceOptionsFactory.
             {{- include "coding-agent-automation.workDistributionEnv" . | nindent 12 }}
-            - name: WorkDistribution__Reconciliation__IntervalSeconds
-              value: {{ .Values.workDistribution.reconciliation.intervalSeconds | quote }}
-            - name: WorkDistribution__Reconciliation__StaleRetentionDays
-              value: {{ .Values.workDistribution.reconciliation.staleRetentionDays | quote }}
           volumeMounts:
             - name: job-templates
               mountPath: /app/config
