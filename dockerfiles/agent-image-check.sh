@@ -18,6 +18,12 @@ trap cleanup EXIT
 fail() { local message="$1"; echo "::error::${TARGET}: ${message}"; FAILED=1; }
 in_container() { local cmd="$1"; "${ENGINE}" exec "${NAME}" sh -c "${cmd}"; }
 
+# How many processes whose environment this user can read hold the variable $1 (the exec'd shell, $$, is skipped).
+readable_environ_with() {
+  local variable_name="$1"
+  in_container "n=0; for f in /proc/[0-9]*/environ; do [ \"\$f\" = \"/proc/\$\$/environ\" ] && continue; [ -r \"\$f\" ] && tr '\\0' '\\n' < \"\$f\" 2>/dev/null | grep -c '^$variable_name=' >/dev/null && n=\$((n+1)); done; echo \$n"
+}
+
 # Chat mode with an orchestrator that refuses connections keeps the worker alive without any stub: it
 # retries its hub connection for about three minutes (10 attempts, AgentConnectionLifecycle) before it
 # gives up. --network none keeps the container off every network.
@@ -28,8 +34,7 @@ in_container() { local cmd="$1"; "${ENGINE}" exec "${NAME}" sh -c "${cmd}"; }
   "${IMAGE}" --mode=chat >/dev/null
 
 # grep -c, not grep -q: with pipefail, grep -q exits at the match and the closed pipe fails the pipeline.
-# The worker logs this line once its startup hardening has run. In the OpenCode image it follows the
-# OpenCode health check, which waits up to 90 seconds.
+# The worker logs this line once its startup hardening has run. In the OpenCode image the server starts after it.
 started=false
 for _ in $(seq 1 120); do
   if "${ENGINE}" logs "${NAME}" 2>&1 | grep -c 'Agent Worker starting' >/dev/null; then
@@ -65,9 +70,24 @@ in_container 'python3 -m venv /tmp/image-check-venv && rm -rf /tmp/image-check-v
 
 case "${TARGET}" in
   opencode)
-    # This image only has to keep working: OpenCode starts in /app, which it may no longer write.
-    "${ENGINE}" logs "${NAME}" 2>&1 | grep -c 'OpenCode server is healthy' >/dev/null || fail "the OpenCode server did not report healthy"
-    in_container 'printenv DOTNET_EnableDiagnostics >/dev/null' && fail "DOTNET_EnableDiagnostics must not be set in this image: OpenCode and its tools would inherit it"
+    # The worker starts the server after "Agent Worker starting": wait for it to report healthy (up to 90 s).
+    healthy=false
+    for _ in $(seq 1 120); do
+      if "${ENGINE}" logs "${NAME}" 2>&1 | grep -c 'OpenCode server is healthy' >/dev/null; then healthy=true; break; fi
+      [[ "$("${ENGINE}" inspect -f '{{.State.Running}}' "${NAME}")" = "true" ]] || break
+      sleep 1
+    done
+    if [[ "${healthy}" != "true" ]]; then
+      "${ENGINE}" logs "${NAME}" 2>&1 | tail -20
+      fail "the OpenCode server did not report healthy"
+    fi
+    [[ "$(in_container 'cat /proc/1/comm')" = "dotnet" ]] || fail "PID 1 is not dotnet, so the checks below prove nothing"
+    in_container 'test -r /proc/1/environ' && fail "/proc/1/environ is readable by the agent user"
+    in_container 'test -r /proc/1/mem' && fail "/proc/1/mem is readable by the agent user"
+    [[ "$(in_container 'printenv DOTNET_EnableDiagnostics')" = "0" ]] || fail "DOTNET_EnableDiagnostics=0 is not set in the image"
+    # Positive control: the server holds the password the worker generated, so the scan below does see it.
+    [[ "$(readable_environ_with OPENCODE_SERVER_PASSWORD)" -ge 1 ]] || fail "no readable process holds OPENCODE_SERVER_PASSWORD: the server is not running or is hidden, so the next check proves nothing"
+    [[ "$(readable_environ_with AGENT_API_KEY)" = "0" ]] || fail "a process the agent user can read holds AGENT_API_KEY"
     ;;
   claude|kiro)
     [[ "$(in_container 'cat /proc/1/comm')" = "dotnet" ]] || fail "PID 1 is not dotnet, so the checks below prove nothing"
