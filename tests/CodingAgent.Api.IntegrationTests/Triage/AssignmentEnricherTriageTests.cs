@@ -274,4 +274,80 @@ public sealed class AssignmentEnricherTriageTests
             .And.Contain("trace 4bf9").And.Contain("restart").And.Contain("2026-10-10 13:45 UTC").And.Contain("still happening")
             .And.Contain("Reported by ben");
     }
+
+    [Fact]
+    public void Context_ThirdAttempt_KeepsTheFeedbackThatStartedTheSecond()
+    {
+        var created = DateTimeOffset.UtcNow;
+        var triage = OperatorTriage(
+            new TriageAttempt
+            {
+                WorkItemId = "run-1",
+                StartedAt = created,
+                Result = new TriageResult
+                {
+                    Verdict = TriageVerdict.Inconclusive,
+                    Summary = "No cause yet",
+                    Questions = [new TriageQuestion { Question = "Which region?" }],
+                },
+            },
+            new TriageAttempt
+            {
+                WorkItemId = "run-2",
+                StartedAt = created,
+                Feedback = new TriageFeedback
+                {
+                    Author = "ana",
+                    CreatedAt = created,
+                    Answers = [new TriageAnswer { Question = "Which region?", Answer = "eu-west only" }],
+                },
+                Result = new TriageResult { Verdict = TriageVerdict.CauseFound, Summary = "DNS in eu-west" },
+            },
+            new TriageAttempt
+            {
+                WorkItemId = "run-3",
+                StartedAt = created,
+                Feedback = new TriageFeedback { Text = "Check the CDN too", CreatedAt = created },
+            });
+
+        var rendered = TriageContextRenderer.RenderContext(triage, "run-3", [], reportToTracker: false);
+
+        rendered.Should().Contain("eu-west only")
+            .And.Contain("Feedback from ana that started this attempt:")
+            .And.Contain("## Feedback for this attempt")
+            .And.Contain("Check the CDN too");
+        var answerIndex = rendered.IndexOf("eu-west only", StringComparison.Ordinal);
+        var attempt2Index = rendered.IndexOf("### Attempt 2", StringComparison.Ordinal);
+        var summaryIndex = rendered.IndexOf("DNS in eu-west", StringComparison.Ordinal);
+        var currentFeedbackIndex = rendered.IndexOf("## Feedback for this attempt", StringComparison.Ordinal);
+        var currentTextIndex = rendered.IndexOf("Check the CDN too", StringComparison.Ordinal);
+        answerIndex.Should().BeGreaterThan(attempt2Index).And.BeLessThan(summaryIndex);
+        currentTextIndex.Should().BeGreaterThan(currentFeedbackIndex);
+    }
+
+    [Fact]
+    public void Context_SecondAttempt_ShowsItsFeedbackOnlyOnce()
+    {
+        var created = DateTimeOffset.UtcNow;
+        var triage = OperatorTriage(
+            new TriageAttempt
+            {
+                WorkItemId = "run-1",
+                StartedAt = created,
+                Result = new TriageResult { Verdict = TriageVerdict.Inconclusive, Summary = "No cause yet" },
+            },
+            new TriageAttempt
+            {
+                WorkItemId = "run-2",
+                StartedAt = created,
+                Feedback = new TriageFeedback { Text = "Look at the queue", CreatedAt = created },
+            });
+
+        var rendered = TriageContextRenderer.RenderContext(triage, "run-2", [], reportToTracker: false);
+
+        var occurrences = rendered.Split("Look at the queue", StringSplitOptions.None).Length - 1;
+        occurrences.Should().Be(1);
+        rendered.IndexOf("Look at the queue", StringComparison.Ordinal)
+            .Should().BeGreaterThan(rendered.IndexOf("## Feedback for this attempt", StringComparison.Ordinal));
+    }
 }

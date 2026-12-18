@@ -200,6 +200,54 @@ public class RepositoryGitOperationsCommitBlacklistTests : IDisposable
     }
 
     [Fact]
+    public void CommitAll_BrainSteeringFileTheRepositoryTracks_IsNeverCommitted()
+    {
+        var steeringDir = Path.Combine(_workspacePath, ".kiro", "steering");
+        Directory.CreateDirectory(steeringDir);
+        File.WriteAllText(Path.Combine(steeringDir, "pipeline-brain.md"), "old skills");
+        using (var repo = new Repository(_workspacePath))
+        {
+            Commands.Stage(repo, ".kiro/steering/pipeline-brain.md");
+            var sig = new Signature("test", "test@test.com", DateTimeOffset.Now);
+            repo.Commit("accidentally tracked", sig, sig);
+        }
+        File.WriteAllText(Path.Combine(steeringDir, "pipeline-brain.md"), "new skills");
+        File.WriteAllText(Path.Combine(_workspacePath, "src", "app.cs"), "// code");
+
+        var unstaged = RepositoryGitOperations.CommitAll(_workspacePath, "test commit",
+            blacklistedPaths: null, allowEmpty: false,
+            pipelineInjectedPaths: KiroPaths);
+
+        unstaged.Should().Equal(".kiro/steering/pipeline-brain.md");
+        using var committed = new Repository(_workspacePath);
+        ((Blob)committed.Head.Tip.Tree[".kiro/steering/pipeline-brain.md"].Target).GetContentText().Should().Be("old skills");
+    }
+
+    [Fact]
+    public void CommitAll_DeletedBrainSteeringFileTheRepositoryTracks_StaysInTheCommit()
+    {
+        var steeringDir = Path.Combine(_workspacePath, ".kiro", "steering");
+        Directory.CreateDirectory(steeringDir);
+        File.WriteAllText(Path.Combine(steeringDir, "pipeline-brain.md"), "old skills");
+        using (var repo = new Repository(_workspacePath))
+        {
+            Commands.Stage(repo, ".kiro/steering/pipeline-brain.md");
+            var sig = new Signature("test", "test@test.com", DateTimeOffset.Now);
+            repo.Commit("accidentally tracked", sig, sig);
+        }
+        File.Delete(Path.Combine(steeringDir, "pipeline-brain.md"));
+        File.WriteAllText(Path.Combine(_workspacePath, "src", "app.cs"), "// code");
+
+        var unstaged = RepositoryGitOperations.CommitAll(_workspacePath, "test commit",
+            blacklistedPaths: null, allowEmpty: false,
+            pipelineInjectedPaths: KiroPaths);
+
+        unstaged.Should().Equal(".kiro/steering/pipeline-brain.md");
+        using var committed = new Repository(_workspacePath);
+        committed.Head.Tip.Tree[".kiro/steering/pipeline-brain.md"].Should().NotBeNull();
+    }
+
+    [Fact]
     public void CommitAll_NullBlacklist_StillUnstagesKiroDirectory()
     {
         // Arrange: .kiro/steering/ contains pipeline-injected steering files

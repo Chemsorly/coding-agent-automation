@@ -291,4 +291,110 @@ public class OpenCodeSseEventTests
         second.ExitCode.Should().Be(ExitCodes.GeneralFailure);
         second.OutputLines.Should().NotContain("first answer", "the failed run wrote no reply of its own");
     }
+
+    [Fact]
+    public async Task EventStream_ClosedByServer_IsReopened_AndAnswersLaterPermission()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        var state = new SseCallState();
+        state.SetRoot(Session);
+        using var cts = new CancellationTokenSource();
+        var sse = ctx.Provider.ConnectAndProcessSseAsync(Session, null, cts.Token, state);
+
+        await OpenCodeSessionStatusTests.WaitUntilAsync(() => ctx.Server.OpenStreams == 1);
+        ctx.Server.CloseStreams();
+        await OpenCodeSessionStatusTests.WaitUntilAsync(() => ctx.Server.Requests.Count(r => r.Path == "/api/event") == 2);
+        await OpenCodeSessionStatusTests.WaitUntilAsync(() => ctx.Server.OpenStreams == 1);
+
+        var (type, data) = FakeEvents.PermissionAsked(Session, "per_1");
+        ctx.Server.Emit(type, data);
+        await OpenCodeSessionStatusTests.WaitUntilAsync(
+            () => ctx.Server.Requests.Any(r => r.Path == $"/api/session/{Session}/permission/per_1/reply"));
+
+        cts.Cancel();
+        await sse;
+    }
+
+    [Fact]
+    public async Task EventStream_ReconnectAttempts_AreCappedAtMaxSseReconnects()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        using var cts = new CancellationTokenSource();
+        var sse = ctx.Provider.ConnectAndProcessSseAsync(Session, null, cts.Token);
+
+        await OpenCodeSessionStatusTests.WaitUntilAsync(() => ctx.Server.OpenStreams == 1);
+        for (var reconnect = 0; reconnect <= OpenCodeAgentProvider.MaxSseReconnects; reconnect++)
+        {
+            ctx.Server.CloseStreams();
+            if (reconnect < OpenCodeAgentProvider.MaxSseReconnects)
+            {
+                await OpenCodeSessionStatusTests.WaitUntilAsync(
+                    () => ctx.Server.Requests.Count(r => r.Path == "/api/event") == reconnect + 2);
+                await OpenCodeSessionStatusTests.WaitUntilAsync(() => ctx.Server.OpenStreams == 1);
+            }
+        }
+
+        await sse.WaitAsync(TimeSpan.FromSeconds(5));
+
+        ctx.Server.Requests.Where(r => r.Path == "/api/event").Should()
+            .HaveCount(1 + OpenCodeAgentProvider.MaxSseReconnects);
+    }
+
+    [Fact]
+    public async Task EventStream_FailsMidStream_IsReopened_AndAnswersLaterPermission()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        var state = new SseCallState();
+        state.SetRoot(Session);
+        var intercepted = 0;
+        ctx.Server.Intercept = request =>
+        {
+            if (request.RequestUri!.AbsolutePath != "/api/event" || Interlocked.Exchange(ref intercepted, 1) != 0)
+                return null;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new ThrowingStream()) };
+        };
+        using var cts = new CancellationTokenSource();
+        var sse = ctx.Provider.ConnectAndProcessSseAsync(Session, null, cts.Token, state);
+
+        await OpenCodeSessionStatusTests.WaitUntilAsync(() => ctx.Server.Requests.Count(r => r.Path == "/api/event") == 2);
+        await OpenCodeSessionStatusTests.WaitUntilAsync(() => ctx.Server.OpenStreams == 1);
+
+        var (type, data) = FakeEvents.PermissionAsked(Session, "per_1");
+        ctx.Server.Emit(type, data);
+        await OpenCodeSessionStatusTests.WaitUntilAsync(
+            () => ctx.Server.Requests.Any(r => r.Path == $"/api/session/{Session}/permission/per_1/reply"));
+
+        cts.Cancel();
+        await sse;
+    }
+
+    [Fact]
+    public async Task EventStream_Unavailable_IsNotRetried()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EventStreamAvailable = false;
+        var sse = ctx.Provider.ConnectAndProcessSseAsync(Session, null, CancellationToken.None);
+
+        await sse.WaitAsync(TimeSpan.FromSeconds(5));
+
+        ctx.Server.Requests.Where(r => r.Path == "/api/event").Should().ContainSingle();
+    }
+
+    private sealed class ThrowingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new IOException("stream dropped");
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            throw new IOException("stream dropped");
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) =>
+            throw new IOException("stream dropped");
+    }
 }
