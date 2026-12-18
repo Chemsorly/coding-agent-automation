@@ -70,7 +70,7 @@
         </div>
 
         <div class="cockpit-card">
-            <div class="cockpit-card-header"><h2>Does the brain help?</h2><span style="font-size: 12px; color: var(--text-muted);">completed-rate over the recent window</span></div>
+            <div class="cockpit-card-header"><h2>Does the brain help?</h2><span style="font-size: 12px; color: var(--text-muted);">success rate over the recent window</span></div>
             <div class="cockpit-card-pad">
                 @if (_withSkillsRuns == 0 || _withoutSkillsRuns == 0)
                 {
@@ -90,7 +90,7 @@
                     <div style="margin-top: 12px; font-size: 12.5px;">
                         @{ var _lift = _withSkillsSuccess - _withoutSkillsSuccess; }
                         <span style="font-weight: 700; color: @(_lift >= 0 ? "var(--success)" : "var(--error)");">@(_lift >= 0 ? "+" : "")@_lift pts</span>
-                        <span style="color: var(--text-muted);"> completed-rate on runs that got brain skills — a correlation over a small recent window, not a causal measure.</span>
+                        <span style="color: var(--text-muted);"> success rate on runs that got brain skills — a correlation over a small recent window, not a causal measure.</span>
                     </div>
                 }
             </div>
@@ -279,12 +279,8 @@
         var withoutSkills = selected.Where(r => !(r.BrainSkillsBytes > 0)).ToList();
         _withSkillsRuns = withSkills.Count;
         _withoutSkillsRuns = withoutSkills.Count;
-        _withSkillsSuccess = _withSkillsRuns > 0
-            ? (int)Math.Round(100.0 * withSkills.Count(r => r.FinalStep == PipelineStep.Completed) / _withSkillsRuns)
-            : 0;
-        _withoutSkillsSuccess = _withoutSkillsRuns > 0
-            ? (int)Math.Round(100.0 * withoutSkills.Count(r => r.FinalStep == PipelineStep.Completed) / _withoutSkillsRuns)
-            : 0;
+        _withSkillsSuccess = RunOutcomeDisplay.SuccessRate(withSkills) ?? 0;
+        _withoutSkillsSuccess = RunOutcomeDisplay.SuccessRate(withoutSkills) ?? 0;
     }
 
     private void ResetMetrics()

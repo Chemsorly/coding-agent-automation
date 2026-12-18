@@ -888,7 +888,7 @@ public class ConsolidationPageComponentTests : BunitContext
     }
 
     [Fact]
-    public void EnterKey_OnModalOverlay_ConfirmsModal()
+    public void EnterKey_OnModalOverlay_DoesNotStartTheScan()
     {
         var templates = new List<PipelineJobTemplate>
         {
@@ -907,9 +907,9 @@ public class ConsolidationPageComponentTests : BunitContext
 
         cut.Find(".modal-overlay").TriggerEvent("onkeydown", new KeyboardEventArgs { Key = "Enter" });
 
-        Assert.Empty(cut.FindAll(".modal-overlay"));
+        Assert.NotEmpty(cut.FindAll(".modal-overlay"));
         _mockConsolidationClient.Verify(s => s.TriggerAsync(
-            ConsolidationRunType.RefactoringDetection, It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Once);
+            It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -931,6 +931,44 @@ public class ConsolidationPageComponentTests : BunitContext
         Assert.Empty(cut.FindAll(".modal-overlay"));
         _mockConsolidationClient.Verify(s => s.TriggerAsync(
             It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public void EscapeKey_OnFocusSelect_ClosesModal()
+    {
+        var templates = new List<PipelineJobTemplate>
+        {
+            CreateTemplate(issueProviderId: "issue-1", repoProviderId: "repo-1")
+        };
+        RegisterServices(templates: templates);
+
+        var cut = Render<Consolidation>();
+
+        cut.FindAll(".btn-trigger").First(b => b.TextContent.Contains("Refactoring Scan")).Click();
+        Assert.NotEmpty(cut.FindAll(".modal-overlay"));
+
+        cut.Find("[data-testid='refactoring-focus']").TriggerEvent("onkeydown", new KeyboardEventArgs { Key = "Escape" });
+
+        Assert.Empty(cut.FindAll(".modal-overlay"));
+    }
+
+    [Fact]
+    public void EscapeKey_OnAutoDispatchCheckbox_ClosesModal()
+    {
+        var templates = new List<PipelineJobTemplate>
+        {
+            CreateTemplate(issueProviderId: "issue-1", repoProviderId: "repo-1")
+        };
+        RegisterServices(templates: templates);
+
+        var cut = Render<Consolidation>();
+
+        cut.FindAll(".btn-trigger").First(b => b.TextContent.Contains("Refactoring Scan")).Click();
+        Assert.NotEmpty(cut.FindAll(".modal-overlay"));
+
+        cut.Find(".modal-card input[type='checkbox']").TriggerEvent("onkeydown", new KeyboardEventArgs { Key = "Escape" });
+
+        Assert.Empty(cut.FindAll(".modal-overlay"));
     }
 
     // ═══ Dispatch tests ═══

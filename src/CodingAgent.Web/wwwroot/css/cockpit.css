@@ -1107,3 +1107,30 @@ textarea.triage-input.is-md { font-family: var(--font-mono); font-size: 12.5px; 
    so Applies got the slack and Job template stayed cramped. Fixed layout: numbers keep their set widths, Job
    template takes the rest, and narrow screens scroll the wrap instead of squeezing the columns. */
 .cockpit .settings-section .capacity-table { table-layout: fixed; min-width: 830px; }
+
+/* Classes used by components without a rule before (run page errors, chat warnings, banners, inline link button). */
+.summary-failure-callout {
+    display: flex; align-items: flex-start; gap: 8px;
+    margin: 8px 0 0; padding: 10px 14px; border-radius: 10px;
+    background: var(--error-bg); color: var(--error);
+    border: 1px solid color-mix(in srgb, var(--error) 30%, transparent);
+    font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.agent-detail-warning {
+    display: flex; align-items: center; gap: 8px;
+    margin: 10px 0; padding: 10px 14px; border-radius: 10px;
+    background: var(--warning-bg); color: var(--text);
+    border: 1px solid var(--warning-border);
+    font-size: 13px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.cockpit-banner {
+    display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+    margin: 0 0 14px; padding: 11px 16px; border-radius: 12px;
+    font-size: 13px; color: var(--text);
+}
+.new-version-banner { background: var(--bg-info); border: 1px solid var(--accent); }
+.cockpit-link-btn {
+    background: none; border: 0; padding: 0;
+    font: inherit; color: var(--accent); cursor: pointer;
+}
+.cockpit-link-btn:hover { text-decoration: underline; }
