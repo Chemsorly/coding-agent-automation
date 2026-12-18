@@ -138,7 +138,7 @@ The pipeline loop polls for `agent:next` issues, PRs and epics and dispatches th
 | `closedLoopMaxPagesToFetch` | 10 | 1–100 | | Max pages of issues fetched per poll (100 issues per page) |
 | `closedLoopMaxConsecutivePollFailures` | 5 | 1–50 | | Consecutive poll failures before the circuit breaker pauses the loop |
 | `closedLoopCircuitBreakerCooldown` | 00:05:00 | 30 s–1 h | | Pause before the circuit breaker resumes polling |
-| `orphanedLabelSweepIntervalMinutes` | 30 | 5–1440 | | Minutes between sweeps for issues stuck with an agent label and no active run |
+| `orphanedLabelSweepIntervalMinutes` | 30 | 5–1440 | | Minutes between sweeps for issues stuck with an agent label and no active run. Read when the Scheduler starts; restart the Scheduler to apply a change. |
 | `queueSweepEnabled` | true | | | After each dispatch pass, cancel Pending work items whose issue or PR is no longer eligible (closed, label removed, or terminal) Work queued by hand (dispatch drawers, Work backlog, re-dispatch) is never cancelled by the sweep; remove it on the Work page. |
 
 ### Issue Images
