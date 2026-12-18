@@ -389,12 +389,10 @@ internal sealed class PipelineExecutionContextBuilder
             => context.IssueOps.SwapLabelAsync(issueIdentifier, label, GetLabelTargetKind(), ct);
         public override Task RemoveAllAgentLabels(IssueIdentifier issueIdentifier, CancellationToken ct)
             => context.IssueOps.SwapLabelAsync(issueIdentifier, string.Empty, GetLabelTargetKind(), ct);
+        public override void ReportQualityGateResult(QualityGateReport report)
+            => context.ReportQualityGateResult(report);
         public override Task CreatePullRequest(PipelineRun run, bool isDraft, CancellationToken ct)
-        {
-            if (context.Run.LatestQualityReport is { } latestReport)
-                context.ReportQualityGateResult(latestReport);
-            return context.CreatePullRequest(run, isDraft, ct);
-        }
+            => context.CreatePullRequest(run, isDraft, ct);
         protected override Task CreateDraftPrCoreAsync(PipelineRun run, CancellationToken ct)
             => context.PrOrchestrator.CreateDraftPrIfNotExistsAsync(run, context.RepoProvider, ct);
         protected override void LogDraftPrFailure(PipelineRun run, Exception ex)

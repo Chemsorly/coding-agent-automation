@@ -1380,6 +1380,161 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
             It.IsAny<IssueIdentifier>(), It.IsAny<long>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // ── AnalysisCommentTime marker staleness ─────────────────────────────
+
+    [Fact]
+    public async Task ExecuteAnalysisPhase_GateRejectionOlderThanRefreshedAnalysis_ReusesAnalysis()
+    {
+        var analysis = new IssueComment
+        {
+            Id = "42",
+            Body = $"{CommentMarkers.AnalysisHeader}\nExisting analysis content that is long enough to satisfy checks\n{AnalysisCommentTime.Marker(DateTime.UtcNow.AddHours(-1))}",
+            Author = "bot",
+            CreatedAt = DateTime.UtcNow.AddHours(-5),
+            IsVerified = true
+        };
+        var gate = new IssueComment
+        {
+            Id = "43",
+            Body = $"{CommentMarkers.GateRejection}\nGate comment",
+            Author = "someone",
+            CreatedAt = DateTime.UtcNow.AddHours(-3),
+            IsVerified = true
+        };
+
+        await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), new[] { analysis, gate }, false, CancellationToken.None);
+
+        _run.AnalysisSkipped.Should().BeTrue();
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ExecuteAnalysisPhase_SecondGateRejectionAfterRefresh_PicksNewestAndRunsAgent()
+    {
+        var analysis = MakeRefreshedAnalysisComment(DateTime.UtcNow.AddHours(-2));
+        var oldGate = MakeVerifiedGateComment("43", CommentMarkers.GateRejection, "Old gate comment", DateTime.UtcNow.AddHours(-6));
+        var newGate = MakeVerifiedGateComment("44", CommentMarkers.GateRejection, "New gate comment", DateTime.UtcNow.AddHours(-1));
+
+        SetupAgentWithValidAnalysis("ready");
+        _mockIssueOps.Setup(o => o.UpdateCommentAsync(It.IsAny<IssueIdentifier>(), It.IsAny<long>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), new[] { analysis, oldGate, newGate }, false, CancellationToken.None);
+
+        _run.AnalysisSkipped.Should().BeFalse();
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ExecuteAnalysisPhase_GateWontDoOlderThanRefreshedAnalysis_ReusesAnalysis()
+    {
+        var analysis = MakeRefreshedAnalysisComment(DateTime.UtcNow.AddHours(-1));
+        var gate = MakeVerifiedGateComment("43", CommentMarkers.GateWontDo, "Won't do comment", DateTime.UtcNow.AddHours(-3));
+
+        await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), new[] { analysis, gate }, false, CancellationToken.None);
+
+        _run.AnalysisSkipped.Should().BeTrue();
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ExecuteAnalysisPhase_SecondGateWontDoAfterRefresh_PicksNewestAndRunsAgent()
+    {
+        var analysis = MakeRefreshedAnalysisComment(DateTime.UtcNow.AddHours(-2));
+        var oldGate = MakeVerifiedGateComment("43", CommentMarkers.GateWontDo, "Old won't do comment", DateTime.UtcNow.AddHours(-6));
+        var newGate = MakeVerifiedGateComment("44", CommentMarkers.GateWontDo, "New won't do comment", DateTime.UtcNow.AddHours(-1));
+
+        SetupAgentWithValidAnalysis("ready");
+        _mockIssueOps.Setup(o => o.UpdateCommentAsync(It.IsAny<IssueIdentifier>(), It.IsAny<long>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), new[] { analysis, oldGate, newGate }, false, CancellationToken.None);
+
+        _run.AnalysisSkipped.Should().BeFalse();
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ExecuteAnalysisPhase_ForceRefresh_WritesAnalysisTimeMarker()
+    {
+        var comments = new[]
+        {
+            new IssueComment
+            {
+                Id = "42",
+                Body = $"{CommentMarkers.AnalysisHeader}\nOld analysis content",
+                Author = "bot",
+                CreatedAt = DateTime.UtcNow.AddHours(-1),
+                IsVerified = true
+            }
+        };
+        string? capturedBody = null;
+        SetupAgentWithValidAnalysis("ready");
+        _mockIssueOps.Setup(o => o.UpdateCommentAsync(It.IsAny<IssueIdentifier>(), It.IsAny<long>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<IssueIdentifier, long, string, CancellationToken>((_, _, body, _) => capturedBody = body)
+            .Returns(Task.CompletedTask);
+
+        await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), comments, forceRefreshFromDispatch: true, CancellationToken.None);
+
+        capturedBody.Should().NotBeNull();
+        capturedBody.Should().Contain("<!-- agent:analysis-at:");
+        var parsed = AnalysisCommentTime.Of(
+            new IssueComment
+            {
+                Id = "42",
+                Body = capturedBody!,
+                Author = "bot",
+                CreatedAt = DateTime.UtcNow.AddHours(-2),
+                IsVerified = true
+            },
+            DateTime.UtcNow);
+        parsed.Should().BeCloseTo(DateTime.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task ExecuteAnalysisPhase_NewAnalysis_WritesAnalysisTimeMarker()
+    {
+        string? capturedBody = null;
+        SetupAgentWithValidAnalysis("ready");
+        _mockIssueOps.Setup(o => o.PostCommentAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<IssueIdentifier, string, CancellationToken>((_, body, _) => capturedBody = body)
+            .ReturnsAsync("99");
+
+        await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+        capturedBody.Should().NotBeNull();
+        capturedBody.Should().Contain("<!-- agent:analysis-at:");
+        var parsed = AnalysisCommentTime.Of(
+            new IssueComment
+            {
+                Id = "42",
+                Body = capturedBody!,
+                Author = "bot",
+                CreatedAt = DateTime.UtcNow.AddHours(-2),
+                IsVerified = true
+            },
+            DateTime.UtcNow);
+        parsed.Should().BeCloseTo(DateTime.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(5));
+    }
+
+    private static IssueComment MakeRefreshedAnalysisComment(DateTime markerTime) => new()
+    {
+        Id = "42",
+        Body = $"{CommentMarkers.AnalysisHeader}\nExisting analysis content that is long enough to satisfy checks\n{AnalysisCommentTime.Marker(markerTime)}",
+        Author = "bot",
+        CreatedAt = DateTime.UtcNow.AddHours(-5),
+        IsVerified = true
+    };
+
+    private static IssueComment MakeVerifiedGateComment(string id, string marker, string text, DateTime createdAt) => new()
+    {
+        Id = id,
+        Body = $"{marker}\n{text}",
+        Author = "someone",
+        CreatedAt = createdAt,
+        IsVerified = true
+    };
+
     private static IssueComment MakeAnalysisComment(bool? isVerified, int hoursAgo = 2) => new()
     {
         Id = "42",

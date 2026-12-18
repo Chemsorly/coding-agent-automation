@@ -588,6 +588,153 @@ public class DispatchInfrastructureStalenessTests
         result.StalenessSignal.Should().Be("agent_error_since");
     }
 
+    // ── AnalysisCommentTime marker staleness ─────────────────────────────
+
+    [Fact]
+    public async Task DetectAnalysisStaleness_GateRejectionOlderThanRefreshedAnalysis_DoesNotForceRefresh()
+    {
+        var analysis = MakeComment(
+            "a1",
+            $"{CommentMarkers.AnalysisHeader}\nsome analysis\n{AnalysisCommentTime.Marker(DateTime.UtcNow.AddHours(-1))}",
+            5,
+            true);
+        var gate = MakeComment("g1", $"{CommentMarkers.GateRejection}\nrejected", hoursAgo: 3, isVerified: true);
+
+        var (existingAnalysis, forceRefresh, signal) = await DetectStalenessAsync([analysis, gate]);
+
+        existingAnalysis.Should().Be(analysis.Body);
+        forceRefresh.Should().BeFalse();
+        signal.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task DetectAnalysisStaleness_SecondGateRejectionAfterRefresh_ForcesRefresh()
+    {
+        var analysis = MakeComment(
+            "a1",
+            $"{CommentMarkers.AnalysisHeader}\nsome analysis\n{AnalysisCommentTime.Marker(DateTime.UtcNow.AddHours(-1))}",
+            5,
+            true);
+        var oldGate = MakeComment("g1", $"{CommentMarkers.GateRejection}\nfirst rejection", hoursAgo: 6, isVerified: true);
+        var newGate = new IssueComment
+        {
+            Id = "g2",
+            Body = $"{CommentMarkers.GateRejection}\nsecond rejection",
+            Author = "someone",
+            CreatedAt = DateTime.UtcNow.AddMinutes(-30),
+            IsVerified = true
+        };
+
+        var (existingAnalysis, forceRefresh, signal) = await DetectStalenessAsync([analysis, oldGate, newGate]);
+
+        existingAnalysis.Should().Be(analysis.Body);
+        forceRefresh.Should().BeTrue();
+        signal.Should().Be("gate_rejection");
+    }
+
+    [Fact]
+    public async Task DetectAnalysisStaleness_GateWontDoOlderThanRefreshedAnalysis_DoesNotForceRefresh()
+    {
+        var analysis = MakeComment(
+            "a1",
+            $"{CommentMarkers.AnalysisHeader}\nsome analysis\n{AnalysisCommentTime.Marker(DateTime.UtcNow.AddHours(-1))}",
+            5,
+            true);
+        var gate = MakeComment("g1", $"{CommentMarkers.GateWontDo}\nwon't do", hoursAgo: 3, isVerified: true);
+
+        var (existingAnalysis, forceRefresh, signal) = await DetectStalenessAsync([analysis, gate]);
+
+        existingAnalysis.Should().Be(analysis.Body);
+        forceRefresh.Should().BeFalse();
+        signal.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task DetectAnalysisStaleness_SecondGateWontDoAfterRefresh_ForcesRefresh()
+    {
+        var analysis = MakeComment(
+            "a1",
+            $"{CommentMarkers.AnalysisHeader}\nsome analysis\n{AnalysisCommentTime.Marker(DateTime.UtcNow.AddHours(-1))}",
+            5,
+            true);
+        var oldGate = MakeComment("g1", $"{CommentMarkers.GateWontDo}\nfirst won't do", hoursAgo: 6, isVerified: true);
+        var newGate = new IssueComment
+        {
+            Id = "g2",
+            Body = $"{CommentMarkers.GateWontDo}\nsecond won't do",
+            Author = "someone",
+            CreatedAt = DateTime.UtcNow.AddMinutes(-30),
+            IsVerified = true
+        };
+
+        var (existingAnalysis, forceRefresh, signal) = await DetectStalenessAsync([analysis, oldGate, newGate]);
+
+        existingAnalysis.Should().Be(analysis.Body);
+        forceRefresh.Should().BeTrue();
+        signal.Should().Be("gate_wont_do");
+    }
+
+    [Fact]
+    public async Task CheckCommitCountStaleness_UsesTheAnalysisMarkerTime()
+    {
+        var infra = CreateInfrastructure();
+        var markerTime = TruncateToSecond(DateTime.UtcNow.AddHours(-1));
+        var comment = new IssueComment
+        {
+            Id = "c1",
+            Body = $"{CommentMarkers.AnalysisHeader}\nsome analysis\n{AnalysisCommentTime.Marker(markerTime)}",
+            Author = "bot",
+            CreatedAt = markerTime.AddHours(-1),
+            IsVerified = true
+        };
+        var context = MakeContextWithAnalysis([comment]);
+        var repoConfig = MakeRepoConfig("rp-1");
+        DateTimeOffset? capturedSince = null;
+
+        var analyticsProvider = new Mock<IRepositoryProvider>();
+        analyticsProvider.Setup(p => p.GetCommitCountSinceAsync(It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .Callback<DateTimeOffset, CancellationToken>((since, _) => capturedSince = since)
+            .ReturnsAsync(5);
+        analyticsProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        _mockProviderFactory.Setup(f => f.CreateRepositoryProvider(repoConfig)).Returns(analyticsProvider.Object);
+
+        await infra.CheckCommitCountStalenessAsync(
+            context, new ProviderConfigId("rp-1"), [repoConfig], 30,
+            new Mock<ILogger>().Object, CancellationToken.None);
+
+        capturedSince.Should().NotBeNull();
+        capturedSince!.Value.Should().BeCloseTo(new DateTimeOffset(markerTime), TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public async Task DetectAnalysisStaleness_UsesAnalysisMarkerTimeForAgentError()
+    {
+        var markerTime = TruncateToSecond(DateTime.UtcNow.AddHours(-1));
+        var analysis = new IssueComment
+        {
+            Id = "a1",
+            Body = $"{CommentMarkers.AnalysisHeader}\nsome analysis\n{AnalysisCommentTime.Marker(markerTime)}",
+            Author = "bot",
+            CreatedAt = markerTime.AddHours(-4),
+            IsVerified = true
+        };
+        DateTimeOffset? capturedSince = null;
+        _mockWorkItemClient.Setup(c => c.GetStalenessAsync(
+            It.IsAny<IssueIdentifier>(), It.IsAny<ProviderConfigId>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .Callback<IssueIdentifier, ProviderConfigId, DateTimeOffset, CancellationToken>((_, _, since, _) => capturedSince = since)
+            .ReturnsAsync(new WorkItemStalenessResult { HasAgentErrorSince = false, LastSuccessfulCompletion = null });
+
+        var (_, forceRefresh, signal) = await DetectStalenessAsync([analysis], includeWorkItemClient: true);
+
+        forceRefresh.Should().BeFalse();
+        signal.Should().BeNull();
+        capturedSince.Should().NotBeNull();
+        capturedSince!.Value.Should().BeCloseTo(new DateTimeOffset(markerTime), TimeSpan.FromSeconds(1));
+    }
+
+    private static DateTime TruncateToSecond(DateTime value) =>
+        new(value.Ticks - value.Ticks % TimeSpan.TicksPerSecond, value.Kind);
+
     [Fact]
     public async Task BuildIssueContext_WithWorkItemClient_NoAgentError_DoesNotForceRefresh()
     {

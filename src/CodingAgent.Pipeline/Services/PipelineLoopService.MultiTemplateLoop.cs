@@ -363,6 +363,7 @@ public sealed partial class PipelineLoopService
     ///   <item><see cref="WorkItemTaskType.Implementation"/> — checked against <paramref name="issueEligibleByProvider"/>.</item>
     ///   <item><see cref="WorkItemTaskType.Review"/> — checked against <paramref name="prEligibleByProvider"/>.</item>
     ///   <item><see cref="WorkItemTaskType.Decomposition"/> and <see cref="WorkItemTaskType.Consolidation"/> — skipped (fail-open).</item>
+    ///   <item>Items with <c>InitiatedBy</c> = <see cref="InitiatedByConstants.Manual"/> — skipped (fail-open): manual dispatch bypasses the agent:next gate.</item>
     /// </list>
     /// Aborts the entire sweep (without cancelling anything) if <c>GetPendingAsync</c> throws.
     /// Per-item <c>PostStatusAsync</c> failures are handled individually: expected HTTP races
@@ -391,6 +392,15 @@ public sealed partial class PipelineLoopService
 
         foreach (var item in pending)
         {
+            // Manual dispatch (drawers, Work backlog, re-dispatch) bypasses the loop's agent:next gate on purpose, so the
+            // agent:next poll cannot judge it. A held manual item must keep waiting (spec 056 DD12); the operator removes
+            // it on the Work page.
+            if (string.Equals(item.InitiatedBy, InitiatedByConstants.Manual, StringComparison.Ordinal))
+            {
+                _queueSweepSkipped.Add(1);
+                continue;
+            }
+
             // Determine which eligibility map to use based on TaskType.
             // Consolidation and Decomposition are skipped (fail-open): their complete eligibility
             // source is not built this cycle, so cancelling them would be incorrect.

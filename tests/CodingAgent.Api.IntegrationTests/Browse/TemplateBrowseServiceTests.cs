@@ -3,6 +3,7 @@ using CodingAgent.Api.Browse;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 using Moq;
 using Xunit;
 
@@ -33,10 +34,12 @@ public class TemplateBrowseServiceTests
         _configs.Setup(c => c.GetProviderConfigByIdAsync("ip-1", ProviderKind.Issue, It.IsAny<CancellationToken>())).ReturnsAsync(IssueTracker);
         _configs.Setup(c => c.GetProviderConfigByIdAsync("epic-ip", ProviderKind.Issue, It.IsAny<CancellationToken>())).ReturnsAsync(EpicTracker);
         _configs.Setup(c => c.GetProviderConfigByIdAsync("rp-1", ProviderKind.Repository, It.IsAny<CancellationToken>())).ReturnsAsync(Repository);
+        _configs.Setup(c => c.LoadProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>())).ReturnsAsync([IssueTracker, EpicTracker]);
         _factory.Setup(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>())).Returns(_issues.Object);
     }
 
-    private TemplateBrowseService Service() => new(_projects.Object, _configs.Object, _factory.Object, _dependencies.Object, workItems: null!);
+    private TemplateBrowseService Service(IDependencyChecker? dependencyChecker = null) =>
+        new(_projects.Object, _configs.Object, _factory.Object, dependencyChecker ?? _dependencies.Object, workItems: null!);
 
     private static BrowseTemplate Browse(PipelineProject? project = null) => new(Template, project);
 
@@ -110,12 +113,12 @@ public class TemplateBrowseServiceTests
         _issues.Setup(p => p.ListOpenIssuesAsync(1, TemplateBrowseService.PageSize, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Page(Issue("10", "Blocked by #5"), Issue("11", "No deps")));
         var blocked = new DependencyCheckResult { IsReady = false, BlockedBy = [5], TotalDependencies = 1 };
-        var caches = new List<Dictionary<int, bool>>();
-        _dependencies.Setup(d => d.CheckAsync("10", "Blocked by #5", _issues.Object, It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
-            .Callback<IssueIdentifier, string?, IIssueProvider, Dictionary<int, bool>, CancellationToken>((_, _, _, cache, _) => caches.Add(cache))
+        var caches = new List<Dictionary<string, Dictionary<int, bool>>>();
+        _dependencies.Setup(d => d.CheckAsync("10", "Blocked by #5", It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
+            .Callback<IssueIdentifier, string?, DependencyRoutingContext, CancellationToken>((_, _, routing, _) => caches.Add(routing.StateCaches))
             .ReturnsAsync(blocked);
-        _dependencies.Setup(d => d.CheckAsync("11", "No deps", _issues.Object, It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
-            .Callback<IssueIdentifier, string?, IIssueProvider, Dictionary<int, bool>, CancellationToken>((_, _, _, cache, _) => caches.Add(cache))
+        _dependencies.Setup(d => d.CheckAsync("11", "No deps", It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
+            .Callback<IssueIdentifier, string?, DependencyRoutingContext, CancellationToken>((_, _, routing, _) => caches.Add(routing.StateCaches))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var readiness = await Service().CheckReadinessAsync(Browse(), 1, null, CancellationToken.None);
@@ -126,13 +129,47 @@ public class TemplateBrowseServiceTests
     }
 
     [Fact]
+    public async Task CheckReadinessAsync_WithAClosedUrlDependency_RoutesThroughTheLoadedConfigs()
+    {
+        var tracker = new ProviderConfig
+        {
+            Id = "ip-1",
+            Kind = ProviderKind.Issue,
+            ProviderType = "GitHub",
+            DisplayName = "Issues",
+            Settings = new()
+            {
+                [ProviderSettingKeys.ApiUrl] = ProviderSettingKeys.DefaultApiUrl,
+                [ProviderSettingKeys.Owner] = "acme",
+                [ProviderSettingKeys.Repo] = "api",
+            },
+        };
+        _configs.Setup(c => c.GetProviderConfigByIdAsync("ip-1", ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(tracker);
+        _configs.Setup(c => c.LoadProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([tracker, EpicTracker]);
+        _issues.Setup(p => p.ListOpenIssuesAsync(1, TemplateBrowseService.PageSize, null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Page(Issue("7", "Depends on https://github.com/acme/api/issues/40")));
+        _issues.Setup(p => p.IsIssueClosedAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "40"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var readiness = await Service(new DependencyChecker(Serilog.Core.Logger.None))
+            .CheckReadinessAsync(Browse(), 1, null, CancellationToken.None);
+
+        readiness["7"].IsReady.Should().BeTrue();
+        _issues.Verify(p => p.IsIssueClosedAsync(
+            It.Is<IssueIdentifier>(i => i.Value == "40"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task CheckReadinessAsync_WhenACheckFails_KeepsTheIssuesCheckedSoFar()
     {
         _issues.Setup(p => p.ListOpenIssuesAsync(1, TemplateBrowseService.PageSize, null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Page(Issue("10"), Issue("11")));
-        _dependencies.Setup(d => d.CheckAsync("10", It.IsAny<string?>(), It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+        _dependencies.Setup(d => d.CheckAsync("10", It.IsAny<string?>(), It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
-        _dependencies.Setup(d => d.CheckAsync("11", It.IsAny<string?>(), It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+        _dependencies.Setup(d => d.CheckAsync("11", It.IsAny<string?>(), It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("rate limited"));
 
         var readiness = await Service().CheckReadinessAsync(Browse(), 1, null, CancellationToken.None);

@@ -9,7 +9,7 @@ namespace CodingAgent.Pipeline.Services;
 /// github.com URL must never be routed to an on-premises provider that happens to share the
 /// owner/repo, and a self-hosted GitLab URL is not parsed at all.
 /// </summary>
-internal static class IssueProviderUrlPrefixResolver
+public static class IssueProviderUrlPrefixResolver
 {
     // Same web-base derivation as GitHubRepositoryProvider.WebBaseUrl:
     // https://api.github.com -> https://github.com.
@@ -25,7 +25,7 @@ internal static class IssueProviderUrlPrefixResolver
     /// <c>https://github.com/acme/api/issues/</c>), or <c>null</c> when the config is not a
     /// default-host GitHub/GitLab issue provider with enough settings to build one.
     /// </summary>
-    internal static string? Resolve(ProviderConfig config)
+    public static string? Resolve(ProviderConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
 

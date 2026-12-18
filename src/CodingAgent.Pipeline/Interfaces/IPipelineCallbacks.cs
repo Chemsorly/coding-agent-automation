@@ -77,4 +77,10 @@ public interface IPipelineCallbacks
     /// Default is a no-op (spec 054 D21). Overridden on the agent path.
     /// </summary>
     Task RewriteBrainInbox(PipelineRun run, CancellationToken ct) => Task.CompletedTask;
+
+    /// <summary>
+    /// Called after every quality gate evaluation (first gates, each fix round, final gates after cleanup) so the
+    /// host can report it. Default is a no-op. Overridden on the agent path, which sends it to the API.
+    /// </summary>
+    void ReportQualityGateResult(QualityGateReport report) { }
 }
