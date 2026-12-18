@@ -301,11 +301,24 @@ internal sealed class PipelineExecutionContextBuilder
             await finalizationService.WriteBrainInboxAsync(
                 new BrainInboxWriteRequest(run, brainSync, brainProvider, inputs.Config,
                     IsDraft: false, CandidatesText: null,
-                    new Dictionary<string, string>(),
+                    RunOutputSecrets(inputs.IssueOps.SecretsToMask, inputs.Job.McpServers),
                     inputs.EmitOutputLine), token);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { _logger.Warning(ex, "RewriteBrainInbox failed for {RunId}", run.RunId); }
+    }
+
+    /// <summary>
+    /// The run's output secrets (spec 054 req 3.5): the injected project and repository secrets plus the MCP servers'
+    /// credentials. Text that leaves the pod outside <see cref="OrchestratorProxy"/> is masked with them.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string> RunOutputSecrets(
+        IReadOnlyCollection<KeyValuePair<string, string>> injected, IEnumerable<McpServerConfig>? mcpServers)
+    {
+        var secrets = new Dictionary<string, string>(TriageSecretMasking.McpSecrets(mcpServers), StringComparer.Ordinal);
+        foreach (var (key, value) in injected)
+            secrets[key] = value;
+        return secrets;
     }
 
     private async Task RecheckGateConfigAsync(
@@ -347,7 +360,8 @@ internal sealed class PipelineExecutionContextBuilder
                 FeedbackService = _feedbackService,
                 HistoryService = _historyService,
                 EmitOutputLine = context.EmitOutputLine,
-                TransitionCallback = step => context.ReportStepTransition?.Invoke(step, ct) ?? Task.CompletedTask
+                TransitionCallback = step => context.ReportStepTransition?.Invoke(step, ct) ?? Task.CompletedTask,
+                Secrets = RunOutputSecrets(context.IssueOps.SecretsToMask, context.Job.McpServers)
             },
             ct);
     }

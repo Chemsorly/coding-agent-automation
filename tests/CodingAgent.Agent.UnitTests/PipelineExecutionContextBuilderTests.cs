@@ -1109,6 +1109,189 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         }
     }
 
+    [Fact]
+    public void RunOutputSecrets_HasInjectedAndMcpSecrets()
+    {
+        var injected = new List<KeyValuePair<string, string>>
+        {
+            new("API_TOKEN", "canary-injected-7f3a")
+        };
+        var mcpServers = new List<McpServerConfig>
+        {
+            new()
+            {
+                Name = "obs",
+                Headers = new Dictionary<string, string>
+                {
+                    ["Authorization"] = "Bearer canary-mcp-9c1d"
+                }
+            }
+        };
+
+        var secrets = PipelineExecutionContextBuilder.RunOutputSecrets(injected, mcpServers);
+
+        secrets.Values.Should().Contain("canary-injected-7f3a");
+        secrets.Values.Should().Contain("canary-mcp-9c1d");
+    }
+
+    [Fact]
+    public async Task CreateStepContext_RewriteBrainInbox_MasksInboxWithInjectedAndMcpSecrets()
+    {
+        SetupReporterFactory();
+        const string injectedCanary = "canary-injected-7f3a";
+        const string mcpCanary = "canary-mcp-9c1d";
+
+        string? capturedText = null;
+        var mockBrainService = new Mock<IBrainUpdateService>();
+        mockBrainService
+            .Setup(s => s.WriteInboxFileAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<IRepositoryProvider>(), It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Callback<string, string, string, IRepositoryProvider, CancellationToken, int>(
+                (_, text, _, _, _, _) => capturedText = text)
+            .ReturnsAsync(new BrainSyncResult { Success = true, FilesCommitted = 1, CommitSha = "sha1" });
+        var builder = CreateBuilder(brainUpdateService: mockBrainService.Object);
+
+        var mockRepo = new Mock<IRepositoryProvider>();
+        mockRepo.Setup(r => r.RepositoryFullName).Returns("test/repo");
+        var mockAgent = new Mock<IAgentProvider>();
+        mockAgent.Setup(a => a.PipelineInjectedPaths).Returns(Array.Empty<string>());
+        var mockBrainProvider = new Mock<IRepositoryProvider>();
+
+        var job = CreateTestJob() with
+        {
+            McpServers =
+            [
+                new McpServerConfig
+                {
+                    Name = "obs",
+                    Headers = new Dictionary<string, string> { ["Authorization"] = $"Bearer {mcpCanary}" }
+                }
+            ]
+        };
+        var config = new PipelineConfiguration();
+        var proxy = new OrchestratorProxy(_connection, "job-123");
+        proxy.SetSecretsToMask([new("API_TOKEN", injectedCanary)]);
+
+        var result = await builder.Build(
+            job, config, mockRepo.Object, mockAgent.Object, mockBrainProvider.Object, null,
+            proxy, _connection, _batcher, null, CancellationToken.None);
+
+        try
+        {
+            var stepCtx = builder.CreateStepContext(
+                result.ExecutionContext, result.Reporter, CancellationToken.None);
+            result.Run.BrainInboxFile = BrainLayout.InboxFileName(
+                DateOnly.FromDateTime(DateTime.UtcNow), result.Run.RunId);
+            var evidence = new BrainEvidence();
+            evidence.AddAttempt(new BrainEvidenceAttempt(
+                Number: 1,
+                Gate: "External CI",
+                FailedTests: [],
+                CiJobs: [new BrainEvidenceCiJob("build-and-test", ["unit-tests"], [$"Error: leaked {injectedCanary} and {mcpCanary}"])],
+                Classification: "code",
+                NoCodeChange: null,
+                ChangedPaths: ["src/Foo.cs"],
+                CommitSha: "abc1234"));
+            result.Run.BrainEvidence = evidence;
+
+            await stepCtx.Callbacks.RewriteBrainInbox(result.Run, CancellationToken.None);
+
+            capturedText.Should().NotBeNull();
+            capturedText!.Should().Contain("leaked");
+            capturedText.Should().NotContain(injectedCanary);
+            capturedText.Should().NotContain(mcpCanary);
+            capturedText.Should().Contain("***");
+        }
+        finally
+        {
+            await result.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task CreateStepContext_CreatePullRequest_MasksPrBodyWithInjectedAndMcpSecrets()
+    {
+        SetupReporterFactory();
+        const string injectedCanary = "canary-injected-7f3a";
+        const string mcpCanary = "canary-mcp-9c1d";
+
+        var mockRepo = new Mock<IRepositoryProvider>();
+        mockRepo.Setup(r => r.RepositoryFullName).Returns("test/repo");
+        mockRepo.Setup(r => r.BaseBranch).Returns("main");
+        mockRepo.Setup(r => r.FormatCloseReference(It.IsAny<IssueIdentifier>())).Returns("Closes #42");
+        mockRepo.Setup(r => r.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
+            .ReturnsAsync(Array.Empty<string>());
+        mockRepo.Setup(r => r.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(),
+                It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        mockRepo.Setup(r => r.HasCommitsAheadAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        mockRepo.Setup(r => r.GetFileChangesAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<FileChangeSummary>());
+        PullRequestInfo? capturedInfo = null;
+        mockRepo.Setup(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()))
+            .Callback<PullRequestInfo, CancellationToken>((info, _) => capturedInfo = info)
+            .ReturnsAsync("https://github.com/org/repo/pull/99");
+
+        var mockAgent = new Mock<IAgentProvider>();
+        mockAgent.Setup(a => a.PipelineInjectedPaths).Returns(Array.Empty<string>());
+
+        var builder = CreateBuilder();
+        var job = CreateTestJob() with
+        {
+            McpServers =
+            [
+                new McpServerConfig
+                {
+                    Name = "obs",
+                    Headers = new Dictionary<string, string> { ["Authorization"] = $"Bearer {mcpCanary}" }
+                }
+            ]
+        };
+        var config = new PipelineConfiguration();
+        var proxy = new OrchestratorProxy(_connection, "job-123");
+        proxy.SetSecretsToMask([new("API_TOKEN", injectedCanary)]);
+
+        var result = await builder.Build(
+            job, config, mockRepo.Object, mockAgent.Object, null, null,
+            proxy, _connection, _batcher, null, CancellationToken.None);
+
+        try
+        {
+            result.Run.WorkspacePath = "/tmp/workspace";
+            result.Run.BranchName = "feature/auto-42-test";
+            result.Run.AcceptanceCriteriaReport = new AcceptanceCriteriaReport
+            {
+                Summary = "ok",
+                Criteria =
+                [
+                    new CriterionResult
+                    {
+                        Criterion = $"Read {injectedCanary} and {mcpCanary} from config",
+                        Status = CriterionStatus.Compliant,
+                        Evidence = "found"
+                    }
+                ]
+            };
+            var stepCtx = builder.CreateStepContext(
+                result.ExecutionContext, result.Reporter, CancellationToken.None);
+
+            await stepCtx.Callbacks.CreatePullRequest(result.Run, isDraft: true, CancellationToken.None);
+
+            capturedInfo.Should().NotBeNull();
+            capturedInfo!.Body.Should().Contain("Read");
+            capturedInfo.Body.Should().NotContain(injectedCanary);
+            capturedInfo.Body.Should().NotContain(mcpCanary);
+            capturedInfo.Body.Should().Contain("***");
+        }
+        finally
+        {
+            await result.DisposeAsync();
+        }
+    }
+
     private sealed class NoOpHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(

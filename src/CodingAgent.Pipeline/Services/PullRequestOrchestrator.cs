@@ -68,7 +68,7 @@ public sealed class PullRequestOrchestrator
         // Build PR info
         var prTitle = PipelineFormatting.GeneratePrTitle(run.IssueTitle, effectiveIssueRef, run.CommitType);
 
-        var prBody = BuildPrBody(run, isDraft, request.Issue, request.IssueComments, effectiveIssueRef, closeRef);
+        var prBody = SecretMasker.Mask(BuildPrBody(run, isDraft, request.Issue, request.IssueComments, effectiveIssueRef, closeRef), request.Secrets);
         run.PullRequestBody = prBody;
 
         if (isRework || !string.IsNullOrEmpty(run.PullRequestNumber))
@@ -300,7 +300,7 @@ public sealed class PullRequestOrchestrator
         onOutputLine?.Invoke($"🔀 Pushed final changes to origin/{run.BranchName}");
 
         // Build the full PR body
-        var prBody = BuildPrBody(run, isDraft, request.Issue, request.IssueComments, effectiveIssueRef, closeRef);
+        var prBody = SecretMasker.Mask(BuildPrBody(run, isDraft, request.Issue, request.IssueComments, effectiveIssueRef, closeRef), request.Secrets);
         run.PullRequestBody = prBody;
 
         // Update PR body and mark ready (or leave as draft)

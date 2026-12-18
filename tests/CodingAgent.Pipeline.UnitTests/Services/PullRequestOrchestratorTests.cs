@@ -84,6 +84,93 @@ public class PullRequestOrchestratorTests
     }
 
     [Fact]
+    public async Task CreatePullRequest_MasksSecretsInTheBody()
+    {
+        var run = CreateRun();
+        run.AcceptanceCriteriaReport = new AcceptanceCriteriaReport
+        {
+            Summary = "ok",
+            Criteria =
+            [
+                new CriterionResult
+                {
+                    Criterion = "Read the token canary-secret-7f3a from config",
+                    Status = CriterionStatus.Compliant,
+                    Evidence = "canary-secret-7f3a found"
+                }
+            ]
+        };
+
+        PullRequestInfo? captured = null;
+        _mockRepo.Setup(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()))
+            .Callback<PullRequestInfo, CancellationToken>((info, _) => captured = info)
+            .ReturnsAsync("https://github.com/org/repo/pull/99");
+
+        var result = await _sut.CreatePullRequestAsync(
+            new PullRequestPublishRequest
+            {
+                Run = run,
+                IsDraft = false,
+                RepoProvider = _mockRepo.Object,
+                Issue = null,
+                IssueComments = null,
+                Config = CreateConfig(),
+                Secrets = new Dictionary<string, string> { ["API_TOKEN"] = "canary-secret-7f3a" }
+            },
+            ct: CancellationToken.None);
+
+        result.Should().Be("https://github.com/org/repo/pull/99");
+        captured.Should().NotBeNull();
+        captured!.Body.Should().NotContain("canary-secret-7f3a");
+        captured.Body.Should().Contain("***");
+    }
+
+    [Fact]
+    public async Task FinalizePullRequest_MasksSecretsInTheBody()
+    {
+        var run = CreateRun();
+        run.PullRequestNumber = "55";
+        run.PullRequestUrl = "https://github.com/org/repo/pull/55";
+        run.AcceptanceCriteriaReport = new AcceptanceCriteriaReport
+        {
+            Summary = "ok",
+            Criteria =
+            [
+                new CriterionResult
+                {
+                    Criterion = "Read the token canary-secret-7f3a from config",
+                    Status = CriterionStatus.Compliant,
+                    Evidence = "canary-secret-7f3a found"
+                }
+            ]
+        };
+
+        string? capturedBody = null;
+        _mockRepo.Setup(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()))
+            .Callback<int, string, bool?, CancellationToken>((_, body, _, _) => capturedBody = body)
+            .Returns(Task.CompletedTask);
+
+        var result = await _sut.FinalizePullRequestAsync(
+            new PullRequestPublishRequest
+            {
+                Run = run,
+                IsDraft = false,
+                RepoProvider = _mockRepo.Object,
+                Issue = null,
+                IssueComments = null,
+                Config = CreateConfig(),
+                Secrets = new Dictionary<string, string> { ["API_TOKEN"] = "canary-secret-7f3a" }
+            },
+            CancellationToken.None);
+
+        result.Should().Be("https://github.com/org/repo/pull/55");
+        capturedBody.Should().NotBeNull();
+        capturedBody!.Should().NotContain("canary-secret-7f3a");
+        capturedBody.Should().Contain("***");
+        run.PullRequestBody.Should().Be(capturedBody);
+    }
+
+    [Fact]
     public async Task CreatePullRequest_WhenRunHasCommitType_ShouldUseItInTitleAndCommit()
     {
         var run = CreateRun();
