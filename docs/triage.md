@@ -99,10 +99,12 @@ are kept, a draft with an unknown repository moves to the executor's repository 
 dropped, an inconclusive result without questions gets a generic one, fields are cut to their size budgets, and a
 result file over 100 KB fails the run.
 
-Known secret values are masked in the whole result before it is stored or posted: the project's secrets, the
-secrets of every repository of the project, and the credentials of the MCP servers (header values and secret-looking
-environment variables). Masking runs on the raw text, before sanitizing, which would otherwise change characters of a
-secret so it no longer matches. The hub validates the reported result again before it stores it.
+Known secret values are masked on the raw text, before sanitizing, which would otherwise change characters of a secret
+so it no longer matches. The run masks the whole result before it is stored and before the root cause analysis comment
+is posted, with the project's secrets, the secrets of the run's own repository and the credentials of the run's MCP
+servers (header values and secret-looking environment variables). Issues created from drafts and the tracker comments
+the app posts later are masked with the secrets of every repository of the project and of every agent profile's MCP
+servers. The hub validates the reported result again before it stores it.
 
 For a label triage the pipeline posts (or updates) one comment on the issue with the same sections — the
 investigated list and the drafts collapsed, values masked and sanitized, at most 60,000 characters — and sets
@@ -181,7 +183,8 @@ The review switch (`triageReviewEnabled`, on by default, per project) and the re
   decomposition) and MCP tools are used read-only by instruction.
 - Known secret values are masked and text posted to a tracker is sanitized, and the review checks for secrets and
   personal data, but this is not airtight: a secret the configuration does not know (one the agent read from a log)
-  is not masked. Prefer links over pasted log lines in reports, and keep sensitive
+  is not masked, and neither is another repository's secret in the stored result or the analysis comment, because the
+  run does not hold those secrets. Prefer links over pasted log lines in reports, and keep sensitive
   details out of label triages on public trackers.
 - Moving an operator triage to a tracker, triaging a failed run from its page, and links to the app in tracker
   comments are not supported yet.
