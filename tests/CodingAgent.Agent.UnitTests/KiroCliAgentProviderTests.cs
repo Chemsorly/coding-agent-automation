@@ -343,7 +343,10 @@ public class KiroCliAgentProviderTests
 
         var request = new AgentRequest
         {
-            Prompt = "review", WorkspacePath = "/workspace", UseResume = false, ResumeSessionId = ""
+            Prompt = "review",
+            WorkspacePath = "/workspace",
+            UseResume = false,
+            ResumeSessionId = ""
         };
         await provider.ExecuteAsync(request, CancellationToken.None);
 
