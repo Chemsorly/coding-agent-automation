@@ -2297,7 +2297,6 @@ public class LocalPipelineExecutorTests : IDisposable
 
     // ── BuildTriageStepPipeline ──────────────────────────────────────────
 
-    // NOTE [WARNING] tests/CodingAgent.Agent.UnitTests/LocalPipelineExecutorTests.cs:2301 — The `AgentStepPipelineBuilder.BuildTriageStepPipeline` wiring added in requirement 4 is untested: the existing builder test uses `CreateMinimalJobAssignment()` with no `McpServers` and only asserts step types/order, never that `mcpSecrets` reaches `TriageInvestigationStep`. Reverting the new third constructor argument back to `null`/an empty dictionary leaves every test green while MCP credentials spanning a summary cut would again be written unmasked by the investigation step in real runs.
     [Fact]
     public async Task BuildTriageStepPipeline_ClonesTheProject_ThenWritesContext_Investigates_AndReports()
     {
