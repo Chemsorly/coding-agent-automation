@@ -115,4 +115,7 @@ public abstract class PipelineCallbacksBase : IPipelineCallbacks
 
     /// <inheritdoc />
     public virtual Task RewriteBrainInbox(PipelineRun run, CancellationToken ct) => Task.CompletedTask;
+
+    /// <inheritdoc />
+    public virtual void ReportQualityGateResult(QualityGateReport report) { }
 }

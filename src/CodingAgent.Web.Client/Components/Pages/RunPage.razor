@@ -624,7 +624,7 @@
     private bool _hubSubscribed;  // set to true once SubscribeToRun round-trip completes; surfaced as data-hub-subscribed for E2E tests
     private PipelineStep? _liveStep;
     private readonly List<string> _liveOutput = new();
-    private IDisposable? _outputSub, _stepSub, _completedSub, _snapshotSub, _chatEntrySub;
+    private IDisposable? _outputSub, _stepSub, _completedSub, _snapshotSub, _chatEntrySub, _qualityGateSub;
     // Held so it can be detached from HubConnection.Reconnected in DisposeAsync.
     private Func<string?, Task>? _reconnectedHandler;
     private ElementReference _logRef;
@@ -778,6 +778,8 @@
                 HubMethodNames.OnRunCompleted, (jobId, _) => OnCompleted(jobId));
             _chatEntrySub = HubConnection.On<string, ChatRole, string>(
                 HubMethodNames.OnChatEntry, (jobId, role, content) => OnChatEntry(jobId, role, content));
+            _qualityGateSub = HubConnection.On<string, QualityGateReport>(
+                HubMethodNames.OnQualityGateResult, (jobId, report) => OnQualityGateResult(jobId, report));
 
             if (HubConnection.State == HubConnectionState.Disconnected)
                 await HubConnection.StartAsync(_cts.Token);
@@ -963,6 +965,26 @@
             _model?.ChatHistory.Add(new ChatEntry { Role = role, Content = content });
             StateHasChanged();
         });
+    }
+
+    // Applies a quality gate result pushed by the hub during an active run.
+    // The history up to the subscribe is seeded from RunStateSnapshot.
+    private void OnQualityGateResult(string jobId, QualityGateReport report)
+    {
+        if (jobId != RunId) return;
+        _ = InvokeAsync(() =>
+        {
+            if (_model is not null)
+                ApplyQualityGateResult(_model, report);
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>Sets the run's latest gate report and appends it to the gate history shown in the sidebar.</summary>
+    internal static void ApplyQualityGateResult(RunSidebarModel model, QualityGateReport report)
+    {
+        model.LatestQualityReport = report;
+        model.QualityGateHistory.Add(report);
     }
 
     // Cancels the active run via /api/ui (WorkItem.Id == PipelineRun.RunId), which checks the run's
@@ -1191,6 +1213,7 @@
         _completedSub?.Dispose();
         _snapshotSub?.Dispose();
         _chatEntrySub?.Dispose();
+        _qualityGateSub?.Dispose();
         _elapsedTimer?.Dispose();
 
         await _cts.CancelAsync();

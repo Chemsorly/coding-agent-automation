@@ -98,4 +98,24 @@ public class OpenCodeQuotaClassificationTests
         result.ErrorCategory.Should().Be(AgentErrorCategory.ProviderQuotaExhausted);
         result.ProviderFailure!.Detail.Should().StartWith("HTTP 429:");
     }
+
+    [Fact]
+    public async Task QuotaTextWithResetTime_PausesUntilThatTime()
+    {
+        var result = await RunFailingWith(FakeEvents.Error("provider.quota",
+            "You've reached your weekly usage limit for your plan. Your limit resets at 2099-01-02T03:04:05.678Z. Please wait for the window to reset."));
+
+        result.ErrorCategory.Should().Be(AgentErrorCategory.ProviderQuotaExhausted);
+        result.ProviderFailure!.ResetsAt.Should().Be(new DateTimeOffset(2099, 1, 2, 3, 4, 5, 678, TimeSpan.Zero));
+    }
+
+    [Fact]
+    public async Task QuotaTextWithPastResetTime_HasNoResetTime()
+    {
+        var result = await RunFailingWith(FakeEvents.Error("provider.quota",
+            "You've reached your weekly usage limit for your plan. Your limit resets at 2001-01-02T03:04:05Z. Please wait for the window to reset."));
+
+        result.ErrorCategory.Should().Be(AgentErrorCategory.ProviderQuotaExhausted);
+        result.ProviderFailure!.ResetsAt.Should().BeNull();
+    }
 }
