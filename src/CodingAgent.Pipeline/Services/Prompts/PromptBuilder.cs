@@ -333,12 +333,12 @@ public static partial class PromptBuilder
         sb.AppendLine();
         sb.AppendLine("The diff has been pre-computed for you. Read these files to understand the changes:");
         sb.AppendLine($"- `{AgentWorkspacePaths.DiffStatFilePath}` — summary of changed files with line counts (read this FIRST to triage)");
-        sb.AppendLine($"- `{AgentWorkspacePaths.FullDiffFilePath}` — full diff between origin/main and the working tree");
+        sb.AppendLine($"- `{AgentWorkspacePaths.FullDiffFilePath}` — full diff of this branch against its base branch, including uncommitted changes");
         sb.AppendLine();
         sb.AppendLine("IMPORTANT: Do NOT run `git diff` yourself — the diff is already captured in the files above. Read the diff-stat first to identify which files are relevant to your review focus, then selectively read sections of the full diff for those files. You do NOT need to read the entire full-diff file.");
         sb.AppendLine();
         sb.AppendLine("You may also run read-only git commands for additional context:");
-        sb.AppendLine("- `git log origin/main..HEAD --oneline` — shows commits on the branch");
+        sb.AppendLine("- `git log --oneline -n 20` — shows the latest commits; this branch's commits come first");
         sb.AppendLine("- `git status` — shows working tree state (NOTE: untracked files are expected — the pipeline automatically stages and commits ALL new/modified files before creating the PR)");
         sb.AppendLine();
 

@@ -1,3 +1,4 @@
+using AwesomeAssertions;
 using CodingAgent.Agent;
 using CodingAgent.Agent.OpenCode;
 using CodingAgent.Pipeline;
@@ -334,6 +335,71 @@ public class DiResolutionSmokeTests
         finally
         {
             Environment.SetEnvironmentVariable(AgentDefaults.EnvOpenCodeServerPassword, null);
+        }
+    }
+
+    [Fact]
+    public async Task OpenCodeStartServer_ChatMode_RegistersStartupServiceBeforeHealthMonitor()
+    {
+        Environment.SetEnvironmentVariable(AgentDefaults.EnvOpenCodeStartServer, "true");
+        try
+        {
+            await using var sp = BuildContainer(workItemMode: false, agentProviderType: "opencode");
+
+            var hostedServices = sp.GetServices<IHostedService>().ToList();
+            var startupIndex = hostedServices.FindIndex(s => s is OpenCodeServerStartupService);
+            var healthIndex = hostedServices.FindIndex(s => s is OpenCodeHealthMonitor);
+
+            startupIndex.Should().BeGreaterThanOrEqualTo(0);
+            healthIndex.Should().BeGreaterThan(startupIndex);
+            sp.GetService<IOpenCodeServer>().Should().NotBeNull();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AgentDefaults.EnvOpenCodeStartServer, null);
+        }
+    }
+
+    [Fact]
+    public async Task OpenCodeStartServer_WorkItemMode_RegistersServerWithoutStartupService()
+    {
+        Environment.SetEnvironmentVariable(AgentDefaults.EnvOpenCodeStartServer, "true");
+        try
+        {
+            await using var sp = BuildContainer(workItemMode: true);
+
+            var hostedServices = sp.GetServices<IHostedService>().ToList();
+
+            hostedServices.OfType<OpenCodeServerStartupService>().Should().BeEmpty();
+            var openCodeServer = sp.GetService<IOpenCodeServer>();
+            openCodeServer.Should().NotBeNull();
+            var service = sp.GetRequiredService<WorkItemAgentService>();
+            service.Should().NotBeNull();
+            var field = typeof(WorkItemAgentService).GetField(
+                "_openCodeServer",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            field.Should().NotBeNull();
+            field!.GetValue(service).Should().BeSameAs(openCodeServer);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AgentDefaults.EnvOpenCodeStartServer, null);
+        }
+    }
+
+    [Fact]
+    public async Task OpenCodeStartServer_Disabled_RegistersNothing()
+    {
+        Environment.SetEnvironmentVariable(AgentDefaults.EnvOpenCodeStartServer, null);
+        try
+        {
+            await using var sp = BuildContainer(workItemMode: false, agentProviderType: "opencode");
+
+            sp.GetService<IOpenCodeServer>().Should().BeNull();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AgentDefaults.EnvOpenCodeStartServer, null);
         }
     }
 

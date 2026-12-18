@@ -2969,6 +2969,89 @@ public class RefactoringExecutorTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_FocusTests_ReportsTheTestGapDetector()
+    {
+        // Arrange — only Agent D (test gaps) runs when focus is Tests, and its findings file is reported.
+        var executor = CreateExecutor();
+        var job = new ConsolidationJobMessage
+        {
+            JobId = Guid.NewGuid().ToString(),
+            Type = ConsolidationRunType.RefactoringDetection,
+            TemplateId = "template-1",
+            ProviderConfigs = [],
+            PipelineConfiguration = new PipelineConfiguration { WorkspaceBaseDirectory = _tempDir },
+            RefactoringFocus = RefactoringScanFocus.Tests
+        };
+
+        _mockRepoProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Callback<WorkspacePath, CancellationToken>((path, _) =>
+            {
+                RefactoringTestWorkspace.WriteProposals(path, "[]");
+                File.WriteAllText(
+                    Path.Combine(path, AgentWorkspacePaths.RefactoringTestGapFindingsFilePath),
+                    """{"findings":[{},{},{}]}""");
+            })
+            .Returns(Task.CompletedTask);
+
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), null))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = ["Done."] });
+
+        // Act
+        var result = await executor.ExecuteAsync(
+            job, _mockRepoProvider.Object, null, _mockIssueProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.ScanOutcome.Should().NotBeNull();
+        var detectors = result.ScanOutcome!.Detectors;
+        detectors.Should().ContainSingle();
+        detectors[0].Name.Should().Be("Test gaps");
+        detectors[0].Succeeded.Should().BeTrue();
+        detectors[0].FindingCount.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_OnePhase1AgentFails_ItsPhase2aScorerDoesNotRun()
+    {
+        // Arrange — focus All with the structural Phase 1 agent failing.
+        var executor = CreateExecutor();
+        var job = CreateJob();
+
+        _mockRepoProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Callback<WorkspacePath, CancellationToken>((path, _) => RefactoringTestWorkspace.WriteProposals(path, "[]"))
+            .Returns(Task.CompletedTask);
+
+        var capturedPrompts = new System.Collections.Concurrent.ConcurrentBag<string>();
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, _, _) => capturedPrompts.Add(req.Prompt))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(
+                It.Is<AgentRequest>(r => r.Prompt.Contains("# Agent A: Structural Debt Detection")),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, _, _) => capturedPrompts.Add(req.Prompt))
+            .ReturnsAsync(new AgentResult { ExitCode = 1, OutputLines = [] });
+
+        // Act
+        await executor.ExecuteAsync(
+            job, _mockRepoProvider.Object, null, _mockIssueProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        capturedPrompts.Should().Contain(p => p.Contains("# Agent A: Structural Debt Detection"),
+            "the structural Phase 1 agent must have been dispatched so the negative assertion is meaningful");
+        capturedPrompts.Should().NotContain(p => p.Contains($"{Phase2aScoringPromptMarker} Structure"));
+        capturedPrompts.Where(p => p.Contains(Phase2aScoringPromptMarker)).Should().HaveCount(3,
+            "only the three surviving detectors' Phase 2a scorers run");
+        capturedPrompts.Should().ContainSingle(p => p.Contains($"{Phase2aScoringPromptMarker} Correctness"));
+        capturedPrompts.Should().ContainSingle(p => p.Contains($"{Phase2aScoringPromptMarker} Design"));
+        capturedPrompts.Should().ContainSingle(p => p.Contains($"{Phase2aScoringPromptMarker} Tests"));
+    }
+
+    [Fact]
     public async Task ExecuteAsync_FocusStructure_Phase0OmitsCoverageStep()
     {
         // Arrange — Phase 0 must skip the coverage step when focus is Structure (not All or Tests)
@@ -3455,7 +3538,7 @@ public class RefactoringExecutorTests : IDisposable
             .Callback<WorkspacePath, CancellationToken>((path, _) => RefactoringTestWorkspace.WriteProposals(path, "[]"))
             .Returns(Task.CompletedTask);
 
-        // Phase 0 (call 1) + Phase 1 × 4 (calls 2–5, one fails) + Phase 2a × 4 (calls 6–9) + Phase 2b (call 10).
+        // Phase 0 (call 1) + Phase 1 × 4 (calls 2–5, one fails) + Phase 2a × 3 (calls 6–8; the failed detector is not scored) + Phase 2b (call 9).
         // Phase 1 calls run via Task.WhenAll; SetupSequence is monitor-protected so concurrent
         // consumption is safe. The failure lands on one of calls 2–5 — not Phase 0 (awaited
         // first) or Phase 2a/2b (awaited after Task.WhenAll).
@@ -3467,7 +3550,6 @@ public class RefactoringExecutorTests : IDisposable
             .ReturnsAsync(new AgentResult { ExitCode = 1, OutputLines = [] })   // Phase 1 (fail)
             .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] })   // Phase 1 (success)
             .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] })   // Phase 1 (success)
-            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] })   // Phase 2a (success)
             .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] })   // Phase 2a (success)
             .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] })   // Phase 2a (success)
             .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] })   // Phase 2a (success)
@@ -3491,7 +3573,7 @@ public class RefactoringExecutorTests : IDisposable
         // Phase 2b was reached: the abort path (all Phase 1 failed) would produce only 5 calls
         _mockAgentProvider.Verify(
             p => p.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()),
-            Times.Exactly(10));
+            Times.Exactly(9));
     }
 
     // ── AC3: Issue context file write failure ─────────────────────────────────────────────────────
@@ -3776,8 +3858,8 @@ public class RefactoringExecutorTests : IDisposable
 
         var outcome = result.ScanOutcome!;
         // Three detectors are always returned, all Succeeded=false because all Phase 1 agents failed
-        outcome.Detectors.Should().HaveCount(3,
-            "ExecutePhasedRefactoringAsync always returns the three structural/correctness/design detectors");
+        outcome.Detectors.Should().HaveCount(4,
+            "one detector per dispatched Phase 1 agent");
         outcome.Detectors.All(d => !d.Succeeded).Should().BeTrue(
             "all detectors must be Succeeded=false when all Phase 1 agents fail");
         // Settings from the job must be present on the outcome
@@ -3936,8 +4018,8 @@ public class RefactoringExecutorTests : IDisposable
         outcome.DroppedProposals.Should().BeEmpty();
         outcome.UnfiledProposals.Should().BeEmpty();
 
-        // Three detectors, all succeeded (all agents return ExitCode=0)
-        outcome.Detectors.Should().HaveCount(3);
+        // Four detectors, all succeeded (all agents return ExitCode=0)
+        outcome.Detectors.Should().HaveCount(4);
         outcome.Detectors.All(d => d.Succeeded).Should().BeTrue();
         // Structural detector has 2 findings; others have no findings file → null
         outcome.Detectors[0].Name.Should().Be("Structural debt");
@@ -3946,6 +4028,8 @@ public class RefactoringExecutorTests : IDisposable
         outcome.Detectors[1].FindingCount.Should().BeNull();
         outcome.Detectors[2].Name.Should().Be("Design consistency");
         outcome.Detectors[2].FindingCount.Should().BeNull();
+        outcome.Detectors[3].Name.Should().Be("Test gaps");
+        outcome.Detectors[3].FindingCount.Should().BeNull();
 
         // Settings from job
         outcome.MaxIssues.Should().Be(job.PipelineConfiguration.MaxRefactoringProposals);
@@ -4151,17 +4235,12 @@ public class RefactoringExecutorTests : IDisposable
         capturedPrompts.Should().NotContain(p => p.Contains("Phase 2a scoring for Tests"),
             "Phase 2a test-gap agent must NOT run when focus is Structure");
 
-        // Assert — BuildDetectorOutcomesFromPhase1 correctly maps the single-element selected slice:
-        // structural detector succeeded (agent ran and passed), correctness/design not dispatched.
+        // Assert — Only the dispatched detector is reported.
         result.ScanOutcome.Should().NotBeNull();
         var detectors = result.ScanOutcome!.Detectors;
-        detectors.Should().HaveCount(3, "BuildDetectorOutcomesFromPhase1 always returns three detectors");
+        detectors.Should().ContainSingle();
         detectors[0].Name.Should().Be("Structural debt");
-        detectors[0].Succeeded.Should().BeTrue("structural agent ran successfully with focus=Structure");
-        detectors[1].Name.Should().Be("Correctness and hygiene");
-        detectors[1].Succeeded.Should().BeFalse("correctness agent was not dispatched with focus=Structure");
-        detectors[2].Name.Should().Be("Design consistency");
-        detectors[2].Succeeded.Should().BeFalse("design agent was not dispatched with focus=Structure");
+        detectors[0].Succeeded.Should().BeTrue();
     }
 
     /// <summary>

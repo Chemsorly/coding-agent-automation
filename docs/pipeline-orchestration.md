@@ -148,7 +148,7 @@ The workspace baseline's build and tests run next to the analysis (`AnalyzingCod
 | **PostingAnalysis** | Analysis comment posted to the GitHub issue |
 | **GeneratingCode** | Agent implements the changes. Also used during quality gate retries |
 | **CheckingDroppedIdentifiers** | Post-codegen verification that identifiers present in force-resolved conflict files were re-applied during code generation. Non-blocking — always continues regardless of outcome. |
-| **ReviewingCode** | Multi-agent code review: each review agent writes findings, then a fix agent addresses `[CRITICAL]` items. The acceptance criteria check runs next to the review agents when the provider supports parallel runs, and after them otherwise. After all review iterations complete, an AI-generated review summary and verdict (approve/request-changes) is produced and included in the PR body. If the last iteration's fix was for a non-compliant acceptance criterion, the check runs once more after it. |
+| **ReviewingCode** | Multi-agent code review: each review agent writes findings, then a fix agent addresses `[CRITICAL]` items. The acceptance criteria check runs next to the review agents when the provider supports parallel runs, and after them otherwise. After all review iterations complete, an AI-generated change summary and verdict (approve/request-changes) is produced. PR review runs post it with their findings; implementation runs keep it on the run only, and their PR body shows the acceptance-criteria table. If the last iteration's fix was for a non-compliant acceptance criterion, the check runs once more after it. |
 | **RunningQualityGates** | Build, tests, and external CI checks run |
 | **PreparingForPullRequest** | Agent cleans up the working directory (removes debug artifacts, unused code, formatting). Quality gates run one final time if the cleanup changed the commit or the working tree, or if that cannot be determined. Otherwise the earlier passing result stands. |
 | **FinalizingPullRequest** | PR created (normal or draft). Blacklisted file detection happens here. For a normal PR the agent then writes a structured PR description (non-fatal on failure) and the PR is marked ready for review last |
@@ -345,6 +345,7 @@ Each sweep:
 5. Otherwise, if the issue's latest work item Succeeded (its completion report was lost), swaps the label to that item's final label (for example `agent:next` after a conflict restart), else `agent:done`.
 6. Otherwise swaps the label to `agent:error`.
 7. Then scans open `agent:done`, `agent:error` and `agent:needs-refinement` issues and resolves any that carry a second status label (left behind by a label swap whose remove step failed) to one label, by `AgentLabels.DualLabelResolutionPrecedence`.
+8. Pull requests with `agent:in-progress` in the templates' repositories are checked the same way; their review work items are keyed by the repository.
 
 ### Error Handling
 

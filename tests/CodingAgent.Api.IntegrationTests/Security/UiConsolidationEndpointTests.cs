@@ -28,6 +28,9 @@ public sealed class UiConsolidationEndpointTests(ApiWebApplicationFactory factor
     private const string Template = "7a000000-0000-0000-0000-0000000000d1";
     private const string RepoProvider = "8b000000-0000-0000-0000-0000000000d1";
     private const string Profile = "9c000000-0000-0000-0000-0000000000d1";
+    private const string ScopedProject = "6f1c2a9e-0000-0000-0000-0000000000d2";
+    private const string ScopedTemplate = "7a000000-0000-0000-0000-0000000000d2";
+    private const string OtherProject = "6f1c2a9e-0000-0000-0000-0000000000d3";
     private static readonly string[] Labels = ["consolidation-ui-test"];
 
     private sealed class FixedToken(string token) : IUiAccessTokenSource
@@ -44,14 +47,18 @@ public sealed class UiConsolidationEndpointTests(ApiWebApplicationFactory factor
         return client;
     }
 
-    private async Task SeedAsync()
+    private Task SeedAsync() => SeedProjectAsync(Project, "Delta", Template, "delta-api");
+
+    private Task SeedScopedAsync() => SeedProjectAsync(ScopedProject, "Echo", ScopedTemplate, "echo-api");
+
+    private async Task SeedProjectAsync(string projectId, string projectName, string templateId, string templateName)
     {
         var projects = factory.Services.GetRequiredService<IProjectStore>();
-        await projects.SaveProjectAsync(new PipelineProject { Id = Project, Name = "Delta", MaxRefactoringProposals = 9 }, CancellationToken.None);
-        await projects.SaveTemplateAsync(Project, new PipelineJobTemplate
+        await projects.SaveProjectAsync(new PipelineProject { Id = projectId, Name = projectName, MaxRefactoringProposals = 9 }, CancellationToken.None);
+        await projects.SaveTemplateAsync(projectId, new PipelineJobTemplate
         {
-            Id = Template,
-            Name = "delta-api",
+            Id = templateId,
+            Name = templateName,
             IssueProviderId = "ip-delta",
             RepoProviderId = RepoProvider,
             BrainProviderId = "brain-delta",
@@ -121,6 +128,92 @@ public sealed class UiConsolidationEndpointTests(ApiWebApplicationFactory factor
         queued.Should().Be("Refactoring Detection queued — waiting for an idle agent.");
         (await again.Should().ThrowAsync<InvalidOperationException>())
             .WithMessage("Refactoring scan rejected for delta-api — already running*");
+    }
+
+    [Fact]
+    public async Task RefactoringScan_ProjectOperatorOfTheTemplatesProject_QueuesIt()
+    {
+        await SeedScopedAsync();
+
+        var queued = await Client(TestUserTokens.Scoped(ScopedProject, AccessRole.Operator))
+            .TriggerAsync(ConsolidationRunType.RefactoringDetection, ScopedTemplate, autoDispatch: false);
+
+        queued.Should().EndWith("queued — waiting for an idle agent.");
+    }
+
+    [Fact]
+    public async Task RefactoringScan_OperatorOfAnotherProject_IsNotFound()
+    {
+        await SeedScopedAsync();
+        var body = new UiConsolidationTriggerRequest(ConsolidationRunType.RefactoringDetection, ScopedTemplate, false);
+
+        (await Http(TestUserTokens.Scoped(OtherProject, AccessRole.Operator))
+                .PostAsJsonAsync("/api/ui/consolidation/runs", body))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task RefactoringScan_ProjectReader_IsForbidden()
+    {
+        var body = new UiConsolidationTriggerRequest(ConsolidationRunType.RefactoringDetection, ScopedTemplate, false);
+
+        (await Http(TestUserTokens.Scoped(ScopedProject, AccessRole.ReadOnly))
+                .PostAsJsonAsync("/api/ui/consolidation/runs", body))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task RefactoringScan_ReaderOfTemplatesProject_IsForbidden()
+    {
+        await SeedScopedAsync();
+        var body = new UiConsolidationTriggerRequest(ConsolidationRunType.RefactoringDetection, ScopedTemplate, false);
+        // Operator on another project passes AnyOperator, so the handler's DemandOperate on the
+        // template's project must refuse the read-only role there.
+        var operatorOfOtherReaderOfScoped = new AccessGrant(AccessRole.None,
+            new Dictionary<string, AccessRole>
+            {
+                [OtherProject] = AccessRole.Operator,
+                [ScopedProject] = AccessRole.ReadOnly,
+            }, []);
+
+        (await Http(operatorOfOtherReaderOfScoped).PostAsJsonAsync("/api/ui/consolidation/runs", body))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task BrainConsolidation_WithAProjectOwnedTemplate_IsForbiddenForProjectOperator()
+    {
+        await SeedScopedAsync();
+        var body = new UiConsolidationTriggerRequest(ConsolidationRunType.BrainConsolidation, ScopedTemplate, false);
+
+        (await Http(TestUserTokens.Scoped(ScopedProject, AccessRole.Operator))
+                .PostAsJsonAsync("/api/ui/consolidation/runs", body))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task RefactoringScan_ProjectOperator_WithoutATemplate_IsForbidden()
+    {
+        // Both null and empty template IDs fall back to the global-operator check.
+        var withoutTemplate = new UiConsolidationTriggerRequest(ConsolidationRunType.RefactoringDetection, null, false);
+        var withEmptyTemplate = new UiConsolidationTriggerRequest(ConsolidationRunType.RefactoringDetection, "", false);
+        var client = Http(TestUserTokens.Scoped(ScopedProject, AccessRole.Operator));
+
+        (await client.PostAsJsonAsync("/api/ui/consolidation/runs", withoutTemplate))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await client.PostAsJsonAsync("/api/ui/consolidation/runs", withEmptyTemplate))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task RefactoringScan_ProjectOperator_WithAnUnknownTemplate_IsForbidden()
+    {
+        var body = new UiConsolidationTriggerRequest(
+            ConsolidationRunType.RefactoringDetection, "7a000000-0000-0000-0000-0000000000ff", false);
+
+        (await Http(TestUserTokens.Scoped(ScopedProject, AccessRole.Operator))
+                .PostAsJsonAsync("/api/ui/consolidation/runs", body))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]

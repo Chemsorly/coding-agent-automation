@@ -357,7 +357,6 @@ database:
 workDistribution:
   # DispatchService settings
   dispatch:
-    intervalSeconds: 10
     rateLimitPerSecond: 10
     # Maximum lifetime (seconds) of a chat session K8s Job pod.
     # Sets activeDeadlineSeconds on chat session pods ONLY.
@@ -374,9 +373,8 @@ workDistribution:
     # The Blazor UI sends a heartbeat every 30s while the chat window is open; pods whose window
     # has been closed or crashed are cleaned up within this window. Default: 90s. Minimum: 10s.
     chatIdleTimeoutSeconds: 90
-  # ReconciliationService settings
+  # Work-item retention (read by the Pipeline API's retention sweep)
   reconciliation:
-    intervalSeconds: 30
     staleRetentionDays: 7
   # Spec 057: infrastructure ceiling for all agent pods together (pipeline runs, consolidation, triage and chats).
   # Settings → Agents → Capacity can set a lower limit, never a higher one. 0 = no limit.

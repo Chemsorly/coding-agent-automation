@@ -16,13 +16,15 @@ public static class BrainReviewRefusalReasons
     public const string PendingInvalid = "pending_invalid";
     public const string SummaryMissing = "summary_missing";
     public const string SummaryInvalid = "summary_invalid";
+    /// <summary>The validation itself failed (an exception), so the changes are unchecked and not pushed.</summary>
+    public const string ValidationError = "validation_error";
     public const string SkillFileChangedRemotely = BrainReviewPushRefusedException.SkillFileChangedRemotely;
 
     /// <summary>All valid refusal reasons.</summary>
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
         DisallowedPath, MissingMarker, OverBudget, InvalidLine, SharedLineContent,
-        Shrank, PendingInvalid, SummaryMissing, SummaryInvalid, SkillFileChangedRemotely
+        Shrank, PendingInvalid, SummaryMissing, SummaryInvalid, ValidationError, SkillFileChangedRemotely
     };
 
     /// <summary>Refusals the agent may fix in one repair round: format problems inside one skill file.</summary>

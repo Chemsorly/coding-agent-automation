@@ -1,4 +1,5 @@
 using CodingAgent.Infrastructure.Resilience;
+using CodingAgent.Agent.OpenCode;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
@@ -108,7 +109,8 @@ internal static class AgentWorkItemModeRegistration
                 Lifetime: sp.GetRequiredService<IHostApplicationLifetime>(),
                 Logger: logger,
                 ServiceProvider: sp,
-                ProviderFailureRecorder: sp.GetRequiredService<ProviderFailureRecorder>())));
+                ProviderFailureRecorder: sp.GetRequiredService<ProviderFailureRecorder>(),
+                OpenCodeServer: sp.GetService<IOpenCodeServer>())));
         services.AddHostedService(sp => sp.GetRequiredService<WorkItemAgentService>());
         services.AddSingleton<IAgentService>(sp => sp.GetRequiredService<WorkItemAgentService>());
 
