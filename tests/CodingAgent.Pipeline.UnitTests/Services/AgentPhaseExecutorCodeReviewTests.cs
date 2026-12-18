@@ -2519,6 +2519,133 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ScopedReview_AppendsScopeSection()
+    {
+        var context = BuildContext() with { ReviewScope = new ReviewScope("abc") };
+
+        var requests = await CaptureRequestsAsync(context, "", "Correctness");
+
+        requests[0].Prompt.Should().Contain("## Scope: changes since the earlier review");
+    }
+
+    [Fact]
+    public async Task UnscopedReview_PromptUnchanged()
+    {
+        var requests = await CaptureRequestsAsync(BuildContext(), "", "Correctness");
+
+        requests.Should().NotContain(r => r.Prompt.Contains("## Scope: changes since the earlier review"));
+    }
+
+    [Fact]
+    public async Task ScopedWarningsRound_FixPromptHasNoNoteRule()
+    {
+        var context = BuildContext() with { ReviewScope = new ReviewScope("abc") };
+
+        var requests = await CaptureRequestsAsync(context, "[WARNING] Minor style issue", "Correctness");
+
+        var warningsFixRequest = requests.Should()
+            .ContainSingle(r => r.Prompt.Contains("add no comment")).Subject;
+        warningsFixRequest.Prompt.Should().NotContain("NOTE [WARNING]");
+    }
+
+    [Fact]
+    public Task ImplementationRun_RecordsReviewedTree() =>
+        RunReviewInGitWorkspaceAsync(
+            "test-run-tree", "Test Issue", PipelineRunType.Implementation, fixPrompt: null, exitCode: 0, onAgentCall: null,
+            verify: (_, run, _) =>
+            {
+                run.ReviewedTreeSha.Should().NotBeNull();
+                run.ReviewedTreeSha!.Length.Should().Be(40);
+                run.ReviewedTreeSha.All(Uri.IsHexDigit).Should().BeTrue();
+                return Task.CompletedTask;
+            });
+
+    [Fact]
+    public Task ReviewRun_DoesNotRecordReviewedTree() =>
+        RunReviewInGitWorkspaceAsync(
+            "test-run-tree-pr", "Test PR", PipelineRunType.Review, fixPrompt: null, exitCode: 0, onAgentCall: null,
+            verify: (_, run, _) =>
+            {
+                run.ReviewedTreeSha.Should().BeNull();
+                return Task.CompletedTask;
+            });
+
+    [Fact]
+    public Task ImplementationRun_AllReviewersFailed_DoesNotRecordReviewedTree() =>
+        RunReviewInGitWorkspaceAsync(
+            "test-run-tree-failed", "Test Issue", PipelineRunType.Implementation, fixPrompt: null, exitCode: 1, onAgentCall: null,
+            verify: (_, run, _) =>
+            {
+                run.CodeReviewAllAgentsFailed.Should().BeTrue();
+                run.ReviewedTreeSha.Should().BeNull();
+                return Task.CompletedTask;
+            });
+
+    [Fact]
+    public Task ImplementationRun_RecordsReviewedTreeAfterReviewFix() =>
+        RunReviewInGitWorkspaceAsync(
+            "test-run-tree-after-fix", "Test Issue", PipelineRunType.Implementation,
+            fixPrompt: "Fix the critical issues", exitCode: 0,
+            onAgentCall: (gitWorkspace, callCount) =>
+            {
+                if (callCount == 1)
+                    WriteFindingsFileAt(gitWorkspace, "Correctness", "[CRITICAL] Wrong line");
+                else if (callCount == 2)
+                    File.WriteAllText(Path.Combine(gitWorkspace, "README.md"), "fixed by review\n");
+            },
+            verify: async (gitWorkspace, run, preFixTree) =>
+            {
+                var postFixTree = await ReviewSnapshot.CaptureAsync(gitWorkspace, _mockLogger.Object, CancellationToken.None);
+                run.ReviewedTreeSha.Should().Be(postFixTree);
+                run.ReviewedTreeSha.Should().NotBe(preFixTree);
+            });
+
+    private async Task RunReviewInGitWorkspaceAsync(
+        string runId,
+        string issueTitle,
+        PipelineRunType runType,
+        string? fixPrompt,
+        int exitCode,
+        Action<string, int>? onAgentCall,
+        Func<string, PipelineRun, string?, Task> verify)
+    {
+        var gitWorkspace = Path.Combine(Path.GetTempPath(), $"test-review-tree-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(gitWorkspace);
+        try
+        {
+            InitGitRepo(gitWorkspace);
+            var preFixTree = await ReviewSnapshot.CaptureAsync(gitWorkspace, _mockLogger.Object, CancellationToken.None);
+            var run = new PipelineRun
+            {
+                RunId = runId,
+                IssueIdentifier = "42",
+                IssueTitle = issueTitle,
+                IssueProviderConfigId = "ip-1",
+                RepoProviderConfigId = "rp-1",
+                WorkspacePath = gitWorkspace,
+                RunType = runType
+            };
+            var config = _config with { CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = fixPrompt } };
+            var callCount = 0;
+            _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+                .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+                {
+                    callCount++;
+                    onAgentCall?.Invoke(gitWorkspace, callCount);
+                })
+                .ReturnsAsync(() => new AgentResult { ExitCode = exitCode, OutputLines = Array.Empty<string>() });
+
+            await _executor.ExecuteCodeReviewAsync(BuildContext(config) with { Run = run }, CancellationToken.None, CreateReviewers("Correctness"));
+
+            await verify(gitWorkspace, run, preFixTree);
+        }
+        finally
+        {
+            try { Directory.Delete(gitWorkspace, recursive: true); } catch { }
+        }
+    }
+
     private static void WriteFindingsFileAt(string workspace, string agentName, string content)
     {
         var relativePath = AgentWorkspacePaths.GetReviewFindingsFilePath(agentName);

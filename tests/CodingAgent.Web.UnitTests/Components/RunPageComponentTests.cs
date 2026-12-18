@@ -49,7 +49,10 @@ public class RunPageComponentTests : BunitContext
     /// Overload accepting a pre-configured run client mock, used by re-dispatch tests that
     /// set up and assert on RedispatchAsync.
     /// </summary>
-    private void RegisterServices(PipelineRunSummary summary, Mock<CodingAgent.Web.Ui.IUiRunClient> mockRunHistory)
+    private void RegisterServices(
+        PipelineRunSummary summary,
+        Mock<CodingAgent.Web.Ui.IUiRunClient> mockRunHistory,
+        Action<Mock<IUiHubConnection>>? configureHub = null)
     {
         var mockHub = new Mock<IUiHubConnection>();
         mockHub.Setup(h => h.State).Returns(HubConnectionState.Disconnected);
@@ -59,6 +62,7 @@ public class RunPageComponentTests : BunitContext
         mockHub.Setup(h => h.On<It.IsAnyType, It.IsAnyType, It.IsAnyType>(It.IsAny<string>(), It.IsAny<Action<It.IsAnyType, It.IsAnyType, It.IsAnyType>>()))
             .Returns(Mock.Of<IDisposable>());
         mockHub.Setup(h => h.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        configureHub?.Invoke(mockHub);
 
         mockRunHistory
             .Setup(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
@@ -1226,6 +1230,118 @@ public class RunPageComponentTests : BunitContext
 
         Assert.NotEmpty(cut.FindAll("[data-testid='diagnosis-card']"));
         Assert.Equal("Configuration", cut.Find("[data-testid='diagnosis-verdict']").TextContent.Trim());
+    }
+
+    /// <summary>
+    /// Issue #4666: a project-scoped user cannot ask for an unscoped run list (403), so the diagnosis
+    /// history query must ask for the run's own project.
+    /// </summary>
+    [Fact]
+    public void Diagnosis_ProjectScopedUser_AsksForTheRunsProject()
+    {
+        Services.AddTestAccess(TestAccess.Scoped((AccessProjectP, AccessRole.ReadOnly)));
+        var summary = FailedImplementationRun(AccessProjectP);
+        var mockRunClient = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        mockRunClient
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary> { Items = [], Page = 1, PageSize = 100, HasMore = false });
+        RegisterServices(summary, mockRunClient);
+
+        Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        mockRunClient.Verify(c => c.GetRunHistoryAsync(
+            It.Is<RunHistoryQuery>(q => q.FinalStep == PipelineStep.Failed && q.ProjectId == AccessProjectP),
+            It.IsAny<CancellationToken>()), Times.AtLeastOnce());
+    }
+
+    /// <summary>
+    /// Issue #4666: a global reader keeps the unscoped query so a platform incident crosses projects.
+    /// </summary>
+    [Fact]
+    public void Diagnosis_GlobalReader_AsksForAllProjects()
+    {
+        Services.AddTestAccess(TestAccess.Global(AccessRole.ReadOnly));
+        var summary = FailedImplementationRun(AccessProjectP);
+        var mockRunClient = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        mockRunClient
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary> { Items = [], Page = 1, PageSize = 100, HasMore = false });
+        RegisterServices(summary, mockRunClient);
+
+        Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        mockRunClient.Verify(c => c.GetRunHistoryAsync(
+            It.Is<RunHistoryQuery>(q => q.FinalStep == PipelineStep.Failed && q.ProjectId == null),
+            It.IsAny<CancellationToken>()), Times.AtLeastOnce());
+    }
+
+    /// <summary>
+    /// Issue #4666 (review follow-up): the live-completion reload path must also scope the diagnosis
+    /// history query to the run's project for a project-scoped user.
+    /// </summary>
+    [Fact]
+    public async Task Diagnosis_ProjectScopedUser_LiveCompletion_AsksForTheRunsProject()
+    {
+        Services.AddTestAccess(TestAccess.Scoped((AccessProjectP, AccessRole.ReadOnly)));
+        var failed = FailedImplementationRun(AccessProjectP);
+        var active = new PipelineRunSummary
+        {
+            RunId = failed.RunId,
+            IssueIdentifier = failed.IssueIdentifier,
+            IssueTitle = failed.IssueTitle,
+            FinalStep = PipelineStep.AnalyzingCode,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = failed.StartedAtOffset,
+            CompletedAtOffset = null,
+            IssueProviderConfigId = "ip-1",
+            RepoProviderConfigId = "rp-1",
+            ProjectId = AccessProjectP,
+        };
+        var mockRunClient = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        mockRunClient
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary> { Items = [], Page = 1, PageSize = 100, HasMore = false });
+        Action<string, JobCompletionPayload>? completedHandler = null;
+        RegisterServices(failed, mockRunClient, hub =>
+        {
+            hub.Setup(h => h.InvokeAsync(It.IsAny<string>(), It.IsAny<object?>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            hub.Setup(h => h.On<string, JobCompletionPayload>(
+                    HubMethodNames.OnRunCompleted, It.IsAny<Action<string, JobCompletionPayload>>()))
+                .Callback<string, Action<string, JobCompletionPayload>>((_, handler) => completedHandler = handler)
+                .Returns(Mock.Of<IDisposable>());
+        });
+        mockRunClient
+            .SetupSequence(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CodingAgent.Contracts.Ui.UiRunDetail(active, new CodingAgent.Contracts.Ui.UiRunAgent(null, null, null)))
+            .ReturnsAsync(new CodingAgent.Contracts.Ui.UiRunDetail(failed, new CodingAgent.Contracts.Ui.UiRunAgent(null, null, null)));
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, failed.RunId));
+
+        cut.WaitForAssertion(
+            () =>
+            {
+                Assert.Equal("true", cut.Find("[data-hub-subscribed]").GetAttribute("data-hub-subscribed"));
+                Assert.NotNull(completedHandler);
+            },
+            timeout: TimeSpan.FromSeconds(5));
+
+        await cut.InvokeAsync(() => completedHandler!(failed.RunId, new JobCompletionPayload
+        {
+            FinalStep = PipelineStep.Failed,
+            CompletedAt = DateTimeOffset.UtcNow,
+        }));
+
+        cut.WaitForAssertion(
+            () => mockRunClient.Verify(
+                c => c.GetRunHistoryAsync(
+                    It.Is<RunHistoryQuery>(q => q.FinalStep == PipelineStep.Failed && q.ProjectId == AccessProjectP),
+                    It.IsAny<CancellationToken>()),
+                Times.Once()),
+            timeout: TimeSpan.FromSeconds(5));
+        mockRunClient.Verify(
+            c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()),
+            Times.Once());
     }
 
     /// <summary>

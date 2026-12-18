@@ -9,10 +9,11 @@ namespace CodingAgent.Pipeline.Services;
 /// </summary>
 public static class CostFormatter
 {
-    /// <summary>Formats a cost value as "$0.03" or returns "—" if null/zero.</summary>
+    /// <summary>Formats a cost value as "$0.03", "&lt;$0.01" for a positive cost below half a cent, or "—" if null/zero.</summary>
     public static string FormatCost(decimal? cost)
     {
         if (cost is null or <= 0m) return "—";
+        if (cost.Value < 0.005m) return "<$0.01";
         return string.Create(CultureInfo.InvariantCulture, $"${cost.Value:F2}");
     }
 

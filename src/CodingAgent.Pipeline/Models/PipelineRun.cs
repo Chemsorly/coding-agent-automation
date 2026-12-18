@@ -147,6 +147,12 @@ public sealed partial class PipelineRun
     /// <summary>Total code review iterations configured for this run.</summary>
     public int CodeReviewIterationsTotal { get; set; }
 
+    /// <summary>
+    /// Git tree of the working tree when the code review step ended (implementation runs only); null when the review
+    /// did not run, every reviewer failed, or the snapshot failed. Worker-only, not stored in Redis.
+    /// </summary>
+    public string? ReviewedTreeSha { get; set; }
+
     private int _codeReviewCriticalCount;
     private int _codeReviewWarningCount;
     private int _codeReviewSuggestionCount;
