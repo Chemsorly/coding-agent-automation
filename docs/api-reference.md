@@ -23,6 +23,8 @@ The API has two surfaces, and each accepts one kind of credential:
 
 An endpoint without a declared policy is denied (`401` without credentials, `403` with an API key). Only `/healthz` and `/readyz` are anonymous.
 
+`GET /api/status/summary` takes no bearer token: it accepts only the read-only status key in the `X-Status-Key` header (Helm `secrets.statusApiKey`; see [Observability](observability.md#status-summary-for-external-dashboards)).
+
 Endpoints requiring the `AgentApiKey` policy accept credentials via two methods:
 
 ### Bearer Token (HTTP Header)
@@ -829,16 +831,35 @@ Kubernetes readiness probe. Returns 200 if ready to accept traffic, 503 during g
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| POST | `/api/work-items` | OperatorApiKey | Queue a work item (its route is resolved when it is dispatched) |
-| POST | `/api/work-items/{id}/dispatch` | OperatorApiKey | Start a pending work item |
+| POST | `/api/work-items` | AgentApiKey or OperatorApiKey | Queue a work item (its route is resolved when it is dispatched) |
+| POST | `/api/work-items/{id}/dispatch` | AgentApiKey or OperatorApiKey | Start a pending work item |
 | GET | `/api/work-items/{id}/assignment` | AgentApiKey | Fetch job assignment |
 | POST | `/api/work-items/{id}/status` | AgentApiKey | Report status transition |
-| POST | `/api/work-items/{id}/priority` | OperatorApiKey | Set dispatch priority weight (Pending items only) |
-| GET | `/api/work-items/active` | OperatorApiKey | List Dispatched and Running work items older than a threshold |
-| GET | `/api/work-items/latest-outcome` | OperatorApiKey | Status and final label of an issue's latest work item (orphaned-label recovery) |
+| GET | `/api/work-items/{id}/status` | AgentApiKey or OperatorApiKey | Current status of a work item (KubernetesWorkDistributor job status check and Job Controller reconciliation) |
+| POST | `/api/work-items/{id}/priority` | AgentApiKey or OperatorApiKey | Set dispatch priority weight (Pending items only) |
+| GET | `/api/work-items/pending` | AgentApiKey or OperatorApiKey | List Pending work items in dispatch order (Scheduler dispatch loop) |
+| GET | `/api/work-items/active` | AgentApiKey or OperatorApiKey | List Dispatched and Running work items older than a threshold |
+| GET | `/api/work-items/active-identifiers` | AgentApiKey or OperatorApiKey | Active or recently terminated issue/provider pairs for dispatch deduplication |
+| GET | `/api/work-items/latest-outcome` | AgentApiKey or OperatorApiKey | Status and final label of an issue's latest work item (orphaned-label recovery) |
+| GET | `/api/work-items/is-distributed` | AgentApiKey or OperatorApiKey | Whether an issue has a queued or running work item (Scheduler dedup and orphan sweep) |
+| GET | `/api/work-items/staleness` | AgentApiKey or OperatorApiKey | Whether an issue has had an agent error since a time, and its last successful completion |
+| GET | `/api/work-items/counts-by-status` | AgentApiKey or OperatorApiKey | Work item counts by status and agent selector, plus the oldest Pending timestamp (Scheduler Prometheus gauges) |
+| GET | `/api/work-items/active-decomposition-count` | AgentApiKey or OperatorApiKey | Count of active decomposition work items (Scheduler concurrency limit) |
 | GET, POST, PUT | `/api/ui/triages/…` | User token; read or operator on the triage's project | [Triage endpoints](#triage-endpoints): list, read, preview, start, re-run, edit drafts, create issues, dismiss |
 | GET | `/api/config/export` | OperatorApiKey | Download config bundle |
 | POST | `/api/config/import` | OperatorApiKey | Upload config bundle (destructive) |
+| GET | `/api/config/pipeline` | OperatorApiKey | The stored pipeline configuration (Scheduler config read) |
+| GET | `/api/config/projects` | OperatorApiKey | All projects with their templates joined in (Scheduler config read) |
+| GET | `/api/config/provider-configs` | OperatorApiKey | Provider configs of a kind, secrets redacted unless `includeSecrets` is requested (Scheduler and dispatch config read) |
+| GET | `/api/config/quality-gate-configs` | OperatorApiKey | Quality gate configurations (Scheduler config read) |
+| GET | `/api/config/reviewer-configs` | OperatorApiKey | Reviewer configurations (Scheduler config read) |
+| GET | `/api/config/templates` | OperatorApiKey | All pipeline job templates (Scheduler config read) |
+| GET | `/api/feedback-comment-outbox/pending` | OperatorApiKey | Pending feedback-comment outbox entries (Scheduler delivery relay) |
+| POST | `/api/feedback-comment-outbox/{id}/complete` | OperatorApiKey | Mark a feedback-comment outbox entry complete (Scheduler delivery relay) |
+| POST | `/api/feedback-comment-outbox/{id}/fail` | OperatorApiKey | Record a feedback-comment delivery failure (Scheduler delivery relay) |
+| GET | `/api/pipeline-runs/` | OperatorApiKey | Paginated run history, optionally merged with in-flight active runs (orchestrator and monitoring page) |
+| POST | `/api/pipeline-runs/` | OperatorApiKey | Persist a completed run summary sent by the orchestrator (idempotent) |
+| GET | `/api/pipeline-runs/active-branches` | OperatorApiKey | Branch names of active pipeline runs (Scheduler housekeeping guard) |
 | GET | `/api/export/runs.json` | OperatorApiKey | Download run history |
 | GET | `/api/ui/me` | User token | The signed-in user and their roles |
 | GET | `/api/ui/health` | User token | Database and Redis state for the sidebar |
@@ -858,6 +879,8 @@ Kubernetes readiness probe. Returns 200 if ready to accept traffic, 503 during g
 | GET | `/api/ui/agent-credentials` | User token, any role | Agent credentials and their pauses |
 | POST | `/api/ui/agent-credentials/{credential}/pause`, `/resume` | User token, global operator | Pause or resume an agent credential |
 | PUT | `/api/ui/agent-credentials/usage-thresholds` | User token, global admin | Usage thresholds of the Claude subscription |
+| GET | `/api/agents/` | OperatorApiKey | Every registered agent, enriched with issue/run/PR context from its active run (Scheduler gauges read it) |
+| GET | `/api/agents/credential-pool` | OperatorApiKey | Kiro credential pool snapshot: configured, available and claimed PVCs (Scheduler gauges read it) |
 | GET | `/api/agents/capacity` | OperatorApiKey | Running agents and the limits that apply, in total and per job template; the Scheduler's agent gauges read it |
 | GET | `/api/agents/credentials` | OperatorApiKey | Each agent credential in use and whether it is paused; the Scheduler's credential gauge reads it |
 | GET, POST | `/api/ui/chat/options`, `/api/ui/chat` | User token, operator of the chosen project (global operator without one) | Launchable chat profiles; launch a chat pod |
@@ -867,6 +890,8 @@ Kubernetes readiness probe. Returns 200 if ready to accept traffic, 503 during g
 | GET | `/api/ui/loop/status` | User token | Pipeline loop status (template entries filtered for scoped users) |
 | POST | `/api/ui/loop/start`, `/stop`, `/resume` | User token, global operator | Ask the Scheduler leader to start, stop or resume the loop |
 | PUT | `/api/scheduler/loop-status` | OperatorApiKey | The Scheduler leader pushes the loop status |
+| POST | `/api/scheduler/maintenance/retention-sweep` | OperatorApiKey | Run the database retention sweep (Scheduler hourly trigger, leader-gated) |
+| GET | `/api/status/summary` | Status key (X-Status-Key) | Aggregate queued, in-flight and 24-hour succeeded/failed work item counts (external dashboards; only exists when `secrets.statusApiKey` is set) |
 | GET/PUT/POST/DELETE | `/api/ui/settings/**` | User token, admin (four routes: admin on the project) | Settings (secrets masked; export unredacted) |
 | GET | `/healthz` | Anonymous | Liveness probe |
 | GET | `/readyz` | Anonymous | Readiness probe |
