@@ -21,11 +21,11 @@ public class PipelineFormattingComplianceTests
         };
 
         var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
-            {
-                IssueReference = "#42",
-                IssueTitle = "Test Issue",
-                ComplianceReport = report,
-            });
+        {
+            IssueReference = "#42",
+            IssueTitle = "Test Issue",
+            ComplianceReport = report,
+        });
 
         body.Should().Contain("## Acceptance Criteria Compliance");
         body.Should().Contain("| ✅ | REST endpoint works | Implemented in Controller.cs |");
@@ -40,12 +40,12 @@ public class PipelineFormattingComplianceTests
         var report = CreateThreeCriterionReport();
 
         var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
-            {
-                IssueReference = "#42",
-                IssueTitle = "Test Issue",
-                ComplianceReport = report,
-                QualityGateFixAttempts = 2,
-            });
+        {
+            IssueReference = "#42",
+            IssueTitle = "Test Issue",
+            ComplianceReport = report,
+            QualityGateFixAttempts = 2,
+        });
 
         body.Should().Contain("before the quality-gate fixes (2 attempt(s))");
         var noteIndex = body.IndexOf("before the quality-gate fixes", StringComparison.Ordinal);
@@ -59,12 +59,12 @@ public class PipelineFormattingComplianceTests
         var report = CreateThreeCriterionReport();
 
         var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
-            {
-                IssueReference = "#42",
-                IssueTitle = "Test Issue",
-                ComplianceReport = report,
-                QualityGateFixAttempts = 0,
-            });
+        {
+            IssueReference = "#42",
+            IssueTitle = "Test Issue",
+            ComplianceReport = report,
+            QualityGateFixAttempts = 0,
+        });
 
         body.Should().Contain("## Acceptance Criteria Compliance");
         body.Should().NotContain("before the quality-gate fixes");
@@ -74,12 +74,12 @@ public class PipelineFormattingComplianceTests
     public void GeneratePrBody_FixAttemptsButNoReport_HasNoNote()
     {
         var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
-            {
-                IssueReference = "#42",
-                IssueTitle = "Test Issue",
-                ComplianceReport = null,
-                QualityGateFixAttempts = 1,
-            });
+        {
+            IssueReference = "#42",
+            IssueTitle = "Test Issue",
+            ComplianceReport = null,
+            QualityGateFixAttempts = 1,
+        });
 
         body.Should().NotContain("before the quality-gate fixes");
         body.Should().NotContain("Acceptance Criteria Compliance");
@@ -100,10 +100,10 @@ public class PipelineFormattingComplianceTests
     public void GeneratePrBody_NullReport_NoComplianceSection()
     {
         var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
-            {
-                IssueReference = "#42",
-                IssueTitle = "Test Issue",
-            });
+        {
+            IssueReference = "#42",
+            IssueTitle = "Test Issue",
+        });
 
         body.Should().NotContain("Acceptance Criteria Compliance");
     }
@@ -118,11 +118,11 @@ public class PipelineFormattingComplianceTests
         };
 
         var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
-            {
-                IssueReference = "#42",
-                IssueTitle = "Test Issue",
-                ComplianceReport = report,
-            });
+        {
+            IssueReference = "#42",
+            IssueTitle = "Test Issue",
+            ComplianceReport = report,
+        });
 
         body.Should().NotContain("Acceptance Criteria Compliance");
     }
