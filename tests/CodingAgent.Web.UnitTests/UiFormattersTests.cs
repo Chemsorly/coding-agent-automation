@@ -126,6 +126,63 @@ public class UiFormattersTests
         UiFormatters.FormatConsolidationType(type).Should().Be(expected);
     }
 
+    private static PipelineRunSummary RunSummary(
+        string issueIdentifier,
+        string issueTitle,
+        PipelineRunType runType = PipelineRunType.Implementation,
+        ConsolidationRunType? consolidationType = null,
+        string? consolidationTemplateName = null) => new()
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = issueIdentifier,
+            IssueTitle = issueTitle,
+            RunType = runType,
+            ConsolidationType = consolidationType,
+            ConsolidationTemplateName = consolidationTemplateName,
+            FinalStep = PipelineStep.Completed,
+            StartedAtOffset = DateTimeOffset.UtcNow,
+        };
+
+    [Fact]
+    public void FormatRunTitle_ConsolidationRun_ShowsKindAndTemplate()
+    {
+        var run = RunSummary(
+            "consolidation:brain:x",
+            "Brain Consolidation",
+            PipelineRunType.Consolidation,
+            ConsolidationRunType.BrainConsolidation,
+            "api");
+
+        UiFormatters.FormatRunTitle(run).Should().Be("Brain consolidation · api");
+    }
+
+    [Fact]
+    public void FormatRunTitle_OperatorTriage_ShowsOnlyTheTitle()
+    {
+        var run = RunSummary(
+            TriageConstants.IssueIdentifierFor(Guid.NewGuid()),
+            "Login fails",
+            PipelineRunType.Triage);
+
+        UiFormatters.FormatRunTitle(run).Should().Be("Login fails");
+    }
+
+    [Fact]
+    public void FormatRunTitle_ReviewRun_PrefixesPr()
+    {
+        var run = RunSummary("12", "Bump deps", PipelineRunType.Review);
+
+        UiFormatters.FormatRunTitle(run).Should().Be("PR #12 Bump deps");
+    }
+
+    [Fact]
+    public void FormatRunTitle_ImplementationRun_ShowsNumberAndTitle()
+    {
+        var run = RunSummary("42", "Fix login");
+
+        UiFormatters.FormatRunTitle(run).Should().Be("#42 Fix login");
+    }
+
     // ── StripMarkdown tests (AC6: drawer preview renders plain text) ──────────
 
     [Fact]
