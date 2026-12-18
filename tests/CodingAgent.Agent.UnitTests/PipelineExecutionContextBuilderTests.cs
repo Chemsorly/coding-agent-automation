@@ -1114,7 +1114,7 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
     {
         var injected = new List<KeyValuePair<string, string>>
         {
-            new("API_TOKEN", "canary-injected-7f3a")
+            new("API_TOKEN", "canary-injected-data")
         };
         var mcpServers = new List<McpServerConfig>
         {
@@ -1130,7 +1130,7 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
 
         var secrets = PipelineExecutionContextBuilder.RunOutputSecrets(injected, mcpServers);
 
-        secrets.Values.Should().Contain("canary-injected-7f3a");
+        secrets.Values.Should().Contain("canary-injected-data");
         secrets.Values.Should().Contain("canary-mcp-9c1d");
     }
 
@@ -1138,7 +1138,7 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
     public async Task CreateStepContext_RewriteBrainInbox_MasksInboxWithInjectedAndMcpSecrets()
     {
         SetupReporterFactory();
-        const string injectedCanary = "canary-injected-7f3a";
+        const string injectedCanary = "canary-injected-data";
         const string mcpCanary = "canary-mcp-9c1d";
 
         string? capturedText = null;
@@ -1213,7 +1213,7 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
     public async Task CreateStepContext_CreatePullRequest_MasksPrBodyWithInjectedAndMcpSecrets()
     {
         SetupReporterFactory();
-        const string injectedCanary = "canary-injected-7f3a";
+        const string injectedCanary = "canary-injected-data";
         const string mcpCanary = "canary-mcp-9c1d";
 
         var mockRepo = new Mock<IRepositoryProvider>();
