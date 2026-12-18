@@ -11,6 +11,9 @@ public partial class QualityGateExecutor
     /// <summary>Maximum consecutive transient provider errors before the retry loop is aborted.</summary>
     private const int MaxConsecutiveTransientRetries = 10;
 
+    /// <summary>Consecutive empty fix-agent answers (exit 0, no tokens, no output) before the retry loop is aborted.</summary>
+    private const int MaxConsecutiveSessionRestarts = 3;
+
     private const int MaxCiRerunsPerLoop = 2;
 
     internal sealed class CiRerunState
@@ -459,6 +462,7 @@ public partial class QualityGateExecutor
         var report = initialReport;
 
         var consecutiveTransientRetries = 0;
+        var consecutiveSessionRestarts = 0;
         var endedByProviderFailure = false;
 
         var attemptFailures = new List<string>();
@@ -533,6 +537,12 @@ public partial class QualityGateExecutor
             var after = await TryFingerprintAsync(context, ct);
             BrainEvidenceRecorder.RecordFixFingerprints(run, before, after);
             consecutiveTransientRetries = decision.ConsecutiveTransientRetries;
+            consecutiveSessionRestarts = decision.IsSessionRestart ? consecutiveSessionRestarts + 1 : 0;
+            if (HasHitEmptyAnswerCap(run, callbacks, consecutiveSessionRestarts))
+            {
+                endedByProviderFailure = true;
+                break;
+            }
 
             if (decision.ShouldContinue) continue;
             if (decision.ShouldBreak)
@@ -558,6 +568,18 @@ public partial class QualityGateExecutor
         }
 
         return (report, endedByProviderFailure);
+    }
+
+    private bool HasHitEmptyAnswerCap(PipelineRun run, IPipelineCallbacks callbacks, int consecutiveSessionRestarts)
+    {
+        if (consecutiveSessionRestarts < MaxConsecutiveSessionRestarts)
+            return false;
+
+        _logger.Warning(
+            "Pipeline {RunId} retry {RetryCount}: the fix agent returned {Count} empty answers in a row, breaking retry loop",
+            run.RunId, run.RetryCount, consecutiveSessionRestarts);
+        callbacks.EmitOutputLine($"❌ The fix agent returned {consecutiveSessionRestarts} empty answers in a row — stopping the retries");
+        return true;
     }
 
     /// <summary>
@@ -750,13 +772,8 @@ public partial class QualityGateExecutor
     /// Handles a <see cref="RetryOutcome.RestartSession"/> iteration. Clears
     /// <c>run.CodegenSessionId</c> and continues the loop without running QG validation.
     /// Does not consume a retry-budget slot (<c>RetryCountDelta: 0</c>).
+    /// Consecutive empty answers are capped by <see cref="MaxConsecutiveSessionRestarts"/> in <see cref="RunRetryLoopAsync"/>.
     /// </summary>
-    /// <remarks>
-    /// RestartSession does not increment <c>run.RetryCount</c> and has no dedicated cap.
-    /// If the fix agent repeatedly returns zero tokens, the outer while loop never advances
-    /// <c>run.RetryCount</c> and runs indefinitely (until cancellation). A future improvement
-    /// could add a consecutive RestartSession cap analogous to <c>MaxConsecutiveTransientRetries</c>.
-    /// </remarks>
     private Task<RetryDecision> HandleSessionRestartAsync(PipelineRun run, int consecutiveTransientRetries)
     {
         _logger.Warning(
@@ -768,7 +785,8 @@ public partial class QualityGateExecutor
             ShouldBreak: false,
             ShouldContinue: true,
             ConsecutiveTransientRetries: consecutiveTransientRetries,
-            RetryCountDelta: 0));
+            RetryCountDelta: 0,
+            IsSessionRestart: true));
     }
 
     /// <summary>
@@ -836,6 +854,7 @@ public partial class QualityGateExecutor
 
         run.LatestQualityReport = report;
         run.QualityGateHistory.Enqueue(report);
+        callbacks.ReportQualityGateResult(report);
         callbacks.EmitOutputLine(PipelineFormatting.FormatQualityGateSummary(report));
 
         // Brain v2 evidence recording (spec 054, req 4)

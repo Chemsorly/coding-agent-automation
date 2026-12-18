@@ -165,7 +165,8 @@ internal static class RepositoryGitOperations
         var universalHardcoded = new[]
         {
             AgentWorkspacePaths.MetadataDirectory, AgentWorkspacePaths.BrainDirectory,
-            AgentWorkspacePaths.KiroSteeringProjectFilePath, AgentWorkspacePaths.KiroSteeringRepoFilePath
+            AgentWorkspacePaths.KiroSteeringProjectFilePath, AgentWorkspacePaths.KiroSteeringRepoFilePath,
+            AgentWorkspacePaths.KiroSteeringBrainFilePath
         };
 
         var unstaged = UnstageBlacklistedPaths(repo, universalHardcoded, pipelineInjectedPaths, blacklistedPaths);

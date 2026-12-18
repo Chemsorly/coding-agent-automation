@@ -139,6 +139,8 @@ spec:
             # ORCHESTRATOR_URL handed to the model-fetch agent pods dispatched
             # from this process. Must be the Pipeline API, not the web service.
             {{- include "coding-agent-automation.workDistributionEnv" . | nindent 12 }}
+            - name: WorkDistribution__Reconciliation__StaleRetentionDays
+              value: {{ .Values.workDistribution.reconciliation.staleRetentionDays | quote }}
           volumeMounts:
             - name: job-templates
               mountPath: /app/config

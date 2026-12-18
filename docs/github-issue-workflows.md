@@ -47,7 +47,7 @@ Only one status label (every `agent:*` label except `agent:generated`) should be
 4. **Pipeline** swaps label to `agent:needs-refinement`
 5. **User** reads the feedback, edits the issue description to address blocking issues
 6. **User** removes `agent:needs-refinement` and re-adds `agent:next`
-7. **Pipeline** detects the re-queue (gate rejection comment is newer than analysis comment), forces a fresh analysis
+7. **Pipeline** detects the re-queue (gate rejection comment is newer than analysis comment), forces a fresh analysis (a refreshed analysis edits the same comment; the comment records when it was last written, and later runs compare against that time)
 
 ## Flow 3: Confidence Gate — Won't Do
 
