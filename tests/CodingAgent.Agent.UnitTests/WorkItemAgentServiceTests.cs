@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AwesomeAssertions;
+using CodingAgent.Agent.OpenCode;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using Microsoft.Extensions.DependencyInjection;
@@ -264,6 +265,83 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
         exitCode.Should().NotBe(0, "an outcome the API did not record leaves the retry to the Job");
         reporter.Verify(r => r.ReportCompletionAsync(It.IsAny<JobId>(), It.IsAny<JobCompletionPayload>(), It.IsAny<CancellationToken>()),
             Times.Once, "an HTTP error response is not retried by the agent");
+    }
+
+    [Fact]
+    public async Task OpenCodeServerStartFails_ReturnsOneWithoutPostingRunning()
+    {
+        var client = new Mock<IWorkItemLifecycleClient>();
+        client.Setup(c => c.GetAssignmentAsync("wi-1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateMinimalAssignment("wi-1", "owner/repo#100"));
+        client.Setup(c => c.PostStatusAsync("wi-1", It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var server = new Mock<IOpenCodeServer>();
+        server.Setup(s => s.StartAsync(It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("OpenCode server did not become healthy within 90 seconds"));
+
+        var service = new WorkItemAgentService(new WorkItemAgentServiceDependencies(
+            "wi-1", client.Object, Mock.Of<IAgentConnectionManager>(),
+            CreateMinimalWorkItemExecutor(),
+            Mock.Of<IJobCompletionReporter>(),
+            new AgentId("agent-1"), _mockLifetime.Object, _mockLogger.Object,
+            OpenCodeServer: server.Object))
+        {
+            ControlPlaneRetryDelay = TimeSpan.FromMilliseconds(10)
+        };
+
+        var exitCode = await RunUntilStoppedAsync(service);
+
+        exitCode.Should().Be(1);
+        client.Verify(c => c.PostStatusAsync("wi-1", It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task OpenCodeServer_GetsMergedSecrets()
+    {
+        var repoConfig = new ProviderConfig
+        {
+            Id = "repo-1",
+            Kind = ProviderKind.Repository,
+            ProviderType = "GitHub",
+            DisplayName = "test/repo",
+            Secrets = new Dictionary<string, string> { ["A"] = "2", ["B"] = "3" }
+        };
+        var assignment = CreateMinimalAssignment("wi-1", "owner/repo#100") with
+        {
+            ProjectSecrets = new Dictionary<string, string> { ["A"] = "1" },
+            ProviderConfigs = [repoConfig]
+        };
+        var client = new Mock<IWorkItemLifecycleClient>();
+        client.Setup(c => c.GetAssignmentAsync("wi-1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(assignment);
+        client.Setup(c => c.PostStatusAsync("wi-1", It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        IReadOnlyDictionary<string, string>? captured = null;
+        var server = new Mock<IOpenCodeServer>();
+        server.Setup(s => s.StartAsync(It.IsAny<IReadOnlyDictionary<string, string>?>(), It.IsAny<CancellationToken>()))
+            .Callback<IReadOnlyDictionary<string, string>?, CancellationToken>((secrets, _) => captured = secrets)
+            .Returns(Task.CompletedTask);
+        var reporter = new Mock<IJobCompletionReporter>();
+        reporter.Setup(r => r.ReportCompletionAsync(It.IsAny<JobId>(), It.IsAny<JobCompletionPayload>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new WorkItemStatusPostException("Server error 500 from POST status=Failed (retries exhausted)"));
+
+        var service = new WorkItemAgentService(new WorkItemAgentServiceDependencies(
+            "wi-1", client.Object, Mock.Of<IAgentConnectionManager>(),
+            CreateMinimalWorkItemExecutor(),
+            reporter.Object,
+            new AgentId("agent-1"), _mockLifetime.Object, _mockLogger.Object,
+            OpenCodeServer: server.Object))
+        {
+            ControlPlaneRetryDelay = TimeSpan.FromMilliseconds(10)
+        };
+
+        await RunUntilStoppedAsync(service);
+
+        captured.Should().NotBeNull();
+        captured!.Should().HaveCount(2);
+        captured["A"].Should().Be("2");
+        captured["B"].Should().Be("3");
+        captured.Keys.Should().BeEquivalentTo(["A", "B"]);
     }
 
     // ── Control plane unreachable ────────────────────────────────────────
