@@ -35,6 +35,7 @@ public class BrainConsolidationExecutorReviewTests : IDisposable
             {
                 Directory.CreateDirectory(path);
                 Directory.CreateDirectory(Path.Combine(path, ".agent"));
+                File.WriteAllText(Path.Combine(path, ".agent", "brain-review-summary.json"), "{}");
             })
             .Returns(Task.CompletedTask);
         _mockBrainProvider
@@ -65,6 +66,12 @@ public class BrainConsolidationExecutorReviewTests : IDisposable
                 await provider.PushBranchAsync(path, provider.BaseBranch, ct);
                 return 1;
             });
+        brainUpdateService
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Returns(new List<BrainPathChange>());
+        brainUpdateService
+            .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string>().AsReadOnly());
         return new(_mockLogger.Object, brainUpdateService.Object);
     }
 

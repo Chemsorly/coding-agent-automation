@@ -108,6 +108,9 @@ public static class AgentDefaults
     /// <summary>Password for OpenCode server authentication.</summary>
     public const string EnvOpenCodeServerPassword = "OPENCODE_SERVER_PASSWORD";
 
+    /// <summary>Set to <c>true</c> in the OpenCode image: the worker starts <c>opencode serve</c> itself.</summary>
+    public const string EnvOpenCodeStartServer = "OPENCODE_START_SERVER";
+
     /// <summary>Anthropic API key for LLM access.</summary>
     public const string EnvAnthropicApiKey = "ANTHROPIC_API_KEY";
 

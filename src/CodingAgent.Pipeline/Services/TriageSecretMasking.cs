@@ -39,6 +39,20 @@ public static partial class TriageSecretMasking
         return secrets;
     }
 
+    /// <summary>
+    /// The secrets a triage run masks: <paramref name="extraSecrets"/> (the MCP servers' credentials) plus the injected
+    /// project and repository secrets, which win on a key collision.
+    /// </summary>
+    public static Dictionary<string, string> RunSecrets(
+        IReadOnlyDictionary<string, string> extraSecrets, IReadOnlyDictionary<string, string>? injectedSecrets)
+    {
+        ArgumentNullException.ThrowIfNull(extraSecrets);
+        var secrets = new Dictionary<string, string>(extraSecrets, StringComparer.Ordinal);
+        foreach (var (key, value) in injectedSecrets ?? new Dictionary<string, string>())
+            secrets[key] = value;
+        return secrets;
+    }
+
     /// <summary>A copy of <paramref name="result"/> with every known secret value in its text replaced.</summary>
     public static TriageResult Mask(TriageResult result, IReadOnlyCollection<KeyValuePair<string, string>> secrets)
     {

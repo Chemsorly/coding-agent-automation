@@ -9,7 +9,7 @@ namespace CodingAgent.Agent;
 /// </summary>
 internal static class AgentProcessHardening
 {
-    /// <summary>Set to 0 in the claude and kiro images. The runtime reads it at startup, before any managed code.</summary>
+    /// <summary>Set to 0 in every agent image. The runtime reads it at startup, before any managed code.</summary>
     internal const string EnvDotnetEnableDiagnostics = "DOTNET_EnableDiagnostics";
 
     private const int PrSetDumpable = 4;
