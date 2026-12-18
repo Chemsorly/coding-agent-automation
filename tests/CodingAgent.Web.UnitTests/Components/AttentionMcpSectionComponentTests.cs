@@ -160,6 +160,34 @@ public class AttentionMcpSectionComponentTests : BunitContext
     }
 
     /// <summary>
+    /// The failed-runs row must show the run title (an operator triage shows only its title,
+    /// never the internal <c>triage:{guid}</c> sentinel key).
+    /// </summary>
+    [Fact]
+    public void RunTitle_OperatorTriageFailedRun_ShowsTitleNotSentinelKey()
+    {
+        var run = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = TriageConstants.IssueIdentifierFor(Guid.NewGuid()),
+            IssueTitle = "Login fails",
+            RunType = PipelineRunType.Triage,
+            FinalStep = PipelineStep.Failed,
+            StartedAtOffset = T1,
+        };
+        _mockRunHistory.Setup(c => c.GetRunHistoryAsync(
+                It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(HistoryWith(run));
+
+        var cut = Render<Attention>();
+
+        var row = cut.Find($"[data-testid='attention-row-{run.IssueIdentifier.Value}']");
+        Assert.Contains("Login fails", row.TextContent);
+        Assert.DoesNotContain("triage:", row.TextContent);
+        Assert.DoesNotContain(run.IssueIdentifier.Value, row.TextContent);
+    }
+
+    /// <summary>
     /// Clicking an MCP problem row navigates to runs/{runId}.
     /// </summary>
     [Fact]

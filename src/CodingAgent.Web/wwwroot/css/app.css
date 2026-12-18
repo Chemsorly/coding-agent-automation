@@ -327,6 +327,7 @@ select option { background: var(--surface); color: var(--text); }
 .step-badge.step-cancelled { background: var(--surface-alt); color: var(--text-muted); }
 .step-badge.step-rejected { background: var(--warning-bg); color: var(--warning); }
 .step-badge.step-restart { background: var(--bg-info); color: var(--accent-light); }
+.step-badge.step-running { background: var(--bg-info); color: var(--accent-light); }
 .step-badge.step-generatingcode, .step-badge.step-cloningrepository, .step-badge.step-creatingbranch { background: var(--bg-info); color: var(--accent-light); }
 .step-badge.step-runningqualitygates { background: var(--bg-warning); color: var(--warning); }
 
