@@ -67,8 +67,14 @@ public partial class AgentPhaseExecutor
             .Where(c => c.HasVerifiedMarker(CommentMarkers.AnalysisHeader))
             .OrderByDescending(c => c.CreatedAt)
             .FirstOrDefault();
-        var gateRejection = issueComments.FirstOrDefault(c => c.HasVerifiedMarker(CommentMarkers.GateRejection));
-        var gateWontDo = issueComments.FirstOrDefault(c => c.HasVerifiedMarker(CommentMarkers.GateWontDo));
+        var gateRejection = issueComments
+            .Where(c => c.HasVerifiedMarker(CommentMarkers.GateRejection))
+            .OrderByDescending(c => c.CreatedAt)
+            .FirstOrDefault();
+        var gateWontDo = issueComments
+            .Where(c => c.HasVerifiedMarker(CommentMarkers.GateWontDo))
+            .OrderByDescending(c => c.CreatedAt)
+            .FirstOrDefault();
 
         var latestGateComment = new[] { gateRejection, gateWontDo }
             .Where(c => c != null)
@@ -78,7 +84,8 @@ public partial class AgentPhaseExecutor
         // Merge dispatch-level staleness with local gate-rejection detection
         bool forceRefresh = forceRefreshFromDispatch
             || (latestGateComment != null
-                && (analysisComment == null || latestGateComment.CreatedAt > analysisComment.CreatedAt));
+                && (analysisComment == null
+                    || latestGateComment.CreatedAt > AnalysisCommentTime.Of(analysisComment, DateTime.UtcNow)));
 
         if (analysisComment != null && !forceRefresh)
             return (analysisComment.Body, forceRefresh);
@@ -584,6 +591,9 @@ public partial class AgentPhaseExecutor
             // Embed body hash for staleness detection
             var bodyHash = AnalysisBodyHash.Compute(issue.Description);
             markdown += $"\n<!-- agent:analysis-body-hash:{bodyHash} -->";
+            // One minute early: the pod's clock and the provider's clock differ, and a gate comment is posted seconds after this edit.
+            // A marker later than that gate comment would hide the rejection from the next run.
+            markdown += "\n" + AnalysisCommentTime.Marker(DateTime.UtcNow.AddMinutes(-1));
 
             var existingComment = issueComments
                 .Where(c => c.HasVerifiedMarker(CommentMarkers.AnalysisHeader))

@@ -502,6 +502,7 @@ public class DispatchInfrastructure
         string? existingAnalysis = null;
         bool forceRefreshAnalysis = false;
         string? stalenessSignal = null;
+        DateTime analysisTime = default;
 
         var analysisComment = issueComments
             .Where(c => c.HasVerifiedMarker(CommentMarkers.AnalysisHeader))
@@ -511,16 +512,21 @@ public class DispatchInfrastructure
         if (analysisComment is not null)
         {
             existingAnalysis = analysisComment.Body;
+            analysisTime = AnalysisCommentTime.Of(analysisComment, DateTime.UtcNow);
             var gateRejection = issueComments
-                .FirstOrDefault(c => c.HasVerifiedMarker(CommentMarkers.GateRejection));
+                .Where(c => c.HasVerifiedMarker(CommentMarkers.GateRejection))
+                .OrderByDescending(c => c.CreatedAt)
+                .FirstOrDefault();
             var gateWontDo = issueComments
-                .FirstOrDefault(c => c.HasVerifiedMarker(CommentMarkers.GateWontDo));
-            if (gateRejection?.CreatedAt > analysisComment.CreatedAt)
+                .Where(c => c.HasVerifiedMarker(CommentMarkers.GateWontDo))
+                .OrderByDescending(c => c.CreatedAt)
+                .FirstOrDefault();
+            if (gateRejection?.CreatedAt > analysisTime)
             {
                 forceRefreshAnalysis = true;
                 stalenessSignal = "gate_rejection";
             }
-            else if (gateWontDo?.CreatedAt > analysisComment.CreatedAt)
+            else if (gateWontDo?.CreatedAt > analysisTime)
             {
                 forceRefreshAnalysis = true;
                 stalenessSignal = "gate_wont_do";
@@ -537,7 +543,7 @@ public class DispatchInfrastructure
             try
             {
                 var staleness = await _workItemClient.GetStalenessAsync(
-                    issueIdentifier.Value, issueProviderId.Value, analysisComment.CreatedAt, ct);
+                    issueIdentifier.Value, issueProviderId.Value, analysisTime, ct);
                 if (staleness?.HasAgentErrorSince == true)
                 {
                     forceRefreshAnalysis = true;
@@ -711,7 +717,8 @@ public class DispatchInfrastructure
 
             if (latestAnalysisComment is null) return (false, null);
 
-            var commitCount = await analyticsProvider.GetCommitCountSinceAsync(latestAnalysisComment.CreatedAt, ct);
+            var commitCount = await analyticsProvider.GetCommitCountSinceAsync(
+                AnalysisCommentTime.Of(latestAnalysisComment, DateTime.UtcNow), ct);
             if (commitCount >= analysisCommitThreshold)
                 return (true, "commit_threshold");
 
