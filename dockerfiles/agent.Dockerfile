@@ -8,7 +8,7 @@
 # Pick the agent tool with --target:
 #   claude   — Claude Code CLI
 #   kiro     — Kiro CLI
-#   opencode — OpenCode server (container-internal sidecar) under tini
+#   opencode — OpenCode server, started by the worker (under tini -s)
 # Does NOT include Blazor UI or presentation layer.
 # =============================================================================
 
@@ -64,7 +64,7 @@ COPY --from=dotnet10 /usr/share/dotnet/packs/ /usr/share/dotnet/packs/
 COPY --from=dotnet10 /usr/share/dotnet/templates/ /usr/share/dotnet/templates/
 
 # Stack toolchains (JDK 21 + Maven; Python below), git, Node.js/npm for MCP servers, tini as
-# PID 1 for OpenCode, unzip for the Kiro CLI installer, and gpg/gpgv/jq to verify the Claude
+# the init of the OpenCode server, unzip for the Kiro CLI installer, and gpg/gpgv/jq to verify the Claude
 # Code release manifest. apt-get upgrade picks up Ubuntu security fixes released after the base
 # image was built (the Trivy scan in ci.yml reports them). Ubuntu's python3 (3.14 on 26.04) stays
 # for system tools such as node-gyp; the agent's python3 is the uv-managed 3.14 below.
@@ -241,7 +241,7 @@ VOLUME ["/home/ubuntu/.local/share/kiro-cli", "/home/ubuntu/.aws"]
 ENTRYPOINT ["dotnet", "CodingAgent.Agent.dll"]
 
 # =============================================================================
-# Target: opencode — OpenCode as a sidecar HTTP server (localhost:4096) within the container
+# Target: opencode — the worker starts the OpenCode server (localhost:4096) inside the container
 # =============================================================================
 FROM toolchain AS opencode
 ARG TARGETARCH
@@ -271,6 +271,12 @@ RUN mkdir -p /home/ubuntu/.config/opencode /home/ubuntu/.local/share/opencode
 # Kubernetes Jobs set them from their job template)
 ENV AGENT_LABELS=opencode,${STACK_LABELS}
 
+# No .NET diagnostics socket in the worker. The worker removes this variable at startup, so the OpenCode
+# server it starts, and the commands OpenCode runs, do not get it.
+ENV DOTNET_EnableDiagnostics=0
+# The worker starts the OpenCode server itself, after removing the agent key from its environment.
+ENV OPENCODE_START_SERVER=true
+
 # LLM API keys — NOT embedded, must be provided at runtime
 # ENV ANTHROPIC_API_KEY=
 # ENV OPENAI_API_KEY=
@@ -286,5 +292,7 @@ ENV SERVICE_VERSION=${BUILD_COMMIT_SHA}
 
 # Do NOT expose port 4096 — OpenCode server is container-internal only (localhost:4096)
 
-# Use tini as PID 1 for signal forwarding and zombie reaping
-ENTRYPOINT ["/usr/bin/tini", "--", "/app/entrypoint.sh"]
+# The entrypoint script ends in exec, so the Agent Worker is PID 1, as in the claude and kiro images. tini is
+# not PID 1: it would keep the container's environment, agent key included, readable in /proc/1/environ.
+# The worker runs the OpenCode server under tini -s, which reaps what the server's tools orphan.
+ENTRYPOINT ["/app/entrypoint.sh"]

@@ -113,12 +113,13 @@ internal static class AgentStepPipelineBuilder
         ProviderConfig repoConfig)
     {
         var reportToTracker = !TriageConstants.IsOperatorTriage(job.IssueProviderConfigId);
+        var mcpSecrets = TriageSecretMasking.McpSecrets(job.McpServers);
         var steps = BuildFullPrefix(job, proxy, repoConfig, includeProjectClone: true);
         steps.AddRange([
             new WriteProjectContextStep(),
             new WriteTriageContextStep(job.TriageContextMarkdown),
-            new TriageInvestigationStep(reportToTracker, job.McpServers.Where(s => !s.Disabled).Select(s => s.Name).ToList()),
-            new ReportTriageResultStep(reportToTracker, TriageSecretMasking.McpSecrets(job.McpServers))
+            new TriageInvestigationStep(reportToTracker, job.McpServers.Where(s => !s.Disabled).Select(s => s.Name).ToList(), mcpSecrets),
+            new ReportTriageResultStep(reportToTracker, mcpSecrets)
         ]);
         return steps;
     }
