@@ -220,12 +220,14 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             DiffSummaryTokenUsage = usage.Diff,
             ReviewTokenUsage = usage.Review,
             RefinementTokenUsage = usage.Refinement,
-            BrainOutcome = reviewOutcome ?? new BrainConsolidationOutcome
+            BrainOutcome = (reviewOutcome ?? new BrainConsolidationOutcome
             {
                 FilesModified = filesModified,
                 EntriesMerged = entriesMerged,
                 ContradictionsResolved = contradictionsResolved,
-                EntriesPruned = entriesPruned,
+                EntriesPruned = entriesPruned
+            }) with
+            {
                 PushedCommitSha = push.Sha,
                 PushedCommitUrl = push.Sha is null ? null : brainProvider.GetCommitWebUrl(push.Sha),
                 PushAttempts = push.Attempts,
@@ -381,7 +383,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
 
     /// <summary>
     /// Step 6: Reads the review summary file, parses it, validates the working-tree changes, and
-    /// returns the refusal reason and outcome. Non-fatal for validation failures: logs and continues.
+    /// returns the refusal reason and outcome. An exception during validation is a refusal (`validation_error`): nothing is committed or pushed.
     /// </summary>
     private async Task<(string? refusalReason, string? refusalDetail, BrainConsolidationOutcome? outcome, bool validated)> ValidateBrainReviewAsync(
         ConsolidationJobMessage job,
@@ -445,8 +447,8 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            Logger.Warning(ex, "Brain review validation failed for run {RunId}, continuing", job.JobId);
-            return (null, null, null, reviewValidated);
+            Logger.Warning(ex, "Brain review validation failed for run {RunId}; refusing the push", job.JobId);
+            return (CodingAgent.Pipeline.Brain.BrainReviewRefusalReasons.ValidationError, ex.Message, null, false);
         }
     }
 
@@ -503,7 +505,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
         var (newReason, newDetail, newOutcome, newValidated) =
             await ValidateBrainReviewAsync(job, workspacePath, ct);
 
-        if (newReason is null && !newValidated)
+        if (newReason == CodingAgent.Pipeline.Brain.BrainReviewRefusalReasons.ValidationError || (newReason is null && !newValidated))
         {
             Logger.Warning("Brain review repair for run {RunId} could not be validated; keeping the refusal", job.JobId);
             return original;
