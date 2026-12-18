@@ -81,6 +81,13 @@ public sealed class ReconciliationLoop
     private const string AgentSelectorTag = "agent_selector";
 
     /// <summary>
+    /// Age after which a Dispatched work item with no live Kubernetes Job is failed as orphaned. Fixed: the
+    /// API creates the Job before it marks the item Dispatched, so a live item always has a Job well within it.
+    /// Independent of the chat pod connect timeout.
+    /// </summary>
+    public const int DispatchedWithoutJobTimeoutSeconds = 120;
+
+    /// <summary>
     /// Minimum execution age (seconds) before timeout is enforced.
     /// Values below this threshold indicate a possible timestamp anchor bug (INV-001).
     /// Canary increments signal that <c>CreatedAt</c> or another wrong anchor is being used
@@ -240,7 +247,7 @@ public sealed class ReconciliationLoop
 
     /// <summary>
     /// Short-circuit sweep: marks Dispatched items older than
-    /// <see cref="DispatchServiceOptions.ChatPodConnectTimeoutSeconds"/> as Failed
+    /// <see cref="DispatchedWithoutJobTimeoutSeconds"/> as Failed
     /// when no K8s Job exists for them. This recovers items that the dispatch moved to Dispatched
     /// but whose Job was never created.
     /// The job list is fetched once per poll cycle by <see cref="ReconciliationService"/> and
@@ -253,7 +260,7 @@ public sealed class ReconciliationLoop
         IReadOnlyList<ActiveWorkItemDto> items;
         try
         {
-            items = await _workItemClient.GetActiveAsync(_options.ChatPodConnectTimeoutSeconds, ct: ct);
+            items = await _workItemClient.GetActiveAsync(DispatchedWithoutJobTimeoutSeconds, ct: ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -308,7 +315,7 @@ public sealed class ReconciliationLoop
             if (isLive) continue; // job exists — item is not orphaned
 
             _log.Warning("WorkItem {Id} stuck in Dispatched for >{Seconds}s with no K8s Job (issue={IssueIdentifier}) — marking Failed",
-                item.Id, _options.ChatPodConnectTimeoutSeconds, item.IssueIdentifier ?? "unknown");
+                item.Id, DispatchedWithoutJobTimeoutSeconds, item.IssueIdentifier ?? "unknown");
 
             try
             {
@@ -322,7 +329,7 @@ public sealed class ReconciliationLoop
                 await _workItemClient.PostStatusAsync(item.Id, new WorkItemStatusUpdate
                 {
                     Status = nameof(WorkItemStatus.Failed),
-                    ErrorMessage = $"No live K8s Job found {_options.ChatPodConnectTimeoutSeconds}s after dispatch",
+                    ErrorMessage = $"No live K8s Job found {DispatchedWithoutJobTimeoutSeconds}s after dispatch",
                     FailureReason = nameof(FailureReason.Timeout)
                 }, ct);
             }
