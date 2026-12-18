@@ -409,6 +409,50 @@ public class OverviewComponentTests : BunitContext
         GetStatValue(cut, "Success · last 100").Should().Be("50%");
     }
 
+    [Fact]
+    public void RecentActivity_ConsolidationRun_ShowsItsKindNotItsKey()
+    {
+        var run = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "consolidation:refactor:api",
+            IssueTitle = "Issue refactor",
+            RunType = PipelineRunType.Consolidation,
+            ConsolidationType = ConsolidationRunType.RefactoringDetection,
+            ConsolidationTemplateName = "api",
+            FinalStep = PipelineStep.Completed,
+            StartedAtOffset = DateTimeOffset.UtcNow,
+        };
+        RegisterOverviewServices(EmptyAgentsMock(), HistoryMock([run]));
+
+        var cut = Render<Overview>();
+
+        cut.Markup.Should().Contain("Refactoring scan · api");
+        cut.Markup.Should().NotContain("#consolidation:refactor:api");
+    }
+
+    [Fact]
+    public void ActiveRuns_ConsolidationRun_ShowsItsKindNotItsKey()
+    {
+        var run = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "consolidation:refactor:api",
+            IssueTitle = "Issue refactor",
+            RunType = PipelineRunType.Consolidation,
+            ConsolidationType = ConsolidationRunType.RefactoringDetection,
+            ConsolidationTemplateName = "api",
+            FinalStep = PipelineStep.GeneratingCode,
+            StartedAtOffset = DateTimeOffset.UtcNow,
+        };
+        RegisterOverviewServices(EmptyAgentsMock(), HistoryMock([run]));
+
+        var cut = Render<Overview>();
+
+        cut.Markup.Should().Contain("Refactoring scan · api");
+        cut.Markup.Should().NotContain("#consolidation:refactor:api");
+    }
+
     // ── helpers ────────────────────────────────────────────────────────────
 
     private static PipelineRunSummary MakeRun(

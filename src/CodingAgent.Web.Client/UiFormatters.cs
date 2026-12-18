@@ -116,6 +116,22 @@ public static class UiFormatters
         };
     }
 
+    /// <summary>
+    /// A run's one-line title in a list: the kind and template of a consolidation run, the title of an operator
+    /// triage, otherwise "#N title" ("PR #N title" for a review). Consolidation and operator-triage identifiers are
+    /// internal keys and are never shown.
+    /// </summary>
+    public static string FormatRunTitle(PipelineRunSummary run)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        if (run.RunType == PipelineRunType.Consolidation)
+            return FormatConsolidationTitle(run.ConsolidationType, run.ConsolidationTemplateName, run.ConsolidationTemplateId);
+        if (TriageConstants.TryParseTriageId(run.IssueIdentifier.Value) is not null)
+            return run.IssueTitle;
+        var prefix = run.RunType == PipelineRunType.Review ? "PR #" : "#";
+        return $"{prefix}{run.IssueIdentifier.Value} {run.IssueTitle}".TrimEnd();
+    }
+
     /// <summary>Spec 056 DD12: the notice for a triage attempt that is queued but cannot start now.</summary>
     public static string TriageWaitNotice(string waitText) => $"The attempt is queued and waits: {waitText}";
 }
