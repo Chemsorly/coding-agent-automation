@@ -464,9 +464,55 @@ public class ConsolidationPageComponentTests : BunitContext
         Assert.Contains("DotNet Repo", rows[0].TextContent);
         Assert.Contains("Succeeded", rows[0].TextContent);
         Assert.Contains("3 files modified", rows[0].TextContent);
-        Assert.Contains("Refactoring Detection", rows[1].TextContent);
+        Assert.Contains("Refactoring Scan", rows[1].TextContent);
         Assert.Contains("Global", rows[1].TextContent);
         Assert.Contains("Failed", rows[1].TextContent);
+    }
+
+    [Fact]
+    public void HistoryRow_OfARun_LinksToItsRunPage()
+    {
+        var run = CreateConsolidationRun();
+        RegisterServices(runHistory: [run]);
+
+        var cut = Render<Consolidation>();
+
+        var link = cut.Find("[data-testid='consolidation-history-run-link']");
+        Assert.Equal($"runs/{run.RunId}", link.GetAttribute("href"));
+    }
+
+    [Fact]
+    public void HistoryRow_OfAQueuedItem_HasNoRunLink()
+    {
+        RegisterServices(runHistory: Array.Empty<PipelineRunSummary>());
+        var workItems = new Mock<IUiWorkItemClient>();
+        workItems.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<PendingWorkItemDto>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    IssueIdentifier = "consolidation:brain:t1",
+                    IssueProviderConfigId = "consolidation",
+                    TaskType = WorkItemTaskType.Consolidation,
+                    CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-2),
+                    AgentSelector = "kiro",
+                    RetryCount = 0,
+                    TimeoutSeconds = 3600,
+                    ConsolidationType = ConsolidationRunType.BrainConsolidation,
+                    ConsolidationTemplateName = "Repo A",
+                }
+            });
+        Services.AddSingleton(workItems.Object);
+
+        var cut = Render<Consolidation>();
+
+        var rows = cut.FindAll(".monitoring-table tbody tr");
+        Assert.Single(rows);
+        Assert.Contains("Brain Consolidation", rows[0].TextContent);
+        Assert.Contains("Repo A", rows[0].TextContent);
+        Assert.Contains("Queued", rows[0].TextContent);
+        Assert.Empty(cut.FindAll("[data-testid='consolidation-history-run-link']"));
     }
 
     [Fact]
