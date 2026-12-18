@@ -814,6 +814,52 @@ public sealed class ReconciliationLoopTests : IDisposable
     // ─── Short-circuit Dispatched sweep ──────────────────────────────────────
 
     [Fact]
+    public async Task EnforceDispatchedTimeoutAsync_UsesTheFixedTimeout_NotTheChatConnectTimeout()
+    {
+        _options.ChatPodConnectTimeoutSeconds = 5;
+        var dispatchedItem = new ActiveWorkItemDto
+        {
+            Id = ItemId,
+            Status = WorkItemStatus.Dispatched,
+            DispatchedAt = DateTimeOffset.UtcNow.AddSeconds(-(ReconciliationLoop.DispatchedWithoutJobTimeoutSeconds + 1)),
+            AgentSelector = "dotnet10,opencode",
+            IssueIdentifier = "owner/repo#1"
+        };
+
+        _workItemClient.Setup(c => c.GetActiveAsync(
+                It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([dispatchedItem]);
+        _workItemClient.Setup(c => c.PostStatusAsync(
+                It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var mockLogger = new Mock<Serilog.ILogger>();
+        var loop = CreateLoopWithMockLogger(mockLogger);
+
+        await loop.EnforceDispatchedTimeoutAsync(new V1JobList { Items = [] }, CancellationToken.None);
+
+        _workItemClient.Verify(c => c.GetActiveAsync(
+            It.Is<int>(n => n == ReconciliationLoop.DispatchedWithoutJobTimeoutSeconds),
+            It.IsAny<string?>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _workItemClient.Verify(c => c.GetActiveAsync(
+            It.Is<int>(n => n == 5),
+            It.IsAny<string?>(),
+            It.IsAny<CancellationToken>()), Times.Never);
+        _workItemClient.Verify(c => c.PostStatusAsync(
+            ItemId,
+            It.Is<WorkItemStatusUpdate>(u =>
+                u.Status == "Failed"
+                && u.ErrorMessage == $"No live K8s Job found {ReconciliationLoop.DispatchedWithoutJobTimeoutSeconds}s after dispatch"),
+            It.IsAny<CancellationToken>()), Times.Once);
+        mockLogger.Verify(l => l.Warning(
+            It.Is<string>(t => t.StartsWith("WorkItem {Id} stuck in Dispatched")),
+            It.IsAny<Guid>(),
+            It.Is<int>(seconds => seconds == ReconciliationLoop.DispatchedWithoutJobTimeoutSeconds),
+            It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
     public async Task WhenDispatchedItemExceedsConnectTimeout_ShouldCallPostStatusAsync_Immediately()
     {
         // WorkItem in Dispatched state for > chatPodConnectTimeoutSeconds with no K8s Job

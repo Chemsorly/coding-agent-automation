@@ -211,7 +211,7 @@ public sealed class ChatJobExecutor : IAsyncDisposable
 
             if (!message.UseResume && message.ProjectSecrets is { Count: > 0 })
             {
-                await outputBatcher.AddLineAsync($"🔐 Loaded {message.ProjectSecrets.Count} project secret(s) for process injection", chatToken);
+                await outputBatcher.AddLineAsync(ProjectSecretsLine(_providerType, message.ProjectSecrets.Count), chatToken);
             }
 
             var secrets = ConversationSecrets(message);
@@ -232,6 +232,11 @@ public sealed class ChatJobExecutor : IAsyncDisposable
             return (ExitCodes.GeneralFailure, ex.Message);
         }
     }
+
+    internal static string ProjectSecretsLine(AgentProviderType providerType, int count) =>
+        providerType == AgentProviderType.OpenCode
+            ? $"⚠️ OpenCode chats do not pass project secrets to the agent's commands: {count} secret(s) are not set"
+            : $"🔐 Loaded {count} project secret(s) for process injection";
 
     /// <summary>
     /// The credential a Claude Code chat prompt is billed to, from the profile's auth mode the prompt carries (the API
@@ -281,8 +286,7 @@ public sealed class ChatJobExecutor : IAsyncDisposable
                 WorkspacePath = chatWorkspace,
                 UseResume = message.UseResume,
                 // NOTE [WARNING]: EnvironmentVariables (message.ProjectSecrets) is not forwarded here.
-                // Secrets are silently dropped for the OpenCode provider path — the "Loaded N secret(s)"
-                // log line is emitted before this branch, implying injection that never happens.
+                // Secrets are silently dropped for the OpenCode provider path; the chat prints a notice instead of the "Loaded N secret(s)" line.
                 // This is a behavioral regression vs the old process-wide injection which applied to all
                 // providers. Fix by adding EnvironmentVariables = message.ProjectSecrets once the
                 // OpenCodeAgentProvider's AgentRequest→ProcessStartInfo chain supports per-process injection.

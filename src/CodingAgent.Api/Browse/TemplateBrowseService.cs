@@ -61,11 +61,13 @@ internal sealed class TemplateBrowseService(
         try
         {
             var issues = await provider.ListOpenIssuesAsync(page, PageSize, NullIfEmpty(labels), ct);
-            var stateCache = new Dictionary<int, bool>();
+            await using var routing = IssueDependencyRouting.Create(
+                await providerConfigs.LoadProviderConfigsAsync(ProviderKind.Issue, ct), providerFactory);
+            var context = routing.For(provider, browse.Template.IssueProviderId);
             foreach (var issue in issues.Items)
             {
                 ct.ThrowIfCancellationRequested();
-                readiness[issue.Identifier] = await dependencyChecker.CheckAsync(issue.Identifier, issue.Description, provider, stateCache, ct);
+                readiness[issue.Identifier] = await dependencyChecker.CheckAsync(issue.Identifier, issue.Description, context, ct);
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

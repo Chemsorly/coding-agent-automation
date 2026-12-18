@@ -11,7 +11,7 @@ namespace CodingAgent.Pipeline.UnitTests.Steps;
 
 /// <summary>
 /// Unit tests for <see cref="PostReviewFindingsStep"/>.
-/// Tests no-reviewer-match, existing review detection/update, and non-fatal API failure.
+/// Tests no-reviewer-match, existing review detection/update, and API failure handling.
 /// Feature: 025-pr-review-pipeline, Requirements: Req 5, 7
 /// </summary>
 public class PostReviewFindingsStepTests : IDisposable
@@ -174,7 +174,7 @@ public class PostReviewFindingsStepTests : IDisposable
     }
 
     [Fact]
-    public async Task ExecuteAsync_ApiFailure_IsNonFatal_ReturnsContinue()
+    public async Task ExecuteAsync_ApiFailure_FailsRunAndStops()
     {
         var run = new PipelineRun
         {
@@ -197,14 +197,19 @@ public class PostReviewFindingsStepTests : IDisposable
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<PullRequestReviewType>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("API rate limit exceeded"));
 
+        _callbacks.Setup(c => c.SwapAgentLabel(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        _callbacks.Setup(c => c.AddRunToHistoryAsync(It.IsAny<PipelineRun>())).Returns(Task.CompletedTask);
+
         var context = BuildContext(run);
         var step = new PostReviewFindingsStep();
 
-        // Should NOT throw — non-fatal
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
-        result.Should().Be(StepResult.Continue,
-            "API failure should be non-fatal, step should return Continue");
+        result.Should().Be(StepResult.Stop);
+        run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+        run.FailureReason.Should().StartWith("The review could not be posted to PR #70");
+        run.FinalLabel.Should().Be(AgentLabels.Error);
+        _callbacks.Verify(c => c.TransitionTo(PipelineStep.Failed), Times.Once);
     }
 
     [Fact]
