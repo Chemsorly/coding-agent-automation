@@ -139,7 +139,7 @@ The pipeline loop polls for `agent:next` issues, PRs and epics and dispatches th
 | `closedLoopMaxConsecutivePollFailures` | 5 | 1–50 | | Consecutive poll failures before the circuit breaker pauses the loop |
 | `closedLoopCircuitBreakerCooldown` | 00:05:00 | 30 s–1 h | | Pause before the circuit breaker resumes polling |
 | `orphanedLabelSweepIntervalMinutes` | 30 | 5–1440 | | Minutes between sweeps for issues stuck with an agent label and no active run |
-| `queueSweepEnabled` | true | | | After each dispatch pass, cancel Pending work items whose issue or PR is no longer eligible (closed, label removed, or terminal) |
+| `queueSweepEnabled` | true | | | After each dispatch pass, cancel Pending work items whose issue or PR is no longer eligible (closed, label removed, or terminal) Work queued by hand (dispatch drawers, Work backlog, re-dispatch) is never cancelled by the sweep; remove it on the Work page. |
 
 ### Issue Images
 
@@ -253,7 +253,7 @@ The retry loop classifies agent failures into categories to distinguish provider
 | `ProviderMisconfigured` | The agent CLI refused its own configuration before doing any work (Kiro, for example an unknown agent name) | **No** | Loop aborts immediately; the run ends with a draft PR as an infrastructure failure. Fix the agent profile's tool settings. |
 | `None` (default) | — | **Yes** | Normal code-fix attempt: `RetryCount` incremented, QG re-run after fix. |
 
-The tools recognize a used-up quota or a rejected login from their own error output: Claude Code from its `result` event (`billing_error`, usage limit, `authentication_failed`), OpenCode from its error event, Kiro only from an `error:` line of a call that failed, so tool output that quotes such a message pauses nothing. A Claude Code profile whose credential is missing from the agent Secret records a rejected login before any agent call. The provider's line, masked, is shown as the pause detail.
+The tools recognize a used-up quota or a rejected login from their own error output: Claude Code from its `result` event (`billing_error`, usage limit, `authentication_failed`), OpenCode from its error event, Kiro only from an `error:` line of a call that failed, so tool output that quotes such a message pauses nothing. A Claude Code profile whose credential is missing from the agent Secret records a rejected login before any agent call. A Kiro credential PVC that is signed out (kiro-cli whoami says "not logged in") records a rejected login before any agent call, which pauses the Kiro credential. The provider's line, masked, is shown as the pause detail.
 
 Before any phase sees a `ProviderRateLimit` or `ProviderOverload` result, the agent call retries it itself: it waits `TransientRetryDelay` and sends the call again, up to 10 times in a row without progress (an attempt that produced output resets the count), and at most 30 times per call, and a call that continues a session gets a note that its previous turn was cut off. This applies to every pipeline agent call (analysis, code generation, the retry loop, reviews, decomposition, triage, and the adversarial review and refinement of analysis, decomposition and triage), not to Agent Chat. Only when those retries are used up does the phase handle the failure as described above; analysis then ends the run as an infrastructure failure. Each retry shows as a "Model provider busy" output line. Refactoring scans and brain consolidation runs retry their agent calls the same way (without stall monitoring); when the retries are used up, the consolidation job fails as before. The run feedback call retries the same way, but only within its own `FeedbackTimeoutSeconds`; when that runs out, the run gets the fallback feedback as before.
 
@@ -409,7 +409,7 @@ The same sweep deletes triages whose last change is older than `triageRetentionD
 | `AGENT_ID` | Unique identifier for this agent instance (falls back to machine hostname if unset) |
 | `AGENT_LABELS` | Comma-separated labels for routing (e.g., `kiro,dotnet,dotnet10`) |
 | `AGENT_API_KEY` | The agent's own key, `HMAC-SHA256(master key, AGENT_ID)`, used as-is. Every dispatched agent Job (work item, consolidation, chat, model fetch) receives it from its per-Job Secret `caa-key-{job name}`; agent pods never receive the master key. An agent started by hand needs the same derived key. The worker reads it once at startup and then removes it from its own environment, so the processes it starts do not get it. |
-| `DOTNET_EnableDiagnostics` | Set to `0` in the `claude` and `kiro` images, so the worker opens no .NET diagnostics socket. The worker removes it from its own environment at startup, so the processes it starts, such as `dotnet test` in a target repository, do not get it. Not set in the `opencode` image. |
+| `DOTNET_EnableDiagnostics` | Set to `0` in every agent image, so the worker opens no .NET diagnostics socket. The worker removes it from its own environment at startup, so the processes it starts, such as `dotnet test` in a target repository, do not get it. |
 | `AGENT_PROVIDER_TYPE` | Agent backend of a chat pod: the job template's `providerType` (`kiro`, `opencode`, `claude`); `KiroCli`, `OpenCode` and `ClaudeCode` are accepted too. When absent or empty, defaults to Kiro CLI. |
 | `KIRO_CLI_PATH` | Override path for the Kiro CLI executable (default: `/home/ubuntu/.local/bin/kiro-cli`) |
 | `CLAUDE_CLI_PATH` | Override path for the Claude Code CLI executable (default: `/home/ubuntu/.local/bin/claude`) |
@@ -417,7 +417,8 @@ The same sweep deletes triages whose last change is older than `triageRetentionD
 | `AGENT_CLAUDE_OAUTH_TOKEN` | Subscription token (`claude setup-token`) for Claude Code agents, injected from the agent Secret key `claude-oauth-token`. Handed to the `claude` process only, as `CLAUDE_CODE_OAUTH_TOKEN`; as with the API key, the CLI's own tools inherit it. |
 | `OPENCODE_BASE_URL` | Override base URL for the OpenCode HTTP API (default: `http://127.0.0.1:4096`) |
 | `OPENCODE_CONFIG_CONTENT` | JSON configuration for OpenCode agents (injected as environment variable, not needed for Kiro agents) |
-| `OPENCODE_SERVER_PASSWORD` | Password for OpenCode server authentication (required for OpenCode agents) |
+| `OPENCODE_SERVER_PASSWORD` | Password for the OpenCode server. The worker generates one at startup when `OPENCODE_START_SERVER` is `true` and none is set |
+| `OPENCODE_START_SERVER` | Set to `true` in the OpenCode image: the worker starts the OpenCode server itself, after removing the agent key from its environment, with the run's project and repository secrets |
 | `ANTHROPIC_API_KEY` | Anthropic API key for LLM access (required for OpenCode agents using Claude) |
 | `OPENAI_API_KEY` | OpenAI API key for LLM access (optional, for OpenAI-backed agents) |
 | `OPENROUTER_API_KEY` | OpenRouter API key for LLM access (optional, for OpenRouter-backed agents) |

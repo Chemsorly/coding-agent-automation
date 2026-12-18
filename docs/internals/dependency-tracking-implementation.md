@@ -16,7 +16,7 @@ Case-insensitive, word-boundary matched before the keyword. Supports four refere
 - Group 3 — `#N`
 - Group 4 — alphanumeric identifier starting with a letter (e.g., `PROJ-123`)
 
-`#N` references and issue URLs on `https://github.com` and `https://gitlab.com` are used for dispatch blocking; alphanumeric identifiers (group 4) are ignored. A URL is checked in the configured tracker whose URL prefix it matches; a URL that matches no configured tracker counts as unresolved. URLs on other hosts (GitHub Enterprise, self-hosted GitLab) match no URL group and do not block dispatch.
+`#N` references and issue URLs on `https://github.com` and `https://gitlab.com` are used for dispatch blocking; alphanumeric identifiers (group 4) are ignored. A URL is checked in the configured tracker whose URL prefix it matches; a URL that matches no configured tracker counts as unresolved. The dispatch loop, manual dispatch, the dispatch drawer's readiness badges and the Work backlog resolve URLs the same way. URLs on other hosts (GitHub Enterprise, self-hosted GitLab) match no URL group and do not block dispatch.
 
 Self-references are excluded via the optional `selfIdentifier` parameter.
 

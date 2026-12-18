@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using CodingAgent.Agent.OpenCode;
 using CodingAgent.Infrastructure;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
@@ -47,6 +48,7 @@ public sealed class WorkItemAgentService : BackgroundService, IAgentService
     private readonly IServiceProvider? _serviceProvider;
     private readonly Serilog.ILogger _logger;
     private readonly ProviderFailureRecorder? _failureRecorder;
+    private readonly IOpenCodeServer? _openCodeServer;
 
     private volatile CancellationTokenSource? _pipelineCts;
 
@@ -74,6 +76,7 @@ public sealed class WorkItemAgentService : BackgroundService, IAgentService
         _serviceProvider = deps.ServiceProvider;
         _logger = deps.Logger;
         _failureRecorder = deps.ProviderFailureRecorder;
+        _openCodeServer = deps.OpenCodeServer;
 
         // Use the injected connection manager
         _connectionManager = deps.ConnectionManager;
@@ -231,6 +234,18 @@ public sealed class WorkItemAgentService : BackgroundService, IAgentService
 
         _logger.Information("Received assignment for work item {WorkItemId}: issue={IssueIdentifier}, runType={RunType}",
             _workItemId, assignment.IssueIdentifier, assignment.RunType);
+
+        if (_openCodeServer is not null)
+        {
+            var repoConfig = assignment.ProviderConfigs.TryGetProviderConfig(assignment.RepoProviderConfigId);
+            var (secrets, _) = RunEnvironmentSetupStep.MergeSecrets(assignment.ProjectSecrets, repoConfig?.Secrets);
+            try { await _openCodeServer.StartAsync(secrets, ct); }
+            catch (InvalidOperationException ex)
+            {
+                _logger.Error(ex, "OpenCode server failed to start for work item {WorkItemId}; exiting so the Job retries", _workItemId);
+                return 1;
+            }
+        }
 
         // Step 2: POST Running
         var runningUpdate = new WorkItemStatusUpdate

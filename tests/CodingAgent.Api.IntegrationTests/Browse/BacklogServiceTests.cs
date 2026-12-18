@@ -1,6 +1,8 @@
 using CodingAgent.Api.Client;
+using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 using CodingAgent.Api.Browse;
 using CodingAgent.Api.Client.Stores;
 using Moq;
@@ -94,10 +96,10 @@ public class BacklogServiceTests
 
         var dep = new Mock<IDependencyChecker>();
         dep.Setup(d => d.CheckAsync(It.Is<IssueIdentifier>(i => i.Value == "10"), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DependencyCheckResult { IsReady = false, BlockedBy = BlockedBy5, TotalDependencies = 1 });
         dep.Setup(d => d.CheckAsync(It.Is<IssueIdentifier>(i => i.Value == "11"), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var sut = Backlog(config, factory, dep);
@@ -139,10 +141,10 @@ public class BacklogServiceTests
 
         var dep = new Mock<IDependencyChecker>();
         dep.Setup(d => d.CheckAsync(It.Is<IssueIdentifier>(i => i.Value == "10"), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DependencyCheckResult { IsReady = false, BlockedBy = BlockedBy5, TotalDependencies = 1 });
         dep.Setup(d => d.CheckAsync(It.Is<IssueIdentifier>(i => i.Value == "11"), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var sut = Backlog(config, factory, dep);
@@ -153,6 +155,80 @@ public class BacklogServiceTests
         Assert.False(result.IsTruncated);
         Assert.Contains(result.Issues, b => b.Identifier == "10" && !b.IsReady && b.BlockedBy.Contains(5));
         Assert.Contains(result.Issues, b => b.Identifier == "11" && b.IsReady && b.BlockedBy.Count == 0);
+    }
+
+    [Fact]
+    public async Task GetBacklogAsync_WithAClosedUrlDependency_RoutesThroughTheLoadedConfigs()
+    {
+        var template = new PipelineJobTemplate
+        {
+            Id = "t1",
+            Name = "T",
+            IssueProviderId = "prov1",
+            RepoProviderId = "repo1",
+            Enabled = true
+        };
+        var config = new Mock<IPipelineApiConfigClient>();
+        config.Setup(c => c.GetAllTemplatesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { template });
+        config.Setup(c => c.GetProviderConfigsWithSecretsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[]
+            {
+                new ProviderConfig
+                {
+                    Id = "prov1",
+                    DisplayName = "P",
+                    Kind = ProviderKind.Issue,
+                    ProviderType = "GitHub",
+                    Settings = new()
+                    {
+                        [ProviderSettingKeys.ApiUrl] = ProviderSettingKeys.DefaultApiUrl,
+                        [ProviderSettingKeys.Owner] = "acme",
+                        [ProviderSettingKeys.Repo] = "api",
+                    },
+                },
+            });
+
+        var provider = new Mock<IIssueProvider>();
+        var page = new PagedResult<IssueSummary>
+        {
+            Items = new[]
+            {
+                new IssueSummary
+                {
+                    Identifier = "7",
+                    Title = "Issue 7",
+                    Labels = Array.Empty<string>(),
+                    Description = "Depends on https://github.com/acme/api/issues/40",
+                    Url = "https://x/issues/7",
+                },
+            },
+            Page = 1,
+            PageSize = 50,
+            HasMore = false,
+        };
+        provider.Setup(p => p.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(page);
+        provider.Setup(p => p.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(page);
+        provider.Setup(p => p.IsIssueClosedAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "40"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var factory = new Mock<IProviderFactory>();
+        factory.Setup(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>())).Returns(provider.Object);
+
+        var sut = new BacklogService(
+            new ApiProjectStore(config.Object) { CacheTtlSeconds = 0 },
+            new ApiProviderConfigStore(config.Object) { CacheTtlSeconds = 0 },
+            factory.Object,
+            new DependencyChecker(Serilog.Core.Logger.None));
+        var result = await sut.GetBacklogAsync(projectId: null, CancellationToken.None);
+
+        Assert.Single(result.Issues);
+        Assert.True(result.Issues[0].IsReady);
+        provider.Verify(p => p.IsIssueClosedAsync(
+            It.Is<IssueIdentifier>(i => i.Value == "40"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -209,7 +285,7 @@ public class BacklogServiceTests
 
         var dep = new Mock<IDependencyChecker>();
         dep.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var sut = new BacklogService(projects.Object, new ApiProviderConfigStore(config.Object) { CacheTtlSeconds = 0 }, factory.Object, dep.Object);
@@ -309,7 +385,7 @@ public class BacklogServiceTests
 
         var dep = new Mock<IDependencyChecker>();
         dep.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var sut = Backlog(config, factory, dep);
@@ -350,7 +426,7 @@ public class BacklogServiceTests
 
         var dep = new Mock<IDependencyChecker>();
         dep.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var sut = Backlog(config, factory, dep);
@@ -394,7 +470,7 @@ public class BacklogServiceTests
         factory.Setup(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>())).Returns(provider.Object);
         var dep = new Mock<IDependencyChecker>();
         dep.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var sut = Backlog(config, factory, dep);
@@ -454,7 +530,7 @@ public class BacklogServiceTests
 
         var dep = new Mock<IDependencyChecker>();
         dep.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var sut = Backlog(config, factory, dep);
@@ -501,7 +577,7 @@ public class BacklogServiceTests
 
         var dep = new Mock<IDependencyChecker>();
         dep.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var sut = Backlog(config, factory, dep);
@@ -543,7 +619,7 @@ public class BacklogServiceTests
 
         var dep = new Mock<IDependencyChecker>();
         dep.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var sut = Backlog(config, factory, dep);
@@ -576,7 +652,7 @@ public class BacklogServiceTests
 
         var dep = new Mock<IDependencyChecker>();
         dep.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var sut = Backlog(config, factory, dep);
@@ -649,7 +725,7 @@ public class BacklogServiceTests
 
         var dep = new Mock<IDependencyChecker>();
         dep.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var sut = Backlog(config, factory, dep);
@@ -708,7 +784,7 @@ public class BacklogServiceTests
 
         var dep = new Mock<IDependencyChecker>();
         dep.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(),
-                It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+                It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         var sut = Backlog(config, factory, dep);
@@ -746,7 +822,7 @@ public class BacklogServiceTests
 
         var dep = new Mock<IDependencyChecker>();
         // Dep-checker says ready — the label override must still make it not-ready
-        dep.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(), It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+        dep.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(), It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         return (Backlog(config, factory, dep), provider);

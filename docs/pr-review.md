@@ -23,9 +23,9 @@ Label PR with agent:next → Pipeline picks up PR → Clone → Checkout PR bran
   → [Brain sync] → Extract linked issues → Code review → Post findings → Done
 ```
 
-### Rework Path and Draft PR Conversion
+### Draft agent PRs are not reworked
 
-When a PR was created as a draft (e.g., after quality gate exhaustion) and a rework run completes successfully, the pipeline calls `UpdatePullRequestAsync` with `markReady: true` to convert the draft PR to ready-for-review automatically. No manual intervention is needed for this promotion.
+An implementation run reworks only an open, non-draft agent PR. When the issue is queued again, every open draft agent PR of the issue is closed and the run starts on a fresh branch. To keep the work of a draft PR, mark it ready for review before you add `agent:next`.
 
 ### `agent:needs-refinement` on Implementation PRs
 
@@ -153,7 +153,7 @@ Each agent writes findings to a separate file: `.agent/review-findings-{agent-na
 
 ### Failure Isolation
 
-Individual agent failures are contained — if one agent crashes or times out, the remaining agents continue executing. Failed agents are logged and their findings are omitted from the review. When every agent fails, no review is posted and the run ends Failed with agent:error on the pull request. An implementation run in the same situation logs a warning and continues to its quality gates.
+Individual agent failures are contained — if one agent crashes or times out, the remaining agents continue executing. Failed agents are logged and their findings are omitted from the review. When every agent fails, no review is posted and the run ends Failed with agent:error on the pull request. An implementation run in the same situation logs a warning and continues to its quality gates. The same applies when the review cannot be posted to the pull request after its fallbacks (body only, Comment instead of Request changes).
 
 ## Reviewer Configurations
 

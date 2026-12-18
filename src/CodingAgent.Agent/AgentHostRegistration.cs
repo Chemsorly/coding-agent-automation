@@ -110,6 +110,14 @@ internal static class AgentHostRegistration
             }
         });
 
+        if (OpenCodeServerProcess.IsEnabled())
+        {
+            services.AddSingleton<OpenCodeServerProcess>(_ => new OpenCodeServerProcess(logger));
+            services.AddSingleton<IOpenCodeServer>(sp => sp.GetRequiredService<OpenCodeServerProcess>());
+            if (!config.IsWorkItemMode)
+                services.AddHostedService<OpenCodeServerStartupService>();
+        }
+
         // ── OpenCode health monitor (only when provider type is OpenCode) ──
         // NOTE: [WARNING] This guard compares agentProviderType against AgentDefaults.OpenCodeHttpClientName ("OpenCode"),
         // which is the HTTP-client name constant rather than a dedicated provider-type constant. AgentChatModeRegistration.cs:31

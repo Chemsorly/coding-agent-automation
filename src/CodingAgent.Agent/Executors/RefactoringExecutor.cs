@@ -423,7 +423,10 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
 
         // Phase 2a: Parallel per-file scoring
         TransitionTo(PipelineStep.AggregatingProposals);
+        // A detector that failed wrote no findings: scoring them would be a wasted agent call.
+        var failedFoci = FailedPhase1Foci(phase1Specs, job.RefactoringFocus, phase1Results);
         var phase2aSpecs = _focusDefinitions
+            .Where(d => !failedFoci.Contains(d.Focus))
             .Select(d => new AgentPhaseSpec(
                 d.Phase2aSpanName, d.Focus, d.Phase2aOutputPrefix, d.Phase2aUsagePhase,
                 () => ConsolidationPromptBuilder.BuildRefactoringPhase2aPrompt(d.Focus)))
@@ -497,11 +500,6 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
     /// <summary>
     /// Canonical per-focus definition that drives both Phase 1 and Phase 2a spec projections
     /// and the detector-outcome list in <see cref="BuildDetectorOutcomesFromPhase1"/>.
-    /// <para>
-    /// <see cref="DetectorName"/> and <see cref="DetectorFilePath"/> are null for
-    /// <see cref="RefactoringScanFocus.Tests"/>: no detector findings file is written for
-    /// test-gap analysis, so there is no outcome to track.
-    /// </para>
     /// </summary>
     private sealed record FocusAgentDefinition(
         RefactoringScanFocus Focus,
@@ -516,9 +514,9 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
         string? Phase2aUsagePhase,
         // Phase2aPromptBuilder is derived from Focus in the projection:
         //   () => ConsolidationPromptBuilder.BuildRefactoringPhase2aPrompt(Focus)
-        // Detector fields (null for Tests — no detector findings file exists)
-        string? DetectorName,
-        string? DetectorFilePath
+        // Detector fields
+        string DetectorName,
+        string DetectorFilePath
     );
 
     /// <summary>
@@ -573,11 +571,8 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
             Phase2aSpanName: "RefactoringDetection.Phase2a.TestGaps",
             Phase2aOutputPrefix: null,
             Phase2aUsagePhase: "refactoring_phase2a_test_gaps",
-            // DetectorName and DetectorFilePath are null: no findings file is written for test-gap
-            // analysis, so there is no detector outcome to track (BuildDetectorOutcomesFromPhase1
-            // filters to non-null DetectorName entries, which intentionally excludes Tests).
-            DetectorName: null,
-            DetectorFilePath: null
+            DetectorName: "Test gaps",
+            DetectorFilePath: AgentWorkspacePaths.RefactoringTestGapFindingsFilePath
         ),
     ];
 
@@ -655,9 +650,7 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
     }
 
     /// <summary>
-    /// Builds the list of <see cref="RefactoringDetectorOutcome"/> for the three structural/correctness/design
-    /// detectors from the Phase 1 <paramref name="phase1Results"/> array. Agents that were not dispatched
-    /// (excluded by the focus filter) are marked as not succeeded with a null finding count.
+    /// Builds one detector outcome per Phase 1 agent the scan dispatched (focus filter applied).
     /// </summary>
     private static List<RefactoringDetectorOutcome> BuildDetectorOutcomesFromPhase1(
         AgentPhaseSpec[] phase1Specs,
@@ -669,24 +662,27 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
             .Where(a => focus == RefactoringScanFocus.All || a.Focus == focus)
             .ToArray();
 
-        var detectorDefs = _focusDefinitions
-            .Where(d => d.DetectorName != null)
-            .Select(d => (Name: d.DetectorName!, Focus: d.Focus, FilePath: d.DetectorFilePath!))
-            .ToArray();
-        var detectors = new List<RefactoringDetectorOutcome>(detectorDefs.Length);
-        for (var di = 0; di < detectorDefs.Length; di++)
+        var detectors = new List<RefactoringDetectorOutcome>(selected.Length);
+        for (var i = 0; i < selected.Length; i++)
         {
-            var dd = detectorDefs[di];
-            var selectedIdx = Array.FindIndex(selected, a => a.Focus == dd.Focus);
-            var succeeded = selectedIdx >= 0 && phase1Results[selectedIdx].Failure is null;
+            var def = _focusDefinitions.Single(d => d.Focus == selected[i].Focus);
             detectors.Add(new RefactoringDetectorOutcome
             {
-                Name = dd.Name,
-                Succeeded = succeeded,
-                FindingCount = CountFindings(Path.Combine(workspacePath, dd.FilePath))
+                Name = def.DetectorName,
+                Succeeded = phase1Results[i].Failure is null,
+                FindingCount = CountFindings(Path.Combine(workspacePath, def.DetectorFilePath))
             });
         }
         return detectors;
+    }
+
+    /// <summary>The foci whose Phase 1 agent was dispatched and failed.</summary>
+    private static HashSet<RefactoringScanFocus> FailedPhase1Foci(
+        AgentPhaseSpec[] phase1Specs, RefactoringScanFocus focus,
+        (AgentResult Result, ConsolidationJobResult? Failure)[] phase1Results)
+    {
+        var selected = phase1Specs.Where(a => focus == RefactoringScanFocus.All || a.Focus == focus).ToArray();
+        return selected.Where((_, i) => phase1Results[i].Failure is not null).Select(a => a.Focus).ToHashSet();
     }
 
     /// <summary>
