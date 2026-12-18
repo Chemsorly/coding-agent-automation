@@ -13,13 +13,27 @@ public class CostFormatterTests
 
     [Theory]
     [InlineData(0.03, "$0.03")]
+    [InlineData(0.005, "$0.01")]
     [InlineData(1.00, "$1.00")]
-    [InlineData(0.001, "$0.00")]
     [InlineData(9.999, "$10.00")]
     [InlineData(100.5, "$100.50")]
     public void FormatCost_PositiveValue_FormatsWithDollarPrefix(decimal input, string expected)
     {
         CostFormatter.FormatCost(input).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(0.001)]
+    [InlineData(0.0049)]
+    public void FormatCost_BelowHalfACent_ShowsLessThanOneCent(decimal input)
+    {
+        CostFormatter.FormatCost(input).Should().Be("<$0.01");
+    }
+
+    [Fact]
+    public void FormatCost_JustAboveHalfACent_RoundsToOneCent()
+    {
+        CostFormatter.FormatCost(0.006m).Should().Be("$0.01");
     }
 
     [Theory]

@@ -138,7 +138,7 @@ The pipeline loop polls for `agent:next` issues, PRs and epics and dispatches th
 | `closedLoopMaxPagesToFetch` | 10 | 1–100 | | Max pages of issues fetched per poll (100 issues per page) |
 | `closedLoopMaxConsecutivePollFailures` | 5 | 1–50 | | Consecutive poll failures before the circuit breaker pauses the loop |
 | `closedLoopCircuitBreakerCooldown` | 00:05:00 | 30 s–1 h | | Pause before the circuit breaker resumes polling |
-| `orphanedLabelSweepIntervalMinutes` | 30 | 5–1440 | | Minutes between sweeps for issues stuck with an agent label and no active run |
+| `orphanedLabelSweepIntervalMinutes` | 30 | 5–1440 | | Minutes between sweeps for issues stuck with an agent label and no active run. Read when the Scheduler starts; restart the Scheduler to apply a change. |
 | `queueSweepEnabled` | true | | | After each dispatch pass, cancel Pending work items whose issue or PR is no longer eligible (closed, label removed, or terminal) Work queued by hand (dispatch drawers, Work backlog, re-dispatch) is never cancelled by the sweep; remove it on the Work page. |
 
 ### Issue Images
@@ -249,7 +249,7 @@ The retry loop classifies agent failures into categories to distinguish provider
 | `ProviderRateLimit` | 429 | **No** | `RetryCount` is not incremented. The loop waits `TransientRetryDelay` (default: 30 seconds), then retries from the same position without spending a fix attempt. After 10 consecutive transient results the loop stops and the run ends with a draft PR; a normal fix attempt resets the count. |
 | `ProviderOverload` | 503 | **No** | Same as `ProviderRateLimit` — waits `TransientRetryDelay`, no budget consumed. |
 | `PermanentAuthFailure` | 401/403 | **No** | Loop aborts immediately — credentials cannot be fixed by retrying. The run ends **without** a draft PR; the credential is paused until resumed (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). |
-| `ProviderQuotaExhausted` | Claude Code `billing_error` or a usage limit, Kiro's monthly limit, OpenCode's quota error | **No** | Loop aborts immediately and the run ends without a draft PR. The credential is paused and the work is queued again (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). Top up the credit, wait for the reset, or route the work to another profile. |
+| `ProviderQuotaExhausted` | Claude Code `billing_error` or a usage limit, Kiro's monthly limit, OpenCode's quota error | **No** | Loop aborts immediately and the run ends without a draft PR. A code review, acceptance-criteria check or cleanup call that hits it ends the run the same way, before the PR is marked ready. The credential is paused and the work is queued again (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). Top up the credit, wait for the reset, or route the work to another profile. |
 | `ProviderMisconfigured` | The agent CLI refused its own configuration before doing any work (Kiro, for example an unknown agent name) | **No** | Loop aborts immediately; the run ends with a draft PR as an infrastructure failure. Fix the agent profile's tool settings. |
 | `None` (default) | — | **Yes** | Normal code-fix attempt: `RetryCount` incremented, QG re-run after fix. |
 

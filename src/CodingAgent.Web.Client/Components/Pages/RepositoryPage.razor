@@ -523,7 +523,7 @@ else
                         <span class="label-badge label-badge-static">agent:generated</span>
                         <div class="form-checkbox">
                             <label>
-                                <input type="checkbox" @bind="_modalAutoDispatch" @onkeydown:stopPropagation="true" />
+                                <input type="checkbox" @bind="_modalAutoDispatch" />
                                 <span class="label-badge label-badge-optional">agent:next</span>
                                 — auto-dispatch created issues for agent execution
                             </label>
@@ -534,7 +534,7 @@ else
                 <div class="form-group">
                     <label for="repo-refactoring-focus">Focus</label>
                     <select id="repo-refactoring-focus" data-testid="refactoring-focus"
-                            @bind="_modalFocus" @onkeydown:stopPropagation="true">
+                            @bind="_modalFocus">
                         <option value="@RefactoringScanFocus.All">All — every category</option>
                         <option value="@RefactoringScanFocus.Structure">Structure — duplication, structural drift, complexity, over-engineering</option>
                         <option value="@RefactoringScanFocus.Correctness">Correctness — bugs, dead code, TODOs, stale documentation</option>
@@ -843,10 +843,9 @@ else
 
     private void DismissRefactoringModal() => _showRefactoringModal = false;
 
-    private async Task HandleRefactoringModalKeyDown(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e)
+    private void HandleRefactoringModalKeyDown(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e)
     {
         if (e.Key == "Escape") DismissRefactoringModal();
-        else if (e.Key == "Enter") await ConfirmRefactoringModal();
     }
 
     // ── Helpers ──

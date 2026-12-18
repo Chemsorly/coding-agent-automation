@@ -189,7 +189,8 @@
                 <div class="cockpit-card cockpit-card-pad">
                     <h2 style="margin: 0; font-size: 15px; font-weight: 700;">Cost</h2>
                     <div class="cockpit-two-col" style="margin-top: 14px; gap: 12px;">
-                        <div><div class="cockpit-stat-l">Total (reported)</div><div style="font-size: 20px; font-weight: 800;">@CostFormatter.FormatCost(_totalCost)</div></div>
+                        <div><div class="cockpit-stat-l">Total (reported)</div><div style="font-size: 20px; font-weight: 800;" data-testid="insights-total-cost"
+                            title="@(_totalCostHasEstimate ? "Includes subscription runs priced at API rates: an estimate, not billed" : null)">@(_totalCostHasEstimate ? "≈ " : "")@CostFormatter.FormatCost(_totalCost)</div></div>
                         <div><div class="cockpit-stat-l">Runs with cost</div><div style="font-size: 20px; font-weight: 800;">@_costCoverage%</div></div>
                     </div>
                     <div style="margin-top: 14px; border-top: 1px solid var(--hairline); padding-top: 12px;">
@@ -260,6 +261,7 @@
     private long _avgTokens;
     private bool _anyRunHasTokens;
     private decimal _totalCost;
+    private bool _totalCostHasEstimate;
     private Dictionary<string, int> _byType = new();
     private List<TimeBucket> _days = new();
     private int _maxBucket = 1;
@@ -342,7 +344,7 @@
         _error = null;
         _total = 0; _succeeded = 0; _failed = 0; _cancelled = 0; _restarted = 0; _rejected = 0;
         _successRate = null; _retryRate = 0; _costCoverage = 0;
-        _avgCycle = "—"; _avgTokens = 0; _anyRunHasTokens = false; _totalCost = 0;
+        _avgCycle = "—"; _avgTokens = 0; _anyRunHasTokens = false; _totalCost = 0; _totalCostHasEstimate = false;
         _byType = new(); _days = new(); _maxBucket = 1; _gateRanking = new();
         _runsWithGateData = 0; _isTruncated = false;
         _harnessFeedback = []; _issueFeedback = [];
@@ -376,6 +378,7 @@
 
         _costCoverage = Pct(items.Count(r => r.TotalCost is > 0m));
         _totalCost = items.Sum(r => r.TotalCost ?? 0m);
+        _totalCostHasEstimate = items.Any(r => r.TotalCost > 0m && RunUsage.From(r).BillingMode == AgentBillingModes.Subscription);
 
         _anyRunHasTokens = items.Any(r => r.TotalTokens > 0);
         _avgTokens = _anyRunHasTokens ? (long)items.Average(r => (double)r.TotalTokens) : 0;

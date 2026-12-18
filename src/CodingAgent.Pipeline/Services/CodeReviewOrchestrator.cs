@@ -484,7 +484,7 @@ internal class CodeReviewOrchestrator
         var findingsFileForFix = Path.Combine(run.WorkspacePath!, AgentWorkspacePaths.ReviewFindingsFilePath);
         await File.WriteAllTextAsync(findingsFileForFix, iterationFindingsText, ct);
 
-        var fixPrompt = PromptBuilder.BuildWarningsFixPrompt(config.CodeReview.FixPrompt!);
+        var fixPrompt = PromptBuilder.BuildWarningsFixPrompt(config.CodeReview.FixPrompt!, addNoteComments: context.ReviewScope is null);
         _logger.Debug("Pipeline {RunId} warnings fix prompt (iteration {Iteration}):\n{Prompt}", run.RunId, iterationIndex + 1, fixPrompt);
 
         var description = $"Code review warnings fix agent (iteration {iterationIndex + 1})";
@@ -800,6 +800,8 @@ internal class CodeReviewOrchestrator
             File.Delete(findingsFilePath);
 
         var reviewPrompt = PromptBuilder.BuildReviewPrompt(agent.Prompt, context.Issue, context.ParsedIssue, agentFindingsRelativePath, inlineCommentsEnabled: config.CodeReview.InlineComments.Enabled, hasLinkedPr: run.LinkedPullRequest is not null, imageCount: context.DownloadedImages?.Count ?? 0);
+        if (context.ReviewScope is not null)
+            reviewPrompt += Environment.NewLine + Environment.NewLine + PromptBuilder.BuildReviewScopeSection(agent.Name);
         _logger.Debug("Pipeline {RunId} review prompt (iteration {Iteration}, agent '{AgentName}'):\n{Prompt}", run.RunId, iterationIndex + 1, agent.Name, reviewPrompt);
         activity?.SetTag("pipeline.prompt_length_chars", reviewPrompt.Length);
 
