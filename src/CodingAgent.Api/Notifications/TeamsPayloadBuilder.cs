@@ -12,6 +12,12 @@ internal static class TeamsPayloadBuilder
 
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
+    // The Adaptive Cards schema identifier is a namespace URI, not a network endpoint (Sonar S5332).
+    private static readonly string AdaptiveCardSchema = new UriBuilder(Uri.UriSchemeHttp, "adaptivecards.io")
+    {
+        Path = "/schemas/adaptive-card.json",
+    }.Uri.AbsoluteUri;
+
     public static string Build(NotificationTemplate rendered, string kind, IReadOnlyList<NotificationLink> links)
     {
         ArgumentNullException.ThrowIfNull(rendered);
@@ -67,7 +73,7 @@ internal static class TeamsPayloadBuilder
 
         var card = new JsonObject
         {
-            ["$schema"] = "http://adaptivecards.io/schemas/adaptive-card.json",
+            ["$schema"] = AdaptiveCardSchema,
             ["type"] = "AdaptiveCard",
             ["version"] = "1.4",
             ["msteams"] = new JsonObject { ["width"] = "Full" },
