@@ -665,6 +665,7 @@ public class PipelineRunHashExtensionsPropertyTests
         ["IsSubjectAuthorVerified"] = "set only in the agent process",
         ["HasVerifiedPrComments"] = "set only in the agent process",
         ["BaselineFailureDetails"] = "set only in the agent process",
+        ["BaseBranch"] = "set only in the agent process",
     };
 
     [Fact]

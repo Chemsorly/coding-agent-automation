@@ -86,6 +86,7 @@ internal sealed class PipelineExecutionContextBuilder
             LinkedIssueContexts = job.LinkedIssueContexts
         });
         run.RepositoryName = repoProvider.RepositoryFullName;
+        run.BaseBranch = repoProvider.BaseBranch;
         run.ModelName = agentProvider.Model;
         run.PipelineProviderConfigId = job.PipelineProviderConfigId;
         run.LinkedPullRequest = job.LinkedPullRequest;

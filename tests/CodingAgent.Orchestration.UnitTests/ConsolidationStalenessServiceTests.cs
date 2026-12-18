@@ -304,6 +304,84 @@ public sealed class ConsolidationStalenessServiceTests
         paused.Should().BeFalse();
     }
 
+    [Fact]
+    public async Task IsPaused_FailureOnSecondPage_StaysPaused()
+    {
+        const string scopeKey = "BrainConsolidation:bp-1";
+        var page1 = new PagedResult<PipelineRunSummary>
+        {
+            Items = new List<PipelineRunSummary>
+            {
+                MakeSummary(issueIdentifier: "BrainConsolidation:bp-other", finalStep: PipelineStep.Completed),
+                MakeSummary(issueIdentifier: "BrainConsolidation:bp-other", finalStep: PipelineStep.Completed),
+                MakeSummary(issueIdentifier: "BrainConsolidation:bp-other", finalStep: PipelineStep.Completed),
+            }.AsReadOnly(),
+            Page = 1,
+            PageSize = ConsolidationRunHistoryContext.ConsolidationHistoryPageSize,
+            HasMore = true,
+        };
+        var page2 = new PagedResult<PipelineRunSummary>
+        {
+            Items = new List<PipelineRunSummary>
+            {
+                MakeSummary(issueIdentifier: scopeKey, finalStep: PipelineStep.Failed),
+            }.AsReadOnly(),
+            Page = 2,
+            PageSize = ConsolidationRunHistoryContext.ConsolidationHistoryPageSize,
+            HasMore = false,
+        };
+
+        _history
+            .Setup(h => h.GetRunHistoryAsync(
+                It.Is<RunHistoryQuery>(q => q.Page == 1 && q.PageSize == ConsolidationRunHistoryContext.ConsolidationHistoryPageSize
+                    && q.RunType == PipelineRunType.Consolidation),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(page1);
+        _history
+            .Setup(h => h.GetRunHistoryAsync(
+                It.Is<RunHistoryQuery>(q => q.Page == 2 && q.PageSize == ConsolidationRunHistoryContext.ConsolidationHistoryPageSize
+                    && q.RunType == PipelineRunType.Consolidation),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(page2);
+
+        var paused = await CreateSut().IsPausedAsync(scopeKey, CancellationToken.None);
+
+        paused.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task IsPaused_ScopeAbsentAcrossMaxPages_StopsAtThePageLimit()
+    {
+        const string scopeKey = "BrainConsolidation:bp-1";
+        _history
+            .Setup(h => h.GetRunHistoryAsync(
+                It.Is<RunHistoryQuery>(q => q.PageSize == ConsolidationRunHistoryContext.ConsolidationHistoryPageSize
+                    && q.RunType == PipelineRunType.Consolidation),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RunHistoryQuery q, CancellationToken _) => new PagedResult<PipelineRunSummary>
+            {
+                Items = new List<PipelineRunSummary>
+                {
+                    MakeSummary(issueIdentifier: "BrainConsolidation:bp-other", finalStep: PipelineStep.Completed),
+                }.AsReadOnly(),
+                Page = q.Page,
+                PageSize = ConsolidationRunHistoryContext.ConsolidationHistoryPageSize,
+                HasMore = true,
+            });
+
+        var paused = await CreateSut().IsPausedAsync(scopeKey, CancellationToken.None);
+
+        paused.Should().BeFalse();
+        _history.Verify(
+            h => h.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(ConsolidationRunHistoryContext.ConsolidationHistoryMaxPages));
+        _history.Verify(
+            h => h.GetRunHistoryAsync(
+                It.Is<RunHistoryQuery>(q => q.Page == ConsolidationRunHistoryContext.ConsolidationHistoryMaxPages + 1),
+                It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
     // ── Helpers ────────────────────────────────────────────────────────────
     // NOTE [WARNING]: CountOpenScanIssuesAsync has no direct unit test. The method shares
     // the provider-lookup pattern with CountClosedIssuesSinceLastScanAsync but filters for
