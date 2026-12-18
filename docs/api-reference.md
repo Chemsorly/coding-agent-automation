@@ -655,7 +655,7 @@ The dispatch drawers browse a template's providers through `/api/ui/templates/{t
 
 The dispatch drawers enqueue work with `POST /api/ui/templates/{templateId}/…/dispatch`. The request names only the template and the issue or pull request. The API reads the item from the template's providers, with the stored credentials. The caller needs operator on the template's project, and a template of no project needs global operator. A template the user cannot read is `404`; one they can read but not operate is `403`.
 
-The answer is `200` with the message to show, as a JSON string. The work item is queued as `Pending`, and the Scheduler's dispatch loop starts it. When it would wait now (no route, a paused credential, a limit), the message says why, for example `⏳ Queued #42. It waits: Kiro paused — quota used up, since …` (spec 056). A refusal is `409`, and a provider that is gone or fails is `502`; both carry the reason as a JSON string.
+The answer is `200` with the message to show, as a JSON string. The work item is queued as `Pending`, and the Scheduler's dispatch loop starts it. When it would wait now (no route, a paused credential, a limit), the message says why, for example `⏳ Queued #42. It waits: Kiro paused — quota used up, since …` (spec 056). The item keeps waiting until it can start or is removed on the Work page; the loop's queue sweep does not cancel manually queued work. A refusal is `409`, and a provider that is gone or fails is `502`; both carry the reason as a JSON string.
 
 | Path | Dispatches |
 |---|---|

@@ -71,6 +71,8 @@ Before the pipeline marks a PR ready, it asks the provider which files the PR ch
 
 The check runs before the PR description is generated, and again after a post-PR CI retry passes. A ready rework PR converts to draft only when the check finds something. It reads the provider, not the workspace, so it works on any base branch. It covers quality-gate configuration only: other files, such as `CLAUDE.md`, `.mcp.json`, build files and tests, are not part of it.
 
+Mark the PR ready before you queue the issue again for changes: a run closes every open draft agent PR of its issue and starts on a fresh branch (see below).
+
 ## Flow 5: Pipeline Error
 
 1. **Pipeline** encounters an unrecoverable error (clone failure, timeout, provider error)
