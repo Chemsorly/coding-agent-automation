@@ -346,6 +346,8 @@ public sealed class PullRequestOrchestrator
             CostText = run.ReportedCostText(),
             CloseReference = closeRef,
             ComplianceReport = run.AcceptanceCriteriaReport,
+            // NOTE [WARNING]: [TestQualityReviewer] tests/CodingAgent.Pipeline.UnitTests/Services/PullRequestOrchestratorTests.cs:348 — The production wiring `QualityGateFixAttempts = run.RetryCount` in `PullRequestOrchestrator.BuildPrBody` is never exercised by a test: all three new tests call `PipelineFormatting.GeneratePrBody` directly with an explicit value, so reverting or miswiring that line in `PullRequestOrchestrator.cs` leaves the whole suite green. Add an orchestrator test (alongside `CreatePullRequest_PrBodyContainsExpectedFields`, which already captures the PR body) that sets `run.RetryCount` and `run.AcceptanceCriteriaReport`, then asserts the rendered body contains `before the quality-gate fixes (<RetryCount> attempt(s))`.
+            QualityGateFixAttempts = run.RetryCount,
         });
     }
 

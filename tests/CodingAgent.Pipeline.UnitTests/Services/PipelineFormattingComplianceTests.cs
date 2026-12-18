@@ -35,6 +35,68 @@ public class PipelineFormattingComplianceTests
     }
 
     [Fact]
+    public void GeneratePrBody_WithFixAttemptsAfterCheck_AddsNoteUnderTable()
+    {
+        var report = CreateThreeCriterionReport();
+
+        var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
+            {
+                IssueReference = "#42",
+                IssueTitle = "Test Issue",
+                ComplianceReport = report,
+                QualityGateFixAttempts = 2,
+            });
+
+        body.Should().Contain("before the quality-gate fixes (2 attempt(s))");
+        var noteIndex = body.IndexOf("before the quality-gate fixes", StringComparison.Ordinal);
+        noteIndex.Should().BeGreaterThan(body.IndexOf("## Acceptance Criteria Compliance", StringComparison.Ordinal));
+        noteIndex.Should().BeGreaterThan(body.IndexOf("*1 of 3 criteria addressed.*", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void GeneratePrBody_WithoutFixAttempts_HasNoNote()
+    {
+        var report = CreateThreeCriterionReport();
+
+        var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
+            {
+                IssueReference = "#42",
+                IssueTitle = "Test Issue",
+                ComplianceReport = report,
+                QualityGateFixAttempts = 0,
+            });
+
+        body.Should().Contain("## Acceptance Criteria Compliance");
+        body.Should().NotContain("before the quality-gate fixes");
+    }
+
+    [Fact]
+    public void GeneratePrBody_FixAttemptsButNoReport_HasNoNote()
+    {
+        var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
+            {
+                IssueReference = "#42",
+                IssueTitle = "Test Issue",
+                ComplianceReport = null,
+                QualityGateFixAttempts = 1,
+            });
+
+        body.Should().NotContain("before the quality-gate fixes");
+        body.Should().NotContain("Acceptance Criteria Compliance");
+    }
+
+    private static AcceptanceCriteriaReport CreateThreeCriterionReport() => new()
+    {
+        Criteria = new[]
+        {
+            new CriterionResult { Criterion = "REST endpoint works", Status = CriterionStatus.Compliant, Evidence = "Implemented in Controller.cs" },
+            new CriterionResult { Criterion = "Filtering by role", Status = CriterionStatus.NonCompliant, Reasoning = "Not implemented" },
+            new CriterionResult { Criterion = "Schema migration", Status = CriterionStatus.NotApplicable, Reasoning = "Out of scope" }
+        },
+        Summary = "1 of 3 criteria addressed."
+    };
+
+    [Fact]
     public void GeneratePrBody_NullReport_NoComplianceSection()
     {
         var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
