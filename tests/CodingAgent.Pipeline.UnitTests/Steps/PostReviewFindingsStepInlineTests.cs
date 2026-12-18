@@ -11,7 +11,7 @@ namespace CodingAgent.Pipeline.UnitTests.Steps;
 /// <summary>
 /// Unit tests for <see cref="PostReviewFindingsStep"/> inline comment orchestration.
 /// Tests inline comment posting, body-only fallback, retry loop, dismiss/collapse,
-/// degradation tracking, and non-fatal behavior.
+/// degradation tracking, and failure handling.
 /// Feature: 026-inline-review-comments, Requirements: Req 6, 10, 11, 12, 15. Properties: P8.
 /// </summary>
 public class PostReviewFindingsStepInlineTests : IDisposable
@@ -360,7 +360,7 @@ public class PostReviewFindingsStepInlineTests : IDisposable
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    // ─── (i) Non-fatal on all failures ────────────────────────────────────────
+    // ─── (i) Failure handling ──────────────────────────────────────────────────
 
     [Fact]
     public async Task ExecuteAsync_AllSubmissionsFail_FailsRunAndStops()

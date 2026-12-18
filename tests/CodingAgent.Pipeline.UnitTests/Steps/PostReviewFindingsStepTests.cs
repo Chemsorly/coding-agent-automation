@@ -11,7 +11,7 @@ namespace CodingAgent.Pipeline.UnitTests.Steps;
 
 /// <summary>
 /// Unit tests for <see cref="PostReviewFindingsStep"/>.
-/// Tests no-reviewer-match, existing review detection/update, and non-fatal API failure.
+/// Tests no-reviewer-match, existing review detection/update, and API failure handling.
 /// Feature: 025-pr-review-pipeline, Requirements: Req 5, 7
 /// </summary>
 public class PostReviewFindingsStepTests : IDisposable
