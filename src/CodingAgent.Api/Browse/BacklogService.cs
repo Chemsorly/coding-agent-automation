@@ -83,6 +83,7 @@ internal sealed class BacklogService(
         }
 
         var configById = issueConfigs.ToDictionary(c => c.Id, StringComparer.Ordinal);
+        await using var routing = IssueDependencyRouting.Create(issueConfigs, providerFactory);
         var providerIds = enabled
             .Select(t => t.IssueProviderId)
             .Where(id => !string.IsNullOrEmpty(id))
@@ -109,7 +110,7 @@ internal sealed class BacklogService(
             try
             {
                 await using var provider = providerFactory.CreateIssueProvider(cfg);
-                if (await AddProviderBacklogAsync(providerId, provider, backlog, seen, ct))
+                if (await AddProviderBacklogAsync(providerId, provider, routing, backlog, seen, ct))
                     isTruncated = true;
             }
             catch (OperationCanceledException) { throw; }
@@ -147,13 +148,15 @@ internal sealed class BacklogService(
     private async Task<bool> AddProviderBacklogAsync(
         string providerId,
         IIssueProvider provider,
+        IssueDependencyRouting routing,
         List<BacklogIssue> backlog,
         HashSet<(string ProviderId, string Identifier)> seen,
         CancellationToken ct)
     {
-        // stateCache is at provider scope (outside the page loop) so IsIssueClosedAsync
-        // responses are memoized across all pages — cross-page dependencies don't re-fetch.
-        var stateCache = new Dictionary<int, bool>();
+        // The routing's state caches are memoized across pages at provider scope (outside the page
+        // loop) so IsIssueClosedAsync responses are reused across all pages — cross-page dependencies
+        // don't re-fetch.
+        var dependencyContext = routing.For(provider, providerId);
         var page = 1;
         var providerFetched = 0;
 
@@ -170,7 +173,7 @@ internal sealed class BacklogService(
                 // request (e.g. the request is aborted) may not be honoured for up to 50× the
                 // per-issue check latency. Consider adding ct.ThrowIfCancellationRequested()
                 // at the top of this inner loop.
-                backlog.Add(await ToBacklogIssueAsync(issue, provider, stateCache, ct));
+                backlog.Add(await ToBacklogIssueAsync(issue, dependencyContext, ct));
                 providerFetched++;
             }
 
@@ -190,10 +193,10 @@ internal sealed class BacklogService(
     }
 
     private async Task<BacklogIssue> ToBacklogIssueAsync(
-        IssueSummary issue, IIssueProvider provider, Dictionary<int, bool> stateCache, CancellationToken ct)
+        IssueSummary issue, DependencyRoutingContext dependencyContext, CancellationToken ct)
     {
         var check = await dependencyChecker.CheckAsync(
-            issue.Identifier, issue.Description ?? string.Empty, provider, stateCache, ct);
+            issue.Identifier, issue.Description ?? string.Empty, dependencyContext, ct);
         // Delegate label filter to the shared evaluator using NotReadyLabels.
         // Override IsReady=false when the issue carries a lifecycle label that precludes
         // dispatch readiness, regardless of what the dependency checker returned.
