@@ -291,7 +291,7 @@ internal sealed class ConsolidationPageService(
     private static string FormatRunType(ConsolidationRunType type) => type switch
     {
         ConsolidationRunType.BrainConsolidation => "Brain Consolidation",
-        ConsolidationRunType.RefactoringDetection => "Refactoring Detection",
+        ConsolidationRunType.RefactoringDetection => "Refactoring Scan",
         _ => type.ToString(),
     };
 }

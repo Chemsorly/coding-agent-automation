@@ -156,6 +156,63 @@ public class ReviewCodeStepIsolatedTests
         _callbacks.Verify(c => c.TransitionTo(PipelineStep.Failed), Times.Never);
     }
 
+    [Theory]
+    [InlineData(PipelineRunType.Implementation)]
+    [InlineData(PipelineRunType.Review)]
+    public async Task ExecuteAsync_ProviderAbortDuringReview_FailsRunWithoutLabelAndStops(PipelineRunType runType)
+    {
+        var context = BuildContext(runType);
+        context.Issue = new IssueDetail { IsAuthorVerified = true, Identifier = "42", Title = "Test", Description = "Desc", Labels = [] };
+        context.ParsedIssue = new ParsedIssue { RequirementsSection = "req", AcceptanceCriteria = [] };
+        context.PreResolvedReviewerConfigs = [];
+        _agentExecution
+            .Setup(x => x.ExecuteCodeReviewAsync(It.IsAny<AgentPhaseContext>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<ReviewerConfiguration>?>()))
+            .Callback<AgentPhaseContext, CancellationToken, IReadOnlyList<ReviewerConfiguration>?>((phase, _, _) =>
+            {
+                phase.Run.RecordProviderAbort(new AgentResult
+                {
+                    ExitCode = 1,
+                    OutputLines = ["error"],
+                    ErrorCategory = AgentErrorCategory.ProviderQuotaExhausted,
+                    ProviderFailure = new AgentProviderFailure(AgentProviderFailure.QuotaExhausted, null, "weekly usage limit")
+                });
+                phase.Run.CodeReviewAllAgentsFailed = true;
+            })
+            .Returns(Task.CompletedTask);
+
+        var result = await new ReviewCodeStep().ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Stop);
+        context.Run.FailureReason.Should().Be("The agent provider's quota is used up: weekly usage limit");
+        context.Run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+        context.Run.FinalLabel.Should().BeNull();
+        _callbacks.Verify(c => c.TransitionTo(PipelineStep.Failed), Times.Once);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ProviderAbortDuringReview_RedactsKeyShapedDetail()
+    {
+        var context = BuildContext(PipelineRunType.Implementation);
+        context.Issue = new IssueDetail { IsAuthorVerified = true, Identifier = "42", Title = "Test", Description = "Desc", Labels = [] };
+        context.ParsedIssue = new ParsedIssue { RequirementsSection = "req", AcceptanceCriteria = [] };
+        context.PreResolvedReviewerConfigs = [];
+        _agentExecution
+            .Setup(x => x.ExecuteCodeReviewAsync(It.IsAny<AgentPhaseContext>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<ReviewerConfiguration>?>()))
+            .Callback<AgentPhaseContext, CancellationToken, IReadOnlyList<ReviewerConfiguration>?>((phase, _, _) =>
+                phase.Run.RecordProviderAbort(new AgentResult
+                {
+                    ExitCode = 1,
+                    OutputLines = ["error"],
+                    ErrorCategory = AgentErrorCategory.ProviderQuotaExhausted,
+                    ProviderFailure = new AgentProviderFailure(AgentProviderFailure.QuotaExhausted, null, "failed with token=abc123")
+                }))
+            .Returns(Task.CompletedTask);
+
+        await new ReviewCodeStep().ExecuteAsync(context, CancellationToken.None);
+
+        context.Run.FailureReason.Should().Be("The agent provider's quota is used up: failed with token=***");
+    }
+
     /// <summary>A context whose code review reports that every review agent failed.</summary>
     private PipelineStepContext BuildAllAgentsFailedContext(PipelineRunType runType)
     {

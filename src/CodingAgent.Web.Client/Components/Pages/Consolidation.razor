@@ -178,7 +178,16 @@
                         @foreach (var row in _historyRows)
                         {
                             <tr>
-                                <td>@FormatRunType(row.Type)</td>
+                                <td>
+                                    @if (row.RunId is not null)
+                                    {
+                                        <a href="runs/@row.RunId" data-testid="consolidation-history-run-link">@FormatRunType(row.Type)</a>
+                                    }
+                                    else
+                                    {
+                                        @FormatRunType(row.Type)
+                                    }
+                                </td>
                                 <td>@(row.TemplateName ?? (row.TemplateId is not null ? row.TemplateId : "Global"))</td>
                                 <td>@row.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
                                 <td>
@@ -219,13 +228,7 @@
                     <span class="label-badge label-badge-static">agent:generated</span>
                     <div class="form-checkbox">
                         <label>
-                            @* Known limitation: @onkeydown:stopPropagation stops ALL keydown events (not just Enter) from reaching
-                               the modal overlay. If focus is on this checkbox and Escape is pressed, the modal will NOT close —
-                               the Escape event is swallowed here. Keyboard-only users must use Cancel or click outside.
-                               A more targeted fix would propagate Escape explicitly or only stop Enter/Space.
-                               Note: Blazor's KeyboardEventArgs does not expose e.Target, so a target-based guard is not directly
-                               implementable. This is a known trade-off, not an open work item. *@
-                            <input type="checkbox" @bind="_modalAutoDispatch" @onkeydown:stopPropagation="true" />
+                            <input type="checkbox" @bind="_modalAutoDispatch" />
                             <span class="label-badge label-badge-optional">agent:next</span>
                             — auto-dispatch created issues for agent execution
                         </label>
@@ -235,11 +238,7 @@
 
             <div class="form-group">
                 <label for="refactoring-focus">Focus</label>
-                @* Known limitation: @onkeydown:stopPropagation stops ALL keydown events (not just Enter) from reaching
-                   the modal overlay. If focus is on this select and Escape is pressed, the modal will NOT close —
-                   the Escape event is swallowed here. Keyboard-only users must use Cancel or click outside.
-                   This is the same accepted trade-off as the auto-dispatch checkbox above. *@
-                <select id="refactoring-focus" data-testid="refactoring-focus" @bind="_modalFocus" @onkeydown:stopPropagation="true">
+                <select id="refactoring-focus" data-testid="refactoring-focus" @bind="_modalFocus">
                     <option value="@RefactoringScanFocus.All">All — every category</option>
                     <option value="@RefactoringScanFocus.Structure">Structure — duplication, structural drift, complexity, over-engineering</option>
                     <option value="@RefactoringScanFocus.Correctness">Correctness — bugs, dead code, TODOs, stale documentation</option>
@@ -296,7 +295,8 @@
         string? Summary,
         bool Cancellable,
         bool Queued,
-        bool Active);
+        bool Active,
+        string? RunId);
 
     private const string QueuedStatus = "Queued";
 
@@ -434,7 +434,8 @@
                 Summary: null,
                 Cancellable: Access.HasGlobalOperate,
                 Queued: true,
-                Active: false));
+                Active: false,
+                RunId: null));
         }
 
         foreach (var run in _runHistory)
@@ -453,7 +454,8 @@
                 Summary: run.ConsolidationResultSummary,
                 Cancellable: active && run.WorkItemId.HasValue,
                 Queued: false,
-                Active: active));
+                Active: active,
+                RunId: run.RunId));
         }
 
         _historyRows = rows;
@@ -541,20 +543,12 @@
         _showRefactoringModal = false;
     }
 
-    // Known limitation (#1772): @onkeydown:stopPropagation on the checkbox stops ALL keydown events
-    // from bubbling to this handler, not just Enter. This means Escape pressed while the checkbox is
-    // focused will not close the modal — keyboard-only users must use Cancel or click outside.
-    // Blazor's KeyboardEventArgs does not expose a Target property, so a target-based guard that would
-    // selectively pass through Escape is not directly implementable. This is an accepted trade-off.
-    private async Task HandleRefactoringModalKeyDown(KeyboardEventArgs e)
+    // Escape closes the dialog. Enter is left to the focused control: a button's own click runs, so Enter on Cancel never starts a scan.
+    private void HandleRefactoringModalKeyDown(KeyboardEventArgs e)
     {
         if (e.Key == "Escape")
         {
             DismissRefactoringModal();
-        }
-        else if (e.Key == "Enter")
-        {
-            await ConfirmRefactoringModal();
         }
     }
 
@@ -662,7 +656,7 @@
     private static string FormatRunType(ConsolidationRunType type) => type switch
     {
         ConsolidationRunType.BrainConsolidation => "Brain Consolidation",
-        ConsolidationRunType.RefactoringDetection => "Refactoring Detection",
+        ConsolidationRunType.RefactoringDetection => "Refactoring Scan",
         _ => type.ToString()
     };
 }
