@@ -202,8 +202,8 @@ leaves room for the runs still going and for using the subscription by hand.
 | 5-hour | 75 % | a run uses about 5–15 % of the window; 25 points leave room for 3–4 runs still going |
 | 7-day | 90 % | a run uses 1–2 %; a pause lasts until the weekly reset. Also applies to the per-model weekly windows (`seven_day_opus`) |
 
-Admins set the thresholds in Settings → Agents → Credentials (0 switches one off); the card shows the last reading per
-window. Saving applies the new thresholds to the last readings at once: a `usage_threshold` pause they no longer
+Admins set the thresholds in Settings → Agents → Credentials (0 switches one off); the card's **Usage** column shows the
+window closest to its threshold; hover or click shows every window and the time of the last reading. Saving applies the new thresholds to the last readings at once: a `usage_threshold` pause they no longer
 justify ends, and a window now over its threshold pauses. Claude Code reports a reading with each model request, so a
 long agent call that crosses a threshold is seen while it runs. Resuming the credential while a window is over its threshold lets that window through until it resets, so the
 resume sticks; the threshold applies again from the next window. Pipeline runs, consolidation runs and chats all

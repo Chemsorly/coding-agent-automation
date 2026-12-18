@@ -948,6 +948,20 @@
 .cockpit-user-menu-panel a, .cockpit-user-menu-panel button { display: block; width: 100%; text-align: left; padding: 8px 10px; border-radius: 6px; color: var(--text); text-decoration: none; background: none; border: 0; font-size: 13px; cursor: pointer; }
 .cockpit-user-menu-panel a:hover, .cockpit-user-menu-panel button:hover { background: var(--bg-hover); }
 .cockpit-user-menu-panel form { margin: 0; }
+.credential-usage { position: relative; display: inline-block; }
+.credential-usage-pill { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-alt); border: 1px solid var(--ctl-border); color: var(--text); }
+.credential-usage-pill::-webkit-details-marker { display: none; }
+.credential-usage-bar { display: inline-block; width: 34px; height: 5px; border-radius: 3px; background: var(--ctl-border); overflow: hidden; }
+.credential-usage-fill { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.credential-usage-pill.is-near { border-color: var(--warning); }
+.credential-usage-pill.is-near .credential-usage-fill { background: var(--warning); }
+.credential-usage-pill.is-near .credential-usage-percent { color: var(--warning); }
+.credential-usage-pill.is-over { border-color: var(--error); }
+.credential-usage-pill.is-over .credential-usage-fill { background: var(--error); }
+.credential-usage-pill.is-over .credential-usage-percent { color: var(--error); }
+.credential-usage-panel { position: absolute; top: calc(100% + 6px); left: 0; min-width: 280px; z-index: 50; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(15, 19, 32, .12); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+.credential-usage-updated { color: var(--text-muted); }
+.monitoring-table .credential-usage-panel { position: static; box-shadow: none; margin-top: 6px; min-width: 0; }
 
 /* ── Triage (spec 050) ────────────────────────────────────────────────────────── */
 .cockpit .run-type-triage { color: #0B5566; background: var(--bg-info); }
