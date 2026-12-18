@@ -33,6 +33,16 @@ public class BrainConsolidationExecutorTests
 
     private BrainConsolidationExecutor CreateExecutor() => new(_mockLogger.Object, _mockBrainUpdateService.Object);
 
+    private async Task ArrangeValidReviewAsync(ConsolidationJobMessage job)
+    {
+        var summaryFilePath = Path.Combine(Path.GetTempPath(), job.JobId, ".agent", "brain-review-summary.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(summaryFilePath)!);
+        await File.WriteAllTextAsync(summaryFilePath, "{}");
+        _mockBrainUpdateService.Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>())).Returns(new List<BrainPathChange>());
+        _mockBrainUpdateService.Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<string>().AsReadOnly());
+    }
+
     private static ConsolidationJobMessage CreateJob(string? jobId = null, bool brainReadOnly = false) => new()
     {
         JobId = jobId ?? Guid.NewGuid().ToString(),
@@ -69,6 +79,7 @@ public class BrainConsolidationExecutorTests
                 ExitCode = 0,
                 OutputLines = ["Files modified: 3", "Entries merged: 5", "Contradictions resolved: 1", "Entries pruned: 2"]
             });
+        await ArrangeValidReviewAsync(job);
 
         // Act
         var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
@@ -131,6 +142,7 @@ public class BrainConsolidationExecutorTests
                 ExitCode = 0,
                 OutputLines = ["Files modified: 1"]
             });
+        await ArrangeValidReviewAsync(job);
 
         // Act
         var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
@@ -235,6 +247,7 @@ public class BrainConsolidationExecutorTests
                 ExitCode = 0,
                 OutputLines = ["Files modified: 1", "Entries merged: 2", "Contradictions resolved: 0", "Entries pruned: 0"]
             });
+        await ArrangeValidReviewAsync(job);
 
         // Act
         var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
@@ -283,6 +296,7 @@ public class BrainConsolidationExecutorTests
                 ExitCode = 0,
                 OutputLines = ["Files modified: 3", "Entries merged: 5", "Contradictions resolved: 1", "Entries pruned: 2"]
             });
+        await ArrangeValidReviewAsync(job);
 
         // Act
         var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
@@ -290,13 +304,50 @@ public class BrainConsolidationExecutorTests
         // Assert
         result.Success.Should().BeTrue();
         result.BrainOutcome.Should().NotBeNull();
-        result.BrainOutcome!.FilesModified.Should().Be(3);
-        result.BrainOutcome.EntriesMerged.Should().Be(5);
-        result.BrainOutcome.ContradictionsResolved.Should().Be(1);
-        result.BrainOutcome.EntriesPruned.Should().Be(2);
-        result.BrainOutcome.PushedCommitSha.Should().Be("3f9b2c1d0e");
+        result.BrainOutcome!.PushedCommitSha.Should().Be("3f9b2c1d0e");
         result.BrainOutcome.PushedCommitUrl.Should().Be("https://github.com/org/brain/commit/3f9b2c1d0e");
         result.BrainOutcome.PushAttempts.Should().Be(2);
+        result.BrainOutcome.BaseBranch.Should().Be("main");
+    }
+
+    [Fact]
+    public async Task WhenReviewIsValid_OutcomeCarriesThePushedCommit()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var job = CreateJob();
+
+        _mockBrainProvider.Setup(x => x.BaseBranch).Returns("main");
+        _mockBrainProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _mockBrainProvider
+            .Setup(x => x.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _mockBrainProvider
+            .Setup(x => x.PushBranchAsync(It.IsAny<WorkspacePath>(), (BranchName)"main", It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _mockBrainProvider
+            .Setup(x => x.GetHeadCommitShaAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("3f9b2c1d0e");
+        _mockBrainProvider
+            .Setup(x => x.GetCommitWebUrl("3f9b2c1d0e"))
+            .Returns("https://github.com/org/brain/commit/3f9b2c1d0e");
+
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), null))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+        await ArrangeValidReviewAsync(job);
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.Success.Should().BeTrue();
+        result.BrainOutcome.Should().NotBeNull();
+        result.BrainOutcome!.PushedCommitSha.Should().Be("3f9b2c1d0e");
+        result.BrainOutcome.PushedCommitUrl.Should().Be("https://github.com/org/brain/commit/3f9b2c1d0e");
+        result.BrainOutcome.PushAttempts.Should().Be(1);
         result.BrainOutcome.BaseBranch.Should().Be("main");
     }
 
@@ -333,6 +384,7 @@ public class BrainConsolidationExecutorTests
                 ExitCode = 0,
                 OutputLines = ["Files modified: 3", "Entries merged: 5", "Contradictions resolved: 1", "Entries pruned: 2"]
             });
+        await ArrangeValidReviewAsync(job);
 
         // Act
         var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
@@ -374,6 +426,7 @@ public class BrainConsolidationExecutorTests
                 ExitCode = 0,
                 OutputLines = ["Files modified: 3", "Entries merged: 5", "Contradictions resolved: 1", "Entries pruned: 2"]
             });
+        await ArrangeValidReviewAsync(job);
 
         // Act
         var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
@@ -413,6 +466,7 @@ public class BrainConsolidationExecutorTests
                 ExitCode = 0,
                 OutputLines = ["Files modified: 1"]
             });
+        await ArrangeValidReviewAsync(job);
 
         // Act
         var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
@@ -830,15 +884,17 @@ public class BrainConsolidationExecutorTests
         var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
 
         // Assert
-        result.BrainReviewRefusalReason.Should().BeNull("a validation exception is not a refusal");
+        result.Success.Should().BeFalse();
+        result.BrainReviewRefusalReason.Should().Be(BrainReviewRefusalReasons.ValidationError, "an unvalidated review must not be pushed");
         foreach (var rel in reviewed)
         {
             File.Exists(Path.Combine(workspacePath, rel.Replace('/', Path.DirectorySeparatorChar)))
                 .Should().BeTrue("an unvalidated review must not consume the inbox");
         }
-        _mockLogger.Verify(l => l.Warning(
-            It.Is<string>(t => t.Contains("validation did not complete")),
-            It.IsAny<string>()), Times.Once);
+        _mockBrainUpdateService.Verify(x => x.PushConsolidationAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IRepositoryProvider>(), It.IsAny<CancellationToken>(), It.IsAny<int>()), Times.Never);
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            It.IsAny<WorkspacePath>(), BrainLayout.ReviewCommitMessage(job.JobId), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

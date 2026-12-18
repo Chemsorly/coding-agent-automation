@@ -160,4 +160,41 @@ public class ChatJobExecutorClaudeCodeTests : IDisposable
         mcpServers.GetProperty("docs").GetProperty("type").GetString().Should().Be("http");
         mcpServers.GetProperty("docs").TryGetProperty("disabled", out _).Should().BeFalse();
     }
+
+    [Fact]
+    public async Task OpenCodeChat_WithProjectSecrets_ShowsNoticeInsteadOfLoadedLine()
+    {
+        var executor = CreateExecutor(AgentProviderType.OpenCode);
+        var lines = new List<string>();
+        var batcher = new OutputBatcher();
+        batcher.OnFlush += batch =>
+        {
+            lock (lines)
+                lines.AddRange(batch);
+            return Task.CompletedTask;
+        };
+        var prompt = Prompt("hi", useResume: false) with
+        {
+            ProjectSecrets = new Dictionary<string, string> { ["API_TOKEN"] = "value-1234" }
+        };
+
+        var result = await executor.ExecuteChatWithOutputAsync(prompt, batcher, CancellationToken.None);
+        await batcher.DisposeAsync();
+
+        List<string> snapshot;
+        lock (lines)
+            snapshot = lines.ToList();
+        result.exitCode.Should().Be(0);
+        snapshot.Count(l => l.StartsWith("⚠️ OpenCode chats do not pass project secrets", StringComparison.Ordinal)).Should().Be(1);
+        snapshot.Any(l => l.Contains("for process injection", StringComparison.Ordinal)).Should().BeFalse();
+        snapshot.Any(l => l.Contains("API_TOKEN", StringComparison.Ordinal)).Should().BeFalse();
+        snapshot.Any(l => l.Contains("value-1234", StringComparison.Ordinal)).Should().BeFalse();
+    }
+
+    [Fact]
+    public void ProjectSecretsLine_KeepsTheLoadedLine_ForOtherProviders()
+    {
+        ChatJobExecutor.ProjectSecretsLine(AgentProviderType.ClaudeCode, 2)
+            .Should().Be("🔐 Loaded 2 project secret(s) for process injection");
+    }
 }

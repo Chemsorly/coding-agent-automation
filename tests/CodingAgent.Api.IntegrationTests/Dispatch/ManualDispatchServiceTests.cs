@@ -53,10 +53,11 @@ public class ManualDispatchServiceTests
         _configs.Setup(c => c.GetProviderConfigByIdAsync("ip-1", ProviderKind.Issue, It.IsAny<CancellationToken>())).ReturnsAsync(IssueTracker);
         _configs.Setup(c => c.GetProviderConfigByIdAsync("epic-ip", ProviderKind.Issue, It.IsAny<CancellationToken>())).ReturnsAsync(EpicTracker);
         _configs.Setup(c => c.GetProviderConfigByIdAsync("rp-1", ProviderKind.Repository, It.IsAny<CancellationToken>())).ReturnsAsync(Repository);
+        _configs.Setup(c => c.LoadProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>())).ReturnsAsync([IssueTracker, EpicTracker]);
         _factory.Setup(f => f.CreateIssueProvider(IssueTracker)).Returns(_issues.Object);
         _factory.Setup(f => f.CreateIssueProvider(EpicTracker)).Returns(_epics.Object);
         _factory.Setup(f => f.CreateRepositoryProvider(Repository)).Returns(_repository.Object);
-        _dependencies.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(), It.IsAny<IIssueProvider>(), It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+        _dependencies.Setup(d => d.CheckAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string?>(), It.IsAny<DependencyRoutingContext>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(DependencyCheckResult.NoDependencies);
 
         _orchestration.Setup(o => o.PrepareDistributionRequestAsync(It.IsAny<ImplementationDispatchOrchestrationRequest>(), It.IsAny<CancellationToken>())).ReturnsAsync(_prepared);
@@ -75,8 +76,8 @@ public class ManualDispatchServiceTests
         return db;
     }
 
-    private ManualDispatchService Service() => new(_projects.Object, _configs.Object, _factory.Object, _dependencies.Object,
-        _orchestration.Object, AgentRoutingTestSupport.Router(_routingDb));
+    private ManualDispatchService Service(IDependencyChecker? dependencyChecker = null) => new(_projects.Object, _configs.Object, _factory.Object,
+        dependencyChecker ?? _dependencies.Object, _orchestration.Object, AgentRoutingTestSupport.Router(_routingDb));
 
     private static BrowseTemplate Target(PipelineProject? project = null) => new(Template, project ?? Project);
 
@@ -111,7 +112,7 @@ public class ManualDispatchServiceTests
     public async Task DispatchIssueAsync_ChecksTheDependencies_InTheTrackersDescription()
     {
         HasIssue(_issues, "42");
-        _dependencies.Setup(d => d.CheckAsync(It.Is<IssueIdentifier>(i => i.Value == "42"), "Body of 42", _issues.Object, It.IsAny<Dictionary<int, bool>>(), It.IsAny<CancellationToken>()))
+        _dependencies.Setup(d => d.CheckAsync(It.Is<IssueIdentifier>(i => i.Value == "42"), "Body of 42", It.Is<DependencyRoutingContext>(r => r.DefaultProvider == _issues.Object && r.DefaultProviderId == "ip-1"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DependencyCheckResult { IsReady = false, BlockedBy = [5], BlockedByUrls = ["https://example.test/issues/6"], TotalDependencies = 2 });
 
         var act = () => Service().DispatchIssueAsync(Target(), "42", CancellationToken.None);
@@ -119,6 +120,48 @@ public class ManualDispatchServiceTests
         (await act.Should().ThrowAsync<DispatchRefusedException>())
             .WithMessage("Cannot dispatch — issue is blocked by open dependencies: #5, https://example.test/issues/6");
         _orchestration.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task DispatchIssueAsync_WithAClosedUrlDependency_RoutesThroughTheLoadedConfigs()
+    {
+        var tracker = new ProviderConfig
+        {
+            Id = "ip-1",
+            Kind = ProviderKind.Issue,
+            ProviderType = "GitHub",
+            DisplayName = "Issues",
+            Settings = new()
+            {
+                [ProviderSettingKeys.ApiUrl] = ProviderSettingKeys.DefaultApiUrl,
+                [ProviderSettingKeys.Owner] = "acme",
+                [ProviderSettingKeys.Repo] = "api",
+            },
+        };
+        _configs.Setup(c => c.GetProviderConfigByIdAsync("ip-1", ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(tracker);
+        _configs.Setup(c => c.LoadProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([tracker, EpicTracker]);
+        _factory.Setup(f => f.CreateIssueProvider(tracker)).Returns(_issues.Object);
+        _issues.Setup(t => t.GetIssueAsync(It.Is<IssueIdentifier>(i => i.Value == "42"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new IssueDetail
+            {
+                IsAuthorVerified = true,
+                Identifier = "42",
+                Title = "Issue 42",
+                Description = "Depends on https://github.com/acme/api/issues/40",
+                Labels = []
+            });
+        _issues.Setup(t => t.IsIssueClosedAsync(
+                It.Is<IssueIdentifier>(i => i.Value == "40"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var message = await Service(new DependencyChecker(Serilog.Core.Logger.None))
+            .DispatchIssueAsync(Target(), "42", CancellationToken.None);
+
+        message.Should().StartWith("⏳ Queued #42");
+        _issues.Verify(t => t.IsIssueClosedAsync(
+            It.Is<IssueIdentifier>(i => i.Value == "40"), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
