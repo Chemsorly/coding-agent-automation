@@ -1,5 +1,6 @@
-# Test projects are not shipped, so Roslyn analyzer suggestions that only reduce
-# allocations or suggest style changes are noise here. Source projects keep every analyzer.
+# Test code is not shipped, so Roslyn analyzer suggestions that only reduce
+# allocations or suggest style changes are suppressed here. Source projects
+# keep every analyzer.
 
 [*.cs]
 dotnet_diagnostic.CA1861.severity = none   # 449 constant array arguments
