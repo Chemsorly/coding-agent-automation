@@ -98,7 +98,7 @@ internal sealed class RunEnvironmentSetupStep : IPipelineStep
     /// <summary>
     /// Merges project-level and repo-level secrets. Repo secrets take precedence on key collision.
     /// </summary>
-    private static (Dictionary<string, string> Merged, List<string> SupersededKeys) MergeSecrets(
+    internal static (Dictionary<string, string> Merged, List<string> SupersededKeys) MergeSecrets(
         Dictionary<string, string>? projectSecrets,
         Dictionary<string, string>? repoSecrets)
     {
