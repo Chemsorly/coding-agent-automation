@@ -21,11 +21,11 @@ public class PipelineFormattingComplianceTests
         };
 
         var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
-        {
-            IssueReference = "#42",
-            IssueTitle = "Test Issue",
-            ComplianceReport = report,
-        });
+            {
+                IssueReference = "#42",
+                IssueTitle = "Test Issue",
+                ComplianceReport = report,
+            });
 
         body.Should().Contain("## Acceptance Criteria Compliance");
         body.Should().Contain("| ✅ | REST endpoint works | Implemented in Controller.cs |");
@@ -51,6 +51,24 @@ public class PipelineFormattingComplianceTests
         var noteIndex = body.IndexOf("before the quality-gate fixes", StringComparison.Ordinal);
         noteIndex.Should().BeGreaterThan(body.IndexOf("## Acceptance Criteria Compliance", StringComparison.Ordinal));
         noteIndex.Should().BeGreaterThan(body.IndexOf("*1 of 3 criteria addressed.*", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void GeneratePrBody_SingleFixAttemptAfterCheck_AddsNoteUnderTable()
+    {
+        var report = CreateThreeCriterionReport();
+
+        var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
+        {
+            IssueReference = "#42",
+            IssueTitle = "Test Issue",
+            ComplianceReport = report,
+            QualityGateFixAttempts = 1,
+        });
+
+        body.Should().Contain("before the quality-gate fixes (1 attempt(s))");
+        var noteIndex = body.IndexOf("before the quality-gate fixes", StringComparison.Ordinal);
+        noteIndex.Should().BeGreaterThan(body.IndexOf("## Acceptance Criteria Compliance", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -100,10 +118,10 @@ public class PipelineFormattingComplianceTests
     public void GeneratePrBody_NullReport_NoComplianceSection()
     {
         var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
-        {
-            IssueReference = "#42",
-            IssueTitle = "Test Issue",
-        });
+            {
+                IssueReference = "#42",
+                IssueTitle = "Test Issue",
+            });
 
         body.Should().NotContain("Acceptance Criteria Compliance");
     }
@@ -118,11 +136,11 @@ public class PipelineFormattingComplianceTests
         };
 
         var body = PipelineFormatting.GeneratePrBody(new PrBodyParameters
-        {
-            IssueReference = "#42",
-            IssueTitle = "Test Issue",
-            ComplianceReport = report,
-        });
+            {
+                IssueReference = "#42",
+                IssueTitle = "Test Issue",
+                ComplianceReport = report,
+            });
 
         body.Should().NotContain("Acceptance Criteria Compliance");
     }
