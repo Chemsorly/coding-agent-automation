@@ -231,7 +231,7 @@ public class KiroCliOrchestrator : IKiroCliOrchestrator
             processWrapper.OutputReceived += (_, line) =>
             {
                 var cleanOut = AnsiStripper.Strip(line);
-                _logger.Information("Kiro: {Line}", cleanOut);
+                _logger.Debug("Kiro: {Line}", cleanOut);
                 ClassifyErrorLine(cleanOut);
                 outputParser.ProcessLine(line);
                 output?.TryWrite(line);

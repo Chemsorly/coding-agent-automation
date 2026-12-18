@@ -79,6 +79,21 @@ public sealed class TriageSecretMaskingTests
     }
 
     [Fact]
+    public void RunSecrets_InjectedWinOnCollision()
+    {
+        var extra = new Dictionary<string, string> { ["K"] = "mcp-value-1", ["M"] = "mcp-value-2" };
+        var injected = new Dictionary<string, string> { ["K"] = "injected-value" };
+
+        var merged = TriageSecretMasking.RunSecrets(extra, injected);
+
+        merged["K"].Should().Be("injected-value");
+        merged["M"].Should().Be("mcp-value-2");
+        TriageSecretMasking.RunSecrets(extra, null).Should().BeEquivalentTo(extra);
+        Action withNullExtra = () => TriageSecretMasking.RunSecrets(null!, null);
+        withNullExtra.Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
     public void Mask_WithoutSecrets_ReturnsTheResultUnchanged()
     {
         var result = new TriageResult { Verdict = TriageVerdict.NotABug, Summary = "s" };
