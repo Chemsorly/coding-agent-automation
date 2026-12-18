@@ -8,6 +8,7 @@ using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using CodingAgent.Web.Components.Pages;
+using CodingAgent.Web.Models;
 using CodingAgent.Web.Services;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
@@ -1829,6 +1830,37 @@ public class RunPageComponentTests : BunitContext
         var detailLabels = cut.FindAll(".cockpit-detail-item .k").Select(e => e.TextContent.Trim()).ToList();
         detailLabels.Should().NotContain("Tokens");
         detailLabels.Should().NotContain("Cache tokens");
+    }
+
+    // NOTE [WARNING]: The only new test calls the static ApplyQualityGateResult helper directly, so it
+    // does not exercise the actual bug fix in RunPage.razor: deleting the HubConnection.On<string,
+    // QualityGateReport> registration (line 781), the OnQualityGateResult handler wiring, or the
+    // _qualityGateSub disposal (line 1216) would leave the entire test suite green while live gate
+    // results once again stop arriving.
+    [Fact]
+    public void ApplyQualityGateResult_SetsLatestReportAndAppendsHistory()
+    {
+        var model = new RunSidebarModel
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "4655",
+        };
+        var first = new QualityGateReport
+        {
+            Compilation = new GateResult { GateName = "Compilation", Passed = false, Details = "compile failed" },
+            Tests = new GateResult { GateName = "Tests", Passed = false, Details = "not run" },
+        };
+        var second = new QualityGateReport
+        {
+            Compilation = new GateResult { GateName = "Compilation", Passed = true, Details = "OK" },
+            Tests = new GateResult { GateName = "Tests", Passed = false, Details = "x" },
+        };
+
+        RunPage.ApplyQualityGateResult(model, first);
+        RunPage.ApplyQualityGateResult(model, second);
+
+        model.LatestQualityReport.Should().BeSameAs(second);
+        model.QualityGateHistory.Should().Equal(first, second);
     }
 }
 

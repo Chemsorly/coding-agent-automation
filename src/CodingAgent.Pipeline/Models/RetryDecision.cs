@@ -25,9 +25,13 @@ namespace CodingAgent.Pipeline.Models;
 /// provider failure, or the consecutive-transient cap), not because the agent ran out of fix attempts.
 /// Only set together with <see cref="ShouldBreak"/>.
 /// </param>
+/// <param name="IsSessionRestart">
+/// True when the fix agent returned an empty answer (exit 0, no tokens, no output).
+/// </param>
 internal record RetryDecision(
     bool ShouldBreak,
     bool ShouldContinue,
     int ConsecutiveTransientRetries,
     int RetryCountDelta,
-    bool EndedByProviderFailure = false);
+    bool EndedByProviderFailure = false,
+    bool IsSessionRestart = false);
