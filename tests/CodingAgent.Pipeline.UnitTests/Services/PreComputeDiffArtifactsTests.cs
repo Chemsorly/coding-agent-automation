@@ -29,6 +29,61 @@ public class PreComputeDiffArtifactsTests : IDisposable
     }
 
     [Fact]
+    public async Task ImplementationRun_DiffsAgainstConfiguredBaseBranch()
+    {
+        RunGitSync("update-ref refs/remotes/origin/master HEAD");
+        RunGitSync("update-ref -d refs/remotes/origin/main");
+        File.WriteAllText(Path.Combine(_workspacePath, "newfile.txt"), "hello world\n");
+
+        await RunPreComputeAsync(baseBranch: "master");
+
+        var diffStat = await File.ReadAllTextAsync(Path.Combine(_workspacePath, AgentWorkspacePaths.DiffStatFilePath));
+        diffStat.Should().Contain("newfile.txt");
+    }
+
+    [Fact]
+    public async Task ImplementationRun_UnsafeBaseBranch_FallsBackToOriginMain()
+    {
+        File.WriteAllText(Path.Combine(_workspacePath, "newfile.txt"), "hello world\n");
+
+        await RunPreComputeAsync(baseBranch: "--output=x");
+
+        var diffStat = await File.ReadAllTextAsync(Path.Combine(_workspacePath, AgentWorkspacePaths.DiffStatFilePath));
+        diffStat.Should().Contain("newfile.txt");
+        File.Exists(Path.Combine(_workspacePath, "x")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ReviewRun_DiffsAgainstPrTargetBranchNotBaseBranch()
+    {
+        // Advance HEAD and origin/develop past origin/main; only the diff against origin/main shows original.txt.
+        File.WriteAllText(Path.Combine(_workspacePath, "original.txt"), "original\n");
+        RunGitSync("add original.txt");
+        RunGitSync("commit -m \"add original\"");
+        RunGitSync("update-ref refs/remotes/origin/develop HEAD");
+        File.WriteAllText(Path.Combine(_workspacePath, "newfile.txt"), "hello world\n");
+
+        var run = new PipelineRun
+        {
+            RunId = "test-run",
+            IssueIdentifier = "1",
+            IssueTitle = "Test",
+            IssueProviderConfigId = "ip",
+            RepoProviderConfigId = "rp",
+            WorkspacePath = _workspacePath,
+            RunType = PipelineRunType.Review,
+            ReviewPrTargetBranch = "main",
+            BaseBranch = "develop"
+        };
+
+        await AgentPhaseExecutor.PreComputeDiffArtifactsAsync(run, _logger, CancellationToken.None);
+
+        var diffStat = await File.ReadAllTextAsync(Path.Combine(_workspacePath, AgentWorkspacePaths.DiffStatFilePath));
+        diffStat.Should().Contain("original.txt");
+        diffStat.Should().Contain("newfile.txt");
+    }
+
+    [Fact]
     public async Task UntrackedFiles_AppearInDiffStat()
     {
         File.WriteAllText(Path.Combine(_workspacePath, "newfile.txt"), "hello world\n");
@@ -110,7 +165,7 @@ public class PreComputeDiffArtifactsTests : IDisposable
         fullDiff.Should().Contain("+modified");
     }
 
-    private async Task RunPreComputeAsync()
+    private async Task RunPreComputeAsync(string? baseBranch = null)
     {
         var run = new PipelineRun
         {
@@ -121,6 +176,8 @@ public class PreComputeDiffArtifactsTests : IDisposable
             RepoProviderConfigId = "rp",
             WorkspacePath = _workspacePath
         };
+        if (baseBranch is not null)
+            run.BaseBranch = baseBranch;
 
         await AgentPhaseExecutor.PreComputeDiffArtifactsAsync(run, _logger, CancellationToken.None);
     }

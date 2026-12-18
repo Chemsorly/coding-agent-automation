@@ -627,7 +627,7 @@ public partial class AgentPhaseExecutor
             "## ⚠️ Analysis Gate: Needs Refinement",
             assessment.Reason,
             assessment.BlockingIssues,
-            "*The issue has been labeled `agent:needs-refinement`. Refine the issue description addressing the blocking issues above, then re-apply `agent:next` to retry.*",
+            "*The issue has been labeled `agent:needs-refinement`. Refine the issue description addressing the blocking issues above, then remove the `agent:needs-refinement` label and add `agent:next` to retry. An issue that still carries `agent:needs-refinement` is not picked up.*",
             CommentMarkers.GateRejection,
             footer);
 
