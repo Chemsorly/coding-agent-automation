@@ -1,3 +1,4 @@
+using CodingAgent.Agent.OpenCode;
 using CodingAgent.Infrastructure;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
@@ -19,4 +20,5 @@ public sealed record WorkItemAgentServiceDependencies(
     IHostApplicationLifetime Lifetime,
     Serilog.ILogger Logger,
     IServiceProvider? ServiceProvider = null,
-    ProviderFailureRecorder? ProviderFailureRecorder = null);
+    ProviderFailureRecorder? ProviderFailureRecorder = null,
+    IOpenCodeServer? OpenCodeServer = null);

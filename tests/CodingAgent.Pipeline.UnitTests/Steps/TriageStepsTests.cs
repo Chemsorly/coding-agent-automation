@@ -198,6 +198,41 @@ public sealed class TriageStepsTests : IDisposable
     }
 
     [Fact]
+    public async Task Investigation_McpSecret_IsMaskedInTheValidatedFile()
+    {
+        var context = Context(config: Config(review: false));
+        var mcp = TriageSecretMasking.McpSecrets(
+        [
+            new McpServerConfig { Name = "grafana", Type = "http", Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer glsa_live-token" } },
+        ]);
+        AgentWrites(ValidResult.Replace("acks before", "acks (queried with glsa_live-token) before", StringComparison.Ordinal));
+
+        var result = await new TriageInvestigationStep(false, null, mcp).ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        var written = await File.ReadAllTextAsync(ResultPath);
+        written.Should().NotContain("glsa_live-token").And.Contain("***");
+    }
+
+    [Fact]
+    public async Task Investigation_SecretAcrossTheSummaryCut_IsMaskedBeforeTheCut()
+    {
+        var context = Context(config: Config(review: false));
+        var secret = "canary-secret-7f3a-canary-secret";
+        context.InjectedSecrets = new Dictionary<string, string> { ["API_TOKEN"] = secret };
+        AgentWrites(ValidResult.Replace(
+            "The worker acks before it updates the order.",
+            new string('x', 3_990) + secret,
+            StringComparison.Ordinal));
+
+        var result = await new TriageInvestigationStep(reportToTracker: false).ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        var written = await File.ReadAllTextAsync(ResultPath);
+        written.Should().NotContain("canary-sec").And.Contain("***");
+    }
+
+    [Fact]
     public async Task Investigation_NoResultFile_FailsTheRun()
     {
         var context = Context(config: Config(review: false));
