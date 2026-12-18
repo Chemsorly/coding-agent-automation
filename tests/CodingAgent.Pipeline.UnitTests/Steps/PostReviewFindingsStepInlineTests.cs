@@ -363,7 +363,7 @@ public class PostReviewFindingsStepInlineTests : IDisposable
     // ─── (i) Non-fatal on all failures ────────────────────────────────────────
 
     [Fact]
-    public async Task ExecuteAsync_AllSubmissionsFail_ReturnsContinue()
+    public async Task ExecuteAsync_AllSubmissionsFail_FailsRunAndStops()
     {
         var run = BuildRun();
         run.SetCodeReviewCounts(1, 0, 0);
@@ -383,14 +383,52 @@ public class PostReviewFindingsStepInlineTests : IDisposable
             42, It.IsAny<string>(), PullRequestReviewType.RequestChanges, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("500 Internal Server Error"));
 
+        _callbacks.Setup(c => c.SwapAgentLabel(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        _callbacks.Setup(c => c.AddRunToHistoryAsync(It.IsAny<PipelineRun>())).Returns(Task.CompletedTask);
+
         var context = BuildContext(run, supportsInline: true, inlineEnabled: true);
         var step = new PostReviewFindingsStep();
 
-        // Should NOT throw — non-fatal on all failures
+        // The step does not throw; it fails the run
         var result = await step.ExecuteAsync(context, CancellationToken.None);
 
-        result.Should().Be(StepResult.Continue,
-            "Step should return Continue even when all submissions fail (non-fatal)");
+        result.Should().Be(StepResult.Stop);
+        run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+        run.FinalLabel.Should().Be(AgentLabels.Error);
+        _repoProvider.Verify(r => r.DismissPreviousReviewAsync(
+            42, It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_InlineFailsButBodyOnlySucceeds_Continues()
+    {
+        var run = BuildRun();
+        run.SetCodeReviewCounts(1, 0, 0);
+        run.CodeReviewAgentFindings["SecurityBot"] = "[CRITICAL] src/Service.cs:42 — SQL injection vulnerability";
+
+        _repoProvider.Setup(r => r.GetHeadCommitShaAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("abc123");
+        _repoProvider.Setup(r => r.DismissPreviousReviewAsync(
+            It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        _repoProvider.Setup(r => r.SubmitPullRequestReviewAsync(
+            42, It.IsAny<ReviewSubmission>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("422 Validation Failed"));
+        _repoProvider.Setup(r => r.SubmitPullRequestReviewAsync(
+            42, It.IsAny<string>(), It.IsAny<PullRequestReviewType>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var context = BuildContext(run, supportsInline: true, inlineEnabled: true);
+        var step = new PostReviewFindingsStep();
+
+        var result = await step.ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        run.FailureReason.Should().BeNull();
+        run.InlineCommentsDegraded.Should().BeTrue();
+        _repoProvider.Verify(r => r.SubmitPullRequestReviewAsync(
+            42, It.IsAny<string>(), PullRequestReviewType.RequestChanges, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ─── (j) "Findings by Location" section appended for non-inline providers ─
