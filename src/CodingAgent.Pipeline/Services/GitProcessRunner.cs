@@ -15,7 +15,8 @@ public static class GitProcessRunner
         string workingDirectory,
         string arguments,
         CancellationToken ct,
-        bool throwOnNonZeroExit = true)
+        bool throwOnNonZeroExit = true,
+        IReadOnlyDictionary<string, string>? environment = null)
     {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo
@@ -31,6 +32,11 @@ public static class GitProcessRunner
 
         process.StartInfo.Environment["GIT_TERMINAL_PROMPT"] = "0";
         process.StartInfo.Environment["GIT_PAGER"] = "";
+        if (environment is not null)
+        {
+            foreach (var (key, value) in environment)
+                process.StartInfo.Environment[key] = value;
+        }
         ChildProcessEnvironment.StripTelemetry(process.StartInfo);
 
         ct.ThrowIfCancellationRequested();
