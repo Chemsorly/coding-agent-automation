@@ -220,6 +220,12 @@ public sealed partial class PipelineRun
     /// <summary>Repository display name (owner/repo).</summary>
     public string? RepositoryName { get; set; }
 
+    /// <summary>
+    /// The repository's base branch (provider setting <c>baseBranch</c>). Implementation runs diff against
+    /// <c>origin/{BaseBranch}</c>; review runs use <see cref="ReviewPrTargetBranch"/> instead.
+    /// </summary>
+    public string BaseBranch { get; set; } = ProviderSettingKeys.DefaultBaseBranch;
+
     /// <summary>Session ID captured from the code generation agent, used for --resume-id in fix prompts.</summary>
     public string? CodegenSessionId { get; set; }
 
