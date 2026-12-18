@@ -76,19 +76,19 @@ public class KnowledgePageTests : BunitContext
         string? brainId = "brain-1",
         RunOutcome? outcome = null,
         PipelineStep? finalStep = null) => new()
-    {
-        RunId = id,
-        IssueIdentifier = "1",
-        IssueTitle = "Test",
-        RunType = PipelineRunType.Implementation,
-        FinalStep = finalStep ?? (completed ? PipelineStep.Completed : PipelineStep.Failed),
-        Outcome = outcome,
-        StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-10),
-        BrainRepoUsed = skillsBytes > 0,
-        BrainSkillsBytes = skillsBytes > 0 ? skillsBytes : null,
-        BrainProviderConfigId = brainId,
-        InitiatedBy = "manual",
-    };
+        {
+            RunId = id,
+            IssueIdentifier = "1",
+            IssueTitle = "Test",
+            RunType = PipelineRunType.Implementation,
+            FinalStep = finalStep ?? (completed ? PipelineStep.Completed : PipelineStep.Failed),
+            Outcome = outcome,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-10),
+            BrainRepoUsed = skillsBytes > 0,
+            BrainSkillsBytes = skillsBytes > 0 ? skillsBytes : null,
+            BrainProviderConfigId = brainId,
+            InitiatedBy = "manual",
+        };
 
     public KnowledgePageTests()
     {
