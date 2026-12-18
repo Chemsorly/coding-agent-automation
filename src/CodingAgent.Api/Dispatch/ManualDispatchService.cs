@@ -43,15 +43,9 @@ internal sealed class ManualDispatchService(
         await using var tracker = providerFactory.CreateIssueProvider(trackerConfig);
         var issue = await LoadIssueAsync(tracker, issueIdentifier, ct);
 
-        // TODO: The single-provider CheckAsync overload is used here. It forwards to the
-        // cross-tracker overload with empty allProviders/providerUrlPrefixes, which means
-        // any URL-based cross-tracker dependency (e.g. "Depends on https://github.com/acme/api/issues/40"
-        // written by the decomposition step) will always be logged as "No configured issue
-        // provider matches URL dependency" and treated as unresolved — permanently blocking
-        // dispatch from the drawer even after the dependency closes. Fix: pass all configured
-        // issue providers and their URL prefixes to the full cross-tracker overload so URL deps
-        // are resolved correctly here too.
-        var dependencies = await dependencyChecker.CheckAsync(issue.Identifier, issue.Description, tracker, new Dictionary<int, bool>(), ct);
+        await using var routing = IssueDependencyRouting.Create(
+            await providerConfigs.LoadProviderConfigsAsync(ProviderKind.Issue, ct), providerFactory);
+        var dependencies = await dependencyChecker.CheckAsync(issue.Identifier, issue.Description, routing.For(tracker, template.IssueProviderId), ct);
         if (!dependencies.IsReady)
         {
             var blockedBy = dependencies.BlockedBy.Select(n => $"#{n}").Concat(dependencies.BlockedByUrls ?? []);
