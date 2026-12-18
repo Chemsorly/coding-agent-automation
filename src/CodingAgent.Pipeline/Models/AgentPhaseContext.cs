@@ -34,4 +34,7 @@ public sealed record AgentPhaseContext : PipelineContextBase
     /// Null on orchestrator/test paths where no SignalR reporter is wired.
     /// </summary>
     public Action<PipelineRunEventReport>? ReportPipelineRunEvent { get; init; }
+
+    /// <summary>The delta review scope for a scoped review pass; null for a full review.</summary>
+    public ReviewScope? ReviewScope { get; init; }
 }

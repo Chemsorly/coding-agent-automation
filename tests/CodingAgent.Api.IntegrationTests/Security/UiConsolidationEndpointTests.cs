@@ -125,7 +125,7 @@ public sealed class UiConsolidationEndpointTests(ApiWebApplicationFactory factor
         var queued = await operatorClient.TriggerAsync(ConsolidationRunType.RefactoringDetection, Template, autoDispatch: false);
         var again = () => operatorClient.TriggerAsync(ConsolidationRunType.RefactoringDetection, Template, autoDispatch: false);
 
-        queued.Should().Be("Refactoring Detection queued — waiting for an idle agent.");
+        queued.Should().Be("Refactoring Scan queued — waiting for an idle agent.");
         (await again.Should().ThrowAsync<InvalidOperationException>())
             .WithMessage("Refactoring scan rejected for delta-api — already running*");
     }
