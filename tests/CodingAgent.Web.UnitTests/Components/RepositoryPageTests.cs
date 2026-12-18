@@ -7,6 +7,7 @@ using CodingAgent.Web.Components.Pages;
 using CodingAgent.Web.Services;
 using CodingAgent.Web.Ui;
 using CodingAgent.Web.UnitTests.Auth;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 
@@ -523,6 +524,65 @@ public class RepositoryPageTests : BunitContext
         var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
 
         Assert.DoesNotContain("Scan for refactorings", cut.Markup);
+    }
+
+    [Fact]
+    public void RefactoringModal_EnterKeyOnOverlay_DoesNotStartTheScan()
+    {
+        Services.AddTestAccess(TestAccess.Scoped((TestProjectId, AccessRole.Operator)));
+        var template = DefaultTemplate with { RepoProviderId = "rp-1" };
+        var configClient = SetupConfigClient(MakePage(template));
+        var consolidation = new Mock<IUiConsolidationClient>();
+        RegisterServices(configClient, SetupSettingsClient(), consolidation);
+
+        var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
+
+        cut.FindAll("button").First(b => b.TextContent.Contains("Scan for refactorings")).Click();
+        Assert.NotEmpty(cut.FindAll(".modal-overlay"));
+
+        cut.Find(".modal-overlay").TriggerEvent("onkeydown", new KeyboardEventArgs { Key = "Enter" });
+
+        Assert.NotEmpty(cut.FindAll(".modal-overlay"));
+        consolidation.Verify(c => c.TriggerAsync(
+            It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public void RefactoringModal_EscapeKeyOnCheckbox_ClosesModal()
+    {
+        Services.AddTestAccess(TestAccess.Scoped((TestProjectId, AccessRole.Operator)));
+        var template = DefaultTemplate with { RepoProviderId = "rp-1" };
+        var configClient = SetupConfigClient(MakePage(template));
+        var consolidation = new Mock<IUiConsolidationClient>();
+        RegisterServices(configClient, SetupSettingsClient(), consolidation);
+
+        var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
+
+        cut.FindAll("button").First(b => b.TextContent.Contains("Scan for refactorings")).Click();
+        Assert.NotEmpty(cut.FindAll(".modal-overlay"));
+
+        cut.Find(".modal-card input[type='checkbox']").TriggerEvent("onkeydown", new KeyboardEventArgs { Key = "Escape" });
+
+        Assert.Empty(cut.FindAll(".modal-overlay"));
+    }
+
+    [Fact]
+    public void RefactoringModal_EscapeKeyOnFocusSelect_ClosesModal()
+    {
+        Services.AddTestAccess(TestAccess.Scoped((TestProjectId, AccessRole.Operator)));
+        var template = DefaultTemplate with { RepoProviderId = "rp-1" };
+        var configClient = SetupConfigClient(MakePage(template));
+        var consolidation = new Mock<IUiConsolidationClient>();
+        RegisterServices(configClient, SetupSettingsClient(), consolidation);
+
+        var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
+
+        cut.FindAll("button").First(b => b.TextContent.Contains("Scan for refactorings")).Click();
+        Assert.NotEmpty(cut.FindAll(".modal-overlay"));
+
+        cut.Find("[data-testid='refactoring-focus']").TriggerEvent("onkeydown", new KeyboardEventArgs { Key = "Escape" });
+
+        Assert.Empty(cut.FindAll(".modal-overlay"));
     }
 
     [Fact]
