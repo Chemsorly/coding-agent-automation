@@ -87,7 +87,7 @@ public static partial class AgentRouteValidator
     }
 
     /// <summary>
-    /// Checks one route: the profile exists and is enabled and, when job templates are known, its template exists and
+    /// Checks one route: the profile exists and, when job templates are known, its template exists and
     /// has a tool; the model (<see cref="ValidateModel"/>); the effort for that tool (<see cref="ValidateEffort"/>).
     /// </summary>
     public static IReadOnlyList<string> ValidateRoute(
@@ -124,6 +124,7 @@ public static partial class AgentRouteValidator
         errors.AddRange(ValidateModel(rowLabel, route.Model));
         errors.AddRange(ValidateEffort(rowLabel, route.Effort, tool));
         errors.AddRange(ValidateLightTier(rowLabel, route, tool));
+        errors.AddRange(ValidateFallback(rowLabel, route, profiles, toolsByKey, imported: false));
         return errors;
     }
 
@@ -206,7 +207,47 @@ public static partial class AgentRouteValidator
         errors.AddRange(ValidateModel(rowLabel, route.Model));
         errors.AddRange(ValidateEffort(rowLabel, route.Effort, tool));
         errors.AddRange(ValidateLightTier(rowLabel, route, tool));
+        errors.AddRange(ValidateFallback(rowLabel, route, bundleProfiles, toolsByKey, imported: true));
         return errors;
+    }
+
+    /// <summary>
+    /// Spec 061 req 1.4: the row's fallback, labelled "{rowLabel} (fallback)": checked like a route (or an imported route),
+    /// no nested fallback, and at least one credential the route itself does not use.
+    /// </summary>
+    private static List<string> ValidateFallback(
+        string rowLabel, AgentRoute route, IReadOnlyList<AgentProfile> profiles,
+        IReadOnlyDictionary<string, string> toolsByKey, bool imported)
+    {
+        if (route.Fallback is not { } raw)
+            return [];
+
+        var label = $"{rowLabel} (fallback)";
+        var errors = new List<string>();
+        if (raw.Fallback is not null)
+            errors.Add($"{label}: a fallback cannot have its own fallback.");
+        var fallback = raw with { Fallback = null };
+        errors.AddRange(imported
+            ? ValidateImportedRoute(label, fallback, profiles, toolsByKey)
+            : ValidateRoute(label, fallback, profiles, toolsByKey));
+        if (SameCredentialError(label, route, fallback, profiles, toolsByKey) is { } sameCredential)
+            errors.Add(sameCredential);
+        return errors;
+    }
+
+    private static string? SameCredentialError(
+        string label, AgentRoute route, AgentRoute fallback, IReadOnlyList<AgentProfile> profiles,
+        IReadOnlyDictionary<string, string> toolsByKey)
+    {
+        var mainProfile = profiles.FirstOrDefault(p => string.Equals(p.Id, route.ProfileId, StringComparison.Ordinal));
+        var fallbackProfile = profiles.FirstOrDefault(p => string.Equals(p.Id, fallback.ProfileId, StringComparison.Ordinal));
+        if (mainProfile is null || fallbackProfile is null)
+            return null;
+        var main = AgentCredentials.ForRoute(route, mainProfile, toolsByKey);
+        var other = AgentCredentials.ForRoute(fallback, fallbackProfile, toolsByKey);
+        if (other.Count == 0 || other.Any(c => !main.Contains(c, StringComparer.Ordinal)))
+            return null;
+        return $"{label}: uses the same credential as the route ({AgentCredentials.DisplayName(other[0])}), so it would be paused at the same time.";
     }
 
     /// <summary>
