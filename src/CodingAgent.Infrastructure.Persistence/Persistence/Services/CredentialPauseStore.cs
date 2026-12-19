@@ -3,8 +3,11 @@ using CodingAgent.Infrastructure.Common;
 using CodingAgent.Infrastructure.Locking;
 using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Pipeline;
+using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Models.Notifications;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Services.Notifications;
 using CodingAgent.Pipeline.Telemetry;
 using Microsoft.EntityFrameworkCore;
 
@@ -29,12 +32,14 @@ public sealed class CredentialPauseStore
     private readonly IDistributedLockProvider _locks;
     private readonly TimeProvider _time;
     private readonly Serilog.ILogger _log;
+    private readonly INotificationPublisher? _notifications;
 
     public CredentialPauseStore(
         IDbContextFactory<PipelineDbContext> dbFactory,
         IDistributedLockProvider locks,
         TimeProvider time,
-        Serilog.ILogger log)
+        Serilog.ILogger log,
+        INotificationPublisher? notifications = null)
     {
         ArgumentNullException.ThrowIfNull(dbFactory);
         ArgumentNullException.ThrowIfNull(locks);
@@ -44,6 +49,7 @@ public sealed class CredentialPauseStore
         _locks = locks;
         _time = time;
         _log = log.ForContext<CredentialPauseStore>();
+        _notifications = notifications;
     }
 
     /// <summary>The key of <paramref name="credential"/>'s entry.</summary>
@@ -132,7 +138,10 @@ public sealed class CredentialPauseStore
         await db.SaveChangesAsync(ct);
 
         if (!wasActive)
+        {
             PipelineTelemetry.RecordAgentCredentialPause(stored.Credential, stored.Reason, stored.Source);
+            PublishNotification(() => NotificationEventFactory.ForCredentialPaused(stored, now), stored.Credential);
+        }
         _log.Information(
             "Credential {Credential} paused: {PauseReason} ({PauseSource}) until {PausedUntil}; {PauseDetail}",
             stored.Credential, stored.Reason, stored.Source, stored.Until?.ToString("O") ?? "resumed", stored.Detail);
@@ -174,10 +183,29 @@ public sealed class CredentialPauseStore
         // A manual resume of an entry that had already expired is recorded as the reset it was.
         var recorded = expired ? CredentialPauseSources.Reset : source;
         PipelineTelemetry.RecordAgentCredentialResume(credential, recorded);
+        PublishNotification(() => NotificationEventFactory.ForCredentialResumed(credential, recorded, _time.GetUtcNow()), credential);
         await ClearHoldsAsync(db, credential, ct);
         _log.Information("Credential {Credential} resumed ({PauseSource}) by {User}",
             credential, recorded, LogSanitizer.SanitizeForLog(by ?? "reset"));
         return !expired || source == CredentialPauseSources.Reset;
+    }
+
+    /// <summary>
+    /// Spec 059 DD4: hands a credential notification to the publisher. Called inside the advisory lock, next to the
+    /// spec 056 counter, so each transition publishes once. Never throws.
+    /// </summary>
+    private void PublishNotification(Func<NotificationEvent> build, string credential)
+    {
+        if (_notifications is null)
+            return;
+        try
+        {
+            _notifications.Publish(build());
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Credential {Credential}: notification not published", credential);
+        }
     }
 
     /// <summary>

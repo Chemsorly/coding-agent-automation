@@ -8,6 +8,7 @@ using CodingAgent.Pipeline.Brain;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Services.Notifications;
 using CodingAgent.Pipeline.Telemetry;
 using ILogger = Serilog.ILogger;
 
@@ -30,6 +31,7 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
     private readonly IFeedbackCommentOutbox _outbox;
     private readonly ILogger _logger;
     private readonly IProviderFailureHandler? _providerFailures;
+    private readonly INotificationPublisher? _notifications;
 
     private readonly IJobCompletionStrategy _regularStrategy;
     private readonly IJobCompletionStrategy _consolidationStrategy;
@@ -47,6 +49,7 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
         _outbox = deps.Outbox;
         _logger = deps.Logger;
         _providerFailures = deps.ProviderFailures;
+        _notifications = deps.Notifications;
 
         _regularStrategy = new RegularJobCompletionStrategy(deps.Facade, deps.LifecycleManager, deps.ChangeNotifier, deps.Logger);
         _consolidationStrategy = new ConsolidationJobCompletionStrategy(deps.LifecycleManager, deps.ChangeNotifier, deps.Logger);
@@ -173,10 +176,10 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
     private async Task PermanentlyFailRejectedRunAsync(JobId jobId, PipelineRun run, string reason, int maxRejectionRetries, CancellationToken ct)
     {
         // Max retries exhausted (or re-queue failed) — permanent failure. Human intervention needed.
+        var rejectionError = $"Job rejected by agent after {maxRejectionRetries} attempts: {reason}";
 
         try
         {
-            var rejectionError = $"Job rejected by agent after {maxRejectionRetries} attempts: {reason}";
             await _facade.TransitionWorkItemAsync(jobId, WorkItemStatus.Failed, ct,
                 rejectionError, FailureReason.InfrastructureFailure);
         }
@@ -199,6 +202,26 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
         // If diagnostics on swap failures are ever needed, capture and log the result.
         await _labelService.TrySwapLabelAsync(
             run, AgentLabels.Error, _logger, "AgentJobLifecycleService.PermanentlyFailRejectedRunAsync", ct);
+        PublishRejectedRunNotification(run, rejectionError);
+    }
+
+    /// <summary>
+    /// Spec 059 DD2: a work item failed for good after repeated agent rejection publishes run.failed. Consolidation runs
+    /// publish nothing (the factory returns null for them, requirements 1.4). Never throws.
+    /// </summary>
+    private void PublishRejectedRunNotification(PipelineRun run, string rejectionError)
+    {
+        if (_notifications is null)
+            return;
+        try
+        {
+            if (NotificationEventFactory.ForRejectedRun(run, rejectionError, DateTimeOffset.UtcNow) is { } notification)
+                _notifications.Publish(notification);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning(ex, "JobRejected: notification for run {RunId} not published", run.RunId);
+        }
     }
 
     /// <summary>

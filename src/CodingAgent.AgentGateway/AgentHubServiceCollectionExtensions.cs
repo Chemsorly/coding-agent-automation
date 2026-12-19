@@ -52,7 +52,8 @@ public static class AgentHubServiceCollectionExtensions
                 sp.GetRequiredService<Microsoft.Extensions.Hosting.IHostApplicationLifetime>(),
                 sp.GetRequiredService<IFeedbackCommentOutbox>(),
                 Log.Logger,
-                sp.GetService<IProviderFailureHandler>())));
+                sp.GetService<IProviderFailureHandler>(),
+                sp.GetService<INotificationPublisher>())));
 
         services.AddSingleton<IAgentTokenRefreshService>(sp => new AgentTokenRefreshService(
             sp.GetRequiredService<IAgentHubFacade>(),
