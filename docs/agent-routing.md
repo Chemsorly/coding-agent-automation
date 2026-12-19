@@ -57,6 +57,13 @@ picker offers the variants of the light model (of the row's model when the light
 sends the row's variant, `auto` sends none. A repository row replaces the global row as a whole, light fields included.
 A resumed session never switches: these stages all start a fresh session.
 
+## Comparing Routes
+
+The Insights **Routes** card compares the routes in the selected window, one run type at a time: runs, success rate,
+retry rate, median cycle time, cost per run and the light tier's share of agent time, per profile · model · effort.
+The figures are descriptive, not causal — rows with fewer than ten runs are muted because the sample is too small to
+compare. Cost counts only runs since 14 Dec 2026, when the reported cost became reliable, and Kiro reports none.
+
 ## OpenCode Variants
 
 OpenCode has no effort flag. Its equivalent is a model **variant**: a named set of options OpenCode builds for each
@@ -161,7 +168,11 @@ When an agent claims the work, the API checks the pinned route again: a profile 
 changed, refuses the claim with the reason, and the work item fails instead of running on something else.
 
 Epic decomposition runs both phases on the Decomposition route. A consolidation runs on the Consolidation route of the
-repository that triggered it, or on the global rows when none did. Agent Chat offers every profile whose job template
+repository that triggered it, or on the global rows when none did.
+A refactoring scan runs its Phase 2a scoring and Phase 2b aggregation calls at effort `high` whatever the route's
+effort says: at Kiro's `max` the aggregation ran into the tool's thinking-time limit and wrote no proposals. OpenCode
+ignores this override, because its efforts are model variants. The scan's other calls use the route's effort.
+Agent Chat offers every profile whose job template
 exists, with the models of the routes that name them and of the tool's model list, and the tool's efforts (for OpenCode
 the chosen model's variants); see
 [Chat Pod Lifecycle](configuration.md#chat-pod-lifecycle).
