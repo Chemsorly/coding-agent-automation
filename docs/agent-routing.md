@@ -189,7 +189,7 @@ Every profile uses one agent credential, derived from its job template's tool an
 | OpenCode | OpenCode profiles |
 
 A credential is **paused** when an agent reports that its quota is used up or its login was rejected (the pause lasts
-until the reset time the provider names, or until resumed), or when an operator pauses it. OpenCode names a reset time only in some quota messages (for example "Your limit resets at 2026-12-17T10:06:25Z"); without one the pause lasts until a person resumes it. The run that hit the limit
+until the reset time the provider names, or until resumed), or when an operator pauses it. OpenCode names a reset time only in some quota messages (for example "Your limit resets at 2026-12-17T10:06:25Z"); without one the pause lasts until a person resumes it. Kiro names no reset time, so its quota pause ends at 00:00 UTC on the 1st of the next month, when Kiro's monthly credits renew. The run that hit the limit
 ends, its issue goes back to its queue label (`agent:next` for implementation, on the pull request for a review; `agent:epic` or
 `agent:epic-approved` for the two decomposition phases, `agent:triage` for a triage; a consolidation has no label), and
 the same work is queued again as a new work item that waits for the credential; no draft PR is opened. While the

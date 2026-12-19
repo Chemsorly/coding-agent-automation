@@ -17,7 +17,8 @@ namespace CodingAgent.Scheduler.Services;
 ///   <item><b>Orphaned issues</b> — issues still labelled <c>agent:in-progress</c> with no
 ///   active WorkItem. These are relabelled to <c>agent:error</c>, unless the latest work item
 ///   is <c>Succeeded</c> (hub completion report was lost), in which case they receive the
-///   run's final label or <c>agent:done</c>.</item>
+///   run's final label or <c>agent:done</c>; a Cancelled one receives <c>agent:cancelled</c>
+///   (or its final label).</item>
 ///   <item><b>Dual-label issues</b> — issues carrying more than one <c>agent:*</c> status label
 ///   simultaneously (e.g. <c>agent:in-progress</c> + <c>agent:done</c>), caused by
 ///   <c>AgentLabelOperations.SwapAsync</c> exhausting retries on the remove step. These are
@@ -557,6 +558,9 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
                 _logger, "OrphanedLabelRecovery.TryRecoverSingleIssueAsync", ct);
         }
 
+        if (latest?.Status == WorkItemStatus.Cancelled)
+            return await TrySwapCancelledLabelAsync(issue, providerConfigId, latest, ct);
+
         // Genuinely orphaned — swap to agent:error.
         _logger.Information(
             "Orphaned label recovery: issue {Identifier} on provider {ProviderId} is orphaned — swapping to agent:error",
@@ -570,6 +574,20 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
         return await _labelService.TrySwapLabelAsync(
             providerConfigId, issue.Identifier, AgentLabels.Error, LabelTargetKind.Issue,
             _logger, "OrphanedLabelRecovery.TrySwapToErrorAsync", ct);
+    }
+
+    private async Task<bool> TrySwapCancelledLabelAsync(
+        IssueSummary issue, string providerConfigId, WorkItemLatestOutcome latest, CancellationToken ct)
+    {
+        // A cancelled run (Work page cancel, PR closed without merge) is not an error: same label as the normal path.
+        var cancelledLabel = CompletionOutcomeResolver.ResolveAgentLabel(
+            WorkItemStatus.Cancelled, latest.FinalLabel) ?? AgentLabels.Cancelled;
+        _logger.Warning(
+            "Orphaned label recovery: issue {Identifier} on provider {ProviderId} has a Cancelled work item but no terminal label — swapping to {Label}",
+            issue.Identifier, providerConfigId, cancelledLabel);
+        return await _labelService.TrySwapLabelAsync(
+            providerConfigId, issue.Identifier, cancelledLabel, LabelTargetKind.Issue,
+            _logger, "OrphanedLabelRecovery.TrySwapCancelledLabelAsync", ct);
     }
 
     // ── Dual-label sweep (Passes 2, 3, 4) ────────────────────────────────

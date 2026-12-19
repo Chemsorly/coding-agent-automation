@@ -7,6 +7,7 @@ using Serilog;
 
 namespace CodingAgent.Infrastructure.UnitTests.Resilience;
 
+[Collection("StaticLogger")]
 public class ResiliencePipelineFactoryTests
 {
     [Fact]
