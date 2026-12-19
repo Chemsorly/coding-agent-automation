@@ -2,7 +2,6 @@ using CodingAgent.Web.Auth;
 using AwesomeAssertions;
 using CodingAgent.Web.UnitTests.Auth;
 using Bunit;
-using CodingAgent.Api.Client;
 using CodingAgent.Web.Components.Shared;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,6 +19,7 @@ public class FirstRunBannerComponentTests : BunitContext
     private readonly Mock<CodingAgent.Web.Ui.IUiSettingsClient> _configClient = new();
     private bool _hasEnabled;
     private bool _dismissed;
+    private int _getFirstRunStateCalls;
 
     public FirstRunBannerComponentTests()
     {
@@ -29,6 +29,7 @@ public class FirstRunBannerComponentTests : BunitContext
         // Default: no enabled templates, not dismissed, route is "/"
         _configClient
             .Setup(s => s.GetFirstRunStateAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => _getFirstRunStateCalls++)
             .ReturnsAsync(() => new CodingAgent.Contracts.Ui.UiFirstRunState(_hasEnabled, _dismissed));
         _configClient
             .Setup(s => s.DismissFirstRunBannerAsync(It.IsAny<CancellationToken>()))
@@ -187,6 +188,78 @@ public class FirstRunBannerComponentTests : BunitContext
         var cut = Render<FirstRunBanner>();
 
         Assert.DoesNotContain("No job templates configured", cut.Markup);
+    }
+
+    [Fact]
+    public void Banner_AppearsAfterLeavingPipelines()
+    {
+        SetCurrentUrl("http://localhost/pipelines");
+        var cut = Render<FirstRunBanner>();
+        Assert.DoesNotContain("No job templates configured", cut.Markup);
+
+        cut.InvokeAsync(() => SetCurrentUrl("http://localhost/overview"));
+
+        cut.WaitForAssertion(() => Assert.Contains("No job templates configured", cut.Markup));
+    }
+
+    [Fact]
+    public void Banner_HidesOnPipelines_AfterNavigatingThere()
+    {
+        SetCurrentUrl("http://localhost/");
+        var cut = Render<FirstRunBanner>();
+        Assert.Contains("No job templates configured", cut.Markup);
+
+        cut.InvokeAsync(() => SetCurrentUrl("http://localhost/pipelines"));
+
+        cut.WaitForAssertion(() => Assert.DoesNotContain("No job templates configured", cut.Markup));
+    }
+
+    [Fact]
+    public void Banner_HidesAfterATemplateIsEnabled()
+    {
+        SetCurrentUrl("http://localhost/");
+        var cut = Render<FirstRunBanner>();
+        Assert.Contains("No job templates configured", cut.Markup);
+
+        _hasEnabled = true;
+        cut.InvokeAsync(() => SetCurrentUrl("http://localhost/overview"));
+
+        cut.WaitForAssertion(() => Assert.DoesNotContain("No job templates configured", cut.Markup));
+    }
+
+    [Fact]
+    public async Task Banner_AfterDismiss_DoesNotReloadTheStateOnNavigation()
+    {
+        SetCurrentUrl("http://localhost/");
+        var cut = Render<FirstRunBanner>();
+
+        // Positive control: navigation while not dismissed re-evaluates the state (initial load + navigation).
+        await cut.InvokeAsync(() => SetCurrentUrl("http://localhost/overview"));
+        cut.WaitForAssertion(() => Assert.Equal(2, _getFirstRunStateCalls));
+
+        await cut.InvokeAsync(() => cut.Find(".first-run-banner-dismiss").Click());
+        Assert.DoesNotContain("No job templates configured", cut.Markup);
+        var callsAfterDismiss = _getFirstRunStateCalls;
+
+        await cut.InvokeAsync(() => SetCurrentUrl("http://localhost/settings"));
+
+        Assert.Equal(callsAfterDismiss, _getFirstRunStateCalls);
+    }
+
+    [Fact]
+    public async Task Banner_AfterDispose_DoesNotReloadTheStateOnNavigation()
+    {
+        SetCurrentUrl("http://localhost/");
+        var cut = Render<FirstRunBanner>();
+        Assert.Equal(1, _getFirstRunStateCalls);
+
+        cut.Instance.Dispose();
+
+        var nav = Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("http://localhost/overview");
+        await Task.Yield();
+
+        Assert.Equal(1, _getFirstRunStateCalls);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────

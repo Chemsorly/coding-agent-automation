@@ -185,6 +185,7 @@ public class KnowledgePageTests : BunitContext
     [Fact]
     public void Knowledge_LinksToBrainConsolidationPage()
     {
+        Services.AddTestAccess(TestAccess.Global(AccessRole.ReadOnly));
         _mockHistory.Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(PagedHistory(MakeRun("r1", skillsBytes: 1024)));
 
@@ -196,6 +197,22 @@ public class KnowledgePageTests : BunitContext
 
         consolidationLink.Should().NotBeNull(
             "the Knowledge info card must link to /consolidation for brain consolidation");
+    }
+
+    [Fact]
+    public void Knowledge_ProjectScopedUser_SeesNoConsolidationLink()
+    {
+        _mockHistory.Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PagedHistory(MakeRun("r1", skillsBytes: 1024)));
+
+        var cut = Render<Knowledge>();
+
+        cut.FindAll("a[href='/consolidation']").Should().BeEmpty(
+            "a project-scoped user must not get a link to a page that requires global read");
+        var infoCard = cut.FindAll(".cockpit-card")
+            .FirstOrDefault(c => c.TextContent.Contains("runs the brain review"));
+        infoCard.Should().NotBeNull("the info card must still explain what Consolidation does");
+        infoCard!.TextContent.Should().Contain("Consolidation");
     }
 
     [Fact]

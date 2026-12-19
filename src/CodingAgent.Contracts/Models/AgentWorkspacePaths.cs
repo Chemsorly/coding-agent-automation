@@ -79,6 +79,18 @@ public static class AgentWorkspacePaths
     /// </summary>
     public const string FullDiffFilePath = ".agent/full-diff.txt";
 
+    /// <summary>Diff of the changes made since the code review; written before a scoped review pass.</summary>
+    public const string DeltaDiffFilePath = ".agent/delta-diff.txt";
+
+    /// <summary>Diff stat of <see cref="DeltaDiffFilePath"/>.</summary>
+    public const string DeltaDiffStatFilePath = ".agent/delta-diff-stat.txt";
+
+    /// <summary>Each reviewer's findings from the earlier review, kept for a scoped review pass.</summary>
+    public const string PreviousReviewFindingsDirectory = ".agent/review-previous";
+
+    /// <summary>Temporary git index used to snapshot the working tree; never the repository's own index.</summary>
+    public const string ReviewSnapshotIndexPath = ".agent/review-snapshot.index";
+
     /// <summary>
     /// The file path (relative to workspace) where the refactoring review agent writes its findings.
     /// </summary>
