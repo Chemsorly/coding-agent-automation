@@ -159,16 +159,20 @@ public partial class QualityGateExecutor
         }
         else
         {
-            callbacks.EmitOutputLine("🏗️ Running final quality gates after cleanup...");
-            callbacks.TransitionTo(PipelineStep.RunningQualityGates);
-            report = await RunQualityGateValidationAsync(context, run.WorkspacePath!, linkedCt);
-            report = await AppendExternalCiIfNeededAsync(context, report, allowEmptyCommit: true, skipCiIfNoChanges: true, ct: linkedCt);
-            if (run.CurrentStep.IsQualityGateExitState()) return;
-
-            LogAndRecordReport(context, report, "final quality gates");
-            (report, endedByProviderFailure) = await RunRetryLoopAsync(context, report, "Final QG retry agent", linkedCt);
-            if (run.CurrentStep.IsQualityGateExitState()) return;
+            var finalGates = await RunFinalGatesAsync(
+                context,
+                "🏗️ Running final quality gates after cleanup...",
+                "final quality gates",
+                linkedCt);
+            if (finalGates is null) return;
+            (report, endedByProviderFailure) = finalGates.Value;
         }
+
+        if (await TryEndOnProviderAbortAsync(context)) return;
+
+        var afterReview = await ReviewFixesAndRerunGatesAsync(context, report, endedByProviderFailure, linkedCt);
+        if (afterReview is null) return;
+        (report, endedByProviderFailure) = afterReview.Value;
 
         if (await TryEndOnProviderAbortAsync(context)) return;
 
@@ -199,6 +203,44 @@ public partial class QualityGateExecutor
         }
         else
             await FinalizeDraftPrAsync(context, run, report, "exhausted after cleanup", endedByProviderFailure, linkedCt);
+    }
+
+    private async Task<(QualityGateReport Report, bool EndedByProviderFailure)?> RunFinalGatesAsync(
+        QualityGateContext context,
+        string outputLine,
+        string logLabel,
+        CancellationToken linkedCt)
+    {
+        var run = context.Run;
+        var callbacks = context.Callbacks;
+
+        callbacks.EmitOutputLine(outputLine);
+        callbacks.TransitionTo(PipelineStep.RunningQualityGates);
+        var report = await RunQualityGateValidationAsync(context, run.WorkspacePath!, linkedCt);
+        report = await AppendExternalCiIfNeededAsync(context, report, allowEmptyCommit: true, skipCiIfNoChanges: true, ct: linkedCt);
+        if (run.CurrentStep.IsQualityGateExitState()) return null;
+
+        LogAndRecordReport(context, report, logLabel);
+        (report, var endedByProviderFailure) = await RunRetryLoopAsync(context, report, "Final QG retry agent", linkedCt);
+        if (run.CurrentStep.IsQualityGateExitState()) return null;
+
+        return (report, endedByProviderFailure);
+    }
+
+    private async Task<(QualityGateReport Report, bool EndedByProviderFailure)?> ReviewFixesAndRerunGatesAsync(
+        QualityGateContext context,
+        QualityGateReport report,
+        bool endedByProviderFailure,
+        CancellationToken linkedCt)
+    {
+        if (!report.AllPassed || context.ReviewChangesSinceReview is not { } reviewChanges || !await reviewChanges(linkedCt))
+            return (report, endedByProviderFailure);
+
+        return await RunFinalGatesAsync(
+            context,
+            "🏗️ Running final quality gates after the review of fixes...",
+            "final quality gates after review",
+            linkedCt);
     }
 
     /// <summary>

@@ -16,7 +16,7 @@ public class JobAssignmentMessageVerificationWireTests
 {
     private const int ReviewPrAuthorVerifiedKey = 47;
 
-    private static JobAssignmentMessage MakeMessage(bool reviewPrAuthorVerified) => new()
+    internal static JobAssignmentMessage MakeMessage(bool reviewPrAuthorVerified) => new()
     {
         JobId = "job-1",
         IssueIdentifier = "42",
