@@ -1,0 +1,401 @@
+# helm unittest suite for spec 059 (notifications).
+# Run with: helm unittest helm/coding-agent-automation
+#
+# Covers:
+#   1. Default values: no notification env on the API pod.
+#   2. web.publicUrl reaches the API pod as WebUI__PublicUrl, and no other pod.
+#   3. Each notifications.destinations entry becomes Notifications__Destinations__<i>__* on the API pod, the URL
+#      from a secretKeyRef (key "url" unless secretKey is set); no other pod gets them.
+#   4. Invalid values fail the render with a message that names the destination.
+
+suite: notifications
+
+templates:
+  - templates/api-deployment.yaml
+  - templates/web-deployment.yaml
+  - templates/web-env-configmap.yaml
+  - templates/scheduler-deployment.yaml
+  - templates/jobcontroller-deployment.yaml
+
+# Required values to avoid render failures in dependent templates
+set:
+  database.host: "pg-host"
+  database.auth.existingSecret: "my-secret"
+  signalr.redis.connectionString: "redis:6379"
+  # The scheduler image has no default tag; the chart refuses to render without one.
+  scheduler.image.tag: "test"
+
+tests:
+
+  # ── 1. Defaults ───────────────────────────────────────────────────────────
+
+  - it: the API pod has no notification env with the default values
+    template: templates/api-deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WebUI__PublicUrl
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__0__Name
+          any: true
+
+  # ── 2. Public URL ─────────────────────────────────────────────────────────
+
+  - it: the API pod gets web.publicUrl as WebUI__PublicUrl
+    template: templates/api-deployment.yaml
+    set:
+      web.publicUrl: https://caa.example.com
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WebUI__PublicUrl
+            value: "https://caa.example.com"
+
+  - it: the web pod does not get web.publicUrl
+    template: templates/web-deployment.yaml
+    set:
+      web.publicUrl: https://caa.example.com
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WebUI__PublicUrl
+          any: true
+
+  - it: the web env ConfigMap does not carry web.publicUrl
+    template: templates/web-env-configmap.yaml
+    set:
+      web.publicUrl: https://caa.example.com
+    asserts:
+      - notExists:
+          path: data["WebUI__PublicUrl"]
+
+  - it: the scheduler pod does not get web.publicUrl
+    template: templates/scheduler-deployment.yaml
+    set:
+      web.publicUrl: https://caa.example.com
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WebUI__PublicUrl
+          any: true
+
+  - it: the job controller pod does not get web.publicUrl
+    template: templates/jobcontroller-deployment.yaml
+    set:
+      web.publicUrl: https://caa.example.com
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: WebUI__PublicUrl
+          any: true
+
+  - it: the web env ConfigMap does not carry any destination
+    template: templates/web-env-configmap.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: discord
+          existingSecret: caa-notify-ops
+    asserts:
+      - notExists:
+          path: data["Notifications__Destinations__0__Name"]
+      - notExists:
+          path: data["Notifications__Destinations__0__Url"]
+
+  # ── 3. Destinations ───────────────────────────────────────────────────────
+
+  - it: the API pod gets each destination with its URL from a secretKeyRef
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: discord
+          existingSecret: caa-notify-ops
+          events: [run.failed, credential.paused]
+        - name: team-chat
+          type: teams
+          existingSecret: caa-notify-teams
+          secretKey: webhook
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__0__Name
+            value: "ops"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__0__Type
+            value: "discord"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__0__Url
+            valueFrom:
+              secretKeyRef:
+                name: caa-notify-ops
+                key: url
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__0__Events__0
+            value: "run.failed"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__0__Events__1
+            value: "credential.paused"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__1__Name
+            value: "team-chat"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__1__Type
+            value: "teams"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__1__Url
+            valueFrom:
+              secretKeyRef:
+                name: caa-notify-teams
+                key: webhook
+
+  - it: a destination without events gets no event env (it receives all events)
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: discord
+          existingSecret: caa-notify-ops
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__0__Events__0
+          any: true
+
+  - it: the URL is never a plain env value
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: discord
+          existingSecret: caa-notify-ops
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[?(@.name == "Notifications__Destinations__0__Url")].value
+
+  - it: the web pod gets no destination
+    template: templates/web-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: discord
+          existingSecret: caa-notify-ops
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__0__Url
+          any: true
+
+  - it: the scheduler pod gets no destination
+    template: templates/scheduler-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: discord
+          existingSecret: caa-notify-ops
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__0__Url
+          any: true
+
+  - it: the job controller pod gets no destination
+    template: templates/jobcontroller-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: discord
+          existingSecret: caa-notify-ops
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__0__Url
+          any: true
+
+  - it: accepts all seven event keys
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: teams
+          existingSecret: caa-notify-ops
+          events: [run.failed, run.needs_refinement, run.pr_ready, plan.ready, triage.needs_you, credential.paused, credential.resumed]
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__0__Events__6
+            value: "credential.resumed"
+
+  # ── 4. Validation ─────────────────────────────────────────────────────────
+
+  - it: fails on an invalid destination name
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: Ops
+          type: discord
+          existingSecret: caa-notify-ops
+    asserts:
+      - failedTemplate:
+          errorPattern: "name 'Ops' is invalid"
+
+  - it: fails on a destination without a name
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - type: discord
+          existingSecret: caa-notify-ops
+    asserts:
+      - failedTemplate:
+          errorPattern: "name '' is invalid"
+
+  - it: accepts destination names at the length bounds
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: a
+          type: discord
+          existingSecret: caa-notify-ops
+        - name: a1-b2-c3-d4-e5-f6-g7-h8-i9-j0-k1-l2-m3n4
+          type: teams
+          existingSecret: caa-notify-teams
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__0__Name
+            value: "a"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Notifications__Destinations__1__Name
+            value: "a1-b2-c3-d4-e5-f6-g7-h8-i9-j0-k1-l2-m3n4"
+
+  - it: fails on a destination name longer than 40 characters
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: a1-b2-c3-d4-e5-f6-g7-h8-i9-j0-k1-l2-m3n4x
+          type: discord
+          existingSecret: caa-notify-ops
+    asserts:
+      - failedTemplate:
+          errorPattern: "name 'a1-b2-c3-d4-e5-f6-g7-h8-i9-j0-k1-l2-m3n4x' is invalid"
+
+  - it: fails on a destination name starting with a hyphen
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: -ops
+          type: discord
+          existingSecret: caa-notify-ops
+    asserts:
+      - failedTemplate:
+          errorPattern: "name '-ops' is invalid"
+
+  - it: fails on a duplicate destination name
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: discord
+          existingSecret: caa-notify-ops
+        - name: ops
+          type: teams
+          existingSecret: caa-notify-teams
+    asserts:
+      - failedTemplate:
+          errorPattern: "the name 'ops' is used twice"
+
+  - it: fails on an unknown type
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: slack
+          existingSecret: caa-notify-ops
+    asserts:
+      - failedTemplate:
+          errorPattern: "type 'slack' is unknown"
+
+  - it: fails on a destination without existingSecret
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: teams
+    asserts:
+      - failedTemplate:
+          errorPattern: "existingSecret is empty"
+
+  - it: fails on an unknown event key
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: teams
+          existingSecret: caa-notify-ops
+          events: [run.cancelled]
+    asserts:
+      - failedTemplate:
+          errorPattern: "event 'run.cancelled' is unknown"
+
+  - it: fails on the non-selectable test event
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: teams
+          existingSecret: caa-notify-ops
+          events: [test]
+    asserts:
+      - failedTemplate:
+          errorPattern: "event 'test' is unknown"
+
+  - it: fails when events is not a list
+    template: templates/api-deployment.yaml
+    set:
+      notifications.destinations:
+        - name: ops
+          type: teams
+          existingSecret: caa-notify-ops
+          events: run.failed
+    asserts:
+      - failedTemplate:
+          errorPattern: "events must be a list"
+
+  - it: fails when web.publicUrl is not an http URL
+    template: templates/api-deployment.yaml
+    set:
+      web.publicUrl: caa.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: "web.publicUrl 'caa.example.com' is not an http"
