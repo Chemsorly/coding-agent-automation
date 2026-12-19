@@ -46,6 +46,14 @@ public class InsightsPageComponentTests : BunitContext
         Feedback = feedback,
     };
 
+    private static PipelineRunSummary RouteRun(string profile, string model) => new()
+    {
+        RunId = Guid.NewGuid().ToString(), IssueIdentifier = "1", IssueTitle = "t",
+        FinalStep = PipelineStep.Completed, Outcome = RunOutcome.Succeeded,
+        StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5), CompletedAtOffset = DateTimeOffset.UtcNow,
+        InitiatedBy = "manual", AgentProfileName = profile, ModelName = model, AgentEffort = "auto",
+    };
+
     private static string? StatValue(IRenderedComponent<Insights> cut, string labelPrefix) =>
         cut.FindAll(".cockpit-stat")
             .FirstOrDefault(s => s.QuerySelector(".cockpit-stat-l")?.TextContent.Trim().StartsWith(labelPrefix) == true)
@@ -511,5 +519,25 @@ public class InsightsPageComponentTests : BunitContext
             .GetField("_totalCostHasEstimate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .GetValue(cut.Instance)
             .Should().Be(false, "a reload resets the estimate flag before new data arrives");
+    }
+
+    [Fact]
+    public void RoutesCard_ShowsOneRowPerRoute()
+    {
+        Returns(
+            RouteRun("claude", "opus"),
+            RouteRun("claude", "opus"),
+            RouteRun("kiro", "sonnet"));
+
+        var cut = Render<Insights>();
+
+        cut.FindAll("[data-testid='insights-routes']").Should().ContainSingle(
+            "the Routes card renders when the window has runs");
+
+        var rows = cut.FindAll("[data-testid='insights-route-row']");
+        rows.Should().HaveCount(2, "two runs share one route and the third is on another");
+
+        foreach (var row in rows)
+            row.ClassList.Should().Contain("insights-route-low-sample", "each route has fewer than 10 runs");
     }
 }
