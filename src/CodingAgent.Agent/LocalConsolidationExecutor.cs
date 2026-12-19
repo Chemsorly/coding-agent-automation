@@ -115,6 +115,7 @@ public sealed class LocalConsolidationExecutor : IConsolidationExecutor
         PipelineSignalRReporter? reporter = null;
         ConsolidationProgress? progress = null;
         IDisposable? rateLimitRelay = null;
+        IDisposable? fallbackRelay = null;
         Action<string> emitOutputLine;
 
         if (outputBatcher is not null)
@@ -126,6 +127,8 @@ public sealed class LocalConsolidationExecutor : IConsolidationExecutor
             // Each agent call's subscription usage goes to the API right away (usage thresholds), as for a pipeline run.
             rateLimitRelay = _failureRecorder?.RelayRateLimits(readings => reporter.ReportPipelineRunEvent(
                 new PipelineRunEventReport { Kind = PipelineRunEventKind.RateLimitReading, RateLimits = readings }, ct));
+            fallbackRelay = _failureRecorder?.RelayFallbackSwitch(report => reporter.ReportPipelineRunEvent(
+                new PipelineRunEventReport { Kind = PipelineRunEventKind.CredentialFallback, Fallback = report }, ct));
         }
         else
         {
@@ -186,6 +189,7 @@ public sealed class LocalConsolidationExecutor : IConsolidationExecutor
         finally
         {
             rateLimitRelay?.Dispose();
+            fallbackRelay?.Dispose();
             if (reporter is not null)
             {
                 try { await reporter.DisposeAsync(); }

@@ -3,6 +3,7 @@ using CodingAgent.Contracts.Notifications;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Stores;
+using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using Microsoft.EntityFrameworkCore;
@@ -640,6 +641,40 @@ public class PostgresConfigurationStoreTests : IDisposable
         // Should return silently without throwing
         await _store.Invoking(s => s.DeleteProjectAsync(nonExistentId, CancellationToken.None))
             .Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task DeleteProjectAsync_RemovesTheProjectsNotificationDeliveryRows()
+    {
+        var defaultGuid = Guid.Parse(WellKnownIds.DefaultProjectId);
+        var projectGuid = Guid.NewGuid();
+        var otherProjectGuid = Guid.NewGuid();
+        var projectRowKey = NotificationDeliveryStatusStore.StorageKeyOf(
+            NotificationDeliveryKeys.Project(projectGuid, Guid.NewGuid()));
+        var otherProjectRowKey = NotificationDeliveryStatusStore.StorageKeyOf(
+            NotificationDeliveryKeys.Project(otherProjectGuid, Guid.NewGuid()));
+        var globalRowKey = NotificationDeliveryStatusStore.StorageKeyOf(NotificationDeliveryKeys.Global("ops"));
+        var unrelatedRowKey = AgentCapacityLimits.StorageKey;
+
+        await using (var db = new InMemoryPipelineDbContext(_dbOptions))
+        {
+            db.Projects.Add(new ProjectEntity { Id = defaultGuid, Name = "Default" });
+            db.Projects.Add(new ProjectEntity { Id = projectGuid, Name = "Source" });
+            db.KeyValueStore.Add(new KeyValueEntity { Key = projectRowKey, Value = "{}" });
+            db.KeyValueStore.Add(new KeyValueEntity { Key = otherProjectRowKey, Value = "{}" });
+            db.KeyValueStore.Add(new KeyValueEntity { Key = globalRowKey, Value = "{}" });
+            db.KeyValueStore.Add(new KeyValueEntity { Key = unrelatedRowKey, Value = "{}" });
+            await db.SaveChangesAsync();
+        }
+
+        await _store.DeleteProjectAsync(projectGuid.ToString("D"), CancellationToken.None);
+
+        await using (var db = new InMemoryPipelineDbContext(_dbOptions))
+        {
+            var keys = await db.KeyValueStore.Select(kv => kv.Key).ToListAsync();
+            keys.Should().NotContain(projectRowKey);
+            keys.Should().BeEquivalentTo([otherProjectRowKey, globalRowKey, unrelatedRowKey]);
+        }
     }
 
     [Fact]

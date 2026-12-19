@@ -151,7 +151,9 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
         // a real AgentProviderFactory. This allows fake repository / agent providers to be
         // substituted without modifying the rest of the execution path.
         var providerFactory = _providerFactoryOverride
-            ?? (IProviderFactory)new AgentProviderFactory(_orchestrator, _httpClientFactory, config, issueOps, _failureRecorder);
+            ?? (IProviderFactory)new AgentProviderFactory(
+                _orchestrator, _httpClientFactory, config, issueOps, _failureRecorder,
+                inRunFallback: InRunFallbackSetup.For(job));
 
         // The project repositories a project epic clones next to its own use the token vended into
         // their own config: the proxy's token refresh covers only this job's primary repository.
@@ -239,6 +241,8 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
         // threshold while this run carries on.
         using var rateLimitRelay = _failureRecorder?.RelayRateLimits(readings => reporter.ReportPipelineRunEvent(
             new PipelineRunEventReport { Kind = PipelineRunEventKind.RateLimitReading, RateLimits = readings }, ct));
+        using var fallbackRelay = _failureRecorder?.RelayFallbackSwitch(
+            FallbackRelaySink(run, agentProvider, report => reporter.ReportPipelineRunEvent(report, ct)));
 
         using var _runIdCtx = LogContext.PushProperty("PipelineRunId", run.RunId);
         using var _issueCtx = LogContext.PushProperty("IssueIdentifier", run.IssueIdentifier);
@@ -330,6 +334,18 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
             await PipelineCleanup.RunAsync(buildResult.LocalCts, stepContext, run, reporter, _logger);
         }
     }
+
+    /// <summary>
+    /// Spec 061 DD12: the sink of the in-run switch relay. Names the provider's current model (the fallback's) on the
+    /// run, so the PR body, its footer and the run usage name the model the run finished on, then reports the switch.
+    /// </summary>
+    internal static Action<CredentialFallbackReport> FallbackRelaySink(
+        PipelineRun run, IAgentProvider agentProvider, Action<PipelineRunEventReport> report) =>
+        fallback =>
+        {
+            run.ModelName = agentProvider.Model;
+            report(new PipelineRunEventReport { Kind = PipelineRunEventKind.CredentialFallback, Fallback = fallback });
+        };
 
     internal static JobCompletionPayload BuildCompletionPayload(PipelineRun run) => BuildPayloadBase(run) with
     {
