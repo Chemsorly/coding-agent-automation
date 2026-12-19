@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using CodingAgent.Pipeline.Models;
@@ -81,7 +82,7 @@ public static partial class PipelineFormatting
             sb.AppendLine();
         }
 
-        AppendComplianceSection(sb, parameters.ComplianceReport);
+        AppendComplianceSection(sb, parameters.ComplianceReport, parameters.QualityGateFixAttempts);
 
         // "so far": agent calls after this update (PR description, reflection, CI fixes) still add to the run's cost.
         sb.AppendLine(AgentPostFooter.Format(
@@ -99,12 +100,22 @@ public static partial class PipelineFormatting
         return $"{commitType}: {title} ({issueReference})\n\n{PipelineConstants.AutomatedCommitSuffix}";
     }
 
-    private static void AppendComplianceSection(StringBuilder sb, AcceptanceCriteriaReport? report)
+    /// <summary>Shown under the acceptance-criteria table when the quality-gate fix loop changed code after the check.</summary>
+    internal const string QualityGateFixesAfterCheckNote =
+        "ℹ️ These criteria and the code review were checked before the quality-gate fixes ({0} attempt(s)). The quality gates checked the fixes; the review agents did not.";
+
+    private static void AppendComplianceSection(StringBuilder sb, AcceptanceCriteriaReport? report, int qualityGateFixAttempts)
     {
         if (report is null || report.Criteria.Count == 0)
             return;
 
         MarkdownTableHelper.AppendAcceptanceCriteriaTable(sb, report, "## Acceptance Criteria Compliance");
+
+        if (qualityGateFixAttempts > 0)
+        {
+            sb.AppendLine(string.Format(CultureInfo.InvariantCulture, QualityGateFixesAfterCheckNote, qualityGateFixAttempts));
+            sb.AppendLine();
+        }
     }
 
     private static void AppendInputComments(StringBuilder sb, IReadOnlyList<IssueComment>? comments)

@@ -229,10 +229,10 @@ public sealed partial class PipelineLoopService
         Dictionary<string, List<IssueSummary>> issueQueues,
         IReadOnlyDictionary<string, int>? failuresBefore = null,
         IReadOnlyDictionary<string, ConfigStatusSnapshot>? templateStatuses = null)
-        => BuildEligibilityMapCore(pollableTemplates, issueQueues, i => i.Identifier, failuresBefore, templateStatuses);
+        => BuildEligibilityMapCore(pollableTemplates, issueQueues, i => i.Identifier, t => t.IssueProviderId, failuresBefore, templateStatuses);
 
     /// <summary>
-    /// Builds a provider-keyed PR eligibility map from the already-polled PR queues.
+    /// Builds a repository-keyed PR eligibility map (keyed by <c>RepoProviderId</c>, the key a review work item carries since #3178) from the already-polled PR queues.
     /// Used by <see cref="SweepPendingWorkItemsAsync"/> to decide which Pending
     /// <see cref="WorkItemTaskType.Review"/> WorkItems to cancel.
     /// <para>
@@ -260,7 +260,7 @@ public sealed partial class PipelineLoopService
         Dictionary<string, List<PullRequestSummary>> prQueues,
         IReadOnlyDictionary<string, int>? failuresBefore = null,
         IReadOnlyDictionary<string, ConfigStatusSnapshot>? templateStatuses = null)
-        => BuildEligibilityMapCore(pollableTemplates, prQueues, pr => pr.Identifier, failuresBefore, templateStatuses);
+        => BuildEligibilityMapCore(pollableTemplates, prQueues, pr => pr.Identifier, t => t.RepoProviderId, failuresBefore, templateStatuses);
 
     /// <summary>
     /// Shared loop body for <see cref="BuildEligibilityMap"/> and <see cref="BuildPrEligibilityMap"/>.
@@ -295,6 +295,7 @@ public sealed partial class PipelineLoopService
         IReadOnlyList<PipelineJobTemplate> pollableTemplates,
         Dictionary<string, List<T>> queues,
         Func<T, string> getIdentifier,
+        Func<PipelineJobTemplate, string> getProviderId,
         IReadOnlyDictionary<string, int>? failuresBefore,
         IReadOnlyDictionary<string, ConfigStatusSnapshot>? templateStatuses)
     {
@@ -307,7 +308,7 @@ public sealed partial class PipelineLoopService
             if (IsSameEligibilityShouldSkip(template.Id, failuresBefore, templateStatuses))
                 continue;
 
-            AddToEligibilityMap(result, template.IssueProviderId, items.Select(getIdentifier));
+            AddToEligibilityMap(result, getProviderId(template), items.Select(getIdentifier));
         }
         return result;
     }
@@ -371,7 +372,7 @@ public sealed partial class PipelineLoopService
     /// counted in <see cref="PipelineTelemetry.QueueSweepFailed"/>.
     /// </summary>
     /// <param name="issueEligibleByProvider">Provider-keyed eligibility map for Implementation items from <see cref="BuildEligibilityMap"/>.</param>
-    /// <param name="prEligibleByProvider">Provider-keyed eligibility map for Review items from <see cref="BuildPrEligibilityMap"/>.</param>
+    /// <param name="prEligibleByProvider">Repository-keyed eligibility map (keyed by repository provider ID) for Review items from <see cref="BuildPrEligibilityMap"/>.</param>
     /// <param name="sweepEnabled">
     /// Must be <c>true</c> for the sweep to run. Pass <see cref="PipelineConfiguration.QueueSweepEnabled"/>
     /// here; the parameter is explicit (rather than reading config inside the method) so the

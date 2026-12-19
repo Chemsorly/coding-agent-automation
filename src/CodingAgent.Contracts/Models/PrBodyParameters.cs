@@ -15,4 +15,6 @@ public sealed record PrBodyParameters
     public string? CostText { get; init; }
     public string? CloseReference { get; init; }
     public AcceptanceCriteriaReport? ComplianceReport { get; init; }
+    /// <summary>Quality-gate fix attempts that ran after the acceptance criteria were checked (the run's <c>RetryCount</c>).</summary>
+    public int QualityGateFixAttempts { get; init; }
 }
