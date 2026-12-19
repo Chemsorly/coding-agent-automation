@@ -612,12 +612,6 @@ public sealed class ConsolidationStalenessServiceTests
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────
-    // NOTE [WARNING]: CountOpenScanIssuesAsync has no direct unit test. The method shares
-    // the provider-lookup pattern with CountClosedIssuesSinceLastScanAsync but filters for
-    // IsScanIssue == true (not false). An inverted filter or nil-config early-return regression
-    // would not be caught because AutoConsolidationServiceTests mocks the method rather than
-    // exercising the real implementation. Add a direct test covering: (a) scan issues are counted,
-    // (b) non-scan issues are excluded, (c) null provider config returns 0.
 
     private static PipelineJobTemplate MakeTemplate() => new()
     {
