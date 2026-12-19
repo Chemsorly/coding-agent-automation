@@ -12,7 +12,11 @@ public sealed record UiClosedIssueRunsRequest(IReadOnlyList<string> RunIds);
 /// The agent a run ran with: profile, model and effort as the run recorded them. A run recorded before spec 053 has
 /// only its model; <paramref name="ProfileName"/> and <paramref name="Effort"/> are null.
 /// </summary>
-public sealed record UiRunAgent(string? ProfileName, string? Model, string? Effort);
+public sealed record UiRunAgent(string? ProfileName, string? Model, string? Effort)
+{
+    /// <summary>Spec 061 req 5.9: how the run used its fallback, for the Run page; null when it did not.</summary>
+    public string? FallbackText { get; init; }
+}
 
 /// <summary>Body of <c>PUT /api/ui/work-items/{id}/priority</c>: the dispatch weight, 0–1000.</summary>
 public sealed record UiPriorityRequest(int PriorityWeight);

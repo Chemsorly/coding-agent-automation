@@ -14,7 +14,11 @@ public sealed record UiJobTemplate(string Key, string Tool);
 /// </summary>
 /// <param name="Tool">The tool of its job template; empty when the template is missing or has no tool.</param>
 /// <param name="PausedText">Spec 056: the pause text when the profile's credential is paused; null otherwise.</param>
-public sealed record UiRoutingProfile(string Id, string Name, string Tool, string JobTemplateKey, string? PausedText = null);
+public sealed record UiRoutingProfile(string Id, string Name, string Tool, string JobTemplateKey, string? PausedText = null)
+{
+    /// <summary>Spec 061: the profile's credential without a model (AgentCredentials.For(tool, settings)); null when unknown.</summary>
+    public string? BaseCredential { get; init; }
+}
 
 /// <summary>
 /// The Routing page (<c>GET /api/ui/settings/agent-routing</c>, admin): the global routing table, the profiles a route
@@ -27,6 +31,9 @@ public sealed record UiAgentRoutingPage(
 {
     /// <summary>Spec 058 req 1.5, DD8: the stored model list of every tool that has one.</summary>
     public IReadOnlyList<AgentModelList> ModelLists { get; init; } = [];
+
+    /// <summary>Spec 061 DD10: credential → hold text of every paused credential.</summary>
+    public IReadOnlyDictionary<string, string> PausedCredentials { get; init; } = System.Collections.ObjectModel.ReadOnlyDictionary<string, string>.Empty;
 }
 
 /// <summary>

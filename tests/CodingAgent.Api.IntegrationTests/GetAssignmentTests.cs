@@ -503,6 +503,26 @@ public sealed class GetAssignmentTests
     }
 
     [Fact]
+    public void BuildMinimalPayload_StripsTheFallbackAgentConfig_Spec061DD6()
+    {
+        var full = MakeFullRequest() with
+        {
+            FallbackAgentConfig = new ProviderConfig
+            {
+                DisplayName = "fb",
+                Kind = ProviderKind.Agent,
+                ProviderType = ProviderTypes.ClaudeCode
+            },
+            FallbackCredential = "claude-api-key"
+        };
+
+        var minimal = WorkItemEntityBuilder.BuildMinimalPayload(full);
+
+        minimal.FallbackAgentConfig.Should().BeNull("FallbackAgentConfig must be null in minimal payload");
+        minimal.FallbackCredential.Should().BeNull("FallbackCredential must be null in minimal payload");
+    }
+
+    [Fact]
     public void BuildMinimalPayload_StripsRepoSteeringContent()
     {
         var full = MakeFullRequest("some-steering");

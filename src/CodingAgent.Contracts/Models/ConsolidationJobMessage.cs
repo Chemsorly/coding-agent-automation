@@ -71,4 +71,12 @@ public sealed class ConsolidationJobMessage
     /// <summary>Brain group members assembled by preparation service (spec 054, req 10). Wire-compat: additive.</summary>
     [Key(14)]
     public IReadOnlyList<BrainGroupMember>? BrainGroup { get; init; }
+
+    /// <summary>Spec 061 DD6: the agent config of the row's fallback when it can take over inside the pod. Wire-compat: additive; an older API never sends it, an older agent ignores it.</summary>
+    [Key(15)]
+    public ProviderConfig? FallbackAgentConfig { get; init; }
+
+    /// <summary>Spec 061 DD6: the credential of <see cref="FallbackAgentConfig"/>; null when there is none. Wire-compat: additive; an older API never sends it, an older agent ignores it.</summary>
+    [Key(16)]
+    public string? FallbackCredential { get; init; }
 }

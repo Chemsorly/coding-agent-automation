@@ -34,6 +34,11 @@ public sealed class RunQualityGatesStep : IPipelineStep
             qgcsConfiguredAtDispatch = allQgcs.Count > 0;
         }
 
+        Func<CancellationToken, Task<bool>>? reviewChanges = null;
+        if (context.Run.ReviewedTreeSha is not null)
+            reviewChanges = reviewCt => context.AgentExecution.ReviewChangesSinceReviewAsync(
+                context.BuildAgentPhaseContext(), context.ResolvedReviewerConfigs, reviewCt);
+
         var qualityGateContext = new QualityGateContext
         {
             Run = context.Run,
@@ -49,7 +54,8 @@ public sealed class RunQualityGatesStep : IPipelineStep
             Issue = context.Issue,
             IssueReference = context.IssueProvider?.FormatIssueReference(context.Run.IssueIdentifier),
             InjectedSecrets = context.InjectedSecrets,
-            ReportPipelineRunEvent = context.ReportPipelineRunEvent
+            ReportPipelineRunEvent = context.ReportPipelineRunEvent,
+            ReviewChangesSinceReview = reviewChanges
         };
 
         await context.QualityGates.ProceedToQualityGatesAsync(qualityGateContext, ct);

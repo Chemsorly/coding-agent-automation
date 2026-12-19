@@ -82,6 +82,9 @@ stateDiagram-v2
     state FinalQualityCheck <<choice>>
     PreparingForPullRequest --> FinalizingPullRequest : cleanup changed nothing
     PreparingForPullRequest --> FinalQualityCheck : quality gates re-run after a cleanup that changed code
+    PreparingForPullRequest --> ReviewingCode : code changed since the review
+    ReviewingCode --> FinalQualityCheck : the review of fixes changed code
+    ReviewingCode --> FinalizingPullRequest : the review of fixes changed nothing
     FinalQualityCheck --> FinalizingPullRequest : all passed
     FinalQualityCheck --> GeneratingCode : failed, retries remaining
     FinalQualityCheck --> FinalizingPullRequest : failed, retries exhausted (draft PR)
@@ -125,7 +128,7 @@ stateDiagram-v2
 Created → CloningRepository → RunningEnvironmentSetup → SyncingBrainRepoPreRun → CreatingBranch
   → VerifyingBaseline → AnalyzingCode → ReviewingAnalysis → PostingAnalysis → [Confidence Gate]
   → GeneratingCode → CheckingDroppedIdentifiers → ReviewingCode → RunningQualityGates → [Quality Gate Decision]
-  → PreparingForPullRequest → [Final Quality Gate, only if the cleanup changed code]
+  → PreparingForPullRequest → [Final Quality Gate, only if the cleanup changed code] → [Review of fixes, only if the code changed since the review → Final Quality Gate, only if that review changed code]
   → FinalizingPullRequest → ReflectingOnRun → SyncingBrainRepoPostRun → Completed
 ```
 
@@ -148,9 +151,9 @@ The workspace baseline's build and tests run next to the analysis (`AnalyzingCod
 | **PostingAnalysis** | Analysis comment posted to the GitHub issue |
 | **GeneratingCode** | Agent implements the changes. Also used during quality gate retries |
 | **CheckingDroppedIdentifiers** | Post-codegen verification that identifiers present in force-resolved conflict files were re-applied during code generation. Non-blocking — always continues regardless of outcome. |
-| **ReviewingCode** | Multi-agent code review: each review agent writes findings, then a fix agent addresses `[CRITICAL]` items. The acceptance criteria check runs next to the review agents when the provider supports parallel runs, and after them otherwise. After all review iterations complete, an AI-generated change summary and verdict (approve/request-changes) is produced. PR review runs post it with their findings; implementation runs keep it on the run only, and their PR body shows the acceptance-criteria table. If the last iteration's fix was for a non-compliant acceptance criterion, the check runs once more after it. |
+| **ReviewingCode** | Multi-agent code review: each review agent writes findings, then a fix agent addresses `[CRITICAL]` items. The acceptance criteria check runs next to the review agents when the provider supports parallel runs, and after them otherwise. After all review iterations complete, an AI-generated change summary and verdict (approve/request-changes) is produced. PR review runs post it with their findings; implementation runs keep it on the run only, and their PR body shows the acceptance-criteria table. If the last iteration's fix was for a non-compliant acceptance criterion, the check runs once more after it. After the quality gates passed, one more iteration reviews only the changes that the gate fixes and the cleanup made (see PreparingForPullRequest). |
 | **RunningQualityGates** | Build, tests, and external CI checks run. Fixes made here are not reviewed again by the review agents; when there were any, the PR body says so under the acceptance-criteria table. |
-| **PreparingForPullRequest** | Agent cleans up the working directory (removes debug artifacts, unused code, formatting). Quality gates run one final time if the cleanup changed the commit or the working tree, or if that cannot be determined. Otherwise the earlier passing result stands. |
+| **PreparingForPullRequest** | Agent cleans up the working directory (removes debug artifacts, unused code, formatting). Quality gates run one final time if the cleanup changed the commit or the working tree, or if that cannot be determined. Otherwise the earlier passing result stands. Then, if the code changed since the code review, one review iteration with the same reviewers covers only those changes, and its acceptance criteria check replaces the earlier one; if it changes code, the quality gates run once more. |
 | **FinalizingPullRequest** | PR created (normal or draft). Blacklisted file detection happens here. For a normal PR the agent then writes a structured PR description (non-fatal on failure) and the PR is marked ready for review last |
 | **ReflectingOnRun** | Agent reviews the entire run and enriches `.brain/` knowledge (if brain repo configured). After reflection and the brain sync, every non-draft run collects feedback in a separate agent call (standalone feedback prompt, `FeedbackTimeoutSeconds`, default 60 s), with or without a brain repo |
 | **SyncingBrainRepoPostRun** | Brain updates committed and pushed to brain repository |

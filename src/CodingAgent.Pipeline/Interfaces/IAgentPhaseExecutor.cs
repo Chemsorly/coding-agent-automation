@@ -55,4 +55,14 @@ public interface IAgentPhaseExecutor
         string followUpPrompt,
         CancellationToken ct)
         => Task.FromResult(string.Empty);
+
+    /// <summary>
+    /// Reviews the changes made since the code review step ended (gate fixes, cleanup), once, with the same
+    /// reviewers. Returns true when this pass changed the code (its fix prompt ran), so the gates must run again.
+    /// </summary>
+    Task<bool> ReviewChangesSinceReviewAsync(
+        AgentPhaseContext context,
+        IReadOnlyList<ReviewerConfiguration>? reviewers,
+        CancellationToken ct)
+        => Task.FromResult(false);
 }
