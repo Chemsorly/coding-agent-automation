@@ -18,6 +18,12 @@ public class ConsolidationStalenessService
     private readonly ILogger _logger;
     private readonly TimeProvider _timeProvider;
 
+    /// <summary>Page size of the tracker reads of the refactoring scan's automatic start.</summary>
+    private const int TrackerPageSize = 100;
+
+    /// <summary>The most tracker pages one count reads (newest first); 1,000 issues.</summary>
+    private const int TrackerMaxPages = 10;
+
     public ConsolidationStalenessService(
         IPipelineRunHistoryService history,
         IProviderConfigStore providerConfigs,
@@ -91,6 +97,7 @@ public class ConsolidationStalenessService
     /// <summary>
     /// Returns the number of issues closed in the template's tracker (by the last-update date filter)
     /// since the last successful refactoring scan for that template, excluding issues the scan itself created.
+    /// Reads up to 1,000 issues, 100 per page.
     /// </summary>
     public virtual async Task<int> CountClosedIssuesSinceLastScanAsync(
         PipelineJobTemplate template, CancellationToken ct)
@@ -122,14 +129,25 @@ public class ConsolidationStalenessService
             ? since.Value.UtcDateTime
             : _timeProvider.GetUtcNow().AddDays(-30).UtcDateTime;
 
-        var result = await provider.ListClosedIssuesAsync(1, 100, null, sinceDateTime, ct);
+        var count = 0;
+        for (var page = 1; page <= TrackerMaxPages; page++)
+        {
+            var result = await provider.ListClosedIssuesAsync(
+                page, TrackerPageSize, null, sinceDateTime, ct);
 
-        return result.Items.Count(issue => !RefactoringScanIssues.IsScanIssue(issue));
+            count += result.Items.Count(issue => !RefactoringScanIssues.IsScanIssue(issue));
+
+            if (!result.HasMore || result.Items.Count == 0)
+                break;
+        }
+
+        return count;
     }
 
     /// <summary>
     /// Returns the number of open issues in the template's tracker that the refactoring scan created.
     /// Used for backpressure: skips automatic scan when the open proposal count already meets the limit.
+    /// Reads up to 1,000 issues, 100 per page.
     /// </summary>
     public virtual async Task<int> CountOpenScanIssuesAsync(PipelineJobTemplate template, CancellationToken ct)
     {
@@ -150,9 +168,18 @@ public class ConsolidationStalenessService
         await using var provider = _providerFactory.CreateIssueProvider(issueConfig);
         await provider.ValidateAsync(ct);
 
-        var result = await provider.ListOpenIssuesAsync(1, 100, null, ct);
+        var count = 0;
+        for (var page = 1; page <= TrackerMaxPages; page++)
+        {
+            var result = await provider.ListOpenIssuesAsync(page, TrackerPageSize, null, ct);
 
-        return result.Items.Count(issue => RefactoringScanIssues.IsScanIssue(issue));
+            count += result.Items.Count(issue => RefactoringScanIssues.IsScanIssue(issue));
+
+            if (!result.HasMore || result.Items.Count == 0)
+                break;
+        }
+
+        return count;
     }
 
     /// <summary>
