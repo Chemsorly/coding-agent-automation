@@ -24,6 +24,7 @@ public class GitHubRepositoryProviderMarkReadyGraphQlErrorTests
     private const string Repo = "test-repo";
     private const string Token = "fake-token-99";
     private const string BaseBranch = "main";
+    private const int PrNumber = 46850;
 
     private readonly CollectingSink _sink;
     private readonly ILogger _previousLogger;
@@ -46,6 +47,11 @@ public class GitHubRepositoryProviderMarkReadyGraphQlErrorTests
 
     private GitHubRepositoryProvider CreateProvider() =>
         new(new GitHubConnectionInfo(Server.Url!, Owner, Repo), Token, BaseBranch);
+
+    private static bool IsForThisPr(LogEvent e) =>
+        e.Properties.TryGetValue("PrNumber", out var value)
+        && value is ScalarValue { Value: int number }
+        && number == PrNumber;
 
     private void StubDraftPr(int prNumber)
     {
@@ -80,42 +86,55 @@ public class GitHubRepositoryProviderMarkReadyGraphQlErrorTests
     [Fact]
     public async Task MarkReady_GraphQlErrors_LogsWarningWithMessageAndNoSuccess()
     {
-        StubDraftPr(42);
+        StubDraftPr(PrNumber);
         StubPost("/graphql", new { errors = new[] { new { message = "Something went wrong" } } });
 
         await using var provider = CreateProvider();
 
-        var act = () => provider.UpdatePullRequestAsync(42, null, true, CancellationToken.None);
+        // Foreign events from parallel test classes land in the shared sink; the PR filter must ignore them.
+        Log.Information("Marked PR #{PrNumber} as ready for review", PrNumber + 1);
+        Log.Warning("Unrelated warning without a PR number");
+
+        var act = () => provider.UpdatePullRequestAsync(PrNumber, null, true, CancellationToken.None);
         await act.Should().NotThrowAsync();
 
         _sink.Events.Should().Contain(e =>
+            IsForThisPr(e) &&
             e.Level == LogEventLevel.Warning
             && e.Exception != null
             && e.Exception.Message == "GitHub GraphQL markPullRequestReadyForReview returned errors: Something went wrong");
         _sink.Events.Should().NotContain(e =>
+            IsForThisPr(e) &&
             e.MessageTemplate.Text == "Marked PR #{PrNumber} as ready for review");
     }
 
     [Fact]
     public async Task MarkReady_GraphQlSuccess_LogsSuccess()
     {
-        StubDraftPr(42);
+        StubDraftPr(PrNumber);
         StubPost("/graphql",
             new { data = new { markPullRequestReadyForReview = new { pullRequest = new { isDraft = false } } } });
 
         await using var provider = CreateProvider();
 
-        await provider.UpdatePullRequestAsync(42, null, true, CancellationToken.None);
+        // Foreign warning with the same template but another PR number must not trip the PR-scoped assertion.
+        Log.Warning("Failed to mark PR #{PrNumber} as ready for review (non-fatal)", PrNumber + 1);
+
+        await provider.UpdatePullRequestAsync(PrNumber, null, true, CancellationToken.None);
 
         _sink.Events.Should().Contain(e =>
+            IsForThisPr(e) &&
             e.MessageTemplate.Text == "Marked PR #{PrNumber} as ready for review");
-        _sink.Events.Should().NotContain(e => e.Level == LogEventLevel.Warning);
+        _sink.Events.Should().NotContain(e =>
+            IsForThisPr(e)
+            && e.Level == LogEventLevel.Warning
+            && e.MessageTemplate.Text == "Failed to mark PR #{PrNumber} as ready for review (non-fatal)");
     }
 
     [Fact]
     public async Task MarkReady_GraphQlErrorsMixedEntries_JoinsOnlyStringMessages()
     {
-        StubDraftPr(42);
+        StubDraftPr(PrNumber);
         StubPost("/graphql", new
         {
             errors = new object[]
@@ -130,20 +149,22 @@ public class GitHubRepositoryProviderMarkReadyGraphQlErrorTests
 
         await using var provider = CreateProvider();
 
-        await provider.UpdatePullRequestAsync(42, null, true, CancellationToken.None);
+        await provider.UpdatePullRequestAsync(PrNumber, null, true, CancellationToken.None);
 
         _sink.Events.Should().Contain(e =>
+            IsForThisPr(e) &&
             e.Level == LogEventLevel.Warning
             && e.Exception != null
             && e.Exception.Message == "GitHub GraphQL markPullRequestReadyForReview returned errors: First failure; Second failure");
         _sink.Events.Should().NotContain(e =>
+            IsForThisPr(e) &&
             e.MessageTemplate.Text == "Marked PR #{PrNumber} as ready for review");
     }
 
     [Fact]
     public async Task MarkReady_GraphQlErrorsWithoutMessages_UsesNoMessageFallback()
     {
-        StubDraftPr(42);
+        StubDraftPr(PrNumber);
         StubPost("/graphql", new
         {
             errors = new object[]
@@ -157,65 +178,79 @@ public class GitHubRepositoryProviderMarkReadyGraphQlErrorTests
 
         await using var provider = CreateProvider();
 
-        await provider.UpdatePullRequestAsync(42, null, true, CancellationToken.None);
+        await provider.UpdatePullRequestAsync(PrNumber, null, true, CancellationToken.None);
 
         _sink.Events.Should().Contain(e =>
+            IsForThisPr(e) &&
             e.Level == LogEventLevel.Warning
             && e.Exception != null
             && e.Exception.Message == "GitHub GraphQL markPullRequestReadyForReview returned errors: (no message)");
         _sink.Events.Should().NotContain(e =>
+            IsForThisPr(e) &&
             e.MessageTemplate.Text == "Marked PR #{PrNumber} as ready for review");
     }
 
     [Fact]
     public async Task MarkReady_GraphQlErrorsEmptyArray_TreatedAsSuccess()
     {
-        StubDraftPr(42);
+        StubDraftPr(PrNumber);
         StubPost("/graphql", new { errors = Array.Empty<object>() });
 
         await using var provider = CreateProvider();
 
-        await provider.UpdatePullRequestAsync(42, null, true, CancellationToken.None);
+        await provider.UpdatePullRequestAsync(PrNumber, null, true, CancellationToken.None);
 
         _sink.Events.Should().Contain(e =>
+            IsForThisPr(e) &&
             e.MessageTemplate.Text == "Marked PR #{PrNumber} as ready for review");
-        _sink.Events.Should().NotContain(e => e.Level == LogEventLevel.Warning);
+        _sink.Events.Should().NotContain(e =>
+            IsForThisPr(e)
+            && e.Level == LogEventLevel.Warning
+            && e.MessageTemplate.Text == "Failed to mark PR #{PrNumber} as ready for review (non-fatal)");
     }
 
     [Fact]
     public async Task MarkReady_GraphQlErrorsNotArray_TreatedAsSuccess()
     {
-        StubDraftPr(42);
+        StubDraftPr(PrNumber);
         StubPost("/graphql", new { errors = "not an array" });
 
         await using var provider = CreateProvider();
 
-        await provider.UpdatePullRequestAsync(42, null, true, CancellationToken.None);
+        await provider.UpdatePullRequestAsync(PrNumber, null, true, CancellationToken.None);
 
         _sink.Events.Should().Contain(e =>
+            IsForThisPr(e) &&
             e.MessageTemplate.Text == "Marked PR #{PrNumber} as ready for review");
-        _sink.Events.Should().NotContain(e => e.Level == LogEventLevel.Warning);
+        _sink.Events.Should().NotContain(e =>
+            IsForThisPr(e)
+            && e.Level == LogEventLevel.Warning
+            && e.MessageTemplate.Text == "Failed to mark PR #{PrNumber} as ready for review (non-fatal)");
     }
 
     [Fact]
     public async Task MarkReady_GraphQlRootNotObject_TreatedAsSuccess()
     {
-        StubDraftPr(42);
+        StubDraftPr(PrNumber);
         StubPost("/graphql", new[] { 1, 2 });
 
         await using var provider = CreateProvider();
 
-        await provider.UpdatePullRequestAsync(42, null, true, CancellationToken.None);
+        await provider.UpdatePullRequestAsync(PrNumber, null, true, CancellationToken.None);
 
         _sink.Events.Should().Contain(e =>
+            IsForThisPr(e) &&
             e.MessageTemplate.Text == "Marked PR #{PrNumber} as ready for review");
-        _sink.Events.Should().NotContain(e => e.Level == LogEventLevel.Warning);
+        _sink.Events.Should().NotContain(e =>
+            IsForThisPr(e)
+            && e.Level == LogEventLevel.Warning
+            && e.MessageTemplate.Text == "Failed to mark PR #{PrNumber} as ready for review (non-fatal)");
     }
 
     [Fact]
     public async Task MarkReady_GraphQlNonJsonBody_TreatedAsSuccess()
     {
-        StubDraftPr(42);
+        StubDraftPr(PrNumber);
         Server.Given(Request.Create().WithPath("/graphql").UsingPost())
             .RespondWith(Response.Create()
                 .WithStatusCode(200)
@@ -224,17 +259,21 @@ public class GitHubRepositoryProviderMarkReadyGraphQlErrorTests
 
         await using var provider = CreateProvider();
 
-        await provider.UpdatePullRequestAsync(42, null, true, CancellationToken.None);
+        await provider.UpdatePullRequestAsync(PrNumber, null, true, CancellationToken.None);
 
         _sink.Events.Should().Contain(e =>
+            IsForThisPr(e) &&
             e.MessageTemplate.Text == "Marked PR #{PrNumber} as ready for review");
-        _sink.Events.Should().NotContain(e => e.Level == LogEventLevel.Warning);
+        _sink.Events.Should().NotContain(e =>
+            IsForThisPr(e)
+            && e.Level == LogEventLevel.Warning
+            && e.MessageTemplate.Text == "Failed to mark PR #{PrNumber} as ready for review (non-fatal)");
     }
 
     [Fact]
     public async Task MarkReady_GraphQlEmptyBody_TreatedAsSuccess()
     {
-        StubDraftPr(42);
+        StubDraftPr(PrNumber);
         Server.Given(Request.Create().WithPath("/graphql").UsingPost())
             .RespondWith(Response.Create()
                 .WithStatusCode(200)
@@ -243,11 +282,15 @@ public class GitHubRepositoryProviderMarkReadyGraphQlErrorTests
 
         await using var provider = CreateProvider();
 
-        await provider.UpdatePullRequestAsync(42, null, true, CancellationToken.None);
+        await provider.UpdatePullRequestAsync(PrNumber, null, true, CancellationToken.None);
 
         _sink.Events.Should().Contain(e =>
+            IsForThisPr(e) &&
             e.MessageTemplate.Text == "Marked PR #{PrNumber} as ready for review");
-        _sink.Events.Should().NotContain(e => e.Level == LogEventLevel.Warning);
+        _sink.Events.Should().NotContain(e =>
+            IsForThisPr(e)
+            && e.Level == LogEventLevel.Warning
+            && e.MessageTemplate.Text == "Failed to mark PR #{PrNumber} as ready for review (non-fatal)");
     }
 
     private sealed class CollectingSink : ILogEventSink

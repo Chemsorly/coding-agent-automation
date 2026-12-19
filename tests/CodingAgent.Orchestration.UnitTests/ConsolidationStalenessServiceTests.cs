@@ -152,6 +152,130 @@ public sealed class ConsolidationStalenessServiceTests
     }
 
     [Fact]
+    public async Task CountClosedIssuesSinceLastScan_ReadsEveryPage()
+    {
+        var template = MakeTemplate();
+
+        SetupProviderConfig(template.IssueProviderId);
+
+        var page1 = new PagedResult<IssueSummary>
+        {
+            Items = Enumerable.Range(0, 100)
+                .Select(_ => MakeIssueSummary(description: "Normal issue description"))
+                .ToList()
+                .AsReadOnly(),
+            Page = 1,
+            PageSize = 100,
+            HasMore = true,
+        };
+        var page2 = new PagedResult<IssueSummary>
+        {
+            Items = Enumerable.Range(0, 5)
+                .Select(_ => MakeIssueSummary(description: "Normal issue description"))
+                .Append(MakeIssueSummary(description: "Prefix\n\n" + RefactoringScanIssues.Footer))
+                .ToList()
+                .AsReadOnly(),
+            Page = 2,
+            PageSize = 100,
+            HasMore = false,
+        };
+
+        var mockProvider = SetupIssueProvider();
+        mockProvider
+            .Setup(p => p.ListClosedIssuesAsync(1, 100, null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(page1);
+        mockProvider
+            .Setup(p => p.ListClosedIssuesAsync(2, 100, null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(page2);
+
+        _history
+            .Setup(h => h.GetRunHistoryAsync(
+                It.Is<RunHistoryQuery>(q => q.FinalStep == PipelineStep.Completed && q.RunType == PipelineRunType.Consolidation),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PageOf());
+
+        var sut = CreateSut();
+        var count = await sut.CountClosedIssuesSinceLastScanAsync(template, CancellationToken.None);
+
+        count.Should().Be(105, "closed issues are counted across every page and scan issues are excluded");
+    }
+
+    [Fact]
+    public async Task CountClosedIssuesSinceLastScan_StopsAfterTenPages()
+    {
+        var template = MakeTemplate();
+
+        SetupProviderConfig(template.IssueProviderId);
+
+        var mockProvider = SetupIssueProvider();
+        mockProvider
+            .Setup(p => p.ListClosedIssuesAsync(
+                It.IsAny<int>(), 100, null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((int page, int pageSize, IReadOnlyList<string>? labels, DateTime? since, CancellationToken _) =>
+                new PagedResult<IssueSummary>
+                {
+                    Items = Enumerable.Range(0, 100)
+                        .Select(_ => MakeIssueSummary(description: "Normal issue description"))
+                        .ToList()
+                        .AsReadOnly(),
+                    Page = page,
+                    PageSize = pageSize,
+                    HasMore = true,
+                });
+
+        _history
+            .Setup(h => h.GetRunHistoryAsync(
+                It.Is<RunHistoryQuery>(q => q.FinalStep == PipelineStep.Completed && q.RunType == PipelineRunType.Consolidation),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PageOf());
+
+        var sut = CreateSut();
+        var count = await sut.CountClosedIssuesSinceLastScanAsync(template, CancellationToken.None);
+
+        count.Should().Be(1_000);
+        mockProvider.Verify(
+            p => p.ListClosedIssuesAsync(
+                It.IsAny<int>(), 100, null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(10));
+    }
+
+    [Fact]
+    public async Task CountClosedIssuesSinceLastScan_EmptyPageWithHasMore_Stops()
+    {
+        var template = MakeTemplate();
+
+        SetupProviderConfig(template.IssueProviderId);
+
+        var emptyPage = new PagedResult<IssueSummary>
+        {
+            Items = new List<IssueSummary>().AsReadOnly(),
+            Page = 1,
+            PageSize = 100,
+            HasMore = true,
+        };
+
+        var mockProvider = SetupIssueProvider();
+        mockProvider
+            .Setup(p => p.ListClosedIssuesAsync(1, 100, null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(emptyPage);
+
+        _history
+            .Setup(h => h.GetRunHistoryAsync(
+                It.Is<RunHistoryQuery>(q => q.FinalStep == PipelineStep.Completed && q.RunType == PipelineRunType.Consolidation),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PageOf());
+
+        var sut = CreateSut();
+        var count = await sut.CountClosedIssuesSinceLastScanAsync(template, CancellationToken.None);
+
+        count.Should().Be(0, "an empty page contributes no issues");
+        mockProvider.Verify(
+            p => p.ListClosedIssuesAsync(
+                It.IsAny<int>(), 100, null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
     public async Task CountClosedIssuesSinceLastScan_MissingIssueProviderConfig_ReturnsZero()
     {
         var template = MakeTemplate();
@@ -220,6 +344,111 @@ public sealed class ConsolidationStalenessServiceTests
         var count = await sut.CountOpenScanIssuesAsync(template, CancellationToken.None);
 
         count.Should().Be(1, "an issue that carries the footer but was filed by an outsider is not a scan issue");
+    }
+
+    [Fact]
+    public async Task CountOpenScanIssues_ScanIssueOnSecondPage_IsCounted()
+    {
+        var template = MakeTemplate();
+
+        SetupProviderConfig(template.IssueProviderId);
+
+        var page1 = new PagedResult<IssueSummary>
+        {
+            Items = Enumerable.Range(0, 100)
+                .Select(_ => MakeIssueSummary(description: "Normal issue description"))
+                .ToList()
+                .AsReadOnly(),
+            Page = 1,
+            PageSize = 100,
+            HasMore = true,
+        };
+        var page2 = new PagedResult<IssueSummary>
+        {
+            Items = Enumerable.Range(0, 2)
+                .Select(_ => MakeIssueSummary(description: "Prefix\n\n" + RefactoringScanIssues.Footer))
+                .ToList()
+                .AsReadOnly(),
+            Page = 2,
+            PageSize = 100,
+            HasMore = false,
+        };
+
+        var mockProvider = SetupIssueProvider();
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, 100, (IReadOnlyList<string>?)null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(page1);
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(2, 100, (IReadOnlyList<string>?)null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(page2);
+
+        var sut = CreateSut();
+        var count = await sut.CountOpenScanIssuesAsync(template, CancellationToken.None);
+
+        count.Should().Be(2, "scan issues on later pages are counted");
+    }
+
+    [Fact]
+    public async Task CountOpenScanIssues_EmptyPageWithHasMore_Stops()
+    {
+        var template = MakeTemplate();
+
+        SetupProviderConfig(template.IssueProviderId);
+
+        var emptyPage = new PagedResult<IssueSummary>
+        {
+            Items = new List<IssueSummary>().AsReadOnly(),
+            Page = 1,
+            PageSize = 100,
+            HasMore = true,
+        };
+
+        var mockProvider = SetupIssueProvider();
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(1, 100, (IReadOnlyList<string>?)null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(emptyPage);
+
+        var sut = CreateSut();
+        var count = await sut.CountOpenScanIssuesAsync(template, CancellationToken.None);
+
+        count.Should().Be(0, "an empty page contributes no issues");
+        mockProvider.Verify(
+            p => p.ListOpenIssuesAsync(
+                It.IsAny<int>(), 100, It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task CountOpenScanIssues_StopsAfterTenPages()
+    {
+        var template = MakeTemplate();
+
+        SetupProviderConfig(template.IssueProviderId);
+
+        var mockProvider = SetupIssueProvider();
+        mockProvider
+            .Setup(p => p.ListOpenIssuesAsync(
+                It.IsAny<int>(), 100, (IReadOnlyList<string>?)null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((int page, int pageSize, IReadOnlyList<string>? labels, CancellationToken _) =>
+                new PagedResult<IssueSummary>
+                {
+                    Items = new List<IssueSummary>
+                    {
+                        MakeIssueSummary(description: "Prefix\n\n" + RefactoringScanIssues.Footer),
+                    }.AsReadOnly(),
+                    Page = page,
+                    PageSize = pageSize,
+                    HasMore = true,
+                });
+
+        var sut = CreateSut();
+        var count = await sut.CountOpenScanIssuesAsync(template, CancellationToken.None);
+
+        count.Should().Be(10);
+        mockProvider.Verify(
+            p => p.ListOpenIssuesAsync(
+                It.IsAny<int>(), 100, (IReadOnlyList<string>?)null, It.IsAny<CancellationToken>()),
+            Times.Exactly(10));
     }
 
     // ── IsPausedAsync ──────────────────────────────────────────────────────
@@ -383,12 +612,13 @@ public sealed class ConsolidationStalenessServiceTests
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────
-    // NOTE [WARNING]: CountOpenScanIssuesAsync has no direct unit test. The method shares
-    // the provider-lookup pattern with CountClosedIssuesSinceLastScanAsync but filters for
-    // IsScanIssue == true (not false). An inverted filter or nil-config early-return regression
-    // would not be caught because AutoConsolidationServiceTests mocks the method rather than
-    // exercising the real implementation. Add a direct test covering: (a) scan issues are counted,
-    // (b) non-scan issues are excluded, (c) null provider config returns 0.
+    // NOTE [WARNING]: CountOpenScanIssuesAsync still has no direct unit test for the
+    // null provider config early-return path. The method shares the provider-lookup
+    // pattern with CountClosedIssuesSinceLastScanAsync but filters for
+    // IsScanIssue == true (not false). The new pagination tests cover (a) scan issues
+    // are counted and (b) non-scan issues are excluded, but (c) null provider config
+    // returns 0 would not be caught because AutoConsolidationServiceTests mocks the
+    // method rather than exercising the real implementation. Add a direct test for (c).
 
     private static PipelineJobTemplate MakeTemplate() => new()
     {

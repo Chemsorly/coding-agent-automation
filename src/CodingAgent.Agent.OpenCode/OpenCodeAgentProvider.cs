@@ -27,7 +27,7 @@ namespace CodingAgent.Agent.OpenCode;
 /// (<see cref="SettleAsync"/>); then the reply and its outcome are read from the session's messages.
 /// </para>
 /// </remarks>
-public sealed partial class OpenCodeAgentProvider : IAgentProvider
+public sealed partial class OpenCodeAgentProvider : IAgentProvider, ISwitchableAgentProvider
 {
     /// <summary>
     /// Bounds every call besides the wait for the agent itself (session create, interrupt, usage, replies): the
@@ -46,12 +46,16 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     /// <summary>How long the prompt waits for the event stream to connect, so its first events are not missed. Test seam.</summary>
     internal TimeSpan SseConnectWait { get; set; } = TimeSpan.FromSeconds(5);
 
+    private sealed record RouteSettings(string? Model, string? LightModel, string? Variant, string? LightEffort)
+    {
+        public static RouteSettings From(string? model, string? lightModel, string? variant, string? lightEffort) =>
+            new(model, lightModel, OpenCodeModelRef.VariantOf(variant),
+                string.IsNullOrWhiteSpace(lightEffort) ? null : lightEffort.Trim());
+    }
+
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger _logger;
-    private readonly string? _model;
-    private readonly string? _lightModel;
-    private readonly string? _variant;
-    private readonly string? _lightEffort;
+    private volatile RouteSettings _route;
     private readonly Uri? _baseUrl;
 
     /// <summary>Sessions with a call in progress, mapped to their workspace, so KillAsync can stop them all.</summary>
@@ -81,19 +85,19 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     public AgentProviderType ProviderType => AgentProviderType.OpenCode;
 
     /// <inheritdoc />
-    public string? Model => _model;
+    public string? Model => _route.Model;
 
     /// <inheritdoc />
-    public string? LightModel => _lightModel;
+    public string? LightModel => _route.LightModel;
 
     /// <summary>The variant (OpenCode's effort) of every call's model; null for <c>auto</c>, which sets none.</summary>
-    public string? Variant => _variant;
+    public string? Variant => _route.Variant;
 
     /// <summary>
     /// The light tier's effort as the route names it; null when the route has none, so a light call uses
     /// <see cref="Variant"/>. <c>auto</c> is a value: a light call then sets no variant.
     /// </summary>
-    public string? LightEffort => _lightEffort;
+    public string? LightEffort => _route.LightEffort;
 
     /// <inheritdoc />
     /// <remarks>
@@ -111,7 +115,7 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
     public bool SupportsParallelExecution => true;
 
     /// <inheritdoc />
-    public bool SupportsVisionInput => !AgentModelCapabilities.IsTextOnlyModel(_model);
+    public bool SupportsVisionInput => !AgentModelCapabilities.IsTextOnlyModel(_route.Model);
 
     /// <inheritdoc />
     /// <remarks>
@@ -140,11 +144,23 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider
         ArgumentNullException.ThrowIfNull(httpClientFactory);
         _httpClientFactory = httpClientFactory;
         _logger = logger ?? Serilog.Log.Logger;
-        _model = model;
-        _lightModel = lightModel;
-        _variant = OpenCodeModelRef.VariantOf(variant);
-        _lightEffort = string.IsNullOrWhiteSpace(lightEffort) ? null : lightEffort.Trim();
+        _route = RouteSettings.From(model, lightModel, variant, lightEffort);
         _baseUrl = string.IsNullOrWhiteSpace(baseUrl) ? null : new Uri(baseUrl);
+    }
+
+    /// <summary>
+    /// Spec 061 DD8: continues on <paramref name="fallback"/>'s model, effort and light tier. The server, the sessions
+    /// and the usage totals stay; the next resumed call moves its session to the new model (EnsureSessionModelAsync).
+    /// </summary>
+    public void SwitchTo(ProviderConfig fallback)
+    {
+        ArgumentNullException.ThrowIfNull(fallback);
+        _route = RouteSettings.From(
+            ProviderConfigRoute.ModelOf(fallback),
+            ProviderConfigRoute.LightModelOf(fallback),
+            fallback.Settings.GetValueOrDefault(ProviderSettingKeys.Effort),
+            fallback.Settings.GetValueOrDefault(ProviderSettingKeys.LightEffort));
+        _logger.Information("OpenCode switched to model {Model}", _route.Model);
     }
 
     // ── Thread-safe state access ────────────────────────────────────────
