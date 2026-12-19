@@ -262,13 +262,19 @@ public class WorkItemExecutorRouterTests
             Mock.Of<IPipelineExecutor>(), consolidationExecutor.Object, Mock.Of<Serilog.ILogger>());
         var agent = new ProviderConfig
         {
-            Id = "agent-1", DisplayName = "Agent", Kind = ProviderKind.Agent,
-            ProviderType = ProviderTypes.ClaudeCode, Settings = new Dictionary<string, string>()
+            Id = "agent-1",
+            DisplayName = "Agent",
+            Kind = ProviderKind.Agent,
+            ProviderType = ProviderTypes.ClaudeCode,
+            Settings = new Dictionary<string, string>()
         };
         var fallback = new ProviderConfig
         {
-            Id = "fallback-1", DisplayName = "Fallback", Kind = ProviderKind.Agent,
-            ProviderType = ProviderTypes.ClaudeCode, Settings = new Dictionary<string, string>()
+            Id = "fallback-1",
+            DisplayName = "Fallback",
+            Kind = ProviderKind.Agent,
+            ProviderType = ProviderTypes.ClaudeCode,
+            Settings = new Dictionary<string, string>()
         };
         var assignment = CreateMinimalAssignment(WorkItemTaskType.Consolidation) with
         {

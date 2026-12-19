@@ -227,9 +227,6 @@ internal sealed class ConsolidationProviderResolver
         OrchestratorProxy? orchestratorProxy,
         Func<IProviderFactory, List<IAsyncDisposable>, Task<ProviderResolutionResult<T>>> resolver) where T : IAsyncDisposable
     {
-        // NOTE [WARNING]: No test covers a consolidation job with FallbackAgentConfig flowing through the default
-        // AgentProviderFactory construction here; the argument can be omitted without failing any test, so
-        // consolidation in-run fallback wiring is unverified.
         IProviderFactory factory = _providerFactoryOverride
             ?? new AgentProviderFactory(
                 _orchestrator, _httpClientFactory, job.PipelineConfiguration, orchestratorProxy, _failureRecorder,

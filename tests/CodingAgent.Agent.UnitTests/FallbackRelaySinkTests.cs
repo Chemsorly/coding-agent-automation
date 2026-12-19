@@ -13,8 +13,12 @@ public class FallbackRelaySinkTests
     {
         var run = new PipelineRun
         {
-            RunId = "test-run", IssueIdentifier = "42", IssueTitle = "Test Issue",
-            IssueProviderConfigId = "ip", RepoProviderConfigId = "rp", ModelName = "main-model",
+            RunId = "test-run",
+            IssueIdentifier = "42",
+            IssueTitle = "Test Issue",
+            IssueProviderConfigId = "ip",
+            RepoProviderConfigId = "rp",
+            ModelName = "main-model",
         };
         var current = "main-model";
         var provider = new Mock<IAgentProvider>();

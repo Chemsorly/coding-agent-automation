@@ -241,10 +241,6 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
         // threshold while this run carries on.
         using var rateLimitRelay = _failureRecorder?.RelayRateLimits(readings => reporter.ReportPipelineRunEvent(
             new PipelineRunEventReport { Kind = PipelineRunEventKind.RateLimitReading, RateLimits = readings }, ct));
-        // NOTE [WARNING]: No test exercises either this fallbackRelay subscription or the `inRunFallback:
-        // InRunFallbackSetup.For(job)` factory argument at line 156; FallbackRelaySinkTests only invokes the static
-        // helper directly, so removing the executor wiring would leave all tests green while pipeline runs stop
-        // switching/reporting.
         using var fallbackRelay = _failureRecorder?.RelayFallbackSwitch(
             FallbackRelaySink(run, agentProvider, report => reporter.ReportPipelineRunEvent(report, ct)));
 

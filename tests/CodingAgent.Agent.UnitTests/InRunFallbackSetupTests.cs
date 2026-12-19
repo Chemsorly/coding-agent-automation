@@ -17,11 +17,17 @@ public class InRunFallbackSetupTests
 
     private static JobAssignmentMessage Assignment(ProviderConfig? fallback = null) => new()
     {
-        JobId = "job-1", IssueIdentifier = "owner/repo#1",
+        JobId = "job-1",
+        IssueIdentifier = "owner/repo#1",
         IssueDetail = new() { Description = "", Identifier = "owner/repo#1", Labels = [], Title = "Test", IsAuthorVerified = true },
         ParsedIssue = new() { AcceptanceCriteria = [], RequirementsSection = "" },
-        IssueComments = [], RepoProviderConfigId = "repo-1", AgentProviderConfigId = "agent-1",
-        ProviderConfigs = [], PipelineConfiguration = new(), InitiatedBy = "test", QualityGateConfigs = [],
+        IssueComments = [],
+        RepoProviderConfigId = "repo-1",
+        AgentProviderConfigId = "agent-1",
+        ProviderConfigs = [],
+        PipelineConfiguration = new(),
+        InitiatedBy = "test",
+        QualityGateConfigs = [],
         FallbackAgentConfig = fallback,
     };
 
