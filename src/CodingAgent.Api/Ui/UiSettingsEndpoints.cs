@@ -1,3 +1,4 @@
+using CodingAgent.Contracts.Notifications;
 using CodingAgent.Contracts.Ui;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Services;
@@ -76,6 +77,7 @@ internal static class UiSettingsEndpoints
         projectAdmin.MapGet("/projects/{id}", GetProjectById);
         projectAdmin.MapPut("/projects", SaveProject);
         projectAdmin.MapPut("/projects/{projectId}/templates", SaveTemplate);
+        projectAdmin.MapUiProjectNotificationEndpoints();
 
         return group;
     }
@@ -239,7 +241,8 @@ internal static class UiSettingsEndpoints
 
     /// <summary>
     /// PUT /api/ui/settings/projects — admin on the project (#3577). A project admin only changes a stored project, and
-    /// the operator's fields keep their stored values (<see cref="ProjectAdminEdits"/>).
+    /// the operator's fields keep their stored values (<see cref="ProjectAdminEdits"/>). Project notification
+    /// destinations and template overrides are validated on every save; destination Ids and Hosts are server-set.
     /// </summary>
     internal static async Task<IResult> SaveProject([FromBody] PipelineProject project, IUserAccess access, IProjectStore store, CancellationToken ct)
     {
@@ -253,9 +256,19 @@ internal static class UiSettingsEndpoints
         }
 
         var (restored, error) = UiSecretMask.Restore(project, stored);
-        return restored is null
-            ? TypedResults.BadRequest(error)
-            : await ConfigEndpoints.SaveProject(restored, store, ct);
+        if (restored is null)
+            return TypedResults.BadRequest(error);
+
+        // Spec 059 req 3.3: destinations and template overrides are checked on every save; the server sets Id and Host.
+        if (restored.Notifications is { } notifications)
+        {
+            var errors = NotificationDestinationRules.Validate(notifications);
+            if (errors.Count > 0)
+                return TypedResults.BadRequest(string.Join(" ", errors));
+            restored = restored with { Notifications = ProjectNotificationsNormalizer.Normalize(notifications) };
+        }
+
+        return await ConfigEndpoints.SaveProject(restored, store, ct);
     }
 
     /// <summary>
