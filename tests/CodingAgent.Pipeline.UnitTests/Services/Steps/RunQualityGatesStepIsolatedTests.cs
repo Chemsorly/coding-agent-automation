@@ -214,4 +214,93 @@ public class RunQualityGatesStepIsolatedTests
         capturedContext.Should().NotBeNull();
         capturedContext!.InjectedSecrets.Should().BeNull();
     }
+
+    [Fact]
+    public async Task ExecuteAsync_SetsNoReviewCallback_WhenNoReviewedTree()
+    {
+        QualityGateContext? capturedContext = null;
+        _qualityGates
+            .Setup(x => x.ProceedToQualityGatesAsync(It.IsAny<QualityGateContext>(), It.IsAny<CancellationToken>()))
+            .Callback<QualityGateContext, CancellationToken>((ctx, _) => capturedContext = ctx);
+        var context = BuildContext();
+        context.PreResolvedQualityGateConfigs = [];
+
+        await new RunQualityGatesStep().ExecuteAsync(context, CancellationToken.None);
+
+        capturedContext.Should().NotBeNull();
+        capturedContext!.ReviewChangesSinceReview.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SetsReviewCallback_WhenReviewedTreeIsRecorded()
+    {
+        _run.ReviewedTreeSha = "abc";
+        QualityGateContext? capturedContext = null;
+        _qualityGates
+            .Setup(x => x.ProceedToQualityGatesAsync(It.IsAny<QualityGateContext>(), It.IsAny<CancellationToken>()))
+            .Callback<QualityGateContext, CancellationToken>((ctx, _) => capturedContext = ctx);
+        var context = BuildContext();
+        context.PreResolvedQualityGateConfigs = [];
+
+        await new RunQualityGatesStep().ExecuteAsync(context, CancellationToken.None);
+
+        capturedContext.Should().NotBeNull();
+        capturedContext!.ReviewChangesSinceReview.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_ReviewCallback_BuildsAgentPhaseContextAndCallsAgentExecution()
+    {
+        var issue = new IssueDetail
+        {
+            IsAuthorVerified = true,
+            Identifier = "42",
+            Title = "Test",
+            Description = "Test description",
+            Labels = ["bug"]
+        };
+        var parsedIssue = new ParsedIssue { RequirementsSection = "Requirements", AcceptanceCriteria = ["AC1"] };
+        var reviewers = new List<ReviewerConfiguration>
+        {
+            new()
+            {
+                DisplayName = "Test Reviewer",
+                Agents = [new ReviewAgent { Name = "Agent1", Prompt = "Review as Agent1" }]
+            }
+        };
+        using var cts = new CancellationTokenSource();
+        var token = cts.Token;
+        _run.ReviewedTreeSha = "abc";
+        var context = BuildContext();
+        context.PreResolvedQualityGateConfigs = [];
+        context.Issue = issue;
+        context.ParsedIssue = parsedIssue;
+        context.ResolvedReviewerConfigs = reviewers;
+
+        var agentExecution = Mock.Get(context.AgentExecution);
+        agentExecution
+            .Setup(a => a.ReviewChangesSinceReviewAsync(
+                It.IsAny<AgentPhaseContext>(),
+                It.IsAny<IReadOnlyList<ReviewerConfiguration>?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        QualityGateContext? capturedContext = null;
+        _qualityGates
+            .Setup(x => x.ProceedToQualityGatesAsync(It.IsAny<QualityGateContext>(), It.IsAny<CancellationToken>()))
+            .Callback<QualityGateContext, CancellationToken>((ctx, _) => capturedContext = ctx);
+
+        await new RunQualityGatesStep().ExecuteAsync(context, CancellationToken.None);
+
+        capturedContext.Should().NotBeNull();
+        var callback = capturedContext!.ReviewChangesSinceReview;
+        callback.Should().NotBeNull();
+        var result = await callback!(token);
+
+        result.Should().BeTrue();
+        agentExecution.Verify(a => a.ReviewChangesSinceReviewAsync(
+            It.Is<AgentPhaseContext>(c => c.Run == _run && c.Issue == issue && c.ParsedIssue == parsedIssue),
+            It.Is<IReadOnlyList<ReviewerConfiguration>?>(r => r == reviewers),
+            It.Is<CancellationToken>(t => t == token)), Times.Once);
+    }
 }

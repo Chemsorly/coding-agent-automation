@@ -234,6 +234,138 @@ public class QualityGateExecutorCleanupNoOpTests
         _run.FinalLabel.Should().BeNull();
     }
 
+    [Fact]
+    public async Task WhenReviewOfFixesChangesCode_RunsFinalGatesAgainBeforeFinalizing()
+    {
+        SetupFingerprints(Files(), Files());
+        var events = new List<string>();
+        RecordLifecycleEvents(events);
+        var reviewCalls = 0;
+        var context = BuildContext() with
+        {
+            ReviewChangesSinceReview = _ => { reviewCalls++; events.Add("review"); return Task.FromResult(true); }
+        };
+
+        await _executor.ProceedToQualityGatesAsync(context, CancellationToken.None);
+
+        reviewCalls.Should().Be(1);
+        VerifyValidatorCalls(Times.Exactly(2));
+        _output.Should().Contain(l => l.Contains("Running final quality gates after the review of fixes"));
+        VerifyFinalized(isDraft: false, Times.Once());
+        events.Should().Equal("gates", "cleanup", "review", "gates", "finalize");
+    }
+
+    [Fact]
+    public async Task WhenReviewOfFixesChangesNothing_FinalizesWithoutAnotherGatePass()
+    {
+        SetupFingerprints(Files(), Files());
+        var reviewCalls = 0;
+        var context = BuildContext() with
+        {
+            ReviewChangesSinceReview = _ => { reviewCalls++; return Task.FromResult(false); }
+        };
+
+        await _executor.ProceedToQualityGatesAsync(context, CancellationToken.None);
+
+        reviewCalls.Should().Be(1);
+        VerifyValidatorCalls(Times.Once());
+        VerifyFinalized(isDraft: false, Times.Once());
+    }
+
+    [Fact]
+    public async Task WhenReviewOfFixesChangesCodeAndGatesFail_FinalizesDraftPr()
+    {
+        SetupFingerprints(Files(), Files());
+        _mockValidator
+            .SetupSequence(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PassingReport)
+            .ReturnsAsync(FailingReport);
+        var context = BuildContext(maxRetries: 0) with
+        {
+            ReviewChangesSinceReview = _ => Task.FromResult(true)
+        };
+
+        await _executor.ProceedToQualityGatesAsync(context, CancellationToken.None);
+
+        VerifyFinalized(isDraft: true, Times.Once());
+        VerifyFinalized(isDraft: false, Times.Never());
+    }
+
+    [Fact]
+    public async Task WhenTheFinalGatesFailAfterCleanup_DoesNotReviewTheFixes()
+    {
+        SetupFingerprints(Files(), Files(("src/B.cs", "hash-b")));
+        _mockValidator
+            .SetupSequence(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PassingReport)
+            .ReturnsAsync(FailingReport);
+        var reviewCalls = 0;
+        var context = BuildContext(maxRetries: 0) with
+        {
+            ReviewChangesSinceReview = _ => { reviewCalls++; return Task.FromResult(true); }
+        };
+
+        await _executor.ProceedToQualityGatesAsync(context, CancellationToken.None);
+
+        reviewCalls.Should().Be(0);
+        VerifyFinalized(isDraft: true, Times.Once());
+    }
+
+    [Fact]
+    public async Task WhenCleanupAndReviewOfFixesBothChangeCode_RunsGatesForEach()
+    {
+        SetupFingerprints(Files(("src/A.cs", "hash-a")), Files(("src/A.cs", "hash-b")));
+        var events = new List<string>();
+        RecordLifecycleEvents(events);
+        var reviewCalls = 0;
+        var context = BuildContext() with
+        {
+            ReviewChangesSinceReview = _ => { reviewCalls++; events.Add("review"); return Task.FromResult(true); }
+        };
+
+        await _executor.ProceedToQualityGatesAsync(context, CancellationToken.None);
+
+        reviewCalls.Should().Be(1);
+        VerifyValidatorCalls(Times.Exactly(3));
+        _output.Should().Contain(l => l.Contains("Running final quality gates after cleanup"));
+        _output.Should().Contain(l => l.Contains("Running final quality gates after the review of fixes"));
+        VerifyFinalized(isDraft: false, Times.Once());
+        events.Should().Equal("gates", "cleanup", "gates", "review", "gates", "finalize");
+    }
+
+    [Fact]
+    public async Task WhenReviewOfFixesHitsTheQuota_EndsTheRunFailedWithoutFinalizing()
+    {
+        SetupFingerprints(Files(), Files());
+        var context = BuildContext() with
+        {
+            ReviewChangesSinceReview = _ =>
+            {
+                _run.RecordProviderAbort(new AgentResult
+                {
+                    ExitCode = 1,
+                    OutputLines = ["quota error"],
+                    ErrorCategory = AgentErrorCategory.ProviderQuotaExhausted,
+                    ProviderFailure = new AgentProviderFailure(AgentProviderFailure.QuotaExhausted, null, "weekly usage limit")
+                });
+                return Task.FromResult(false);
+            }
+        };
+
+        await _executor.ProceedToQualityGatesAsync(context, CancellationToken.None);
+
+        _mockCallbacks.Verify(c => c.FinalizePullRequest(
+            It.IsAny<PipelineRun>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        _run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+        _run.FailureReason.Should().Be("The agent provider's quota is used up: weekly usage limit");
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────
 
     /// <summary>A fresh fingerprint instance per call, so equality can never come from reference identity.</summary>
@@ -246,6 +378,35 @@ public class QualityGateExecutorCleanupNoOpTests
             .Setup(r => r.GetWorkingTreeFingerprintAsync(
                 It.IsAny<WorkspacePath>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .Returns(() => Task.FromResult(_cleanupHasRun ? afterCleanup : beforeCleanup));
+
+    private void RecordLifecycleEvents(List<string> events)
+    {
+        _mockValidator
+            .Setup(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>()))
+            .Callback<WorkspacePath, IReadOnlyList<QualityGateConfiguration>, CancellationToken, Action<PipelineRunEventReport>>((_, _, _, _) => events.Add("gates"))
+            .ReturnsAsync(PassingReport);
+
+        _mockAgent
+            .Setup(a => a.ExecuteAsync(
+                It.IsAny<AgentRequest>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<string>?>()))
+            .Callback(() => { _cleanupHasRun = true; events.Add("cleanup"); })
+            .ReturnsAsync(new AgentResult
+            {
+                ExitCode = 0,
+                OutputLines = ["Cleaned up"],
+                Usage = new TokenUsage { InputTokens = 1, OutputTokens = 1 }
+            });
+
+        _mockCallbacks
+            .Setup(c => c.FinalizePullRequest(It.IsAny<PipelineRun>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Callback<PipelineRun, bool, CancellationToken>((_, _, _) => events.Add("finalize"))
+            .Returns(Task.CompletedTask);
+    }
 
     private void VerifyCleanupRuns(Times times)
         => _mockAgent.Verify(a => a.ExecuteAsync(

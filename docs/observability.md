@@ -558,7 +558,7 @@ All emitted by the agent pod.
 | `QualityGate.Tests` | `gate_name` | Test command execution (child of RunQualityGates) |
 | `WaitForCi` | `pipeline.run_id`, `pipeline.run_type`, `pipeline.ci_path`, `pipeline.ci_status`, `pipeline.ci_infra_retries` | External CI polling span. `pipeline.ci_path` is `pre_pr` (inside `RunExternalCiPollAsync`) or `post_pr` (inside `WaitForPostPrCiAsync`). |
 | `ReviewCode` | `pipeline.run_id`, `pipeline.issue` | Multi-agent code review |
-| `CodeReview.Iteration` | `pipeline.run_id`, `pipeline.issue`, `code_review.iteration`, `code_review.max_iterations`, `code_review.parallel` | Single code review iteration (child of ReviewCode) |
+| `CodeReview.Iteration` | `pipeline.run_id`, `pipeline.issue`, `code_review.iteration`, `code_review.max_iterations`, `code_review.parallel` | Single code review iteration (child of ReviewCode). The review of fixes before the PR runs one more iteration (code_review.max_iterations 1) as a child of RunQualityGates. |
 | `CodeReview.Agent` | `pipeline.run_id`, `pipeline.issue`, `code_review.agent_name`, `code_review.iteration`, `code_review.exit_code`, `code_review.findings_critical`, `code_review.findings_warning`, `code_review.findings_suggestion`, `code_review.has_findings_file` | Individual review agent execution (child of CodeReview.Iteration) |
 | `CreatePullRequest` | `pipeline.run_id`, `pipeline.issue`, `pipeline.pr.is_draft` | PR creation, then the post-PR sequence (description, reflection, brain sync, feedback) |
 | `GateConfigGuard` | `pipeline.run_id`, `pipeline.pr.guard_result` | Quality-gate configuration check on the PR's changed files. A child of `CreatePullRequest`, or of the post-PR CI retry. |
@@ -728,6 +728,7 @@ ExecutePipeline
 │   └── RunQualityGates
 │       ├── QualityGate.Compilation
 │       ├── QualityGate.Tests
+│       ├── CodeReview.Iteration  (review of fixes, only when the code changed since the review)
 │       ├── WaitForCi  (pre-PR external CI, pipeline.ci_path=pre_pr)
 │       ├── CreatePullRequest
 │       │   ├── GeneratePrDescription
