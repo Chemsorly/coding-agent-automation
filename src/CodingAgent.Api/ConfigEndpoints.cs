@@ -575,6 +575,10 @@ public static class ConfigEndpoints
             UsageThresholds = await db.KeyValueStore.AsNoTracking()
                 .Where(kv => kv.Key == CredentialUsageThresholds.StorageKey)
                 .Select(kv => kv.Value)
+                .FirstOrDefaultAsync(ct),
+            NotificationTemplates = await db.KeyValueStore.AsNoTracking()
+                .Where(kv => kv.Key == NotificationTemplateStore.StorageKey)
+                .Select(kv => kv.Value)
                 .FirstOrDefaultAsync(ct)
         };
 
@@ -591,7 +595,8 @@ public static class ConfigEndpoints
     /// bundle. Clears ALL existing config before inserting — operation is transactional.
     /// Requires OperatorApiKey policy (042 Req 6.5, Tier 2) — agent-derived keys receive 403.
     /// WARNING: This is destructive — run history and work items are preserved, but all config
-    /// (providers, profiles, quality gate configs, reviewer configs, projects, templates, agent routing) is erased.
+    /// (providers, profiles, quality gate configs, reviewer configs, projects, templates, agent routing, notification
+    /// templates) is erased.
     /// An older bundle is converted inside the same transaction: the repository-settings move and the agent routing
     /// move (spec 053) run after the bundle is written, so no reader sees the old shapes, and a failed move rolls the
     /// whole import back. It holds <see cref="DatabaseStartupService.MigrationLockKey"/> throughout, so it cannot
@@ -715,6 +720,10 @@ public static class ConfigEndpoints
         if (thresholdErrors.Count > 0)
             return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid usage thresholds: {string.Join(" ", thresholdErrors)}" }));
 
+        var notificationTemplateErrors = ValidateImportedNotificationTemplates(bundle);
+        if (notificationTemplateErrors.Count > 0)
+            return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid notification templates: {string.Join(" ", notificationTemplateErrors)}" }));
+
         return (bundle, null);
     }
 
@@ -728,6 +737,20 @@ public static class ConfigEndpoints
         catch (JsonException ex)
         {
             return [$"The usage thresholds cannot be read: {ex.Message}"];
+        }
+    }
+
+    /// <summary>The problems with the bundle's notification template overrides; none when it has none.</summary>
+    private static IReadOnlyList<string> ValidateImportedNotificationTemplates(ConfigBundle bundle)
+    {
+        try
+        {
+            var templates = NotificationTemplateStore.Deserialize(bundle.NotificationTemplates);
+            return templates is null ? [] : Ui.UiNotificationEndpoints.ValidateTemplates(templates);
+        }
+        catch (JsonException ex)
+        {
+            return [$"The notification templates cannot be read: {ex.Message}"];
         }
     }
 
@@ -847,11 +870,11 @@ public static class ConfigEndpoints
         db.ReviewerConfigs.RemoveRange(db.ReviewerConfigs);
         db.Projects.RemoveRange(db.Projects);
         db.PipelineJobTemplates.RemoveRange(db.PipelineJobTemplates);
-        // Of the key-value rows only the routing table, the agent capacity limits and the usage thresholds are
-        // configuration; loop state, credential pauses, usage readings and the rest stay.
+        // Of the key-value rows only the routing table, the agent capacity limits, the usage thresholds and the
+        // notification templates are configuration; loop state, credential pauses, usage readings and the rest stay.
         db.KeyValueStore.RemoveRange(db.KeyValueStore.Where(kv =>
             kv.Key == AgentRouting.StorageKey || kv.Key == AgentCapacityLimits.StorageKey
-            || kv.Key == CredentialUsageThresholds.StorageKey));
+            || kv.Key == CredentialUsageThresholds.StorageKey || kv.Key == NotificationTemplateStore.StorageKey));
         await db.SaveChangesAsync(ct);
     }
 
@@ -950,6 +973,11 @@ public static class ConfigEndpoints
         // defaults in force.
         if (CredentialUsageStore.ParseThresholds(bundle.UsageThresholds) is { } thresholds)
             db.KeyValueStore.Add(new KeyValueEntity { Key = CredentialUsageThresholds.StorageKey, Value = CredentialUsageStore.SerializeThresholds(thresholds) });
+
+        // Validated before anything was cleared (ValidateImportedNotificationTemplates). A bundle without them leaves
+        // no overrides.
+        if (NotificationTemplateStore.Deserialize(bundle.NotificationTemplates) is { } notificationTemplates)
+            db.KeyValueStore.Add(new KeyValueEntity { Key = NotificationTemplateStore.StorageKey, Value = NotificationTemplateStore.Serialize(notificationTemplates) });
 
         await db.SaveChangesAsync(ct);
     }
@@ -1082,6 +1110,9 @@ public sealed class ConfigBundle
 
     /// <summary>The usage thresholds of the Claude subscription as their stored JSON; absent in older bundles (defaults).</summary>
     public string? UsageThresholds { get; set; }
+
+    /// <summary>The global notification template overrides as their stored JSON (spec 059); absent in older bundles (no overrides).</summary>
+    public string? NotificationTemplates { get; set; }
 }
 
 /// <summary>Provider config row — Configuration is a serialized ProviderConfig JSON blob.</summary>

@@ -66,6 +66,9 @@ internal static class UiSettingsEndpoints
         // Spec 058: Settings → Agents → Routing → Model lists.
         group.MapUiModelListEndpoints();
 
+        // Spec 059: Settings → System → Notifications.
+        group.MapUiNotificationEndpoints();
+
         // #3577: the project page and the Behaviour card. The policy lets in any admin; the handler demands admin on
         // the project, and the global defaults are what the project page shows next to each override.
         var projectAdmin = ui.MapGroup("/settings").RequireAuthorization(UiPolicies.AnyAdmin);

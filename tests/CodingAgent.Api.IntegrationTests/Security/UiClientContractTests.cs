@@ -1,6 +1,8 @@
 using System.Text;
 using AwesomeAssertions;
+using CodingAgent.Api.IntegrationTests.Notifications;
 using CodingAgent.Contracts.Auth;
+using CodingAgent.Contracts.Notifications;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.TestUtilities;
@@ -200,6 +202,56 @@ public sealed class UiClientContractTests(ApiWebApplicationFactory factory)
         await settings.DismissFirstRunBannerAsync();
 
         (await settings.GetFirstRunStateAsync()).BannerDismissed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Notifications_SavesAndReadsTemplates_AndARefusalCarriesTheReason()
+    {
+        var client = new UiNotificationClient(factory.CreateClient(), Token(TestUserTokens.Global(AccessRole.Admin)));
+        var template = new NotificationTemplate("Custom: {{issue.title}}", "Body {{issue.id}}");
+        try
+        {
+            await client.SaveTemplatesAsync(new Dictionary<string, NotificationTemplate>
+            {
+                [NotificationEventKinds.RunFailed] = template,
+            });
+
+            var settings = await client.GetSettingsAsync();
+            settings.Templates.Should().ContainKey(NotificationEventKinds.RunFailed);
+            settings.Templates[NotificationEventKinds.RunFailed].Should().Be(template);
+
+            var refused = () => client.SaveTemplatesAsync(new Dictionary<string, NotificationTemplate>
+            {
+                [NotificationEventKinds.RunFailed] = new("Title", "Body {{bogus.placeholder}}"),
+            });
+            (await refused.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+                .Contain("bogus.placeholder");
+        }
+        finally
+        {
+            await client.SaveTemplatesAsync(new Dictionary<string, NotificationTemplate>());
+        }
+    }
+
+    [Fact]
+    public async Task Notifications_SendGlobalTest_UsesTheTestRouteAndDeserializesTheAnswer()
+    {
+        using var notificationFactory = new NotificationSettingsFactory();
+        var client = new UiNotificationClient(notificationFactory.CreateClient(), Token(TestUserTokens.Global(AccessRole.Admin)));
+
+        var result = await client.SendGlobalTestAsync("ops");
+
+        result.Success.Should().BeTrue();
+        result.StatusCode.Should().Be(200);
+        result.Message.Should().Be("Test notification delivered.");
+        notificationFactory.Log.Requests.Should().ContainSingle();
+        var request = notificationFactory.Log.Requests[0];
+        request.Method.Should().Be(HttpMethod.Post);
+        request.Uri.Should().Be(new Uri("https://discord.com/api/v10/webhooks/123456789012345678/canary-global-webhook-token-4f2e?wait=true"));
+        request.Body.Should().Contain("Test notification from Coding Agent");
+
+        var refused = () => client.SendGlobalTestAsync("nobody");
+        (await refused.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("404");
     }
 
     [Fact]

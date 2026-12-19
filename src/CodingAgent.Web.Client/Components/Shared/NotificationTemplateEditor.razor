@@ -1,0 +1,91 @@
+@using CodingAgent.Contracts.Notifications
+@using CodingAgent.Web.Services
+
+<div class="notification-template-editor">
+    @foreach (var kind in Kinds)
+    {
+        var template = Overrides.GetValueOrDefault(kind);
+        <div class="notification-template-row" data-testid="template-row-@kind">
+            <h4>@NotificationEventKinds.DisplayName(kind)</h4>
+            @if (template is null)
+            {
+                <p>Uses @InheritedLabel.</p>
+                <button type="button" class="btn-edit" data-testid="template-customise-@kind" @onclick="() => CustomiseAsync(kind)">Customise</button>
+            }
+            else
+            {
+                <div class="form-group">
+                    <label>Title</label>
+                    <input type="text" data-testid="template-title-@kind" value="@template.Title"
+                           @oninput="e => SetTitleAsync(kind, e.Value?.ToString())" />
+                </div>
+                <div class="form-group">
+                    <label>Text</label>
+                    <textarea rows="4" data-testid="template-body-@kind"
+                              @oninput="e => SetBodyAsync(kind, e.Value?.ToString())">@template.Body</textarea>
+                </div>
+                <div class="form-hint" data-testid="template-placeholders-@kind">
+                    @foreach (var placeholder in NotificationTemplateCatalog.PlaceholdersFor(kind))
+                    {
+                        <code>@("{{" + placeholder + "}}")</code>
+                    }
+                </div>
+                var preview = NotificationTemplateRenderer.Render(template, NotificationTemplateCatalog.SampleValues(kind));
+                <div class="notification-template-preview" data-testid="template-preview-@kind">
+                    <strong>@preview.Title</strong>
+                    <pre class="notification-preview">@preview.Body</pre>
+                </div>
+                var errors = NotificationTemplateRenderer.Validate(kind, template);
+                @if (errors.Count > 0)
+                {
+                    <ul class="form-error" data-testid="template-errors-@kind">
+                        @foreach (var error in errors)
+                        {
+                            <li>@error</li>
+                        }
+                    </ul>
+                }
+                <button type="button" class="btn-edit" data-testid="template-reset-@kind" @onclick="() => ResetAsync(kind)">Reset to default</button>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<string> Kinds { get; set; } = [];
+    /// <summary>The overrides being edited, by event key; the component adds and removes entries in place.</summary>
+    [Parameter, EditorRequired] public Dictionary<string, NotificationTemplate> Overrides { get; set; } = new();
+    /// <summary>What an event without an override uses, e.g. "the built-in default".</summary>
+    [Parameter, EditorRequired] public string InheritedLabel { get; set; } = "";
+    [Parameter] public EventCallback OnChanged { get; set; }
+
+    /// <summary>True when any override has a validation error.</summary>
+    public bool HasErrors() =>
+        Overrides.Any(entry => NotificationTemplateRenderer.Validate(entry.Key, entry.Value ?? new NotificationTemplate("", "")).Count > 0);
+
+    private async Task CustomiseAsync(string kind)
+    {
+        Overrides[kind] = NotificationTemplateCatalog.Defaults[kind];
+        await OnChanged.InvokeAsync();
+    }
+
+    private async Task ResetAsync(string kind)
+    {
+        Overrides.Remove(kind);
+        await OnChanged.InvokeAsync();
+    }
+
+    private async Task SetTitleAsync(string kind, string? title)
+    {
+        var template = Overrides.GetValueOrDefault(kind) ?? NotificationTemplateCatalog.Defaults[kind];
+        Overrides[kind] = template with { Title = title ?? "" };
+        await OnChanged.InvokeAsync();
+    }
+
+    private async Task SetBodyAsync(string kind, string? body)
+    {
+        var template = Overrides.GetValueOrDefault(kind) ?? NotificationTemplateCatalog.Defaults[kind];
+        Overrides[kind] = template with { Body = body ?? "" };
+        await OnChanged.InvokeAsync();
+    }
+}

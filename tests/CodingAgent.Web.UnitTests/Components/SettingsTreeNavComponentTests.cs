@@ -44,7 +44,7 @@ public class SettingsTreeNavComponentTests : BunitContext
         GroupNodes(cut, "Pipeline defaults").Should().Equal(
             "General", "External CI", "Code review", "Decomposition", "Consolidation", "Triage", "Prompts");
         GroupNodes(cut, "Quality").Should().Equal("Quality gates", "Reviewers");
-        GroupNodes(cut, "System").Should().Equal("Pipeline loop", "Issue images", "Retention & delivery", "Import / Export");
+        GroupNodes(cut, "System").Should().Equal("Pipeline loop", "Issue images", "Retention & delivery", "Notifications", "Import / Export");
     }
 
     [Theory]
@@ -55,6 +55,7 @@ public class SettingsTreeNavComponentTests : BunitContext
     [InlineData("Pipeline loop", SettingsNodes.PipelineLoop)]
     [InlineData("Issue images", SettingsNodes.IssueImages)]
     [InlineData("Retention & delivery", SettingsNodes.RetentionDelivery)]
+    [InlineData("Notifications", SettingsNodes.Notifications)]
     [InlineData("Import / Export", SettingsNodes.ConfigImportExport)]
     public void Node_LinksToItsSection(string label, string section)
     {

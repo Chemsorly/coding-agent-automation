@@ -108,6 +108,9 @@
                 ConfigClient="SettingsClient"
                 OnShowStatus="s => ShowStatus(s.Message, s.IsError)" />
             break;
+        case SettingsNodes.Notifications:
+            <NotificationsSection OnShowStatus="s => ShowStatus(s.Message, s.IsError)" />
+            break;
         case SettingsNodes.AgentProfiles:
             <AgentProfileSection
                 ConfigClient="SettingsClient"

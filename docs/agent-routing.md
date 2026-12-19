@@ -200,6 +200,8 @@ Work and Fleet show a banner per paused credential: what is paused, why, since a
 waits. Global operators resume a credential or pause it until a time (with a note) from the banner, from the
 Credentials card on Fleet, or in Settings → Agents → Credentials, which also lists the profiles per credential. A pause
 whose end time passed ends by itself at the next dispatch. An automatic pause never replaces an operator's pause.
+The top bar shows a pill for the credentials the routing table uses, naming the one paused or nearest its threshold,
+with a list on click.
 
 ### Usage thresholds (Claude subscription)
 

@@ -7,6 +7,7 @@
 @inject ILogger<CockpitLayout> Logger
 @inject IUiConfigClient UiConfig
 @inject IUiRunClient RunHistory
+@inject IUiCredentialsClient Credentials
 @inject IUiTriageClient Triages
 @inject CockpitState State
 @inject NotificationFaroBridge FaroBridge
@@ -160,6 +161,7 @@
             <div class="cockpit-topbar-right">
                 @if (Access.Grant.HasAnyAccess)
                 {
+                    <CredentialStatusPill Credentials="@_credentials" />
                     <a href="attention" data-testid="topbar-attention-badge" class="cockpit-attention @(State.AttentionCount > 0 ? "" : "is-disabled")" aria-label="@(State.AttentionCount > 0 ? $"{State.AttentionCount} need attention" : "Attention")" title="Attention inbox" style="text-decoration: none;">
                         <Icon Name="alert-triangle" Size="14" />
                         @if (State.AttentionCount > 0)
@@ -212,6 +214,7 @@
 
 @code {
     private IReadOnlyList<UiProject> _projects = [];
+    private IReadOnlyList<UiAgentCredential> _credentials = [];
     private BuildInfo _build = new();
 
     // Spec 049: set once the access grant and (for scoped users) the project scope are known.
@@ -297,6 +300,7 @@
             _attentionRefreshTimer = new PeriodicTimer(AttentionRefreshInterval, Time);
             _ = RunAttentionRefreshLoopAsync(_attentionRefreshTimer, _attentionRefreshCts.Token);
             await RefreshAttentionCountAsync();
+            _ = RefreshCredentialsAsync();
         }
     }
 
@@ -358,6 +362,24 @@
         }
     }
 
+    // NOTE [WARNING]: RefreshCredentialsAsync calls IUiCredentialsClient.GetAsync() without a
+    // CancellationToken (it defaults to CancellationToken.None), unlike the attention refresh loop which uses
+    // _attentionRefreshCts.Token, so in-flight credential requests are never cancelled on layout disposal or
+    // navigation; the two fire-and-forget launches in OnInitializedAsync and HandleLocationChanged can also
+    // overlap and complete out of order, letting an older response overwrite _credentials with stale state.
+    private async Task RefreshCredentialsAsync()
+    {
+        try
+        {
+            _credentials = (await Credentials.GetAsync()).Credentials;
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (Exception ex)
+        {
+            Logger.LogWarning(ex, "CockpitLayout: failed to load agent credentials");
+        }
+    }
+
     // NOTE: [WARNING] HandleProjectChanged is declared async void. RefreshAttentionCountAsync wraps its
     // body in a catch-all handler, so today's risk is low. However if RefreshAttentionCountAsync ever
     // rethrows, or if new awaitable work is added outside its try/catch, the exception will escape the
@@ -407,6 +429,8 @@
             }
             return;
         }
+
+        _ = RefreshCredentialsAsync();
 
         var path = PathOf(e.Location);
         if (path != _lastPath || e.IsNavigationIntercepted)
