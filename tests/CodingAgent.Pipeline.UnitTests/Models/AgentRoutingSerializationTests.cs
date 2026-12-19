@@ -113,9 +113,10 @@ public class AgentRoutingSerializationTests
 
         var reader = new MessagePackReader(MessagePackSerializer.Serialize(route, MsgPackOptions));
 
-        reader.ReadArrayHeader().Should().Be(5);
+        reader.ReadArrayHeader().Should().Be(6);
         new[] { reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadString() }
             .Should().Equal("profile-claude", "opus", "high", "haiku", "low");
+        reader.TryReadNil().Should().BeTrue("key 5, the fallback, is null");
     }
 
     [Fact]

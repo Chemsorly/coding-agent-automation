@@ -10,11 +10,13 @@ namespace CodingAgent.Pipeline.Models;
 /// <param name="Category"><see cref="QuotaExhausted"/> or <see cref="AuthFailed"/>.</param>
 /// <param name="ResetsAt">When the provider said the quota resets; null when unknown.</param>
 /// <param name="Detail">The provider's line, masked and cut to 300 characters.</param>
+/// <param name="Model">The model of the agent call that failed (spec 061 req 2.4); null from an older agent. The API derives the paused credential from it.</param>
 [MessagePackObject]
 public sealed record AgentProviderFailure(
     [property: Key(0)] string Category,
     [property: Key(1)] DateTimeOffset? ResetsAt,
-    [property: Key(2)] string Detail)
+    [property: Key(2)] string Detail,
+    [property: Key(3)] string? Model = null)
 {
     /// <summary>The provider's quota is used up.</summary>
     public const string QuotaExhausted = CredentialPauseReasons.QuotaExhausted;
