@@ -342,7 +342,7 @@ Each sweep:
 2. For each issue provider, queries for open issues with the `agent:in-progress` label
 3. Skips an issue that still has an active WorkItem (`IPipelineApiWorkItemClient.IsIssueDistributedAsync`), then re-reads its labels.
 4. If it now carries two or more status labels, keeps one by `AgentLabels.DualLabelResolutionPrecedence`; if it already carries a terminal label, leaves it.
-5. Otherwise, if the issue's latest work item Succeeded (its completion report was lost), swaps the label to that item's final label (for example `agent:next` after a conflict restart), else `agent:done`.
+5. Otherwise, if the issue's latest work item Succeeded (its completion report was lost), swaps the label to that item's final label (for example `agent:next` after a conflict restart), else `agent:done`. If it was Cancelled, the label becomes its final label, else `agent:cancelled`.
 6. Otherwise swaps the label to `agent:error`.
 7. Then scans open `agent:done`, `agent:error` and `agent:needs-refinement` issues and resolves any that carry a second status label (left behind by a label swap whose remove step failed) to one label, by `AgentLabels.DualLabelResolutionPrecedence`.
 8. Pull requests with `agent:in-progress` in the templates' repositories are checked the same way; their review work items are keyed by the repository.
