@@ -255,6 +255,26 @@ public sealed class UiClientContractTests(ApiWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task ProjectNotifications_StatusAndARefusedTest_RoundTrip()
+    {
+        const string projectId = "6f1c2a9e-0000-0000-0000-0000000005a3";
+        await Settings().SaveProjectAsync(new PipelineProject { Id = projectId, Name = "Notifications contract" });
+        var client = new UiNotificationClient(factory.CreateClient(), Token(TestUserTokens.Global(AccessRole.Admin)));
+
+        (await client.GetProjectStatusAsync(projectId)).Should().BeEmpty();
+
+        var refused = () => client.SendProjectTestAsync(projectId, new NotificationDestination
+        {
+            Name = "team",
+            Type = NotificationTargets.Discord,
+            Url = "https://example.com/x",
+            Events = [NotificationEventKinds.RunFailed],
+        });
+        (await refused.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should()
+            .Contain("Destination 'team'");
+    }
+
+    [Fact]
     public async Task ReadsForEveryRole_Deserialize()
     {
         var grant = TestUserTokens.Global(AccessRole.ReadOnly);

@@ -24,6 +24,14 @@ internal static class UiNotificationEndpoints
         return settings;
     }
 
+    /// <summary>Spec 059 req 7.2–7.4: the project page's Notifications tab; admin on the project.</summary>
+    public static RouteGroupBuilder MapUiProjectNotificationEndpoints(this RouteGroupBuilder projectAdmin)
+    {
+        projectAdmin.MapGet("/projects/{projectId}/notifications/status", GetProjectStatus);
+        projectAdmin.MapPost("/projects/{projectId}/notifications/test", SendProjectTest);
+        return projectAdmin;
+    }
+
     /// <summary>
     /// GET /api/ui/settings/notifications — the public URL, the global destinations of the Helm values (name, type,
     /// host, events, validity and last delivery; never the URL) and the stored global template overrides.
@@ -106,6 +114,86 @@ internal static class UiNotificationEndpoints
             return TypedResults.NotFound();
 
         var result = await delivery.SendTestAsync(destination, NotificationScopes.Global, null, CurrentUser(access), ct);
+        return TypedResults.Ok(ToTestResult(result));
+    }
+
+    /// <summary>
+    /// GET /api/ui/settings/projects/{projectId}/notifications/status — the stored destinations' last deliveries,
+    /// in stored order; admin on the project. A missing project or a non-Guid id is 404.
+    /// </summary>
+    internal static async Task<IResult> GetProjectStatus(
+        string projectId,
+        IUserAccess access,
+        IProjectStore store,
+        INotificationDeliveryStatusStore statuses,
+        CancellationToken ct)
+    {
+        access.DemandAdminister(projectId);
+        if (!Guid.TryParse(projectId, out var projectGuid))
+            return TypedResults.NotFound();
+        var project = await store.GetProjectByIdAsync(projectId, ct);
+        if (project is null)
+            return TypedResults.NotFound();
+
+        var destinations = (project.Notifications?.Destinations ?? [])
+            .Where(d => d is not null)
+            .ToList();
+        var keys = destinations.Select(d => NotificationDeliveryKeys.Project(projectGuid, d.Id)).ToList();
+        var records = (await statuses.GetAsync(keys, ct)).ToDictionary(r => r.Key, StringComparer.Ordinal);
+        var result = new List<UiDeliveryStatus>();
+        foreach (var destination in destinations)
+        {
+            var key = NotificationDeliveryKeys.Project(projectGuid, destination.Id);
+            if (records.TryGetValue(key, out var record))
+                result.Add(new UiDeliveryStatus(
+                    destination.Id,
+                    destination.Name,
+                    record.AttemptedAt,
+                    record.Outcome,
+                    record.StatusCode,
+                    record.Error,
+                    record.LastDeliveredAt));
+        }
+        return TypedResults.Ok<IReadOnlyList<UiDeliveryStatus>>(result);
+    }
+
+    /// <summary>
+    /// POST /api/ui/settings/projects/{projectId}/notifications/test — sends the test message to the form's
+    /// destination, resolving a masked URL only from this project's stored destination with the same Id.
+    /// </summary>
+    internal static async Task<IResult> SendProjectTest(
+        string projectId,
+        [FromBody] NotificationDestination draft,
+        IUserAccess access,
+        IProjectStore store,
+        NotificationDeliveryService delivery,
+        CancellationToken ct)
+    {
+        access.DemandAdminister(projectId);
+        if (!Guid.TryParse(projectId, out var projectGuid))
+            return TypedResults.NotFound();
+        var project = await store.GetProjectByIdAsync(projectId, ct);
+        if (project is null)
+            return TypedResults.NotFound();
+        if (draft is null)
+            return TypedResults.BadRequest("The destination is missing.");
+
+        var stored = draft.Id == Guid.Empty
+            ? null
+            : project.Notifications?.Destinations?.FirstOrDefault(d => d is not null && d.Id == draft.Id);
+        var url = draft.Url == UiSecretMask.Mask ? stored?.Url : draft.Url;
+        if (url is null)
+            return TypedResults.BadRequest($"Destination '{draft.Name}': the URL must be entered again.");
+
+        var errors = NotificationDestinationRules.Validate(new ProjectNotifications
+        {
+            Destinations = [draft with { Url = url, Events = NotificationEventKinds.ProjectEvents }],
+        });
+        if (errors.Count > 0)
+            return TypedResults.BadRequest(string.Join(" ", errors));
+
+        var destination = draft with { Url = url, Id = stored?.Id ?? Guid.Empty };
+        var result = await delivery.SendTestAsync(destination, NotificationScopes.Project, projectGuid, CurrentUser(access), ct);
         return TypedResults.Ok(ToTestResult(result));
     }
 

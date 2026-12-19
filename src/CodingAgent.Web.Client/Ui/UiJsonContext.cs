@@ -35,6 +35,7 @@ namespace CodingAgent.Web.Ui;
 [JsonSerializable(typeof(Dictionary<string, NotificationTemplate>))]
 [JsonSerializable(typeof(UiNotificationTestRequest))]
 [JsonSerializable(typeof(UiNotificationTestResult))]
+[JsonSerializable(typeof(NotificationDestination))]
 [JsonSerializable(typeof(IReadOnlyList<UiDeliveryStatus>))]
 [JsonSerializable(typeof(CredentialUsageThresholds))]
 [JsonSerializable(typeof(QualityGateConfiguration))]

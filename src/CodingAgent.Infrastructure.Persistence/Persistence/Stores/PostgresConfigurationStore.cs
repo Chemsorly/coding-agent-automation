@@ -3,6 +3,7 @@ using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Infrastructure.Persistence.Entities;
+using CodingAgent.Infrastructure.Persistence.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Serilog;
@@ -650,6 +651,10 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
                     "Moved {Count} templates from deleted project {ProjectId} to Default project",
                     templates.Count, guid);
             }
+
+            // Spec 059 req 9.2: the project's last-delivery rows go with it, in the same save.
+            var deliveryKeyPrefix = NotificationDeliveryStatusStore.ProjectKeyPrefix(guid);
+            db.KeyValueStore.RemoveRange(db.KeyValueStore.Where(kv => kv.Key.StartsWith(deliveryKeyPrefix)));
 
             db.Projects.Remove(entity);
             await db.SaveChangesAsync(ct);
