@@ -8,6 +8,7 @@ using CodingAgent.Web.Auth;
 using CodingAgent.Web.Components.Layout;
 using CodingAgent.Web.Models;
 using CodingAgent.Web.Services;
+using CodingAgent.Web.UnitTests.Components;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Configuration;
@@ -65,6 +66,7 @@ public class CockpitLayoutAccessTests : BunitContext
         Services.AddSingleton(_js.Object);
         Services.AddSingleton(new BuildInfo());
         Services.AddSingleton(TimeProvider.System);
+        Services.AddNoCredentials();
     }
 
     private IRenderedComponent<CockpitLayout> RenderLayout(AccessGrant grant, string? storedProjectId = null, string? page = null)

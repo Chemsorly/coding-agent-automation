@@ -19,6 +19,7 @@ namespace CodingAgent.Contracts.Ui;
 /// <param name="HeldItems">Pending items held because this credential is paused.</param>
 /// <param name="Profiles">The display names of the profiles that use it.</param>
 /// <param name="Usage">The last usage reading per window (Claude subscription only); null or empty without readings.</param>
+/// <param name="Routed">True when at least one route of the routing table resolves to a profile on this credential.</param>
 public sealed record UiAgentCredential(
     string Credential,
     string DisplayName,
@@ -32,7 +33,8 @@ public sealed record UiAgentCredential(
     string? Text,
     int HeldItems,
     IReadOnlyList<string> Profiles,
-    IReadOnlyList<UiCredentialUsage>? Usage = null);
+    IReadOnlyList<UiCredentialUsage>? Usage = null,
+    bool Routed = false);
 
 /// <summary>The last usage reading of one subscription window and its threshold.</summary>
 /// <param name="Window">The window key (<c>five_hour</c>, <c>seven_day</c>).</param>

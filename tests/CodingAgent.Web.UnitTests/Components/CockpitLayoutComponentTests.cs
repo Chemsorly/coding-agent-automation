@@ -80,6 +80,7 @@ public class CockpitLayoutComponentTests : BunitContext
 
         // Spec 049: the layout renders by access; global admin keeps every link and control.
         Services.AddTestAccess();
+        Services.AddNoCredentials();
     }
 
     [Fact]
