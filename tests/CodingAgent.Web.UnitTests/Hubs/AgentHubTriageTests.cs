@@ -1,8 +1,11 @@
 using AwesomeAssertions;
 using CodingAgent.AgentGateway;
+using CodingAgent.Contracts.Notifications;
 using CodingAgent.Orchestration;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Models.Notifications;
+using CodingAgent.Web.TestUtilities;
 using Microsoft.AspNetCore.SignalR;
 using Moq;
 using Serilog;
@@ -264,6 +267,108 @@ public sealed class AgentHubTriageTests
         _facade.Setup(f => f.GetWorkItemRunRecordAsync(It.IsAny<JobId>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((WorkItemRunRecord?)null);
         (await Ops().IsTriageRunAsync(new JobId("job-1"), CancellationToken.None)).Should().BeTrue("an unknown job fails closed");
+    }
+
+    private async Task<(FakeNotificationPublisher Publisher, Guid TriageId, DateTimeOffset UpdatedAt)> RecordWithStateAsync(
+        TriageState state, PipelineRun? run = null)
+    {
+        var triageId = Guid.NewGuid();
+        var updatedAt = DateTimeOffset.UtcNow;
+        if (run is not null)
+            _facade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(run);
+        _store.Setup(s => s.RecordResultAsync(It.IsAny<TriageResultReport>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TriageRecord
+            {
+                Id = triageId,
+                ProjectId = ProjectId.ToString(),
+                Source = TriageSource.Issue,
+                Title = "Checkout spins forever",
+                CreatedAt = updatedAt,
+                UpdatedAt = updatedAt,
+                State = state,
+            });
+        var publisher = new FakeNotificationPublisher();
+        await new HubTriageOperations(_facade.Object, _store.Object, _logger.Object, publisher)
+            .RecordResultAsync(new JobId("job-1"), ValidResult, CancellationToken.None);
+        return (publisher, triageId, updatedAt);
+    }
+
+    [Fact]
+    public async Task RecordResult_NeedsReview_PublishesOneTriageNeedsYou()
+    {
+        SetupRecord(WorkItemTaskType.Triage, "t-1", "431");
+        var run = Run(PipelineRunType.Triage);
+        run.ProjectName = "checkout";
+
+        var (publisher, triageId, updatedAt) = await RecordWithStateAsync(TriageState.NeedsReview, run);
+
+        var notification = publisher.Events.Should().ContainSingle().Subject;
+        notification.Kind.Should().Be(NotificationEventKinds.TriageNeedsYou);
+        notification.TriageId.Should().Be(triageId);
+        notification.OccurredAt.Should().Be(updatedAt);
+        notification.Values["project"].Should().Be("checkout");
+    }
+
+    [Fact]
+    public async Task RecordResult_NeedsInput_PublishesOneTriageNeedsYou()
+    {
+        SetupRecord(WorkItemTaskType.Triage, "t-1", "431");
+
+        var (publisher, triageId, _) = await RecordWithStateAsync(TriageState.NeedsInput);
+
+        var notification = publisher.Events.Should().ContainSingle().Subject;
+        notification.Kind.Should().Be(NotificationEventKinds.TriageNeedsYou);
+        notification.TriageId.Should().Be(triageId);
+    }
+
+    [Fact]
+    public async Task RecordResult_NotABug_PublishesNothing()
+    {
+        SetupRecord(WorkItemTaskType.Triage, "t-1", "431");
+
+        var (publisher, _, _) = await RecordWithStateAsync(TriageState.NotABug);
+
+        publisher.Events.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RecordResult_FromAnotherRunType_PublishesNothing()
+    {
+        SetupRecord(WorkItemTaskType.Implementation, "t-1", "431");
+        var publisher = new FakeNotificationPublisher();
+
+        var act = () => new HubTriageOperations(_facade.Object, _store.Object, _logger.Object, publisher)
+            .RecordResultAsync(new JobId("job-1"), ValidResult, CancellationToken.None);
+
+        await act.Should().ThrowAsync<HubException>();
+        publisher.Events.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task RecordResult_WhenPublisherThrows_IsStillRecorded()
+    {
+        SetupRecord(WorkItemTaskType.Triage, "t-1", "431");
+        _store.Setup(s => s.RecordResultAsync(It.IsAny<TriageResultReport>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TriageRecord
+            {
+                Id = Guid.NewGuid(),
+                ProjectId = ProjectId.ToString(),
+                Source = TriageSource.Issue,
+                Title = "Checkout spins forever",
+                CreatedAt = DateTimeOffset.UtcNow,
+                UpdatedAt = DateTimeOffset.UtcNow,
+                State = TriageState.NeedsReview,
+            });
+        var throwing = new Mock<INotificationPublisher>();
+        throwing.Setup(p => p.Publish(It.IsAny<NotificationEvent>()))
+            .Throws(new InvalidOperationException("boom"));
+
+        var act = () => new HubTriageOperations(_facade.Object, _store.Object, _logger.Object, throwing.Object)
+            .RecordResultAsync(new JobId("job-1"), ValidResult, CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+        throwing.Verify(p => p.Publish(It.IsAny<NotificationEvent>()), Times.Once);
+        _store.Verify(s => s.RecordResultAsync(It.IsAny<TriageResultReport>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ── Token refresh ─────────────────────────────────────────────────────────

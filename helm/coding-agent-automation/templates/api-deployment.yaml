@@ -1,4 +1,5 @@
 {{- if .Values.api.enabled }}
+{{- include "coding-agent-automation.validateNotifications" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -141,6 +142,8 @@ spec:
             {{- include "coding-agent-automation.workDistributionEnv" . | nindent 12 }}
             - name: WorkDistribution__Reconciliation__StaleRetentionDays
               value: {{ .Values.workDistribution.reconciliation.staleRetentionDays | quote }}
+            # Spec 059: notification destinations and the public cockpit URL (API pods only).
+            {{- include "coding-agent-automation.notificationsEnv" . | nindent 12 }}
           volumeMounts:
             - name: job-templates
               mountPath: /app/config
