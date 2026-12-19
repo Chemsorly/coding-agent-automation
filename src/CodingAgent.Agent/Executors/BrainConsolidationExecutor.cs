@@ -83,11 +83,13 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
 
             // 4. Diff summary and adversarial review
             TransitionTo(PipelineStep.ReviewingBrainChanges);
-            var (skipReview, diffSummaryTokenUsage) = await TryGenerateDiffSummaryAsync(job, agentProvider, workspacePath, onOutputLine, ct);
+            var (skipReview, diffResult) = await TryGenerateDiffSummaryAsync(job, agentProvider, workspacePath, onOutputLine, ct);
+            var diffSummaryTokenUsage = diffResult?.Usage;
             var reviewResult = await RunAdversarialReviewPhaseAsync(job, agentProvider, workspacePath, skipReview, onOutputLine, ct);
 
             // 5. Capture token usage (preserved regardless of subsequent step outcomes)
-            RecordReviewUsage(reviewResult, diffSummaryTokenUsage);
+            RecordUsage(diffResult, "brain_diff_summary");
+            RecordReviewUsage(reviewResult);
             var usage = (Diff: diffSummaryTokenUsage, Review: reviewResult?.ReviewTokenUsage, Refinement: reviewResult?.RefinementTokenUsage);
 
             // 6. Validate and record review outcome (spec 054, Task 7B)
@@ -239,9 +241,8 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
     /// <summary>
     /// Captures the review phase token usage (preserved regardless of subsequent step outcomes).
     /// </summary>
-    private void RecordReviewUsage(AdversarialReviewResult? reviewResult, TokenUsage? diffSummaryTokenUsage)
+    private void RecordReviewUsage(AdversarialReviewResult? reviewResult)
     {
-        RecordUsage(diffSummaryTokenUsage, "brain_diff_summary");
         if (reviewResult is null)
             return;
 
@@ -603,12 +604,19 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
 
     /// <summary>
     /// Generates the diff summary file and validates its content threshold.
-    /// Returns (skipReview, tokenUsage).
+    /// Returns (skipReview, diffResult).
     /// </summary>
-    private async Task<(bool skipReview, TokenUsage? tokenUsage)> TryGenerateDiffSummaryAsync(
+    private async Task<(bool skipReview, AgentResult? diffResult)> TryGenerateDiffSummaryAsync(
         ConsolidationJobMessage job, IAgentProvider agentProvider, string workspacePath,
         Action<string>? onOutputLine, CancellationToken ct)
     {
+        // The diff summary only feeds the adversarial review; without the review it would be a wasted agent call.
+        if (!job.PipelineConfiguration.BrainConsolidationReviewEnabled)
+        {
+            onOutputLine?.Invoke("⏭️ Adversarial review disabled, skipping the diff summary");
+            return (skipReview: true, null);
+        }
+
         using var diffActivity = PipelineTelemetry.ActivitySource.StartActivity("BrainConsolidation.DiffGeneration");
         diffActivity?.SetTag("pipeline.run_id", job.JobId);
         try
@@ -632,7 +640,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             {
                 Logger.Warning("Diff summary file not produced at {Path}, skipping review", AgentWorkspacePaths.BrainConsolidationDiffFilePath);
                 onOutputLine?.Invoke("⚠️ Diff summary file not produced — skipping review");
-                return (skipReview: true, diffResult.Usage);
+                return (skipReview: true, diffResult);
             }
 
             var diffContent = await File.ReadAllTextAsync(diffFilePath, ct);
@@ -640,10 +648,10 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             {
                 Logger.Warning("Diff summary file too short ({Length} chars), skipping review", diffContent.Trim().Length);
                 onOutputLine?.Invoke($"⚠️ Diff summary too short ({diffContent.Trim().Length} chars) — skipping review");
-                return (skipReview: true, diffResult.Usage);
+                return (skipReview: true, diffResult);
             }
 
-            return (skipReview: false, diffResult.Usage);
+            return (skipReview: false, diffResult);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

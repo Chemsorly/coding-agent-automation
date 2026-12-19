@@ -6,6 +6,7 @@ using CodingAgent.Pipeline.Models;
 using CodingAgent.Agent;
 using CodingAgent.Agent.KiroCli;
 using System.Diagnostics;
+using System.Globalization;
 
 namespace CodingAgent.Agent.UnitTests;
 
@@ -342,7 +343,10 @@ public class KiroCliAgentProviderTests
 
         var request = new AgentRequest
         {
-            Prompt = "review", WorkspacePath = "/workspace", UseResume = false, ResumeSessionId = ""
+            Prompt = "review",
+            WorkspacePath = "/workspace",
+            UseResume = false,
+            ResumeSessionId = ""
         };
         await provider.ExecuteAsync(request, CancellationToken.None);
 
@@ -704,7 +708,13 @@ public class KiroCliAgentProviderTests
         _mockOrchestrator.Setup(o => o.LastRunQuotaExhausted).Returns(quotaLine);
         _mockOrchestrator.Setup(o => o.LastRunRateLimited).Returns(throttled);
 
-        var result = await _provider.ExecuteAsync(
+        var provider = new KiroCliAgentProvider(
+            _mockOrchestrator.Object, _mockLogger.Object, null, "/usr/bin/fake-kiro-cli", AgentEffortLevel.High, _mockProcessStarter.Object)
+        {
+            Time = new FixedTime(new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero))
+        };
+
+        var result = await provider.ExecuteAsync(
             new AgentRequest { Prompt = "analyse", WorkspacePath = "/ws", Timeout = TimeSpan.FromMinutes(1), UseResume = true },
             CancellationToken.None);
 
@@ -712,7 +722,20 @@ public class KiroCliAgentProviderTests
         if (quotaLine is null)
             result.ProviderFailure.Should().BeNull();
         else
-            result.ProviderFailure.Should().Be(new AgentProviderFailure(AgentProviderFailure.QuotaExhausted, null, quotaLine));
+            result.ProviderFailure.Should().Be(new AgentProviderFailure(AgentProviderFailure.QuotaExhausted, new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero), quotaLine));
+    }
+
+    [Theory]
+    [InlineData("2026-12-18T09:00:00Z", "2027-01-01T00:00:00Z")]
+    [InlineData("2026-01-31T23:59:59Z", "2026-02-01T00:00:00Z")]
+    [InlineData("2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z")]
+    [InlineData("2026-03-01T00:30:00+02:00", "2026-03-01T00:00:00Z")]
+    public void NextMonthlyReset_IsTheFirstOfTheNextMonthAtMidnightUtc(string now, string expected)
+    {
+        var result = KiroCliAgentProvider.NextMonthlyReset(
+            DateTimeOffset.Parse(now, CultureInfo.InvariantCulture));
+
+        result.Should().Be(DateTimeOffset.Parse(expected, CultureInfo.InvariantCulture));
     }
 
     // --- ExecuteAsync timeout tests ---
@@ -937,5 +960,10 @@ public class KiroCliAgentProviderTests
         result.ExitCode.Should().Be(ExitCodes.Timeout);
         result.ToolCalls.Should().NotBeNull();
         result.ToolCalls!.Should().ContainKey("sonarqube/a");
+    }
+
+    private sealed class FixedTime(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
     }
 }
