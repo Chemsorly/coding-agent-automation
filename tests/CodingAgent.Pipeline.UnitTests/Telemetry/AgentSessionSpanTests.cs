@@ -332,6 +332,31 @@ public class AgentSessionSpanTests : IDisposable
         phaseModel.Should().Be("route-model");
     }
 
+    // Spec 061 req 4.8: the phase breakdown books a switched call under the model it finished on; the span keeps
+    // the model the call was sent with.
+    [Fact]
+    public async Task ExecuteWithMonitoringAsync_AProviderThatSwitchedDuringTheCall_BooksTheCallUnderTheNewModel_Spec061Req4_8()
+    {
+        var uniquePhase = $"codegen_{_testRunTag}";
+        var current = "main-model";
+        var provider = CreateMockProvider(AgentProviderType.ClaudeCode, model: "main-model", result: SimpleResult());
+        provider.SetupGet(p => p.Model).Returns(() => current);
+        provider.Setup(p => p.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(() =>
+            {
+                current = "fallback-model";
+                return SimpleResult();
+            });
+        var run = CreateRun();
+
+        await AgentStallMonitor.ExecuteWithMonitoringAsync(
+            new AgentMonitorContext(provider.Object, run, CreateConfig(), "Switched call", null, Serilog.Log.Logger),
+            CreateRequest(), phase: uniquePhase, ct: CancellationToken.None);
+
+        run.Metrics.PhaseBreakdown[uniquePhase].Model.Should().Be("fallback-model");
+        SpanFor(uniquePhase).GetTagItem("gen_ai.request.model").Should().Be("main-model");
+    }
+
     // ── Static helpers ─────────────────────────────────────────────────────────────────────────
 
     private Activity SpanFor(string phaseKey) =>

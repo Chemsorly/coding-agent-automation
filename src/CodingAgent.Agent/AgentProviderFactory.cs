@@ -28,13 +28,15 @@ public sealed class AgentProviderFactory : IProviderFactory
     private readonly PipelineConfiguration _pipelineConfig;
     private readonly OrchestratorProxy? _orchestratorProxy;
     private readonly ProviderFailureRecorder? _failureRecorder;
+    private readonly InRunFallbackSetup? _inRunFallback;
 
     public AgentProviderFactory(
         IKiroCliOrchestrator orchestrator,
         IHttpClientFactory httpClientFactory,
         PipelineConfiguration pipelineConfig,
         OrchestratorProxy? orchestratorProxy = null,
-        ProviderFailureRecorder? failureRecorder = null)
+        ProviderFailureRecorder? failureRecorder = null,
+        InRunFallbackSetup? inRunFallback = null)
     {
         ArgumentNullException.ThrowIfNull(orchestrator);
         ArgumentNullException.ThrowIfNull(httpClientFactory);
@@ -45,6 +47,7 @@ public sealed class AgentProviderFactory : IProviderFactory
         _pipelineConfig = pipelineConfig;
         _orchestratorProxy = orchestratorProxy;
         _failureRecorder = failureRecorder;
+        _inRunFallback = inRunFallback;
     }
 
     /// <summary>
@@ -73,12 +76,31 @@ public sealed class AgentProviderFactory : IProviderFactory
     /// <summary>
     /// Creates the agent provider <paramref name="config"/> names. With a failure recorder (spec 056 DD13) every
     /// provider is wrapped in <see cref="ProviderFailureRecordingAgentProvider"/>, so every agent call of the job
-    /// records a used-up quota or a rejected login.
+    /// records a used-up quota or a rejected login. With an in-run fallback for this config (spec 061), the provider
+    /// is wrapped in a <see cref="FallbackSwitchingAgentProvider"/> inside the recorder, so the recorder sees only the
+    /// final result of a call.
     /// </summary>
     public IAgentProvider CreateAgentProvider(ProviderConfig config)
     {
         var provider = CreateUnwrappedAgentProvider(config);
-        return _failureRecorder is null ? provider : new ProviderFailureRecordingAgentProvider(provider, _failureRecorder);
+        if (_failureRecorder is null)
+            return provider;
+        if (SwitchesInRun(config, provider))
+            provider = new FallbackSwitchingAgentProvider(provider, config, _inRunFallback!.Config, _failureRecorder);
+        return new ProviderFailureRecordingAgentProvider(provider, _failureRecorder);
+    }
+
+    private bool SwitchesInRun(ProviderConfig config, IAgentProvider provider)
+    {
+        if (_inRunFallback is null || !string.Equals(config.Id, _inRunFallback.MainConfigId, StringComparison.Ordinal))
+            return false;
+        if (provider is ISwitchableAgentProvider
+            && string.Equals(config.ProviderType, _inRunFallback.Config.ProviderType, StringComparison.OrdinalIgnoreCase))
+            return true;
+        Serilog.Log.Warning(
+            "The fallback {FallbackProvider} cannot switch inside the run of {Provider}; the run ends and is queued again if its credential is refused",
+            _inRunFallback.Config.ProviderType, config.ProviderType);
+        return false;
     }
 
     private IAgentProvider CreateUnwrappedAgentProvider(ProviderConfig config)
