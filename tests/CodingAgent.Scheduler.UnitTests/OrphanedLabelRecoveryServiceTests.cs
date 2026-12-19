@@ -2520,6 +2520,181 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     }
 
     /// <summary>
+    /// When the orphan sweep encounters an issue whose latest work item is Cancelled (its
+    /// label swap was lost), it must swap to agent:cancelled — not agent:error.
+    /// </summary>
+    [Fact]
+    public async Task Sweep_OrphanedIssueWithLatestCancelled_SwapsToCancelled()
+    {
+        var issue = new IssueSummary
+        {
+            Identifier = "7101",
+            Title = "Issue with lost cancelled label swap",
+            Labels = [AgentLabels.InProgress]
+        };
+
+        WireProviders(BuildProvider(issue).Object, EmptyProvider().Object);
+
+        _mockWorkItemClient
+            .Setup(w => w.GetLatestOutcomeAsync(
+                It.IsAny<IssueIdentifier>(),
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemLatestOutcome { Status = WorkItemStatus.Cancelled, FinalLabel = null });
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.Is<IssueIdentifier>(i => i.Value == "7101"),
+                AgentLabels.Cancelled,
+                LabelTargetKind.Issue,
+                It.IsAny<CancellationToken>()),
+            Times.Once,
+            "Cancelled work item with no FinalLabel must swap to agent:cancelled");
+
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<IssueIdentifier>(),
+                AgentLabels.Error,
+                It.IsAny<LabelTargetKind>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never,
+            "agent:error must never be applied when the latest work item Cancelled");
+    }
+
+    /// <summary>
+    /// When the Cancelled payload carries a valid FinalLabel (agent:next), the sweep must apply
+    /// that label rather than falling back to agent:cancelled.
+    /// </summary>
+    [Fact]
+    public async Task Sweep_OrphanedIssueWithLatestCancelledAndFinalLabel_SwapsToFinalLabel()
+    {
+        var issue = new IssueSummary
+        {
+            Identifier = "7103",
+            Title = "Issue with lost cancelled label swap (FinalLabel = agent:next)",
+            Labels = [AgentLabels.InProgress]
+        };
+
+        WireProviders(BuildProvider(issue).Object, EmptyProvider().Object);
+
+        _mockWorkItemClient
+            .Setup(w => w.GetLatestOutcomeAsync(
+                It.IsAny<IssueIdentifier>(),
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemLatestOutcome { Status = WorkItemStatus.Cancelled, FinalLabel = AgentLabels.Next });
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.Is<IssueIdentifier>(i => i.Value == "7103"),
+                AgentLabels.Next,
+                LabelTargetKind.Issue,
+                It.IsAny<CancellationToken>()),
+            Times.Once,
+            "Cancelled with FinalLabel = agent:next must swap to agent:next");
+
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<IssueIdentifier>(),
+                AgentLabels.Cancelled,
+                It.IsAny<LabelTargetKind>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never,
+            "agent:cancelled must not be applied when FinalLabel already resolves to agent:next");
+    }
+
+    /// <summary>
+    /// When the Cancelled payload carries agent:generated as FinalLabel, that label is not in
+    /// SwapTargets, so the sweep must fall back to agent:cancelled.
+    /// </summary>
+    [Fact]
+    public async Task Sweep_OrphanedIssueWithLatestCancelledAndGeneratedLabel_SwapsToCancelled()
+    {
+        var issue = new IssueSummary
+        {
+            Identifier = "7104",
+            Title = "Issue with lost cancelled label swap (FinalLabel = agent:generated)",
+            Labels = [AgentLabels.InProgress]
+        };
+
+        WireProviders(BuildProvider(issue).Object, EmptyProvider().Object);
+
+        _mockWorkItemClient
+            .Setup(w => w.GetLatestOutcomeAsync(
+                It.IsAny<IssueIdentifier>(),
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemLatestOutcome { Status = WorkItemStatus.Cancelled, FinalLabel = AgentLabels.Generated });
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        // agent:generated is not in SwapTargets — fall back to agent:cancelled.
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.Is<IssueIdentifier>(i => i.Value == "7104"),
+                AgentLabels.Cancelled,
+                LabelTargetKind.Issue,
+                It.IsAny<CancellationToken>()),
+            Times.Once,
+            "agent:generated is not in SwapTargets — must fall back to agent:cancelled");
+
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<IssueIdentifier>(),
+                AgentLabels.Error,
+                It.IsAny<LabelTargetKind>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never,
+            "agent:error must never be applied when the latest work item Cancelled");
+    }
+
+    /// <summary>
+    /// A Failed latest work item must still be treated as genuinely orphaned and swapped to
+    /// agent:error, not agent:cancelled.
+    /// </summary>
+    [Fact]
+    public async Task Sweep_OrphanedIssueWithLatestFailed_StillSwapsToError()
+    {
+        var issue = new IssueSummary
+        {
+            Identifier = "7102",
+            Title = "Issue with failed work item",
+            Labels = [AgentLabels.InProgress]
+        };
+
+        WireProviders(BuildProvider(issue).Object, EmptyProvider().Object);
+
+        _mockWorkItemClient
+            .Setup(w => w.GetLatestOutcomeAsync(
+                It.IsAny<IssueIdentifier>(),
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemLatestOutcome { Status = WorkItemStatus.Failed });
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.Is<IssueIdentifier>(i => i.Value == "7102"),
+                AgentLabels.Error,
+                LabelTargetKind.Issue,
+                It.IsAny<CancellationToken>()),
+            Times.Once,
+            "Failed work item must still swap to agent:error");
+    }
+
+    /// <summary>
     /// When GetLatestOutcomeAsync throws (API unreachable), the sweep must skip the issue
     /// rather than swapping to agent:error — fail-safe to avoid false positives.
     /// </summary>

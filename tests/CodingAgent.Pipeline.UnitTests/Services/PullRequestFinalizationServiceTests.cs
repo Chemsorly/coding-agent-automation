@@ -1123,6 +1123,66 @@ public class PullRequestFinalizationServiceTests
         }
     }
 
+    [Fact]
+    public async Task GeneratePrDescriptionAsync_MasksKnownSecrets()
+    {
+        using var tempDir = new TempDirectory();
+        WritePrDescriptionFile(tempDir.Path, "### Summary\n\nRead the token canary-secret-7f3a from config.");
+        var run = CreateRun();
+        run.PullRequestNumber = "42";
+        run.PullRequestBody = "existing body";
+        run.WorkspacePath = tempDir.Path;
+        var agentProvider = new Mock<IAgentProvider>();
+        var repoProvider = new Mock<IRepositoryProvider>();
+        string? capturedBody = null;
+        agentProvider.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+        repoProvider.Setup(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()))
+            .Callback<int, string, bool?, CancellationToken>((_, body, _, _) => capturedBody = body)
+            .Returns(Task.CompletedTask);
+
+        await _sut.GeneratePrDescriptionAsync(run, agentProvider.Object, repoProvider.Object,
+            new PipelineConfiguration { AgentTimeout = TimeSpan.FromMinutes(5) }, _ => { }, CancellationToken.None,
+            new Dictionary<string, string> { ["API_TOKEN"] = "canary-secret-7f3a" });
+
+        capturedBody.Should().NotBeNull();
+        capturedBody.Should().NotContain("canary-secret-7f3a");
+        capturedBody.Should().Contain("***");
+    }
+
+    [Fact]
+    public async Task RunPostPrSequenceAsync_MasksAgentPrDescriptionWithTheRunSecrets()
+    {
+        using var workDir = new TempDirectory();
+        WritePrDescriptionFile(workDir.Path, "### Summary\n\nRead the token canary-secret-7f3a from config.");
+        var sequenceRun = CreateRun();
+        sequenceRun.PullRequestNumber = "42";
+        sequenceRun.PullRequestBody = "existing body";
+        sequenceRun.WorkspacePath = workDir.Path;
+        var repository = new Mock<IRepositoryProvider>();
+        string? maskedDescriptionBody = null;
+        repository.Setup(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()))
+            .Callback<int, string?, bool?, CancellationToken>((_, body, _, _) =>
+            {
+                if (body is not null) maskedDescriptionBody = body;
+            })
+            .Returns(Task.CompletedTask);
+
+        var request = CreatePostPrRequest(sequenceRun, repository.Object, _ => { }) with
+        {
+            BrainSync = null,
+            BrainProvider = null,
+            Secrets = new Dictionary<string, string> { ["API_TOKEN"] = "canary-secret-7f3a" }
+        };
+
+        await _sut.RunPostPrSequenceAsync(request, CancellationToken.None);
+
+        maskedDescriptionBody.Should().NotBeNull();
+        maskedDescriptionBody.Should().Contain("existing body");
+        maskedDescriptionBody.Should().NotContain("canary-secret-7f3a");
+        maskedDescriptionBody.Should().Contain("***");
+    }
+
     /// <summary>Agent output the pipeline must ignore when the description file is missing.</summary>
     public static TheoryData<string[]> AgentOutputWhenFileAbsent => new()
     {
@@ -1462,6 +1522,140 @@ public class PullRequestFinalizationServiceTests
         run.FailureReason.Should().Be("Quality gates failed after max retries; draft PR created.");
         run.FinalLabel.Should().Be(AgentLabels.Error);
         run.CompletedAtOffset.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task RunFullPrCreationAsync_MasksTheBrainInboxWithTheRunSecrets()
+    {
+        var run = CreateRun();
+        run.BranchName = "agent/test-1";
+        var evidence = new BrainEvidence();
+        evidence.AddAttempt(new BrainEvidenceAttempt(
+            Number: 1, Gate: "External CI", FailedTests: [],
+            CiJobs: [new BrainEvidenceCiJob("build", ["unit-tests"], ["Error: leaked canary-secret-7f3a"])],
+            Classification: "code", NoCodeChange: null, ChangedPaths: ["src/Foo.cs"], CommitSha: "abc1234"));
+        run.BrainEvidence = evidence;
+
+        var repoProvider = new Mock<IRepositoryProvider>();
+        var brainSync = new Mock<IBrainSyncService>();
+        string? capturedText = null;
+        brainSync.Setup(b => b.WriteInboxAsync(It.IsAny<PipelineRun>(), It.IsAny<IRepositoryProvider>(),
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Callback<PipelineRun, IRepositoryProvider, string, string, CancellationToken, int>((_, _, _, text, _, _) => capturedText = text)
+            .Returns(Task.CompletedTask);
+        repoProvider.Setup(r => r.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
+            .ReturnsAsync(Array.Empty<string>());
+        repoProvider.Setup(r => r.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(),
+                It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        repoProvider.Setup(r => r.HasCommitsAheadAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        repoProvider.Setup(r => r.GetFileChangesAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<FileChangeSummary>());
+        repoProvider.Setup(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("https://github.com/org/repo/pull/99");
+        repoProvider.Setup(r => r.BaseBranch).Returns("main");
+        repoProvider.Setup(r => r.FormatCloseReference(It.IsAny<IssueIdentifier>())).Returns("Closes #1");
+
+        await _sut.RunFullPrCreationAsync(
+            new PrCreationRequest
+            {
+                Run = run,
+                IsDraft = true,
+                PrOrchestrator = new PullRequestOrchestrator(_logger.Object),
+                RepoProvider = repoProvider.Object,
+                AgentProvider = Mock.Of<IAgentProvider>(),
+                BrainProvider = new Mock<IRepositoryProvider>().Object,
+                BrainSync = brainSync.Object,
+                Config = new PipelineConfiguration(),
+                Issue = null,
+                IssueComments = null,
+                FeedbackService = new FeedbackService(_logger.Object),
+                HistoryService = null,
+                EmitOutputLine = _ => { },
+                TransitionCallback = _ => Task.CompletedTask,
+                Secrets = new Dictionary<string, string> { ["API_TOKEN"] = "canary-secret-7f3a" }
+            },
+            CancellationToken.None);
+
+        capturedText.Should().NotBeNull();
+        capturedText.Should().Contain("leaked");
+        capturedText.Should().NotContain("canary-secret-7f3a");
+    }
+
+    [Fact]
+    public async Task RunFullPrCreationAsync_MasksAcceptanceCriteriaReportInThePrBody()
+    {
+        using var workspace = new TempDirectory();
+        var creationRun = CreateRun();
+        creationRun.BranchName = "agent/test-1";
+        creationRun.WorkspacePath = workspace.Path;
+        creationRun.AcceptanceCriteriaReport = new AcceptanceCriteriaReport
+        {
+            Summary = "ok",
+            Criteria =
+            [
+                new CriterionResult
+                {
+                    Criterion = "Read the token canary-secret-7f3a from config",
+                    Status = CriterionStatus.Compliant,
+                    Evidence = "canary-secret-7f3a found"
+                }
+            ]
+        };
+
+        var repository = new Mock<IRepositoryProvider>();
+        var agentStub = new Mock<IAgentProvider>();
+        var feedback = new FeedbackService(_logger.Object);
+        var history = new Mock<IPipelineRunHistoryService>();
+        PullRequestInfo? capturedPr = null;
+        repository.Setup(r => r.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
+            .ReturnsAsync(Array.Empty<string>());
+        repository.Setup(r => r.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(),
+                It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        repository.Setup(r => r.HasCommitsAheadAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        repository.Setup(r => r.GetFileChangesAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<FileChangeSummary>());
+        repository.Setup(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()))
+            .Callback<PullRequestInfo, CancellationToken>((info, _) => capturedPr = info)
+            .ReturnsAsync("https://github.com/org/repo/pull/99");
+        repository.Setup(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        repository.Setup(r => r.BaseBranch).Returns("main");
+        repository.Setup(r => r.FormatCloseReference(It.IsAny<IssueIdentifier>())).Returns("Closes #1");
+        agentStub.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = ["""{"harness":{"rating":4,"category":"test","comment":"ok"}}"""] });
+        history.Setup(h => h.GetRunHistoryAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<PipelineRunSummary>)[]);
+
+        await _sut.RunFullPrCreationAsync(
+            new PrCreationRequest
+            {
+                Run = creationRun,
+                IsDraft = false,
+                PrOrchestrator = new PullRequestOrchestrator(_logger.Object),
+                RepoProvider = repository.Object,
+                AgentProvider = agentStub.Object,
+                BrainProvider = null,
+                BrainSync = null,
+                Config = new PipelineConfiguration { AgentTimeout = TimeSpan.FromMinutes(5) },
+                Issue = null,
+                IssueComments = null,
+                FeedbackService = feedback,
+                HistoryService = history.Object,
+                EmitOutputLine = _ => { },
+                TransitionCallback = _ => Task.CompletedTask,
+                Secrets = new Dictionary<string, string> { ["API_TOKEN"] = "canary-secret-7f3a" }
+            },
+            CancellationToken.None);
+
+        capturedPr.Should().NotBeNull();
+        capturedPr!.Body.Should().NotContain("canary-secret-7f3a");
+        capturedPr.Body.Should().Contain("***");
     }
 
     [Fact]

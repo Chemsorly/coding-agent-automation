@@ -35,4 +35,7 @@ public sealed record PullRequestPublishRequest
     /// <c>#{run.IssueIdentifier}</c> is used.
     /// </summary>
     public string? IssueReference { get; init; }
+
+    /// <summary>The run's output secrets; text sent to the repository provider is masked with them.</summary>
+    public IReadOnlyDictionary<string, string> Secrets { get; init; } = new Dictionary<string, string>();
 }

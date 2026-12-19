@@ -10,6 +10,7 @@ using Serilog.Events;
 
 namespace CodingAgent.Infrastructure.UnitTests;
 
+[Collection("StaticLogger")]
 public class QualityGateValidatorTests
 {
     [Fact]
