@@ -4,6 +4,7 @@ using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -34,8 +35,9 @@ internal static class UiCredentialEndpoints
     /// </summary>
     internal static async Task<IResult> GetCredentials(
         CredentialPauseStore pauses, IAgentProfileStore profiles, JobTemplateStore templates,
-        IDbContextFactory<PipelineDbContext> dbFactory, CredentialUsageStore usage, CancellationToken ct) =>
-        TypedResults.Ok(await AgentCredentialViews.ReadPageAsync(pauses, profiles, templates, dbFactory, ct, usage));
+        IDbContextFactory<PipelineDbContext> dbFactory, CredentialUsageStore usage,
+        [AsParameters] CredentialRoutingSources routing, CancellationToken ct) =>
+        TypedResults.Ok(await AgentCredentialViews.ReadPageAsync(pauses, profiles, templates, dbFactory, ct, usage, routing));
 
     /// <summary>
     /// PUT /api/ui/agent-credentials/usage-thresholds — replaces the usage thresholds of the Claude subscription (admin).
@@ -121,7 +123,8 @@ internal static class AgentCredentialViews
     /// <summary>The credentials page: every credential in use plus any paused one, in the order of <see cref="AgentCredentials.All"/>.</summary>
     internal static async Task<UiAgentCredentialsPage> ReadPageAsync(
         CredentialPauseStore pauses, IAgentProfileStore profileStore, JobTemplateStore templates,
-        IDbContextFactory<PipelineDbContext>? dbFactory, CancellationToken ct, CredentialUsageStore? usage = null)
+        IDbContextFactory<PipelineDbContext>? dbFactory, CancellationToken ct, CredentialUsageStore? usage = null,
+        CredentialRoutingSources? routing = null)
     {
         var profiles = await profileStore.LoadAgentProfilesAsync(ct);
         var (heldByCredential, heldByReason) = await HeldCountsAsync(dbFactory, ct);
@@ -130,13 +133,41 @@ internal static class AgentCredentialViews
         var inUse = AgentCredentials.InUse(profiles, tools);
         var thresholds = usage is null ? null : await usage.LoadThresholdsAsync(ct);
         var readings = usage is null ? null : await usage.LoadAsync(AgentCredentials.ClaudeSubscription, ct);
+        var routed = routing is null ? null : await RoutedCredentialsAsync(routing, profiles, tools, ct);
 
         var rows = AgentCredentials.All
             .Where(c => inUse.Contains(c) || active.ContainsKey(c))
             .Select(c => ToRow(c, active.GetValueOrDefault(c), profiles, tools, heldByCredential.GetValueOrDefault(c))
-                with { Usage = c == AgentCredentials.ClaudeSubscription ? UsageRows(readings, thresholds) : null })
+                with
+                {
+                    Usage = c == AgentCredentials.ClaudeSubscription ? UsageRows(readings, thresholds) : null,
+                    Routed = routed?.Contains(c) == true,
+                })
             .ToList();
         return new UiAgentCredentialsPage(rows, heldByReason, thresholds);
+    }
+
+    private static async Task<IReadOnlySet<string>> RoutedCredentialsAsync(
+        CredentialRoutingSources routing, IReadOnlyList<AgentProfile> profiles,
+        IReadOnlyDictionary<string, string> tools, CancellationToken ct)
+    {
+        var table = await routing.Routing.LoadAsync(ct) ?? AgentRouting.Empty;
+        var templates = await routing.Projects.LoadAllTemplatesAsync(ct);
+        var routed = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var taskType in AgentRouteLabels.TaskTypes)
+        {
+            AddRouted(routed, AgentRouteResolver.Resolve(taskType, template: null, table, profiles, tools), tools);
+            foreach (var template in templates)
+                AddRouted(routed, AgentRouteResolver.Resolve(taskType, template, table, profiles, tools), tools);
+        }
+        return routed;
+    }
+
+    private static void AddRouted(
+        HashSet<string> routed, AgentRouteResult result, IReadOnlyDictionary<string, string> tools)
+    {
+        if (result.Profile is { } profile && AgentCredentials.For(profile, tools) is { } credential)
+            routed.Add(credential);
     }
 
     private static List<UiCredentialUsage>? UsageRows(CredentialUsageState? state, CredentialUsageThresholds? thresholds) =>
@@ -209,3 +240,6 @@ internal static class AgentCredentialViews
             names);
     }
 }
+
+/// <summary>The stores the credentials page resolves its routed credentials from.</summary>
+internal sealed record CredentialRoutingSources(AgentRoutingStore Routing, IProjectStore Projects);
