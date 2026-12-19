@@ -91,7 +91,8 @@ public static class ApiLifecycleServiceExtensions
                 sp.GetRequiredService<ILabelService>(),
                 Log.Logger,
                 sp.GetService<IJobCleanupStrategy>(),
-                sp.GetRequiredService<IWorkItemFallbackTransitionService>())));
+                sp.GetRequiredService<IWorkItemFallbackTransitionService>(),
+                sp.GetService<INotificationPublisher>())));
 
         // ── WorkItemStatusTransitionService (issue #2914) ──────────────────────
         // Encapsulates the compound status-transition orchestration extracted from

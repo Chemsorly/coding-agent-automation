@@ -87,7 +87,8 @@ public static class ApiDispatchServiceExtensions
             sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<PipelineDbContext>>(),
             sp.GetRequiredService<IDistributedLockProvider>(),
             sp.GetService<TimeProvider>() ?? TimeProvider.System,
-            Log.Logger));
+            Log.Logger,
+            sp.GetService<INotificationPublisher>()));
         // The usage thresholds of the Claude subscription and its last readings; a reading over a threshold pauses it.
         services.AddSingleton(sp => new CredentialUsageStore(
             sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<PipelineDbContext>>(),

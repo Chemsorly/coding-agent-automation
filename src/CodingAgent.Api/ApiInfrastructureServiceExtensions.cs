@@ -116,7 +116,8 @@ public static class ApiInfrastructureServiceExtensions
         services.AddSingleton<IHubTriageOperations>(sp => new HubTriageOperations(
             sp.GetRequiredService<IAgentHubFacade>(),
             sp.GetRequiredService<ITriageStore>(),
-            Serilog.Log.Logger));
+            Serilog.Log.Logger,
+            sp.GetService<INotificationPublisher>()));
         services.AddSingleton(sp => new CodingAgent.Api.Triage.TriageTrackerOperations(
             sp.GetRequiredService<IConfigurationStore>(),
             sp.GetRequiredService<IAgentProfileStore>(),
