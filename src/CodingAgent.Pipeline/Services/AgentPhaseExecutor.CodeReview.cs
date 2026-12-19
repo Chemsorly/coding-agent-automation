@@ -178,6 +178,72 @@ public partial class AgentPhaseExecutor
         run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(run.WorkspacePath, _logger, ct);
     }
 
+    /// <inheritdoc />
+    public async Task<bool> ReviewChangesSinceReviewAsync(
+        AgentPhaseContext context,
+        IReadOnlyList<ReviewerConfiguration>? reviewers,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        try
+        {
+            var run = context.Run;
+            var workspace = run.WorkspacePath;
+            var reviewedTree = run.ReviewedTreeSha;
+            var agents = ReviewerResolver.FlattenAgents(reviewers);
+
+            if (!CanReviewChanges(run, agents) || workspace is null || reviewedTree is null)
+                return false;
+
+            var current = await ReviewSnapshot.CaptureAsync(workspace, _logger, ct);
+            if (current is null)
+            {
+                _logger.Warning("Pipeline {RunId} review of fixes skipped: the code could not be snapshotted", run.RunId);
+                return false;
+            }
+
+            if (!await ReviewSnapshot.WriteDeltaDiffAsync(workspace, reviewedTree, current, ct))
+            {
+                context.Callbacks.EmitOutputLine("⏭️ Review of fixes skipped — nothing changed since the code review");
+                _logger.Information("Pipeline {RunId} review of fixes: {Outcome}", run.RunId, "skipped");
+                return false;
+            }
+
+            ReviewSnapshot.KeepPreviousFindings(workspace);
+            run.CodeReviewIterationsTotal = run.CodeReviewIterationsCompleted + 1;
+            context.Callbacks.TransitionTo(PipelineStep.ReviewingCode);
+            context.Callbacks.EmitOutputLine("🔍 Reviewing the changes made since the code review");
+
+            var useParallel = agents.Count > 1
+                              && context.AgentProvider.SupportsParallelExecution;
+            await new CodeReviewOrchestrator(_logger).RunReviewLoopAsync(
+                context with { ReviewScope = new ReviewScope(reviewedTree) },
+                agents, maxIterations: 1, skipFixPrompt: false, useParallel, ct);
+            run.CodeReviewIterationInProgress = 0;
+
+            var after = await ReviewSnapshot.CaptureAsync(workspace, _logger, ct);
+            var changed = after is null || after != current;
+            _logger.Information("Pipeline {RunId} review of fixes: {Outcome}", run.RunId, changed ? "fixed" : "clean");
+            return changed;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning("Pipeline {RunId} review of fixes failed: {Message}", context?.Run?.RunId, ex.Message);
+            return false;
+        }
+    }
+
+    private static bool CanReviewChanges(PipelineRun run, IReadOnlyList<ReviewAgentConfig> agents) =>
+        run.ReviewedTreeSha is not null
+        && run.WorkspacePath is not null
+        && run.RunType != PipelineRunType.Review
+        && agents.Count > 0;
+
     /// <summary>
     /// Determines the fix-prompt action based on skip flag, prompt configuration, and finding counts.
     /// Pure logic — no I/O, no async.
