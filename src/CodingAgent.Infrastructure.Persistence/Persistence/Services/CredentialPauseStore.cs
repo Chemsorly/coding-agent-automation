@@ -223,7 +223,8 @@ public sealed class CredentialPauseStore
     {
         try
         {
-            var held = await PendingHoldResets.HoldCredentialAsync(db, stored.Credential, HoldTexts.CredentialPaused(stored), now, ct);
+            var paused = await ActiveCredentialsAsync(db, now, ct);
+            var held = await PendingHoldResets.HoldCredentialAsync(db, stored.Credential, HoldTexts.CredentialPaused(stored), now, paused, ct);
             if (held > 0)
                 _log.Information("Credential {Credential} paused: {HeldItems} queued work items wait for it", stored.Credential, held);
         }
@@ -236,6 +237,19 @@ public sealed class CredentialPauseStore
     /// <summary>The credentials paused now (their entries are not expired).</summary>
     public async Task<IReadOnlyList<string>> PausedCredentialsAsync(CancellationToken ct) =>
         (await LoadAllAsync(ct)).Select(p => p.Credential).ToList();
+
+    /// <summary>
+    /// Spec 061 B5: the credentials paused now, read from <paramref name="db"/>. Never LoadAllAsync, LoadAsync or
+    /// PausedCredentialsAsync here: they expire entries under LockName, which PauseAsync already holds (not reentrant).
+    /// </summary>
+    private static async Task<IReadOnlyCollection<string>> ActiveCredentialsAsync(
+        PipelineDbContext db, DateTimeOffset now, CancellationToken ct)
+    {
+        var values = await db.KeyValueStore.AsNoTracking()
+            .Where(kv => kv.Key.StartsWith(KeyPrefix)).Select(kv => kv.Value).ToListAsync(ct);
+        return values.Select(Deserialize).OfType<AgentCredentialPause>()
+            .Where(p => p.IsActive(now)).Select(p => p.Credential).ToHashSet(StringComparer.Ordinal);
+    }
 
     private static AgentCredentialPause? Deserialize(string? json)
     {
