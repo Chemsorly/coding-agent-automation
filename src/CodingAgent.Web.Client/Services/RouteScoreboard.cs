@@ -1,7 +1,11 @@
 using CodingAgent.Pipeline.Models;
 
-// TODO [WARNING] Requirement 1 asks for namespace CodingAgent.Web.Services, but the record names are
-// prescribed, and a CodingAgent.Web.Services.RouteRow would be ambiguous with
+// NOTE [WARNING] The file declares namespace `CodingAgent.Web.Services.RouteInsights`, but Requirement 1
+// explicitly requires namespace `CodingAgent.Web.Services` (same pattern as `FeedbackCategoryRanking.cs`)
+// with `RouteRow`, `RouteCost`, `RouteGroup` and `RouteScoreboard` in that namespace. The extra
+// `@using CodingAgent.Web.Services.RouteInsights` in `Insights.razor:8` and
+// `tests/CodingAgent.Web.UnitTests/Services/RouteScoreboardTests.cs:3` only compensates for this deviation.
+// Moving the records to CodingAgent.Web.Services would make `RouteRow` ambiguous with
 // CodingAgent.Web.Components.Shared.RouteRow (RouteTable.razor.cs) in RepositoryPage.razor and would shadow
 // it inside RepositoryPageService.cs and AgentRoutingSection.razor. Those files are outside the allowed diff,
 // so the child namespace stays until their RouteRow references are qualified.

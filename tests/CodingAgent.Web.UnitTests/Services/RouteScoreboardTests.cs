@@ -60,14 +60,28 @@ public class RouteScoreboardTests
 
         var runs = new[]
         {
+            // Different run counts so the groups and rows must be ordered by Runs descending, not by enum
+            // or insertion order.
+            Run(runType: PipelineRunType.Implementation, profile: "beta", model: "m", effort: "auto"),
+            Run(runType: PipelineRunType.Implementation, profile: "beta", model: "m", effort: "auto"),
+            Run(runType: PipelineRunType.Implementation, profile: "beta", model: "m", effort: "auto"),
             // Equal counts inside Implementation, inserted in the non-ordinal order ("alpha" before "Zeta").
-            Run(profile: "alpha"),
-            Run(profile: "alpha"),
-            Run(profile: "Zeta"),
-            Run(profile: "Zeta"),
-            // Equal counts across run types, inserted with the later enum value first.
+            // Same profile with different effort stays a separate route, and effort breaks the tie.
+            Run(runType: PipelineRunType.Implementation, profile: "alpha", model: "a", effort: "b"),
+            Run(runType: PipelineRunType.Implementation, profile: "alpha", model: "a", effort: "b"),
+            Run(runType: PipelineRunType.Implementation, profile: "alpha", model: "a", effort: "a"),
+            Run(runType: PipelineRunType.Implementation, profile: "alpha", model: "a", effort: "a"),
+            // Same profile across different models stays separate, and model breaks the tie.
+            Run(runType: PipelineRunType.Implementation, profile: "Zeta", model: "sonnet", effort: "auto"),
+            Run(runType: PipelineRunType.Implementation, profile: "Zeta", model: "sonnet", effort: "auto"),
+            Run(runType: PipelineRunType.Implementation, profile: "Zeta", model: "opus", effort: "auto"),
+            Run(runType: PipelineRunType.Implementation, profile: "Zeta", model: "opus", effort: "auto"),
+            Run(runType: PipelineRunType.Implementation, profile: "Zeta", model: "opus", effort: "high"),
+            Run(runType: PipelineRunType.Implementation, profile: "Zeta", model: "opus", effort: "high"),
+            // Different counts across run types, inserted with the later enum value first.
             Run(runType: PipelineRunType.Triage, profile: "triage"),
             Run(runType: PipelineRunType.Triage, profile: "triage"),
+            Run(runType: PipelineRunType.Review, profile: "review"),
             Run(runType: PipelineRunType.Review, profile: "review"),
             Run(runType: PipelineRunType.Review, profile: "review"),
         };
@@ -76,11 +90,17 @@ public class RouteScoreboardTests
 
         result.Select(g => g.RunType).Should().Equal(
             PipelineRunType.Implementation, PipelineRunType.Review, PipelineRunType.Triage);
-        result.Select(g => g.Runs).Should().Equal(4, 2, 2);
+        result.Select(g => g.Runs).Should().Equal(13, 3, 2);
 
-        // Rows with equal counts fall back to ordinal profile order: "Zeta" ('Z') sorts before "alpha" ('a').
-        result[0].Rows.Select(r => r.Profile).Should().Equal("Zeta", "alpha");
-        result[0].Rows.Select(r => r.Runs).Should().Equal(2, 2);
+        // Rows with equal counts fall back to ordinal profile, model and effort order; "Zeta" ('Z')
+        // sorts before "alpha" ('a'), and the helper's defaults are model "opus", effort "auto".
+        result[0].Rows.Select(r => (r.Profile, r.Model, r.Effort, r.Runs)).Should().Equal(
+            ("beta", "m", "auto", 3),
+            ("Zeta", "opus", "auto", 2),
+            ("Zeta", "opus", "high", 2),
+            ("Zeta", "sonnet", "auto", 2),
+            ("alpha", "a", "a", 2),
+            ("alpha", "a", "b", 2));
     }
 
     [Fact]
@@ -167,15 +187,17 @@ public class RouteScoreboardTests
         {
             Run(startedAt: RouteScoreboard.CostReliableSince.AddDays(-1), totalCost: 10m,
                 phases: Phases(("codegen", 600, "opus", AgentBillingModes.Subscription))),
+            // Exactly on the boundary is eligible: the filter is StartedAtOffset >= CostReliableSince.
+            Run(startedAt: RouteScoreboard.CostReliableSince, totalCost: 4m),
             Run(startedAt: RouteScoreboard.CostReliableSince.AddDays(1), totalCost: 2m),
         };
 
         var cost = RouteScoreboard.Build(runs).Single().Rows.Single().Cost;
 
-        cost.EligibleRuns.Should().Be(1);
-        cost.CostedRuns.Should().Be(1);
-        cost.AveragePerRun.Should().Be(2m);
-        cost.IsEstimate.Should().BeFalse("the reliable run has no recorded billing mode");
+        cost.EligibleRuns.Should().Be(2);
+        cost.CostedRuns.Should().Be(2);
+        cost.AveragePerRun.Should().Be(3m);
+        cost.IsEstimate.Should().BeFalse("the reliable runs have no recorded billing mode");
     }
 
     [Fact]
