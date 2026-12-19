@@ -411,15 +411,18 @@ curl -H "Authorization: Bearer $OPERATOR_API_KEY" \
   ],
   "agentRouting": "{\"default\":{\"profileId\":\"b2c3d4e5-f6a7-8901-bcde-f12345678901\",\"model\":\"auto\",\"effort\":\"auto\"},\"byTaskType\":{}}",
   "agentCapacity": "{\"maxConcurrentAgents\":4,\"maxConcurrentByJobTemplate\":{\"dotnet,kiro\":3}}",
-  "usageThresholds": "{\"fiveHourPercent\":75,\"sevenDayPercent\":90}"
+  "usageThresholds": "{\"fiveHourPercent\":75,\"sevenDayPercent\":90}",
+  "notificationTemplates": "{\"templates\":{\"run.failed\":{\"title\":\"Run failed: {{issue.title}}\",\"body\":\"…\"}}}"
 }
 ```
 
-The `pipelineConfig`, `configuration`, `settings`, `agentRouting`, `agentCapacity` and `usageThresholds` fields contain serialized JSON strings (double-encoded). This preserves the exact format used internally.
+The `pipelineConfig`, `configuration`, `settings`, `agentRouting`, `agentCapacity`, `usageThresholds` and `notificationTemplates` fields contain serialized JSON strings (double-encoded). This preserves the exact format used internally.
 
 `agentCapacity` holds the UI agent limits (Settings → Agents → Capacity; see [Configuration — Agent Capacity](configuration.md#agent-capacity)). Invalid limits are rejected before anything is cleared, with `Invalid agent capacity:` and the reasons. A limit for a job template this cluster does not define is kept and ignored. A bundle without `agentCapacity` (from an older release) imports with no UI limits.
 
 `usageThresholds` holds the usage thresholds of the Claude subscription; a bundle without it (from an older release) leaves the defaults.
+
+`notificationTemplates` holds the global notification template overrides (Settings → System → Notifications). Invalid templates are rejected before anything is cleared, with `Invalid notification templates:` and the reasons. A bundle without it (from an older release) imports with no overrides.
 
 `agentRouting` is the global routing table; a repository's own rows are `agentRoutes` in its job template's configuration. A bundle from a release before agent routing has no `agentRouting` and carries agent provider configs and label-matched profiles: the import converts them in the same transaction, as the upgrade does (see the agent routing upgrade note in [Deployment](deployment.md)). A bundle whose routing or whose templates' rows name a profile it does not contain, an unknown task type, an invalid model, or an effort the profile's tool does not accept is rejected before anything is cleared. A job template this cluster does not define is not refused, so a bundle from another cluster imports; the Agent Profiles page flags those profiles.
 
@@ -678,7 +681,7 @@ The pause of each agent credential (`kiro`, `claude-subscription`, `claude-api-k
 
 | Path | Does |
 |---|---|
-| `GET /api/ui/agent-credentials` | Any role. `{ credentials, heldByReason, usageThresholds }`: every credential a profile uses, plus any paused one, as `{ credential, displayName, paused, reason, source, since, until, detail, pausedBy, text, heldItems, profiles, usage }`. `usage` (Claude subscription only) lists the last reading per window as `{ window, label, utilization, resetsAt, seenAt, thresholdPercent }`; `usageThresholds` is `{ fiveHourPercent, sevenDayPercent }`. `reason` is `quota_exhausted`, `auth_failed`, `usage_threshold` or `manual`; `source` is `auto` (an agent's report) or `manual`; `until` is null for a pause until resumed; `detail` is the provider's masked line or the operator's note; `text` is the pause text the waiting work shows; `heldItems` counts the queued items waiting for it. `heldByReason` counts the queued items with a stored hold per hold reason. |
+| `GET /api/ui/agent-credentials` | Any role. `{ credentials, heldByReason, usageThresholds }`: every credential a profile uses, plus any paused one, as `{ credential, displayName, paused, reason, source, since, until, detail, pausedBy, text, heldItems, profiles, usage, routed }`. `usage` (Claude subscription only) lists the last reading per window as `{ window, label, utilization, resetsAt, seenAt, thresholdPercent }`; `routed` is true when a route resolves to a profile on it; `usageThresholds` is `{ fiveHourPercent, sevenDayPercent }`. `reason` is `quota_exhausted`, `auth_failed`, `usage_threshold` or `manual`; `source` is `auto` (an agent's report) or `manual`; `until` is null for a pause until resumed; `detail` is the provider's masked line or the operator's note; `text` is the pause text the waiting work shows; `heldItems` counts the queued items waiting for it. `heldByReason` counts the queued items with a stored hold per hold reason. |
 | `POST /api/ui/agent-credentials/{credential}/pause` | Global operator. Pauses the credential from `{ until, note }` (`until` null: until resumed; `note` at most 200 characters), replacing any pause. `204`. `400` for an end time in the past or a longer note, `404` for an unknown credential. Logged with the user. |
 | `POST /api/ui/agent-credentials/{credential}/resume` | Global operator. Ends the pause; the work waiting for it becomes eligible at once. For the Claude subscription, windows at or over their usage threshold are let through until they reset. `204`, also when it was not paused; `404` for an unknown credential. Logged with the user. |
 | `PUT /api/ui/agent-credentials/usage-thresholds` | Global admin. Replaces the usage thresholds of the Claude subscription from `{ fiveHourPercent, sevenDayPercent }` (0–100, 0 = off). `204`; `400` with one line per problem. Each change is logged with the user. |
@@ -748,9 +751,18 @@ Agent profiles, routing and capacity:
 | `GET /agent-capacity` | `{ all, templates, unknownTemplateRuns, unknownTemplateChats, countsAvailable }`: one row for all agents (`templateKey` null) and one per deployed job template, each `{ templateKey, tool, runningRuns, runningChats, helmLimit, uiLimit, effectiveLimit, effectiveSource, credentialPausedText }`, the last set when the template's credential is paused. A limit of `0` means none; `effectiveSource` is `helm`, `ui` or null. When the agent Jobs cannot be listed, `countsAvailable` is `false` and the counts are `0`. See [Configuration — Agent Capacity](configuration.md#agent-capacity). |
 | `PUT /agent-capacity` | Replaces the UI limits from `{ maxConcurrentAgents, maxConcurrentByJobTemplate }`, each 0–100 (0 = no limit). Returns `204`. A value out of range, an invalid or repeated template key, or more than 100 entries is refused with `400` and one line per problem. Limits for templates that are not deployed and `0` values are dropped. Each changed value is logged with the user. |
 
+Notifications (spec 059):
+
+| Path | Does |
+|---|---|
+| `GET /notifications` | `{ publicUrl, destinations, templates }`: the public URL (or null when not set), the global destinations from the Helm values in configured order as `{ name, type, host, events, valid, lastDelivery }` (never the URL; an invalid destination has `valid: false`, an empty host and no button), and the global template overrides by event key as `{ title, body }`. `lastDelivery` is null or `{ destinationId, destinationName, attemptedAt, outcome, statusCode, error, lastDeliveredAt }`. |
+| `PUT /notifications/templates` | Body: `{ "<event>": { title, body }, … }`; replaces all global overrides, and `{}` removes them all. Returns `204`. An unknown event, an unknown placeholder or an invalid title/text is refused with `400` and one line per problem; a missing body is `400` with `The notification templates are missing.` |
+| `POST /notifications/test` | Body: `{ destinationName }`. Sends the fixed test message with one attempt to a valid global destination and returns `{ success, statusCode, message }` (`200` even when delivery fails, with the reason in `message`). An unknown or invalid destination is `404`. Neither the answer nor an error contains the destination URL. |
+
 A template save checks its `agentRoutes` the same way. A save without `agentRoutes` keeps the stored rows; an empty object removes them. A project admin's template save keeps the stored rows whatever it sends.
 
 Secrets never leave the API here, not even for an admin:
+- The URL of a global notification destination is never returned, not even as ****: the page shows its name, type, host and events.
 - These values come back as `****`:
   - project secrets;
   - every MCP server env value and header (in projects and agent profiles);
@@ -892,6 +904,6 @@ Kubernetes readiness probe. Returns 200 if ready to accept traffic, 503 during g
 | PUT | `/api/scheduler/loop-status` | OperatorApiKey | The Scheduler leader pushes the loop status |
 | POST | `/api/scheduler/maintenance/retention-sweep` | OperatorApiKey | Run the database retention sweep (Scheduler hourly trigger, leader-gated) |
 | GET | `/api/status/summary` | Status key (X-Status-Key) | Aggregate queued, in-flight and 24-hour succeeded/failed work item counts (external dashboards; only exists when `secrets.statusApiKey` is set) |
-| GET/PUT/POST/DELETE | `/api/ui/settings/**` | User token, admin (four routes: admin on the project) | Settings (secrets masked; export unredacted) |
+| GET/PUT/POST/DELETE | `/api/ui/settings/**` | User token, admin (four routes: admin on the project) | Settings, including notifications (secrets masked; export unredacted) |
 | GET | `/healthz` | Anonymous | Liveness probe |
 | GET | `/readyz` | Anonymous | Readiness probe |

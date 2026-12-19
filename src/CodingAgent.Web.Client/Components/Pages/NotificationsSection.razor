@@ -1,0 +1,187 @@
+@using CodingAgent.Contracts.Notifications
+@using CodingAgent.Web.Services
+@implements IDisposable
+@inject IUiNotificationClient NotificationClient
+@inject TimeProvider Time
+
+<section class="settings-section" data-testid="notifications-section">
+    <h2>Notifications</h2>
+    <p class="section-description">Messages to Microsoft Teams or Discord when a run fails, needs refinement or has a pull request ready, a plan waits for approval, a triage needs an answer, or an agent credential is paused or available again.</p>
+
+    @if (_loadError is not null)
+    {
+        <div class="settings-status status-error" data-testid="notifications-load-error">Could not load the notification settings: @_loadError</div>
+    }
+    else if (_settings is null)
+    {
+        <div class="monitoring-empty">Loading…</div>
+    }
+    else
+    {
+        <p data-testid="notifications-public-url">@PublicUrlText()</p>
+
+        <h3>Global destinations</h3>
+        <p class="form-hint">Global destinations come from the Helm values (notifications.destinations) and get the events they select from every project, plus the credential events. Change them in the Helm values.</p>
+        @if (_settings.Destinations.Count == 0)
+        {
+            <div class="monitoring-empty" data-testid="notifications-no-destinations">No global destinations. Add them in the Helm values under notifications.destinations.</div>
+        }
+        else
+        {
+            <div class="monitoring-table-wrap">
+                <table class="monitoring-table">
+                    <thead>
+                        <tr>
+                            <th>Name</th>
+                            <th>Type</th>
+                            <th>Host</th>
+                            <th>Events</th>
+                            <th>Last delivery</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var destination in _settings.Destinations)
+                        {
+                            <tr data-testid="destination-row-@destination.Name">
+                                <td>@destination.Name</td>
+                                <td>@TypeText(destination.Type)</td>
+                                <td>
+                                    @if (destination.Valid)
+                                    {
+                                        @destination.Host
+                                    }
+                                    else
+                                    {
+                                        <span data-testid="destination-invalid-@destination.Name">invalid URL</span>
+                                    }
+                                </td>
+                                <td>@EventsText(destination.Events)</td>
+                                <td>@NotificationDeliveryText.Format(destination.LastDelivery, Time.GetUtcNow())</td>
+                                <td>
+                                    @if (destination.Valid)
+                                    {
+                                        <button type="button" class="btn-edit" data-testid="destination-test-@destination.Name"
+                                                disabled="@_testing.Contains(destination.Name)"
+                                                @onclick="() => SendTestAsync(destination.Name)">Send test</button>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+
+        <h3>Message templates</h3>
+        <p class="form-hint">Each event has a title and a text with @("{{placeholders}}"). Global templates apply to the global destinations, and to the destinations of every project that has no template of its own.</p>
+        <NotificationTemplateEditor @ref="_editor" Kinds="NotificationEventKinds.All" Overrides="_overrides" InheritedLabel="the built-in default" />
+        <div class="form-buttons">
+            <button type="button" class="btn-save" data-testid="notifications-save-templates" disabled="@_saving"
+                    @onclick="SaveTemplatesAsync">Save templates</button>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
+
+    private UiNotificationSettings? _settings;
+    private Dictionary<string, NotificationTemplate> _overrides = new(StringComparer.Ordinal);
+    private NotificationTemplateEditor? _editor;
+    private string? _loadError;
+    private bool _saving;
+    private readonly HashSet<string> _testing = new(StringComparer.Ordinal);
+    private readonly CancellationTokenSource _cts = new();
+
+    protected override Task OnInitializedAsync() => LoadAsync(preserveOverrides: false);
+
+    private async Task LoadAsync(bool preserveOverrides)
+    {
+        _loadError = null;
+        try
+        {
+            var settings = await NotificationClient.GetSettingsAsync(_cts.Token);
+            _settings = settings;
+            if (!preserveOverrides)
+                _overrides = new Dictionary<string, NotificationTemplate>(settings.Templates, StringComparer.Ordinal);
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { /* Expected on cancellation. */ }
+        catch (Exception ex)
+        {
+            _settings = null;
+            _loadError = ex.Message;
+        }
+    }
+
+    private string PublicUrlText()
+    {
+        var publicUrl = _settings?.PublicUrl;
+        return string.IsNullOrEmpty(publicUrl)
+            ? "Links to runs: off. Set web.publicUrl in the Helm values to add \"Open run\" and \"Open triage\" links."
+            : $"Links to runs: on ({publicUrl})";
+    }
+
+    private static string TypeText(string type) => type switch
+    {
+        NotificationTargets.Discord => "Discord",
+        NotificationTargets.Teams => "Teams",
+        _ => type,
+    };
+
+    private static string EventsText(IReadOnlyList<string> events) =>
+        events.Count == 0 ? "All events" : string.Join(", ", events.Select(NotificationEventKinds.DisplayName));
+
+    private async Task SendTestAsync(string destinationName)
+    {
+        if (!_testing.Add(destinationName))
+            return;
+        StateHasChanged();
+        try
+        {
+            var result = await NotificationClient.SendGlobalTestAsync(destinationName, _cts.Token);
+            await OnShowStatus.InvokeAsync((result.Message, !result.Success));
+            await LoadAsync(preserveOverrides: true);
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { /* Expected on cancellation. */ }
+        catch (Exception ex)
+        {
+            await OnShowStatus.InvokeAsync(($"Failed to send test: {ex.Message}", true));
+        }
+        finally
+        {
+            _testing.Remove(destinationName);
+        }
+    }
+
+    private async Task SaveTemplatesAsync()
+    {
+        if (_editor is { } editor && editor.HasErrors())
+        {
+            await OnShowStatus.InvokeAsync(("Fix the template errors before saving.", true));
+            return;
+        }
+        _saving = true;
+        StateHasChanged();
+        try
+        {
+            await NotificationClient.SaveTemplatesAsync(_overrides, _cts.Token);
+            await OnShowStatus.InvokeAsync(("Notification templates saved.", false));
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested) { /* Expected on cancellation. */ }
+        catch (Exception ex)
+        {
+            await OnShowStatus.InvokeAsync(($"Failed to save: {ex.Message}", true));
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+}

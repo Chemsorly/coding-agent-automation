@@ -34,7 +34,7 @@ public sealed class ProviderFailureRecorder
     public bool Record(AgentProviderFailure failure, IReadOnlyDictionary<string, string>? secrets = null)
     {
         ArgumentNullException.ThrowIfNull(failure);
-        var masked = AgentProviderFailure.Create(failure.Category, failure.ResetsAt, MaskDetail(failure.Detail, secrets));
+        var masked = MaskFailure(failure, secrets);
         return Interlocked.CompareExchange(ref _failure, masked, null) is null;
     }
 
@@ -42,6 +42,7 @@ public sealed class ProviderFailureRecorder
     public void Reset() => Volatile.Write(ref _failure, null);
 
     private Action<IReadOnlyList<AgentRateLimitObservation>>? _rateLimitSink;
+    private Action<CredentialFallbackReport>? _fallbackSink;
 
     // The readings last relayed per window: an unchanged reading is not sent again (Claude Code reports one per request).
     private readonly Dictionary<string, AgentRateLimitObservation> _lastRelayed = new(StringComparer.Ordinal);
@@ -97,6 +98,40 @@ public sealed class ProviderFailureRecorder
     }
 
     /// <summary>
+    /// Spec 061 DD12: sends the job's in-run switch to <paramref name="sink"/> (the job's reporter) until the returned
+    /// handle is disposed. Set when the reporter exists, which is after the providers were built.
+    /// </summary>
+    public IDisposable RelayFallbackSwitch(Action<CredentialFallbackReport> sink)
+    {
+        ArgumentNullException.ThrowIfNull(sink);
+        Volatile.Write(ref _fallbackSink, sink);
+        return new FallbackRelayHandle(this, sink);
+    }
+
+    /// <summary>
+    /// Passes <paramref name="report"/> to the relay, if one is set, with its failure detail masked like
+    /// <see cref="Record"/> masks it (<paramref name="secrets"/> and the agent's own credentials). Never throws.
+    /// </summary>
+    public void ReportFallbackSwitch(CredentialFallbackReport report, IReadOnlyDictionary<string, string>? secrets = null)
+    {
+        if (Volatile.Read(ref _fallbackSink) is not { } sink)
+            return;
+        try
+        {
+            sink(report with { Failure = MaskFailure(report.Failure, secrets) });
+        }
+        catch (Exception ex)
+        {
+            Serilog.Log.Warning(ex, "Relaying the fallback switch failed");
+        }
+    }
+
+    private sealed class FallbackRelayHandle(ProviderFailureRecorder recorder, Action<CredentialFallbackReport> sink) : IDisposable
+    {
+        public void Dispose() => Interlocked.CompareExchange(ref recorder._fallbackSink, null, sink);
+    }
+
+    /// <summary>
     /// <paramref name="payload"/> with the recorded failure when it ended Failed; unchanged otherwise (a run that
     /// recovered and succeeded, or was cancelled, reports none).
     /// </summary>
@@ -107,6 +142,12 @@ public sealed class ProviderFailureRecorder
             ? payload with { ProviderFailure = failure }
             : payload;
     }
+
+    private static AgentProviderFailure MaskFailure(AgentProviderFailure failure, IReadOnlyDictionary<string, string>? secrets) =>
+        AgentProviderFailure.Create(failure.Category, failure.ResetsAt, MaskDetail(failure.Detail, secrets)) with
+        {
+            Model = failure.Model
+        };
 
     private static string MaskDetail(string? detail, IReadOnlyDictionary<string, string>? secrets)
     {
@@ -164,16 +205,20 @@ public sealed class ProviderFailureRecordingAgentProvider(IAgentProvider inner, 
             _recorder.ReportRateLimits(usage.RateLimits);
         if (result.ErrorCategory is AgentErrorCategory.ProviderQuotaExhausted or AgentErrorCategory.PermanentAuthFailure)
         {
-            var failure = result.ProviderFailure ?? new AgentProviderFailure(
-                result.ErrorCategory == AgentErrorCategory.PermanentAuthFailure
-                    ? AgentProviderFailure.AuthFailed
-                    : AgentProviderFailure.QuotaExhausted,
-                null,
-                $"{_inner.ProviderType}: {result.ErrorCategory}");
-            _recorder.Record(failure, request?.EnvironmentVariables);
+            var failure = FailureOf(result, _inner.ProviderType);
+            var model = request is { AppliesLightTier: true } && _inner.LightModel is { } lightModel ? lightModel : _inner.Model;
+            _recorder.Record(failure with { Model = failure.Model ?? model }, request?.EnvironmentVariables);
         }
         return result;
     }
+
+    internal static AgentProviderFailure FailureOf(AgentResult result, AgentProviderType providerType) =>
+        result.ProviderFailure ?? new AgentProviderFailure(
+            result.ErrorCategory == AgentErrorCategory.PermanentAuthFailure
+                ? AgentProviderFailure.AuthFailed
+                : AgentProviderFailure.QuotaExhausted,
+            null,
+            $"{providerType}: {result.ErrorCategory}");
 
     public Task KillAsync() => _inner.KillAsync();
 
