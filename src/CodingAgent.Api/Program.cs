@@ -1,6 +1,7 @@
 using CodingAgent.Api;
 using CodingAgent.Api.Triage;
 using CodingAgent.Api.Ui;
+using CodingAgent.Api.Notifications;
 using CodingAgent.Infrastructure.Common.Auth;
 using CodingAgent.AgentGateway;
 using CodingAgent.Infrastructure;
@@ -77,6 +78,8 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddApiInfrastructure(dbConnectionString);
 builder.Services.AddApiOrchestration(builder.Configuration);
 builder.Services.AddAgentHubServices();  // shared, from CodingAgent.AgentGateway
+// Spec 059: notifications to Teams and Discord (queue, sender, stores). Nothing publishes yet.
+builder.Services.AddNotifications(builder.Configuration);
 
 // ── SignalR (with optional Redis backplane) ──────────────────────────────────
 builder.Services.AddApiSignalR(builder.Configuration, builder.Environment);
