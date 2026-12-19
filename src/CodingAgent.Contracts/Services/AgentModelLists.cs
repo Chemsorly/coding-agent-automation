@@ -105,9 +105,9 @@ public static class AgentModelLists
     }
 
     /// <summary>
-    /// Req 4.2, 4.5: the models and light models of the global table that are not on the list of their profile's tool.
-    /// <paramref name="toolOfProfile"/> gives a profile id's tool id (null when unknown). A tool without a list adds
-    /// nothing.
+    /// Req 4.2, 4.5: the models and light models of the global table, fallbacks included, that are not on the list of
+    /// their profile's tool. <paramref name="toolOfProfile"/> gives a profile id's tool id (null when unknown). A tool
+    /// without a list adds nothing.
     /// </summary>
     public static IReadOnlyList<UnlistedModel> Unlisted(
         AgentRouting routing, Func<string, string?> toolOfProfile, IReadOnlyList<AgentModelList> lists)
@@ -139,18 +139,34 @@ public static class AgentModelLists
         return result;
     }
 
+    /// <summary>
+    /// Spec 061 req 6.1: the model list a credential reads. OpenCode keeps one list for all its backends
+    /// ("opencode:commandcode" → "opencode"); every other credential has its own list.
+    /// </summary>
+    public static string ListKeyOf(string credential)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(credential);
+        return credential == AgentCredentials.Opencode
+               || credential.StartsWith(AgentCredentials.OpencodeBackendPrefix, StringComparison.Ordinal)
+            ? AgentCredentials.Opencode
+            : credential;
+    }
+
     private static void AddUnlisted(
         List<UnlistedModel> result, string label, AgentRoute route, Func<string, string?> toolOfProfile,
         IReadOnlyList<AgentModelList> lists)
     {
         var tool = toolOfProfile(route.ProfileId);
-        if (string.IsNullOrEmpty(tool))
-            return;
-        var list = lists.FirstOrDefault(l => string.Equals(l.Tool, tool, StringComparison.OrdinalIgnoreCase));
-        if (!IsListed(list, route.Model))
-            result.Add(new UnlistedModel(label, tool, route.Model));
-        if (!IsListed(list, route.LightModel))
-            result.Add(new UnlistedModel($"{label} (light)", tool, route.LightModel!));
+        if (!string.IsNullOrEmpty(tool))
+        {
+            var list = lists.FirstOrDefault(l => string.Equals(l.Tool, tool, StringComparison.OrdinalIgnoreCase));
+            if (!IsListed(list, route.Model))
+                result.Add(new UnlistedModel(label, tool, route.Model));
+            if (!IsListed(list, route.LightModel))
+                result.Add(new UnlistedModel($"{label} (light)", tool, route.LightModel!));
+        }
+        if (route.Fallback is { } fallback)
+            AddUnlisted(result, $"{label} (fallback)", fallback with { Fallback = null }, toolOfProfile, lists);
     }
 
     private static int Order(WorkItemTaskType taskType)
