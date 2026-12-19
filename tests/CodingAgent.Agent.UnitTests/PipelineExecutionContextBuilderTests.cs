@@ -1111,6 +1111,167 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         }
     }
 
+    [Fact]
+    public void RunOutputSecrets_HasInjectedAndMcpSecrets()
+    {
+        var injected = new Dictionary<string, string> { ["API_TOKEN"] = "canary-injected-7f3a" };
+        var mcpServers = new List<McpServerConfig>
+        {
+            new()
+            {
+                Name = "obs",
+                Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer canary-mcp-9c1d" }
+            }
+        };
+
+        var values = PipelineExecutionContextBuilder.RunOutputSecrets(injected, mcpServers).Values;
+
+        values.Should().Contain("canary-injected-7f3a");
+        values.Should().Contain("canary-mcp-9c1d");
+    }
+
+    [Fact]
+    public async Task CreateStepContext_RewriteBrainInbox_MasksSecretsInTheInbox()
+    {
+        SetupReporterFactory();
+        var brainUpdateMock = new Mock<IBrainUpdateService>();
+        string? writtenInbox = null;
+        brainUpdateMock
+            .Setup(s => s.WriteInboxFileAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<IRepositoryProvider>(), It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Callback<string, string, string, IRepositoryProvider, CancellationToken, int>((_, text, _, _, _, _) => writtenInbox = text)
+            .ReturnsAsync(new BrainSyncResult { Success = true, FilesCommitted = 1, CommitSha = "sha1" });
+        var sutBuilder = CreateBuilder(brainUpdateService: brainUpdateMock.Object);
+
+        var repository = new Mock<IRepositoryProvider>();
+        repository.Setup(r => r.RepositoryFullName).Returns("test/repo");
+        var agentProviderMock = new Mock<IAgentProvider>();
+        agentProviderMock.Setup(a => a.PipelineInjectedPaths).Returns(Array.Empty<string>());
+        var brainRepo = new Mock<IRepositoryProvider>();
+
+        var inboxJob = CreateTestJob() with
+        {
+            McpServers =
+            [
+                new McpServerConfig
+                {
+                    Name = "obs",
+                    Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer canary-mcp-9c1d" }
+                }
+            ]
+        };
+        var pipelineConfig = new PipelineConfiguration();
+        var orchestratorProxy = new OrchestratorProxy(_connection, "job-123");
+        orchestratorProxy.SetSecretsToMask(new Dictionary<string, string> { ["API_TOKEN"] = "canary-injected-7f3a" });
+
+        var buildResult = await sutBuilder.Build(
+            inboxJob, pipelineConfig, repository.Object, agentProviderMock.Object, brainRepo.Object, null,
+            orchestratorProxy, _connection, _batcher, null, CancellationToken.None);
+
+        try
+        {
+            var callbackContext = sutBuilder.CreateStepContext(
+                buildResult.ExecutionContext, buildResult.Reporter, CancellationToken.None);
+            buildResult.Run.BrainInboxFile = BrainLayout.InboxFileName(
+                DateOnly.FromDateTime(DateTime.UtcNow), buildResult.Run.RunId);
+            var evidence = new BrainEvidence();
+            evidence.AddAttempt(new BrainEvidenceAttempt(
+                Number: 1, Gate: "External CI", FailedTests: [],
+                CiJobs: [new BrainEvidenceCiJob("build", ["unit-tests"], ["Error: leaked canary-injected-7f3a and canary-mcp-9c1d"])],
+                Classification: "code", NoCodeChange: null, ChangedPaths: ["src/Foo.cs"], CommitSha: "abc1234"));
+            buildResult.Run.BrainEvidence = evidence;
+
+            await callbackContext.Callbacks.RewriteBrainInbox(buildResult.Run, CancellationToken.None);
+
+            writtenInbox.Should().NotBeNull();
+            writtenInbox.Should().Contain("leaked");
+            writtenInbox.Should().NotContain("canary-injected-7f3a");
+            writtenInbox.Should().NotContain("canary-mcp-9c1d");
+        }
+        finally
+        {
+            await buildResult.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task CreatePullRequest_SecretsAreMaskedInThePrBodyThroughCallback()
+    {
+        SetupReporterFactory();
+        var repository = new Mock<IRepositoryProvider>();
+        repository.Setup(r => r.RepositoryFullName).Returns("test/repo");
+        PullRequestInfo? createdPr = null;
+        repository.Setup(r => r.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
+            .ReturnsAsync(Array.Empty<string>());
+        repository.Setup(r => r.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(),
+                It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        repository.Setup(r => r.HasCommitsAheadAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        repository.Setup(r => r.GetFileChangesAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<FileChangeSummary>());
+        repository.Setup(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()))
+            .Callback<PullRequestInfo, CancellationToken>((info, _) => createdPr = info)
+            .ReturnsAsync("https://github.com/org/repo/pull/99");
+        repository.Setup(r => r.BaseBranch).Returns("main");
+        repository.Setup(r => r.FormatCloseReference(It.IsAny<IssueIdentifier>())).Returns("Closes #42");
+
+        var sutBuilder = CreateBuilder();
+        var prJob = CreateTestJob() with
+        {
+            McpServers =
+            [
+                new McpServerConfig
+                {
+                    Name = "obs",
+                    Headers = new Dictionary<string, string> { ["Authorization"] = "Bearer canary-mcp-9c1d" }
+                }
+            ]
+        };
+        var pipelineConfig = new PipelineConfiguration();
+        var orchestratorProxy = new OrchestratorProxy(_connection, "job-123");
+        orchestratorProxy.SetSecretsToMask(new Dictionary<string, string> { ["API_TOKEN"] = "canary-injected-7f3a" });
+
+        var buildResult = await sutBuilder.Build(
+            prJob, pipelineConfig, repository.Object, Mock.Of<IAgentProvider>(), null, null,
+            orchestratorProxy, _connection, _batcher, null, CancellationToken.None);
+
+        try
+        {
+            buildResult.Run.BranchName = "agent/test-1";
+            buildResult.Run.WorkspacePath = "/tmp/workspace";
+            buildResult.Run.AcceptanceCriteriaReport = new AcceptanceCriteriaReport
+            {
+                Summary = "ok",
+                Criteria =
+                [
+                    new CriterionResult
+                    {
+                        Criterion = "Read canary-injected-7f3a and canary-mcp-9c1d",
+                        Status = CriterionStatus.Compliant,
+                        Evidence = "canary-injected-7f3a and canary-mcp-9c1d found"
+                    }
+                ]
+            };
+
+            var callbackContext = sutBuilder.CreateStepContext(
+                buildResult.ExecutionContext, buildResult.Reporter, CancellationToken.None);
+
+            await callbackContext.Callbacks.CreatePullRequest(buildResult.Run, isDraft: true, CancellationToken.None);
+
+            createdPr.Should().NotBeNull();
+            createdPr!.Body.Should().NotContain("canary-injected-7f3a");
+            createdPr.Body.Should().NotContain("canary-mcp-9c1d");
+            createdPr.Body.Should().Contain("***");
+        }
+        finally
+        {
+            await buildResult.DisposeAsync();
+        }
+    }
+
     private sealed class NoOpHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
