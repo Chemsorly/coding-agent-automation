@@ -1,3 +1,4 @@
+@implements IDisposable
 @inject ILogger<FirstRunBanner> Logger
 @inject IUiSettingsClient Settings
 @inject NavigationManager Navigation
@@ -21,8 +22,34 @@
 
     protected override async Task OnInitializedAsync()
     {
+        Navigation.LocationChanged += OnLocationChanged;
         await EvaluateAsync();
     }
+
+    // NOTE [WARNING]: OnLocationChanged starts a new uncoordinated EvaluateAsync for every
+    // navigation via fire-and-forget InvokeAsync, so evaluations can overlap and complete out
+    // of order; for example, a navigation-triggered GET (returning HasEnabledTemplates=true or
+    // a transient failure) still in flight when the user clicks Dismiss can complete after
+    // DismissAsync's own EvaluateAsync and overwrite _dismissed/_show with stale values,
+    // re-showing a dismissed banner or hiding an active one until the next navigation.
+    // NOTE [WARNING]: The handler discards the Task returned by InvokeAsync
+    // (`_ = InvokeAsync(...)`), so exceptions fault an unobserved task. In particular, if the
+    // component is disposed while a navigation-triggered EvaluateAsync is in flight, the
+    // continuation calls StateHasChanged() on the disposed component and throws
+    // ObjectDisposedException. Any exception from EvaluateAsync outside the three caught types
+    // is likewise lost instead of reaching Blazor's error handling.
+    // The banner lives in the persistent layout, so it must re-decide on every in-app navigation (route and template state change).
+    private void OnLocationChanged(object? sender, LocationChangedEventArgs e)
+    {
+        if (_dismissed) return;
+        _ = InvokeAsync(async () =>
+        {
+            await EvaluateAsync();
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose() => Navigation.LocationChanged -= OnLocationChanged;
 
     private async Task EvaluateAsync()
     {

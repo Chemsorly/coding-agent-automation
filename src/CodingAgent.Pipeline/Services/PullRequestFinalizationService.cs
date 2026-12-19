@@ -18,6 +18,7 @@ public sealed class PullRequestFinalizationService
     private readonly Serilog.ILogger _logger;
     private const int GuardHeadAttempts = 6;
     private static readonly TimeSpan GuardHeadDelay = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan MarkReadyRetryDelay = TimeSpan.FromSeconds(5);
 
     private readonly Func<IRepositoryProvider, int, CancellationToken, Task<PullRequestChangedFiles?>> _getChangedFiles;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
@@ -376,6 +377,21 @@ public sealed class PullRequestFinalizationService
             // "when (ex is not OperationCanceledException)" filter correctly excludes both. This is the
             // intended behavior matching all other UpdatePullRequestAsync guards in this file.
             await repoProvider.UpdatePullRequestAsync(prNum, null, true, ct);
+            var stillDraft = await IsStillDraftAsync(run, prNum, repoProvider, ct);
+            if (stillDraft)
+            {
+                await _delay(MarkReadyRetryDelay, ct);
+                await repoProvider.UpdatePullRequestAsync(prNum, null, true, ct);
+                stillDraft = await IsStillDraftAsync(run, prNum, repoProvider, ct);
+            }
+
+            if (stillDraft)
+            {
+                emitOutputLine($"⚠️ PR #{run.PullRequestNumber} is still a draft after marking it ready for review — mark it ready by hand");
+                _logger.Warning("Pipeline {RunId} PR {PrNumber} is still a draft after two mark-ready attempts", run.RunId, run.PullRequestNumber);
+                return;
+            }
+
             emitOutputLine($"✅ PR #{run.PullRequestNumber} marked ready for review");
             // Record the mark-ready timestamp so post-PR CI polling can use it as the
             // notBefore anchor (filters out push-event CI runs that completed before
@@ -394,6 +410,21 @@ public sealed class PullRequestFinalizationService
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.Warning(ex, "Pipeline {RunId} failed to mark PR ready for review, continuing", run.RunId);
+        }
+    }
+
+    private async Task<bool> IsStillDraftAsync(
+        PipelineRun run, int prNum, IRepositoryProvider repoProvider, CancellationToken ct)
+    {
+        try
+        {
+            var updatedPr = await repoProvider.GetOpenPullRequestAsync(prNum, ct);
+            return updatedPr?.IsDraft == true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.Warning(ex, "Pipeline {RunId} could not read back PR {PrNumber} after mark-ready", run.RunId, run.PullRequestNumber);
+            return false;
         }
     }
 
