@@ -189,7 +189,7 @@ Every profile uses one agent credential, derived from its job template's tool an
 | OpenCode | OpenCode profiles |
 
 A credential is **paused** when an agent reports that its quota is used up or its login was rejected (the pause lasts
-until the reset time the provider names, or until resumed), or when an operator pauses it. OpenCode names a reset time only in some quota messages (for example "Your limit resets at 2026-12-17T10:06:25Z"); without one the pause lasts until a person resumes it. The run that hit the limit
+until the reset time the provider names, or until resumed), or when an operator pauses it. OpenCode names a reset time only in some quota messages (for example "Your limit resets at 2026-12-17T10:06:25Z"); without one the pause lasts until a person resumes it. Kiro names no reset time, so its quota pause ends at 00:00 UTC on the 1st of the next month, when Kiro's monthly credits renew. The run that hit the limit
 ends, its issue goes back to its queue label (`agent:next` for implementation, on the pull request for a review; `agent:epic` or
 `agent:epic-approved` for the two decomposition phases, `agent:triage` for a triage; a consolidation has no label), and
 the same work is queued again as a new work item that waits for the credential; no draft PR is opened. While the
@@ -213,8 +213,8 @@ leaves room for the runs still going and for using the subscription by hand.
 | 5-hour | 75 % | a run uses about 5–15 % of the window; 25 points leave room for 3–4 runs still going |
 | 7-day | 90 % | a run uses 1–2 %; a pause lasts until the weekly reset. Also applies to the per-model weekly windows (`seven_day_opus`) |
 
-Admins set the thresholds in Settings → Agents → Credentials (0 switches one off); the card shows the last reading per
-window. Saving applies the new thresholds to the last readings at once: a `usage_threshold` pause they no longer
+Admins set the thresholds in Settings → Agents → Credentials (0 switches one off); the card's **Usage** column shows the
+window closest to its threshold; hover or click shows every window and the time of the last reading. Saving applies the new thresholds to the last readings at once: a `usage_threshold` pause they no longer
 justify ends, and a window now over its threshold pauses. Claude Code reports a reading with each model request, so a
 long agent call that crosses a threshold is seen while it runs. Resuming the credential while a window is over its threshold lets that window through until it resets, so the
 resume sticks; the threshold applies again from the next window. Pipeline runs, consolidation runs and chats all

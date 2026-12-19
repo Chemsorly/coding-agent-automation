@@ -274,8 +274,11 @@ public sealed class CredentialPauseComponentTests : BunitContext
 
         var cut = Render<AgentCredentialsCard>();
 
-        cut.Find("[data-testid=credential-usage-claude-subscription]").TextContent
-            .Should().Contain("5-hour window 42 % (pause at 75 %)").And.Contain("7-day window 17 % (threshold off)");
+        var badge = cut.Find("[data-testid=credential-row-claude-subscription] [data-testid=credential-usage-badge]");
+        badge.QuerySelector("summary")!.TextContent
+            .Should().Contain("5h").And.Contain("42 %");
+        badge.QuerySelector(".credential-usage-panel")!.TextContent
+            .Should().Contain("5-hour window 42 % · threshold 75 %").And.Contain("7-day window 17 % · threshold off");
         cut.FindAll("[data-testid=usage-thresholds]").Should().BeEmpty("only admins in Settings set the thresholds");
     }
 

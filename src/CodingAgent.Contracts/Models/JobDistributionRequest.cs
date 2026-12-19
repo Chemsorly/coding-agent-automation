@@ -106,6 +106,16 @@ public record JobDistributionRequest
     /// <summary>Resolved agent provider config ID from the agent profile.</summary>
     public string? AgentProviderConfigId { get; init; }
 
+    /// <summary>
+    /// Spec 061 DD6: the agent config of the row's fallback when it can take over inside the pod. Set at delivery time
+    /// by the assignment enricher; never part of the stored payload (WorkItemEntityBuilder.BuildMinimalPayload does not
+    /// copy it) and never in <see cref="ProviderConfigs"/>.
+    /// </summary>
+    public ProviderConfig? FallbackAgentConfig { get; init; }
+
+    /// <summary>Spec 061 DD6: the credential of <see cref="FallbackAgentConfig"/>; null when there is none.</summary>
+    public string? FallbackCredential { get; init; }
+
     /// <summary>Quality gate configurations applicable to this work item.</summary>
     public IReadOnlyList<QualityGateConfiguration>? QualityGateConfigs { get; init; }
 

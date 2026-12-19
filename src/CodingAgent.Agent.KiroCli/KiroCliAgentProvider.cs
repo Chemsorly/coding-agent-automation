@@ -104,6 +104,9 @@ public partial class KiroCliAgentProvider : IAgentProvider
     /// <summary>Where kiro-cli writes its session files, read for the context peak; tests replace it.</summary>
     internal string SessionsDirectory { get; init; } = KiroSessionContext.SessionsDirectory();
 
+    /// <summary>The current time; tests replace it.</summary>
+    internal TimeProvider Time { get; init; } = TimeProvider.System;
+
     /// <summary>
     /// The context peak and window of the call that started at <paramref name="since"/>, from kiro-cli's session
     /// files; null when they do not say (no file, another format, the server sent no share, or parallel calls
@@ -146,6 +149,17 @@ public partial class KiroCliAgentProvider : IAgentProvider
             AgentName = IsNoAgentChosen(agentName) ? null : agentName!.Trim(),
             Effort = ToKiroEffort(effort)
         };
+
+    /// <summary>
+    /// When Kiro's quota resets: 00:00 UTC on the 1st of the UTC month after <paramref name="now"/>.
+    /// Kiro bills by calendar month; plan credits reset at 00:00 UTC on the 1st
+    /// (<see href="https://kiro.dev/docs/billing/related-questions/">Kiro billing</see>).
+    /// </summary>
+    internal static DateTimeOffset NextMonthlyReset(DateTimeOffset now)
+    {
+        var utc = now.ToUniversalTime();
+        return new DateTimeOffset(utc.Year, utc.Month, 1, 0, 0, 0, TimeSpan.Zero).AddMonths(1);
+    }
 
     /// <summary>
     /// Whether an agent name setting means "the CLI's own agent". The provider form pre-filled
@@ -286,7 +300,7 @@ public partial class KiroCliAgentProvider : IAgentProvider
                             OutputLines = outputLines.AsReadOnly(),
                             ErrorCategory = ToErrorCategory(orchestrator),
                             ProviderFailure = orchestrator.LastRunQuotaExhausted is { } quotaLine
-                                ? new AgentProviderFailure(AgentProviderFailure.QuotaExhausted, null, quotaLine)
+                                ? new AgentProviderFailure(AgentProviderFailure.QuotaExhausted, NextMonthlyReset(Time.GetUtcNow()), quotaLine)
                                 : null,
                             ToolCalls = ToToolCalls(orchestrator.LastRunToolCalls),
                             UsageDetails = ReadContextUsage(normalizedPath, resumeSessionId, callStart)

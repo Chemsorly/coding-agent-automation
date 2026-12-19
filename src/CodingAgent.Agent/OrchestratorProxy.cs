@@ -88,6 +88,9 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         _secretsToMask = secrets;
     }
 
+    /// <summary>The secrets set by <see cref="SetSecretsToMask"/>; empty until the run's environment setup ran.</summary>
+    public IReadOnlyCollection<KeyValuePair<string, string>> SecretsToMask => _secretsToMask;
+
     private string MaskSecrets(string text) => SecretMasker.Mask(text, _secretsToMask);
 
     /// <summary>

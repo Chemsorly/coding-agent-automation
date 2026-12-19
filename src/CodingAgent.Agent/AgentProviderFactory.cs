@@ -8,6 +8,7 @@ using CodingAgent.Infrastructure.GitLab;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 
 namespace CodingAgent.Agent;
 
@@ -145,12 +146,12 @@ public sealed class AgentProviderFactory : IProviderFactory
 
     private KiroCliAgentProvider CreateKiroCliAgentProvider(ProviderConfig config)
     {
-        var model = config.Settings.GetValueOrDefault(ProviderSettingKeys.Model);
+        var model = ProviderConfigRoute.ModelOf(config);
         var executablePath = ResolveCliPath(AgentDefaults.EnvKiroCliPath, AgentDefaults.KiroCliPath);
         var agentName = config.Settings.GetValueOrDefault(ProviderSettingKeys.AgentName);
-        var effort = AgentEffortLevelExtensions.ParseEffort(config.Settings.GetValueOrDefault(ProviderSettingKeys.Effort));
-        var lightModel = LightModelOf(config);
-        var lightEffort = LightEffortOf(config);
+        var effort = ProviderConfigRoute.EffortOf(config);
+        var lightModel = ProviderConfigRoute.LightModelOf(config);
+        var lightEffort = ProviderConfigRoute.LightEffortOf(config);
 
         // The injected orchestrator runs the default CLI path with no model, effort or agent flags. A
         // provider that sets any of them gets its own orchestrator, so every run, shared or isolated,
@@ -163,23 +164,6 @@ public sealed class AgentProviderFactory : IProviderFactory
         return new KiroCliAgentProvider(orchestrator, Serilog.Log.Logger, model, executablePath, effort, agentName, lightModel, lightEffort);
     }
 
-    /// <summary>The route's light model; blank means the route has none.</summary>
-    private static string? LightModelOf(ProviderConfig config)
-    {
-        var value = config.Settings.GetValueOrDefault(ProviderSettingKeys.LightModel);
-        return string.IsNullOrWhiteSpace(value) ? null : value;
-    }
-
-    /// <summary>
-    /// The route's light effort; blank means the route has none, which differs from <c>auto</c>: that is the tool's
-    /// own default, and a call that applies the light tier then runs with it instead of the route's effort.
-    /// </summary>
-    private static AgentEffortLevel? LightEffortOf(ProviderConfig config)
-    {
-        var value = config.Settings.GetValueOrDefault(ProviderSettingKeys.LightEffort);
-        return string.IsNullOrWhiteSpace(value) ? null : AgentEffortLevelExtensions.ParseEffort(value);
-    }
-
     /// <summary>
     /// Builds a <see cref="ClaudeCodeAgentProvider"/>. The executable path comes from
     /// <c>CLAUDE_CLI_PATH</c> when set, otherwise the image default. Credentials come from the pod environment.
@@ -190,13 +174,13 @@ public sealed class AgentProviderFactory : IProviderFactory
 
         return new ClaudeCodeAgentProvider(
             Serilog.Log.Logger,
-            config.Settings.GetValueOrDefault(ProviderSettingKeys.Model),
+            ProviderConfigRoute.ModelOf(config),
             executablePath,
-            AgentEffortLevelExtensions.ParseEffort(config.Settings.GetValueOrDefault(ProviderSettingKeys.Effort)),
+            ProviderConfigRoute.EffortOf(config),
             config.Settings.GetValueOrDefault(ProviderSettingKeys.AuthMode),
             config.Settings.GetValueOrDefault(ProviderSettingKeys.McpConfigPath),
-            LightModelOf(config),
-            LightEffortOf(config));
+            ProviderConfigRoute.LightModelOf(config),
+            ProviderConfigRoute.LightEffortOf(config));
     }
 
     /// <summary>
@@ -234,10 +218,10 @@ public sealed class AgentProviderFactory : IProviderFactory
             throw new InvalidOperationException("OPENCODE_SERVER_PASSWORD not set.");
         }
 
-        var model = config.Settings.GetValueOrDefault(ProviderSettingKeys.Model);
+        var model = ProviderConfigRoute.ModelOf(config);
         // A configured Base URL overrides the client's address (OPENCODE_BASE_URL or the default).
         // The effort is the model's variant name, passed as-is (not an AgentEffortLevel: OpenCode names its own).
-        return new OpenCodeAgentProvider(_httpClientFactory, Serilog.Log.Logger, model, configuredBaseUrl, LightModelOf(config),
+        return new OpenCodeAgentProvider(_httpClientFactory, Serilog.Log.Logger, model, configuredBaseUrl, ProviderConfigRoute.LightModelOf(config),
             config.Settings.GetValueOrDefault(ProviderSettingKeys.Effort),
             config.Settings.GetValueOrDefault(ProviderSettingKeys.LightEffort));
     }
