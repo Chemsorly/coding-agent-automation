@@ -142,7 +142,10 @@ public class AgentRoutingSerializationTests
     {
         var template = new PipelineJobTemplate
         {
-            Id = "t", Name = "api", IssueProviderId = "ip", RepoProviderId = "rp",
+            Id = "t",
+            Name = "api",
+            IssueProviderId = "ip",
+            RepoProviderId = "rp",
             AgentRoutes = new Dictionary<WorkItemTaskType, AgentRoute>
             {
                 [WorkItemTaskType.Implementation] =
@@ -185,7 +188,10 @@ public class AgentRoutingSerializationTests
     {
         var template = new PipelineJobTemplate
         {
-            Id = "t", Name = "api", IssueProviderId = "ip", RepoProviderId = "rp",
+            Id = "t",
+            Name = "api",
+            IssueProviderId = "ip",
+            RepoProviderId = "rp",
             AgentRoutes = new Dictionary<WorkItemTaskType, AgentRoute>
             {
                 [WorkItemTaskType.Implementation] = AgentRoutingTestData.Route("profile-claude", "opus", "high"),
