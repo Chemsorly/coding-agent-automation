@@ -46,6 +46,12 @@ public class SettingsPageComponentTests : BunitContext
         settings.Setup(s => s.GetAgentCapacityAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new CodingAgent.Contracts.Ui.UiAgentCapacityPage(
             new CodingAgent.Contracts.Ui.UiAgentCapacityRow(null, "", 0, 0, 0, 0, null, null), [], 0, 0, true));
         Services.AddSingleton(settings.Object);
+        // Spec 059: the Notifications section.
+        var notificationClient = new Mock<CodingAgent.Web.Ui.IUiNotificationClient>();
+        notificationClient.Setup(c => c.GetSettingsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
+            new CodingAgent.Contracts.Ui.UiNotificationSettings(null, [], new Dictionary<string, CodingAgent.Contracts.Notifications.NotificationTemplate>()));
+        Services.AddSingleton(notificationClient.Object);
+        Services.AddSingleton(TimeProvider.System);
         Services.AddScoped<NotificationService>();
         Services.AddTestAccess(); // spec 056: the credential banner and card read CurrentAccess and IAccessGuard
         Services.AddNoCredentials();
