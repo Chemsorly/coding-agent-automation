@@ -376,6 +376,76 @@ Spec 049: render-time validation of the auth values (the web host validates them
 {{- end }}
 
 {{/*
+Spec 059: render-time validation of web.publicUrl and notifications.destinations. The API checks each
+destination's URL again at startup; the chart cannot, because the URL is in a Secret.
+*/}}
+{{- define "coding-agent-automation.validateNotifications" -}}
+{{- $publicUrl := toString ((.Values.web | default dict).publicUrl | default "") -}}
+{{- if and $publicUrl (not (regexMatch "^https?://[^/?#]+" $publicUrl)) }}
+  {{- fail (printf "web.publicUrl '%s' is not an http(s) URL. Set the cockpit's public address, for example https://caa.example.com, or leave it empty." $publicUrl) }}
+{{- end }}
+{{- $known := list "run.failed" "run.needs_refinement" "run.pr_ready" "plan.ready" "triage.needs_you" "credential.paused" "credential.resumed" -}}
+{{- $names := dict -}}
+{{- range $i, $d := ((.Values.notifications | default dict).destinations | default list) }}
+  {{- $name := toString ($d.name | default "") -}}
+  {{- if not (regexMatch "^[a-z0-9][a-z0-9-]{0,39}$" $name) }}
+    {{- fail (printf "notifications.destinations[%d]: name '%s' is invalid. Use 1 to 40 characters: lowercase letters, digits and '-', starting with a letter or digit." $i $name) }}
+  {{- end }}
+  {{- if hasKey $names $name }}
+    {{- fail (printf "notifications.destinations[%d]: the name '%s' is used twice. Each destination needs its own name." $i $name) }}
+  {{- end }}
+  {{- $_ := set $names $name true }}
+  {{- $type := toString ($d.type | default "") }}
+  {{- if not (has $type (list "teams" "discord")) }}
+    {{- fail (printf "notifications.destinations[%d] (%s): type '%s' is unknown. Use teams or discord." $i $name $type) }}
+  {{- end }}
+  {{- if not $d.existingSecret }}
+    {{- fail (printf "notifications.destinations[%d] (%s): existingSecret is empty. Create a Secret that holds the webhook URL and name it here." $i $name) }}
+  {{- end }}
+  {{- $events := $d.events | default list }}
+  {{- if not (kindIs "slice" $events) }}
+    {{- fail (printf "notifications.destinations[%d] (%s): events must be a list, for example [run.failed, credential.paused]." $i $name) }}
+  {{- end }}
+  {{- range $e := $events }}
+    {{- if not (has (toString $e) $known) }}
+      {{- fail (printf "notifications.destinations[%d] (%s): event '%s' is unknown. Known events: %s." $i $name (toString $e) (join ", " $known)) }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+Spec 059: notification settings for the Pipeline API pods only. WebUI__PublicUrl (when web.publicUrl is set) is
+the cockpit address for "Open run" / "Open triage" links; each notifications.destinations entry becomes
+Notifications__Destinations__<i>__* with the webhook URL from its Secret. Web, Scheduler and Job Controller pods
+never get these.
+
+Usage (inside an env: list, indented to 12):
+  {{- include "coding-agent-automation.notificationsEnv" . | nindent 12 }}
+*/}}
+{{- define "coding-agent-automation.notificationsEnv" -}}
+{{- with (.Values.web | default dict).publicUrl }}
+- name: WebUI__PublicUrl
+  value: {{ . | quote }}
+{{- end }}
+{{- range $i, $d := ((.Values.notifications | default dict).destinations | default list) }}
+- name: Notifications__Destinations__{{ $i }}__Name
+  value: {{ $d.name | quote }}
+- name: Notifications__Destinations__{{ $i }}__Type
+  value: {{ $d.type | quote }}
+- name: Notifications__Destinations__{{ $i }}__Url
+  valueFrom:
+    secretKeyRef:
+      name: {{ $d.existingSecret | quote }}
+      key: {{ $d.secretKey | default "url" | quote }}
+{{- range $j, $e := ($d.events | default list) }}
+- name: Notifications__Destinations__{{ $i }}__Events__{{ $j }}
+  value: {{ $e | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
 Where agent pods may send telemetry inside the cluster, as JSON: {"namespace":"<ns>","port":<port>},
 or {} when no rule can be derived. Parsed with regexFind, not the built-in URL parser: the built-in
 parser fails the render on a malformed URL, and a typo in otel.endpoint must not stop an upgrade.
