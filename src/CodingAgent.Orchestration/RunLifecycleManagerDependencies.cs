@@ -15,4 +15,5 @@ public sealed record RunLifecycleManagerDependencies(
     ILabelService LabelService,
     Serilog.ILogger Logger,
     IJobCleanupStrategy? JobCleanup = null,
-    IWorkItemFallbackTransitionService? WorkItemFallbackTransition = null);
+    IWorkItemFallbackTransitionService? WorkItemFallbackTransition = null,
+    INotificationPublisher? Notifications = null);

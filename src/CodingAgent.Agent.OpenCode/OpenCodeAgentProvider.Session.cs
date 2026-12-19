@@ -59,9 +59,10 @@ public sealed partial class OpenCodeAgentProvider
     /// </summary>
     private async Task<OpenCodeModelRef?> ResolveModelAsync(AgentRequest request, string workspacePath, CancellationToken ct)
     {
+        var route = _route;
         var light = request.AppliesLightTier;
-        var variant = light && _lightEffort is not null ? OpenCodeModelRef.VariantOf(_lightEffort) : _variant;
-        var model = OpenCodeModelRef.Parse(light && _lightModel is not null ? _lightModel : _model, variant);
+        var variant = light && route.LightEffort is not null ? OpenCodeModelRef.VariantOf(route.LightEffort) : route.Variant;
+        var model = OpenCodeModelRef.Parse(light && route.LightModel is not null ? route.LightModel : route.Model, variant);
         if (model is not null || variant is null)
             return model;
 

@@ -27,4 +27,5 @@ public sealed record AgentJobLifecycleServiceDependencies(
     IHostApplicationLifetime AppLifetime,
     IFeedbackCommentOutbox Outbox,
     ILogger Logger,
-    IProviderFailureHandler? ProviderFailures = null);
+    IProviderFailureHandler? ProviderFailures = null,
+    INotificationPublisher? Notifications = null);

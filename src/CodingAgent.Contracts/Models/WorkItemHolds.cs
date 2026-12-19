@@ -104,6 +104,18 @@ public static class HoldTexts
     }
 
     /// <summary>
+    /// Spec 061 req 3.2: the text of an item whose credential and fallback credential are both paused, for example
+    /// "Claude subscription paused — quota used up, since … (until …); fallback Claude API key paused — paused by an
+    /// operator, since …". Cut to MaxLength.
+    /// </summary>
+    public static string CredentialPausedWithFallback(AgentCredentialPause main, AgentCredentialPause fallback)
+    {
+        ArgumentNullException.ThrowIfNull(main);
+        ArgumentNullException.ThrowIfNull(fallback);
+        return Cut($"{CredentialPaused(main)}; fallback {CredentialPaused(fallback)}");
+    }
+
+    /// <summary>
     /// The text of an item held by a spec 057 limit, for example "4 of 4 agents are running for dotnet,kiro (limit set
     /// in Settings)".
     /// </summary>

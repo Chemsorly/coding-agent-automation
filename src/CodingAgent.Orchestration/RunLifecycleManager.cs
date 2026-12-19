@@ -6,6 +6,7 @@ using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Services.Notifications;
 using Serilog;
 using ILogger = Serilog.ILogger;
 
@@ -29,6 +30,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
     private readonly ILabelService _labelService;
     private readonly ILogger _logger;
     private readonly IJobCleanupStrategy? _jobCleanup;
+    private readonly INotificationPublisher? _notifications;
 
     public RunLifecycleManager(
         RunLifecycleManagerDependencies deps)
@@ -47,6 +49,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
         _labelService = deps.LabelService;
         _logger = deps.Logger;
         _jobCleanup = deps.JobCleanup;
+        _notifications = deps.Notifications;
     }
 
     /// <inheritdoc />
@@ -417,6 +420,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
     /// <list type="number">
     ///   <item>Persist run to history (try/catch — downstream cleanup always runs)</item>
     ///   <item>Swap the issue/PR label to the computed terminal label (skipped when <paramref name="targetLabel"/> is null)</item>
+    ///   <item>Publish the run's notification (spec 059; never throws)</item>
     /// </list>
     /// This is the single canonical location for the history-persist → label-swap ordering that was
     /// previously duplicated across <c>FailRunAsync</c>, <c>CancelRunAsync</c>, and
@@ -444,6 +448,30 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
             // exception swallowed). The bool is intentionally discarded here — this is fire-and-forget.
             // If diagnostics on swap failures are ever needed, capture and log the result.
             await _labelService.TrySwapLabelAsync(run, targetLabel, _logger, "RunLifecycleManager", ct);
+        }
+
+        // Step 3: Notify (spec 059). Only the replica that won the RemoveRun claim gets here, so each run
+        // publishes at most once. The outcome is the one the history row stores (CurrentStep is terminal here).
+        PublishRunNotification(run);
+    }
+
+    /// <summary>
+    /// Spec 059 DD1: hands the run's notification to the publisher, if its outcome has one. Never throws: a failed
+    /// publish must not fail the terminal transition.
+    /// </summary>
+    private void PublishRunNotification(PipelineRun run)
+    {
+        if (_notifications is null)
+            return;
+        try
+        {
+            var occurredAt = run.CompletedAtOffset ?? DateTimeOffset.UtcNow;
+            if (NotificationEventFactory.ForRun(run, run.ResolveTerminalOutcome(), occurredAt) is { } notification)
+                _notifications.Publish(notification);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning(ex, "RunTerminalCleanupAsync: notification for run {RunId} not published", run.RunId);
         }
     }
 

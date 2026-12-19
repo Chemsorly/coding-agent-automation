@@ -56,7 +56,7 @@ internal sealed record ClaudeExitTimings(TimeSpan ResultExitGrace, TimeSpan Stop
 /// (<c>~/.claude/rules/</c>), which the CLI loads in every project, outside the workspace.</item>
 /// </list>
 /// </remarks>
-public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
+public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits, ISwitchableAgentProvider
 {
     internal const string ProviderTag = "claude";
 
@@ -67,13 +67,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
     private static readonly TimeSpan ValidateTimeout = TimeSpan.FromSeconds(30);
 
     private readonly ILogger _logger;
-    private readonly string? _model;
-    private readonly AgentEffortLevel _effort;
-    private readonly string? _lightModel;
-    private readonly AgentEffortLevel? _lightEffort;
-    private readonly string _executablePath;
-    private readonly string _authMode;
-    private readonly string _mcpConfigPath;
+    private volatile ClaudeCodeSettings _settings;
     private readonly IClaudeProcessLauncher _launcher;
     private readonly Func<string, string?> _getEnvironmentVariable;
     private readonly ClaudeExitTimings _timings;
@@ -106,40 +100,60 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentException.ThrowIfNullOrWhiteSpace(settings.ExecutablePath);
         _logger = logger ?? Log.Logger;
-        _model = settings.Model;
-        _effort = settings.Effort;
-        _lightModel = settings.LightModel;
-        _lightEffort = settings.LightEffort;
-        _executablePath = settings.ExecutablePath;
-        _authMode = ClaudeCodeAuthModes.Normalize(settings.AuthMode);
-        _mcpConfigPath = string.IsNullOrWhiteSpace(settings.McpConfigPath)
-            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "pipeline-mcp.json")
-            : settings.McpConfigPath;
+        _settings = Normalize(settings);
         _launcher = launcher ?? SystemClaudeProcessLauncher.Instance;
         _getEnvironmentVariable = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
         _timings = timings ?? ClaudeExitTimings.Default;
     }
 
+    private static ClaudeCodeSettings Normalize(ClaudeCodeSettings settings) => settings with
+    {
+        AuthMode = ClaudeCodeAuthModes.Normalize(settings.AuthMode),
+        McpConfigPath = string.IsNullOrWhiteSpace(settings.McpConfigPath)
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "pipeline-mcp.json")
+            : settings.McpConfigPath
+    };
+
+    /// <summary>
+    /// Spec 061 DD8: continues on <paramref name="fallback"/>'s model, effort, credential and light tier. The executable,
+    /// the MCP config, the sessions and the usage totals stay, so a resumed call continues the run's session under the
+    /// new credential and reports only its own usage.
+    /// </summary>
+    public void SwitchTo(ProviderConfig fallback)
+    {
+        ArgumentNullException.ThrowIfNull(fallback);
+        var current = _settings;
+        _settings = Normalize(current with
+        {
+            Model = ProviderConfigRoute.ModelOf(fallback),
+            Effort = ProviderConfigRoute.EffortOf(fallback),
+            AuthMode = fallback.Settings.GetValueOrDefault(ProviderSettingKeys.AuthMode),
+            LightModel = ProviderConfigRoute.LightModelOf(fallback),
+            LightEffort = ProviderConfigRoute.LightEffortOf(fallback),
+        });
+        _logger.Information("Claude Code switched to model {Model} with auth mode {AuthMode}", _settings.Model, _settings.AuthMode);
+    }
+
     public AgentProviderType ProviderType => AgentProviderType.ClaudeCode;
 
     /// <inheritdoc />
-    public string? Model => _model;
+    public string? Model => _settings.Model;
 
     /// <summary>The effort level passed to the CLI with <c>--effort</c>.</summary>
-    public AgentEffortLevel Effort => _effort;
+    public AgentEffortLevel Effort => _settings.Effort;
 
     /// <inheritdoc />
-    public string? LightModel => _lightModel;
+    public string? LightModel => _settings.LightModel;
 
     /// <summary>The effort of a call that applies the light tier; null when the route sets none.</summary>
-    public AgentEffortLevel? LightEffort => _lightEffort;
+    public AgentEffortLevel? LightEffort => _settings.LightEffort;
 
     /// <summary>The configured credential mode (<see cref="ClaudeCodeAuthModes"/>).</summary>
-    public string AuthMode => _authMode;
+    public string AuthMode => _settings.AuthMode!;
 
     /// <inheritdoc />
     /// <remarks>Passed to the CLI with <c>--mcp-config</c> when the file exists.</remarks>
-    public string McpConfigPath => _mcpConfigPath;
+    public string McpConfigPath => _settings.McpConfigPath!;
 
     /// <inheritdoc />
     public bool SupportsParallelExecution => true;
@@ -175,9 +189,10 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var credential = ClaudeCodeCredentials.Resolve(_authMode, _getEnvironmentVariable);
+        var settings = _settings;
+        var credential = ClaudeCodeCredentials.Resolve(settings.AuthMode, _getEnvironmentVariable);
         if (credential is null)
-            return MissingCredentialResult();
+            return MissingCredentialResult(settings.AuthMode!);
 
         var workspacePath = Path.GetFullPath(request.WorkspacePath);
         var resumeSessionId = _mainSessions.Resolve(request.ResumeSessionId, request.UseResume, workspacePath).ResumeSessionId;
@@ -192,7 +207,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
             onOutputLine?.Invoke(line);
         }
 
-        var startInfo = BuildStartInfo(request, workspacePath, resumeSessionId, credential);
+        var startInfo = BuildStartInfo(request, workspacePath, resumeSessionId, credential, settings);
         var stopwatch = Stopwatch.StartNew();
 
         var exitCode = await TimeoutHelper.ExecuteWithTimeoutAsync(
@@ -227,7 +242,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
         var errorCategory = exitCode == ExitCodes.Success ? AgentErrorCategory.None : state.ClassifyFailure();
 
         LogInvocation(state, exitCode, stopwatch.Elapsed, usage, cost, details, errorCategory);
-        WarnOnSubstitution(RequestedModel(request), state.Model);
+        WarnOnSubstitution(RequestedModel(request, settings), state.Model);
 
         foreach (var (key, category, error) in state.ToolFailures)
         {
@@ -273,13 +288,14 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
     /// </remarks>
     public async Task ValidateAsync(CancellationToken ct)
     {
-        if (ClaudeCodeCredentials.Resolve(_authMode, _getEnvironmentVariable) is null)
+        var settings = _settings;
+        if (ClaudeCodeCredentials.Resolve(settings.AuthMode, _getEnvironmentVariable) is null)
         {
             // Spec 056 DD16: typed, so the provider failure decorator records auth_failed and the credential is paused.
-            _logger.Error("Claude Code auth mode {AuthMode} is selected but its credential is not configured", _authMode);
+            _logger.Error("Claude Code auth mode {AuthMode} is selected but its credential is not configured", settings.AuthMode);
             throw new ProviderCredentialMissingException(
-                _authMode == ClaudeCodeAuthModes.ApiKey ? AgentCredentials.ClaudeApiKey : AgentCredentials.ClaudeSubscription,
-                MissingCredentialMessage());
+                settings.AuthMode == ClaudeCodeAuthModes.ApiKey ? AgentCredentials.ClaudeApiKey : AgentCredentials.ClaudeSubscription,
+                MissingCredentialMessage(settings.AuthMode!));
         }
 
         var startInfo = CreateStartInfo(Environment.CurrentDirectory);
@@ -380,13 +396,14 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
     }
 
     private ProcessStartInfo BuildStartInfo(
-        AgentRequest request, string workspacePath, string? resumeSessionId, ClaudeCredential? credential)
+        AgentRequest request, string workspacePath, string? resumeSessionId, ClaudeCredential? credential,
+        ClaudeCodeSettings settings)
     {
         var startInfo = CreateStartInfo(workspacePath);
-        var mcpConfigPath = File.Exists(_mcpConfigPath) ? _mcpConfigPath : null;
+        var mcpConfigPath = File.Exists(settings.McpConfigPath) ? settings.McpConfigPath : null;
         var light = request.AppliesLightTier;
-        var effectiveEffort = request.EffortOverride ?? (light ? _lightEffort : null) ?? _effort;
-        var effectiveModel = RequestedModel(request);
+        var effectiveEffort = request.EffortOverride ?? (light ? settings.LightEffort : null) ?? settings.Effort;
+        var effectiveModel = RequestedModel(request, settings);
         foreach (var arg in BuildArguments(effectiveModel, effectiveEffort, resumeSessionId, mcpConfigPath))
             startInfo.ArgumentList.Add(arg);
 
@@ -412,7 +429,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
     {
         var startInfo = new ProcessStartInfo
         {
-            FileName = _executablePath,
+            FileName = _settings.ExecutablePath,
             WorkingDirectory = workingDirectory,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
@@ -484,8 +501,8 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.Error(ex, "Failed to start Claude Code CLI at {ExecutablePath}", _executablePath);
-            emit($"Failed to start Claude Code CLI at {_executablePath}: {ex.Message}");
+            _logger.Error(ex, "Failed to start Claude Code CLI at {ExecutablePath}", _settings.ExecutablePath);
+            emit($"Failed to start Claude Code CLI at {_settings.ExecutablePath}: {ex.Message}");
             return ExitCodes.GeneralFailure;
         }
 
@@ -745,8 +762,8 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
     }
 
     /// <summary>The model the call asks for: the light model when the request applies the light tier and one is set.</summary>
-    private string? RequestedModel(AgentRequest request) =>
-        request.AppliesLightTier && _lightModel is not null ? _lightModel : _model;
+    private static string? RequestedModel(AgentRequest request, ClaudeCodeSettings settings) =>
+        request.AppliesLightTier && settings.LightModel is not null ? settings.LightModel : settings.Model;
 
     /// <summary>
     /// Spec 058 req 6.1, F10, DD9: a restricted full model id runs silently as another model; warn when the reported model
@@ -773,7 +790,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
             "api_seconds={ApiSeconds:F1}, web_searches={WebSearches}, start_context={StartContextTokens}, " +
             "peak_context={PeakContextTokens}, end_context={EndContextTokens}, context_window={ContextWindowTokens}, " +
             "error_category={ErrorCategory}",
-            exitCode, state.SessionId, state.Model ?? _model, elapsed.TotalSeconds,
+            exitCode, state.SessionId, state.Model ?? _settings.Model, elapsed.TotalSeconds,
             usage?.InputTokens, usage?.OutputTokens, usage?.ReasoningTokens, usage?.CacheReadTokens,
             usage?.CacheWriteTokens, cost, details?.BillingMode, details?.Turns,
             details?.ApiDurationSeconds, details?.WebSearchRequests, state.StartContextTokens,
@@ -815,10 +832,10 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
         }
     }
 
-    private AgentResult MissingCredentialResult()
+    private AgentResult MissingCredentialResult(string authMode)
     {
-        var message = MissingCredentialMessage();
-        _logger.Error("Claude Code auth mode {AuthMode} is selected but its credential is not configured", _authMode);
+        var message = MissingCredentialMessage(authMode);
+        _logger.Error("Claude Code auth mode {AuthMode} is selected but its credential is not configured", authMode);
         return new AgentResult
         {
             ExitCode = ExitCodes.GeneralFailure,
@@ -827,7 +844,7 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
         };
     }
 
-    private string MissingCredentialMessage() => _authMode == ClaudeCodeAuthModes.ApiKey
+    private string MissingCredentialMessage(string authMode) => authMode == ClaudeCodeAuthModes.ApiKey
         ? $"Claude Code auth mode '{ClaudeCodeAuthModes.ApiKey}' needs an API key: set claude-api-key in the agent Secret " +
           $"({AgentDefaults.EnvClaudeApiKey}) or {ClaudeCodeCredentials.AnthropicApiKey}."
         : $"Claude Code auth mode '{ClaudeCodeAuthModes.Subscription}' needs a subscription token from `claude setup-token`: " +

@@ -1,6 +1,7 @@
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Services.Notifications;
 using Microsoft.AspNetCore.SignalR;
 using ILogger = Serilog.ILogger;
 
@@ -28,8 +29,10 @@ public sealed class HubTriageOperations : IHubTriageOperations
     private readonly IAgentHubFacade _facade;
     private readonly ITriageStore _store;
     private readonly ILogger _logger;
+    private readonly INotificationPublisher? _notifications;
 
-    public HubTriageOperations(IAgentHubFacade facade, ITriageStore store, ILogger logger)
+    public HubTriageOperations(IAgentHubFacade facade, ITriageStore store, ILogger logger,
+        INotificationPublisher? notifications = null)
     {
         ArgumentNullException.ThrowIfNull(facade);
         ArgumentNullException.ThrowIfNull(store);
@@ -37,6 +40,7 @@ public sealed class HubTriageOperations : IHubTriageOperations
         _facade = facade;
         _store = store;
         _logger = logger;
+        _notifications = notifications;
     }
 
     /// <inheritdoc/>
@@ -89,11 +93,32 @@ public sealed class HubTriageOperations : IHubTriageOperations
             _logger.Information(
                 "Recorded triage result for job {JobId} on triage {TriageId}: {Verdict}, {Checks} checks, {Drafts} drafts",
                 jobId.Value, saved.Id, validated.Result.Verdict, validated.Result.Investigated.Count, validated.Result.Drafts.Count);
+            PublishTriageNotification(saved, run?.ProjectName);
         }
         catch (InvalidOperationException ex)
         {
             _logger.Error(ex, "ReportTriageResult failed for job {JobId}", jobId.Value);
             throw new HubException($"The triage of job {jobId.Value} could not be recorded: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Spec 059 DD3: a recorded result that leaves the triage waiting for a person (NeedsReview or NeedsInput) publishes
+    /// triage.needs_you. Never throws, so the InvalidOperationException catch around it cannot misreport a publish
+    /// failure as a failed save.
+    /// </summary>
+    private void PublishTriageNotification(TriageRecord saved, string? projectName)
+    {
+        if (_notifications is null)
+            return;
+        try
+        {
+            if (NotificationEventFactory.ForTriage(saved, projectName, saved.UpdatedAt) is { } notification)
+                _notifications.Publish(notification);
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning(ex, "Triage {TriageId}: notification not published", saved.Id);
         }
     }
 
