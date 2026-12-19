@@ -73,7 +73,7 @@ Implementation runs review their changes before the pull request is opened. PR r
 
 | Setting | Default | Range | Project | Description |
 |---------|---------|-------|---------|-------------|
-| `codeReview.maxIterations` | 2 | 0–5 | ✓ | Review → fix cycles in implementation runs; 0 turns their review step off. PR reviews are not affected |
+| `codeReview.maxIterations` | 2 | 0–5 | ✓ | Review → fix cycles in implementation runs; 0 turns their review step off. PR reviews are not affected. The review of fixes before the PR is off with it. |
 | `codeReview.fixPrompt` | *(empty)* | | ✓ | When set, implementation-run review splits into find-then-fix: this prompt runs only if `[CRITICAL]` findings exist. Empty = single pass |
 | `codeReview.inlineComments.enabled` | true | | ✓ | PR reviews post findings as comments on the changed lines, in addition to the review summary |
 | `codeReview.inlineComments.severityThreshold` | `Warning` | | ✓ | Minimum severity for inline comments; the other findings appear only in the summary |

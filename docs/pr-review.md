@@ -75,7 +75,7 @@ Set `ReviewEnabled: false` to disable PR review for a template, or `Implementati
 
 ## Acceptance Criteria Compliance
 
-The pipeline runs an acceptance criteria compliance check in each code review iteration, in implementation runs and in PR review runs. Where the reviewers run in parallel, it runs next to them; otherwise it runs after the code reviewers of that iteration have finished. A dedicated agent evaluates whether the implementation satisfies the acceptance criteria from the original issue.
+The pipeline runs an acceptance criteria compliance check in each code review iteration, in implementation runs and in PR review runs. Where the reviewers run in parallel, it runs next to them; otherwise it runs after the code reviewers of that iteration have finished. A dedicated agent evaluates whether the implementation satisfies the acceptance criteria from the original issue. In an implementation run, when the quality gate fixes or the cleanup changed code after the code review, the check runs once more in the review of fixes before the PR, and its report replaces the earlier one.
 
 ### How It Works
 
