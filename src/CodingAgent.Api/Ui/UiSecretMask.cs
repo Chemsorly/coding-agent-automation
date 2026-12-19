@@ -1,3 +1,4 @@
+using CodingAgent.Contracts.Notifications;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 
@@ -6,8 +7,8 @@ namespace CodingAgent.Api.Ui;
 /// <summary>
 /// Spec 051 D4: secret values never leave the API on the UI surface, not even for an admin. The
 /// fixed list here covers every project secret, every MCP server env value and header (headers
-/// carry tokens for HTTP servers), every provider secret and the provider credential settings
-/// (<see cref="ProviderSecretSettings"/>). Other values are returned in clear.
+/// carry tokens for HTTP servers), every provider secret, the provider credential settings
+/// (<see cref="ProviderSecretSettings"/>) and every notification destination URL of a project. Other values are returned in clear.
 ///
 /// <para>
 /// Reading replaces each secret value with <see cref="Mask"/>. Writing <see cref="Mask"/> back keeps
@@ -35,6 +36,13 @@ internal static class UiSecretMask
     {
         Secrets = project.Secrets?.ToDictionary(s => s.Key, _ => Mask),
         McpServers = project.McpServers?.Select(Redact).ToList(),
+        Notifications = project.Notifications is null ? null : project.Notifications with
+        {
+            Destinations = (project.Notifications.Destinations ?? [])
+                .Where(d => d is not null)
+                .Select(d => d with { Url = Mask })
+                .ToList(),
+        },
     };
 
     public static AgentProfile Redact(AgentProfile profile) => profile with
@@ -60,8 +68,40 @@ internal static class UiSecretMask
         {
             Secrets = incoming.Secrets is null ? null : RestoreValues(incoming.Secrets, stored?.Secrets, "project secret", errors),
             McpServers = incoming.McpServers?.Select(s => Restore(s, stored?.McpServers, errors)).ToList(),
+            Notifications = RestoreNotifications(incoming.Notifications, stored?.Notifications, errors),
         };
         return errors.Count == 0 ? (restored, null) : (null, string.Join(" ", errors));
+    }
+
+    /// <summary>
+    /// Spec 059 req 3.4: a destination URL sent as the mask keeps the stored URL of the destination with the same Id
+    /// in this project; a mask with no such destination is refused. A request without notifications keeps the stored
+    /// ones (a page of an older release sends none); an empty object removes them.
+    /// </summary>
+    private static ProjectNotifications? RestoreNotifications(
+        ProjectNotifications? incoming, ProjectNotifications? stored, List<string> errors)
+    {
+        if (incoming is null)
+            return stored;
+        var incomingDestinations = incoming.Destinations ?? [];
+        var destinations = new List<NotificationDestination>(incomingDestinations.Count);
+        foreach (var item in incomingDestinations)
+        {
+            var destination = item ?? new NotificationDestination();
+            if (destination.Url != Mask)
+            {
+                destinations.Add(destination);
+                continue;
+            }
+            var match = destination.Id == Guid.Empty
+                ? null
+                : stored?.Destinations?.FirstOrDefault(s => s is not null && s.Id == destination.Id);
+            if (match is null)
+                errors.Add($"Destination '{destination.Name}': the URL must be entered again.");
+            else
+                destinations.Add(destination with { Url = match.Url });
+        }
+        return incoming with { Destinations = destinations };
     }
 
     /// <summary>The profile to store: masked values replaced by the stored ones. Null with a reason when a mask has nothing behind it.</summary>
