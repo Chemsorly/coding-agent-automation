@@ -9,7 +9,9 @@ namespace CodingAgent.Infrastructure.UnitTests.Telemetry;
 /// <see cref="PipelineTelemetry.FormatTraceParent"/>.
 /// These methods require an <see cref="ActivityListener"/> to observe spans;
 /// the listener is created and disposed per test class via <see cref="IDisposable"/>.
+/// Runs in the EnvironmentVariables collection because HostTelemetryTests and OtelNoiseFilterTests register process-global listeners on the pipeline source.
 /// </summary>
+[Collection("EnvironmentVariables")]
 public class PipelineTelemetryPropagationTests : IDisposable
 {
     private readonly ActivityListener _listener;
@@ -56,6 +58,7 @@ public class PipelineTelemetryPropagationTests : IDisposable
     {
         // Detach the listener for this test to exercise the no-listener branch.
         _listener.Dispose();
+        PipelineTelemetry.ActivitySource.HasListeners().Should().BeFalse("no other test may listen to the pipeline source while this one runs");
 
         var result = PipelineTelemetry.CaptureTraceContext("Test.Capture");
 

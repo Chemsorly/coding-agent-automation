@@ -857,7 +857,8 @@ public class QualityGateExecutorPostPrCiTests
     {
         var context = BuildContext(
             ciNotStartedMaxRetries: 0,
-            ciNotStartedTimeout: TimeSpan.FromMilliseconds(50),
+            // Real Stopwatch: a tight timeout lets the slow first exception on a busy host end the wait before the second poll.
+            ciNotStartedTimeout: TimeSpan.FromSeconds(30),
             externalCiPollInterval: TimeSpan.Zero);
 
         _mockPipelineProvider

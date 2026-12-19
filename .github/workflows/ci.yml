@@ -98,6 +98,12 @@ jobs:
       - name: Build
         run: dotnet build tests/CodingAgent.Infrastructure.IntegrationTests/ --no-restore --configuration Release --verbosity quiet
 
+      # About ten Testcontainers fixtures start postgres:17-alpine in parallel and each pulls it; Testcontainers
+      # ignores a failed pull and then fails with "No such image" (#4772). One pull up front, with retries,
+      # removes the concurrent pulls and shows a real Docker Hub failure in this step.
+      - name: Pre-pull Postgres image
+        run: for i in 1 2 3; do docker pull --quiet postgres:17-alpine && exit 0; sleep 10; done; exit 1
+
       - name: Run migration integrity tests
         run: dotnet test tests/CodingAgent.Infrastructure.IntegrationTests/ --no-build --configuration Release --verbosity quiet --logger trx --logger "console;verbosity=minimal" --results-directory TestResults --filter "Category=Integration" --collect:"XPlat Code Coverage"
 
