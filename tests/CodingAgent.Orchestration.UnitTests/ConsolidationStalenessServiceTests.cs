@@ -612,6 +612,13 @@ public sealed class ConsolidationStalenessServiceTests
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────
+    // NOTE [WARNING]: CountOpenScanIssuesAsync still has no direct unit test for the
+    // null provider config early-return path. The method shares the provider-lookup
+    // pattern with CountClosedIssuesSinceLastScanAsync but filters for
+    // IsScanIssue == true (not false). The new pagination tests cover (a) scan issues
+    // are counted and (b) non-scan issues are excluded, but (c) null provider config
+    // returns 0 would not be caught because AutoConsolidationServiceTests mocks the
+    // method rather than exercising the real implementation. Add a direct test for (c).
 
     private static PipelineJobTemplate MakeTemplate() => new()
     {
