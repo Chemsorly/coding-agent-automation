@@ -330,6 +330,25 @@
 }
 .cockpit-attention.is-disabled { color: var(--text-faint); background: var(--surface-alt); border-color: var(--border); }
 
+.credential-pill { position: relative; display: inline-block; }
+.credential-pill-summary { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: var(--surface-alt); border: 1px solid var(--ctl-border); color: var(--text-muted); cursor: pointer; list-style: none; }
+.credential-pill-summary::-webkit-details-marker { display: none; }
+.credential-pill-summary.is-near { border-color: var(--warning); }
+.credential-pill-summary.is-paused { color: var(--error); background: var(--error-bg); border-color: var(--error); }
+.credential-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); }
+.credential-dot + .credential-dot { margin-left: -5px; }
+.credential-dot.is-ok { background: var(--success); }
+.credential-dot.is-near { background: var(--warning); }
+.credential-dot.is-paused { background: var(--error); }
+.credential-pill-panel { position: absolute; top: calc(100% + 6px); right: 0; min-width: 320px; z-index: 50; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 24px rgba(15, 19, 32, .12); padding: 6px; display: flex; flex-direction: column; }
+.credential-pill-row { display: flex; justify-content: space-between; gap: 10px; padding: 8px 10px; }
+.credential-pill-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.credential-pill-name { color: var(--text); font-weight: 600; }
+.credential-pill-detail { color: var(--text-muted); font-size: 12px; }
+.credential-pill-panel > a { display: block; padding: 8px 10px; border-radius: 6px; color: var(--accent); font-size: 13px; text-decoration: none; }
+.credential-pill-panel > a:hover { background: var(--bg-hover); }
+.credential-pill-panel .credential-usage-panel { position: static; box-shadow: none; margin-top: 6px; min-width: 0; }
+
 .cockpit-body { flex: 1; overflow: auto; }
 
 /* ---- First-run setup banner (legacy component, restyled for the cockpit) --- */
@@ -906,6 +925,7 @@
     /* Top bar: the count and the project switcher stay, the words around them go (they stay in the DOM) */
     .cockpit-attention { white-space: nowrap; }
     .cockpit-attention-label, .cockpit-user-name { display: none; }
+    .credential-pill-text { display: none; }
     .cockpit-project-switcher { flex: 1 1 auto; }
 
     /* Collapse multi-column grids to single column */
