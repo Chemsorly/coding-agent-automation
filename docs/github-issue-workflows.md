@@ -47,7 +47,7 @@ Only one status label (every `agent:*` label except `agent:generated`) should be
 4. **Pipeline** swaps label to `agent:needs-refinement`
 5. **User** reads the feedback, edits the issue description to address blocking issues
 6. **User** removes `agent:needs-refinement` and re-adds `agent:next`
-7. **Pipeline** detects the re-queue (gate rejection comment is newer than analysis comment), forces a fresh analysis
+7. **Pipeline** detects the re-queue (gate rejection comment is newer than analysis comment), forces a fresh analysis (a refreshed analysis edits the same comment; the comment records when it was last written, and later runs compare against that time)
 
 ## Flow 3: Confidence Gate — Won't Do
 
@@ -70,6 +70,12 @@ Only one status label (every `agent:*` label except `agent:generated`) should be
 Before the pipeline marks a PR ready, it asks the provider which files the PR changes. If one of them configures a quality gate (analyzers, coverage, lint or CI: `sonar-project.properties`, `.editorconfig`, `.github/workflows/` and similar), the PR stays a draft with a section that lists them, so that a person reviews the change. If the list cannot be read completely (an API failure, 3000 or more changed files on GitHub, or more than GitLab reports), the PR also stays a draft, with a section that says so. Mark it ready once you have checked it.
 
 The check runs before the PR description is generated, and again after a post-PR CI retry passes. A ready rework PR converts to draft only when the check finds something. It reads the provider, not the workspace, so it works on any base branch. It covers quality-gate configuration only: other files, such as `CLAUDE.md`, `.mcp.json`, build files and tests, are not part of it.
+
+Mark the PR ready before you queue the issue again for changes: a run closes every open draft agent PR of its issue and starts on a fresh branch (see below).
+
+### When GitHub does not mark the PR ready
+
+If GitHub does not accept the change to ready for review, the pipeline tries once more after 5 seconds. If the PR is still a draft, the run output says so and the PR stays a draft with the issue on agent:done; mark it ready by hand.
 
 ## Flow 5: Pipeline Error
 

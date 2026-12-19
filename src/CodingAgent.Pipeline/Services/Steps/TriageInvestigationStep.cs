@@ -9,20 +9,28 @@ namespace CodingAgent.Pipeline.Services.Steps;
 /// <summary>
 /// The triage investigation: the agent investigates and writes <see cref="AgentWorkspacePaths.TriageResultFilePath"/>;
 /// when <see cref="PipelineConfiguration.TriageReviewEnabled"/>, an isolated reviewer checks it and the agent
-/// refines it; then deterministic validation trims it. The validated result replaces the file, for
-/// <see cref="ReportTriageResultStep"/>.
+/// refines it; then known secrets are masked and deterministic validation trims it. The validated result replaces
+/// the file, for <see cref="ReportTriageResultStep"/>.
 /// </summary>
 public sealed class TriageInvestigationStep : IPipelineStep
 {
     private readonly bool _reportToTracker;
     private readonly IReadOnlyList<string>? _mcpServers;
+    private readonly IReadOnlyDictionary<string, string> _extraSecrets;
 
     /// <param name="reportToTracker">True when the result is posted on a tracker issue.</param>
     /// <param name="mcpServers">The names of the MCP servers configured for the run, named in the prompt.</param>
-    public TriageInvestigationStep(bool reportToTracker, IReadOnlyList<string>? mcpServers = null)
+    /// <param name="extraSecrets">
+    /// Secret values besides the injected project and repository secrets, such as the MCP servers' credentials.
+    /// </param>
+    public TriageInvestigationStep(
+        bool reportToTracker,
+        IReadOnlyList<string>? mcpServers = null,
+        IReadOnlyDictionary<string, string>? extraSecrets = null)
     {
         _reportToTracker = reportToTracker;
         _mcpServers = mcpServers;
+        _extraSecrets = extraSecrets ?? new Dictionary<string, string>();
     }
 
     public string StepName => "TriageInvestigation";
@@ -78,6 +86,8 @@ public sealed class TriageInvestigationStep : IPipelineStep
         }
 
         // 3. Deterministic validation
+        // Mask before the size limits cut the text: a cut secret would no longer match
+        result = TriageSecretMasking.Mask(result, TriageSecretMasking.RunSecrets(_extraSecrets, context.InjectedSecrets));
         var repositories = context.ProjectContext?.Repositories ?? [];
         var executorRepository = repositories.FirstOrDefault(r => r.RepoProviderId == run.RepoProviderConfigId)?.TemplateName;
         var validated = TriageResultValidator.Validate(result, repositories.Select(r => r.TemplateName).ToList(), executorRepository);

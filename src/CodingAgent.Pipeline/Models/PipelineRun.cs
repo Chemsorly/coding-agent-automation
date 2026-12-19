@@ -147,6 +147,12 @@ public sealed partial class PipelineRun
     /// <summary>Total code review iterations configured for this run.</summary>
     public int CodeReviewIterationsTotal { get; set; }
 
+    /// <summary>
+    /// Git tree of the working tree when the code review step ended (implementation runs only); null when the review
+    /// did not run, every reviewer failed, or the snapshot failed. Worker-only, not stored in Redis.
+    /// </summary>
+    public string? ReviewedTreeSha { get; set; }
+
     private int _codeReviewCriticalCount;
     private int _codeReviewWarningCount;
     private int _codeReviewSuggestionCount;
@@ -220,6 +226,12 @@ public sealed partial class PipelineRun
     /// <summary>Repository display name (owner/repo).</summary>
     public string? RepositoryName { get; set; }
 
+    /// <summary>
+    /// The repository's base branch (provider setting <c>baseBranch</c>). Implementation runs diff against
+    /// <c>origin/{BaseBranch}</c>; review runs use <see cref="ReviewPrTargetBranch"/> instead.
+    /// </summary>
+    public string BaseBranch { get; set; } = ProviderSettingKeys.DefaultBaseBranch;
+
     /// <summary>Session ID captured from the code generation agent, used for --resume-id in fix prompts.</summary>
     public string? CodegenSessionId { get; set; }
 
@@ -269,6 +281,23 @@ public sealed partial class PipelineRun
 
     /// <summary>True when every review agent of the last review iteration failed, so no review was produced.</summary>
     public bool CodeReviewAllAgentsFailed { get; set; }
+
+    private AgentResult? _providerAbortResult;
+
+    /// <summary>
+    /// The first agent call of this run that failed because the credential's quota is used up or its login was
+    /// rejected (Spec 056 DD14); null when no call did. Every later call fails the same way, so the run must end
+    /// Failed before its PR is marked ready, and the API then pauses the credential and queues the work again.
+    /// </summary>
+    public AgentResult? ProviderAbortResult => Volatile.Read(ref _providerAbortResult);
+
+    /// <summary>Keeps <paramref name="result"/> when it is the run's first quota or login failure. Thread-safe: review agents run in parallel.</summary>
+    public void RecordProviderAbort(AgentResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (!result.Success && result.ErrorCategory is AgentErrorCategory.ProviderQuotaExhausted or AgentErrorCategory.PermanentAuthFailure)
+            Interlocked.CompareExchange(ref _providerAbortResult, result, null);
+    }
 
     /// <summary>AI-generated summary of what the PR changed (2-3 sentences), or null if generation failed/skipped.</summary>
     public string? CodeReviewChangeSummary { get; set; }

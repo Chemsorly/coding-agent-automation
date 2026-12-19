@@ -4058,4 +4058,141 @@ public class PullRequestFinalizationServiceTests
             Times.Once);
         transitions.Should().ContainInOrder(PipelineStep.ReflectingOnRun, PipelineStep.SyncingBrainRepoPostRun);
     }
+
+    // ── Mark-ready read-back and retry ──
+
+    private async Task<(PipelineRun Run, Mock<IRepositoryProvider> RepoProvider, List<string> Emitted)> RunCleanPostPrAsync(
+        Action<Mock<IRepositoryProvider>> configureRepoProvider,
+        Func<TimeSpan, CancellationToken, Task>? delay = null)
+    {
+        var sut = new PullRequestFinalizationService(
+            _logger.Object,
+            getChangedFiles: ChangedFiles("src/Foo.cs"),
+            delay: delay ?? ((_, _) => Task.CompletedTask));
+        var run = CreateRun();
+        run.PullRequestNumber = "42";
+        var repoProvider = new Mock<IRepositoryProvider>();
+        repoProvider.Setup(r => r.UpdatePullRequestAsync(42, (string?)null, (bool?)true, It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        configureRepoProvider(repoProvider);
+        var emitted = new List<string>();
+        await sut.RunPostPrSequenceAsync(CreatePostPrRequest(run, repoProvider.Object, emitted.Add), CancellationToken.None);
+        return (run, repoProvider, emitted);
+    }
+
+    [Fact]
+    public async Task MarkReady_StillDraftTwice_EmitsWarningAndDoesNotSetPrMarkedReadyAt()
+    {
+        var delayWaits = new List<TimeSpan>();
+        var result = await RunCleanPostPrAsync(
+            repoProvider => repoProvider.Setup(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(MakeDraftPr(42)),
+            (wait, _) => { delayWaits.Add(wait); return Task.CompletedTask; });
+
+        result.RepoProvider.Verify(r => r.UpdatePullRequestAsync(42, (string?)null, (bool?)true, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        delayWaits.Should().ContainSingle().Which.Should().Be(TimeSpan.FromSeconds(5));
+        result.Emitted.Should().Contain(l => l == "⚠️ PR #42 is still a draft after marking it ready for review — mark it ready by hand");
+        result.Emitted.Should().NotContain(l => l.Contains("marked ready for review"));
+        result.Run.PrMarkedReadyAt.Should().BeNull();
+        _logger.Verify(l => l.Warning(
+            It.Is<string>(s => s == "Pipeline {RunId} PR {PrNumber} is still a draft after two mark-ready attempts"),
+            It.Is<string>(s => s == result.Run.RunId),
+            It.Is<string>(s => s == result.Run.PullRequestNumber)), Times.Once);
+    }
+
+    [Fact]
+    public async Task MarkReady_DraftThenReady_RetriesOnceAndSucceeds()
+    {
+        var delayWaits = new List<TimeSpan>();
+        var result = await RunCleanPostPrAsync(
+            repoProvider => repoProvider.SetupSequence(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(MakeDraftPr(42))
+                .ReturnsAsync(MakeReadyPr(42)),
+            (wait, _) => { delayWaits.Add(wait); return Task.CompletedTask; });
+
+        result.RepoProvider.Verify(r => r.UpdatePullRequestAsync(42, (string?)null, (bool?)true, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        delayWaits.Should().ContainSingle().Which.Should().Be(TimeSpan.FromSeconds(5));
+        result.Emitted.Should().Contain(l => l == "✅ PR #42 marked ready for review");
+        result.Emitted.Should().NotContain(l => l.Contains("is still a draft after marking it ready for review"));
+        result.Run.PrMarkedReadyAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task MarkReady_ReadyOnFirstReadBack_CallsMarkReadyOnce()
+    {
+        var delayCalls = 0;
+        var result = await RunCleanPostPrAsync(
+            repoProvider => repoProvider.Setup(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(MakeReadyPr(42)),
+            (_, _) => { delayCalls++; return Task.CompletedTask; });
+
+        result.RepoProvider.Verify(r => r.UpdatePullRequestAsync(42, (string?)null, (bool?)true, It.IsAny<CancellationToken>()), Times.Once);
+        result.RepoProvider.Verify(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()), Times.Once);
+        delayCalls.Should().Be(0);
+        result.Emitted.Should().Contain(l => l == "✅ PR #42 marked ready for review");
+        result.Run.PrMarkedReadyAt.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task MarkReady_ReadBackThrows_KeepsTodaysSuccess()
+    {
+        var delayCalls = 0;
+        var result = await RunCleanPostPrAsync(
+            repoProvider => repoProvider.Setup(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("read-back failed")),
+            (_, _) => { delayCalls++; return Task.CompletedTask; });
+
+        result.RepoProvider.Verify(r => r.UpdatePullRequestAsync(42, (string?)null, (bool?)true, It.IsAny<CancellationToken>()), Times.Once);
+        delayCalls.Should().Be(0);
+        result.Emitted.Should().Contain(l => l == "✅ PR #42 marked ready for review");
+        result.Run.PrMarkedReadyAt.Should().NotBeNull();
+        _logger.Verify(l => l.Warning(
+            It.IsAny<Exception>(),
+            It.Is<string>(s => s == "Pipeline {RunId} could not read back PR {PrNumber} after mark-ready"),
+            It.Is<string>(s => s == result.Run.RunId),
+            It.Is<string>(s => s == result.Run.PullRequestNumber)), Times.Once);
+    }
+
+    [Fact]
+    public async Task MarkReady_ReadBackCancelled_PropagatesOperationCanceledException()
+    {
+        Func<Task> act = async () => await RunCleanPostPrAsync(
+            repoProvider => repoProvider.Setup(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new OperationCanceledException()));
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task MarkReady_RetryDelayCancelled_PropagatesOperationCanceledException()
+    {
+        Func<TimeSpan, CancellationToken, Task> delay = (_, _) => throw new OperationCanceledException();
+        Func<Task> act = async () => await RunCleanPostPrAsync(
+            repoProvider => repoProvider.Setup(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(MakeDraftPr(42)),
+            delay);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task MarkReady_SecondAttemptCancelled_PropagatesOperationCanceledException()
+    {
+        var markReadyAttempts = 0;
+        Func<Task> act = async () => await RunCleanPostPrAsync(repoProvider =>
+        {
+            repoProvider.Setup(r => r.UpdatePullRequestAsync(42, (string?)null, (bool?)true, It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    markReadyAttempts++;
+                    return markReadyAttempts == 1
+                        ? Task.CompletedTask
+                        : Task.FromException(new OperationCanceledException());
+                });
+            repoProvider.Setup(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(MakeDraftPr(42));
+        });
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
 }

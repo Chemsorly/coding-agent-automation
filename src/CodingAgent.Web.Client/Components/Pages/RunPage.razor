@@ -624,7 +624,7 @@
     private bool _hubSubscribed;  // set to true once SubscribeToRun round-trip completes; surfaced as data-hub-subscribed for E2E tests
     private PipelineStep? _liveStep;
     private readonly List<string> _liveOutput = new();
-    private IDisposable? _outputSub, _stepSub, _completedSub, _snapshotSub, _chatEntrySub;
+    private IDisposable? _outputSub, _stepSub, _completedSub, _snapshotSub, _chatEntrySub, _qualityGateSub;
     // Held so it can be detached from HubConnection.Reconnected in DisposeAsync.
     private Func<string?, Task>? _reconnectedHandler;
     private ElementReference _logRef;
@@ -736,9 +736,7 @@
             IReadOnlyList<PipelineRunSummary> recentFailed = [];
             try
             {
-                var hist = await RunHistory.GetRunHistoryAsync(
-                    new RunHistoryQuery(Page: 1, PageSize: 100, FinalStep: PipelineStep.Failed,
-                        Since: _run.StartedAtOffset.AddHours(-24)), _cts.Token);
+                var hist = await RunHistory.GetRunHistoryAsync(RecentFailuresQuery(_run), _cts.Token);
                 recentFailed = hist?.Items ?? [];
             }
             catch (OperationCanceledException) { throw; }
@@ -749,6 +747,16 @@
             _diagnosis = RunDiagnoser.Diagnose(_run, recentFailed);
         }
     }
+
+    /// <summary>
+    /// The failed runs of the 24 hours before <paramref name="run"/> started, for the diagnosis. A global reader sees
+    /// every project (a platform incident crosses projects); anyone else asks for the run's own project, because the
+    /// API refuses an unscoped list to a user without global read.
+    /// </summary>
+    private RunHistoryQuery RecentFailuresQuery(PipelineRunSummary run) =>
+        new(Page: 1, PageSize: 100, FinalStep: PipelineStep.Failed,
+            ProjectId: Access.HasGlobalRead ? null : run.ProjectId,
+            Since: run.StartedAtOffset.AddHours(-24));
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -778,6 +786,8 @@
                 HubMethodNames.OnRunCompleted, (jobId, _) => OnCompleted(jobId));
             _chatEntrySub = HubConnection.On<string, ChatRole, string>(
                 HubMethodNames.OnChatEntry, (jobId, role, content) => OnChatEntry(jobId, role, content));
+            _qualityGateSub = HubConnection.On<string, QualityGateReport>(
+                HubMethodNames.OnQualityGateResult, (jobId, report) => OnQualityGateResult(jobId, report));
 
             if (HubConnection.State == HubConnectionState.Disconnected)
                 await HubConnection.StartAsync(_cts.Token);
@@ -936,9 +946,7 @@
                 IReadOnlyList<PipelineRunSummary> recentFailed = [];
                 try
                 {
-                    var hist = await RunHistory.GetRunHistoryAsync(
-                        new RunHistoryQuery(Page: 1, PageSize: 100, FinalStep: PipelineStep.Failed,
-                            Since: _run.StartedAtOffset.AddHours(-24)), _cts.Token);
+                    var hist = await RunHistory.GetRunHistoryAsync(RecentFailuresQuery(_run), _cts.Token);
                     recentFailed = hist?.Items ?? [];
                 }
                 catch (OperationCanceledException) { throw; }
@@ -963,6 +971,26 @@
             _model?.ChatHistory.Add(new ChatEntry { Role = role, Content = content });
             StateHasChanged();
         });
+    }
+
+    // Applies a quality gate result pushed by the hub during an active run.
+    // The history up to the subscribe is seeded from RunStateSnapshot.
+    private void OnQualityGateResult(string jobId, QualityGateReport report)
+    {
+        if (jobId != RunId) return;
+        _ = InvokeAsync(() =>
+        {
+            if (_model is not null)
+                ApplyQualityGateResult(_model, report);
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>Sets the run's latest gate report and appends it to the gate history shown in the sidebar.</summary>
+    internal static void ApplyQualityGateResult(RunSidebarModel model, QualityGateReport report)
+    {
+        model.LatestQualityReport = report;
+        model.QualityGateHistory.Add(report);
     }
 
     // Cancels the active run via /api/ui (WorkItem.Id == PipelineRun.RunId), which checks the run's
@@ -1191,6 +1219,7 @@
         _completedSub?.Dispose();
         _snapshotSub?.Dispose();
         _chatEntrySub?.Dispose();
+        _qualityGateSub?.Dispose();
         _elapsedTimer?.Dispose();
 
         await _cts.CancelAsync();

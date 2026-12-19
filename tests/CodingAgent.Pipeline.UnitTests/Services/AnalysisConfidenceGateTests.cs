@@ -169,6 +169,20 @@ public class AnalysisConfidenceGateTests
         comment.Should().Contain("<!-- agent:gate-rejection -->");
     }
 
+    [Fact]
+    public void BuildNotReadyComment_TellsUserToRemoveTheLabelBeforeRequeueing()
+    {
+        var assessment = new AnalysisAssessment
+        {
+            Recommendation = "not_ready",
+            Reason = "Vague issue"
+        };
+
+        var comment = AgentPhaseExecutor.BuildNotReadyComment(assessment);
+
+        comment.Should().Contain("remove the `agent:needs-refinement` label and add `agent:next`");
+    }
+
     // --- BuildWontDoComment ---
 
     [Fact]

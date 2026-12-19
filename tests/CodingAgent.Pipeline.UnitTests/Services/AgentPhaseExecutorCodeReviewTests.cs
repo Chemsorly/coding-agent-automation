@@ -2519,6 +2519,418 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ScopedReview_AppendsScopeSection()
+    {
+        var context = BuildContext() with { ReviewScope = new ReviewScope("abc") };
+
+        var requests = await CaptureRequestsAsync(context, "", "Correctness");
+
+        requests[0].Prompt.Should().Contain("## Scope: changes since the earlier review");
+    }
+
+    [Fact]
+    public async Task UnscopedReview_PromptUnchanged()
+    {
+        var requests = await CaptureRequestsAsync(BuildContext(), "", "Correctness");
+
+        requests.Should().NotContain(r => r.Prompt.Contains("## Scope: changes since the earlier review"));
+    }
+
+    [Fact]
+    public async Task ScopedWarningsRound_FixPromptHasNoNoteRule()
+    {
+        var context = BuildContext() with { ReviewScope = new ReviewScope("abc") };
+
+        var requests = await CaptureRequestsAsync(context, "[WARNING] Minor style issue", "Correctness");
+
+        var warningsFixRequest = requests.Should()
+            .ContainSingle(r => r.Prompt.Contains("add no comment")).Subject;
+        warningsFixRequest.Prompt.Should().NotContain("NOTE [WARNING]");
+    }
+
+    [Fact]
+    public Task ImplementationRun_RecordsReviewedTree() =>
+        RunReviewInGitWorkspaceAsync(
+            "test-run-tree", "Test Issue", PipelineRunType.Implementation, fixPrompt: null, exitCode: 0, onAgentCall: null,
+            verify: (_, run, _) =>
+            {
+                run.ReviewedTreeSha.Should().NotBeNull();
+                run.ReviewedTreeSha!.Length.Should().Be(40);
+                run.ReviewedTreeSha.All(Uri.IsHexDigit).Should().BeTrue();
+                return Task.CompletedTask;
+            });
+
+    [Fact]
+    public Task ReviewRun_DoesNotRecordReviewedTree() =>
+        RunReviewInGitWorkspaceAsync(
+            "test-run-tree-pr", "Test PR", PipelineRunType.Review, fixPrompt: null, exitCode: 0, onAgentCall: null,
+            verify: (_, run, _) =>
+            {
+                run.ReviewedTreeSha.Should().BeNull();
+                return Task.CompletedTask;
+            });
+
+    [Fact]
+    public Task ImplementationRun_AllReviewersFailed_DoesNotRecordReviewedTree() =>
+        RunReviewInGitWorkspaceAsync(
+            "test-run-tree-failed", "Test Issue", PipelineRunType.Implementation, fixPrompt: null, exitCode: 1, onAgentCall: null,
+            verify: (_, run, _) =>
+            {
+                run.CodeReviewAllAgentsFailed.Should().BeTrue();
+                run.ReviewedTreeSha.Should().BeNull();
+                return Task.CompletedTask;
+            });
+
+    [Fact]
+    public Task ImplementationRun_RecordsReviewedTreeAfterReviewFix() =>
+        RunReviewInGitWorkspaceAsync(
+            "test-run-tree-after-fix", "Test Issue", PipelineRunType.Implementation,
+            fixPrompt: "Fix the critical issues", exitCode: 0,
+            onAgentCall: (gitWorkspace, callCount) =>
+            {
+                if (callCount == 1)
+                    WriteFindingsFileAt(gitWorkspace, "Correctness", "[CRITICAL] Wrong line");
+                else if (callCount == 2)
+                    File.WriteAllText(Path.Combine(gitWorkspace, "README.md"), "fixed by review\n");
+            },
+            verify: async (gitWorkspace, run, preFixTree) =>
+            {
+                var postFixTree = await ReviewSnapshot.CaptureAsync(gitWorkspace, _mockLogger.Object, CancellationToken.None);
+                run.ReviewedTreeSha.Should().Be(postFixTree);
+                run.ReviewedTreeSha.Should().NotBe(preFixTree);
+            });
+
+    [Fact]
+    public async Task ReviewOfFixes_Skips_WhenNothingChanged()
+    {
+        InitGitRepo(_workspacePath);
+        _run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(_workspacePath, Serilog.Core.Logger.None, CancellationToken.None);
+
+        var result = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers("Agent1"), CancellationToken.None);
+
+        result.Should().BeFalse();
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Never);
+        _mockCallbacks.Verify(c => c.EmitOutputLine(It.Is<string>(s => s.Contains("Review of fixes skipped"))), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task ReviewOfFixes_RunsOneScopedIteration_WhenCodeChanged(int completedBefore)
+    {
+        InitGitRepo(_workspacePath);
+        _run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(_workspacePath, Serilog.Core.Logger.None, CancellationToken.None);
+        _run.CodeReviewIterationsCompleted = completedBefore;
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+        var requests = new ConcurrentQueue<AgentRequest>();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, _, _) => requests.Enqueue(req))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var result = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers("Agent1"), CancellationToken.None);
+
+        result.Should().BeFalse();
+        requests.Should().ContainSingle();
+        requests.Single().Prompt.Should().Contain("## Scope: changes since the earlier review");
+        _run.CodeReviewIterationsCompleted.Should().Be(completedBefore + 1);
+        _run.CodeReviewIterationsTotal.Should().Be(completedBefore + 1);
+        _mockCallbacks.Verify(c => c.TransitionTo(PipelineStep.ReviewingCode), Times.AtLeastOnce);
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_ReturnsTrue_WhenTheFixPromptChangedCode()
+    {
+        InitGitRepo(_workspacePath);
+        _run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(_workspacePath, Serilog.Core.Logger.None, CancellationToken.None);
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+        var callCount = 0;
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((_, _, _) =>
+            {
+                callCount++;
+                if (callCount == 1)
+                    WriteFindingsFile("Agent1", "[CRITICAL] x");
+                else if (callCount == 2)
+                    File.WriteAllText(Path.Combine(_workspacePath, "fix.txt"), "fixed\n");
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var result = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers("Agent1"), CancellationToken.None);
+
+        result.Should().BeTrue();
+        callCount.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_KeepsEachReviewersEarlierFindings()
+    {
+        InitGitRepo(_workspacePath);
+        _run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(_workspacePath, Serilog.Core.Logger.None, CancellationToken.None);
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+        WriteFindingsFile("Agent1", "[WARNING] Earlier finding");
+        var requests = new ConcurrentQueue<AgentRequest>();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, _, _) => requests.Enqueue(req))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var result = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers("Agent1"), CancellationToken.None);
+
+        result.Should().BeFalse();
+        var previousPath = Path.Combine(_workspacePath, AgentWorkspacePaths.PreviousReviewFindingsDirectory, "review-findings-agent1.md");
+        File.Exists(previousPath).Should().BeTrue();
+        File.ReadAllText(previousPath).Should().Be("[WARNING] Earlier finding");
+        requests.Should().ContainSingle();
+        requests.Single().Prompt.Should().Contain(".agent/review-previous/review-findings-agent1.md");
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_ReturnsFalse_WhenTheFixPromptRunsButWritesNoFile()
+    {
+        InitGitRepo(_workspacePath);
+        _run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(_workspacePath, Serilog.Core.Logger.None, CancellationToken.None);
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+        var callCount = 0;
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((_, _, _) =>
+            {
+                callCount++;
+                if (callCount == 1)
+                    WriteFindingsFile("Agent1", "[CRITICAL] x");
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var result = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers("Agent1"), CancellationToken.None);
+
+        result.Should().BeFalse();
+        callCount.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_ReturnsTrue_WhenPostReviewSnapshotFails()
+    {
+        InitGitRepo(_workspacePath);
+        _run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(_workspacePath, Serilog.Core.Logger.None, CancellationToken.None);
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((_, _, _) =>
+                Directory.Delete(Path.Combine(_workspacePath, ".git"), recursive: true))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var result = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers("Agent1"), CancellationToken.None);
+
+        result.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_PropagatesOperationCanceledException()
+    {
+        InitGitRepo(_workspacePath);
+        _run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(_workspacePath, Serilog.Core.Logger.None, CancellationToken.None);
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+        _mockCallbacks.Setup(c => c.EmitOutputLine(It.Is<string>(s => s.Contains("Reviewing the changes"))))
+            .Throws(new OperationCanceledException("cancelled"));
+
+        var act = () => _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers("Agent1"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_LogsWarningAndReturnsFalse_WhenAnUnexpectedExceptionIsThrown()
+    {
+        InitGitRepo(_workspacePath);
+        _run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(_workspacePath, Serilog.Core.Logger.None, CancellationToken.None);
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+        _mockCallbacks.Setup(c => c.EmitOutputLine(It.Is<string>(s => s.Contains("Reviewing the changes"))))
+            .Throws(new InvalidOperationException("boom"));
+
+        var result = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers("Agent1"), CancellationToken.None);
+
+        result.Should().BeFalse();
+        _mockLogger.Verify(
+            l => l.Warning(It.Is<string>(s => s.Contains("review of fixes failed")), It.IsAny<string>(), "boom"),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_Skips_WhenWorkspacePathIsNull()
+    {
+        _run.WorkspacePath = null;
+        _run.ReviewedTreeSha = "abc";
+
+        var result = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers("Agent1"), CancellationToken.None);
+
+        result.Should().BeFalse();
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Never);
+        _mockCallbacks.Verify(c => c.EmitOutputLine(It.IsAny<string>()), Times.Never);
+        _mockLogger.Verify(
+            l => l.Warning(It.Is<string>(s => s.Contains("review of fixes")), It.IsAny<string>(), It.IsAny<string>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_Skips_WhenNoReviewersHaveAgents()
+    {
+        InitGitRepo(_workspacePath);
+        _run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(_workspacePath, Serilog.Core.Logger.None, CancellationToken.None);
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+
+        var withEmptyReviewers = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers(), CancellationToken.None);
+        var withNullReviewers = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), reviewers: null, CancellationToken.None);
+
+        withEmptyReviewers.Should().BeFalse();
+        withNullReviewers.Should().BeFalse();
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Never);
+        _mockCallbacks.Verify(c => c.TransitionTo(PipelineStep.ReviewingCode), Times.Never);
+        _mockCallbacks.Verify(c => c.EmitOutputLine(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_Skips_WhenNoReviewedTree()
+    {
+        InitGitRepo(_workspacePath);
+        _run.ReviewedTreeSha = null;
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+
+        var result = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers("Agent1"), CancellationToken.None);
+
+        result.Should().BeFalse();
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Never);
+        _mockCallbacks.Verify(c => c.EmitOutputLine(It.IsAny<string>()), Times.Never);
+        _mockLogger.Verify(
+            l => l.Warning(It.Is<string>(s => s.Contains("review of fixes")), It.IsAny<string>()),
+            Times.Never);
+        _mockLogger.Verify(
+            l => l.Warning(It.Is<string>(s => s.Contains("review of fixes")), It.IsAny<string>(), It.IsAny<string>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_ReturnsFalse_WhenTheRunIsAReviewRun()
+    {
+        InitGitRepo(_workspacePath);
+        var reviewRun = new PipelineRun
+        {
+            RunId = "test-run-review-fixes-pr",
+            IssueIdentifier = "42",
+            IssueTitle = "Test PR",
+            IssueProviderConfigId = "ip-1",
+            RepoProviderConfigId = "rp-1",
+            WorkspacePath = _workspacePath,
+            RunType = PipelineRunType.Review
+        };
+        reviewRun.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(_workspacePath, Serilog.Core.Logger.None, CancellationToken.None);
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+
+        var result = await _executor.ReviewChangesSinceReviewAsync(
+            BuildContext() with { Run = reviewRun }, CreateReviewers("Agent1"), CancellationToken.None);
+
+        result.Should().BeFalse();
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Never);
+        _mockCallbacks.Verify(c => c.TransitionTo(PipelineStep.ReviewingCode), Times.Never);
+        _mockCallbacks.Verify(c => c.EmitOutputLine(It.IsAny<string>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_Skips_WhenSnapshotFails()
+    {
+        _run.ReviewedTreeSha = "abc";
+
+        var result = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers("Agent1"), CancellationToken.None);
+
+        result.Should().BeFalse();
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_UsesParallelWhenProviderSupportsIt()
+    {
+        InitGitRepo(_workspacePath);
+        _run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(_workspacePath, Serilog.Core.Logger.None, CancellationToken.None);
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+        _mockAgent.SetupGet(a => a.SupportsParallelExecution).Returns(true);
+        var requests = new ConcurrentQueue<AgentRequest>();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, _, _) => requests.Enqueue(req))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var result = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers("Agent1", "Agent2"), CancellationToken.None);
+
+        result.Should().BeFalse();
+        requests.Should().HaveCount(2);
+        requests.Should().OnlyContain(r => r.Prompt.Contains("## Scope: changes since the earlier review"));
+        _mockCallbacks.Verify(
+            c => c.EmitOutputLine(It.Is<string>(s => s.Contains("Starting code review iteration") && s.Contains("parallel"))),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_UsesSequentialWhenProviderDoesNotSupportParallel()
+    {
+        InitGitRepo(_workspacePath);
+        _run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(_workspacePath, Serilog.Core.Logger.None, CancellationToken.None);
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+        _mockAgent.SetupGet(a => a.SupportsParallelExecution).Returns(false);
+        var requests = new ConcurrentQueue<AgentRequest>();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, _, _) => requests.Enqueue(req))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = Array.Empty<string>() });
+
+        var result = await _executor.ReviewChangesSinceReviewAsync(BuildContext(), CreateReviewers("Agent1", "Agent2"), CancellationToken.None);
+
+        result.Should().BeFalse();
+        requests.Should().HaveCount(2);
+        _mockCallbacks.Verify(
+            c => c.EmitOutputLine(It.Is<string>(s => s.Contains("Starting code review iteration") && s.Contains("parallel"))),
+            Times.Never);
+    }
+
+    private async Task RunReviewInGitWorkspaceAsync(
+        string runId,
+        string issueTitle,
+        PipelineRunType runType,
+        string? fixPrompt,
+        int exitCode,
+        Action<string, int>? onAgentCall,
+        Func<string, PipelineRun, string?, Task> verify)
+    {
+        var gitWorkspace = Path.Combine(Path.GetTempPath(), $"test-review-tree-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(gitWorkspace);
+        try
+        {
+            InitGitRepo(gitWorkspace);
+            var preFixTree = await ReviewSnapshot.CaptureAsync(gitWorkspace, _mockLogger.Object, CancellationToken.None);
+            var run = new PipelineRun
+            {
+                RunId = runId,
+                IssueIdentifier = "42",
+                IssueTitle = issueTitle,
+                IssueProviderConfigId = "ip-1",
+                RepoProviderConfigId = "rp-1",
+                WorkspacePath = gitWorkspace,
+                RunType = runType
+            };
+            var config = _config with { CodeReview = new CodeReviewConfiguration { MaxIterations = 1, FixPrompt = fixPrompt } };
+            var callCount = 0;
+            _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+                .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
+                {
+                    callCount++;
+                    onAgentCall?.Invoke(gitWorkspace, callCount);
+                })
+                .ReturnsAsync(() => new AgentResult { ExitCode = exitCode, OutputLines = Array.Empty<string>() });
+
+            await _executor.ExecuteCodeReviewAsync(BuildContext(config) with { Run = run }, CancellationToken.None, CreateReviewers("Correctness"));
+
+            await verify(gitWorkspace, run, preFixTree);
+        }
+        finally
+        {
+            try { Directory.Delete(gitWorkspace, recursive: true); } catch { }
+        }
+    }
+
     private static void WriteFindingsFileAt(string workspace, string agentName, string content)
     {
         var relativePath = AgentWorkspacePaths.GetReviewFindingsFilePath(agentName);

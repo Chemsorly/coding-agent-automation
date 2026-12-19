@@ -333,12 +333,12 @@ public static partial class PromptBuilder
         sb.AppendLine();
         sb.AppendLine("The diff has been pre-computed for you. Read these files to understand the changes:");
         sb.AppendLine($"- `{AgentWorkspacePaths.DiffStatFilePath}` — summary of changed files with line counts (read this FIRST to triage)");
-        sb.AppendLine($"- `{AgentWorkspacePaths.FullDiffFilePath}` — full diff between origin/main and the working tree");
+        sb.AppendLine($"- `{AgentWorkspacePaths.FullDiffFilePath}` — full diff of this branch against its base branch, including uncommitted changes");
         sb.AppendLine();
         sb.AppendLine("IMPORTANT: Do NOT run `git diff` yourself — the diff is already captured in the files above. Read the diff-stat first to identify which files are relevant to your review focus, then selectively read sections of the full diff for those files. You do NOT need to read the entire full-diff file.");
         sb.AppendLine();
         sb.AppendLine("You may also run read-only git commands for additional context:");
-        sb.AppendLine("- `git log origin/main..HEAD --oneline` — shows commits on the branch");
+        sb.AppendLine("- `git log --oneline -n 20` — shows the latest commits; this branch's commits come first");
         sb.AppendLine("- `git status` — shows working tree state (NOTE: untracked files are expected — the pipeline automatically stages and commits ALL new/modified files before creating the PR)");
         sb.AppendLine();
 
@@ -382,6 +382,20 @@ public static partial class PromptBuilder
         }
 
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>Builds the prompt section that limits a review pass to the changes since the earlier review.</summary>
+    internal static string BuildReviewScopeSection(string agentName)
+    {
+        var previous = AgentWorkspacePaths.PreviousReviewFindingsDirectory + "/" +
+                       Path.GetFileName(AgentWorkspacePaths.GetReviewFindingsFilePath(agentName));
+        return string.Join("\n",
+            "## Scope: changes since the earlier review",
+            "",
+            "You already reviewed this change. Since then, other agents changed the code to make the build, the tests or CI pass.",
+            $"Review ONLY those later changes: `{AgentWorkspacePaths.DeltaDiffFilePath}` (file list: `{AgentWorkspacePaths.DeltaDiffStatFilePath}`). Read whole files for context, but report no finding on code these changes do not touch.",
+            $"Your findings on the earlier code are in `{previous}` if that file exists. For each of them that these changes touch, check whether it still holds, and report it again only if it does.",
+            "Write your findings to the same file and in the same format as before.");
     }
 
     /// <summary>Markers identifying bot-generated comments that should be excluded from context.</summary>
@@ -443,7 +457,7 @@ public static partial class PromptBuilder
     /// fresh session, so the prompt points at the workspace files that give it context. The rules after
     /// the configured instructions override them, since saved installs may hold the old fix text.
     /// </summary>
-    public static string BuildWarningsFixPrompt(string fixInstructions)
+    public static string BuildWarningsFixPrompt(string fixInstructions, bool addNoteComments = true)
     {
         ArgumentNullException.ThrowIfNull(fixInstructions);
 
@@ -451,7 +465,9 @@ public static partial class PromptBuilder
         sb.AppendLine(fixInstructions);
         sb.AppendLine("This round has no [CRITICAL] findings. The rules below take precedence over the instructions above.");
         sb.AppendLine($"Review findings are in {AgentWorkspacePaths.ReviewFindingsFilePath}. For context, read {AgentWorkspacePaths.IssueContextFilePath}. {AgentWorkspacePaths.DiffStatFilePath} and {AgentWorkspacePaths.FullDiffFilePath} show the branch's changes.");
-        sb.AppendLine("For each [WARNING]: fix it if it is a quick win: small, in one place, no design change. Otherwise add a comment at that location starting with NOTE [WARNING] and the finding's text. Ignore [SUGGESTION] items.");
+        sb.AppendLine(addNoteComments
+            ? "For each [WARNING]: fix it if it is a quick win: small, in one place, no design change. Otherwise add a comment at that location starting with NOTE [WARNING] and the finding's text. Ignore [SUGGESTION] items."
+            : "For each [WARNING]: fix it if it is a quick win: small, in one place, no design change. Otherwise leave the code as it is and add no comment. Ignore [SUGGESTION] items.");
         sb.AppendLine("Run only the tests for the code you changed. The quality gates run the full build and test suite after this step.");
         sb.AppendLine(PipelineConstants.GitRestrictionFull);
         sb.AppendLine(PipelineConstants.GateIntegrityRule);

@@ -5,6 +5,7 @@
 @using CodingAgent.Pipeline.Models
 @using CodingAgent.Pipeline.Services
 @using CodingAgent.Web.Services
+@using CodingAgent.Web.Services.RouteInsights
 @using CodingAgent.Web.Components.Shared
 @inject IUiRunClient RunHistory
 @inject CockpitState State
@@ -189,7 +190,8 @@
                 <div class="cockpit-card cockpit-card-pad">
                     <h2 style="margin: 0; font-size: 15px; font-weight: 700;">Cost</h2>
                     <div class="cockpit-two-col" style="margin-top: 14px; gap: 12px;">
-                        <div><div class="cockpit-stat-l">Total (reported)</div><div style="font-size: 20px; font-weight: 800;">@CostFormatter.FormatCost(_totalCost)</div></div>
+                        <div><div class="cockpit-stat-l">Total (reported)</div><div style="font-size: 20px; font-weight: 800;" data-testid="insights-total-cost"
+                            title="@(_totalCostHasEstimate ? "Includes subscription runs priced at API rates: an estimate, not billed" : null)">@(_totalCostHasEstimate ? "≈ " : "")@CostFormatter.FormatCost(_totalCost)</div></div>
                         <div><div class="cockpit-stat-l">Runs with cost</div><div style="font-size: 20px; font-weight: 800;">@_costCoverage%</div></div>
                     </div>
                     <div style="margin-top: 14px; border-top: 1px solid var(--hairline); padding-top: 12px;">
@@ -197,6 +199,44 @@
                     </div>
                 </div>
             }
+        </div>
+
+        <div class="cockpit-card" data-testid="insights-routes">
+            <div class="cockpit-card-header"><h2>Routes</h2><span style="font-size: 12px; color: var(--text-muted);">by run type · descriptive, not causal</span></div>
+            @foreach (var group in _routeGroups)
+            {
+                <div style="padding: 12px 18px 0; font-size: 12.5px; font-weight: 700; color: var(--text-muted);">@RunTypeLabel(group.RunType) · @group.Runs run@(group.Runs == 1 ? "" : "s")</div>
+                <div class="monitoring-table-wrap" style="padding: 0 8px 8px;">
+                    <table class="monitoring-table">
+                        <thead>
+                            <tr>
+                                <th>Route</th>
+                                <th>Runs</th>
+                                <th>Success</th>
+                                <th>Retry</th>
+                                <th>Median cycle</th>
+                                <th>Cost / run</th>
+                                <th>Light tier</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var row in group.Rows)
+                            {
+                                <tr data-testid="insights-route-row" class="@(row.LowSample ? "insights-route-low-sample" : null)" title="@(row.LowSample ? "Fewer than 10 runs — too few to compare" : null)">
+                                    <td>@row.Profile · @row.Model · @row.Effort</td>
+                                    <td class="mono">@row.Runs</td>
+                                    <td class="mono">@(row.SuccessRate is { } rowSuccessRate ? $"{rowSuccessRate}%" : "—")</td>
+                                    <td class="mono">@(row.RetryRate)%</td>
+                                    <td class="mono">@(row.MedianCycleSeconds is { } medianSeconds ? FormatSeconds(medianSeconds) : "—")</td>
+                                    <td class="mono">@FormatRouteCost(row.Cost)</td>
+                                    <td class="mono">@(row.LightTimeShare is { } lightShare ? $"{lightShare}% of agent time" : "—")</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            }
+            <div style="padding: 0 18px 14px; font-size: 11.5px; color: var(--text-faint);">Cost counts runs since 14 Dec 2026; Kiro reports none. ≈ marks subscription estimates.</div>
         </div>
 
         <div class="cockpit-card">
@@ -260,6 +300,7 @@
     private long _avgTokens;
     private bool _anyRunHasTokens;
     private decimal _totalCost;
+    private bool _totalCostHasEstimate;
     private Dictionary<string, int> _byType = new();
     private List<TimeBucket> _days = new();
     private int _maxBucket = 1;
@@ -268,6 +309,7 @@
     private bool _isTruncated;
     private IReadOnlyList<FeedbackCategoryGroup> _harnessFeedback = [];
     private IReadOnlyList<FeedbackCategoryGroup> _issueFeedback = [];
+    private IReadOnlyList<RouteGroup> _routeGroups = [];
 
     // Time window for insights. 0 = all runs (no cutoff). Default 24h.
     private int _recentWindowHours = 24;
@@ -342,10 +384,10 @@
         _error = null;
         _total = 0; _succeeded = 0; _failed = 0; _cancelled = 0; _restarted = 0; _rejected = 0;
         _successRate = null; _retryRate = 0; _costCoverage = 0;
-        _avgCycle = "—"; _avgTokens = 0; _anyRunHasTokens = false; _totalCost = 0;
+        _avgCycle = "—"; _avgTokens = 0; _anyRunHasTokens = false; _totalCost = 0; _totalCostHasEstimate = false;
         _byType = new(); _days = new(); _maxBucket = 1; _gateRanking = new();
         _runsWithGateData = 0; _isTruncated = false;
-        _harnessFeedback = []; _issueFeedback = [];
+        _harnessFeedback = []; _issueFeedback = []; _routeGroups = [];
     }
 
     /// <summary>
@@ -376,6 +418,7 @@
 
         _costCoverage = Pct(items.Count(r => r.TotalCost is > 0m));
         _totalCost = items.Sum(r => r.TotalCost ?? 0m);
+        _totalCostHasEstimate = items.Any(r => r.TotalCost > 0m && RunUsage.From(r).BillingMode == AgentBillingModes.Subscription);
 
         _anyRunHasTokens = items.Any(r => r.TotalTokens > 0);
         _avgTokens = _anyRunHasTokens ? (long)items.Average(r => (double)r.TotalTokens) : 0;
@@ -391,6 +434,7 @@
         _gateRanking = RankGateFailures(items);
         _harnessFeedback = FeedbackCategoryRanking.Rank(items, FeedbackKind.Harness);
         _issueFeedback = FeedbackCategoryRanking.Rank(items, FeedbackKind.Issue);
+        _routeGroups = RouteScoreboard.Build(items);
     }
 
     private void CountOutcomes(IEnumerable<PipelineRunSummary> items)
@@ -468,6 +512,14 @@
         PipelineRunType.Triage => "Triage",
         _ => t.ToString()
     };
+
+    private static string FormatRouteCost(RouteCost cost)
+    {
+        if (cost.AveragePerRun is not { } average)
+            return "—";
+        var text = cost.IsEstimate ? "≈ " + CostFormatter.FormatCost(average) : CostFormatter.FormatCost(average);
+        return $"{text} · {cost.CostedRuns} of {cost.EligibleRuns} runs";
+    }
 
     private static string FormatSeconds(double totalSeconds)
     {

@@ -111,11 +111,17 @@ public sealed partial class OpenCodeAgentProvider
         sseCts.Dispose();
     }
 
+    /// <summary>How often a dropped event stream is reopened during one call before the reader gives up.</summary>
+    internal const int MaxSseReconnects = 5;
+
+    /// <summary>Wait before reopening a dropped event stream.</summary>
+    internal static readonly TimeSpan SseReconnectDelay = TimeSpan.FromSeconds(1);
+
     /// <summary>
     /// Connects to the event stream (<c>GET /api/event</c>, all of the server's sessions) and processes the events of
     /// the call's session: emits the assistant's completed text items and tool steps, keeps the stall clock running
     /// (subagents included), answers permission requests and cancels questions (no one can answer them). Logs a
-    /// warning on an unexpected disconnect; does not reconnect.
+    /// warning on an unexpected disconnect and reopens the stream up to `MaxSseReconnects` times once it was open.
     /// </summary>
     internal async Task ConnectAndProcessSseAsync(string sessionId, Action<string>? onOutputLine, CancellationToken ct,
         SseCallState? state = null)
@@ -125,6 +131,34 @@ public sealed partial class OpenCodeAgentProvider
             state.SetRoot(sessionId);
         using var client = CreateClient();
 
+        var reconnects = 0;
+        while (true)
+        {
+            var opened = await ReadSseOnceAsync(client, sessionId, onOutputLine, state, ct);
+            if (!opened)
+                return;
+
+            if (ct.IsCancellationRequested || reconnects >= MaxSseReconnects)
+                return;
+
+            reconnects++;
+            _logger.Information("Reopening the event stream for session {SessionId} (attempt {Attempt}/{Max})",
+                sessionId, reconnects, MaxSseReconnects);
+            try
+            {
+                await Task.Delay(SseReconnectDelay, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+        }
+    }
+
+    private async Task<bool> ReadSseOnceAsync(HttpClient client, string sessionId, Action<string>? onOutputLine,
+        SseCallState state, CancellationToken ct)
+    {
+        var opened = false;
         try
         {
             // 5-second connection timeout — only applies to establishing the connection
@@ -136,6 +170,7 @@ public sealed partial class OpenCodeAgentProvider
             using var request = new HttpRequestMessage(HttpMethod.Get, "/api/event");
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, connectCts.Token);
             response.EnsureSuccessStatusCode();
+            opened = true;
 
             using var stream = await response.Content.ReadAsStreamAsync(ct);
             using var reader = new StreamReader(stream);
@@ -145,7 +180,11 @@ public sealed partial class OpenCodeAgentProvider
             {
                 var line = await reader.ReadLineAsync(ct);
                 if (line is null)
+                {
+                    if (!ct.IsCancellationRequested)
+                        _logger.Warning("Event stream for session {SessionId} closed by the OpenCode server", sessionId);
                     break; // stream closed by server
+                }
 
                 if (TryParseSseLine(line) is { } sseEvent)
                     await ProcessSseEventAsync(sseEvent, onOutputLine, state, ct);
@@ -159,6 +198,8 @@ public sealed partial class OpenCodeAgentProvider
         {
             _logger.Warning(ex, "Event stream disconnected unexpectedly");
         }
+
+        return opened;
     }
 
     /// <summary>

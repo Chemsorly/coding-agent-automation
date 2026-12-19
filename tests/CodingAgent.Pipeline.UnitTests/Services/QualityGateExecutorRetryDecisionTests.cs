@@ -520,6 +520,94 @@ public class QualityGateExecutorRetryDecisionTests
             "HandleSessionRestartAsync clears CodegenSessionId on each RestartSession iteration");
     }
 
+    // ── Test 6: Consecutive empty answers → cap fires ────────────────────────
+
+    [Fact]
+    public async Task ConsecutiveEmptyAnswers_CapFires_FinalizesAsDraft()
+    {
+        var config = CreateConfig(maxRetries: 100);
+
+        var callCount = 0;
+        _mockAgent.Setup(a => a.ExecuteAsync(
+                It.IsAny<AgentRequest>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<string>?>()))
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                return callCount <= 3
+                    ? new AgentResult
+                    {
+                        ExitCode = 0,
+                        OutputLines = [],
+                        Usage = new TokenUsage()
+                    }
+                    : new AgentResult
+                    {
+                        ExitCode = 0,
+                        OutputLines = NormalOutputLines,
+                        Usage = new TokenUsage { InputTokens = 60, OutputTokens = 40 }
+                    };
+            });
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(config), CancellationToken.None);
+
+        _mockAgent.Verify(
+            a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()),
+            Times.Exactly(4),
+            "3 retry-loop empty answers hit the cap, then 1 failure-feedback call of the draft finalization must be made");
+
+        _mockCallbacks.Verify(
+            c => c.FinalizePullRequest(_run, true, It.IsAny<CancellationToken>()),
+            Times.Once,
+            "the empty-answer cap must finalize as draft PR");
+
+        _run.RetryCount.Should().Be(0,
+            "empty answers carry RetryCountDelta: 0, and the cap stops the loop before any real fix attempt");
+
+        _run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure,
+            "the empty-answer cap ends the loop as a provider failure, not as exhausted code retries");
+    }
+
+    // ── Test 7: Normal answer resets consecutive empty-answer count ──────────
+
+    [Fact]
+    public async Task EmptyAnswerFollowedByNormalAnswer_ResetsTheCount()
+    {
+        var config = CreateConfig(maxRetries: 2);
+
+        // Dead, dead, normal, dead, dead, normal: without the reset, the second dead
+        // answer after the normal one would reach the cap (count 3) instead of allowing
+        // the second normal answer to consume the final retry slot.
+        var callCount = 0;
+        _mockAgent.Setup(a => a.ExecuteAsync(
+                It.IsAny<AgentRequest>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<string>?>()))
+            .ReturnsAsync(() =>
+            {
+                callCount++;
+                return callCount is 1 or 2 or 4 or 5
+                    ? new AgentResult
+                    {
+                        ExitCode = 0,
+                        OutputLines = [],
+                        Usage = new TokenUsage()
+                    }
+                    : new AgentResult
+                    {
+                        ExitCode = 0,
+                        OutputLines = NormalOutputLines,
+                        Usage = new TokenUsage { InputTokens = 60, OutputTokens = 40 }
+                    };
+            });
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(config), CancellationToken.None);
+
+        _run.RetryCount.Should().Be(2,
+            "each normal answer resets the consecutive empty-answer counter and consumes one retry slot; without the reset the second dead answer would hit the cap at RetryCount 1");
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     /// <summary>

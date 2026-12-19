@@ -11,6 +11,9 @@ public partial class QualityGateExecutor
     /// <summary>Maximum consecutive transient provider errors before the retry loop is aborted.</summary>
     private const int MaxConsecutiveTransientRetries = 10;
 
+    /// <summary>Consecutive empty fix-agent answers (exit 0, no tokens, no output) before the retry loop is aborted.</summary>
+    private const int MaxConsecutiveSessionRestarts = 3;
+
     private const int MaxCiRerunsPerLoop = 2;
 
     internal sealed class CiRerunState
@@ -156,16 +159,22 @@ public partial class QualityGateExecutor
         }
         else
         {
-            callbacks.EmitOutputLine("🏗️ Running final quality gates after cleanup...");
-            callbacks.TransitionTo(PipelineStep.RunningQualityGates);
-            report = await RunQualityGateValidationAsync(context, run.WorkspacePath!, linkedCt);
-            report = await AppendExternalCiIfNeededAsync(context, report, allowEmptyCommit: true, skipCiIfNoChanges: true, ct: linkedCt);
-            if (run.CurrentStep.IsQualityGateExitState()) return;
-
-            LogAndRecordReport(context, report, "final quality gates");
-            (report, endedByProviderFailure) = await RunRetryLoopAsync(context, report, "Final QG retry agent", linkedCt);
-            if (run.CurrentStep.IsQualityGateExitState()) return;
+            var finalGates = await RunFinalGatesAsync(
+                context,
+                "🏗️ Running final quality gates after cleanup...",
+                "final quality gates",
+                linkedCt);
+            if (finalGates is null) return;
+            (report, endedByProviderFailure) = finalGates.Value;
         }
+
+        if (await TryEndOnProviderAbortAsync(context)) return;
+
+        var afterReview = await ReviewFixesAndRerunGatesAsync(context, report, endedByProviderFailure, linkedCt);
+        if (afterReview is null) return;
+        (report, endedByProviderFailure) = afterReview.Value;
+
+        if (await TryEndOnProviderAbortAsync(context)) return;
 
         if (report.AllPassed)
         {
@@ -194,6 +203,44 @@ public partial class QualityGateExecutor
         }
         else
             await FinalizeDraftPrAsync(context, run, report, "exhausted after cleanup", endedByProviderFailure, linkedCt);
+    }
+
+    private async Task<(QualityGateReport Report, bool EndedByProviderFailure)?> RunFinalGatesAsync(
+        QualityGateContext context,
+        string outputLine,
+        string logLabel,
+        CancellationToken linkedCt)
+    {
+        var run = context.Run;
+        var callbacks = context.Callbacks;
+
+        callbacks.EmitOutputLine(outputLine);
+        callbacks.TransitionTo(PipelineStep.RunningQualityGates);
+        var report = await RunQualityGateValidationAsync(context, run.WorkspacePath!, linkedCt);
+        report = await AppendExternalCiIfNeededAsync(context, report, allowEmptyCommit: true, skipCiIfNoChanges: true, ct: linkedCt);
+        if (run.CurrentStep.IsQualityGateExitState()) return null;
+
+        LogAndRecordReport(context, report, logLabel);
+        (report, var endedByProviderFailure) = await RunRetryLoopAsync(context, report, "Final QG retry agent", linkedCt);
+        if (run.CurrentStep.IsQualityGateExitState()) return null;
+
+        return (report, endedByProviderFailure);
+    }
+
+    private async Task<(QualityGateReport Report, bool EndedByProviderFailure)?> ReviewFixesAndRerunGatesAsync(
+        QualityGateContext context,
+        QualityGateReport report,
+        bool endedByProviderFailure,
+        CancellationToken linkedCt)
+    {
+        if (!report.AllPassed || context.ReviewChangesSinceReview is not { } reviewChanges || !await reviewChanges(linkedCt))
+            return (report, endedByProviderFailure);
+
+        return await RunFinalGatesAsync(
+            context,
+            "🏗️ Running final quality gates after the review of fixes...",
+            "final quality gates after review",
+            linkedCt);
     }
 
     /// <summary>
@@ -268,18 +315,27 @@ public partial class QualityGateExecutor
     private async Task FailOnProviderUnavailableAsync(QualityGateContext context)
     {
         var run = context.Run;
-        var reason = context.AbortCategory == AgentErrorCategory.PermanentAuthFailure
-            ? "The agent provider rejected the login"
-            : "The agent provider's quota is used up";
-        var text = string.IsNullOrWhiteSpace(context.AbortDetail) ? reason : $"{reason}: {context.AbortDetail}";
+        _logger.Warning("Pipeline {RunId}: {Reason}; ending the run without a draft PR",
+            run.RunId, RunFailure.ProviderAbortReason(context.AbortCategory!.Value));
+        await RunFailure.FailForProviderAbortAsync(run, context.Callbacks, context.AbortCategory!.Value, context.AbortDetail);
+    }
 
-        _logger.Warning("Pipeline {RunId}: {Reason}; ending the run without a draft PR", run.RunId, reason);
-        await RunFailure.FailAsync(new FailPhaseRequest(
-            run, text, PipelineStep.Failed, context.Callbacks, CancellationToken.None)
+    /// <summary>
+    /// Spec 056 DD14: a used-up quota or rejected login in the cleanup, in the fix agent of the final gates or in any
+    /// earlier call of the run ends the run before the PR is marked ready; the API pauses the credential and queues the
+    /// work again. Returns true when the run was ended.
+    /// </summary>
+    private async Task<bool> TryEndOnProviderAbortAsync(QualityGateContext context)
+    {
+        if (context.AbortCategory is null && context.Run.ProviderAbortResult is { } abort)
         {
-            FailureCategory = FailureReason.InfrastructureFailure,
-            OutputLine = $"⛔ {reason}. The run ends here and is queued again once the credential is available."
-        });
+            context.AbortCategory = abort.ErrorCategory;
+            context.AbortDetail = RunFailure.ProviderAbortDetail(abort);
+        }
+        if (context.AbortCategory is not (AgentErrorCategory.ProviderQuotaExhausted or AgentErrorCategory.PermanentAuthFailure))
+            return false;
+        await FailOnProviderUnavailableAsync(context);
+        return true;
     }
 
     /// <summary>
@@ -459,6 +515,7 @@ public partial class QualityGateExecutor
         var report = initialReport;
 
         var consecutiveTransientRetries = 0;
+        var consecutiveSessionRestarts = 0;
         var endedByProviderFailure = false;
 
         var attemptFailures = new List<string>();
@@ -533,6 +590,12 @@ public partial class QualityGateExecutor
             var after = await TryFingerprintAsync(context, ct);
             BrainEvidenceRecorder.RecordFixFingerprints(run, before, after);
             consecutiveTransientRetries = decision.ConsecutiveTransientRetries;
+            consecutiveSessionRestarts = decision.IsSessionRestart ? consecutiveSessionRestarts + 1 : 0;
+            if (HasHitEmptyAnswerCap(run, callbacks, consecutiveSessionRestarts))
+            {
+                endedByProviderFailure = true;
+                break;
+            }
 
             if (decision.ShouldContinue) continue;
             if (decision.ShouldBreak)
@@ -558,6 +621,18 @@ public partial class QualityGateExecutor
         }
 
         return (report, endedByProviderFailure);
+    }
+
+    private bool HasHitEmptyAnswerCap(PipelineRun run, IPipelineCallbacks callbacks, int consecutiveSessionRestarts)
+    {
+        if (consecutiveSessionRestarts < MaxConsecutiveSessionRestarts)
+            return false;
+
+        _logger.Warning(
+            "Pipeline {RunId} retry {RetryCount}: the fix agent returned {Count} empty answers in a row, breaking retry loop",
+            run.RunId, run.RetryCount, consecutiveSessionRestarts);
+        callbacks.EmitOutputLine($"❌ The fix agent returned {consecutiveSessionRestarts} empty answers in a row — stopping the retries");
+        return true;
     }
 
     /// <summary>
@@ -750,13 +825,8 @@ public partial class QualityGateExecutor
     /// Handles a <see cref="RetryOutcome.RestartSession"/> iteration. Clears
     /// <c>run.CodegenSessionId</c> and continues the loop without running QG validation.
     /// Does not consume a retry-budget slot (<c>RetryCountDelta: 0</c>).
+    /// Consecutive empty answers are capped by <see cref="MaxConsecutiveSessionRestarts"/> in <see cref="RunRetryLoopAsync"/>.
     /// </summary>
-    /// <remarks>
-    /// RestartSession does not increment <c>run.RetryCount</c> and has no dedicated cap.
-    /// If the fix agent repeatedly returns zero tokens, the outer while loop never advances
-    /// <c>run.RetryCount</c> and runs indefinitely (until cancellation). A future improvement
-    /// could add a consecutive RestartSession cap analogous to <c>MaxConsecutiveTransientRetries</c>.
-    /// </remarks>
     private Task<RetryDecision> HandleSessionRestartAsync(PipelineRun run, int consecutiveTransientRetries)
     {
         _logger.Warning(
@@ -768,7 +838,8 @@ public partial class QualityGateExecutor
             ShouldBreak: false,
             ShouldContinue: true,
             ConsecutiveTransientRetries: consecutiveTransientRetries,
-            RetryCountDelta: 0));
+            RetryCountDelta: 0,
+            IsSessionRestart: true));
     }
 
     /// <summary>
@@ -836,6 +907,7 @@ public partial class QualityGateExecutor
 
         run.LatestQualityReport = report;
         run.QualityGateHistory.Enqueue(report);
+        callbacks.ReportQualityGateResult(report);
         callbacks.EmitOutputLine(PipelineFormatting.FormatQualityGateSummary(report));
 
         // Brain v2 evidence recording (spec 054, req 4)

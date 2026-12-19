@@ -161,6 +161,7 @@ public partial class AgentPhaseExecutor
         BrainEvidenceRecorder.RecordReview(context.Run);
 
         run.CodeReviewIterationInProgress = 0;
+        await RecordReviewedTreeAsync(run, ct);
 
         // A review run with no reviewer left has nothing to summarize; ReviewCodeStep fails it.
         if (run.RunType == PipelineRunType.Review && run.CodeReviewAllAgentsFailed)
@@ -169,6 +170,79 @@ public partial class AgentPhaseExecutor
         // Generate review summary (non-fatal — failures are logged and skipped)
         await GenerateReviewSummarySafeAsync(context, ct);
     }
+
+    private async Task RecordReviewedTreeAsync(PipelineRun run, CancellationToken ct)
+    {
+        if (run.RunType == PipelineRunType.Review || run.CodeReviewAllAgentsFailed || run.WorkspacePath is null)
+            return;
+        run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(run.WorkspacePath, _logger, ct);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> ReviewChangesSinceReviewAsync(
+        AgentPhaseContext context,
+        IReadOnlyList<ReviewerConfiguration>? reviewers,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        try
+        {
+            var run = context.Run;
+            var workspace = run.WorkspacePath;
+            var reviewedTree = run.ReviewedTreeSha;
+            var agents = ReviewerResolver.FlattenAgents(reviewers);
+
+            if (!CanReviewChanges(run, agents) || workspace is null || reviewedTree is null)
+                return false;
+
+            var current = await ReviewSnapshot.CaptureAsync(workspace, _logger, ct);
+            if (current is null)
+            {
+                _logger.Warning("Pipeline {RunId} review of fixes skipped: the code could not be snapshotted", run.RunId);
+                return false;
+            }
+
+            if (!await ReviewSnapshot.WriteDeltaDiffAsync(workspace, reviewedTree, current, ct))
+            {
+                context.Callbacks.EmitOutputLine("⏭️ Review of fixes skipped — nothing changed since the code review");
+                _logger.Information("Pipeline {RunId} review of fixes: {Outcome}", run.RunId, "skipped");
+                return false;
+            }
+
+            ReviewSnapshot.KeepPreviousFindings(workspace);
+            run.CodeReviewIterationsTotal = run.CodeReviewIterationsCompleted + 1;
+            context.Callbacks.TransitionTo(PipelineStep.ReviewingCode);
+            context.Callbacks.EmitOutputLine("🔍 Reviewing the changes made since the code review");
+
+            var useParallel = agents.Count > 1
+                              && context.AgentProvider.SupportsParallelExecution;
+            await new CodeReviewOrchestrator(_logger).RunReviewLoopAsync(
+                context with { ReviewScope = new ReviewScope(reviewedTree) },
+                agents, maxIterations: 1, skipFixPrompt: false, useParallel, ct);
+            run.CodeReviewIterationInProgress = 0;
+
+            var after = await ReviewSnapshot.CaptureAsync(workspace, _logger, ct);
+            var changed = after is null || after != current;
+            _logger.Information("Pipeline {RunId} review of fixes: {Outcome}", run.RunId, changed ? "fixed" : "clean");
+            return changed;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.Warning("Pipeline {RunId} review of fixes failed: {Message}", context?.Run?.RunId, ex.Message);
+            return false;
+        }
+    }
+
+    private static bool CanReviewChanges(PipelineRun run, IReadOnlyList<ReviewAgentConfig> agents) =>
+        run.ReviewedTreeSha is not null
+        && run.WorkspacePath is not null
+        && run.RunType != PipelineRunType.Review
+        && agents.Count > 0;
 
     /// <summary>
     /// Determines the fix-prompt action based on skip flag, prompt configuration, and finding counts.
@@ -296,7 +370,7 @@ public partial class AgentPhaseExecutor
     /// Pre-computes git diff artifacts (stat + full diff) and writes them to the workspace
     /// so review agents can read them selectively instead of running git diff themselves.
     /// This reduces context window usage and eliminates initial tool-call rounds.
-    /// For review runs, diffs against the PR's target branch instead of origin/main.
+    /// Review runs diff against the PR's target branch, all other runs against <see cref="PipelineRun.BaseBranch"/>.
     /// </summary>
     internal static async Task PreComputeDiffArtifactsAsync(PipelineRun run, Serilog.ILogger logger, CancellationToken ct)
     {
@@ -312,18 +386,18 @@ public partial class AgentPhaseExecutor
         var agentDir = Path.Combine(run.WorkspacePath, AgentWorkspacePaths.MetadataDirectory);
         Directory.CreateDirectory(agentDir);
 
-        // Use the PR's target branch for review runs, otherwise default to origin/main
-        var diffBase = run.RunType == PipelineRunType.Review && !string.IsNullOrEmpty(run.ReviewPrTargetBranch)
-            ? $"origin/{run.ReviewPrTargetBranch}"
-            : "origin/main";
+        // Review runs diff against the PR's target branch, all other runs against the repository's base branch
+        var targetBranch = run.RunType == PipelineRunType.Review && !string.IsNullOrEmpty(run.ReviewPrTargetBranch)
+            ? run.ReviewPrTargetBranch
+            : run.BaseBranch;
 
         // Validate branch name to prevent git argument injection
-        if (run.RunType == PipelineRunType.Review && run.ReviewPrTargetBranch != null &&
-            (run.ReviewPrTargetBranch.StartsWith('-') ||
-             !System.Text.RegularExpressions.Regex.IsMatch(run.ReviewPrTargetBranch, @"^[a-zA-Z0-9._/\-]+$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1))))
+        var diffBase = $"origin/{targetBranch}";
+        if (string.IsNullOrEmpty(targetBranch) || targetBranch.StartsWith('-') ||
+            !System.Text.RegularExpressions.Regex.IsMatch(targetBranch, @"^[a-zA-Z0-9._/\-]+$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)))
         {
-            logger.Warning("Pipeline {RunId} has unsafe ReviewPrTargetBranch '{Branch}', falling back to origin/main",
-                run.RunId, run.ReviewPrTargetBranch);
+            logger.Warning("Pipeline {RunId} has unsafe diff base branch '{Branch}', falling back to origin/main",
+                run.RunId, targetBranch);
             diffBase = "origin/main";
         }
 

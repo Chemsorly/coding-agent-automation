@@ -43,7 +43,7 @@ Recorded by the API when an agent reports a step, a quality gate result, a pipel
 | `pipeline.run.rate_limit_utilization` | Histogram | `1` | `provider`, `window`, `status` | Fraction (0–1) of the window used, when the CLI reports it |
 | `pipeline.run.context_peak_tokens` | Histogram | `{token}` | `phase`, `provider` | Largest context one model call sent in a phase: input + cache read + cache write tokens of the main conversation (subagents excluded). The maximum over the phase's sessions, so auto-compaction does not hide it. Claude Code, OpenCode and Kiro. Kiro prints no figures in `--no-interactive` mode; its peak is the largest `context_usage_percentage` of the call's turns in kiro-cli's session file (`~/.kiro/sessions/cli/<id>.json`) times the window, so it is accurate to the turn, not the model call. Parallel Kiro calls in one workspace (parallel reviewers) whose session is not known report nothing rather than each other's context |
 | `pipeline.run.context_peak_utilization` | Histogram | `1` | `phase`, `provider` | `context_peak_tokens` as a fraction (0–1) of the model's context window. Claude Code and Kiro (OpenCode does not report the window) |
-| `pipeline.run.quality_gate.results` | Counter | `{evaluation}` | `run_type`, `gate`, `result`, `infrastructure_failure` | Quality gate evaluations. `gate`: `compilation`, `tests`, `external_ci` |
+| `pipeline.run.quality_gate.results` | Counter | `{evaluation}` | `run_type`, `gate`, `result`, `infrastructure_failure` | Quality gate evaluations: one per gate each time the gates run (first run, each fix round, final run after cleanup). `gate`: `compilation`, `tests`, `external_ci` |
 | `pipeline.run.ci.not_started_retriggers` | Counter | `{retrigger}` | `run_type` | Empty commits pushed to restart CI that never started |
 | `pipeline.run.ci.wait` | Histogram | s | `run_type`, `stage`, `result` | Push → CI conclusion. `stage`: `pre_pr`, `post_pr`; `result`: `pass`, `fail` |
 | `pipeline.run.agent_stalls` | Counter | `{stall}` | `run_type`, `phase`, `kind` | Agent killed for silence (`stall_kill`), agent process died (`process_death`), or a quality gate process timed out (`process_timeout`). The API maps the agent-reported phase and kind onto the closed sets |
@@ -558,7 +558,7 @@ All emitted by the agent pod.
 | `QualityGate.Tests` | `gate_name` | Test command execution (child of RunQualityGates) |
 | `WaitForCi` | `pipeline.run_id`, `pipeline.run_type`, `pipeline.ci_path`, `pipeline.ci_status`, `pipeline.ci_infra_retries` | External CI polling span. `pipeline.ci_path` is `pre_pr` (inside `RunExternalCiPollAsync`) or `post_pr` (inside `WaitForPostPrCiAsync`). |
 | `ReviewCode` | `pipeline.run_id`, `pipeline.issue` | Multi-agent code review |
-| `CodeReview.Iteration` | `pipeline.run_id`, `pipeline.issue`, `code_review.iteration`, `code_review.max_iterations`, `code_review.parallel` | Single code review iteration (child of ReviewCode) |
+| `CodeReview.Iteration` | `pipeline.run_id`, `pipeline.issue`, `code_review.iteration`, `code_review.max_iterations`, `code_review.parallel` | Single code review iteration (child of ReviewCode). The review of fixes before the PR runs one more iteration (code_review.max_iterations 1) as a child of RunQualityGates. |
 | `CodeReview.Agent` | `pipeline.run_id`, `pipeline.issue`, `code_review.agent_name`, `code_review.iteration`, `code_review.exit_code`, `code_review.findings_critical`, `code_review.findings_warning`, `code_review.findings_suggestion`, `code_review.has_findings_file` | Individual review agent execution (child of CodeReview.Iteration) |
 | `CreatePullRequest` | `pipeline.run_id`, `pipeline.issue`, `pipeline.pr.is_draft` | PR creation, then the post-PR sequence (description, reflection, brain sync, feedback) |
 | `GateConfigGuard` | `pipeline.run_id`, `pipeline.pr.guard_result` | Quality-gate configuration check on the PR's changed files. A child of `CreatePullRequest`, or of the post-PR CI retry. |
@@ -728,6 +728,7 @@ ExecutePipeline
 │   └── RunQualityGates
 │       ├── QualityGate.Compilation
 │       ├── QualityGate.Tests
+│       ├── CodeReview.Iteration  (review of fixes, only when the code changed since the review)
 │       ├── WaitForCi  (pre-PR external CI, pipeline.ci_path=pre_pr)
 │       ├── CreatePullRequest
 │       │   ├── GeneratePrDescription

@@ -294,9 +294,48 @@ public sealed class PipelineLoopServiceQueueSweepTests : IAsyncDisposable
 
         var result = PipelineLoopService.BuildPrEligibilityMap([template], prQueues);
 
-        result.Should().ContainKey("ip-1");
-        result["ip-1"].Should().Contain("101");
-        result["ip-1"].Should().Contain("202");
+        result.Should().ContainKey("rp-1");
+        result["rp-1"].Should().Contain("101");
+        result["rp-1"].Should().Contain("202");
+        result.Should().NotContainKey("ip-1");
+    }
+
+    [Fact]
+    public void BuildPrEligibilityMap_KeysByRepositoryProvider()
+    {
+        var t1 = new PipelineJobTemplate
+        {
+            Id = "t-1",
+            Name = "T1",
+            IssueProviderId = "ip-1",
+            RepoProviderId = "rp-shared",
+            Enabled = true
+        };
+        var t2 = new PipelineJobTemplate
+        {
+            Id = "t-2",
+            Name = "T2",
+            IssueProviderId = "ip-2",
+            RepoProviderId = "rp-shared",
+            Enabled = true
+        };
+        var prQueues = new Dictionary<string, List<PullRequestSummary>>
+        {
+            ["t-1"] = [
+                new PullRequestSummary { Number = 101, Identifier = "101", Title = "PR 101", Description = "", Labels = [], BranchName = "feat/a", TargetBranch = "main", Url = "", IsDraft = false }
+            ],
+            ["t-2"] = [
+                new PullRequestSummary { Number = 202, Identifier = "202", Title = "PR 202", Description = "", Labels = [], BranchName = "feat/b", TargetBranch = "main", Url = "", IsDraft = false }
+            ]
+        };
+
+        var result = PipelineLoopService.BuildPrEligibilityMap([t1, t2], prQueues);
+
+        result.Should().ContainSingle();
+        result.Should().ContainKey("rp-shared");
+        result["rp-shared"].Should().BeEquivalentTo(["101", "202"]);
+        result.Should().NotContainKey("ip-1");
+        result.Should().NotContainKey("ip-2");
     }
 
     [Fact]
@@ -443,6 +482,44 @@ public sealed class PipelineLoopServiceQueueSweepTests : IAsyncDisposable
             It.IsAny<CancellationToken>()),
             Times.Once, "Review item whose PR is not in prEligibilitySet must be cancelled");
         CounterValue("pipeline.queue_sweep.cancelled").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_ReviewItemOfAClosedPr_IsCancelled_WithTheMapBuiltFromThePoll()
+    {
+        var template = new PipelineJobTemplate
+        {
+            Id = "t-1",
+            Name = "T",
+            IssueProviderId = "ip-1",
+            RepoProviderId = "rp-1",
+            Enabled = true
+        };
+        var prQueues = new Dictionary<string, List<PullRequestSummary>>
+        {
+            ["t-1"] = [
+                new PullRequestSummary { Number = 999, Identifier = "999", Title = "PR 999", Description = "", Labels = [], BranchName = "feat/other", TargetBranch = "main", Url = "", IsDraft = false }
+            ]
+        };
+        var prMap = PipelineLoopService.BuildPrEligibilityMap([template], prQueues);
+        var itemId = Guid.NewGuid();
+        var item = MakePendingItem("101", "rp-1", taskType: WorkItemTaskType.Review, id: itemId);
+        _sweepClientMock
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([item]);
+        _sweepClientMock
+            .Setup(c => c.PostStatusAsync(It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var svc = CreateService(_sweepClientMock.Object);
+
+        await svc.SweepPendingWorkItemsAsync(EmptyEligibilityMap(), prMap, sweepEnabled: true, CancellationToken.None);
+
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            itemId,
+            It.Is<WorkItemStatusUpdate>(u => u.Status == "Cancelled"),
+            It.IsAny<CancellationToken>()),
+            Times.Once, "a Pending Review item keyed by repository whose PR is no longer eligible must be cancelled");
     }
 
     [Fact]
@@ -1140,5 +1217,75 @@ public sealed class PipelineLoopServiceQueueSweepTests : IAsyncDisposable
 
         result.Should().Be(DispatchExceptionKind.UnexpectedFailure,
             "HTTP 500 is not an expected race status and must be counted as an unexpected failure");
+    }
+
+    // ── Manual dispatch items are skipped by the sweep (fail-open) ────────────
+
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_WhenImplementationItemWasDispatchedManually_DoesNotCancel()
+    {
+        var item = MakePendingItem("42", "ip-1") with { InitiatedBy = InitiatedByConstants.Manual };
+        _sweepClientMock
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([item]);
+
+        var svc = CreateService(_sweepClientMock.Object);
+        // Issue "42" is not in the eligibility set, but the item was dispatched manually, so it must keep waiting.
+        var issueEligibility = EligibilityMap("ip-1", "99");
+
+        await svc.SweepPendingWorkItemsAsync(issueEligibility, EmptyEligibilityMap(), sweepEnabled: true, CancellationToken.None);
+
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()),
+            Times.Never, "a manually dispatched Implementation item must not be cancelled by the sweep");
+        CounterValue("pipeline.queue_sweep.skipped").Should().Be(1);
+        CounterValue("pipeline.queue_sweep.cancelled").Should().Be(0);
+    }
+
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_WhenReviewItemWasDispatchedManually_DoesNotCancel()
+    {
+        var item = MakePendingItem("101", "ip-1", taskType: WorkItemTaskType.Review)
+            with
+        { InitiatedBy = InitiatedByConstants.Manual };
+        _sweepClientMock
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([item]);
+
+        var svc = CreateService(_sweepClientMock.Object);
+        // PR "101" is not in the PR eligibility set, but the item was dispatched manually, so it must keep waiting.
+        var prEligibility = EligibilityMap("ip-1", "999");
+
+        await svc.SweepPendingWorkItemsAsync(EmptyEligibilityMap(), prEligibility, sweepEnabled: true, CancellationToken.None);
+
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()),
+            Times.Never, "a manually dispatched Review item must not be cancelled by the sweep");
+        CounterValue("pipeline.queue_sweep.skipped").Should().Be(1);
+        CounterValue("pipeline.queue_sweep.cancelled").Should().Be(0);
+    }
+
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_WhenItemWasDispatchedByTheLoop_IsStillCancelled()
+    {
+        var item = MakePendingItem("42", "ip-1") with { InitiatedBy = InitiatedByConstants.LoopIssue };
+        _sweepClientMock
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([item]);
+        _sweepClientMock
+            .Setup(c => c.PostStatusAsync(It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var svc = CreateService(_sweepClientMock.Object);
+        var issueEligibility = EligibilityMap("ip-1", "99");
+
+        await svc.SweepPendingWorkItemsAsync(issueEligibility, EmptyEligibilityMap(), sweepEnabled: true, CancellationToken.None);
+
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            item.Id,
+            It.Is<WorkItemStatusUpdate>(u => u.Status == "Cancelled"),
+            It.IsAny<CancellationToken>()),
+            Times.Once, "an item dispatched by the loop and no longer eligible must still be cancelled");
+        CounterValue("pipeline.queue_sweep.skipped").Should().Be(0);
     }
 }

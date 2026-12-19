@@ -54,6 +54,9 @@ public sealed record QualityGateContext : PipelineContextBase
     /// </summary>
     public Action<PipelineRunEventReport>? ReportPipelineRunEvent { get; init; }
 
+    /// <summary>Reviews the changes made since the code review; true when it changed code. Null: no review of fixes.</summary>
+    public Func<CancellationToken, Task<bool>>? ReviewChangesSinceReview { get; init; }
+
     /// <summary>
     /// Spec 056 DD14: the category of the fix-agent result that aborted the retry loop (a permanent provider failure),
     /// and the provider's text. Set by the loop; null while it has not aborted.

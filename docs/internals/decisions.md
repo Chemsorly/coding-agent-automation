@@ -15,7 +15,7 @@ Why the system behaves as it does where the code can't tell you. Each entry is a
 The rules a plausible change could break. Details are in the linked entries.
 
 - Private keys never enter an agent pod; agents get short-lived tokens only. ([Token vending](#token-vending-private-keys-never-leave-orchestrator-or-api-containers-security-invariant))
-- The agent key and push tokens stay out of the CLI's reach in the Claude and Kiro images, and agent pods are default deny inside the cluster. ([Token vending](#token-vending-private-keys-never-leave-orchestrator-or-api-containers-security-invariant), [Agent pods](#agent-pods-are-isolated-inside-the-cluster-outside-the-cluster-is-out-of-the-charts-scope))
+- The agent key and push tokens stay out of the CLI's reach in every agent image, and agent pods are default deny inside the cluster. ([Token vending](#token-vending-private-keys-never-leave-orchestrator-or-api-containers-security-invariant), [Agent pods](#agent-pods-are-isolated-inside-the-cluster-outside-the-cluster-is-out-of-the-charts-scope))
 - Text from outside the repository is marked unverified, and a pipeline marker counts only on verified text. ([Unverified input](#outside-text-is-unverified-input-marked-not-removed))
 - No agent pod receives the master key; each Job gets its own derived key, and an agent can resume only its own run. ([Agent keys](#hmac-key-derivation-for-agent-auth--intentional-simplicity))
 - The browser holds only the session cookie: user tokens stay on the web host, which holds no Kubernetes rights, and every UI HTTP request carries `X-CSRF: 1`. ([BFF](#web-ui-runs-as-webassembly-behind-a-bff), [Separate BFF](#the-bff-stays-a-separate-process-merging-it-into-the-api-was-rejected), [CSRF](#csrf-a-custom-header-on-every-ui-request-whatever-the-method))
@@ -150,9 +150,9 @@ The rules a plausible change could break. Details are in the linked entries.
 ## Security
 
 ### Token vending: private keys never leave orchestrator or API containers (security invariant)
-<!-- 2026-07-04; updated 2026-10-31 -->
+<!-- 2026-07-04; updated 2026-12-17 -->
 **Rule:** GitHub App private keys stay in the API, web and Scheduler processes. Agents get only short-lived installation tokens, which they request before each provider operation. No container that runs an AI agent holds a private key.
-**Why:** A hijacked agent (prompt injection, hallucination, malicious input) must not reach secrets that allow lasting harm. So the worker process that holds the agent key and the tokens keeps them from the CLI and its children, in the Claude and Kiro images: the key leaves the worker's environment at startup, other processes of the same user can't read the worker, git credentials go only to the provider's own URL, no clone URL on disk holds a token, and the application files are read-only. **Accepting:** token refresh depends on the agent's SignalR connection. GitLab has no token vending, so the GitLab token reaches the worker, though not `origin`; use project access tokens that expire within a day. A GitLab repository whose own commands need network git passes its own token through its setup step secrets. The OpenCode image is a fallback and is not covered yet.
+**Why:** A hijacked agent (prompt injection, hallucination, malicious input) must not reach secrets that allow lasting harm. So the worker process that holds the agent key and the tokens keeps them from the CLI and its children: the key leaves the worker's environment at startup, other processes of the same user can't read the worker, git credentials go only to the provider's own URL, no clone URL on disk holds a token, and the application files are read-only. **Accepting:** token refresh depends on the agent's SignalR connection. GitLab has no token vending, so the GitLab token reaches the worker, though not `origin`; use project access tokens that expire within a day. A GitLab repository whose own commands need network git passes its own token through its setup step secrets.
 **Not:** long-lived credentials as Kubernetes Secrets; projected volumes.
 **Revisit when:** never for the principle; move GitLab to short-lived tokens when they are available.
 
@@ -171,11 +171,11 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** a human gate needs something other than a label. The first such gate is triage approval, an operator action in the app ([Triage](#triage-project-wide-investigation-issues-created-by-a-person-in-the-app)); agents can't reach it because the triage API is operator-tier and the hub refuses issue creation for triage runs.
 
 ### Repository and project content runs next to the agent's credentials
-<!-- 2026-10-10; updated 2026-10-31 -->
-**Rule:** What a repository or its pipeline configuration brings runs inside the agent pod. This covers setup steps, project and repository secrets, MCP servers, steering, and the repository's own agent configuration such as `.claude/settings.json` hooks and `.mcp.json`. It runs next to what the CLI legitimately holds: the Claude credentials or OpenCode configuration, project and repository secrets, MCP tokens, and the repository's source. Whoever can change a repository or its project's configuration can use those. The agent key and push tokens are not among them, in the Claude and Kiro images: see [Token vending](#token-vending-private-keys-never-leave-orchestrator-or-api-containers-security-invariant). Handing the Claude credentials only to the CLI process guards against accidental leaks, not against intent.
+<!-- 2026-10-10; updated 2026-12-17 -->
+**Rule:** What a repository or its pipeline configuration brings runs inside the agent pod. This covers setup steps, project and repository secrets, MCP servers, steering, and the repository's own agent configuration such as `.claude/settings.json` hooks and `.mcp.json`. It runs next to what the CLI legitimately holds: the Claude credentials or OpenCode configuration, project and repository secrets, MCP tokens, and the repository's source. Whoever can change a repository or its project's configuration can use those. The agent key and push tokens are not among them: see [Token vending](#token-vending-private-keys-never-leave-orchestrator-or-api-containers-security-invariant). Handing the Claude credentials only to the CLI process guards against accidental leaks, not against intent.
 **Why:** The agent must run the repository's build, tests and tools, and the pod is the sandbox. Separating what those tools use per step would make every tool integration harder, and no current scenario needs it. Nothing a repository legitimately uses needs the agent key or a push token, so those could leave at no cost to anyone. **Accepting:** a repository owner can read or use the LLM credential and the secrets of the pods that run their repository. Keep these rotatable, keep MCP tokens read-only and short-lived, and give repositories that can't be trusted their own job template and credentials.
 **Not:** credential isolation per step for what the CLI and its tools use; an environment-variable denylist for setup steps.
-**Revisit when:** teams that must not share agent credentials use one deployment, or the OpenCode image stops being only a fallback.
+**Revisit when:** teams that must not share agent credentials use one deployment.
 
 ### Agent pods are isolated inside the cluster; outside the cluster is out of the chart's scope
 <!-- 2026-10-31 -->
@@ -302,6 +302,13 @@ The rules a plausible change could break. Details are in the linked entries.
 **Why:** On widow, 74 of 85 final passes in 7 days ran on code the cleanup had not touched, for 20 minutes or more each. The 4 that failed were flakes, not defects.
 **Not:** a setting; comparing only the working tree (misses an agent that committed).
 
+### Fixes after the code review are reviewed once, before the PR
+<!-- 2026-12-17 -->
+**Rule:** When the quality gate fixes or the cleanup change code after the code review, one review iteration with the same reviewers covers only those changes before the PR is created. Each reviewer gets its own earlier findings. Warnings in that pass get their quick-win fixes, but no `NOTE [WARNING]` comments, so the gates run again only when code really changed. The acceptance criteria check runs over the whole change and replaces the earlier report. If that iteration changes code, the quality gates run once more; their fixes are not reviewed again.
+**Why:** The PR and its acceptance criteria table must describe the code that ships, and the run must read as one result: the earlier verdict is replaced, not followed by a second block. **Accepting:** an extra review round (reviewers and acceptance criteria check) on runs whose gates or cleanup changed code, and a gate re-run whenever that round edits code; a warnings fix that only adds NOTE comments counts as an edit.
+**Not:** resuming the reviewers' earlier sessions (see "Code review always uses isolated sessions"; the gates take long enough for the prompt cache to expire, and fresh eyes suit code the reviewer never saw); a review of the review's own last fix; a review after post-PR CI fixes; a setting.
+**Revisit when:** runs show defects slipping in through post-PR CI fixes, or the review of fixes runs on most runs and its cost matters.
+
 ### The workspace baseline runs next to the analysis
 <!-- 2026-10-31 -->
 **Rule:** The agent health check blocks, the workspace baseline runs in the background during the analysis, and code generation waits for it. The analysis prompts forbid builds and test runs. The baseline result goes into the code generation prompt so the agent fixes pre-existing failures as part of its change.
@@ -346,7 +353,7 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### PR creation: draft-first then finalize, hybrid template + agent narrative
 <!-- 2026-07-25; description file 2026-08-29 -->
-**Rule:** The pipeline opens a minimal draft PR early. It then finalizes the PR with a generated body (test results, changed files, review findings, acceptance-criteria table) and the agent's Summary and Approach. The agent writes the narrative to `.agent/pr-description.md`; the narrative never comes from the agent's stdout.
+**Rule:** The pipeline opens a minimal draft PR early. It then finalizes the PR with a generated body (acceptance-criteria table) and the agent's Summary and Approach. The agent writes the narrative to `.agent/pr-description.md`; the narrative never comes from the agent's stdout.
 **Why:** The early draft makes progress visible, the template guarantees structure and metrics, and the narrative explains what and why. Stdout mixes in tool output and reasoning, which scrambled PR bodies in production. **Accepting:** without the file, the PR has only the generated part.
 **Not:** fully agent-written bodies; template-only bodies; parsing stdout with markers.
 **Revisit when:** reviewers find the narrative unhelpful; then drop it to save tokens.
@@ -360,7 +367,7 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### External CI re-push: workaround for GitHub Actions webhook unreliability
 <!-- 2026-07-04 -->
-**Rule:** When CI doesn't start for a pushed commit, the pipeline checks again and then pushes an empty commit to trigger it. Force-pushing agent feature branches is allowed. The same empty-commit re-push is also used to re-run a failed CI once on unchanged code before a fix round.
+**Rule:** When CI doesn't start for a pushed commit, the pipeline checks again and then pushes an empty commit to trigger it. Force-pushing agent feature branches is allowed. The same empty-commit re-push is also used to re-run a failed CI once on unchanged code before a fix round. A force push is refused when the branch moved on the remote since the run last checked it out or pushed it, so commits a person pushed during the run are not overwritten.
 **Why:** GitHub Actions drops webhooks, and a dropped one never recovers, so waiting doesn't help. An empty commit works with any CI that triggers on push. **Accepting:** empty commits in agent branches.
 **Not:** longer timeouts; GitHub's workflow_dispatch API (not provider-agnostic); manual retry only.
 **Revisit when:** webhook delivery becomes reliable, or CI moves to a provider with guaranteed events.

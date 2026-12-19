@@ -1,4 +1,5 @@
 using CodingAgent.Agent;
+using CodingAgent.Agent.OpenCode;
 using CodingAgent.Infrastructure;
 using CodingAgent.Infrastructure.Telemetry;
 using CodingAgent.Pipeline;
@@ -12,6 +13,7 @@ var startupConfig = await AgentStartupConfig.ResolveAsync(args);
 
 // The key now travels in startupConfig only. This stays before CreateBuilder, so IConfiguration never holds it.
 AgentProcessHardening.RemoveSecretsFromEnvironment();
+OpenCodeServerProcess.EnsureServerPassword();
 
 // ── Configure Serilog ──
 Log.Logger = AgentSerilogConfiguration.CreateAgentLogger(startupConfig.AgentId);
