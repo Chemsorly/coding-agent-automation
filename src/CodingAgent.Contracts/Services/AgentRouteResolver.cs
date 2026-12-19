@@ -62,6 +62,15 @@ public sealed record AgentRouteResult
     /// <summary>The text shown on the refusing surface; null when routed.</summary>
     public string? RefusalText { get; }
 
+    /// <summary>Spec 061 DD4: the row's fallback, resolved like a main route; null when the row has none, fallback routes are off, or it does not resolve.</summary>
+    public AgentRouteSnapshot? Fallback { get; init; }
+
+    /// <summary>The profile of <see cref="Fallback"/>; null when there is none.</summary>
+    public AgentProfile? FallbackProfile { get; init; }
+
+    /// <summary>Why the row's fallback cannot be used (for the caller to log); null when it resolved or there is none.</summary>
+    public string? FallbackProblem { get; init; }
+
     public bool IsRefused => Snapshot is null;
 
     public static AgentRouteResult Routed(AgentRouteSnapshot snapshot, AgentProfile profile)
@@ -87,7 +96,9 @@ public sealed record AgentRouteResult
 public static class AgentRouteResolver
 {
     /// <summary>
-    /// Resolves the route of <paramref name="taskType"/> work for <paramref name="template"/>.
+    /// Resolves the route of <paramref name="taskType"/> work for <paramref name="template"/>. Spec 061 DD4: the found
+    /// row's fallback is resolved the same way and returned in Fallback / FallbackProfile; one that does not resolve is
+    /// reported in FallbackProblem and never refuses the main route.
     /// </summary>
     /// <param name="taskType">The work item's task type.</param>
     /// <param name="template">The template that owns the work item's repository; null applies the global rows only.</param>
@@ -112,6 +123,10 @@ public static class AgentRouteResolver
         if (!TryFindRow(taskType, template, routing, out var row, out var source))
             return AgentRouteResult.Refused(AgentRouteRefusalReason.NoRoute, AgentRouteRefusalReason.NoRouteText);
 
+        // Spec 061: the fallback switch applies here. The light switch is applied once the Routing page can set it;
+        // until then light fields stay as they are.
+        row = AgentRouteSwitches.Effective(row, routing with { LightEnabled = true });
+
         var profile = profiles.FirstOrDefault(p => string.Equals(p.Id, row.ProfileId, StringComparison.Ordinal));
         if (profile is null)
         {
@@ -121,19 +136,57 @@ public static class AgentRouteResolver
                 $"'{row.ProfileId}', which does not exist");
         }
 
-        var key = profile.JobTemplateKey();
-        var tool = "";
-        if (toolsByKey.Count > 0 && toolsByKey.TryGetValue(key, out var providerType))
+        if (!TryFindTool(profile, toolsByKey, out var tool))
+            return AgentRouteResult.Refused(AgentRouteRefusalReason.NoTool, NoToolText(profile.JobTemplateKey(), profile));
+
+        var (fallbackSnapshot, fallbackProfile, problem) = ResolveFallback(taskType, row, source, profiles, toolsByKey);
+        var snapshot = new AgentRouteSnapshot(profile.Id, profile.DisplayName, tool, row.Model, row.Effort, source, row.LightModel, row.LightEffort);
+        if (fallbackSnapshot is not null && fallbackProfile is not null && InRunFallbackRule.IsPossible(profile, fallbackProfile, tool))
+            snapshot = snapshot with { InRunFallback = fallbackSnapshot };
+
+        return AgentRouteResult.Routed(snapshot, profile) with
         {
-            var known = AgentToolCatalog.Find(providerType);
-            if (known is null)
-                return AgentRouteResult.Refused(AgentRouteRefusalReason.NoTool, NoToolText(key, profile));
-            tool = known.Id;
+            Fallback = fallbackSnapshot,
+            FallbackProfile = fallbackProfile,
+            FallbackProblem = problem,
+        };
+    }
+
+    private static (AgentRouteSnapshot? Snapshot, AgentProfile? Profile, string? Problem) ResolveFallback(
+        WorkItemTaskType taskType, AgentRoute row, AgentRouteSource source,
+        IReadOnlyList<AgentProfile> profiles, IReadOnlyDictionary<string, string> toolsByKey)
+    {
+        if (row.Fallback is not { } fallback)
+            return (null, null, null);
+
+        var fallbackProfile = profiles.FirstOrDefault(p => string.Equals(p.Id, fallback.ProfileId, StringComparison.Ordinal));
+        if (fallbackProfile is null)
+        {
+            return (null, null,
+                $"The {SourceText(source)} route for {AgentRouteLabels.TaskType(taskType)} names fallback agent profile '{fallback.ProfileId}', which does not exist");
         }
 
-        return AgentRouteResult.Routed(
-            new AgentRouteSnapshot(profile.Id, profile.DisplayName, tool, row.Model, row.Effort, source, row.LightModel, row.LightEffort),
-            profile);
+        if (!TryFindTool(fallbackProfile, toolsByKey, out var fallbackTool))
+            return (null, null, NoToolText(fallbackProfile.JobTemplateKey(), fallbackProfile));
+
+        return (new AgentRouteSnapshot(fallbackProfile.Id, fallbackProfile.DisplayName, fallbackTool, fallback.Model, fallback.Effort, source, fallback.LightModel, fallback.LightEffort),
+            fallbackProfile, null);
+    }
+
+    /// <summary>
+    /// The tool id of <paramref name="profile"/>'s job template: "" when no job templates are known or the template is
+    /// not among them; false when the template is known but its providerType is not a known tool.
+    /// </summary>
+    private static bool TryFindTool(AgentProfile profile, IReadOnlyDictionary<string, string> toolsByKey, out string tool)
+    {
+        tool = "";
+        if (toolsByKey.Count == 0 || !toolsByKey.TryGetValue(profile.JobTemplateKey(), out var providerType))
+            return true;
+        var known = AgentToolCatalog.Find(providerType);
+        if (known is null)
+            return false;
+        tool = known.Id;
+        return true;
     }
 
     /// <summary>The refusal text for a job template without a known tool (design "Route Resolution").</summary>
