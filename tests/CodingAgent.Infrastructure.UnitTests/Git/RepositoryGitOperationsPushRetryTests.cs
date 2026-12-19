@@ -18,6 +18,7 @@ namespace CodingAgent.Infrastructure.UnitTests.Git;
 /// Polly lambda, so a stale GitHub App installation token (expires after 1h) was reused across
 /// all retry attempts in a ~5h run, causing every attempt to 403.
 /// </summary>
+[Collection("StaticLogger")]
 public class RepositoryGitOperationsPushRetryTests
 {
     /// <summary>
