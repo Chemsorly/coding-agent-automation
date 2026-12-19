@@ -302,6 +302,13 @@ The rules a plausible change could break. Details are in the linked entries.
 **Why:** On widow, 74 of 85 final passes in 7 days ran on code the cleanup had not touched, for 20 minutes or more each. The 4 that failed were flakes, not defects.
 **Not:** a setting; comparing only the working tree (misses an agent that committed).
 
+### Fixes after the code review are reviewed once, before the PR
+<!-- 2026-12-17 -->
+**Rule:** When the quality gate fixes or the cleanup change code after the code review, one review iteration with the same reviewers covers only those changes before the PR is created. Each reviewer gets its own earlier findings. Warnings in that pass get their quick-win fixes, but no `NOTE [WARNING]` comments, so the gates run again only when code really changed. The acceptance criteria check runs over the whole change and replaces the earlier report. If that iteration changes code, the quality gates run once more; their fixes are not reviewed again.
+**Why:** The PR and its acceptance criteria table must describe the code that ships, and the run must read as one result: the earlier verdict is replaced, not followed by a second block. **Accepting:** an extra review round (reviewers and acceptance criteria check) on runs whose gates or cleanup changed code, and a gate re-run whenever that round edits code; a warnings fix that only adds NOTE comments counts as an edit.
+**Not:** resuming the reviewers' earlier sessions (see "Code review always uses isolated sessions"; the gates take long enough for the prompt cache to expire, and fresh eyes suit code the reviewer never saw); a review of the review's own last fix; a review after post-PR CI fixes; a setting.
+**Revisit when:** runs show defects slipping in through post-PR CI fixes, or the review of fixes runs on most runs and its cost matters.
+
 ### The workspace baseline runs next to the analysis
 <!-- 2026-10-31 -->
 **Rule:** The agent health check blocks, the workspace baseline runs in the background during the analysis, and code generation waits for it. The analysis prompts forbid builds and test runs. The baseline result goes into the code generation prompt so the agent fixes pre-existing failures as part of its change.
