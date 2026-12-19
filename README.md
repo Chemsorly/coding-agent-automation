@@ -77,12 +77,14 @@ flowchart TD
 
     subgraph Phase3["Phase 3 — Finalization"]
         E0[🧹 Cleanup<br/>final gate if code changed]
+        E0b[🔍 Review of fixes<br/>only if code changed since the review]
         E1[✅ Create PR]
         E2[📝 Draft PR]
         E3[🤖 Generate PR Description]
         E4[🧠 Reflect + update brain]
 
-        E0 --> E1
+        E0 --> E0b
+        E0b --> E1
         E1 --> E3
         E3 --> E4
         E2 --> E4
