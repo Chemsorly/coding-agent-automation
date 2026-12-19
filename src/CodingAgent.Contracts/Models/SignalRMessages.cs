@@ -302,6 +302,14 @@ public sealed record JobAssignmentMessage
     /// <summary>Whether the author of the PR under review is on the repository. Wire-compat: additive; from an older API it reads false.</summary>
     [Key(47)]
     public bool ReviewPrAuthorVerified { get; init; }
+
+    /// <summary>Spec 061 DD6: the agent config of the row's fallback when it can take over inside the pod. Wire-compat: additive; an older API never sends it, an older agent ignores it.</summary>
+    [Key(48)]
+    public ProviderConfig? FallbackAgentConfig { get; init; }
+
+    /// <summary>Spec 061 DD6: the credential of <see cref="FallbackAgentConfig"/>; null when there is none. Wire-compat: additive; an older API never sends it, an older agent ignores it.</summary>
+    [Key(49)]
+    public string? FallbackCredential { get; init; }
 }
 
 /// <summary>
@@ -634,6 +642,10 @@ public sealed record FetchModelsRequest
     /// </summary>
     [Key(1)]
     public string? Tool { get; init; }
+
+    /// <summary>Spec 061 DD11: for Claude Code, <c>subscription</c> or <c>apiKey</c> — whose model list to fetch; null keeps the behaviour of an API before spec 061.</summary>
+    [Key(2)]
+    public string? AuthMode { get; init; }
 }
 
 /// <summary>
@@ -808,6 +820,10 @@ public sealed record PipelineRunEventReport
     /// </summary>
     [Key(4)]
     public IReadOnlyList<AgentRateLimitObservation>? RateLimits { get; init; }
+
+    /// <summary>For <see cref="PipelineRunEventKind.CredentialFallback"/>: the switch. Wire-compat: additive field — older agents never send it.</summary>
+    [Key(5)]
+    public CredentialFallbackReport? Fallback { get; init; }
 }
 
 /// <summary>
@@ -829,4 +845,10 @@ public enum PipelineRunEventKind
     /// it and pauses the credential when a window reaches its usage threshold, while the run carries on.
     /// </summary>
     RateLimitReading = 3,
+
+    /// <summary>
+    /// Spec 061: a refused agent call switched the run to its same-image fallback
+    /// (<see cref="PipelineRunEventReport.Fallback"/>); the run carries on.
+    /// </summary>
+    CredentialFallback = 4,
 }
