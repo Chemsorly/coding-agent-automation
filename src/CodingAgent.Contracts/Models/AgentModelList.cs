@@ -23,13 +23,15 @@ public sealed record AgentModelEntry(string Name, string? Label, IReadOnlyList<s
 /// <param name="JobName">The model-fetch Job of the last successful update.</param>
 /// <param name="LastError">The error of the last failed update; null when none failed.</param>
 /// <param name="LastErrorAt">When the last update failed.</param>
+/// <param name="Credential">Spec 061 DD11: the list key this list belongs to (AgentModelLists.ListKeyOf): kiro, claude-subscription, claude-api-key or opencode; null in a list stored before spec 061, which Tool names.</param>
 public sealed record AgentModelList(
     string Tool,
     IReadOnlyList<AgentModelEntry> Entries,
     DateTimeOffset? UpdatedAt,
     string? JobName,
     string? LastError,
-    DateTimeOffset? LastErrorAt)
+    DateTimeOffset? LastErrorAt,
+    string? Credential = null)
 {
     /// <summary>Key prefix of the lists in the key-value store; one key per tool.</summary>
     public const string KeyPrefix = "agent-models:";

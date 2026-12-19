@@ -1,6 +1,8 @@
+using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Api.IntegrationTests.AgentRouting;
 using CodingAgent.Api.Triage;
+using CodingAgent.Contracts.Notifications;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Orchestration;
@@ -406,6 +408,43 @@ public sealed class AssignmentEnricherTests
         result.McpServers.Should().HaveCount(2);
         result.McpServers.Should().Contain(s => s.Name == "context7" && s.Command == "uvx");
         result.McpServers.Single(s => s.Name == "web-search").Disabled.Should().BeTrue("the project's server wins on a name clash");
+    }
+
+    [Fact]
+    public async Task EnrichAsync_ProjectNotifications_NeverReachTheAssignment()
+    {
+        const string canaryUrl = "https://discord.com/api/webhooks/223456789012345678/canary-enricher-webhook-token-5c8d";
+        const string destinationName = "team-canary";
+        const string overrideTitle = "canary-override-title-7e2b";
+        var project = MakeProject() with
+        {
+            Notifications = new ProjectNotifications
+            {
+                Destinations =
+                [
+                    new NotificationDestination
+                    {
+                        Id = Guid.NewGuid(),
+                        Name = destinationName,
+                        Type = NotificationTargets.Discord,
+                        Url = canaryUrl,
+                        Host = "discord.com",
+                        Events = [NotificationEventKinds.RunFailed],
+                        Enabled = true,
+                    },
+                ],
+                Templates = new Dictionary<string, NotificationTemplate>
+                {
+                    [NotificationEventKinds.RunFailed] = new(overrideTitle, "body"),
+                },
+            },
+        };
+
+        var result = Enriched(await new Setup().Build().EnrichAsync(MakeIdentity(), project, CancellationToken.None));
+
+        result.ProjectSteeringContent.Should().Be("project-steering", "the enricher must still process the project");
+        var json = JsonSerializer.Serialize(result, PipelineJsonOptions.Default);
+        json.Should().NotContain(canaryUrl).And.NotContain(destinationName).And.NotContain(overrideTitle);
     }
 
     // ── Stack labels (spec 053 DD7) ──────────────────────────────────────────────────

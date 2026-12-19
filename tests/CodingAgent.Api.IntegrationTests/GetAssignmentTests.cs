@@ -1,6 +1,7 @@
 using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Api.Dispatch;
+using CodingAgent.Contracts.Notifications;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
@@ -1218,6 +1219,57 @@ public sealed class GetAssignmentTests
             "ProjectSecrets must be injected for regular work items with a non-null ProjectId");
         okResult.Value.ProjectSecrets.Should().ContainKey("REPO_TOKEN");
         okResult.Value.ProjectSecrets.Should().ContainKey("API_KEY");
+    }
+
+    [Fact]
+    public async Task GetAssignment_NonNullProjectId_ProjectWithNotifications_SendsOnlyTheSecrets()
+    {
+        const string canaryUrl = "https://discord.com/api/webhooks/223456789012345678/canary-assignment-webhook-token-9a4c";
+        const string destinationName = "team-canary-assignment";
+        const string overrideTitle = "canary-assignment-title-3d7f";
+        var dbName = $"Assign-Notifications-{Guid.NewGuid():N}";
+        var dbFactory = CreateDbFactory(dbName);
+        var projectId = Guid.NewGuid();
+        var project = MakeProject(projectId.ToString(), "tmpl-global",
+            new Dictionary<string, string> { ["REPO_TOKEN"] = "abc123", ["API_KEY"] = "xyz" }) with
+        {
+            Notifications = new ProjectNotifications
+            {
+                Destinations =
+                [
+                    new NotificationDestination
+                    {
+                        Id = Guid.NewGuid(),
+                        Name = destinationName,
+                        Type = NotificationTargets.Discord,
+                        Url = canaryUrl,
+                        Host = "discord.com",
+                        Events = [NotificationEventKinds.RunFailed],
+                        Enabled = true,
+                    },
+                ],
+                Templates = new Dictionary<string, NotificationTemplate>
+                {
+                    [NotificationEventKinds.RunFailed] = new(overrideTitle, "body"),
+                },
+            },
+        };
+        var projectStore = CreateProjectStore([project], [MakeTemplate("tmpl-global")]);
+        var id = await SeedWorkItemAsync(dbFactory, WorkItemStatus.Dispatched,
+            JsonSerializer.Serialize(MakeMinimalRequest() with { ProjectId = projectId }, PipelineJsonOptions.Default));
+        var enricher = new FakeAssignmentEnricher((r, p) => Task.FromResult<JobDistributionRequest?>(r with
+        {
+            ProviderConfigs = [], QualityGateConfigs = [], ReviewerConfigs = [], McpServers = [],
+            PipelineConfiguration = new PipelineConfiguration(),
+        }));
+
+        var result = await WorkItemAgentEndpoints.GetAssignment(id, dbFactory, projectStore, enricher);
+
+        var okResult = result as Microsoft.AspNetCore.Http.HttpResults.Ok<JobAssignmentMessage>;
+        okResult.Should().NotBeNull();
+        okResult!.Value!.ProjectSecrets.Should().ContainKey("REPO_TOKEN").And.ContainKey("API_KEY");
+        var json = JsonSerializer.Serialize(okResult.Value, PipelineJsonOptions.Default);
+        json.Should().NotContain(canaryUrl).And.NotContain(destinationName).And.NotContain(overrideTitle);
     }
 
     [Fact]

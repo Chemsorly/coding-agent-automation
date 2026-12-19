@@ -3,7 +3,8 @@ using CodingAgent.Pipeline.Models;
 namespace CodingAgent.Pipeline.Services;
 
 /// <summary>
-/// Spec 053 req 1.5: the routes that name an agent profile, which keep it from being disabled or deleted. Pure.
+/// Spec 053 req 1.5: the routes that name an agent profile, which keep it from being disabled or deleted; a route's
+/// fallback counts (spec 061). Pure.
 /// </summary>
 public static class AgentRouteReferences
 {
@@ -16,8 +17,7 @@ public static class AgentRouteReferences
     {
         ArgumentNullException.ThrowIfNull(templates);
         var found = new List<string>();
-        if (Names(routing?.Default, profileId))
-            found.Add($"Global · {AgentRouteLabels.DefaultRow}");
+        found.AddRange(LabelsNaming(AgentRouteLabels.DefaultRow, routing?.Default, profileId).Select(l => $"Global · {l}"));
         found.AddRange(RowsNaming(routing?.ByTaskType, profileId).Select(t => $"Global · {t}"));
         foreach (var template in templates.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase))
             found.AddRange(RowsNaming(template.AgentRoutes, profileId).Select(t => $"Repository {template.Name} · {t}"));
@@ -45,6 +45,7 @@ public static class AgentRouteReferences
         rows.AddRange(Routes(routing?.ByTaskType).Select(r => ($"Global · {r.Label}", r.Route)));
         foreach (var template in templates.OrderBy(t => t.Name, StringComparer.OrdinalIgnoreCase))
             rows.AddRange(Routes(template.AgentRoutes).Select(r => ($"Repository {template.Name} · {r.Label}", r.Route)));
+        rows = rows.SelectMany(r => r.Route?.Fallback is { } fallback ? new[] { r, ($"{r.Label} (fallback)", fallback) } : new[] { r }).ToList();
 
         return rows
             .Where(r => Names(r.Route, profile.Id))
@@ -66,9 +67,18 @@ public static class AgentRouteReferences
     private static IEnumerable<string> RowsNaming(IReadOnlyDictionary<WorkItemTaskType, AgentRoute>? rows, string profileId) =>
         rows is null
             ? []
-            : AgentRouteLabels.TaskTypes
-                .Where(t => rows.TryGetValue(t, out var route) && Names(route, profileId))
-                .Select(AgentRouteLabels.TaskType);
+            : Routes(rows).SelectMany(r => LabelsNaming(r.Label, r.Route, profileId));
+
+    private static IEnumerable<string> LabelsNaming(string label, AgentRoute? route, string profileId)
+    {
+        if (Names(route, profileId))
+            yield return label;
+        if (NamesAsFallback(route, profileId))
+            yield return $"{label} (fallback)";
+    }
+
+    private static bool NamesAsFallback(AgentRoute? route, string profileId) =>
+        route?.Fallback is { } fallback && Names(fallback, profileId);
 
     private static IEnumerable<(string Label, AgentRoute Route)> Routes(IReadOnlyDictionary<WorkItemTaskType, AgentRoute>? rows) =>
         rows is null
