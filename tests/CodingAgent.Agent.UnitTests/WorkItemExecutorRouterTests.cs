@@ -248,6 +248,50 @@ public class WorkItemExecutorRouterTests
         payload.PhaseBreakdown!["refactoring_structural"].Tokens.Should().Be(500);
     }
 
+    // Spec 061 R3: consolidation jobs copy the fallback config and credential but never add them to ProviderConfigs.
+    [Fact]
+    public async Task Consolidation_CopiesTheFallbackConfig_ButNotIntoProviderConfigs_Spec061R3()
+    {
+        ConsolidationJobMessage? captured = null;
+        var consolidationExecutor = new Mock<IConsolidationExecutor>();
+        consolidationExecutor
+            .Setup(x => x.ExecuteAsync(It.IsAny<ConsolidationJobMessage>(), It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(), It.IsAny<OutputBatcher?>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
+            .Callback<ConsolidationJobMessage, Microsoft.AspNetCore.SignalR.Client.HubConnection, OutputBatcher?, Action<PipelineStep?>?, CancellationToken>((job, _, _, _, _) => captured = job)
+            .ReturnsAsync(new ConsolidationJobResult { JobId = "test-job-1", Success = true });
+        var router = new WorkItemExecutorRouter(
+            Mock.Of<IPipelineExecutor>(), consolidationExecutor.Object, Mock.Of<Serilog.ILogger>());
+        var agent = new ProviderConfig
+        {
+            Id = "agent-1",
+            DisplayName = "Agent",
+            Kind = ProviderKind.Agent,
+            ProviderType = ProviderTypes.ClaudeCode,
+            Settings = new Dictionary<string, string>()
+        };
+        var fallback = new ProviderConfig
+        {
+            Id = "fallback-1",
+            DisplayName = "Fallback",
+            Kind = ProviderKind.Agent,
+            ProviderType = ProviderTypes.ClaudeCode,
+            Settings = new Dictionary<string, string>()
+        };
+        var assignment = CreateMinimalAssignment(WorkItemTaskType.Consolidation) with
+        {
+            ProviderConfigs = [agent],
+            FallbackAgentConfig = fallback,
+            FallbackCredential = "claude-subscription",
+        };
+
+        await router.ExecuteAsync(assignment, CreateDisconnectedConnection(), new OutputBatcher(), _ => { }, CancellationToken.None);
+
+        captured.Should().NotBeNull();
+        captured!.FallbackAgentConfig.Should().BeSameAs(fallback);
+        captured.FallbackCredential.Should().Be("claude-subscription");
+        captured.ProviderConfigs.Should().ContainSingle();
+        captured.ProviderConfigs[0].Should().BeSameAs(agent);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private static WorkItemExecutorRouter CreateRouter()

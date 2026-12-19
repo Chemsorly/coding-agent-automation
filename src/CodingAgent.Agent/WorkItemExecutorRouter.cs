@@ -74,7 +74,9 @@ public sealed class WorkItemExecutorRouter : IWorkItemExecutor
             RefactoringFocus = assignment.RefactoringFocus,
             McpServers = assignment.McpServers,
             StackLabels = assignment.StackLabels,
-            BrainGroup = assignment.BrainGroup
+            BrainGroup = assignment.BrainGroup,
+            FallbackAgentConfig = assignment.FallbackAgentConfig,
+            FallbackCredential = assignment.FallbackCredential
         };
 
         // Execute and report via the consolidation-specific hub method

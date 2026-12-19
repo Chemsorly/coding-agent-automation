@@ -382,4 +382,92 @@ public class ProviderFailureRecorderTests
         act.Should().NotThrow();
         calls.Should().Be(1);
     }
+
+    // Spec 061 DD8: a job whose agent config has an in-run fallback wraps the switch inside the recorder.
+    [Fact]
+    public void Factory_WithAFallbackForTheJobsAgentConfig_PutsTheSwitchInsideTheRecorder_Spec061DD8()
+    {
+        var factory = FallbackFactory(new ProviderFailureRecorder(), new InRunFallbackSetup("agent-1", ClaudeFallback()));
+
+        var provider = factory.CreateAgentProvider(ClaudeMain("agent-1"));
+
+        var recorded = provider.Should().BeOfType<ProviderFailureRecordingAgentProvider>().Which;
+        var switched = recorded.Inner.Should().BeOfType<FallbackSwitchingAgentProvider>().Which;
+        switched.Inner.Should().BeOfType<CodingAgent.Agent.ClaudeCode.ClaudeCodeAgentProvider>();
+    }
+
+    [Fact]
+    public void Factory_ForAnotherConfigId_DoesNotWrapTheSwitch()
+    {
+        var factory = FallbackFactory(new ProviderFailureRecorder(), new InRunFallbackSetup("agent-2", ClaudeFallback()));
+
+        var provider = factory.CreateAgentProvider(ClaudeMain("agent-1"));
+
+        provider.Should().BeOfType<ProviderFailureRecordingAgentProvider>().Which.Inner
+            .Should().BeOfType<CodingAgent.Agent.ClaudeCode.ClaudeCodeAgentProvider>();
+    }
+
+    [Fact]
+    public void Factory_WithoutARecorder_DoesNotWrapTheSwitch()
+    {
+        var factory = FallbackFactory(null, new InRunFallbackSetup("agent-1", ClaudeFallback()));
+
+        var provider = factory.CreateAgentProvider(ClaudeMain("agent-1"));
+
+        provider.Should().BeOfType<CodingAgent.Agent.ClaudeCode.ClaudeCodeAgentProvider>();
+    }
+
+    [Fact]
+    public void Factory_FallbackOfAnotherProviderType_DoesNotWrapTheSwitch()
+    {
+        var factory = FallbackFactory(
+            new ProviderFailureRecorder(), new InRunFallbackSetup("agent-1", ClaudeFallback(ProviderTypes.OpenCode)));
+
+        var provider = factory.CreateAgentProvider(ClaudeMain("agent-1"));
+
+        provider.Should().BeOfType<ProviderFailureRecordingAgentProvider>().Which.Inner
+            .Should().BeOfType<CodingAgent.Agent.ClaudeCode.ClaudeCodeAgentProvider>();
+    }
+
+    [Fact]
+    public void Factory_NonSwitchableMainProviderOfSameType_DoesNotWrapTheSwitch()
+    {
+        var factory = FallbackFactory(
+            new ProviderFailureRecorder(), new InRunFallbackSetup("agent-1", ClaudeFallback(ProviderTypes.KiroCli)));
+        var main = new ProviderConfig
+        {
+            Id = "agent-1",
+            DisplayName = "kiro",
+            Kind = ProviderKind.Agent,
+            ProviderType = ProviderTypes.KiroCli,
+            Settings = new Dictionary<string, string>(),
+        };
+
+        var provider = factory.CreateAgentProvider(main);
+
+        provider.Should().BeOfType<ProviderFailureRecordingAgentProvider>().Which.Inner
+            .Should().BeOfType<CodingAgent.Agent.KiroCli.KiroCliAgentProvider>();
+    }
+
+    private static AgentProviderFactory FallbackFactory(ProviderFailureRecorder? recorder, InRunFallbackSetup? setup) =>
+        new(new Mock<KiroCliLib.Core.IKiroCliOrchestrator>().Object, new Mock<IHttpClientFactory>().Object,
+            new PipelineConfiguration(), failureRecorder: recorder, inRunFallback: setup);
+
+    private static ProviderConfig ClaudeMain(string id) => new()
+    {
+        Id = id,
+        DisplayName = "claude",
+        Kind = ProviderKind.Agent,
+        ProviderType = ProviderTypes.ClaudeCode,
+        Settings = new Dictionary<string, string>(),
+    };
+
+    private static ProviderConfig ClaudeFallback(string providerType = ProviderTypes.ClaudeCode) => new()
+    {
+        Id = "fallback-1",
+        DisplayName = "fallback",
+        Kind = ProviderKind.Agent,
+        ProviderType = providerType,
+        Settings = new Dictionary<string, string> { [ProviderSettingKeys.AuthMode] = ClaudeCodeAuthModes.ApiKey },
+    };
 }
