@@ -239,10 +239,14 @@ public sealed class ModelListUpdateServiceTests
     public async Task ARequestCancelledDuringTheLockWait_IsNotBusy_ButRethrows_Spec058DD3()
     {
         await using var held = await _locks.AcquireAsync(AgentModelList.KeyOf("claude"));
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        using var cts = new CancellationTokenSource();
 
-        var act = () => Service().UpdateAsync("claude", cts.Token);
+        // UpdateAsync runs synchronously up to the held lock's WaitAsync, so the request is waiting when this returns.
+        var update = Service().UpdateAsync("claude", cts.Token);
+        update.IsCompleted.Should().BeFalse("the request must be waiting for the held lock");
+        await cts.CancelAsync();
 
+        var act = () => update;
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
 

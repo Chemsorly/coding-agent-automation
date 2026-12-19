@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using CodingAgent.Infrastructure.Common;
 using CodingAgent.Pipeline.Brain;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
@@ -89,7 +90,8 @@ public sealed class PullRequestFinalizationService
                     Issue = issue,
                     IssueComments = issueComments,
                     Config = config,
-                    OnOutputLine = emitOutputLine
+                    OnOutputLine = emitOutputLine,
+                    Secrets = request.Secrets
                 },
                 isRework: run.LinkedPullRequest is not null,
                 ct: ct);
@@ -164,7 +166,8 @@ public sealed class PullRequestFinalizationService
                     FeedbackService = feedbackService,
                     HistoryService = historyService,
                     EmitOutputLine = emitOutputLine,
-                    TransitionCallback = transitionCallback
+                    TransitionCallback = transitionCallback,
+                    Secrets = request.Secrets
                 },
                 ct);
         }
@@ -218,7 +221,7 @@ public sealed class PullRequestFinalizationService
             var hasPrNumber = int.TryParse(run.PullRequestNumber, out var prNum);
             var guard = hasPrNumber ? await CheckGateConfigAsync(run, prNum, repoProvider, ct) : null;
 
-            await GeneratePrDescriptionAsync(run, agentProvider, repoProvider, config, emitOutputLine, ct);
+            await GeneratePrDescriptionAsync(run, agentProvider, repoProvider, config, emitOutputLine, ct, request.Secrets);
 
             // Mark ready-for-review last — after description is applied so reviewers see the complete body.
             // Non-fatal: a failure to mark-ready is logged but does not abort the post-PR sequence.
@@ -538,10 +541,12 @@ public sealed class PullRequestFinalizationService
     /// Generates an agent-written PR description and updates the PR body.
     /// Does not throw on failure — logs a warning and returns.
     /// Emits <c>pipeline.step.duration{step_name="GeneratePrDescription"}</c> unconditionally (including on failure).
+    /// The new body is masked with the run output secrets when they are given.
     /// </summary>
     public async Task GeneratePrDescriptionAsync(
         PipelineRun run, IAgentProvider agentProvider, IRepositoryProvider repoProvider,
-        PipelineConfiguration config, Action<string> emitOutputLine, CancellationToken ct)
+        PipelineConfiguration config, Action<string> emitOutputLine, CancellationToken ct,
+        IReadOnlyDictionary<string, string>? secrets = null)
     {
         using var activity = PipelineTelemetry.ActivitySource.StartActivity("GeneratePrDescription");
         activity?.SetTag(PipelineRunIdTag, run.RunId);
@@ -605,6 +610,7 @@ public sealed class PullRequestFinalizationService
                 ? description
                 : $"{description}\n\n---\n\n{currentBody}";
             newBody = AppendDroppedIdentifiersSection(newBody, run);
+            if (secrets is not null) newBody = SecretMasker.Mask(newBody, secrets);
             await repoProvider.UpdatePullRequestAsync(prNumber, newBody, null, ct);
             run.PullRequestBody = newBody;
 
