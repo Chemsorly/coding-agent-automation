@@ -165,6 +165,7 @@ The chart deploys:
 | `otel.apiServiceName` | `OTEL_SERVICE_NAME` for the Pipeline API process (default: `coding-agent-api`). Separates API spans and metrics from the Blazor web process in Tempo and Prometheus. ⚠️ If upgrading from a release where this defaulted to `coding-agent-web`, update any Grafana dashboards or alerts that filter on `service.name="coding-agent-web"` for API traffic. |
 | `web.env.faroCollectorUrl` | Grafana Faro collector URL for frontend RUM monitoring. Leave empty to disable (default: `""`). See [Faro configuration](configuration.md#frontend-observability-grafana-faro) for details. |
 | `web.env.basePath` | Base path for the Blazor web UI, injected as the `<base href>` in the HTML shell (default: `"./"`, the app root). With the default or another relative value, the web host renders a relative base that climbs from the requested route back to the app root (`./` on `/overview`, `../` on `/runs/{id}`), so directly loaded nested routes find their assets both at a root-path deployment and behind a reverse proxy that strips its prefix (e.g., Rancher's service proxy). An absolute path (e.g., Rancher: `"/k8s/clusters/c-xxxxx/proxy/"`) pins the base and is used as is; a trailing `/` is appended if missing. **Not supported together with sign-in (Spec 049):** login redirects need the UI at the root of its host; use an Ingress instead. |
+| `web.publicUrl` | Public address of the cockpit with its base path, e.g. `https://caa.example.com` (default: empty). Notifications use it for links to the run, the triage and the credentials page; empty means messages link only to the issue and the pull request. Must start with `http://` or `https://`, or the render fails. Passed to the API pods only, as `WebUI__PublicUrl`. |
 | `database.host` | PostgreSQL hostname (required) |
 | `database.port` | PostgreSQL port (default: `5432`) |
 | `database.auth.existingSecret` | K8s Secret containing database credentials (keys: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`) |
@@ -186,6 +187,7 @@ The chart deploys:
 | `agentNetworkPolicy.otel` | Optional `{namespace, port}` overriding what `otel.endpoint` says. |
 | `agentNetworkPolicy.extraEgress` | Extra egress rules, used as written, for destinations inside the cluster. |
 | `monitoring.prometheusRules.enabled` | Create PrometheusRule resources for alerting (requires Prometheus Operator) |
+| `notifications.destinations` | Global notification destinations (default: `[]`). Each entry: `name` (1–40 characters, `a-z`, `0-9`, `-`, unique), `type` (`teams` or `discord`), `existingSecret` and `secretKey` (default `url`) of the Secret that holds the webhook URL, and `events` (empty = all seven). The render fails on a bad name, a duplicate, an unknown type or event, or a missing `existingSecret`. Passed to the API pods only; a new URL in the same Secret needs a restart of the API Deployment. The API pods call the Discord and Teams hosts directly: the chart's NetworkPolicy covers agent pods only, so nothing in the chart restricts this. |
 
 ### Defining Agent Pod Templates
 

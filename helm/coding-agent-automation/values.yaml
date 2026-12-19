@@ -116,6 +116,10 @@ web:
     # Set an absolute path only to pin the base explicitly (e.g. Rancher: "/k8s/clusters/c-xxxxx/proxy/");
     # a rooted value is used as is, with a trailing "/" appended if missing.
     basePath: "./"
+  # Spec 059: public address of the cockpit, with its base path if it has one, e.g. https://caa.example.com.
+  # Notifications use it for the "Open run", "Open triage" and "Open credentials" links. Empty (default): messages
+  # link only to the issue and the pull request. Passed to the Pipeline API pods only, as WebUI__PublicUrl.
+  publicUrl: ""
 
 # ── Secrets ──────────────────────────────────────────────────────────────────
 
@@ -452,6 +456,26 @@ monitoring:
   prometheusRules:
     # Create PrometheusRule resources for alerting (requires Prometheus Operator).
     enabled: false
+
+# ── Notifications (Spec 059) ─────────────────────────────────────────────────
+# Global notification destinations: Microsoft Teams (a Workflows webhook) or Discord webhooks. Each one gets
+# the events it selects from every project, plus the credential events, which only global destinations get.
+# Project admins add their own destinations on the project page. See docs/notifications.md.
+# The webhook URL is a secret: create a Secret that holds it, then name the Secret here, e.g.
+#   kubectl create secret generic caa-notify-ops --from-literal=url='https://discord.com/api/webhooks/<id>/<token>'
+# Only the Pipeline API pods receive these values. A change restarts them; a new URL in the same Secret
+# needs `kubectl rollout restart deployment/<release>-coding-agent-automation-api`.
+notifications:
+  destinations: []
+  # Example:
+  # destinations:
+  #   - name: ops                    # 1-40 characters: a-z, 0-9 and '-'; unique; shown in the UI and telemetry
+  #     type: discord                # discord or teams
+  #     existingSecret: caa-notify-ops
+  #     secretKey: url               # key in the Secret that holds the URL (default: url)
+  #     events: []                   # empty: all seven events; else e.g. [run.failed, credential.paused]
+  # Events: run.failed, run.needs_refinement, run.pr_ready, plan.ready, triage.needs_you, credential.paused,
+  # credential.resumed.
 
 # ── Pipeline API ─────────────────────────────────────────────────────────────
 
