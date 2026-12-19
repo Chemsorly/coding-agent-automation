@@ -29,6 +29,8 @@ public static class SettingsNodes
     public const string IssueImages = "system-issue-images";
     /// <summary>Settings → System → Retention &amp; delivery.</summary>
     public const string RetentionDelivery = "system-retention-delivery";
+    /// <summary>Spec 059: Settings → System → Notifications.</summary>
+    public const string Notifications = "system-notifications";
     public const string AgentProfiles = "agent-profiles";
     public const string AgentRouting = "agent-routing";
     /// <summary>Spec 057: Settings → Agents → Capacity.</summary>

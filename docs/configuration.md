@@ -217,6 +217,15 @@ in one key-value entry, `agent-credential-usage-thresholds`, and part of the con
 | `fiveHourPercent` | 75 | 0–100 | Percent of the 5-hour window at which new work waits; 0 = off |
 | `sevenDayPercent` | 90 | 0–100 | Percent of the 7-day window, and of the per-model weekly windows, at which new work waits; 0 = off |
 
+## Notification Templates
+
+Edited under Settings → System → Notifications (global admin). The global overrides are stored in one key-value entry,
+`notification-templates`, and are part of the config export and import (bundle field `notificationTemplates`). For each
+event a template has a title (1–200 characters) and a text (up to 2000 characters) with `{{placeholders}}` from a fixed
+list per event. For a project's own destinations a project template overrides the global one; global destinations
+always use the global template, else the built-in default. "Reset to default" removes an override. See
+[Notifications](notifications.md) for the full list of events and placeholders.
+
 ## Chat Pod Lifecycle
 
 These settings control the lifetime of ephemeral chat session pods. Pod dispatch is handled by `ChatJobDispatcher`; the per-session idle-kill loop and K8s job polling run in `ChatSessionWatcher`; cross-replica heartbeat storage uses `ChatHeartbeatTracker` (only when Redis is configured). Settings map to `workDistribution.dispatch.*` in `values.yaml` and are bound via `WorkDistribution:Dispatch:*` environment variables on the Pipeline API and Job Controller.
@@ -318,7 +327,7 @@ These environment variables are used by the Kubernetes deployment.
 
 Pipeline configuration is managed via **Settings → System → Import / Export**:
 
-- **Export** — Downloads the full configuration as a single JSON bundle (providers, profiles, quality gates, reviewers, projects, templates, the agent routing table, the agent capacity limits and the usage thresholds)
+- **Export** — Downloads the full configuration as a single JSON bundle (providers, profiles, quality gates, reviewers, projects, templates, the agent routing table, the agent capacity limits, the usage thresholds and the notification templates)
 - **Import** — Uploads a JSON bundle, clears existing config, and inserts from the bundle. Cache is invalidated immediately; UI refreshes automatically.
 
 The bundle format is a flat JSON object with arrays for each entity type. Provider configurations include their inner `configuration` JSON (serialized `ProviderConfig` with full settings including credentials).

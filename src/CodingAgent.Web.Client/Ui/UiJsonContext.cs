@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using CodingAgent.Contracts.Auth;
+using CodingAgent.Contracts.Notifications;
 using CodingAgent.Contracts.Ui;
 using CodingAgent.Pipeline.Models;
 
@@ -30,6 +31,11 @@ namespace CodingAgent.Web.Ui;
 [JsonSerializable(typeof(AgentCapacityLimits))]
 [JsonSerializable(typeof(UiAgentCredentialsPage))]
 [JsonSerializable(typeof(UiCredentialPauseRequest))]
+[JsonSerializable(typeof(UiNotificationSettings))]
+[JsonSerializable(typeof(Dictionary<string, NotificationTemplate>))]
+[JsonSerializable(typeof(UiNotificationTestRequest))]
+[JsonSerializable(typeof(UiNotificationTestResult))]
+[JsonSerializable(typeof(IReadOnlyList<UiDeliveryStatus>))]
 [JsonSerializable(typeof(CredentialUsageThresholds))]
 [JsonSerializable(typeof(QualityGateConfiguration))]
 [JsonSerializable(typeof(IReadOnlyList<QualityGateConfiguration>))]
