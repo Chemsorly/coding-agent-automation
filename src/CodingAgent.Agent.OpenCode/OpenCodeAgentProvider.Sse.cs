@@ -444,7 +444,6 @@ public sealed partial class OpenCodeAgentProvider
     /// </summary>
     private void HandleRetry(OpenCodeEventData data, Action<string>? onOutputLine)
     {
-        _sessionStatus = "retry";
         var reason = "unknown error";
         if (data.Error is { } error)
         {
@@ -453,6 +452,8 @@ public sealed partial class OpenCodeAgentProvider
             reason = $"{errorType}{statusSuffix}: {error.Message ?? "unknown error"}";
         }
         _sessionStatusMessage = $"attempt {data.Attempt}: {reason}";
+        // Message first: a reader that sees "retry" must also see its detail.
+        _sessionStatus = "retry";
         _logger.Warning("Session {SessionId} retry: {Message}", data.SessionId, _sessionStatusMessage);
         onOutputLine?.Invoke(StripAnsiEscapes($"[session.retry] {_sessionStatusMessage}"));
     }
