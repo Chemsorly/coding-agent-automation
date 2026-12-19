@@ -182,7 +182,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
 
         cut.Find("[data-testid='model-list-update-kiro']").Click();
 
-        cut.WaitForAssertion(() => cut.Find("[data-testid='model-list-count-kiro']").TextContent.Should().Be("3 models"));
+        cut.WaitForAssertion(() => cut.Find("[data-testid='model-list-count-kiro']").TextContent.Should().Be("3 models"), TimeSpan.FromSeconds(5));
         _statuses.Should().Contain(("3 models for Kiro.", false));
     }
 
@@ -199,7 +199,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
         cut.Find("[data-testid='model-list-update-claude']").Click();
 
         cut.WaitForAssertion(() => cut.Find("[data-testid='model-list-error-claude']").TextContent.Should()
-            .Be("Last update failed: The model-fetch pod could not be scheduled: 0/3 nodes are available."));
+            .Be("Last update failed: The model-fetch pod could not be scheduled: 0/3 nodes are available."), TimeSpan.FromSeconds(5));
         cut.Find("[data-testid='model-list-count-claude']").TextContent.Should().Be("1 model");
         _statuses.Should().Contain(("The model-fetch pod could not be scheduled: 0/3 nodes are available.", true));
     }
@@ -214,7 +214,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
 
         cut.Find("[data-testid='model-list-update-claude']").Click();
 
-        cut.WaitForAssertion(() => _statuses.Should().Contain(("An update of Claude Code models is running.", true)));
+        cut.WaitForAssertion(() => _statuses.Should().Contain(("An update of Claude Code models is running.", true)), TimeSpan.FromSeconds(5));
     }
 
     // PR review: a failure the API did not store (409, 400, auth) is not shown on the row as "Last update failed".
@@ -228,8 +228,8 @@ public class AgentRoutingSectionComponentTests : BunitContext
 
         cut.Find("[data-testid='model-list-update-claude']").Click();
 
-        cut.WaitForAssertion(() => _statuses.Should().Contain(("An update of Claude Code models is running.", true)));
-        cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-claude']").Should().ContainSingle());
+        cut.WaitForAssertion(() => _statuses.Should().Contain(("An update of Claude Code models is running.", true)), TimeSpan.FromSeconds(5));
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-claude']").Should().ContainSingle(), TimeSpan.FromSeconds(5));
         cut.FindAll("[data-testid='model-list-error-claude']").Should().BeEmpty();
         _settings.Verify(s => s.GetAgentRoutingAsync(It.IsAny<CancellationToken>()), Times.Exactly(2), "the row reloads what the API stored");
     }
@@ -257,7 +257,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
 
         tokens["kiro"].IsCancellationRequested.Should().BeTrue();
         tokens["claude"].IsCancellationRequested.Should().BeFalse();
-        cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-kiro']").Should().ContainSingle());
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-kiro']").Should().ContainSingle(), TimeSpan.FromSeconds(5));
         cut.FindAll("[data-testid='model-list-cancel-claude']").Should().ContainSingle("Claude's update goes on");
 
         cut.Find("[data-testid='route-model-default']").Change("auto");

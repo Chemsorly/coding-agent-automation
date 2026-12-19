@@ -369,6 +369,9 @@ Every other `Auth__*` variable overrides the same setting in the file, for examp
 |----------|-------------|
 | `AGENT_API_KEY` | Master key of the service surface. The Scheduler and the Job Controller authenticate with it; each agent Job receives its own key, HMAC(master_key, agent_id), from a per-Job Secret, so agents never see the master key. The web host has none (spec 051). |
 | `DB_LOG_LEVEL` | EF Core SQL command log level (default: `Warning`). Set to `Information` or `Debug` for SQL query diagnostics. Only consumed by the Pipeline API process, which owns the database connection. |
+| `WebUI__PublicUrl` | Public address of the cockpit, e.g. `https://caa.example.com`, used for the "Open run", "Open triage" and "Open credentials" links in notifications. Set by the Helm chart from `web.publicUrl`, on the API pods only; when empty, messages link only to the issue and the pull request. |
+| `Notifications__Destinations__{i}__Name` / `__Type` / `__Events__{j}` | Global notification destination number `{i}` (from 0): its name, its type (`teams` or `discord`) and the events it selects (none = all). Set by the Helm chart from `notifications.destinations`, on the API pods only. |
+| `Notifications__Destinations__{i}__Url` | The webhook URL of destination `{i}`, from the Secret `notifications.destinations[i].existingSecret` (key `secretKey`, default `url`). The API checks it at startup; an invalid URL skips that destination with an Error log line that names it, and the API still starts. |
 
 ### SignalR Backplane (multi-replica)
 
@@ -463,7 +466,7 @@ Setup steps are configured on the **Pipeline Job Template** in the Pipelines pag
 - Steps execute in order; if any step returns a non-zero exit code, the run aborts with `Failed`
 - Secrets are merged: project-level secrets as base, repo-level secrets overlay (repo wins on key collision)
 - Secret values ≥ 4 characters are automatically masked in all subsequent pipeline output
-- Secret values are masked in tracker comments and issues a run writes, and in run output.
+- Secret values are masked in tracker comments and issues a run writes, in the pull request body and its agent-written description, in the brain inbox file (together with the MCP servers' credentials), and in run output.
 - The step runs in the cloned workspace directory
 - The pipeline step `RunningEnvironmentSetup` appears in the UI during execution
 
