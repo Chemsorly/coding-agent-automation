@@ -57,6 +57,13 @@ picker offers the variants of the light model (of the row's model when the light
 sends the row's variant, `auto` sends none. A repository row replaces the global row as a whole, light fields included.
 A resumed session never switches: these stages all start a fresh session.
 
+## Comparing Routes
+
+The Insights **Routes** card compares the routes in the selected window, one run type at a time: runs, success rate,
+retry rate, median cycle time, cost per run and the light tier's share of agent time, per profile · model · effort.
+The figures are descriptive, not causal — rows with fewer than ten runs are muted because the sample is too small to
+compare. Cost counts only runs since 14 Dec 2026, when the reported cost became reliable, and Kiro reports none.
+
 ## OpenCode Variants
 
 OpenCode has no effort flag. Its equivalent is a model **variant**: a named set of options OpenCode builds for each

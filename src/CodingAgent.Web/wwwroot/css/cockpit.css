@@ -1148,3 +1148,5 @@ textarea.triage-input.is-md { font-family: var(--font-mono); font-size: 12.5px; 
     font: inherit; color: var(--accent); cursor: pointer;
 }
 .cockpit-link-btn:hover { text-decoration: underline; }
+
+.insights-route-low-sample { opacity: .55; }
