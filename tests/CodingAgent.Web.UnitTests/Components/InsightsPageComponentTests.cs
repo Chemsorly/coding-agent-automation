@@ -411,4 +411,105 @@ public class InsightsPageComponentTests : BunitContext
         cut.Markup.Should().Contain("border-bottom: 1px solid var(--hairline)",
             "the bars container must have a bottom border to anchor bar heights visually");
     }
+
+    private static PipelineRunSummary RunWithCost(decimal cost, string billingMode, long tokens = 0) => new()
+    {
+        RunId = Guid.NewGuid().ToString(),
+        IssueIdentifier = "1",
+        IssueTitle = "t",
+        FinalStep = PipelineStep.Completed,
+        StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+        CompletedAtOffset = DateTimeOffset.UtcNow,
+        InitiatedBy = "manual",
+        TotalTokens = tokens,
+        TotalCost = cost,
+        PhaseBreakdown = new Dictionary<string, PhaseUsage>
+        {
+            ["implementation"] = new PhaseUsage(Tokens: 1000, Cost: cost)
+            {
+                BillingMode = billingMode,
+            },
+        },
+    };
+
+    [Fact]
+    public void CostTotal_WithASubscriptionRun_IsMarkedAsEstimate()
+    {
+        Returns(RunWithCost(1.5m, AgentBillingModes.Subscription));
+
+        var cut = Render<Insights>();
+
+        var total = cut.Find("[data-testid='insights-total-cost']");
+        total.TextContent.Trim().Should().Be("≈ $1.50");
+        total.GetAttribute("title").Should().Be("Includes subscription runs priced at API rates: an estimate, not billed");
+    }
+
+    [Fact]
+    public void CostTotal_WithOnlyApiBilledRuns_HasNoEstimateMark()
+    {
+        Returns(RunWithCost(1.5m, AgentBillingModes.Api));
+
+        var cut = Render<Insights>();
+
+        var total = cut.Find("[data-testid='insights-total-cost']");
+        total.TextContent.Trim().Should().Be("$1.50");
+        total.GetAttribute("title").Should().BeNull();
+    }
+
+    [Fact]
+    public void CostTotal_WithMixedApiAndSubscriptionRuns_IsMarkedAsEstimate()
+    {
+        Returns(
+            RunWithCost(2.5m, AgentBillingModes.Api),
+            RunWithCost(1.5m, AgentBillingModes.Subscription));
+
+        var cut = Render<Insights>();
+
+        var total = cut.Find("[data-testid='insights-total-cost']");
+        total.TextContent.Trim().Should().Be("≈ $4.00");
+        total.GetAttribute("title").Should().Be("Includes subscription runs priced at API rates: an estimate, not billed");
+    }
+
+    [Fact]
+    public void CostTotal_WithZeroCostSubscriptionRun_HasNoEstimateMark()
+    {
+        Returns(RunWithCost(0m, AgentBillingModes.Subscription, tokens: 1000));
+
+        var cut = Render<Insights>();
+
+        var total = cut.Find("[data-testid='insights-total-cost']");
+        total.TextContent.Trim().Should().Be("—");
+        total.GetAttribute("title").Should().BeNull();
+    }
+
+    [Fact]
+    public void CostTotal_ReloadWithNoRuns_ResetsEstimateFlag()
+    {
+        _history.SetupSequence(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary>
+            {
+                Items = [RunWithCost(1.5m, AgentBillingModes.Subscription)],
+                Page = 1,
+                PageSize = 500,
+                HasMore = false,
+            })
+            .ReturnsAsync(new PagedResult<PipelineRunSummary>
+            {
+                Items = [],
+                Page = 1,
+                PageSize = 500,
+                HasMore = false,
+            });
+
+        var cut = Render<Insights>();
+        cut.Find("[data-testid='insights-total-cost']").TextContent.Trim().Should().Be("≈ $1.50");
+
+        cut.Find("select[aria-label='Time window']").Change("24");
+        cut.WaitForAssertion(() => cut.Markup.Should().Contain("No completed runs yet."));
+
+        typeof(Insights)
+            .GetField("_totalCostHasEstimate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(cut.Instance)
+            .Should().Be(false, "a reload resets the estimate flag before new data arrives");
+    }
 }

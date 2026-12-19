@@ -35,6 +35,15 @@ public sealed class ReviewCodeStep : IPipelineStep
         await context.AgentExecution.ExecuteCodeReviewAsync(
             phaseContext, ct, resolvedReviewers);
 
+        if (context.Run.ProviderAbortResult is { } abort)
+        {
+            var detail = RunFailure.ProviderAbortDetail(abort);
+            context.Logger.Warning("Pipeline {RunId}: agent provider unavailable ({ErrorCategory}) during code review; ending the run",
+                context.Run.RunId, abort.ErrorCategory);
+            await RunFailure.FailForProviderAbortAsync(context.Run, context.Callbacks, abort.ErrorCategory, detail);
+            return StepResult.Stop;
+        }
+
         // An implementation run goes on to its quality gates. A review run has no other check, and posting
         // "no issues found" for a review that never happened would read as a clean review.
         if (context.Run.RunType == PipelineRunType.Review && context.Run.CodeReviewAllAgentsFailed)

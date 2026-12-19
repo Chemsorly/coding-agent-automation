@@ -313,9 +313,10 @@ public partial class GitHubRepositoryProvider
                             query = "mutation($pullRequestId: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $pullRequestId}) { pullRequest { isDraft } } }",
                             variables = new { pullRequestId = pr.NodeId }
                         });
-                        await client.Connection.Post<object>(
+                        var response = await client.Connection.Post<object>(
                             DeriveGraphQlUri(), graphqlBody, "application/json", "application/json",
                             cancellationToken: ct);
+                        ThrowIfGraphQlErrors(response.HttpResponse.Body, "markPullRequestReadyForReview");
                         Log.Information("Marked PR #{PrNumber} as ready for review", prNumber);
                     }
                 }
@@ -368,6 +369,51 @@ public partial class GitHubRepositoryProvider
         {
             throw new InvalidOperationException(
                 $"Pull request #{prNumber} not found in {Owner}/{Repo}.", ex);
+        }
+    }
+
+    private static void ThrowIfGraphQlErrors(object? rawBody, string mutationName)
+    {
+        if (rawBody is not string body || string.IsNullOrEmpty(body))
+            return;
+
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(body);
+        }
+        catch (JsonException)
+        {
+            return;
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("errors", out var errors)
+                || errors.ValueKind != JsonValueKind.Array
+                || errors.GetArrayLength() == 0)
+            {
+                return;
+            }
+
+            var messages = new List<string>();
+            foreach (var entry in errors.EnumerateArray())
+            {
+                if (entry.ValueKind == JsonValueKind.Object
+                    && entry.TryGetProperty("message", out var message)
+                    && message.ValueKind == JsonValueKind.String)
+                {
+                    messages.Add(message.GetString() ?? "");
+                }
+            }
+
+            if (messages.Count == 0)
+                messages.Add("(no message)");
+
+            throw new InvalidOperationException(
+                $"GitHub GraphQL {mutationName} returned errors: {string.Join("; ", messages)}");
         }
     }
 

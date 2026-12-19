@@ -209,6 +209,31 @@ public class QualityGateExecutorCleanupNoOpTests
         VerifyFinalized(isDraft: true, Times.Once());
     }
 
+    [Fact]
+    public async Task WhenCleanupHitsTheQuota_ShouldEndTheRunFailedWithoutFinalizing()
+    {
+        SetupFingerprints(Files(), Files());
+        _mockAgent.Setup(a => a.ExecuteAsync(
+                It.IsAny<AgentRequest>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult
+            {
+                ExitCode = 1,
+                OutputLines = ["quota error"],
+                ErrorCategory = AgentErrorCategory.ProviderQuotaExhausted,
+                ProviderFailure = new AgentProviderFailure(AgentProviderFailure.QuotaExhausted, null, "weekly usage limit")
+            });
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(), CancellationToken.None);
+
+        VerifyFinalized(isDraft: false, Times.Never());
+        VerifyFinalized(isDraft: true, Times.Never());
+        _run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+        _run.FailureReason.Should().Be("The agent provider's quota is used up: weekly usage limit");
+        _run.FinalLabel.Should().BeNull();
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────
 
     /// <summary>A fresh fingerprint instance per call, so equality can never come from reference identity.</summary>

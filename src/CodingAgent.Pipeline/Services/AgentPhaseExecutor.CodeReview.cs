@@ -161,6 +161,7 @@ public partial class AgentPhaseExecutor
         BrainEvidenceRecorder.RecordReview(context.Run);
 
         run.CodeReviewIterationInProgress = 0;
+        await RecordReviewedTreeAsync(run, ct);
 
         // A review run with no reviewer left has nothing to summarize; ReviewCodeStep fails it.
         if (run.RunType == PipelineRunType.Review && run.CodeReviewAllAgentsFailed)
@@ -168,6 +169,13 @@ public partial class AgentPhaseExecutor
 
         // Generate review summary (non-fatal — failures are logged and skipped)
         await GenerateReviewSummarySafeAsync(context, ct);
+    }
+
+    private async Task RecordReviewedTreeAsync(PipelineRun run, CancellationToken ct)
+    {
+        if (run.RunType == PipelineRunType.Review || run.CodeReviewAllAgentsFailed || run.WorkspacePath is null)
+            return;
+        run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(run.WorkspacePath, _logger, ct);
     }
 
     /// <summary>

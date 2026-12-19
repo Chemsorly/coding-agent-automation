@@ -505,6 +505,46 @@ public class PromptConstructionPropertyTests
         prompt.Should().Be(expected);
     }
 
+    [Fact]
+    public void BuildReviewScopeSection_NamesTheDeltaAndPreviousFindings()
+    {
+        var section = PromptBuilder.BuildReviewScopeSection("Security Reviewer");
+
+        var expected = string.Join("\n",
+            "## Scope: changes since the earlier review",
+            "",
+            "You already reviewed this change. Since then, other agents changed the code to make the build, the tests or CI pass.",
+            "Review ONLY those later changes: `.agent/delta-diff.txt` (file list: `.agent/delta-diff-stat.txt`). Read whole files for context, but report no finding on code these changes do not touch.",
+            "Your findings on the earlier code are in `.agent/review-previous/review-findings-security-reviewer.md` if that file exists. For each of them that these changes touch, check whether it still holds, and report it again only if it does.",
+            "Write your findings to the same file and in the same format as before.");
+        section.Should().Be(expected);
+    }
+
+    [Fact]
+    public void BuildWarningsFixPrompt_WithoutNoteComments_KeepsQuickWinsAndDropsNotes()
+    {
+        var prompt = PromptBuilder.BuildWarningsFixPrompt("Fix the issues.", addNoteComments: false);
+
+        var expected = string.Join(Environment.NewLine,
+            "Fix the issues.",
+            "This round has no [CRITICAL] findings. The rules below take precedence over the instructions above.",
+            "Review findings are in .agent/review-findings.md. For context, read .agent/issue-context.md. .agent/diff-stat.txt and .agent/full-diff.txt show the branch's changes.",
+            "For each [WARNING]: fix it if it is a quick win: small, in one place, no design change. Otherwise leave the code as it is and add no comment. Ignore [SUGGESTION] items.",
+            "Run only the tests for the code you changed. The quality gates run the full build and test suite after this step.",
+            PipelineConstants.GitRestrictionFull,
+            PipelineConstants.GateIntegrityRule);
+        prompt.Should().Be(expected);
+        prompt.Should().NotContain("NOTE [WARNING]");
+    }
+
+    [Fact]
+    public void BuildWarningsFixPrompt_Default_KeepsNoteRule()
+    {
+        var prompt = PromptBuilder.BuildWarningsFixPrompt("Fix the issues.");
+
+        prompt.Should().Contain("NOTE [WARNING]");
+    }
+
     // --- QualityGatesOutputDirectory constant tests ---
 
     [Fact]

@@ -73,6 +73,10 @@ The check runs before the PR description is generated, and again after a post-PR
 
 Mark the PR ready before you queue the issue again for changes: a run closes every open draft agent PR of its issue and starts on a fresh branch (see below).
 
+### When GitHub does not mark the PR ready
+
+If GitHub does not accept the change to ready for review, the pipeline tries once more after 5 seconds. If the PR is still a draft, the run output says so and the PR stays a draft with the issue on agent:done; mark it ready by hand.
+
 ## Flow 5: Pipeline Error
 
 1. **Pipeline** encounters an unrecoverable error (clone failure, timeout, provider error)
