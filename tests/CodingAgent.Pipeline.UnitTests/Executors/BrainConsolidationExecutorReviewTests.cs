@@ -4,6 +4,7 @@ using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Services.Prompts;
 using CodingAgent.Web.TestUtilities;
 using Moq;
 
@@ -597,5 +598,71 @@ public class BrainConsolidationExecutorReviewTests : IDisposable
         result.ReviewTokenUsage.Should().NotBeNull();
         result.ReviewTokenUsage!.InputTokens.Should().Be(600);
         result.ReviewTokenUsage.OutputTokens.Should().Be(300);
+    }
+
+    [Fact]
+    public async Task ReviewDisabled_DoesNotRequestTheDiffSummary()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var job = CreateJob(reviewEnabled: false);
+        var prompts = new List<string>();
+
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((r, _, _) => prompts.Add(r.Prompt))
+            .ReturnsAsync(SuccessResult());
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None, CaptureOutput);
+
+        // Assert
+        prompts.Should().Contain(ConsolidationPromptBuilder.BuildBrainReviewPrompt());
+        prompts.Should().HaveCount(1);
+        prompts.Should().NotContain(ConsolidationPromptBuilder.BuildBrainConsolidationDiffPrompt());
+        result.DiffSummaryTokenUsage.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task DiffSummaryCost_IsAddedToTheRun()
+    {
+        // Arrange
+        var job = CreateJob(reviewEnabled: true);
+        var progress = new ConsolidationProgress(ConsolidationProgress.CreateRun(job), _ => { });
+        var brainUpdateService = new Mock<IBrainUpdateService>();
+        brainUpdateService
+            .Setup(x => x.PushConsolidationAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IRepositoryProvider>(), It.IsAny<CancellationToken>(), It.IsAny<int>()))
+            .Returns(async (string path, string _, IRepositoryProvider provider, CancellationToken ct, int _) =>
+            {
+                await provider.PushBranchAsync(path, provider.BaseBranch, ct);
+                return 1;
+            });
+        var executor = new BrainConsolidationExecutor(_mockLogger.Object, brainUpdateService.Object, progress);
+
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync((AgentRequest req, CancellationToken _, Action<string>? _) =>
+                req.Prompt == ConsolidationPromptBuilder.BuildBrainConsolidationDiffPrompt()
+                    ? new AgentResult
+                    {
+                        ExitCode = 0,
+                        OutputLines = ["Files modified: 2", "Entries merged: 1"],
+                        Usage = new TokenUsage { InputTokens = 10, OutputTokens = 5 },
+                        Cost = 0.10m
+                    }
+                    : SuccessResult());
+
+        // Act
+        await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None, CaptureOutput);
+
+        // Assert
+        progress.Run.TotalCost.Should().Be(0.10m);
+        progress.Run.TotalTokens.Should().Be(15);
+        progress.Run.Metrics.PhaseBreakdown.Should().ContainKey("brain_diff_summary");
+        var diffPhase = progress.Run.Metrics.PhaseBreakdown["brain_diff_summary"];
+        diffPhase.Tokens.Should().Be(15);
+        diffPhase.InputTokens.Should().Be(10);
+        diffPhase.OutputTokens.Should().Be(5);
+        diffPhase.Cost.Should().Be(0.10m);
     }
 }

@@ -18,6 +18,7 @@ namespace CodingAgent.Infrastructure.UnitTests.Git;
 /// Note: no [Trait("Category", "Integration")] — these run under the normal unit-test
 /// filter and contribute to coverage.
 /// </summary>
+[Collection("StaticLogger")]
 public class RepositoryGitOperationsBranchNameCharacterizationTests : IDisposable
 {
     private readonly string _repoPath;
