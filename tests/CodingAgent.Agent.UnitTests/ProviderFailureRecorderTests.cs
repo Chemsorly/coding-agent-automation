@@ -261,4 +261,125 @@ public class ProviderFailureRecorderTests
 
         payload.ProviderFailure.Should().BeNull();
     }
+
+    [Fact]
+    public void Record_KeepsTheModel_Spec061B1()
+    {
+        var recorder = new ProviderFailureRecorder();
+        var withModel = Quota with { Model = "claude-haiku-5-5" };
+
+        recorder.Record(withModel);
+
+        recorder.Failure.Should().Be(withModel);
+    }
+
+    [Fact]
+    public async Task Execute_RecordsTheModelOfTheCall_LightModelForALightCall_Spec061B1()
+    {
+        var recorder = new ProviderFailureRecorder();
+        var provider = Provider(
+            Result(AgentErrorCategory.ProviderQuotaExhausted, Quota),
+            Result(AgentErrorCategory.ProviderQuotaExhausted, Quota),
+            Result(AgentErrorCategory.ProviderQuotaExhausted, Quota),
+            Result(AgentErrorCategory.ProviderQuotaExhausted, Quota));
+        provider.SetupGet(p => p.Model).Returns("route-model");
+        provider.SetupGet(p => p.LightModel).Returns("light-model");
+        var decorator = new ProviderFailureRecordingAgentProvider(provider.Object, recorder);
+
+        await decorator.ExecuteAsync(
+            new AgentRequest { Prompt = "p", WorkspacePath = "/ws", UseLightTier = true },
+            CancellationToken.None);
+
+        recorder.Failure!.Model.Should().Be("light-model");
+        recorder.Reset();
+
+        await decorator.ExecuteAsync(
+            new AgentRequest { Prompt = "p", WorkspacePath = "/ws", UseResume = true },
+            CancellationToken.None);
+
+        recorder.Failure!.Model.Should().Be("route-model");
+        recorder.Reset();
+
+        await decorator.ExecuteAsync(
+            new AgentRequest { Prompt = "p", WorkspacePath = "/ws", UseLightTier = true, UseResume = true },
+            CancellationToken.None);
+
+        recorder.Failure!.Model.Should().Be("route-model");
+        recorder.Reset();
+
+        await decorator.ExecuteAsync(
+            new AgentRequest { Prompt = "p", WorkspacePath = "/ws", UseLightTier = true, ResumeSessionId = "session-1" },
+            CancellationToken.None);
+
+        recorder.Failure!.Model.Should().Be("route-model");
+    }
+
+    [Fact]
+    public async Task Execute_WhenTheResultAlreadyHasAModel_KeepsIt_Spec061B1()
+    {
+        var recorder = new ProviderFailureRecorder();
+        var provider = Provider(Result(AgentErrorCategory.ProviderQuotaExhausted, Quota with { Model = "result-model" }));
+        provider.SetupGet(p => p.Model).Returns("route-model");
+        provider.SetupGet(p => p.LightModel).Returns("light-model");
+        var decorator = new ProviderFailureRecordingAgentProvider(provider.Object, recorder);
+
+        await decorator.ExecuteAsync(Request, CancellationToken.None);
+
+        recorder.Failure!.Model.Should().Be("result-model");
+    }
+
+    [Fact]
+    public void RelayFallbackSwitch_SendsUntilDisposed_Spec061DD12()
+    {
+        var recorder = new ProviderFailureRecorder();
+        var reports = new List<CredentialFallbackReport>();
+        var report = new CredentialFallbackReport(Quota, "codegen", DateTimeOffset.UtcNow);
+
+        var relay = recorder.RelayFallbackSwitch(reports.Add);
+        recorder.ReportFallbackSwitch(report);
+        reports.Should().ContainSingle().Which.Should().Be(report);
+
+        relay.Dispose();
+        recorder.ReportFallbackSwitch(report);
+        reports.Should().ContainSingle();
+    }
+
+    [Fact]
+    public void RelayFallbackSwitch_NullSink_Throws()
+    {
+        var recorder = new ProviderFailureRecorder();
+
+        Action act = () => recorder.RelayFallbackSwitch(null!);
+
+        act.Should().Throw<ArgumentNullException>();
+    }
+
+    [Fact]
+    public void ReportFallbackSwitch_WithoutARelay_DoesNothing()
+    {
+        var recorder = new ProviderFailureRecorder();
+        var report = new CredentialFallbackReport(Quota, "codegen", DateTimeOffset.UtcNow);
+
+        Action act = () => recorder.ReportFallbackSwitch(report);
+
+        act.Should().NotThrow();
+    }
+
+    [Fact]
+    public void ReportFallbackSwitch_ASinkThatThrows_DoesNotThrow()
+    {
+        var recorder = new ProviderFailureRecorder();
+        var report = new CredentialFallbackReport(Quota, "codegen", DateTimeOffset.UtcNow);
+        var calls = 0;
+        using var relay = recorder.RelayFallbackSwitch(_ =>
+        {
+            calls++;
+            throw new InvalidOperationException("hub gone");
+        });
+
+        Action act = () => recorder.ReportFallbackSwitch(report);
+
+        act.Should().NotThrow();
+        calls.Should().Be(1);
+    }
 }
