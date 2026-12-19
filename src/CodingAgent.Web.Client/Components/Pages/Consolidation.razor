@@ -178,7 +178,16 @@
                         @foreach (var row in _historyRows)
                         {
                             <tr>
-                                <td>@FormatRunType(row.Type)</td>
+                                <td>
+                                    @if (row.RunId is not null)
+                                    {
+                                        <a href="runs/@row.RunId" data-testid="consolidation-history-run-link">@FormatRunType(row.Type)</a>
+                                    }
+                                    else
+                                    {
+                                        @FormatRunType(row.Type)
+                                    }
+                                </td>
                                 <td>@(row.TemplateName ?? (row.TemplateId is not null ? row.TemplateId : "Global"))</td>
                                 <td>@row.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</td>
                                 <td>
@@ -286,7 +295,8 @@
         string? Summary,
         bool Cancellable,
         bool Queued,
-        bool Active);
+        bool Active,
+        string? RunId);
 
     private const string QueuedStatus = "Queued";
 
@@ -424,7 +434,8 @@
                 Summary: null,
                 Cancellable: Access.HasGlobalOperate,
                 Queued: true,
-                Active: false));
+                Active: false,
+                RunId: null));
         }
 
         foreach (var run in _runHistory)
@@ -443,7 +454,8 @@
                 Summary: run.ConsolidationResultSummary,
                 Cancellable: active && run.WorkItemId.HasValue,
                 Queued: false,
-                Active: active));
+                Active: active,
+                RunId: run.RunId));
         }
 
         _historyRows = rows;
@@ -644,7 +656,7 @@
     private static string FormatRunType(ConsolidationRunType type) => type switch
     {
         ConsolidationRunType.BrainConsolidation => "Brain Consolidation",
-        ConsolidationRunType.RefactoringDetection => "Refactoring Detection",
+        ConsolidationRunType.RefactoringDetection => "Refactoring Scan",
         _ => type.ToString()
     };
 }

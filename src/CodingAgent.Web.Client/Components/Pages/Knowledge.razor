@@ -132,7 +132,15 @@
         <div class="cockpit-card cockpit-card-pad" style="display: flex; gap: 12px; align-items: flex-start; font-size: 12.5px; color: var(--text-muted); line-height: 1.55;">
             <span style="flex-shrink: 0; color: var(--accent);"><Icon Name="info" Size="15" /></span>
             <span>
-                <a href="/consolidation">Consolidation</a> runs the brain review, which promotes recurring causes into skills.
+                @if (Access.HasGlobalRead)
+                {
+                    <a href="/consolidation">Consolidation</a>
+                }
+                else
+                {
+                    <text>Consolidation</text>
+                }
+                runs the brain review, which promotes recurring causes into skills.
             </span>
         </div>
     }

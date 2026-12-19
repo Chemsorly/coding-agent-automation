@@ -346,6 +346,7 @@ public sealed class PullRequestOrchestrator
             CostText = run.ReportedCostText(),
             CloseReference = closeRef,
             ComplianceReport = run.AcceptanceCriteriaReport,
+            QualityGateFixAttempts = run.RetryCount,
         });
     }
 
