@@ -201,7 +201,7 @@ public sealed class ApiFailureUiTests : E2ETestBase
         await workPage.RemoveQueuedAsync("9102");
 
         // Assert: error card shown
-        await Assertions.Expect(Page.Locator(".cockpit-empty:has-text('Cancel failed:')")).ToBeVisibleAsync();
+        await Assertions.Expect(Page.Locator("[data-testid='work-action-error']:has-text('Cancel failed:')")).ToBeVisibleAsync();
 
         // Assert: the database row is still Pending
         await using var dbCheck = Fixture.DbContextFactory.CreateDbContext();
@@ -212,8 +212,8 @@ public sealed class ApiFailureUiTests : E2ETestBase
         await fault.DisposeAsync();
         await Page.ClickAsync("button[title='Refresh now']");
 
-        // Assert: error is gone and the queue row is back
-        await Assertions.Expect(Page.Locator(".cockpit-empty:has-text('Cancel failed:')")).ToHaveCountAsync(0);
+        // Assert: the action error survives a refresh, and the queue row is still shown
+        await Assertions.Expect(Page.Locator("[data-testid='work-action-error']:has-text('Cancel failed:')")).ToBeVisibleAsync();
         await Assertions.Expect(workPage.QueueRow("9102")).ToBeVisibleAsync();
     }
 
@@ -252,7 +252,7 @@ public sealed class ApiFailureUiTests : E2ETestBase
         await workPage.CancelInFlightAsync("9103");
 
         // Assert: error card shown
-        await Assertions.Expect(Page.Locator(".cockpit-empty:has-text('Cancel failed:')")).ToBeVisibleAsync();
+        await Assertions.Expect(Page.Locator("[data-testid='work-action-error']:has-text('Cancel failed:')")).ToBeVisibleAsync();
 
         // Assert: the database row is still Dispatched
         await using var dbCheck = Fixture.DbContextFactory.CreateDbContext();

@@ -523,6 +523,91 @@ public class WorkComponentTests : BunitContext
             "CancelAsync must not be called when the dismiss button is clicked");
     }
 
+    // ── Cancel/remove action errors (issue #4668) ─────────────────────────────
+
+    [Fact]
+    public async Task InFlightCancel_Fails_ShowsTheErrorAndKeepsThePage()
+    {
+        var id = Guid.NewGuid();
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(id, "2937", "Live run")]);
+        _mockLists
+            .Setup(c => c.CancelAsync(id, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("409 Conflict"));
+
+        var cut = Render<Work>();
+
+        await cut.InvokeAsync(() => cut.Find($"[data-testid='cancel-btn-{id}']").Click());
+        await cut.InvokeAsync(() => cut.Find($"[data-testid='confirm-cancel-btn-{id}']").Click());
+
+        Assert.Contains("Cancel failed: 409 Conflict", cut.Find("[data-testid='work-action-error']").TextContent);
+        Assert.NotEmpty(cut.FindAll(".cockpit-stat-strip"));
+        Assert.NotEmpty(cut.FindAll($"[data-testid='cancel-btn-{id}']"));
+    }
+
+    [Fact]
+    public async Task QueueRemove_Fails_ShowsTheErrorAndKeepsTheQueue()
+    {
+        var itemId = Guid.NewGuid();
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(itemId)]);
+        _mockLists
+            .Setup(c => c.CancelAsync(itemId, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("409 Conflict"));
+
+        var cut = Render<Work>();
+
+        await cut.InvokeAsync(() => cut.FindAll("button").First(b => b.TextContent.Trim() == "Remove").Click());
+
+        Assert.Contains("Cancel failed: 409 Conflict", cut.Find("[data-testid='work-action-error']").TextContent);
+        Assert.NotEmpty(cut.FindAll("input[type=number]"));
+    }
+
+    [Fact]
+    public async Task Cancel_AfterAFailure_ClearsTheError()
+    {
+        var id = Guid.NewGuid();
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(id, "2937", "Live run")]);
+        _mockLists
+            .SetupSequence(c => c.CancelAsync(id, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("409 Conflict"))
+            .Returns(Task.CompletedTask);
+
+        var cut = Render<Work>();
+
+        await cut.InvokeAsync(() => cut.Find($"[data-testid='cancel-btn-{id}']").Click());
+        await cut.InvokeAsync(() => cut.Find($"[data-testid='confirm-cancel-btn-{id}']").Click());
+        Assert.Single(cut.FindAll("[data-testid='work-action-error']"));
+
+        await cut.InvokeAsync(() => cut.Find($"[data-testid='cancel-btn-{id}']").Click());
+        await cut.InvokeAsync(() => cut.Find($"[data-testid='confirm-cancel-btn-{id}']").Click());
+        Assert.Empty(cut.FindAll("[data-testid='work-action-error']"));
+    }
+
+    [Fact]
+    public async Task InFlightCancel_AccessDenied_ShowsThePermissionMessageAndKeepsThePage()
+    {
+        var id = Guid.NewGuid();
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(id, "2937", "Live run")]);
+        _mockLists
+            .Setup(c => c.CancelAsync(id, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new AccessDeniedException("cancel"));
+
+        var cut = Render<Work>();
+
+        await cut.InvokeAsync(() => cut.Find($"[data-testid='cancel-btn-{id}']").Click());
+        await cut.InvokeAsync(() => cut.Find($"[data-testid='confirm-cancel-btn-{id}']").Click());
+
+        Assert.Equal(AccessDeniedException.UserMessage, cut.Find("[data-testid='work-action-error']").TextContent);
+        Assert.NotEmpty(cut.FindAll(".cockpit-stat-strip"));
+    }
+
     // ── In-flight Initiated by column (issue #2540) ───────────────────────────
 
     [Fact]
