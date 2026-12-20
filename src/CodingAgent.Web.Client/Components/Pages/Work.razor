@@ -54,6 +54,10 @@
     }
     else
     {
+        @if (_actionError is not null)
+        {
+            <div role="alert" data-testid="work-action-error" style="color: var(--error); padding: 8px 16px; font-size: 13px;">@_actionError</div>
+        }
         <div class="cockpit-stat-strip">
             <div class="cockpit-stat">
                 <span class="cockpit-stat-l">In flight</span>
@@ -371,6 +375,8 @@
     // _priorityError is shared across all rows; a per-row model would be cleaner but this matches
     // the single-error pattern used elsewhere on this page.
     private string? _priorityError;
+    // A failed cancel or remove. Kept apart from _error, which replaces the whole page when the page cannot load.
+    private string? _actionError;
 
     // WorkItem ids with an in-flight cancel request — disables the row's button until it settles.
     private readonly HashSet<Guid> _cancelling = new();
@@ -466,6 +472,7 @@
     {
         if (!_cancelling.Add(id)) return;
         _confirmCancelId = null;
+        _actionError = null;
         try
         {
             await Guard.DemandAsync(AccessRole.Operator, ProjectOf(id), "CancelWorkItem");
@@ -475,11 +482,11 @@
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch (AccessDeniedException)
         {
-            _error = AccessDeniedException.UserMessage;
+            _actionError = AccessDeniedException.UserMessage;
         }
         catch (Exception ex)
         {
-            _error = $"Cancel failed: {ex.Message}";
+            _actionError = $"Cancel failed: {ex.Message}";
         }
         finally
         {
