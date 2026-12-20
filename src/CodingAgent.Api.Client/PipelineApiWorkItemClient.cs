@@ -249,7 +249,7 @@ internal sealed class PipelineApiWorkItemClient : IPipelineApiWorkItemClient
         // template and credential the item resolved to.
         return new DispatchPendingOutcome(
             dto?.Reason == GlobalConcurrencyLimitReason ? DispatchPendingResult.GlobalLimitReached : DispatchPendingResult.PermanentRejection,
-            dto?.Reason, dto?.TemplateKey, dto?.Credential);
+            dto?.Reason, dto?.TemplateKey, dto?.Credential, dto?.FallbackCredential);
     }
 
     // Internal DTOs for response deserialization
@@ -271,7 +271,7 @@ internal sealed class PipelineApiWorkItemClient : IPipelineApiWorkItemClient
     // Spec 057: the dispatch reason that ends the Scheduler's cycle (AgentCapacityRules.GlobalLimitReason in the API).
     private const string GlobalConcurrencyLimitReason = "global_concurrency_limit";
 
-    private sealed record DispatchPendingResponse(bool Dispatched, string? Reason, string? TemplateKey = null, string? Credential = null);
+    private sealed record DispatchPendingResponse(bool Dispatched, string? Reason, string? TemplateKey = null, string? Credential = null, string? FallbackCredential = null);
 
     private sealed record ActiveDecompositionCountResponse(int Count);
 }
