@@ -23,12 +23,13 @@ namespace CodingAgent.Api.Dispatch;
 /// </list>
 /// A requeue never moves an item back to Pending.
 /// </summary>
-internal sealed class ProviderFailureHandler(
+internal sealed class ProviderFailureHandler( // NOSONAR S107 — a DI singleton; each dependency is one store or service the requeue uses
     IDbContextFactory<PipelineDbContext> dbFactory,
     WorkItemTransitionService transitions,
     CredentialPauseStore pauses,
     IRunLifecycleManager lifecycle,
     WorkItemStore store,
+    IAgentProfileStore profiles,
     TimeProvider time,
     Serilog.ILogger logger) : IProviderFailureHandler
 {
@@ -47,7 +48,9 @@ internal sealed class ProviderFailureHandler(
         if (before is null)
             return false;
 
-        var credentialName = before.Credential is { } c ? AgentCredentials.DisplayName(c) : "the agent credential";
+        WorkItemPayload.TryDeserialize(before.Payload, out var request);
+        var failedCredential = await FailedCredentialAsync(before, request, failure, ct);
+        var credentialName = failedCredential is { } c ? AgentCredentials.DisplayName(c) : "the agent credential";
         var detail = CredentialPauseStore.CleanDetail(failure.Detail);
         var text = HoldTexts.Cut($"Requeued: {credentialName} paused — {detail}");
         var now = time.GetUtcNow();
@@ -78,10 +81,9 @@ internal sealed class ProviderFailureHandler(
         // creation is retried, and the pause and the run's end only log their failures.
 
         // 2. Pause the credential of the route the item ran on.
-        var intended = await PauseCredentialAsync(before, failure, detail, now, ct);
+        var intended = await PauseCredentialAsync(before, failedCredential, failure, detail, now, ct);
 
         // 3. The same work, queued again; held until the credential is available.
-        WorkItemPayload.TryDeserialize(before.Payload, out var request);
         var newId = Guid.Empty;
         if (request is not null)
             newId = await QueueAgainAsync(before, request, intended, now, ct);
@@ -100,16 +102,47 @@ internal sealed class ProviderFailureHandler(
         // 6. One line per requeue (req 8.4).
         _log.Information(
             "Requeued work item {WorkItemId} ({IssueIdentifier}) as {NewWorkItemId}: {Credential} {ProviderFailure} — {PauseDetail}",
-            workItemId, LogSanitizer.SanitizeForLog(before.IssueIdentifier), newId, before.Credential, failure.Category, detail);
+            workItemId, LogSanitizer.SanitizeForLog(before.IssueIdentifier), newId, failedCredential, failure.Category, detail);
         return true;
     }
 
-    /// <summary>Pauses the item's credential; returns the pause it meant to store (null without a credential). Logs a failure.</summary>
+    /// <summary>
+    /// Spec 061 req 2.4: the credential of the call that failed, from the failure's model and the route the item ran on;
+    /// the item's own credential when the report names no model (an agent of an earlier release), the payload has no
+    /// route, the route's profile is gone, the profiles cannot be read, or the derived credential is not one of the
+    /// route's own credentials (the model comes from the agent pod: a made-up model must not pause another backend).
+    /// </summary>
+    private async Task<string?> FailedCredentialAsync(
+        Infrastructure.Persistence.Entities.WorkItemEntity before, JobDistributionRequest? request,
+        AgentProviderFailure failure, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(failure.Model) || request?.Route is not { } route)
+            return before.Credential;
+        try
+        {
+            var profile = (await profiles.LoadAgentProfilesAsync(ct))
+                .FirstOrDefault(p => string.Equals(p.Id, route.ProfileId, StringComparison.Ordinal));
+            if (profile is null || AgentCredentials.For(route.Tool, profile.Settings, failure.Model) is not { } derived)
+                return before.Credential;
+            if (AgentCredentials.ForSnapshot(route, profile).Contains(derived, StringComparer.Ordinal))
+                return derived;
+            _log.Debug("Work item {WorkItemId}: the failed call's model names credential {DerivedCredential}, which its route does not use; pausing {Credential}",
+                before.Id, derived, before.Credential);
+            return before.Credential;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.Warning(ex, "Work item {WorkItemId}: the failed call's credential cannot be derived; pausing the item's credential", before.Id);
+            return before.Credential;
+        }
+    }
+
+    /// <summary>Pauses the credential of the failed call; returns the pause it meant to store (null without a credential). Logs a failure.</summary>
     private async Task<AgentCredentialPause?> PauseCredentialAsync(
-        Infrastructure.Persistence.Entities.WorkItemEntity before, AgentProviderFailure failure, string detail,
+        Infrastructure.Persistence.Entities.WorkItemEntity before, string? credential, AgentProviderFailure failure, string detail,
         DateTimeOffset now, CancellationToken ct)
     {
-        if (before.Credential is not { } credential)
+        if (credential is null)
         {
             _log.Warning("Work item {WorkItemId} carries no credential; the provider failure pauses nothing", before.Id);
             return null;
@@ -169,7 +202,7 @@ internal sealed class ProviderFailureHandler(
         {
             try
             {
-                var pause = before.Credential is { } paused ? await pauses.LoadAsync(paused, ct) ?? intended : null;
+                var holdText = await RequeueHoldTextAsync(before, intended, ct);
                 var (outcome, created) = await store.CreateAsync(
                     request with { RunId = Guid.NewGuid().ToString() },
                     ct,
@@ -177,10 +210,13 @@ internal sealed class ProviderFailureHandler(
                         before.RetryCount,
                         before.PriorityWeight,
                         before.OriginalEnqueuedAt ?? before.CreatedAt,
-                        pause is null ? null : HoldReasons.CredentialPaused,
-                        pause is null ? null : HoldTexts.CredentialPaused(pause),
+                        holdText is null ? null : HoldReasons.CredentialPaused,
+                        holdText,
                         before.Credential,
-                        now));
+                        now)
+                    {
+                        FallbackCredential = before.FallbackCredential,
+                    });
                 if (outcome == WorkItemCreateOutcome.Created)
                     return created;
                 _log.Warning("Work item {WorkItemId} was not queued again: {CreateOutcome} (another work item for the issue exists)",
@@ -200,5 +236,30 @@ internal sealed class ProviderFailureHandler(
             }
         }
         return Guid.Empty; // not reached: the last attempt returns from its catch
+    }
+
+    /// <summary>
+    /// Spec 061 S10: the hold the new item starts with: the active pauses plus the one this failure meant to store
+    /// (kept when the pause write failed), through <see cref="CredentialHoldTexts"/>. When the active pauses cannot
+    /// be read (LoadAllAsync expires stale pauses under the pause lock, which can time out), only the failure's own pause
+    /// counts, so reading them never loses the requeue.
+    /// </summary>
+    private async Task<string?> RequeueHoldTextAsync(
+        Infrastructure.Persistence.Entities.WorkItemEntity before, AgentCredentialPause? intended, CancellationToken ct)
+    {
+        var active = new Dictionary<string, AgentCredentialPause>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var pause in await pauses.LoadAllAsync(ct))
+                active[pause.Credential] = pause;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.Warning(ex, "Active credential pauses cannot be read for work item {WorkItemId}; holding by the failure's own pause", before.Id);
+        }
+
+        if (intended is not null)
+            active.TryAdd(intended.Credential, intended);
+        return CredentialHoldTexts.For(before.Credential, before.FallbackCredential, active);
     }
 }

@@ -124,6 +124,7 @@ public static class ApiDispatchServiceExtensions
             sp.GetRequiredService<CredentialPauseStore>(),
             sp.GetRequiredService<IRunLifecycleManager>(),
             sp.GetRequiredService<CodingAgent.Api.Dispatch.WorkItemStore>(),
+            sp.GetRequiredService<IAgentProfileStore>(),
             sp.GetService<TimeProvider>() ?? TimeProvider.System,
             Log.Logger));
 
