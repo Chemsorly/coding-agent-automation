@@ -48,10 +48,13 @@ internal static class ResolvedRoutes
         var problem = toolsByKey.Count > 0 && !toolsByKey.ContainsKey(key)
             ? HoldTexts.NoTemplate(key, profile.DisplayName)
             : null;
-        // Spec 056 req 4.3: a row whose credential is paused says so.
-        var pausedText = AgentCredentials.For(profile, toolsByKey) is { } credential && paused.TryGetValue(credential, out var pause)
+        // Spec 056 req 4.3, spec 061 req 2.2: a row whose route has a paused credential (its model or its light model) says so.
+        var pausedText = AgentCredentials.ForSnapshot(route, profile).Select(c => paused.GetValueOrDefault(c)).FirstOrDefault(p => p is not null) is { } pause
             ? HoldTexts.CredentialPaused(pause)
             : null;
-        return new UiResolvedRoute(taskType, route.ProfileName, route.Tool, route.Model, route.Effort, route.Source, key, problem, pausedText);
+        return new UiResolvedRoute(taskType, route.ProfileName, route.Tool, route.Model, route.Effort, route.Source, key, problem, pausedText)
+        {
+            FallbackText = result.Fallback is { } fallback ? $"Fallback: {fallback.ProfileName} · {fallback.Model} · {fallback.Effort}" : null,
+        };
     }
 }

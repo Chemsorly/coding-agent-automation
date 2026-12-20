@@ -71,7 +71,7 @@ public class AgentCredentialsTests
             new AgentProfile { DisplayName = "M", JobTemplate = "missing" },
         };
 
-        AgentCredentials.InUse(profiles, tools).Should().Equal(
+        AgentCredentials.InUse(Pipeline.Models.AgentRouting.Empty, [], profiles, tools).Should().Equal(
             AgentCredentials.Kiro, AgentCredentials.ClaudeSubscription, AgentCredentials.Opencode);
     }
 

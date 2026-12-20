@@ -113,13 +113,17 @@ internal static class UiSettingsEndpoints
         var routingProfiles = (await profiles.LoadAgentProfilesAsync(ct))
             .OrderBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase)
             .Select(p => new UiRoutingProfile(p.Id, p.DisplayName, ToolOf(p, toolsByKey), p.JobTemplateKey(),
-                AgentCredentials.For(p, toolsByKey) is { } c && paused.TryGetValue(c, out var pause) ? HoldTexts.CredentialPaused(pause) : null))
+                AgentCredentials.For(p, toolsByKey) is { } c && paused.TryGetValue(c, out var pause) ? HoldTexts.CredentialPaused(pause) : null)
+            {
+                BaseCredential = AgentCredentials.For(p, toolsByKey),
+            })
             .ToList();
         return TypedResults.Ok(new UiAgentRoutingPage(
             await routing.LoadAsync(ct) ?? AgentRouting.Empty, routingProfiles, JobTemplates(toolsByKey))
         {
             // Spec 058 req 1.5: the stored model list of each tool, for the pickers and the Model lists card.
             ModelLists = await modelLists.LoadAllAsync(ct),
+            PausedCredentials = paused.ToDictionary(kv => kv.Key, kv => HoldTexts.CredentialPaused(kv.Value), StringComparer.Ordinal),
         });
     }
 
