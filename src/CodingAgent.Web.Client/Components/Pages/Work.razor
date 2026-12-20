@@ -72,7 +72,7 @@
             </div>
             <div class="cockpit-stat">
                 <span class="cockpit-stat-l">Queued</span>
-                <span class="cockpit-stat-v">@_pending.Count</span>
+                <span class="cockpit-stat-v">@FormatCappedCount(_pending.Count, QueueLimit)</span>
                 @if (_pending.Count > 0)
                 {
                     <div style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px;">
@@ -188,7 +188,7 @@
 
         <!-- queue -->
         <div class="cockpit-card">
-            <div class="cockpit-card-header"><h2>Queue</h2><span style="font-size: 12px; color: var(--text-muted);">@_pending.Count</span></div>
+            <div class="cockpit-card-header"><h2>Queue</h2><span style="font-size: 12px; color: var(--text-muted);">@FormatCappedCount(_pending.Count, QueueLimit)</span></div>
             @if (WaitingByReason(_pending) is { Count: > 0 } waiting)
             {
                 @* Spec 056 req 4.3: how many items wait, per reason. *@
@@ -363,6 +363,8 @@
 </div>
 
 @code {
+    private const int QueueLimit = 100;
+
     private readonly CancellationTokenSource _cts = new();
     private IReadOnlyList<PendingWorkItemDto> _pending = [];
     private IReadOnlyList<ActiveWorkItemDto> _active = [];
@@ -445,7 +447,7 @@
         try
         {
             _active = SortActive(await WorkItems.GetActiveAsync(olderThanSeconds: 0, projectId: State.SelectedProjectId, ct: _cts.Token));
-            _pending = await WorkItems.GetPendingAsync(maxResults: 100, projectId: State.SelectedProjectId, ct: _cts.Token);
+            _pending = await WorkItems.GetPendingAsync(maxResults: QueueLimit, projectId: State.SelectedProjectId, ct: _cts.Token);
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch (Exception ex)
@@ -527,7 +529,7 @@
         try
         {
             _active = SortActive(await WorkItems.GetActiveAsync(olderThanSeconds: 0, projectId: State.SelectedProjectId, ct: _cts.Token));
-            _pending = await WorkItems.GetPendingAsync(maxResults: 100, projectId: State.SelectedProjectId, ct: _cts.Token);
+            _pending = await WorkItems.GetPendingAsync(maxResults: QueueLimit, projectId: State.SelectedProjectId, ct: _cts.Token);
             _error = null;
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }

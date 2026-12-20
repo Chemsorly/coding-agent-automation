@@ -339,6 +339,31 @@ public class RunsPageComponentTests : BunitContext
     // ── 13. Type filter dropdown narrows the displayed rows ──────────────────
 
     [Fact]
+    public async Task RunsTable_TypeFilter_Consolidation_ShowsOnlyConsolidationRuns()
+    {
+        var implRun = MakeSummary("r1", runType: PipelineRunType.Implementation, issueIdentifier: "1");
+        var consolidationRun = MakeSummary("r2", runType: PipelineRunType.Consolidation, issueIdentifier: "consolidation:x");
+
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(implRun, consolidationRun));
+
+        var cut = Render<Runs>();
+
+        cut.FindAll(".monitoring-table tbody tr").Count.Should().Be(2);
+
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        typeFilter.QuerySelectorAll("option").Should().Contain(o => o.GetAttribute("value") == "Consolidation",
+            "Consolidation must be offered as a filter option now that consolidation runs appear in history");
+        await cut.InvokeAsync(() => typeFilter.Change("Consolidation"));
+
+        var visibleRows = cut.FindAll(".monitoring-table tbody tr");
+        visibleRows.Count.Should().Be(1, "filtering by Consolidation should show only 1 row");
+        visibleRows[0].TextContent.Should().Contain("Consolidation",
+            "the visible row should be the consolidation run");
+    }
+
+    [Fact]
     public async Task RunsTable_TypeFilter_NarrowsDisplayedRows()
     {
         var implRun = MakeSummary("r1", runType: PipelineRunType.Implementation, issueIdentifier: "1");
@@ -899,23 +924,6 @@ public class RunsPageComponentTests : BunitContext
         var pagerInfo = cut.Find(".cockpit-pager-info");
         pagerInfo.TextContent.Should().Contain("0 of 2 on this page",
             "pager must show '0 of 2 on this page' when filter eliminates all rows");
-    }
-
-    // 31. Type filter does not offer 'Consolidation' (excluded until #2567)
-    [Fact]
-    public void RunsTable_TypeFilter_DoesNotOfferConsolidation()
-    {
-        // TODO(#2567): remove or invert this test when consolidation runs appear in history.
-        _mockRunHistory
-            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(OnePage(MakeSummary("r1")));
-
-        var cut = Render<Runs>();
-
-        var typeSelect = cut.Find("select.column-filter[aria-label='Filter by Type']");
-        var options = typeSelect.QuerySelectorAll("option");
-        options.Should().NotContain(o => o.GetAttribute("value") == "Consolidation",
-            "Consolidation must not be offered as a filter option until consolidation runs appear in history (#2567)");
     }
 
     // 32. Initiated by filter offers consolidation options (added in #3591)

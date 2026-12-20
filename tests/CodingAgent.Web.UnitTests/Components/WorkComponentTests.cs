@@ -78,6 +78,26 @@ public class WorkComponentTests : BunitContext
     // ── Test 1: Priority column header ────────────────────────────────────────
 
     [Fact]
+    public void QueueCounts_WhenTheListIsFull_ShowPlus()
+    {
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Enumerable.Range(0, 100).Select(_ => MakePendingItem(Guid.NewGuid())).ToList());
+
+        var cut = Render<Work>();
+
+        var queuedTileValue = cut.FindAll(".cockpit-stat")
+            .First(s => s.QuerySelector(".cockpit-stat-l")?.TextContent.Trim() == "Queued")
+            .QuerySelector(".cockpit-stat-v")!.TextContent.Trim();
+        queuedTileValue.Should().Be("100+");
+
+        var queueCardHeader = cut.FindAll(".cockpit-card-header")
+            .First(h => h.QuerySelector("h2")?.TextContent == "Queue")
+            .TextContent;
+        queueCardHeader.Should().Contain("100+");
+    }
+
+    [Fact]
     public void WorkQueueTable_HasPriorityColumnHeader()
     {
         var itemId = Guid.NewGuid();

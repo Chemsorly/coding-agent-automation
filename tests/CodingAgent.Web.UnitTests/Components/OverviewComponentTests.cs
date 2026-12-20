@@ -453,6 +453,56 @@ public class OverviewComponentTests : BunitContext
         cut.Markup.Should().NotContain("#consolidation:refactor:api");
     }
 
+    [Fact]
+    public void NeedsAttention_OnlyAnMcpProblem_ShowsTheCardWithTheMcpRow()
+    {
+        var run = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "owner/repo#1",
+            IssueTitle = "Issue owner/repo#1",
+            RunType = PipelineRunType.Implementation,
+            FinalStep = PipelineStep.Completed,
+            StartedAtOffset = new DateTimeOffset(2026, 1, 1, 10, 0, 0, TimeSpan.Zero),
+            PhaseBreakdown = new Dictionary<string, PhaseUsage>
+            {
+                ["codegen"] = new PhaseUsage(0, null)
+                {
+                    UnavailableMcpServers = new Dictionary<string, string> { ["github"] = McpServerStatuses.NeedsAuth },
+                }
+            },
+        };
+        RegisterOverviewServices(EmptyAgentsMock(), HistoryMock([run]));
+
+        var cut = Render<Overview>();
+
+        cut.Find("[data-testid='overview-attn-mcp']").TextContent.Trim().Should().Be("1");
+    }
+
+    [Fact]
+    public void QueueStat_WhenTheListIsFull_ShowsPlus()
+    {
+        var mockWorkItems = BuildEmptyWorkItemsMock();
+        mockWorkItems
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Enumerable.Range(0, 100).Select(_ => new PendingWorkItemDto
+            {
+                Id = Guid.NewGuid(),
+                IssueIdentifier = "42",
+                IssueProviderConfigId = "github",
+                TaskType = WorkItemTaskType.Implementation,
+                CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-5),
+                AgentSelector = "kiro",
+                RetryCount = 0,
+                TimeoutSeconds = 3600,
+            }).ToList());
+        RegisterOverviewServices(EmptyAgentsMock(), mockWorkItems: mockWorkItems);
+
+        var cut = Render<Overview>();
+
+        GetStatValue(cut, "Queue").Should().Be("100+");
+    }
+
     // ── helpers ────────────────────────────────────────────────────────────
 
     private static PipelineRunSummary MakeRun(
