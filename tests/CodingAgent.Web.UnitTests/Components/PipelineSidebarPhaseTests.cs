@@ -333,6 +333,50 @@ public class PipelineSidebarPhaseTests : BunitContext
         Assert.Equal(4, steps.Count);
     }
 
+    [Fact]
+    public void AwaitingBaseline_WhileTheRunWaits_IsShownActive()
+    {
+        var run = CreateRun(PipelineStep.AwaitingBaseline, PipelineStep.AwaitingBaseline);
+        var cut = Render<PipelineSidebar>(p => p.Add(s => s.Run, run).Add(s => s.IsRunning, true));
+
+        var step = cut.Find("[data-testid='pipeline-step-AwaitingBaseline']");
+        Assert.Equal("active", step.GetAttribute("data-step-state"));
+        Assert.Contains("Waiting for Baseline", step.TextContent);
+        Assert.Equal("completed", cut.Find("[data-testid='pipeline-step-PostingAnalysis']").GetAttribute("data-step-state"));
+    }
+
+    [Fact]
+    public void AwaitingBaseline_WhileTheRunWaitsWithEarlierHighWaterMark_IsShownActive()
+    {
+        var run = CreateRun(PipelineStep.AwaitingBaseline, PipelineStep.PostingAnalysis);
+        Assert.Equal(PipelineStep.PostingAnalysis, run.GetLastReachedStep());
+        var cut = Render<PipelineSidebar>(p => p.Add(s => s.Run, run).Add(s => s.IsRunning, true));
+
+        var step = cut.Find("[data-testid='pipeline-step-AwaitingBaseline']");
+        Assert.Equal("active", step.GetAttribute("data-step-state"));
+        Assert.Contains("Waiting for Baseline", step.TextContent);
+    }
+
+    [Fact]
+    public void AwaitingBaseline_AfterTheWait_IsHidden()
+    {
+        var run = CreateRun(PipelineStep.GeneratingCode, PipelineStep.GeneratingCode);
+        var cut = Render<PipelineSidebar>(p => p.Add(s => s.Run, run).Add(s => s.IsRunning, true));
+
+        Assert.Empty(cut.FindAll("[data-testid='pipeline-step-AwaitingBaseline']"));
+        Assert.Single(cut.FindAll("[data-testid='pipeline-step-PostingAnalysis']"));
+    }
+
+    [Fact]
+    public void AwaitingBaseline_RunFailedWhileWaiting_ShowsTheStepFailed()
+    {
+        var run = CreateRun(PipelineStep.Failed, PipelineStep.AwaitingBaseline);
+        run.CompletedAtOffset = DateTimeOffset.UtcNow;
+        var cut = Render<PipelineSidebar>(p => p.Add(s => s.Run, run).Add(s => s.IsRunning, false));
+
+        Assert.Equal("failed", cut.Find("[data-testid='pipeline-step-AwaitingBaseline']").GetAttribute("data-step-state"));
+    }
+
     // ─── Aria-hidden attribute ───────────────────────────────────────────
     // TODO: AllPhaseBodies_HaveAriaHiddenFalse and AllPhases_AriaHiddenAlwaysFalse both assert
     // aria-hidden="false" on every .phase-body. The only difference is the fixture (in-progress vs completed run).

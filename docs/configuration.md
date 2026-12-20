@@ -16,6 +16,7 @@ Each setting has one home:
 | Repository provider | The connection: type, owner and repository, base branch, credentials | Settings → Connections → Repositories |
 | Agents | Agent profiles (job template, tool settings, MCP servers), the global routing table (profile, model and effort per task type), the UI agent limits (see [Agent Capacity](#agent-capacity)) and the pause of each agent credential (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)) | Settings → Agents (the limits under Capacity, the pauses under Credentials; global operators also pause and resume from Fleet) |
 | Quality catalogs | Quality gate configs and reviewer configs, each chosen by the repository's stack labels | Settings → Quality |
+| Notifications | The global message templates (key-value entry `notification-templates`); project destinations and template overrides are part of the project; global destinations are Helm values | Settings → System → Notifications; the project page → Notifications; Helm `notifications.destinations` (see [Notifications](notifications.md)) |
 | Deployment | Images, concurrency ceilings per job template and in total, chat pod lifetimes, age-based retention | Helm `values.yaml` and environment variables |
 
 How the layers combine:
