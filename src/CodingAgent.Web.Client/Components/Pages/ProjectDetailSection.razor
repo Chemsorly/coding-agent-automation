@@ -1,5 +1,6 @@
 @using CodingAgent.Pipeline.CodeReview.Models
 @using CodingAgent.Pipeline.Models
+@using CodingAgent.Contracts.Notifications
 @using System.Text.RegularExpressions
 @implements IAsyncDisposable
 @inject IUiProviderClient ProviderConfigs
@@ -17,6 +18,10 @@
         <button class="tab-btn @(IsTab(TabSecrets))" @onclick="() => SetTab(TabSecrets)">Secrets</button>
         <button class="tab-btn @(IsTab(TabSettings))" @onclick="() => SetTab(TabSettings)">Settings</button>
         <button class="tab-btn @(IsTab(TabMcp))" @onclick="() => SetTab(TabMcp)">MCP Servers</button>
+        @if (Access.CanAdminister(ProjectId))
+        {
+            <button class="tab-btn @(IsTab(TabNotifications))" @onclick="() => SetTab(TabNotifications)">Notifications</button>
+        }
         @if (!IsDefaultProject)
         {
             <button class="tab-btn @(IsTab(TabReview))" @onclick="() => SetTab(TabReview)">Project Review</button>
@@ -43,6 +48,11 @@
     {
         @RenderMcpTab()
     }
+    else if (_activeTab == TabNotifications && Access.CanAdminister(ProjectId))
+    {
+        <ProjectNotificationsTab ProjectId="@ProjectId" Notifications="_project.Notifications"
+                                 OnSave="SaveNotificationsAsync" OnShowStatus="OnShowStatus" />
+    }
     else if (_activeTab == TabReview && !IsDefaultProject)
     {
         @RenderReviewTab()
@@ -63,6 +73,7 @@
     private const string TabSecrets = "secrets";
     private const string TabSettings = "settings";
     private const string TabMcp = "mcp";
+    private const string TabNotifications = "notifications";
     private const string TabReview = "review";
 
     [Parameter, EditorRequired] public string ProjectId { get; set; } = default!;
@@ -1354,6 +1365,43 @@
             await ConfigClient.SaveProjectAsync(_project, CancellationToken.None);
             await OnProjectSaved.InvokeAsync();
             await OnShowStatus.InvokeAsync(("Project MCP servers saved.", false));
+        }
+        catch (AccessDeniedException)
+        {
+            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
+        }
+        catch (Exception ex)
+        {
+            await OnShowStatus.InvokeAsync(($"Failed to save: {ex.Message}", true));
+        }
+    }
+
+    private async Task SaveNotificationsAsync(ProjectNotifications notifications)
+    {
+        try
+        {
+            await Guard.DemandAsync(AccessRole.Admin, ProjectId, "SaveNotifications");
+
+            var toSave = _project with { Notifications = notifications };
+
+            // Preserve operator-only fields when the caller is a project admin (not a global admin).
+            if (!Access.IsAdmin)
+            {
+                var preserved = await ApplyProjectAdminPreservationAsync(toSave);
+                if (preserved is null)
+                {
+                    await OnShowStatus.InvokeAsync(("Failed to save: project no longer exists.", true));
+                    return;
+                }
+
+                toSave = preserved;
+            }
+
+            await ConfigClient.SaveProjectAsync(toSave, CancellationToken.None);
+            _project = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None) ?? toSave;
+            _draft = _draft with { Notifications = _project.Notifications };
+            await OnProjectSaved.InvokeAsync();
+            await OnShowStatus.InvokeAsync(("Project notifications saved.", false));
         }
         catch (AccessDeniedException)
         {
