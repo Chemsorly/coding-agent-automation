@@ -1,3 +1,5 @@
+using CodingAgent.Pipeline.Models;
+
 namespace CodingAgent.Pipeline.Services.Steps;
 
 /// <summary>
@@ -13,9 +15,12 @@ public sealed class AwaitBaselineStep : IPipelineStep
         if (context.RunningBaseline is not { } baseline)
             return StepResult.Continue;
 
-        // No TransitionTo here: going back to VerifyingBaseline would mark the analysis steps as revisited.
+        // A step of its own, after the analysis steps: going back to VerifyingBaseline would mark them as revisited.
         if (!baseline.IsCompleted)
+        {
+            context.Callbacks.TransitionTo(PipelineStep.AwaitingBaseline);
             context.Callbacks.EmitOutputLine("⏳ Analysis done, waiting for the workspace baseline...");
+        }
 
         var result = await baseline.WaitAsync(ct);
         context.Run.BaselineHealthPassed = result.Healthy;

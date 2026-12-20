@@ -416,7 +416,7 @@ public class VerifyBaselineStepTests
     }
 
     [Fact]
-    public async Task AwaitBaselineStep_WhenBaselineStillRuns_WaitsWithoutChangingTheStep()
+    public async Task AwaitBaselineStep_WhenBaselineStillRuns_TransitionsToAwaitingBaseline()
     {
         var tcs = new TaskCompletionSource<QualityGateReport>(TaskCreationOptions.RunContinuationsAsynchronously);
         var qgc = CreateQgc();
@@ -441,8 +441,8 @@ public class VerifyBaselineStepTests
         // Task should not be completed yet — baseline is still pending
         Assert.False(awaitTask.IsCompleted);
 
-        // No additional transitions should have occurred
-        _transitions.Should().BeEmpty();
+        // The wait is a step of its own
+        _transitions.Should().Equal(PipelineStep.AwaitingBaseline);
 
         // Complete baseline with failure, then await
         tcs.SetResult(CreateFailingReport());
@@ -450,6 +450,34 @@ public class VerifyBaselineStepTests
 
         _outputLines.Should().Contain(l => l.Contains("waiting for the workspace baseline"));
         Assert.False(context.Run.BaselineHealthPassed);
+    }
+
+    [Fact]
+    public async Task AwaitBaselineStep_WhenBaselineAlreadyFinished_DoesNotTransition()
+    {
+        var tcs = new TaskCompletionSource<QualityGateReport>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var qgc = CreateQgc();
+        var context = BuildContext(preResolvedQgcs: [qgc]);
+
+        _validator.Setup(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<Action<PipelineRunEventReport>?>()))
+            .Returns<WorkspacePath, IReadOnlyList<QualityGateConfiguration>, CancellationToken, Action<PipelineRunEventReport>?>(
+                async (_, _, ct, _) => await tcs.Task.WaitAsync(ct));
+
+        var step = new VerifyBaselineStep();
+        await step.ExecuteAsync(context, CancellationToken.None);
+
+        tcs.SetResult(CreatePassingReport());
+        await context.RunningBaseline!.WaitAsync(CancellationToken.None);
+        _transitions.Clear();
+
+        await new AwaitBaselineStep().ExecuteAsync(context, CancellationToken.None);
+
+        _transitions.Should().BeEmpty();
+        Assert.True(context.Run.BaselineHealthPassed);
     }
 
     [Fact]

@@ -37,6 +37,7 @@ public static class PipelineStepExtensions
         PipelineStep.AnalyzingCode => "Analyzing Code",
         PipelineStep.ReviewingAnalysis => "Reviewing Analysis",
         PipelineStep.PostingAnalysis => "Posting Analysis",
+        PipelineStep.AwaitingBaseline => "Waiting for Baseline",
         PipelineStep.GeneratingCode => "Generating Code",
         PipelineStep.ReviewingCode => "Reviewing Code",
         PipelineStep.RunningQualityGates => "Running Quality Gates",
