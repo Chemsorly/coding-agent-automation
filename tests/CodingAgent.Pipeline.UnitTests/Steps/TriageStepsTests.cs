@@ -160,6 +160,45 @@ public sealed class TriageStepsTests : IDisposable
         files.Should().BeEquivalentTo("checkout-api-7.md", "payments-worker-3.md");
     }
 
+    [Fact]
+    public async Task WriteContext_TriageFromTheEpicTracker_AlsoListsItsOpenIssues()
+    {
+        SetupListedIssue("t-api", Summary("7", "Retry storm", "https://tracker/7"));
+        SetupListedIssue("t-epic",
+            Summary("12", "Checkout 502 again", "https://epic/12"),
+            Summary("431", "The report itself", "https://tracker/431"));
+
+        var (result, context, files) = await RunTriageContextAsync("t-epic");
+
+        result.Should().Be(StepResult.Continue);
+        context.Run.OpenIssuesDownloaded.Should().Be(2);
+        files.Should().BeEquivalentTo("checkout-api-7.md", "issue-tracker-12.md");
+    }
+
+    [Fact]
+    public async Task WriteContext_OwnTrackerIsARepositoryTracker_IsListedOnce()
+    {
+        SetupListedIssue("t-api", Summary("7", "Retry storm", "https://tracker/7"));
+
+        var (result, _, files) = await RunTriageContextAsync("t-api");
+
+        result.Should().Be(StepResult.Continue);
+        _issueOps.Verify(o => o.ListOpenIssuesForProviderAsync("t-api", 1, It.IsAny<int>(), null, It.IsAny<CancellationToken>()), Times.Once);
+        files.Should().NotContain(f => f.StartsWith("issue-tracker-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task WriteContext_OperatorTriage_ListsNoOwnTracker()
+    {
+        SetupListedIssue("t-api", Summary("7", "Retry storm", "https://tracker/7"));
+
+        var (result, _, files) = await RunTriageContextAsync(TriageConstants.ProviderConfigId);
+
+        result.Should().Be(StepResult.Continue);
+        _issueOps.Verify(o => o.ListOpenIssuesForProviderAsync("triage", It.IsAny<int>(), It.IsAny<int>(), null, It.IsAny<CancellationToken>()), Times.Never);
+        files.Should().NotContain(f => f.StartsWith("issue-tracker-", StringComparison.Ordinal));
+    }
+
     // ── TriageInvestigationStep ──────────────────────────────────────────────
 
     [Fact]
@@ -686,6 +725,35 @@ public sealed class TriageStepsTests : IDisposable
                 Labels = [],
             },
         };
+    }
+
+    private void SetupListedIssue(string trackerId, params IssueSummary[] issues) =>
+        _issueOps.Setup(o => o.ListOpenIssuesForProviderAsync(trackerId, 1, It.IsAny<int>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Page(issues));
+
+    private async Task<(StepResult Result, PipelineStepContext Context, string[] Files)> RunTriageContextAsync(string? ownTrackerId)
+    {
+        var context = Context(project: new DecompositionProjectContext
+        {
+            ProjectName = "Shop",
+            Repositories = [Repo("checkout-api", "rp-api", "t-api")],
+        });
+        context.Issue = new IssueDetail
+        {
+            Identifier = "431",
+            Title = "Checkout returns 502",
+            Description = "Since 14:05 one in five checkouts fails.",
+            Labels = [],
+            IsAuthorVerified = true,
+            Url = "https://tracker/431",
+        };
+
+        var result = await new WriteTriageContextStep(null, ownTrackerId).ExecuteAsync(context, CancellationToken.None);
+        var files = Directory.GetFiles(Path.Combine(_workspace, AgentWorkspacePaths.OpenIssuesDirectory))
+            .Select(Path.GetFileName)
+            .Select(name => name!)
+            .ToArray();
+        return (result, context, files);
     }
 
     private static RepositoryTarget Repo(string name, string repoId, string trackerId) => new()

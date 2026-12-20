@@ -117,7 +117,7 @@ internal static class AgentStepPipelineBuilder
         var steps = BuildFullPrefix(job, proxy, repoConfig, includeProjectClone: true);
         steps.AddRange([
             new WriteProjectContextStep(),
-            new WriteTriageContextStep(job.TriageContextMarkdown),
+            new WriteTriageContextStep(job.TriageContextMarkdown, job.IssueProviderConfigId),
             new TriageInvestigationStep(reportToTracker, job.McpServers.Where(s => !s.Disabled).Select(s => s.Name).ToList(), mcpSecrets),
             new ReportTriageResultStep(reportToTracker, mcpSecrets)
         ]);
