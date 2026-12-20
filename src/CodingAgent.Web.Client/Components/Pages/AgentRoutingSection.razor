@@ -260,7 +260,7 @@
         _saving = true;
         try
         {
-            await SettingsClient.SaveAgentRoutingAsync(RouteRow.ToRouting(_rows), _cts.Token);
+            await SettingsClient.SaveAgentRoutingAsync(RouteRow.ToRouting(_rows) with { LightEnabled = _page!.Routing.LightEnabled, FallbackEnabled = _page.Routing.FallbackEnabled }, _cts.Token);
             await OnShowStatus.InvokeAsync(("Routing saved. It applies to work created from now on.", false));
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }

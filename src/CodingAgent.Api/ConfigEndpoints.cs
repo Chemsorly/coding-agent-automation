@@ -647,6 +647,7 @@ public static class ConfigEndpoints
             moveSummary = await AgentRoutingMove.RunAsync(db, toolsByKey, Log.Logger, cancellationToken);
             // Spec 056: a bundle from an earlier release can carry Claude profiles with authMode auto.
             await ClaudeAuthModeConversion.RunAsync(db, toolsByKey, Log.Logger, cancellationToken);
+            await RoutingSwitchesMove.RunAsync(db, Log.Logger, cancellationToken);
 
             await transaction.CommitAsync(cancellationToken);
         }, ct);
@@ -963,7 +964,13 @@ public static class ConfigEndpoints
 
         // Validated before anything was cleared (ValidateImportedRouting); stored in this release's shape.
         if (AgentRoutingStore.Deserialize(bundle.AgentRouting) is { } routing)
-            db.KeyValueStore.Add(new KeyValueEntity { Key = AgentRouting.StorageKey, Value = AgentRoutingStore.Serialize(routing) });
+        {
+            var value = AgentRoutingStore.Serialize(routing);
+            // Spec 061 req 1.3: a bundle from an earlier release has no switches; the move below sets them.
+            if (!RoutingSwitchesMove.HasSwitches(bundle.AgentRouting))
+                value = RoutingSwitchesMove.WithoutSwitches(value);
+            db.KeyValueStore.Add(new KeyValueEntity { Key = AgentRouting.StorageKey, Value = value });
+        }
 
         // Validated before anything was cleared (ValidateImportedCapacity). Keys this cluster does not deploy are kept.
         if (AgentCapacityStore.Deserialize(bundle.AgentCapacity) is { } capacity)
