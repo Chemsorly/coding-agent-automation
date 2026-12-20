@@ -17,7 +17,7 @@ public sealed class PendingQueryOrderTests
 {
     private readonly AgentRoutingTestSupport.InMemoryFactory _db = new(Guid.NewGuid().ToString());
 
-    private static WorkItemEntity Item(string issue, string? holdReason, int minutesAgo, string? credential = null) => new()
+    private static WorkItemEntity Item(string issue, string? holdReason, int minutesAgo, string? credential = null, string? fallbackCredential = null) => new()
     {
         Id = Guid.NewGuid(),
         TaskType = WorkItemTaskType.Implementation,
@@ -31,7 +31,28 @@ public sealed class PendingQueryOrderTests
         HoldReason = holdReason,
         HoldText = holdReason is null ? null : "Kiro paused — quota used up",
         Credential = credential,
+        FallbackCredential = fallbackCredential,
     };
+
+    // Spec 061: the pending projection carries both the item's credential and its fallback credential.
+    [Fact]
+    public async Task PendingWorkItems_ProjectTheCredentialAndFallbackCredential()
+    {
+        using (var db = _db.CreateDbContext())
+        {
+            db.WorkItems.Add(Item("fallback-projected", null, 1, AgentCredentials.Kiro, AgentCredentials.ClaudeApiKey));
+            await db.SaveChangesAsync();
+        }
+        var config = new Mock<IPipelineConfigStore>();
+        config.Setup(c => c.LoadPipelineConfigAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new PipelineConfiguration());
+
+        var result = await WorkItemQueryEndpoints.GetPendingWorkItems(_db, config.Object, maxResults: 50, ct: CancellationToken.None);
+
+        var items = ((Ok<IReadOnlyList<PendingWorkItemDto>>)result).Value!;
+        var item = items.Should().ContainSingle(i => i.IssueIdentifier == "fallback-projected").Subject;
+        item.Credential.Should().Be(AgentCredentials.Kiro);
+        item.FallbackCredential.Should().Be(AgentCredentials.ClaudeApiKey);
+    }
 
     [Fact]
     public async Task SixtyHeldKiroItems_AheadOfAClaudeItem_TheClaudeItemIsInTheWindow_First()

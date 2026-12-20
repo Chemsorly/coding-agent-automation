@@ -109,5 +109,11 @@ public enum PipelineStep
     ReviewingRca = 48,
 
     /// <summary>Triage: the result is reported to the API and, for a tracker issue, posted as a comment.</summary>
-    ReportingRca = 49
+    ReportingRca = 49,
+
+    /// <summary>
+    /// Implementation runs: the analysis is done and code generation waits for the workspace baseline that
+    /// <c>VerifyingBaseline</c> started. Entered only when the baseline is still running.
+    /// </summary>
+    AwaitingBaseline = 50
 }

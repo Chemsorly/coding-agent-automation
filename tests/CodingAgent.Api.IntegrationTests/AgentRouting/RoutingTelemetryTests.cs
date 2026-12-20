@@ -305,6 +305,57 @@ public sealed class RoutingTelemetryTests
         });
     }
 
+    // ── pipeline.routing.fallbacks ───────────────────────────────────────────
+
+    // Spec 061 req 7.1, 7.2: a fallback dispatch is counted once and marks the span; preview writes, counts and logs nothing.
+    [Fact]
+    public async Task TheRouter_CountsAFallbackDispatchOnce_AndTagsTheSpan_Spec061Req7_1()
+    {
+        var table = new Pipeline.Models.AgentRouting
+        {
+            Default = new AgentRoute("profile-kiro", "auto", "auto",
+                Fallback: new AgentRoute("profile-claude-key", "claude-haiku-5-5", "auto")),
+            FallbackEnabled = true,
+        };
+        AgentRoutingTestSupport.SeedRouting(_db, table);
+        var id = SeedPending(WorkItemTaskType.Implementation);
+        var pauses = new CredentialPauseStore(
+            _db, new AgentRoutingTestSupport.SemaphoreLockProvider(), TimeProvider.System, Serilog.Core.Logger.None);
+        await pauses.PauseAsync(new AgentCredentialPause(
+            AgentCredentials.Kiro, CredentialPauseReasons.QuotaExhausted, CredentialPauseSources.Auto,
+            DateTimeOffset.UtcNow, null, "quota"), CancellationToken.None);
+        var kiro = AgentRoutingTestData.Profile("profile-kiro", "dotnet,kiro", "Kiro");
+        var claudeKey = AgentRoutingTestData.Profile(
+            "profile-claude-key", "claude", "Claude key",
+            new Dictionary<string, string> { [ProviderSettingKeys.AuthMode] = ClaudeCodeAuthModes.ApiKey });
+        var router = AgentRoutingTestSupport.Router(
+            _db,
+            profiles: [kiro, claudeKey],
+            jobTemplates: AgentRoutingTestData.JobTemplates(
+                ("dotnet,kiro", JobTemplateProviderType.Kiro), ("claude", JobTemplateProviderType.Claude)));
+        using var fallbacks = new InstrumentListener("pipeline.routing.fallbacks");
+        using var span = new RecordedSpan();
+
+        await router.RouteAsync(id, CancellationToken.None);
+        await router.RouteAsync(id, CancellationToken.None);
+        JobDistributionRequest request;
+        using (var db = _db.CreateDbContext())
+            request = JsonSerializer.Deserialize<JobDistributionRequest>(
+                db.WorkItems.Single(w => w.Id == id).Payload!, PipelineJsonOptions.Lenient)!;
+        (await router.PreviewAsync(request, CancellationToken.None)).Should().BeNull();
+
+        fallbacks.Measurements.Should().ContainSingle().Which.Should().Contain(new Dictionary<string, string>
+        {
+            ["task_type"] = nameof(WorkItemTaskType.Implementation),
+            ["stage"] = "dispatch",
+            ["reason"] = CredentialPauseReasons.QuotaExhausted,
+            ["from_credential"] = AgentCredentials.Kiro,
+            ["to_credential"] = AgentCredentials.ClaudeApiKey,
+        });
+        span.Activity.GetTagItem("pipeline.route_fallback").Should().Be(true);
+        span.Activity.GetTagItem("pipeline.route_fallback_reason").Should().Be(CredentialPauseReasons.QuotaExhausted);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static IAgentProfileStore Profiles(params AgentProfile[] profiles)
