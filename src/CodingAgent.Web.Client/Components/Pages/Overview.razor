@@ -61,7 +61,7 @@
     <!-- stat strip -->
     <div class="cockpit-stat-strip">
         <div class="cockpit-stat"><span class="cockpit-stat-l">Active</span><span class="cockpit-stat-v">@_activeCount</span></div>
-        <div class="cockpit-stat"><span class="cockpit-stat-l">Queue</span><span class="cockpit-stat-v">@_queueCount</span></div>
+        <div class="cockpit-stat"><span class="cockpit-stat-l">Queue</span><span class="cockpit-stat-v">@FormatCappedCount(_queueCount, QueueLimit)</span></div>
         @if (Access.HasGlobalRead)
         {
             <div class="cockpit-stat" data-testid="overview-agents-stat"><span class="cockpit-stat-l">Agents</span><span class="cockpit-stat-v">@_agentsOnline</span></div>
@@ -73,7 +73,7 @@
         }
     </div>
 
-    @if (_attnNeedsRefinement + _attnFailed + _attnPlans + _attnTriages > 0)
+    @if (_attnNeedsRefinement + _attnFailed + _attnPlans + _attnTriages + _attnMcp > 0)
     {
         <div class="cockpit-card">
             <div class="cockpit-card-header"><h2>Needs attention</h2><a href="attention" style="font-size: 12.5px; font-weight: 600;">View all →</a></div>
@@ -97,6 +97,16 @@
                     <span style="display: inline-flex; align-items: center; gap: 11px;">
                         <span style="width: 34px; height: 34px; border-radius: 9px; background: var(--bg-info); color: #0B5566; display: flex; align-items: center; justify-content: center; flex-shrink: 0;"><Icon Name="stethoscope" Size="17" /></span>
                         <span><span data-testid="overview-attn-triages" style="font-size: 18px; font-weight: 800;">@_attnTriages</span> <span style="font-size: 12px; color: var(--text-muted);">@(_attnTriages == 1 ? "triage needs" : "triages need") you</span></span>
+                    </span>
+                    <Icon Name="chevron-right" Size="16" Class="cockpit-row-chevron" />
+                </a>
+            }
+            @if (_attnMcp > 0)
+            {
+                <a href="attention" class="cockpit-run-row" style="text-decoration: none; color: inherit; border-top: 1px solid var(--hairline);">
+                    <span style="display: inline-flex; align-items: center; gap: 11px;">
+                        <span style="width: 34px; height: 34px; border-radius: 9px; background: var(--bg-info); color: #0B5566; display: flex; align-items: center; justify-content: center; flex-shrink: 0;"><Icon Name="plug" Size="17" /></span>
+                        <span><span data-testid="overview-attn-mcp" style="font-size: 18px; font-weight: 800;">@_attnMcp</span> <span style="font-size: 12px; color: var(--text-muted);">@(_attnMcp == 1 ? "MCP server has a problem" : "MCP servers have problems")</span></span>
                     </span>
                     <Icon Name="chevron-right" Size="16" Class="cockpit-row-chevron" />
                 </a>
@@ -168,6 +178,7 @@
     private readonly CancellationTokenSource _cts = new();
 
     private const int ActiveRunsPreview = 5;
+    private const int QueueLimit = 100;
 
     private int _activeCount;
     private int _queueCount;
@@ -175,7 +186,7 @@
     private int? _successRate;
     private long _tokensRecent;
     private bool _anyRunHasTokens;
-    private int _attnNeedsRefinement, _attnFailed, _attnPlans, _attnTriages;
+    private int _attnNeedsRefinement, _attnFailed, _attnPlans, _attnTriages, _attnMcp;
     private List<PipelineRunSummary> _activeRuns = new();
     private List<PipelineRunSummary> _recentRuns = new();
 
@@ -236,7 +247,7 @@
         // Queue (pending work items)
         try
         {
-            var pending = await WorkItems.GetPendingAsync(maxResults: 100, projectId: State.SelectedProjectId, ct: _cts.Token);
+            var pending = await WorkItems.GetPendingAsync(maxResults: QueueLimit, projectId: State.SelectedProjectId, ct: _cts.Token);
             _queueCount = pending.Count;
         }
         catch (OperationCanceledException) { return; }
@@ -270,6 +281,7 @@
             _attnFailed = attn.FailedRuns.Count;
             _attnPlans = attn.PlansToApprove.Count;
             _attnTriages = attn.TriagesNeedingYou.Count;
+            _attnMcp = attn.McpServerProblems.Count;
         }
         catch (OperationCanceledException) { /* Component disposed while loading; nothing to update. */ }
         catch { /* Card keeps its last value; the next refresh retries. */ }
