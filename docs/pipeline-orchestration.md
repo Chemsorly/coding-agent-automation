@@ -65,6 +65,8 @@ stateDiagram-v2
     state ConfidenceGate <<choice>>
     PostingAnalysis --> ConfidenceGate
     ConfidenceGate --> GeneratingCode : ready
+    ConfidenceGate --> AwaitingBaseline : ready, baseline still running
+    AwaitingBaseline --> GeneratingCode
     ConfidenceGate --> Completed : not_ready (needs-refinement)
     ConfidenceGate --> Completed : wont_do (wont-do)
     GeneratingCode --> ReviewingCode
@@ -126,7 +128,7 @@ stateDiagram-v2
 
 ```
 Created → CloningRepository → RunningEnvironmentSetup → SyncingBrainRepoPreRun → CreatingBranch
-  → VerifyingBaseline → AnalyzingCode → ReviewingAnalysis → PostingAnalysis → [Confidence Gate]
+  → VerifyingBaseline → AnalyzingCode → ReviewingAnalysis → PostingAnalysis → [Confidence Gate] → [AwaitingBaseline, only while the baseline still runs]
   → GeneratingCode → CheckingDroppedIdentifiers → ReviewingCode → RunningQualityGates → [Quality Gate Decision]
   → PreparingForPullRequest → [Final Quality Gate, only if the cleanup changed code] → [Review of fixes, only if the code changed since the review → Final Quality Gate, only if that review changed code]
   → FinalizingPullRequest → ReflectingOnRun → SyncingBrainRepoPostRun → Completed
@@ -134,7 +136,7 @@ Created → CloningRepository → RunningEnvironmentSetup → SyncingBrainRepoPr
 
 Each step is represented by the `PipelineStep` enum. The pipeline tracks both the current step and a `HighWaterMark` (highest step ever reached), which the UI uses to show revisited steps during retries.
 
-The workspace baseline's build and tests run next to the analysis (`AnalyzingCode` to `PostingAnalysis`). Code generation starts only after the baseline ended; while the run waits for it, the page still shows the last analysis step and an output line says so. A run that the analysis stops cancels the baseline.
+The workspace baseline's build and tests run next to the analysis (`AnalyzingCode` to `PostingAnalysis`). Code generation starts only after the baseline ended; while the run waits for it, the run is in the `AwaitingBaseline` step (shown as "Waiting for Baseline"). A run that the analysis stops cancels the baseline.
 
 ## State Descriptions
 
@@ -149,6 +151,7 @@ The workspace baseline's build and tests run next to the analysis (`AnalyzingCod
 | **AnalyzingCode** | Agent analyzes the issue and codebase, writes `analysis.md` and `analysis-assessment.json`. Before analysis begins, the pipeline downloads images from the issue/PR body (if `EnableIssueImageExtraction` is true and the agent model supports vision input) and checks for analysis staleness — if the issue body changed, the agent previously errored, or enough commits landed since the last analysis (`AnalysisCommitThreshold`), a fresh analysis is forced The issues linked to the issue (its native parent and the issues it mentions, fetched at dispatch) are written to `.agent/linked-issue-{id}.md` before this step; the analysis and implementation prompts call them optional context. |
 | **ReviewingAnalysis** | Adversarial review of the analysis — validates completeness, flags gaps (when `AnalysisReviewEnabled` is true) |
 | **PostingAnalysis** | Analysis comment posted to the GitHub issue |
+| **AwaitingBaseline** | Code generation waits for the workspace baseline started in VerifyingBaseline. Entered only when the baseline is still running after the analysis; the sidebar shows it only while the run waits or when the run ended there |
 | **GeneratingCode** | Agent implements the changes. Also used during quality gate retries |
 | **CheckingDroppedIdentifiers** | Post-codegen verification that identifiers present in force-resolved conflict files were re-applied during code generation. Non-blocking — always continues regardless of outcome. |
 | **ReviewingCode** | Multi-agent code review: each review agent writes findings, then a fix agent addresses `[CRITICAL]` items. The acceptance criteria check runs next to the review agents when the provider supports parallel runs, and after them otherwise. After all review iterations complete, an AI-generated change summary and verdict (approve/request-changes) is produced. PR review runs post it with their findings; implementation runs keep it on the run only, and their PR body shows the acceptance-criteria table. If the last iteration's fix was for a non-compliant acceptance criterion, the check runs once more after it. After the quality gates passed, one more iteration reviews only the changes that the gate fixes and the cleanup made (see PreparingForPullRequest). |

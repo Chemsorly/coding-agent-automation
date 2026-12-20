@@ -194,7 +194,8 @@
         new("Analysis", "analysis", new[] {
             PipelineStep.AnalyzingCode,
             PipelineStep.ReviewingAnalysis,
-            PipelineStep.PostingAnalysis
+            PipelineStep.PostingAnalysis,
+            PipelineStep.AwaitingBaseline
         }),
         new("Code Generation", "code-generation", new[] {
             PipelineStep.GeneratingCode,
@@ -309,6 +310,19 @@
         if (step == PipelineStep.ReviewingAnalysis
             && GetStepState(step) == StepState.Pending
             && Run.HighWaterMark > PipelineStep.ReviewingAnalysis)
+            return true;
+
+        // NOTE [WARNING]: The AwaitingBaseline hide rule relies on GetLastReachedStep() to identify a
+        // run that ended in AwaitingBaseline, but RunSidebarModel.GetLastReachedStep() returns
+        // GeneratingCode whenever ChatHistory.Count > 0 before it ever inspects HighWaterMark. Analysis
+        // can add a system ChatHistory entry (e.g. AgentStallMonitor.HandleSilenceWarning or an analysis
+        // retry), so a run that stalls during analysis, enters AwaitingBaseline, and is then cancelled/failed
+        // while waiting has CurrentStep Cancelled/Failed and GetLastReachedStep() == GeneratingCode; its
+        // Waiting for Baseline step is hidden and GeneratingCode is shown as cancelled/failed instead.
+        // AwaitingBaseline only shows while the run waits or when it ended there: the sidebar cannot tell a past wait from no wait
+        if (step == PipelineStep.AwaitingBaseline
+            && Run.CurrentStep != PipelineStep.AwaitingBaseline
+            && GetLastReachedStep() != PipelineStep.AwaitingBaseline)
             return true;
 
         // Hide brain sync steps when brain provider is not configured
@@ -564,27 +578,28 @@
         [PipelineStep.AnalyzingCode] = 6,
         [PipelineStep.ReviewingAnalysis] = 7,
         [PipelineStep.PostingAnalysis] = 8,
-        [PipelineStep.GeneratingCode] = 9,
-        [PipelineStep.CheckingDroppedIdentifiers] = 10,
-        [PipelineStep.ReviewingCode] = 11,
-        [PipelineStep.RunningQualityGates] = 12,
-        [PipelineStep.ExtractingLinkedIssues] = 13,
-        [PipelineStep.PostingFindings] = 14,
-        [PipelineStep.PreparingForPullRequest] = 15,
-        [PipelineStep.FinalizingPullRequest] = 16,
-        [PipelineStep.ReflectingOnRun] = 17,
-        [PipelineStep.SyncingBrainRepoPostRun] = 18,
-        [PipelineStep.DownloadingOpenIssues] = 19,
-        [PipelineStep.ExploringCodebase] = 20,
-        [PipelineStep.GeneratingPlan] = 21,
-        [PipelineStep.ReviewingPlan] = 22,
-        [PipelineStep.PostingPlan] = 23,
-        [PipelineStep.GeneratingSubIssues] = 24,
-        [PipelineStep.CreatingIssues] = 25,
-        [PipelineStep.PostingSummary] = 26,
-        [PipelineStep.Investigating] = 27,
-        [PipelineStep.ReviewingRca] = 28,
-        [PipelineStep.ReportingRca] = 29,
+        [PipelineStep.AwaitingBaseline] = 9,
+        [PipelineStep.GeneratingCode] = 10,
+        [PipelineStep.CheckingDroppedIdentifiers] = 11,
+        [PipelineStep.ReviewingCode] = 12,
+        [PipelineStep.RunningQualityGates] = 13,
+        [PipelineStep.ExtractingLinkedIssues] = 14,
+        [PipelineStep.PostingFindings] = 15,
+        [PipelineStep.PreparingForPullRequest] = 16,
+        [PipelineStep.FinalizingPullRequest] = 17,
+        [PipelineStep.ReflectingOnRun] = 18,
+        [PipelineStep.SyncingBrainRepoPostRun] = 19,
+        [PipelineStep.DownloadingOpenIssues] = 20,
+        [PipelineStep.ExploringCodebase] = 21,
+        [PipelineStep.GeneratingPlan] = 22,
+        [PipelineStep.ReviewingPlan] = 23,
+        [PipelineStep.PostingPlan] = 24,
+        [PipelineStep.GeneratingSubIssues] = 25,
+        [PipelineStep.CreatingIssues] = 26,
+        [PipelineStep.PostingSummary] = 27,
+        [PipelineStep.Investigating] = 28,
+        [PipelineStep.ReviewingRca] = 29,
+        [PipelineStep.ReportingRca] = 30,
         [PipelineStep.Completed] = 100,
         [PipelineStep.Failed] = 101,
         [PipelineStep.Cancelled] = 102,
