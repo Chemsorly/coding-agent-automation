@@ -140,4 +140,32 @@ public sealed class HoldVisibilityTests
         ResolvedRoutes.For([template], AgentRoutingTestData.Routing("p-kiro"), [Kiro, ClaudeKey], Templates.ToolsByKey(), [pause])["t1"]
             .Should().OnlyContain(r => r.CredentialPausedText == null);
     }
+
+    // Spec 061 S10: a paused credential with an available fallback derives no pause text.
+    [Fact]
+    public async Task Derive_PausedCredential_WithAnAvailableFallback_DerivesNoPauseText_Spec061S10()
+    {
+        await PauseAsync(AgentCredentials.Kiro);
+        var item = Item("dotnet,kiro", AgentCredentials.Kiro) with { FallbackCredential = AgentCredentials.ClaudeApiKey };
+
+        var derived = await PendingHoldTexts.DeriveAsync(
+            [item], new PendingHoldSources(Reader(), Pauses()), CancellationToken.None);
+
+        derived[0].HoldText.Should().BeNull();
+    }
+
+    // Spec 061 S10: both credentials paused derives the two-pause text.
+    [Fact]
+    public async Task Derive_PausedCredentialAndFallback_DerivesTheTwoPauseText_Spec061S10()
+    {
+        await PauseAsync(AgentCredentials.Kiro);
+        await PauseAsync(AgentCredentials.ClaudeApiKey);
+        var item = Item("dotnet,kiro", AgentCredentials.Kiro) with { FallbackCredential = AgentCredentials.ClaudeApiKey };
+
+        var derived = await PendingHoldTexts.DeriveAsync(
+            [item], new PendingHoldSources(Reader(), Pauses()), CancellationToken.None);
+
+        derived[0].HoldText.Should().Be(
+            "Kiro paused — quota used up, since 2026-11-02 06:26 UTC; fallback Claude API key paused — quota used up, since 2026-11-02 06:26 UTC");
+    }
 }

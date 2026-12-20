@@ -129,7 +129,8 @@ public static class WorkItemQueryEndpoints
                 w.HoldReason,
                 w.HoldText,
                 w.HeldAt,
-                w.Credential
+                w.Credential,
+                w.FallbackCredential
             })
             .ToListAsync(ct);
 
@@ -162,7 +163,8 @@ public static class WorkItemQueryEndpoints
                 HoldReason = w.HoldReason,
                 HoldText = w.HoldText,
                 HeldAt = w.HeldAt,
-                Credential = w.Credential
+                Credential = w.Credential,
+                FallbackCredential = w.FallbackCredential
             };
         }).ToList();
 
