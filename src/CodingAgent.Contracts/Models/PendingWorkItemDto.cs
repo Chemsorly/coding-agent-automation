@@ -78,4 +78,10 @@ public sealed record PendingWorkItemDto
 
     /// <summary>The credential of the item's last route resolution (<see cref="AgentCredentials"/>); null before it.</summary>
     public string? Credential { get; init; }
+
+    /// <summary>
+    /// Spec 061: the other route's first credential at the item's last route resolution (the fallback's on the main
+    /// route, the main route's on the fallback); null when the row has no usable fallback.
+    /// </summary>
+    public string? FallbackCredential { get; init; }
 }

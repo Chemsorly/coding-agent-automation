@@ -12,8 +12,9 @@ internal sealed record PendingHoldSources(AgentCapacityReader Capacity, Credenti
 /// <summary>
 /// Spec 056 DD7 (S5): the Scheduler's loop never sends some items in a cycle (behind the global limit, a stopped
 /// template or a stopped credential), so they get no fresh hold. The Work page derives a text for an item without a
-/// stored hold, in this order: its last credential is paused; the limit for all agents is reached; its last job
-/// template is at its limit. The capacity snapshot and the pauses are read once per request, without a lock.
+/// stored hold, in this order: its last credential is paused and its fallback, if any, too; the limit for all agents is
+/// reached; its last job template is at its limit. The capacity snapshot and the pauses are read once per request,
+/// without a lock.
 /// </summary>
 internal static class PendingHoldTexts
 {
@@ -35,9 +36,8 @@ internal static class PendingHoldTexts
         {
             if (item.HoldReason is not null)
                 return item;
-            var text = item.Credential is { } credential && pauses.TryGetValue(credential, out var pause)
-                ? HoldTexts.CredentialPaused(pause)
-                : global ?? byTemplate.GetValueOrDefault(JobTemplateStore.NormalizeLabels(item.AgentSelector ?? ""));
+            var text = CredentialHoldTexts.For(item.Credential, item.FallbackCredential, pauses)
+                ?? global ?? byTemplate.GetValueOrDefault(JobTemplateStore.NormalizeLabels(item.AgentSelector ?? ""));
             return text is null ? item : item with { HoldText = text };
         }).ToList();
     }
