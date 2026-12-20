@@ -569,6 +569,28 @@ public sealed class ApiStartupSeedingTests : IDisposable
             "second run must not change the template configuration (idempotent)");
     }
 
+    [Fact]
+    public async Task RunStartupSeeding_SetsRoutingSwitchesOfTableStoredBeforeSpec061()
+    {
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.KeyValueStore.Add(new KeyValueEntity
+            {
+                Key = CodingAgent.Pipeline.Models.AgentRouting.StorageKey,
+                Value = """{"default":{"profileId":"p","model":"auto","effort":"auto","lightModel":"claude-haiku-5-5"},"byTaskType":{}}""",
+            });
+            await db.SaveChangesAsync();
+        }
+
+        await CreateService().RunStartupSeedingAsync(AgentRoutingTestData.ToolsByKey(), CancellationToken.None);
+
+        await using var check = _dbFactory.CreateDbContext();
+        var routing = await CodingAgent.Infrastructure.Persistence.Services.AgentRoutingStore
+            .LoadAsync(check, CancellationToken.None);
+        routing!.LightEnabled.Should().BeTrue();
+        routing.FallbackEnabled.Should().BeFalse();
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────────
 
     private DatabaseStartupService CreateService() =>

@@ -348,4 +348,16 @@ public class AgentRoutingSectionComponentTests : BunitContext
         cut.Find("[data-testid='routing-save-confirm-button']").Click();
         _saved!.ByTaskType[WorkItemTaskType.Triage].Model.Should().Be("claude-made-up-2");
     }
+
+    [Fact]
+    public void Save_KeepsTheStoredSwitches_Spec061Req1_2()
+    {
+        _page = new UiAgentRoutingPage(new AgentRouting { Default = new AgentRoute(Kiro.Id, "auto", "auto"), LightEnabled = true, FallbackEnabled = true }, [Kiro], []);
+        var cut = RenderSection();
+
+        cut.Find("[data-testid='routing-save']").Click();
+
+        _saved!.LightEnabled.Should().BeTrue();
+        _saved.FallbackEnabled.Should().BeTrue();
+    }
 }
