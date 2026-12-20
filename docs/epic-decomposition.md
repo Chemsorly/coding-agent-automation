@@ -75,6 +75,8 @@ After Phase 1 posts the decomposition plan:
 
 An epic written by someone outside the repository can be decomposed, since a maintainer's label accepts it. Its text is marked in the agent's context. The sub-issues it creates are written by the pipeline, so they count as verified: review the plan before approving it, and the sub-issues before queueing them.
 
+When the plan is posted, the notification destinations that select `plan.ready` get a message with a link to the epic (see [Notifications](notifications.md)).
+
 ## Configuration
 
 | Property | Type | Default | Description |

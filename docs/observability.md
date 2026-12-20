@@ -101,8 +101,8 @@ Recorded by the API when an agent reports a step, a quality gate result, a pipel
 | `label_swap_remove_exhausted_total` | Counter | `label`, `identifier` | API, Scheduler | Label swaps that could not remove the old `agent:*` label after 3 attempts (dual-label state) |
 | `github.api.requests` | Counter | `operation`, `outcome` | API, Scheduler, Job Controller | GitHub API attempts, retries included. `outcome`: `success`, `not_found`, `rate_limited`, `error` |
 | `github.rate_limit.remaining` | ObservableGauge | `resource` (`core`, `graphql`) | API, Scheduler, Job Controller | Remaining rate-limit quota; only emitted after the process made a GitHub call |
-| `pipeline.notifications.deliveries` | Counter | `event`, `target`, `scope`, `outcome` | API | One per notification delivery to one destination, at its end (spec 059). `event`: the seven event keys and `test`; `target`: `teams`, `discord`; `scope`: `global`, `project`; `outcome`: `delivered`, `failed`, `rejected`, `rate_limited` |
-| `pipeline.notifications.dropped` | Counter | `event`, `reason` | API | Notifications not sent: `queue_full` (the replica's queue of 500 was full) or `shutdown` (queued or being sent when the API stopped) |
+| `pipeline.notifications.deliveries` | Counter | `event`, `target`, `scope`, `outcome` | API | Notification deliveries (unit `{delivery}`): one per event and destination, at its end, retries included in the one count. `outcome`: `delivered`, `failed`, `rejected`, `rate_limited`. See [Notifications](#notifications) |
+| `pipeline.notifications.dropped` | Counter | `event`, `reason` | API | Notifications not sent (unit `{event}`), one per event: `reason` `queue_full` (the replica's queue of 500 was full) or `shutdown` (still queued when the replica stopped). See [Notifications](#notifications) |
 
 ### Agent connections and hub metrics
 
@@ -139,6 +139,10 @@ When External CI fails on a completed run, the pipeline may re-run CI once on un
 | `kind` | `stall_kill`, `process_death`, `process_timeout` / `run`, `chat` | `stall_kill`, `process_death`, `process_timeout` on `pipeline.run.agent_stalls`; `run`, `chat` on `workdistribution.agents.running` |
 | `source` | `helm`, `ui` / `auto`, `manual`, `reset` | `helm`, `ui` on `workdistribution.agents.limit` (where the limit that applies is set); `auto`, `manual`, `reset` on `pipeline.agent_credential.*` |
 | `repo_provider_id` | provider config UUID | Only on `pipeline.housekeeping.*` |
+| `event` | `run.failed`, `run.needs_refinement`, `run.pr_ready`, `plan.ready`, `triage.needs_you`, `credential.paused`, `credential.resumed`, `test` | Only on `pipeline.notifications.*`; `test` is a "Send test" from a settings page |
+| `target` / `scope` | `teams`, `discord` / `global`, `project` | Only on `pipeline.notifications.deliveries` |
+| `outcome` (notifications) | `delivered`, `failed`, `rejected`, `rate_limited` | On `pipeline.notifications.deliveries`, instead of the run outcomes above |
+| `reason` (notifications) | `queue_full`, `shutdown` | On `pipeline.notifications.dropped` |
 
 #### Outcome mapping
 
@@ -386,7 +390,7 @@ strings are replaced) and cut to 300 characters; an operator's note is cut to 20
 {service_name="coding-agent-api"} |= "Credential" | PauseReason != ""
 ```
 
-No alert rule watches the pauses: the banner on Work and Fleet is the notice, and the work waits rather than failing.
+No alert rule watches the pauses: the banner on Work and Fleet and the `credential.paused` message to the global notification destinations (see [Notifications](notifications.md)) are the notice, and the work waits rather than failing.
 
 ### Model lists
 
@@ -403,6 +407,45 @@ Job and stores the tool's list. A failed update leaves no run and no work item b
 
 The dashboards' "by run type and model" panels group by the routed model, so an alias (`sonnet`) and its full ID
 (`claude-sonnet-5-5`) show as two models.
+
+### Notifications
+
+The API sends notifications (spec 059; see [Notifications](notifications.md)). A failed delivery leaves no run behind,
+so these are its signals:
+
+| Signal | Where |
+|---|---|
+| Deliveries | `pipeline.notifications.deliveries` (API, unit `{delivery}`), tags `event` (the seven event keys and `test`), `target` (`teams`, `discord`), `scope` (`global`, `project`), `outcome` (`delivered`, `failed`, `rejected`, `rate_limited`). One increment per delivery (one event to one destination) at its end, after its retries. Teams counts as `delivered` when it accepted the message (`202`) |
+| Dropped | `pipeline.notifications.dropped` (API, unit `{event}`), tags `event` and `reason` (`queue_full`, `shutdown`). One increment per event, not per destination |
+| Span | `Notification.Deliver` (API), one per delivery, parented to the trace that recorded the change, with `notification.event`, `notification.target`, `notification.scope`, `notification.destination` (the destination's name), `notification.outcome`, `notification.attempts`, `http.response.status_code`, and `pipeline.project_name` for project events; status Error unless delivered. The HTTP client spans of these requests are not exported (see [Span Noise Filters](#span-noise-filters)) |
+| Log, delivered | `Notification {NotificationEvent} to {NotificationDestination} ({NotificationTarget}, {NotificationScope}): {NotificationOutcome} after {Attempts} attempt(s)` (Information) |
+| Log, not delivered | `Notification {NotificationEvent} to {NotificationDestination} ({NotificationTarget}, {NotificationScope}): {NotificationOutcome} {StatusCode} {Reason} after {Attempts} attempt(s)` (Warning) |
+| Log, dropped | `Notification {NotificationEvent} dropped: {DropReason}` (Warning); at shutdown `Notification queue stopped with {Count} unsent notifications` (Warning) |
+| Log, invalid global destination | `Notification destination {NotificationDestination} skipped: {Reason}` (Error, once at startup) |
+| Last delivery | Settings → System → Notifications and the project page's Notifications tab |
+
+The log lines also carry `ProjectId` and `RunId` (the work item's ID), `TriageId` or `Credential` when the event has
+one. No log line, span attribute, metric tag or stored error contains a webhook URL. All deliveries that did not succeed:
+
+```logql
+{service_name="coding-agent-api"} | NotificationOutcome != "" | NotificationOutcome != "delivered"
+```
+
+Deliveries by event and outcome over a range, counted exactly (see [Counting events exactly](#counting-events-exactly)):
+
+```promql
+sum by (event, outcome) (
+  max by (event, target, scope, outcome, service_instance_id) (max_over_time(pipeline_notifications_deliveries_total[$__range]))
+  - (
+    max by (event, target, scope, outcome, service_instance_id) (last_over_time(pipeline_notifications_deliveries_total[6h] offset $__range))
+    or
+    max by (event, target, scope, outcome, service_instance_id) (max_over_time(pipeline_notifications_deliveries_total[$__range])) * 0
+  )
+)
+```
+
+No alert rule watches the deliveries: a failed one shows in the counter, the log and the destination's last delivery.
+Each API replica counts only its own deliveries; sum over replicas.
 
 ## Traces
 
@@ -424,7 +467,7 @@ They are dropped at two points:
 
 `OnEnd` also renames kept outbound HTTP spans from the bare method to `"{METHOD} {host}"` (e.g. `"GET api.github.com"`): host-level detail without path cardinality.
 
-Notification webhook requests (spec 059) are dropped for another reason: the client span's `url.full` would carry the webhook token. `FilterHttpClientRequest` drops every request that carries `NotificationHttp.Marker` when its span starts; the `Notification.Deliver` span (see [API Spans](#api-spans)) records the result.
+Notification webhook requests (spec 059) produce no HTTP client span: the request carries the option `NotificationHttp.Marker`, and `OtelNoiseFilter.FilterHttpClientRequest` drops it when it starts, because its `url.full` would carry the webhook token. The `Notification.Deliver` span carries the result instead. The HTTP client metrics still count these requests, by host only.
 
 Custom spans come from the `CodingAgent.Pipeline` ActivitySource.
 
@@ -517,7 +560,7 @@ The Scheduler emits spans only when actual work occurs — idle ticks produce no
 | `TokenVending.GenerateToken` | — | `TokenVendingService` — GitHub App installation token minted for an agent |
 | `Chat.Dispatch` | `agent_selector`, `dispatch_id`, `job_name`, `model`, `effort`, `provider_type`; the agent limit attributes below when refused | `ChatJobDispatcher.DispatchChatPodAsync` — chat pod start. Status Error `Agent limit reached` or `Agent count unavailable` when the launch is refused |
 | `Chat.Terminate` | `agent_id` | `ChatJobDispatcher.TerminateChatSessionAsync` — chat pod stop |
-| `Notification.Deliver` | `notification.event`, `notification.target`, `notification.scope`, `notification.destination`, `notification.outcome`, `notification.attempts`, `http.response.status_code`; `pipeline.project_name` for project events | `NotificationDeliveryService` — one per delivery to one destination, parented to the trace that published the event; status Error unless delivered |
+| `Notification.Deliver` | `notification.event`, `notification.target`, `notification.scope`, `notification.destination`, `notification.outcome`, `notification.attempts`, `http.response.status_code`, `pipeline.project_name` (project events) | `NotificationDeliveryService` — one delivery of one event to one destination, retries included; parented to the trace that recorded the change. Status Error unless delivered |
 
 The API has no span of its own around dispatch. When a work item is held by an agent limit, the ASP.NET Core server span of `POST /api/work-items/{id}/dispatch` gets these attributes; `Chat.Dispatch` gets them when a chat is refused by a Helm limit:
 
@@ -641,6 +684,10 @@ All emitted by the agent pod.
 | `code_review.max_iterations` | integer | Total configured review iterations |
 | `code_review.parallel` | `true`/`false` | Whether review agents ran in parallel |
 | `code_review.agent_name` | string | Review agent name (on `CodeReview.Agent` span) |
+| `notification.event` | event key or `test` | The notification's event (on `Notification.Deliver`) |
+| `notification.target`, `notification.scope` | `teams`, `discord` / `global`, `project` | The destination's type and scope (on `Notification.Deliver`) |
+| `notification.destination` | string | The destination's name; never its URL (on `Notification.Deliver`) |
+| `notification.outcome`, `notification.attempts` | `delivered`, `failed`, `rejected`, `rate_limited` / integer | The delivery's result and number of HTTP attempts (on `Notification.Deliver`) |
 
 > **Note on tag value casing**: Metric `run_type` values are lowercased (`implementation`), while span `pipeline.run_type` values are PascalCase (`Implementation`). Use the appropriate casing when querying your observability backend.
 
