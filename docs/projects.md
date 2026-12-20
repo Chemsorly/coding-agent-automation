@@ -293,7 +293,7 @@ Projects are managed in two places depending on your role:
 
 ### Project Page
 
-The project page at `/projects/{id}` requires `admin` on the project. It hosts the same six tabs as the Settings tree. Access to each tab's controls depends on the role:
+The project page at `/projects/{id}` requires `admin` on the project. It hosts the same seven tabs as the Settings tree. Access to each tab's controls depends on the role:
 
 | Tab | Project admin (`admin` on the project) | Global admin only |
 |-----|---------------------------------------|-------------------|
@@ -302,7 +302,10 @@ The project page at `/projects/{id}` requires `admin` on the project. It hosts t
 | **Secrets** | Edit secrets — Save button | — |
 | **Settings** | All overrides except the two brain switches — Save button | Brain Consolidation Review Enabled, Brain Read-Only |
 | **MCP Servers** | Add/edit/remove MCP servers — Save button | — |
+| **Notifications** | Add, edit, test and remove Teams or Discord destinations and the project's message templates — Save button | — |
 | **Project Review** | Edit reviewer instructions — Save button | — |
+
+Destination URLs are never shown again after saving (they are secrets); leave **** to keep a URL. Global destinations come from the Helm values and are not listed here.
 
 Users with only `operator` or `readonly` on the project see "Project not found": the page shows the project's prompts, steering and MCP servers, which stay with its admins. Secret values are never shown to any user; only the key names are displayed. The Default project has no Project Review tab.
 

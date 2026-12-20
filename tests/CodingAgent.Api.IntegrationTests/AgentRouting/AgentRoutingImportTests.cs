@@ -114,6 +114,21 @@ public sealed class AgentRoutingImportTests : IClassFixture<AgentRoutingImportFa
         stored.Settings![ProviderSettingKeys.AuthMode].Should().Be(ClaudeCodeAuthModes.Subscription);
     }
 
+    // Spec 061 req 1.3: a bundle from an earlier release has no switches; the import's move turns light models on
+    // when a row has light fields and keeps fallback routes off.
+    [Fact]
+    public async Task ABundleFromAnEarlierRelease_WithLightFields_IsImportedWithLightModelsOn_Spec061Req1_3()
+    {
+        (await ImportAsync(Bundle(
+                """{"default":{"profileId":"0e5e0000-0000-4000-8000-0000000001a1","model":"auto","effort":"auto","lightModel":"claude-haiku-5-5"},"byTaskType":{}}""",
+                AgentRoutingTestData.Profile(ProfileId))))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var routing = await Routing.LoadAsync(CancellationToken.None);
+        routing!.LightEnabled.Should().BeTrue();
+        routing.FallbackEnabled.Should().BeFalse();
+    }
+
     [Theory]
     [InlineData("""{"default":{"profileId":"0e5e0000-0000-4000-8000-0000000001a1","model":"bad model!","effort":"auto"},"byTaskType":{}}""", "model")]
     [InlineData("""{"default":{"profileId":"0e5e0000-0000-4000-8000-0000000009ff","model":"auto","effort":"auto"},"byTaskType":{}}""", "is not in the bundle")]

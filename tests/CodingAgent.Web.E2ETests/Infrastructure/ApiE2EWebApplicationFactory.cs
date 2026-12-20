@@ -1,4 +1,5 @@
 using CodingAgent.Api;
+using CodingAgent.Api.Notifications;
 using CodingAgent.Web.E2ETests.Fakes;
 using CodingAgent.AgentGateway;
 using CodingAgent.Infrastructure;
@@ -56,6 +57,8 @@ public sealed class ApiE2EWebApplicationFactory : WebApplicationFactory<ApiHostM
 
     /// <summary>When non-null, <see cref="E2ESettingsShim"/> answers the database-backed settings routes from it.</summary>
     private readonly InMemoryPipelineApiConfigClient? _uiSettings;
+
+    public NotificationRequestLog NotificationLog { get; } = new();
 
     public ApiE2EWebApplicationFactory(
         string dbName,
@@ -118,6 +121,7 @@ public sealed class ApiE2EWebApplicationFactory : WebApplicationFactory<ApiHostM
     {
         Services.GetRequiredService<AgentRegistryService>().Reset();
         Services.GetRequiredService<OrchestratorRunService>().Reset();
+        NotificationLog.Clear();
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -193,6 +197,8 @@ public sealed class ApiE2EWebApplicationFactory : WebApplicationFactory<ApiHostM
 
             // Spec 043 moved JobTemplateStore into the API too.
             E2ETestDefaults.InstallJobTemplates(services);
+            services.AddHttpClient(ApiNotificationServiceExtensions.HttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => new RecordingNotificationHandler(NotificationLog));
 
             // ── Multi-replica: inject distributed services backed by FakeRedisStore ──
             // When a shared FakeRedisStore is provided (by MultiReplicaE2EFixture), replace the

@@ -142,6 +142,56 @@ public sealed class ProjectDetailPage
             $".template-row:has(.template-name:text-is('{templateName}')) select.template-move-select",
             targetProjectId);
 
+    // ── Notifications tab ────────────────────────────────────────────────
+
+    /// <summary>Opens the add form and fills the name and URL (type defaults to Discord).</summary>
+    public async Task AddNotificationDestinationAsync(string name, string url)
+    {
+        await _page.WaitForSelectorAsync("[data-testid='project-destination-add']", new() { Timeout = 10_000 });
+        await _page.ClickAsync("[data-testid='project-destination-add']");
+        await _page.WaitForSelectorAsync("[data-testid='project-destination-form']", new() { Timeout = 10_000 });
+        await _page.FillAsync("[data-testid='project-destination-name']", name);
+        await _page.FillAsync("[data-testid='project-destination-url']", url);
+        await _page.WaitForTimeoutAsync(300); // allow Blazor event propagation
+    }
+
+    /// <summary>Clicks Send test in the destination form.</summary>
+    public async Task SendNotificationTestAsync()
+    {
+        await _page.ClickAsync("[data-testid='project-destination-test']");
+    }
+
+    /// <summary>Clicks Save destination and waits for the form to close.</summary>
+    public async Task SaveNotificationDestinationAsync()
+    {
+        await _page.ClickAsync("[data-testid='project-destination-save']");
+        await _page.WaitForSelectorAsync("[data-testid='project-destination-form']",
+            new() { State = WaitForSelectorState.Hidden, Timeout = 10_000 });
+    }
+
+    /// <summary>Clicks Save notifications and waits for the saved status.</summary>
+    public async Task SaveNotificationsAsync()
+    {
+        await _page.ClickAsync("[data-testid='project-notifications-save']");
+        await _page.WaitForSelectorAsync(".inline-status-success:has-text('Project notifications saved.')",
+            new() { Timeout = 10_000 });
+    }
+
+    /// <summary>Opens the edit form for the destination row at <paramref name="index"/>.</summary>
+    public async Task EditNotificationDestinationAsync(int index)
+    {
+        await _page.ClickAsync($"[data-testid='project-destination-row-{index}'] .btn-edit");
+        await _page.WaitForSelectorAsync("[data-testid='project-destination-form']", new() { Timeout = 10_000 });
+    }
+
+    /// <summary>Clicks Remove on the row and confirms the deletion.</summary>
+    public async Task RemoveNotificationDestinationAsync(int index)
+    {
+        await _page.ClickAsync($"[data-testid='project-destination-row-{index}'] .btn-delete");
+        await _page.WaitForSelectorAsync("[data-testid='project-destination-confirm']", new() { Timeout = 10_000 });
+        await _page.ClickAsync("[data-testid='project-destination-remove-confirm']");
+    }
+
     // ── Locators ─────────────────────────────────────────────────────────
 
     /// <summary>The inline-status element (success or error) on the page.</summary>
