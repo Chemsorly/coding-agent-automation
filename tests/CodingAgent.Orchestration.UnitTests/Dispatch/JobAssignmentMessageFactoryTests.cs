@@ -230,6 +230,40 @@ public sealed class JobAssignmentMessageFactoryTests
     }
 
     [Fact]
+    public void BuildJobAssignmentMessage_CarriesTheFallbackConfigAndCredential_Spec061Req4_1()
+    {
+        var request = MinimalRequest() with
+        {
+            ProviderConfigs =
+            [
+                new ProviderConfig
+                {
+                    Id = "main",
+                    Kind = ProviderKind.Agent,
+                    ProviderType = ProviderTypes.ClaudeCode,
+                    DisplayName = "main",
+                },
+            ],
+            FallbackAgentConfig = new ProviderConfig
+            {
+                Id = "fb",
+                Kind = ProviderKind.Agent,
+                ProviderType = ProviderTypes.ClaudeCode,
+                DisplayName = "fb",
+            },
+            FallbackCredential = AgentCredentials.ClaudeApiKey,
+        };
+
+        var message = JobAssignmentMessageFactory.BuildJobAssignmentMessage(Guid.NewGuid(), request);
+
+        message.FallbackAgentConfig.Should().NotBeNull();
+        message.FallbackAgentConfig!.Id.Should().Be("fb");
+        message.FallbackCredential.Should().Be("claude-api-key");
+        message.ProviderConfigs.Should().NotContain(c => c.Id == "fb");
+        message.ProviderConfigs.Should().ContainSingle().Which.Id.Should().Be("main");
+    }
+
+    [Fact]
     public void BuildJobAssignmentMessage_RunType_IsPassedThrough()
     {
         var req = MinimalRequest() with { RunType = PipelineRunType.Review };
