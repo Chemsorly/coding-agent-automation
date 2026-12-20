@@ -1,0 +1,394 @@
+@using CodingAgent.Contracts.Notifications
+@using CodingAgent.Contracts.Ui
+@using CodingAgent.Web.Services
+@inject IUiNotificationClient NotificationClient
+@inject TimeProvider Time
+
+<div class="provider-form" data-testid="project-notifications-tab">
+    <h3>Notifications</h3>
+    <p class="form-hint">Send this project's events to Microsoft Teams or Discord. Global destinations from the Helm values get them too.</p>
+
+    @if (_destinations.Count > 0)
+    {
+        <div class="monitoring-table-wrap" style="margin-bottom: 8px;">
+            <table class="monitoring-table" data-testid="project-destinations-table">
+                <thead>
+                    <tr>
+                        <th>Name</th>
+                        <th>Type</th>
+                        <th>Host</th>
+                        <th>Events</th>
+                        <th>Enabled</th>
+                        <th>Last delivery</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var (destination, index) in _destinations.Select((d, i) => (d, i)))
+                    {
+                        <tr data-testid="project-destination-row-@index">
+                            <td class="monitoring-mono">@destination.Name</td>
+                            <td>@TypeText(destination.Type)</td>
+                            <td>@(string.IsNullOrEmpty(destination.Host) ? "—" : destination.Host)</td>
+                            <td>@EventsText(destination.Events)</td>
+                            <td>@(destination.Enabled ? "✓" : "✗")</td>
+                            <td>@LastDeliveryText(destination)</td>
+                            <td>
+                                <button type="button" class="btn-edit" @onclick="() => EditDestination(index)">Edit</button>
+                                <button type="button" class="btn-delete" @onclick="() => RequestRemove(index)">Remove</button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+
+    @if (_statusLoadFailed && _destinations.Count == 0)
+    {
+        <p class="form-error" data-testid="project-destination-status-error">Last delivery could not be loaded.</p>
+    }
+
+    @if (_pendingRemoveIndex >= 0 && _pendingRemoveIndex < _destinations.Count)
+    {
+        <div class="agent-detail-confirm" data-testid="project-destination-confirm">
+            <p>Remove destination <strong>@_pendingRemoveName</strong>? It is deleted when you save the notifications.</p>
+            <div class="confirm-buttons">
+                <button type="button" class="btn-delete" data-testid="project-destination-remove-confirm" @onclick="ConfirmRemove">Remove</button>
+                <button type="button" class="btn-cancel" @onclick="CancelRemove">Cancel</button>
+            </div>
+        </div>
+    }
+
+    @if (!_showForm && _destinations.Count < NotificationDestinationRules.MaxPerProject)
+    {
+        <div style="display: flex; gap: 8px; margin-top: 4px;">
+            <button type="button" class="btn-add" data-testid="project-destination-add" @onclick="ShowAddForm">+ Add destination</button>
+        </div>
+    }
+
+    @if (_showForm)
+    {
+        <div class="provider-form" data-testid="project-destination-form" style="margin-top: 8px;">
+            <h4 style="margin-top: 0;">@(_editingIndex >= 0 ? "Edit destination" : "Add destination")</h4>
+            <div class="form-group">
+                <label>Name</label>
+                <input type="text" data-testid="project-destination-name" @bind="_formName" @bind:event="oninput" />
+            </div>
+            <div class="form-group">
+                <label>Type</label>
+                <select data-testid="project-destination-type" @bind="_formType">
+                    <option value="@NotificationTargets.Discord">Discord</option>
+                    <option value="@NotificationTargets.Teams">Microsoft Teams</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>URL</label>
+                <input type="password" autocomplete="off" data-testid="project-destination-url" @bind="_formUrl" @bind:event="oninput" />
+                <p class="form-hint" data-testid="project-destination-hint">@UrlHint()</p>
+            </div>
+            <div class="form-group">
+                <label>Events</label>
+                @foreach (var kind in NotificationEventKinds.ProjectEvents)
+                {
+                    <div class="form-checkbox">
+                        <label>
+                            <input type="checkbox" data-testid="project-destination-event-@kind"
+                                   checked="@_formEvents.Contains(kind)"
+                                   @onchange="e => SetFormEvent(kind, (bool)(e.Value ?? false))" />
+                            @NotificationEventKinds.DisplayName(kind)
+                        </label>
+                    </div>
+                }
+            </div>
+            <div class="form-group form-checkbox">
+                <label>
+                    <input type="checkbox" data-testid="project-destination-enabled" @bind="_formEnabled" />
+                    Enabled
+                </label>
+            </div>
+            @if (_formErrors.Count > 0)
+            {
+                <ul class="form-error" data-testid="project-destination-errors">
+                    @foreach (var error in _formErrors)
+                    {
+                        <li>@error</li>
+                    }
+                </ul>
+            }
+            <div class="form-buttons">
+                <button type="button" class="btn-save" data-testid="project-destination-save" @onclick="SaveDestination">Save destination</button>
+                <button type="button" class="btn-edit" data-testid="project-destination-test" disabled="@_testing" @onclick="SendTestAsync">Send test</button>
+                <button type="button" class="btn-cancel" @onclick="CloseForm">Cancel</button>
+            </div>
+        </div>
+    }
+
+    <h4>Message templates</h4>
+    <p class="form-hint">A project template replaces the global one in the messages to this project's destinations; global destinations always use the global template.</p>
+    <NotificationTemplateEditor @ref="_editor" Kinds="NotificationEventKinds.ProjectEvents" Overrides="_templates" InheritedLabel="the global template or the built-in default" />
+
+    <div class="pipeline-form-actions">
+        <button type="button" class="btn-save" data-testid="project-notifications-save" @onclick="SaveNotificationsAsync">Save notifications</button>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string ProjectId { get; set; } = default!;
+    /// <summary>The project's notifications as loaded (URLs are "****").</summary>
+    [Parameter, EditorRequired] public ProjectNotifications? Notifications { get; set; }
+    /// <summary>Saves the project with these notifications; the parent reloads the project afterwards.</summary>
+    [Parameter, EditorRequired] public EventCallback<ProjectNotifications> OnSave { get; set; }
+    [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
+
+    private ProjectNotifications? _loadedFrom;
+    private string? _loadedProjectId;
+    private bool _parametersLoaded;
+    private List<NotificationDestination> _destinations = new();
+    private Dictionary<string, NotificationTemplate> _templates = new(StringComparer.Ordinal);
+    private List<UiDeliveryStatus> _statuses = new();
+    private bool _statusLoadFailed;
+    private int _statusRequestVersion;
+    private NotificationTemplateEditor? _editor;
+
+    // Destination form
+    private bool _showForm;
+    private int _editingIndex = -1;
+    private string _formName = "";
+    private string _formType = NotificationTargets.Discord;
+    private string _formUrl = "";
+    private HashSet<string> _formEvents = new(NotificationEventKinds.ProjectEvents, StringComparer.Ordinal);
+    private bool _formEnabled = true;
+    private List<string> _formErrors = new();
+    private bool _testing;
+
+    // Remove confirmation
+    private int _pendingRemoveIndex = -1;
+    private string _pendingRemoveName = "";
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (!_parametersLoaded || _loadedProjectId != ProjectId || !ReferenceEquals(Notifications, _loadedFrom))
+        {
+            _parametersLoaded = true;
+            _loadedProjectId = ProjectId;
+            _loadedFrom = Notifications;
+            _destinations = Notifications?.Destinations?
+                .Where(d => d is not null)
+                .ToList() ?? new();
+
+            _templates = new Dictionary<string, NotificationTemplate>(StringComparer.Ordinal);
+            if (Notifications?.Templates is { } templates)
+            {
+                foreach (var (kind, template) in templates)
+                    _templates[kind] = template;
+            }
+
+            CloseForm();
+            CancelRemove();
+            await LoadStatusesAsync();
+        }
+    }
+
+    // NOTE [WARNING]: LoadStatusesAsync and SendTestAsync call GetProjectStatusAsync(ProjectId) and SendProjectTestAsync(ProjectId, FormDestination()) with the default CancellationToken.None, and the component has no CancellationTokenSource/IDisposable like the sibling NotificationsSection; in-flight status/test requests are never cancelled when the tab is disposed or its parameters are replaced, and LoadStatusesAsync also swallows OperationCanceledException unconditionally rather than distinguishing cancellation.
+    private async Task LoadStatusesAsync()
+    {
+        var version = ++_statusRequestVersion;
+        try
+        {
+            var statuses = await NotificationClient.GetProjectStatusAsync(ProjectId);
+            if (version != _statusRequestVersion)
+                return;
+            _statuses = statuses?.ToList() ?? new();
+            _statusLoadFailed = false;
+        }
+        catch (Exception)
+        {
+            if (version != _statusRequestVersion)
+                return;
+            _statuses = new();
+            _statusLoadFailed = true;
+        }
+    }
+
+    private static string TypeText(string type) => type switch
+    {
+        NotificationTargets.Discord => "Discord",
+        NotificationTargets.Teams => "Teams",
+        _ => type,
+    };
+
+    private static string EventsText(IReadOnlyList<string>? events) =>
+        string.Join(", ", (events ?? []).Select(NotificationEventKinds.DisplayName));
+
+    private string LastDeliveryText(NotificationDestination destination)
+    {
+        if (_statusLoadFailed)
+            return "Last delivery could not be loaded.";
+        if (destination.Id == Guid.Empty)
+            return "Not saved yet";
+        var status = _statuses.FirstOrDefault(s => s.DestinationId == destination.Id);
+        return NotificationDeliveryText.Format(status, Time.GetUtcNow());
+    }
+
+    private string UrlHint() => _formType == NotificationTargets.Teams
+        ? "Create a workflow from the template 'Send webhook alerts to a channel' with the trigger 'Anyone'. The workflow belongs to the person who created it: add a co-owner."
+        : "In Discord: Server settings → Integrations → Webhooks → New webhook → Copy webhook URL.";
+
+    private void ShowAddForm()
+    {
+        CloseForm();
+        CancelRemove();
+        _showForm = true;
+    }
+
+    private void EditDestination(int index)
+    {
+        if (index < 0 || index >= _destinations.Count)
+            return;
+
+        var destination = _destinations[index];
+        _editingIndex = index;
+        _formName = destination.Name;
+        _formType = NotificationTargets.All.Contains(destination.Type, StringComparer.Ordinal)
+            ? destination.Type
+            : NotificationTargets.Discord;
+        _formUrl = destination.Url;
+        _formEvents = new HashSet<string>(
+            (destination.Events ?? []).Where(e => NotificationEventKinds.ProjectEvents.Contains(e, StringComparer.Ordinal)),
+            StringComparer.Ordinal);
+        _formEnabled = destination.Enabled;
+        _formErrors = new();
+        _showForm = true;
+        CancelRemove();
+    }
+
+    private void CloseForm()
+    {
+        _showForm = false;
+        _editingIndex = -1;
+        _formName = "";
+        _formType = NotificationTargets.Discord;
+        _formUrl = "";
+        _formEvents = new(NotificationEventKinds.ProjectEvents, StringComparer.Ordinal);
+        _formEnabled = true;
+        _formErrors = new();
+    }
+
+    private void SetFormEvent(string kind, bool checkedValue)
+    {
+        if (checkedValue)
+            _formEvents.Add(kind);
+        else
+            _formEvents.Remove(kind);
+    }
+
+    private NotificationDestination FormDestination()
+    {
+        var existing = _editingIndex >= 0 && _editingIndex < _destinations.Count
+            ? _destinations[_editingIndex]
+            : null;
+        return new NotificationDestination
+        {
+            Id = existing?.Id ?? Guid.Empty,
+            Name = (_formName ?? "").Trim(),
+            Type = _formType,
+            Url = (_formUrl ?? "").Trim(),
+            Host = existing?.Host ?? "",
+            Events = NotificationEventKinds.ProjectEvents.Where(_formEvents.Contains).ToList(),
+            Enabled = _formEnabled,
+        };
+    }
+
+    private void SaveDestination()
+    {
+        var destination = FormDestination();
+        _formErrors = NotificationDestinationRules
+            .Validate(new ProjectNotifications { Destinations = [destination] })
+            .ToList();
+        if (_formErrors.Count > 0)
+            return;
+
+        if (_editingIndex >= 0 && _editingIndex < _destinations.Count)
+            _destinations[_editingIndex] = destination;
+        else
+            _destinations.Add(destination);
+
+        CloseForm();
+    }
+
+    private async Task SendTestAsync()
+    {
+        if (_testing)
+            return;
+
+        _testing = true;
+        _formErrors = new();
+        try
+        {
+            var result = await NotificationClient.SendProjectTestAsync(ProjectId, FormDestination());
+            await OnShowStatus.InvokeAsync((result.Message, !result.Success));
+            await LoadStatusesAsync();
+        }
+        catch (InvalidOperationException ex)
+        {
+            _formErrors = [ex.Message];
+        }
+        catch (Exception ex)
+        {
+            _formErrors = [ex.Message];
+        }
+        finally
+        {
+            _testing = false;
+        }
+    }
+
+    private void RequestRemove(int index)
+    {
+        if (index < 0 || index >= _destinations.Count)
+            return;
+
+        _pendingRemoveIndex = index;
+        _pendingRemoveName = _destinations[index].Name;
+    }
+
+    private void CancelRemove()
+    {
+        _pendingRemoveIndex = -1;
+        _pendingRemoveName = "";
+    }
+
+    private void ConfirmRemove()
+    {
+        if (_pendingRemoveIndex < 0 || _pendingRemoveIndex >= _destinations.Count)
+        {
+            CancelRemove();
+            return;
+        }
+
+        var removed = _pendingRemoveIndex;
+        _destinations.RemoveAt(removed);
+        if (_editingIndex == removed)
+            CloseForm();
+        else if (_editingIndex > removed)
+            _editingIndex--;
+
+        CancelRemove();
+    }
+
+    private async Task SaveNotificationsAsync()
+    {
+        if (_editor?.HasErrors() == true)
+        {
+            await OnShowStatus.InvokeAsync(("Fix the template errors before saving.", true));
+            return;
+        }
+
+        await OnSave.InvokeAsync(new ProjectNotifications
+        {
+            Destinations = _destinations.ToList(),
+            Templates = new Dictionary<string, NotificationTemplate>(_templates),
+        });
+    }
+}

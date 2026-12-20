@@ -72,6 +72,7 @@ public sealed class E2EFixture : IAsyncLifetime
     public InMemoryPipelineRunHistoryService HistoryService => Factory.HistoryService;
     public FakeKubernetesJobClient K8sClient => Factory.FakeK8sClient;
     public IDbContextFactory<PipelineDbContext> DbContextFactory => Factory.DbContextFactory;
+    public NotificationRequestLog NotificationLog => _apiFactory?.NotificationLog ?? throw new InvalidOperationException("API host not started");
 
     /// <summary>
     /// Agent registry. Lives on the API host — agents register against its hub, so the
