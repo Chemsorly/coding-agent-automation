@@ -12,6 +12,7 @@ using CodingAgent.Web.TestUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using Serilog.Events;
 using Xunit;
 
 namespace CodingAgent.Api.IntegrationTests.CredentialPause;
@@ -31,6 +32,7 @@ public sealed class ProviderFailureHandlerTests
     private readonly AgentRoutingTestSupport.InMemoryFactory _db = new(Guid.NewGuid().ToString());
     private readonly SettableTime _time = new(Now);
     private readonly Mock<IRunLifecycleManager> _lifecycle = new();
+    private readonly Mock<IAgentProfileStore> _profiles = new();
     private readonly CredentialPauseStore _pauses;
     private readonly WorkItemTransitionService _transitions;
 
@@ -38,11 +40,13 @@ public sealed class ProviderFailureHandlerTests
     {
         _pauses = new CredentialPauseStore(_db, new AgentRoutingTestSupport.SemaphoreLockProvider(), _time, Serilog.Core.Logger.None);
         _transitions = new WorkItemTransitionService(_db, NullLogger<WorkItemTransitionService>.Instance);
+        _profiles.Setup(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([AgentRoutingTestData.Profile()]);
     }
 
-    private ProviderFailureHandler Handler() =>
+    private ProviderFailureHandler Handler(Serilog.ILogger? logger = null) =>
         new(_db, _transitions, _pauses, _lifecycle.Object, new WorkItemStore(_db, Mock.Of<IOrchestratorRunService>()),
-            _time, Serilog.Core.Logger.None);
+            _profiles.Object, _time, logger ?? Serilog.Core.Logger.None);
 
     private WorkItemStatusTransitionService StatusService(IProviderFailureHandler? handler) =>
         new(_transitions, _lifecycle.Object, NullLogger<WorkItemStatusTransitionService>.Instance, _db, handler);
@@ -59,7 +63,8 @@ public sealed class ProviderFailureHandlerTests
             ProviderFailure = failure,
         }, PipelineJsonOptions.Default);
 
-    private Task<WorkItemEntity> SeedRunningAsync(WorkItemTaskType taskType = WorkItemTaskType.Implementation) =>
+    private Task<WorkItemEntity> SeedRunningAsync(
+        WorkItemTaskType taskType = WorkItemTaskType.Implementation, Action<WorkItemEntity>? configure = null) =>
         WorkItemTestData.SeedRoutedPendingAsync(_db, e =>
         {
             e.Status = WorkItemStatus.Running;
@@ -70,7 +75,32 @@ public sealed class ProviderFailureHandlerTests
             e.RetryCount = 2;
             e.PriorityWeight = 7;
             e.OriginalEnqueuedAt = Enqueued;
+            configure?.Invoke(e);
         }, taskType: taskType);
+
+    private static void PinRoute(WorkItemEntity entity, AgentRouteSnapshot route, string profileId)
+    {
+        var changed = JsonSerializer.Deserialize<JobDistributionRequest>(entity.Payload!, PipelineJsonOptions.Lenient)! with
+        {
+            Route = route,
+            ResolvedProfileId = profileId,
+        };
+        entity.Payload = JsonSerializer.Serialize(changed, PipelineJsonOptions.Default);
+    }
+
+    private async Task<WorkItemEntity> SeedOpencodeRunningAsync()
+    {
+        _profiles.Setup(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([AgentRoutingTestData.Profile("profile-oc", "opencode")]);
+        var route = new AgentRouteSnapshot(
+            "profile-oc", "OpenCode", "opencode", "commandcode/deepseek/deepseek-v4.1-flash", "auto",
+            AgentRouteSource.GlobalDefault, "inferx/deepseek-v4.1");
+        return await SeedRunningAsync(configure: e =>
+        {
+            e.Credential = "opencode:commandcode";
+            PinRoute(e, route, "profile-oc");
+        });
+    }
 
     private async Task<List<WorkItemEntity>> AllAsync()
     {
@@ -145,7 +175,7 @@ public sealed class ProviderFailureHandlerTests
             .ThrowsAsync(new TimeoutException("advisory lock timed out"));
         var failingPauses = new CredentialPauseStore(_db, lockFails.Object, _time, Serilog.Core.Logger.None);
         var handler = new ProviderFailureHandler(_db, _transitions, failingPauses, _lifecycle.Object,
-            new WorkItemStore(_db, Mock.Of<IOrchestratorRunService>()), _time, Serilog.Core.Logger.None);
+            new WorkItemStore(_db, Mock.Of<IOrchestratorRunService>()), _profiles.Object, _time, Serilog.Core.Logger.None);
 
         var handled = await handler.HandleAsync(item.Id, Job, Quota(), CancellationToken.None);
 
@@ -287,5 +317,216 @@ public sealed class ProviderFailureHandlerTests
         var items = await AllAsync();
         items.Should().ContainSingle();
         items[0].Status.Should().Be(WorkItemStatus.Failed);
+    }
+
+    // ── Spec 061 req 2.4 and S10 ─────────────────────────────────────────────────
+
+    [Fact]
+    public async Task ALightCallFailure_PausesTheLightModelsBackend_Spec061Req2_4()
+    {
+        var item = await SeedOpencodeRunningAsync();
+        var events = new List<LogEvent>();
+
+        var handled = await Handler(AgentRoutingTestSupport.Logger(events)).HandleAsync(
+            item.Id, Job, Quota() with { Model = "inferx/deepseek-v4.1" }, CancellationToken.None);
+
+        handled.Should().BeTrue();
+        (await _pauses.LoadAsync("opencode:inferx", CancellationToken.None)).Should().NotBeNull();
+        (await _pauses.LoadAsync("opencode:commandcode", CancellationToken.None)).Should().BeNull();
+        var items = await AllAsync();
+        var old = items.Single(w => w.Id == item.Id);
+        old.ErrorMessage.Should().StartWith("Requeued: OpenCode · inferx paused — ");
+        var requeued = items.Single(w => w.Id != item.Id);
+        requeued.Credential.Should().Be("opencode:commandcode");
+        requeued.HoldReason.Should().BeNull();
+        events.Should().Contain(e => e.Level == LogEventLevel.Information
+            && e.RenderMessage().Contains("Requeued work item", StringComparison.Ordinal)
+            && e.RenderMessage().Contains("opencode:inferx", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AFailureNamingAModelTheRouteDoesNotUse_PausesTheItemsCredential_Spec061Req2_4()
+    {
+        var item = await SeedOpencodeRunningAsync();
+
+        var handled = await Handler().HandleAsync(
+            item.Id, Job, Quota() with { Model = "madeup/some-model" }, CancellationToken.None);
+
+        handled.Should().BeTrue();
+        (await _pauses.LoadAsync("opencode:madeup", CancellationToken.None)).Should().BeNull();
+        (await _pauses.LoadAsync("opencode:commandcode", CancellationToken.None)).Should().NotBeNull();
+        var old = (await AllAsync()).Single(w => w.Id == item.Id);
+        old.ErrorMessage.Should().StartWith("Requeued: OpenCode · commandcode paused — ");
+    }
+
+    [Fact]
+    public async Task AFailureWhoseProfilesCannotBeRead_PausesTheItemsCredential_Spec061Req2_4()
+    {
+        var route = new AgentRouteSnapshot(
+            "profile-oc", "OpenCode", "opencode", "commandcode/deepseek/deepseek-v4.1-flash", "auto",
+            AgentRouteSource.GlobalDefault, "inferx/deepseek-v4.1");
+        var item = await SeedRunningAsync(configure: e =>
+        {
+            e.Credential = "opencode:commandcode";
+            PinRoute(e, route, "profile-oc");
+        });
+        _profiles.Setup(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("profile store down"));
+        var events = new List<LogEvent>();
+
+        var handled = await Handler(AgentRoutingTestSupport.Logger(events)).HandleAsync(
+            item.Id, Job, Quota() with { Model = "inferx/deepseek-v4.1" }, CancellationToken.None);
+
+        handled.Should().BeTrue();
+        (await _pauses.LoadAsync("opencode:commandcode", CancellationToken.None)).Should().NotBeNull();
+        (await _pauses.LoadAsync("opencode:inferx", CancellationToken.None)).Should().BeNull();
+        var old = (await AllAsync()).Single(w => w.Id == item.Id);
+        old.ErrorMessage.Should().StartWith("Requeued: OpenCode · commandcode paused — ");
+        events.Should().Contain(e => e.Level == LogEventLevel.Warning
+            && e.RenderMessage().Contains("the failed call's credential cannot be derived", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AFailureOnARouteWhoseProfileIsGone_PausesTheItemsCredential_Spec061Req2_4()
+    {
+        _profiles.Setup(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([AgentRoutingTestData.Profile("profile-oc", "opencode")]);
+        var route = new AgentRouteSnapshot(
+            "profile-gone", "OpenCode", "opencode", "commandcode/deepseek/deepseek-v4.1-flash", "auto",
+            AgentRouteSource.GlobalDefault, "inferx/deepseek-v4.1");
+        var item = await SeedRunningAsync(configure: e =>
+        {
+            e.Credential = "opencode:commandcode";
+            PinRoute(e, route, "profile-gone");
+        });
+        var events = new List<LogEvent>();
+
+        var handled = await Handler(AgentRoutingTestSupport.Logger(events)).HandleAsync(
+            item.Id, Job, Quota() with { Model = "inferx/deepseek-v4.1" }, CancellationToken.None);
+
+        handled.Should().BeTrue();
+        (await _pauses.LoadAsync("opencode:commandcode", CancellationToken.None)).Should().NotBeNull();
+        (await _pauses.LoadAsync("opencode:inferx", CancellationToken.None)).Should().BeNull();
+        var old = (await AllAsync()).Single(w => w.Id == item.Id);
+        old.ErrorMessage.Should().StartWith("Requeued: OpenCode · commandcode paused — ");
+        events.Should().NotContain(e => e.Level == LogEventLevel.Warning
+            && e.RenderMessage().Contains("the failed call's credential cannot be derived", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AFailureWithAModelButNoRouteInThePayload_PausesTheItemsCredential_Spec061Req2_4()
+    {
+        var item = await SeedRunningAsync(configure: e => e.Credential = "opencode:commandcode");
+
+        var handled = await Handler().HandleAsync(
+            item.Id, Job, Quota() with { Model = "inferx/deepseek-v4.1" }, CancellationToken.None);
+
+        handled.Should().BeTrue();
+        (await _pauses.LoadAsync("opencode:commandcode", CancellationToken.None)).Should().NotBeNull();
+        (await _pauses.LoadAsync("opencode:inferx", CancellationToken.None)).Should().BeNull();
+        _profiles.Verify(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Requeue_WithAnAvailableFallback_IsNotHeld_AndKeepsTheFallbackCredential_Spec061S10()
+    {
+        var item = await SeedRunningAsync(configure: e => e.FallbackCredential = AgentCredentials.ClaudeApiKey);
+
+        var handled = await Handler().HandleAsync(item.Id, Job, Quota(), CancellationToken.None);
+
+        handled.Should().BeTrue();
+        var requeued = (await AllAsync()).Single(w => w.Id != item.Id);
+        requeued.HoldReason.Should().BeNull();
+        requeued.Credential.Should().Be(AgentCredentials.Kiro);
+        requeued.FallbackCredential.Should().Be(AgentCredentials.ClaudeApiKey);
+        (await _pauses.LoadAsync(AgentCredentials.Kiro, CancellationToken.None)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Requeue_WithAPausedFallback_IsHeldWithTheTwoPauseText_Spec061S10()
+    {
+        await _pauses.PauseAsync(new AgentCredentialPause(
+            AgentCredentials.ClaudeApiKey, CredentialPauseReasons.Manual, CredentialPauseSources.Manual, Now, null, "",
+            PausedBy: "alice"), CancellationToken.None);
+        var item = await SeedRunningAsync(configure: e => e.FallbackCredential = AgentCredentials.ClaudeApiKey);
+
+        var handled = await Handler().HandleAsync(item.Id, Job, Quota(), CancellationToken.None);
+
+        handled.Should().BeTrue();
+        var requeued = (await AllAsync()).Single(w => w.Id != item.Id);
+        requeued.HoldReason.Should().Be(HoldReasons.CredentialPaused);
+        requeued.HoldText.Should().StartWith("Kiro paused — quota used up");
+        requeued.HoldText.Should().Contain("; fallback Claude API key paused — paused by alice");
+    }
+
+    [Fact]
+    public async Task Requeue_OfAnItemThatRanOnItsFallback_IsNotHeld_WhileTheMainIsAvailable_Spec061S10()
+    {
+        var item = await SeedRunningAsync(configure: e =>
+        {
+            e.Credential = AgentCredentials.ClaudeApiKey;
+            e.FallbackCredential = AgentCredentials.Kiro;
+        });
+
+        var handled = await Handler().HandleAsync(item.Id, Job, Quota(), CancellationToken.None);
+
+        handled.Should().BeTrue();
+        var requeued = (await AllAsync()).Single(w => w.Id != item.Id);
+        requeued.HoldReason.Should().BeNull();
+        requeued.Credential.Should().Be(AgentCredentials.ClaudeApiKey);
+        requeued.FallbackCredential.Should().Be(AgentCredentials.Kiro);
+
+        await _pauses.PauseAsync(new AgentCredentialPause(
+            AgentCredentials.Kiro, CredentialPauseReasons.Manual, CredentialPauseSources.Manual, Now, null, "",
+            PausedBy: "alice"), CancellationToken.None);
+        var second = await SeedRunningAsync(configure: e =>
+        {
+            e.Credential = AgentCredentials.ClaudeApiKey;
+            e.FallbackCredential = AgentCredentials.Kiro;
+        });
+        var secondHandled = await Handler().HandleAsync(second.Id, Job, Quota(), CancellationToken.None);
+
+        secondHandled.Should().BeTrue();
+        var secondRequeued = (await AllAsync())
+            .Single(w => w.Id != item.Id && w.Id != second.Id && w.Id != requeued.Id);
+        secondRequeued.HoldReason.Should().Be(HoldReasons.CredentialPaused);
+        secondRequeued.HoldText.Should().Contain("; fallback Kiro paused");
+    }
+
+    [Fact]
+    public async Task Requeue_WhenThePausesCannotBeRead_IsStillQueued_WithTheFailuresOwnPause_Spec061S10()
+    {
+        await using (var db = _db.CreateDbContext())
+        {
+            db.KeyValueStore.Add(new KeyValueEntity
+            {
+                Key = CredentialPauseStore.KeyOf(AgentCredentials.Opencode),
+                Value = JsonSerializer.Serialize(new AgentCredentialPause(
+                    AgentCredentials.Opencode, CredentialPauseReasons.QuotaExhausted, CredentialPauseSources.Auto,
+                    Now.AddHours(-5), Now.AddHours(-1), "old"), PipelineJsonOptions.Default),
+            });
+            await db.SaveChangesAsync();
+        }
+        var lockFails = new Mock<CodingAgent.Infrastructure.Locking.IDistributedLockProvider>();
+        lockFails.Setup(l => l.AcquireAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("advisory lock timed out"));
+        var failingPauses = new CredentialPauseStore(_db, lockFails.Object, _time, Serilog.Core.Logger.None);
+        var events = new List<LogEvent>();
+        var handler = new ProviderFailureHandler(_db, _transitions, failingPauses, _lifecycle.Object,
+            new WorkItemStore(_db, Mock.Of<IOrchestratorRunService>()), _profiles.Object, _time,
+            AgentRoutingTestSupport.Logger(events));
+        var item = await SeedRunningAsync();
+
+        var handled = await handler.HandleAsync(item.Id, Job, Quota(), CancellationToken.None);
+
+        handled.Should().BeTrue();
+        var requeued = (await AllAsync()).Single(w => w.Id != item.Id);
+        requeued.HoldReason.Should().Be(HoldReasons.CredentialPaused);
+        requeued.HoldText.Should().StartWith("Kiro paused — quota used up");
+        _lifecycle.Verify(l => l.RequeueRunAsync(It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<RequeueTarget>(),
+            It.IsAny<CancellationToken>()), Times.Once);
+        events.Should().Contain(e => e.Level == LogEventLevel.Warning
+            && e.RenderMessage().Contains("Active credential pauses cannot be read", StringComparison.Ordinal));
+        lockFails.Verify(l => l.AcquireAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 }

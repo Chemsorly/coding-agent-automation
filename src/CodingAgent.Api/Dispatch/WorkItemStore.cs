@@ -35,12 +35,16 @@ internal sealed record WorkItemCreateOptions(
     string? Credential,
     DateTimeOffset HeldAt)
 {
+    /// <summary>Spec 061: the replaced item's fallback credential.</summary>
+    public string? FallbackCredential { get; init; }
+
     public void ApplyTo(CodingAgent.Infrastructure.Persistence.Entities.WorkItemEntity entity)
     {
         entity.RetryCount = RetryCount;
         entity.PriorityWeight = PriorityWeight;
         entity.OriginalEnqueuedAt = OriginalEnqueuedAt;
         entity.Credential = Credential;
+        entity.FallbackCredential = FallbackCredential;
         if (HoldReason is not null)
         {
             entity.HoldReason = HoldReason;
