@@ -64,7 +64,7 @@ the other project's runs neither read nor write it.
 - `.agent/issue-context.md`: the issue with its newest 50 comments, or the operator's report (50 per kind: verified and unverified authors).
 - `.agent/triage-context.md`: the earlier attempts of this triage (verdict, summary, questions and the feedback
   given after each) and up to 30 other triages of the project from the retention window, for duplicate detection.
-- `.agent/open-issues/`: the open issues of every enabled tracker of the project (`MaxOpenIssuesForContext` each).
+- `.agent/open-issues/`: the open issues of every enabled tracker of the project, including the epic tracker when the triaged issue is there (`MaxOpenIssuesForContext` each).
 
 The prompt names the MCP servers configured for the run (they differ per deployment and project) and asks the agent
 to call each one once to learn what it covers, then to look up every run, request, ID or time range the report names
