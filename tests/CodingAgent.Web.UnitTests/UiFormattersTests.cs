@@ -126,6 +126,17 @@ public class UiFormattersTests
         UiFormatters.FormatConsolidationType(type).Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData(0, 100, "0")]
+    [InlineData(99, 100, "99")]
+    [InlineData(100, 100, "100+")]
+    public void FormatCappedCount_ShowsPlusOnlyAtTheLimit(int count, int limit, string expected)
+    {
+        UiFormatters.FormatCappedCount(count, limit).Should().Be(expected);
+    }
+
+    // ── helpers ──────────────────────────────────────────────────────────────
+
     private static PipelineRunSummary RunSummary(
         string issueIdentifier,
         string issueTitle,

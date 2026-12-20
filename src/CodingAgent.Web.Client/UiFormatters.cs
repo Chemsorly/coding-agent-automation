@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
@@ -14,6 +15,10 @@ public static class UiFormatters
 
     public static string TruncateUnicode(string value, int maxLength) =>
         value.Length <= maxLength ? value : value[..maxLength] + "…";
+
+    /// <summary>A count from a list loaded with a limit: "<paramref name="limit"/>+" when the list is full, so a capped count does not read as exact.</summary>
+    public static string FormatCappedCount(int count, int limit) =>
+        count >= limit ? $"{limit}+" : count.ToString(CultureInfo.InvariantCulture);
 
     public static string FormatTimeAgo(DateTimeOffset timestamp)
     {
