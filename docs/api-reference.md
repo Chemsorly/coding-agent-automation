@@ -737,7 +737,7 @@ A refused subscription fails with a `HubException` that reads the same whether t
 
 ### Settings (admin)
 
-`/api/ui/settings/**` is the Settings page's API and requires the global `admin` role, except for four routes the project page and the repository page's Behaviour card use: `GET /pipeline`, `GET /projects/{id}`, `PUT /projects` and `PUT /projects/{projectId}/templates`. These need `admin` on the project. For a project admin, `PUT /projects` keeps the stored enabled flag, epic tracker and brain switches, and `PUT /projects/{projectId}/templates` takes only the Behaviour fields of a template already in that project; a new project or template, or another project's, is `404` (see [Projects](projects.md#project-page)). The settings API covers the pipeline configuration, agent profiles, routing and capacity, quality gate configs, reviewer configs, projects, provider configs, templates (`PUT /projects/{projectId}/templates`, `DELETE /projects/{projectId}/templates/{templateId}`, `POST /templates/move`), config import and export, and the first-run banner (`GET /first-run`, `POST /first-run/dismiss`). These writes are not on the service surface: `/api/config/**` keeps only the configuration reads and export and import. Import validation is the same on both. Agent profiles are read only here: `/api/config/**` has no profile read, and its `GET /provider-configs?kind=Agent` is refused with `400`.
+`/api/ui/settings/**` is the Settings page's API and requires the global `admin` role, except for six routes the project page and the repository page's Behaviour card use: `GET /pipeline`, `GET /projects/{id}`, `PUT /projects`, `PUT /projects/{projectId}/templates`, `GET /projects/{projectId}/notifications/status` and `POST /projects/{projectId}/notifications/test`. These need `admin` on the project. For a project admin, `PUT /projects` keeps the stored enabled flag, epic tracker and brain switches, and `PUT /projects/{projectId}/templates` takes only the Behaviour fields of a template already in that project; a new project or template, or another project's, is `404` (see [Projects](projects.md#project-page)). The settings API covers the pipeline configuration, agent profiles, routing and capacity, quality gate configs, reviewer configs, projects, provider configs, templates (`PUT /projects/{projectId}/templates`, `DELETE /projects/{projectId}/templates/{templateId}`, `POST /templates/move`), config import and export, and the first-run banner (`GET /first-run`, `POST /first-run/dismiss`). These writes are not on the service surface: `/api/config/**` keeps only the configuration reads and export and import. Import validation is the same on both. Agent profiles are read only here: `/api/config/**` has no profile read, and its `GET /provider-configs?kind=Agent` is refused with `400`.
 
 Agent profiles, routing and capacity:
 
@@ -759,16 +759,26 @@ Notifications (spec 059):
 | `PUT /notifications/templates` | Body: `{ "<event>": { title, body }, … }`; replaces all global overrides, and `{}` removes them all. Returns `204`. An unknown event, an unknown placeholder or an invalid title/text is refused with `400` and one line per problem; a missing body is `400` with `The notification templates are missing.` |
 | `POST /notifications/test` | Body: `{ destinationName }`. Sends the fixed test message with one attempt to a valid global destination and returns `{ success, statusCode, message }` (`200` even when delivery fails, with the reason in `message`). An unknown or invalid destination is `404`. Neither the answer nor an error contains the destination URL. |
 
+Project notifications (spec 059):
+
+| Path | Does |
+|---|---|
+| `GET /projects/{projectId}/notifications/status` | The last delivery of each stored destination that has a record, in the destinations' order, as `[ { destinationId, destinationName, attemptedAt, outcome, statusCode, error, lastDeliveredAt } ]`; never the URL. Admin on the project. A missing project or a non-Guid id is `404`. |
+| `POST /projects/{projectId}/notifications/test` | Body: a destination `{ id?, name, type, url, host?, events?, enabled? }`. A masked `****` URL resolves only from this project's stored destination with the same id; an unknown masked URL is `400` with `Destination '<name>': the URL must be entered again.`. Sends the fixed test message with one attempt and returns `{ success, statusCode, message }` (`200` even when delivery fails). A refusal is `400` naming the destination, never the URL; admin on the project; a missing project or non-Guid id is `404`. |
+| `PUT /projects` | Saves the project including its notifications: destinations are checked on every save (at most 10, unique names, type `discord` or `teams`, the URL rules, at least one event), the server sets `id` and `host`, and refusals are `400` naming the destination, never the URL. |
+
 A template save checks its `agentRoutes` the same way. A save without `agentRoutes` keeps the stored rows; an empty object removes them. A project admin's template save keeps the stored rows whatever it sends.
 
 Secrets never leave the API here, not even for an admin:
 - The URL of a global notification destination is never returned, not even as ****: the page shows its name, type, host and events.
 - These values come back as `****`:
   - project secrets;
+  - every notification destination URL of a project;
   - every MCP server env value and header (in projects and agent profiles);
   - provider secrets;
   - the provider settings `privateKeyBase64`, `token` and `accessToken`.
 - Saving `****` keeps the stored value under the same key (MCP servers are matched by name). A key that is left out is removed.
+- Saving `****` keeps the stored URL of the destination with the same id; a `****` for a new destination is refused with `Destination '<name>': the URL must be entered again.` A save without notifications keeps the stored ones.
 - A `****` with no stored value behind it is refused with `400` and the key named. This happens, for example, after renaming an MCP server or for a new provider. Enter the value again.
 - A stored provider credential is only used with its stored URL (`apiUrl`, `baseUrl`). A provider whose URL changed while a credential is still `****` is refused with `400`. Enter the credential again.
 - The only exception is `GET /api/ui/settings/export`: the backup file contains live credentials, so treat it as a secret.
@@ -904,6 +914,6 @@ Kubernetes readiness probe. Returns 200 if ready to accept traffic, 503 during g
 | PUT | `/api/scheduler/loop-status` | OperatorApiKey | The Scheduler leader pushes the loop status |
 | POST | `/api/scheduler/maintenance/retention-sweep` | OperatorApiKey | Run the database retention sweep (Scheduler hourly trigger, leader-gated) |
 | GET | `/api/status/summary` | Status key (X-Status-Key) | Aggregate queued, in-flight and 24-hour succeeded/failed work item counts (external dashboards; only exists when `secrets.statusApiKey` is set) |
-| GET/PUT/POST/DELETE | `/api/ui/settings/**` | User token, admin (four routes: admin on the project) | Settings, including notifications (secrets masked; export unredacted) |
+| GET/PUT/POST/DELETE | `/api/ui/settings/**` | User token, admin (six routes: admin on the project) | Settings, including notifications (secrets masked; export unredacted) |
 | GET | `/healthz` | Anonymous | Liveness probe |
 | GET | `/readyz` | Anonymous | Readiness probe |

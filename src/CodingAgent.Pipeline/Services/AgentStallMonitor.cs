@@ -166,8 +166,9 @@ internal static class AgentStallMonitor
         // Accumulate session timing and count into the run's phase breakdown when a phase is known
         if (phase is not null)
         {
+            var bookedModel = request.AppliesLightTier && agentProvider.LightModel is { } bookedLight ? bookedLight : agentProvider.Model;
             var elapsedSeconds = (timeProvider.GetUtcNow() - startTime).TotalSeconds;
-            run.AccumulateAgentSession(phase, elapsedSeconds, providerName, model);
+            run.AccumulateAgentSession(phase, elapsedSeconds, providerName, bookedModel);
         }
 
         return result;

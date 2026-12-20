@@ -228,7 +228,9 @@ internal sealed class ConsolidationProviderResolver
         Func<IProviderFactory, List<IAsyncDisposable>, Task<ProviderResolutionResult<T>>> resolver) where T : IAsyncDisposable
     {
         IProviderFactory factory = _providerFactoryOverride
-            ?? new AgentProviderFactory(_orchestrator, _httpClientFactory, job.PipelineConfiguration, orchestratorProxy, _failureRecorder);
+            ?? new AgentProviderFactory(
+                _orchestrator, _httpClientFactory, job.PipelineConfiguration, orchestratorProxy, _failureRecorder,
+                inRunFallback: InRunFallbackSetup.For(job));
         var disposables = new List<IAsyncDisposable>();
         try
         {
