@@ -108,6 +108,7 @@ flowchart TD
 - **Agent routing** — A routing table picks the agent profile, model and effort per task type, globally or per repository. A repository's stack labels pick its quality gates and review agents. When an agent reports a used-up quota or rejected login, its credential is paused and the work waits instead of failing. See [Agent Routing](docs/agent-routing.md).
 - **Closed-loop mode** — The pipeline loop polls for labelled issues, PRs and epics and processes them without manual dispatch, honouring `Blocked by #N` / `Depends on #N` dependencies and a circuit breaker.
 - **Projects** — Group repositories that belong to one product, optionally with an epic tracker, and share project-level configuration. See [Pipeline Projects](docs/projects.md).
+- **Notifications** — Teams and Discord messages when a run fails, a plan or triage needs a person, or an agent credential is paused.
 
 ## Web UI
 
@@ -176,6 +177,7 @@ Detailed documentation lives in the [`docs/`](docs/) folder:
 
 1. [Deployment](docs/deployment.md) — Architecture, Helm chart, agent pod templates, capacity limits, network policy, local development
     - [Authentication](docs/authentication.md) — Sign-in (OIDC, local admin) and role bindings
+    - [Notifications](docs/notifications.md) — Teams and Discord messages, their destinations and templates
     - [Concurrency Model](docs/architecture/concurrency-model.md) — Locking strategy of the orchestration layer
 2. [Configuration](docs/configuration.md) — Pipeline settings, pipeline job templates, provider setup, MCP servers
 3. [Agent Routing](docs/agent-routing.md) — Agent profiles, routing per task type, credentials and pauses, stack labels

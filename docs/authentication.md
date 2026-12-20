@@ -71,9 +71,11 @@ A **binding** gives a role to an OIDC group or user, either **globally** or for 
 | View Fleet, Consolidation, About statistics, health indicators and loop details | global `readonly` |
 | Start, stop or resume the pipeline loop; trigger or cancel consolidation; pause or resume an agent credential | global `operator` |
 | Edit a project's settings, steering, secrets, MCP servers or project review | `admin` on that project |
+| Add, edit or remove a project's notification destinations and templates, or send them a test | `admin` on that project |
 | Edit a repository's behaviour | `admin` on its project |
 | Start or cancel a refactoring scan from a repository page | `operator` on its project |
 | Settings; create, edit, enable, move or delete pipeline templates | global `admin` |
+| Edit the global notification templates or send a test to a global destination (Settings → System → Notifications); global destinations themselves are Helm values | global `admin` |
 
 Work and runs without a project count as global and need a global role.
 

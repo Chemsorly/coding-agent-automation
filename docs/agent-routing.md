@@ -203,6 +203,8 @@ whose end time passed ends by itself at the next dispatch. An automatic pause ne
 The top bar shows a pill for the credentials the routing table uses, naming the one paused or nearest its threshold,
 with a list on click.
 
+Global notification destinations get `credential.paused` when a credential changes from available to paused and `credential.resumed` when it is available again (see [Notifications](notifications.md)). A pause that only extends a paused credential sends nothing.
+
 ### Usage thresholds (Claude subscription)
 
 After every agent call, Claude Code reports how much of the subscription's 5-hour and 7-day windows is used. The API
