@@ -2321,6 +2321,18 @@ public class LocalPipelineExecutorTests : IDisposable
         steps.Should().NotContain(s => s is CreateBranchStep);
     }
 
+    [Fact]
+    public async Task BuildTriageStepPipeline_PassesTheJobsTrackerToWriteTriageContext()
+    {
+        var job = CreateMinimalJobAssignment() with { IssueProviderConfigId = "t-epic" };
+        await using var connection = CreateDisconnectedHubConnection();
+        var proxy = new OrchestratorProxy(connection, "test-job");
+
+        var steps = AgentStepPipelineBuilder.BuildTriageStepPipeline(job, proxy, CreateMinimalRepoConfig()).ToList();
+
+        steps.OfType<WriteTriageContextStep>().Single().OwnTrackerId.Should().Be("t-epic");
+    }
+
     // ── BuildDecompositionStepPipeline ───────────────────────────────────
 
     [Fact]

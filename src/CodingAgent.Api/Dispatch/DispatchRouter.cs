@@ -38,13 +38,16 @@ public enum DispatchRouteStatus
 /// <param name="Template">The job template to dispatch under; set for <see cref="DispatchRouteStatus.Routed"/>.</param>
 /// <param name="HoldReason">The hold reason (<see cref="HoldReasons"/>); set for <see cref="DispatchRouteStatus.Held"/>.</param>
 /// <param name="HoldText">The hold text; set for <see cref="DispatchRouteStatus.Held"/>.</param>
+/// <param name="FallbackCredential">Spec 061: the other route's first credential: the fallback's when the item stays on its main route (routed or
+/// held), the main route's when it is routed to its fallback; null when the row has no usable fallback.</param>
 public sealed record DispatchRouteOutcome(
     DispatchRouteStatus Status,
     string? TemplateKey = null,
     string? Credential = null,
     JobTemplate? Template = null,
     string? HoldReason = null,
-    string? HoldText = null);
+    string? HoldText = null,
+    string? FallbackCredential = null);
 
 /// <summary>
 /// Spec 056 DD2, DD12 (replaces spec 053's creation-time router and its D7): routes a Pending work item when it is
@@ -90,6 +93,8 @@ public sealed class DispatchRouter( // NOSONAR S107 — a DI singleton; each dep
 
         var now = time.GetUtcNow();
         DispatchRouteOutcome outcome;
+        Resolution? resolution = null;
+        var newFallback = false;
         if (!WorkItemPayload.TryDeserialize(entity.Payload, out var request) || request is null)
         {
             outcome = new DispatchRouteOutcome(DispatchRouteStatus.Held,
@@ -97,9 +102,10 @@ public sealed class DispatchRouter( // NOSONAR S107 — a DI singleton; each dep
         }
         else
         {
-            var resolution = await ResolveAsync(request, ct);
-            if (resolution.Route is { } route)
-                PinRoute(entity, request, route, resolution.TemplateKey!, resolution.Credential);
+            resolution = await ResolveAsync(request, id, ct);
+            if (resolution.Snapshot is not null)
+                newFallback = PinRoute(entity, request, resolution);
+            TagFallback(resolution);
             outcome = resolution.Outcome;
             // A hold text can carry configured names (a job template key, a profile name): no raw line breaks.
             if (outcome.HoldText is { } text)
@@ -120,6 +126,7 @@ public sealed class DispatchRouter( // NOSONAR S107 — a DI singleton; each dep
             return new DispatchRouteOutcome(DispatchRouteStatus.NotPending);
         }
 
+        CountFallback(newFallback, entity.TaskType, resolution);
         Annotate(outcome);
         if (outcome.Status == DispatchRouteStatus.Held)
         {
@@ -136,16 +143,31 @@ public sealed class DispatchRouter( // NOSONAR S107 — a DI singleton; each dep
     public async Task<string?> PreviewAsync(JobDistributionRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var resolution = await ResolveAsync(request, ct);
+        var resolution = await ResolveAsync(request, null, ct);
         return resolution.Outcome.Status == DispatchRouteStatus.Held
             ? LogSanitizer.SanitizeForLog(resolution.Outcome.HoldText)
             : null;
     }
 
-    /// <summary>The result of resolving a request: the outcome, and the route to pin when one resolved.</summary>
-    private sealed record Resolution(DispatchRouteOutcome Outcome, AgentRouteResult? Route, string? TemplateKey, string? Credential);
+    /// <summary>The result of resolving a request: the outcome, and the chosen route to pin when one resolved.</summary>
+    /// <param name="FallbackFrom">The paused main credential when the item is routed to its fallback; null otherwise.</param>
+    private sealed record Resolution(
+        DispatchRouteOutcome Outcome,
+        AgentRouteSnapshot? Snapshot,
+        AgentProfile? Profile,
+        string? TemplateKey,
+        string? Credential,
+        string? FallbackCredential,
+        string? FallbackFrom = null);
 
-    private async Task<Resolution> ResolveAsync(JobDistributionRequest request, CancellationToken ct)
+    /// <summary>A resolved route (the main route or the row's fallback) and its credentials, main model first.</summary>
+    private sealed record RouteCandidate(AgentRouteSnapshot Snapshot, AgentProfile Profile, IReadOnlyList<string> Credentials)
+    {
+        public string? Credential => Credentials.FirstOrDefault();
+        public string TemplateKey => Profile.JobTemplateKey();
+    }
+
+    private async Task<Resolution> ResolveAsync(JobDistributionRequest request, Guid? workItemId, CancellationToken ct)
     {
         var template = await OwningTemplateAsync(request, ct);
         var table = await routing.LoadAsync(ct) ?? AgentRouting.Empty;
@@ -160,63 +182,126 @@ public sealed class DispatchRouter( // NOSONAR S107 — a DI singleton; each dep
                 : result.RefusalText!;
             return new Resolution(
                 new DispatchRouteOutcome(DispatchRouteStatus.Held, HoldReason: result.RefusalReason, HoldText: text),
-                null, null, null);
+                null, null, null, null, null);
         }
 
-        var profile = result.Profile!;
-        var templateKey = profile.JobTemplateKey();
-        var credential = toolsByKey.Count == 0 ? null : AgentCredentials.For(profile, toolsByKey);
-        var jobTemplate = jobTemplates.Resolve(JobTemplateStore.NormalizeLabels(templateKey));
-        if (jobTemplate is null)
-        {
-            return new Resolution(
-                new DispatchRouteOutcome(DispatchRouteStatus.Held, templateKey, credential,
-                    HoldReason: HoldReasons.NoTemplate, HoldText: HoldTexts.NoTemplate(templateKey, profile.DisplayName)),
-                result, templateKey, credential);
-        }
+        if (workItemId is { } itemId && result.FallbackProblem is { } problem)
+            _log.Debug("Fallback of {TaskType} work item {WorkItemId} cannot be used: {FallbackProblem}",
+                request.TaskType, itemId, LogSanitizer.SanitizeForLog(problem));
 
-        if (credential is not null && await pauses.LoadAsync(credential, ct) is { } pause)
-        {
-            return new Resolution(
-                new DispatchRouteOutcome(DispatchRouteStatus.Held, templateKey, credential,
-                    HoldReason: HoldReasons.CredentialPaused, HoldText: HoldTexts.CredentialPaused(pause)),
-                result, templateKey, credential);
-        }
-
-        return new Resolution(
-            new DispatchRouteOutcome(DispatchRouteStatus.Routed, templateKey, credential, jobTemplate),
-            result, templateKey, credential);
+        var toolsKnown = toolsByKey.Count > 0;
+        var main = Candidate(result.Snapshot!, result.Profile!, toolsKnown);
+        var fallback = result.Fallback is { } fb && result.FallbackProfile is { } fbProfile
+            ? Candidate(fb, fbProfile, toolsKnown)
+            : null;
+        return await ChooseRouteAsync(main, fallback, ct);
     }
+
+    /// <summary>
+    /// Spec 061 req 3.1–3.3: the main route unless one of its credentials is paused; then the row's fallback when fallback
+    /// routes are on and its credentials are available; else the item waits and the text names both pauses.
+    /// </summary>
+    private async Task<Resolution> ChooseRouteAsync(RouteCandidate main, RouteCandidate? fallback, CancellationToken ct)
+    {
+        var mainTemplate = jobTemplates.Resolve(JobTemplateStore.NormalizeLabels(main.TemplateKey));
+        if (mainTemplate is null)
+            return NoTemplate(main, fallback?.Credential);
+        if (main.Credentials.Count == 0)
+            return Routed(main, mainTemplate, fallback?.Credential);
+
+        var paused = (await pauses.LoadAllAsync(ct)).ToDictionary(p => p.Credential, StringComparer.Ordinal);
+        var mainPause = FirstPause(main, paused);
+        if (mainPause is null)
+            return Routed(main, mainTemplate, fallback?.Credential);
+        if (fallback is null)
+            return CredentialPaused(main, HoldTexts.CredentialPaused(mainPause), null);
+        var fallbackPause = FirstPause(fallback, paused);
+        if (fallbackPause is not null)
+            return CredentialPaused(main, HoldTexts.CredentialPausedWithFallback(mainPause, fallbackPause), fallback.Credential);
+
+        var chosen = fallback with
+        {
+            Snapshot = fallback.Snapshot with { IsFallback = true, FallbackReason = mainPause.Reason, FallbackFrom = mainPause.Credential },
+        };
+        var fallbackTemplate = jobTemplates.Resolve(JobTemplateStore.NormalizeLabels(chosen.TemplateKey));
+        return fallbackTemplate is null
+            ? NoTemplate(chosen, main.Credential)
+            : Routed(chosen, fallbackTemplate, main.Credential) with { FallbackFrom = mainPause.Credential };
+    }
+
+    /// <summary>N14: a host without job templates knows no tools, so no credential is derived and no pause applies.</summary>
+    private static RouteCandidate Candidate(AgentRouteSnapshot snapshot, AgentProfile profile, bool toolsKnown) =>
+        new(snapshot, profile, toolsKnown ? AgentCredentials.ForSnapshot(snapshot, profile) : []);
+
+    private static AgentCredentialPause? FirstPause(RouteCandidate route, IReadOnlyDictionary<string, AgentCredentialPause> paused)
+    {
+        foreach (var credential in route.Credentials)
+        {
+            if (paused.TryGetValue(credential, out var pause))
+                return pause;
+        }
+        return null;
+    }
+
+    private static Resolution Routed(RouteCandidate route, JobTemplate jobTemplate, string? fallbackCredential) =>
+        new(new DispatchRouteOutcome(DispatchRouteStatus.Routed, route.TemplateKey, route.Credential, jobTemplate,
+                FallbackCredential: fallbackCredential),
+            route.Snapshot, route.Profile, route.TemplateKey, route.Credential, fallbackCredential);
+
+    private static Resolution NoTemplate(RouteCandidate route, string? fallbackCredential) =>
+        new(new DispatchRouteOutcome(DispatchRouteStatus.Held, route.TemplateKey, route.Credential,
+                HoldReason: HoldReasons.NoTemplate, HoldText: HoldTexts.NoTemplate(route.TemplateKey, route.Profile.DisplayName),
+                FallbackCredential: fallbackCredential),
+            route.Snapshot, route.Profile, route.TemplateKey, route.Credential, fallbackCredential);
+
+    private static Resolution CredentialPaused(RouteCandidate route, string text, string? fallbackCredential) =>
+        new(new DispatchRouteOutcome(DispatchRouteStatus.Held, route.TemplateKey, route.Credential,
+                HoldReason: HoldReasons.CredentialPaused, HoldText: text, FallbackCredential: fallbackCredential),
+            route.Snapshot, route.Profile, route.TemplateKey, route.Credential, fallbackCredential);
 
     /// <summary>
     /// Writes the resolved route on the item when it differs from the stored one (req 3.7: a route pinned by an earlier
     /// release is replaced), and on a new route updates the in-memory run's profile, model and effort (S2).
     /// </summary>
-    private void PinRoute(
-        WorkItemEntity entity, JobDistributionRequest request, AgentRouteResult route, string templateKey, string? credential)
+    private bool PinRoute(
+        WorkItemEntity entity, JobDistributionRequest request, Resolution resolution)
     {
+        var templateKey = resolution.TemplateKey!;
+        var credential = resolution.Credential;
         var selector = JobTemplateStore.NormalizeLabels(templateKey);
         if (!string.Equals(entity.AgentSelector, selector, StringComparison.Ordinal))
             entity.AgentSelector = selector;
         if (!string.Equals(entity.Credential, credential, StringComparison.Ordinal))
             entity.Credential = credential;
+        if (!string.Equals(entity.FallbackCredential, resolution.FallbackCredential, StringComparison.Ordinal))
+            entity.FallbackCredential = resolution.FallbackCredential;
 
-        var snapshot = route.Snapshot!;
+        var snapshot = resolution.Snapshot!;
         if (request.Route == snapshot
-            && string.Equals(request.ResolvedProfileId, route.Profile!.Id, StringComparison.Ordinal)
+            && string.Equals(request.ResolvedProfileId, resolution.Profile!.Id, StringComparison.Ordinal)
             && string.Equals(request.AgentSelector, templateKey, StringComparison.Ordinal))
         {
-            return;
+            return false;
         }
 
-        var routed = request with { Route = snapshot, ResolvedProfileId = route.Profile!.Id, AgentSelector = templateKey };
+        var routed = request with { Route = snapshot, ResolvedProfileId = resolution.Profile!.Id, AgentSelector = templateKey };
         entity.Payload = JsonSerializer.Serialize(WorkItemEntityBuilder.BuildMinimalPayload(routed), PipelineJsonOptions.Default);
 
         var routeSource = AgentRouteLabels.Source(snapshot.Source);
-        _log.Information(
-            "Routed {TaskType} work item {WorkItemId} to {AgentProfile} · {Model} · {Effort} ({RouteSource}; job template {AgentSelector}, credential {Credential})",
-            request.TaskType, entity.Id, snapshot.ProfileName, snapshot.Model, snapshot.Effort, routeSource,
-            LogSanitizer.SanitizeForLog(selector), credential);
+        if (snapshot.IsFallback && resolution.FallbackFrom is not null)
+        {
+            _log.ForContext("FallbackStage", PipelineTelemetry.RouteFallbackStages.Dispatch).Information(
+                "Routed {TaskType} work item {WorkItemId} to fallback {AgentProfile} · {Model} · {Effort}: {FallbackFrom} paused ({FallbackReason}), {FallbackTo} available",
+                request.TaskType, entity.Id, snapshot.ProfileName, snapshot.Model, snapshot.Effort, resolution.FallbackFrom,
+                snapshot.FallbackReason, credential);
+        }
+        else
+        {
+            _log.Information(
+                "Routed {TaskType} work item {WorkItemId} to {AgentProfile} · {Model} · {Effort} ({RouteSource}; job template {AgentSelector}, credential {Credential})",
+                request.TaskType, entity.Id, snapshot.ProfileName, snapshot.Model, snapshot.Effort, routeSource,
+                LogSanitizer.SanitizeForLog(selector), credential);
+        }
         PipelineTelemetry.SetRouteAttributes(Activity.Current, snapshot.ProfileName, snapshot.Model, snapshot.Effort, routeSource);
 
         if (runs.GetRun(new RunId(entity.Id.ToString())) is { } run)
@@ -224,6 +309,23 @@ public sealed class DispatchRouter( // NOSONAR S107 — a DI singleton; each dep
             PipelineRunFactory.ApplyRoute(run, snapshot);
             runs.ReplaceRun(run);
         }
+
+        return snapshot.IsFallback && resolution.FallbackFrom is not null;
+    }
+
+    /// <summary>Spec 061 req 7.2: marks the current span when the item was routed to its fallback.</summary>
+    private static void TagFallback(Resolution resolution)
+    {
+        if (resolution is { Snapshot: { IsFallback: true } chosen, FallbackFrom: not null })
+            PipelineTelemetry.SetRouteFallbackAttributes(Activity.Current, chosen.FallbackReason);
+    }
+
+    /// <summary>Spec 061 req 7.1: one count per item pinned to its fallback at dispatch.</summary>
+    private static void CountFallback(bool pinnedNow, WorkItemTaskType taskType, Resolution? resolution)
+    {
+        if (pinnedNow && resolution is { Snapshot: { } route })
+            PipelineTelemetry.RecordRouteFallback(taskType, PipelineTelemetry.RouteFallbackStages.Dispatch,
+                route.FallbackReason ?? "unknown", resolution.FallbackFrom ?? "unknown", resolution.Credential ?? "unknown");
     }
 
     private static void Annotate(DispatchRouteOutcome outcome)

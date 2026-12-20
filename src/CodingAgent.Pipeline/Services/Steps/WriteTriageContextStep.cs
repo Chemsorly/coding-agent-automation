@@ -16,13 +16,19 @@ public sealed class WriteTriageContextStep : IPipelineStep
 {
     private const int PageSize = 50;
     private const int MaxDescriptionChars = 2_000;
+    private const string OwnTrackerName = "issue-tracker";
 
     private readonly string? _triageContextMarkdown;
 
+    /// <summary>The tracker the triaged issue lives in (the job's issue provider), or null.</summary>
+    internal string? OwnTrackerId { get; }
+
     /// <param name="triageContextMarkdown">The assignment's <see cref="JobAssignmentMessage.TriageContextMarkdown"/>.</param>
-    public WriteTriageContextStep(string? triageContextMarkdown)
+    /// <param name="ownTrackerId">The assignment's <see cref="JobAssignmentMessage.IssueProviderConfigId"/>: the tracker of the triaged issue.</param>
+    public WriteTriageContextStep(string? triageContextMarkdown, string? ownTrackerId = null)
     {
         _triageContextMarkdown = triageContextMarkdown;
+        OwnTrackerId = ownTrackerId;
     }
 
     public string StepName => "WriteTriageContext";
@@ -66,23 +72,31 @@ public sealed class WriteTriageContextStep : IPipelineStep
 
         context.Callbacks.EmitOutputLine("📋 Wrote the triage report and context");
 
-        var count = await DownloadOpenIssuesAsync(context, workspace, ct);
+        var count = await DownloadOpenIssuesAsync(context, workspace, OwnTrackerId, ct);
         context.Run.OpenIssuesDownloaded = count;
         context.Callbacks.EmitOutputLine($"📥 Downloaded {count} open issues of the project's trackers");
         return StepResult.Continue;
     }
 
     /// <summary>
-    /// Lists the open issues of every tracker of the project. A tracker that fails is skipped: the open issues
+    /// Lists the open issues of every tracker of the project, and of the triaged issue's own tracker when no
+    /// repository uses it (the epic tracker). A tracker that fails is skipped: the open issues
     /// only help the agent find duplicates.
     /// </summary>
-    private static async Task<int> DownloadOpenIssuesAsync(PipelineStepContext context, string workspace, CancellationToken ct)
+    private static async Task<int> DownloadOpenIssuesAsync(PipelineStepContext context, string workspace, string? ownTrackerId, CancellationToken ct)
     {
         var trackers = (context.ProjectContext?.Repositories ?? [])
             .Where(r => !string.IsNullOrEmpty(r.IssueProviderId))
             .GroupBy(r => r.IssueProviderId!, StringComparer.Ordinal)
             .Select(g => (TrackerId: g.Key, Name: g.First().TemplateName))
             .ToList();
+
+        // A triage of an issue in the epic tracker: that tracker is not a repository's, but duplicates live there too
+        if (!string.IsNullOrEmpty(ownTrackerId) && !TriageConstants.IsOperatorTriage(ownTrackerId)
+            && trackers.TrueForAll(t => !string.Equals(t.TrackerId, ownTrackerId, StringComparison.Ordinal)))
+        {
+            trackers.Add((ownTrackerId, OwnTrackerName));
+        }
 
         var outputDir = Path.Combine(workspace, AgentWorkspacePaths.OpenIssuesDirectory);
         Directory.CreateDirectory(outputDir);

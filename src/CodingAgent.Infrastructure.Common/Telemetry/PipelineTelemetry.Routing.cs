@@ -15,6 +15,14 @@ public static partial class PipelineTelemetry
     /// </summary>
     public static readonly Counter<long> RoutingRefusals;
 
+    /// <summary>
+    /// Counter: work routed to its row's fallback (spec 061 req 7.1), recorded by the API: at dispatch when an item is
+    /// pinned to its fallback (stage <c>dispatch</c>) and when a run switches inside its pod (stage <c>in_run</c>). Tags
+    /// <c>task_type</c>, <c>stage</c>, <c>reason</c> (a pause reason or a provider failure category), <c>from_credential</c>,
+    /// <c>to_credential</c>. Not pre-initialized.
+    /// </summary>
+    public static readonly Counter<long> RouteFallbacks;
+
     /// <summary>Counter: consolidation dispatch permanent failures (e.g. no job template for selector). Tagged by run.type.</summary>
     public static readonly Counter<long> ConsolidationDispatchPermanentFailures;
 
@@ -74,6 +82,24 @@ public static partial class PipelineTelemetry
             new KeyValuePair<string, object?>("stage", stage),
             new KeyValuePair<string, object?>("reason", reason));
 
+    /// <summary>Records one fallback (spec 061 req 7.1); <paramref name="stage"/> is a <see cref="RouteFallbackStages"/> value.</summary>
+    public static void RecordRouteFallback(WorkItemTaskType taskType, string stage, string reason, string fromCredential, string toCredential) =>
+        RouteFallbacks.Add(1,
+            new KeyValuePair<string, object?>("task_type", taskType.ToString()),
+            new KeyValuePair<string, object?>("stage", stage),
+            new KeyValuePair<string, object?>("reason", reason),
+            new KeyValuePair<string, object?>("from_credential", fromCredential),
+            new KeyValuePair<string, object?>("to_credential", toCredential));
+
+    /// <summary>Marks <paramref name="activity"/> as routed to the fallback (spec 061 req 7.2).</summary>
+    public static void SetRouteFallbackAttributes(Activity? activity, string? reason)
+    {
+        if (activity is null)
+            return;
+        activity.SetTag(RoutingAttributes.RouteFallback, true);
+        activity.SetTag(RoutingAttributes.RouteFallbackReason, reason);
+    }
+
     /// <summary>Sets the route attributes on <paramref name="activity"/> (the current span, when there is one).</summary>
     public static void SetRouteAttributes(Activity? activity, string profileName, string model, string effort, string source)
     {
@@ -105,6 +131,13 @@ public static partial class PipelineTelemetry
         public const string Claim = "claim";
     }
 
+    /// <summary>The <c>stage</c> tag of <see cref="RouteFallbacks"/>.</summary>
+    public static class RouteFallbackStages
+    {
+        public const string Dispatch = "dispatch";
+        public const string InRun = "in_run";
+    }
+
     /// <summary>The route attributes of the work item creation and claim spans (spec 053 req 9.6, 9.11).</summary>
     public static class RoutingAttributes
     {
@@ -113,6 +146,8 @@ public static partial class PipelineTelemetry
         public const string Effort = "pipeline.effort";
         public const string RouteSource = "pipeline.route_source";
         public const string RouteRefusal = "pipeline.route_refusal";
+        public const string RouteFallback = "pipeline.route_fallback";
+        public const string RouteFallbackReason = "pipeline.route_fallback_reason";
     }
 
     /// <summary>

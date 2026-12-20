@@ -158,6 +158,32 @@ public sealed class DispatchWorkItemServiceTests
         return TestDispatchRouter.Create(dbFactory, templateStore);
     }
 
+    /// <summary>Spec 061: Kiro on dotnet,kiro as the default route, with the Claude API key on "claude" as its fallback.</summary>
+    private static async Task<DispatchRouter> FallbackRouterAsync(IDbContextFactory<PipelineDbContext> dbFactory, params string[] pausedCredentials)
+    {
+        var table = new Pipeline.Models.AgentRouting
+        {
+            Default = new AgentRoute("profile-kiro", "auto", "auto",
+                Fallback: new AgentRoute("profile-claude-key", "claude-haiku-5-5", "auto")),
+            FallbackEnabled = true,
+        };
+        await AgentRoutingTestData.SeedRoutingAsync(dbFactory, table);
+        var pauses = TestDispatchRouter.Pauses(dbFactory);
+        foreach (var credential in pausedCredentials)
+            await pauses.PauseAsync(new AgentCredentialPause(
+                credential, CredentialPauseReasons.Manual, CredentialPauseSources.Manual,
+                DateTimeOffset.UtcNow, null, "", PausedBy: "alice"), CancellationToken.None);
+        var kiro = AgentRoutingTestData.Profile("profile-kiro", "dotnet,kiro", "Kiro");
+        var claudeKey = AgentRoutingTestData.Profile(
+            "profile-claude-key", "claude", "Claude key",
+            new Dictionary<string, string> { [ProviderSettingKeys.AuthMode] = ClaudeCodeAuthModes.ApiKey });
+        return TestDispatchRouter.Create(
+            dbFactory,
+            AgentRoutingTestData.JobTemplates(
+                ("dotnet,kiro", JobTemplateProviderType.Kiro), ("claude", JobTemplateProviderType.Claude)),
+            profiles: [kiro, claudeKey], pauses: pauses);
+    }
+
     private static async Task<Guid> SeedPendingAsync(IDbContextFactory<PipelineDbContext> dbFactory, string selector)
     {
         var id = Guid.NewGuid();
@@ -313,6 +339,31 @@ public sealed class DispatchWorkItemServiceTests
         answer.TemplateKey.Should().Be("dotnet,kiro");
         answer.HoldText.Should().StartWith("Kiro paused — paused by alice");
         gate.Entered.Should().Be(0, "D14: a held item never takes the dispatch-agents lock");
+    }
+
+    // Spec 061 req 3.5: the fallback's own template limit gates the dispatch.
+    [Fact]
+    public async Task DispatchPendingWorkItemAsync_FallbackOnAnotherTemplate_IsGatedByThatTemplatesLimit_Spec061Req3_5()
+    {
+        var dbFactory = CreateDbFactory();
+        var id = await SeedPendingAsync(dbFactory, "kiro,dotnet");
+        var router = await FallbackRouterAsync(dbFactory, AgentCredentials.Kiro);
+        var gate = AgentStartGateFakes.FromInputs(new AgentCapacityInputs(0, new AgentCapacityLimits(),
+            new Dictionary<string, int> { ["dotnet,kiro"] = 0, ["claude"] = 1 },
+            new Dictionary<string, int> { ["claude"] = 1 }, 1));
+        var kube = new Mock<IKubernetesJobClient>();
+        var svc = CreateService(gate: gate);
+
+        var result = await svc.DispatchPendingWorkItemAsync(
+            id, dbFactory, CreateLifecycleService(kubeClient: kube.Object), router, CancellationToken.None);
+
+        var answer = (result as Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>)!.Value!;
+        answer.Reason.Should().Be("concurrency_limit");
+        answer.TemplateKey.Should().Be("claude");
+        answer.Credential.Should().Be(AgentCredentials.ClaudeApiKey);
+        answer.HoldText.Should().Contain("for claude");
+        kube.Verify(k => k.CreateJobAsync(It.IsAny<k8s.Models.V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never(), "the fallback template's limit holds the item before any K8s Job is created");
     }
 
     // Spec 056 DD2: an unreadable request is held as no_route, without entering the gate.
