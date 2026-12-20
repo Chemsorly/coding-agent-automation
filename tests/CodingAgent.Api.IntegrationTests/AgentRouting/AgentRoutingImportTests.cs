@@ -56,9 +56,7 @@ public sealed class AgentRoutingImportTests : IClassFixture<AgentRoutingImportFa
     {
         AgentProfiles = profiles.Select(p => new NamedConfigDto
         {
-            Id = Guid.Parse(p.Id),
-            Name = p.DisplayName,
-            Configuration = JsonSerializer.Serialize(p, PipelineJsonOptions.Default),
+            Id = Guid.Parse(p.Id), Name = p.DisplayName, Configuration = JsonSerializer.Serialize(p, PipelineJsonOptions.Default),
         }).ToList(),
         AgentRouting = agentRouting,
     };
@@ -205,10 +203,7 @@ public sealed class AgentRoutingImportTests : IClassFixture<AgentRoutingImportFa
         var rows = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Review] = AgentRoutingTestData.Route(ProfileId, "sonnet") };
         var template = new PipelineJobTemplate
         {
-            Id = Guid.NewGuid().ToString(),
-            Name = "rows",
-            IssueProviderId = $"ip-{projectId}",
-            RepoProviderId = $"rp-{projectId}",
+            Id = Guid.NewGuid().ToString(), Name = "rows", IssueProviderId = $"ip-{projectId}", RepoProviderId = $"rp-{projectId}",
             AgentRoutes = rows,
         };
         var path = $"/api/ui/settings/projects/{projectId}/templates";
