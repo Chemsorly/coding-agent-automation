@@ -289,11 +289,17 @@ public sealed class RoutingSwitchesMoveTests
             });
             db.PipelineJobTemplates.Add(new PipelineJobTemplateEntity
             {
-                Id = Guid.NewGuid(), ProjectId = Guid.NewGuid(), Name = "blank", Configuration = "   ",
+                Id = Guid.NewGuid(),
+                ProjectId = Guid.NewGuid(),
+                Name = "blank",
+                Configuration = "   ",
             });
             db.PipelineJobTemplates.Add(new PipelineJobTemplateEntity
             {
-                Id = Guid.NewGuid(), ProjectId = Guid.NewGuid(), Name = "bad", Configuration = "{not json",
+                Id = Guid.NewGuid(),
+                ProjectId = Guid.NewGuid(),
+                Name = "bad",
+                Configuration = "{not json",
             });
             await db.SaveChangesAsync();
         }
