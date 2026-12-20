@@ -153,7 +153,7 @@ run that ended because its agent credential was paused (quota used up or login r
 **Triage** in the navigation lists the triages of the project selected in the switcher (global roles may choose all
 projects): status, problem, source, verdict and confidence, created issues, tokens of the latest attempt and the
 last change. Tabs: All, Need you (RCA ready or questions), Investigating, Done; a source filter and a title search.
-Triages that need someone also appear on **Attention** and in its badge.
+Triages that need someone also appear on **Attention** and in its badge, and go as `triage.needs_you` to the notification destinations that select it (see [Notifications](notifications.md)).
 
 A Triage run's run page shows its own steps — Preparation (including *Downloading issues and triage history*),
 Investigation, RCA Review (hidden when the review is off) and Finalization (*Reporting RCA*) — and links back to the
