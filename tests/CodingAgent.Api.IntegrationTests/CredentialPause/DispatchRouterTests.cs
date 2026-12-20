@@ -387,4 +387,141 @@ public sealed class DispatchRouterTests
         (await ReadAsync(kiro.Id)).HoldReason.Should().Be(HoldReasons.CredentialPaused);
         (await ReadAsync(stale.Id)).HoldReason.Should().BeNull("OpenCode is no longer paused");
     }
+
+    // ── Spec 061 DD2, S10, B5 ────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task APause_LeavesAnItemWithAnAvailableFallbackUnheld_Spec061DD2()
+    {
+        var withFallback = await SeedAsync(e =>
+        {
+            e.Credential = AgentCredentials.Kiro;
+            e.FallbackCredential = AgentCredentials.ClaudeApiKey;
+        });
+        var withoutFallback = await SeedAsync(e => e.Credential = AgentCredentials.Kiro);
+
+        await Pauses().PauseAsync(KiroPause(), CancellationToken.None);
+
+        (await ReadAsync(withFallback.Id)).HoldReason.Should().BeNull();
+        (await ReadAsync(withoutFallback.Id)).HoldReason.Should().Be(HoldReasons.CredentialPaused);
+    }
+
+    [Fact]
+    public async Task APause_HoldsAnItemWhoseFallbackIsPausedToo_Spec061DD2()
+    {
+        var item = await SeedAsync(e =>
+        {
+            e.Credential = AgentCredentials.Kiro;
+            e.FallbackCredential = AgentCredentials.ClaudeApiKey;
+        });
+        var pauses = Pauses();
+        await pauses.PauseAsync(new AgentCredentialPause(
+            AgentCredentials.ClaudeApiKey, CredentialPauseReasons.Manual, CredentialPauseSources.Manual, Now, null, "",
+            PausedBy: "alice"), CancellationToken.None);
+        (await ReadAsync(item.Id)).HoldReason.Should().BeNull("its main credential is still available");
+        await pauses.PauseAsync(KiroPause(), CancellationToken.None);
+
+        var stored = await ReadAsync(item.Id);
+        stored.HoldReason.Should().Be(HoldReasons.CredentialPaused);
+        stored.HoldText.Should().StartWith("Kiro paused");
+    }
+
+    [Fact]
+    public async Task PausingTheFallback_HoldsItemsWhoseMainIsAlreadyPaused_Spec061S10()
+    {
+        var item = await SeedAsync(e =>
+        {
+            e.Credential = AgentCredentials.Kiro;
+            e.FallbackCredential = AgentCredentials.ClaudeApiKey;
+        });
+        var pauses = Pauses();
+        await pauses.PauseAsync(KiroPause(), CancellationToken.None);
+        (await ReadAsync(item.Id)).HoldReason.Should().BeNull();
+
+        await pauses.PauseAsync(new AgentCredentialPause(
+            AgentCredentials.ClaudeApiKey, CredentialPauseReasons.Manual, CredentialPauseSources.Manual, Now, null, "",
+            PausedBy: "alice"), CancellationToken.None);
+
+        var stored = await ReadAsync(item.Id);
+        stored.HoldReason.Should().Be(HoldReasons.CredentialPaused);
+        stored.HoldText.Should().StartWith("Claude API key paused");
+    }
+
+    [Fact]
+    public async Task ResumingTheFallback_ClearsTheHoldsOfItsItems_Spec061S10()
+    {
+        var item = await SeedAsync(e =>
+        {
+            e.Credential = AgentCredentials.Kiro;
+            e.FallbackCredential = AgentCredentials.ClaudeApiKey;
+        });
+        var pauses = Pauses();
+        await pauses.PauseAsync(KiroPause(), CancellationToken.None);
+        await pauses.PauseAsync(new AgentCredentialPause(
+            AgentCredentials.ClaudeApiKey, CredentialPauseReasons.Manual, CredentialPauseSources.Manual, Now, null, "",
+            PausedBy: "alice"), CancellationToken.None);
+        (await ReadAsync(item.Id)).HoldReason.Should().Be(HoldReasons.CredentialPaused);
+
+        await pauses.ResumeAsync(AgentCredentials.ClaudeApiKey, "bob", CancellationToken.None);
+
+        var stored = await ReadAsync(item.Id);
+        stored.HoldReason.Should().BeNull();
+        stored.HoldText.Should().BeNull();
+        stored.HeldAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ClearOperatorHolds_ClearsAPausedItemWhoseFallbackIsAvailable_Spec061S10()
+    {
+        var withAvailableFallback = await SeedAsync(e =>
+        {
+            e.Credential = AgentCredentials.Kiro;
+            e.FallbackCredential = AgentCredentials.ClaudeApiKey;
+            e.HoldReason = HoldReasons.CredentialPaused;
+            e.HoldText = "Kiro paused";
+            e.HeldAt = Now;
+        });
+        var withPausedFallback = await SeedAsync(e =>
+        {
+            e.Credential = AgentCredentials.Kiro;
+            e.FallbackCredential = AgentCredentials.Opencode;
+            e.HoldReason = HoldReasons.CredentialPaused;
+            e.HoldText = "Kiro paused";
+            e.HeldAt = Now;
+        });
+
+        await using (var db = _db.CreateDbContext())
+            (await PendingHoldResets.ClearOperatorHoldsAsync(
+                db, CancellationToken.None, [AgentCredentials.Kiro, AgentCredentials.Opencode])).Should().Be(1);
+
+        (await ReadAsync(withAvailableFallback.Id)).HoldReason.Should().BeNull();
+        (await ReadAsync(withPausedFallback.Id)).HoldReason.Should().Be(HoldReasons.CredentialPaused);
+    }
+
+    [Fact]
+    public async Task APause_WithAnExpiredPauseStored_HoldsWithoutTakingTheLockTwice_Spec061B5()
+    {
+        await using (var db = _db.CreateDbContext())
+        {
+            db.KeyValueStore.Add(new KeyValueEntity
+            {
+                Key = CredentialPauseStore.KeyOf(AgentCredentials.ClaudeApiKey),
+                Value = JsonSerializer.Serialize(new AgentCredentialPause(
+                    AgentCredentials.ClaudeApiKey, CredentialPauseReasons.QuotaExhausted, CredentialPauseSources.Auto,
+                    Now.AddHours(-5), Now.AddHours(-1), "old"), PipelineJsonOptions.Default),
+            });
+            await db.SaveChangesAsync();
+        }
+        var item = await SeedAsync(e =>
+        {
+            e.Credential = AgentCredentials.Kiro;
+            e.FallbackCredential = AgentCredentials.ClaudeApiKey;
+        });
+        var withoutFallback = await SeedAsync(e => e.Credential = AgentCredentials.Kiro);
+
+        await Pauses().PauseAsync(KiroPause(), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        (await ReadAsync(item.Id)).HoldReason.Should().BeNull();
+        (await ReadAsync(withoutFallback.Id)).HoldReason.Should().Be(HoldReasons.CredentialPaused);
+    }
 }

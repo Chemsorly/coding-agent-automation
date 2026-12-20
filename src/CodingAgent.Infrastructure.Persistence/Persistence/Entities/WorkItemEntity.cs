@@ -110,4 +110,11 @@ public class WorkItemEntity
     /// Scheduler's loop skips items of a credential it stopped for the cycle.
     /// </summary>
     public string? Credential { get; set; }
+
+    /// <summary>
+    /// Spec 061 DD2: the credential of the other route of the item's row when fallback routes are on: the fallback's
+    /// first credential while the item runs on its main route, the main route's credential while it runs on its
+    /// fallback; null when the row has no usable fallback. An item is held only when both credentials are paused.
+    /// </summary>
+    public string? FallbackCredential { get; set; }
 }
