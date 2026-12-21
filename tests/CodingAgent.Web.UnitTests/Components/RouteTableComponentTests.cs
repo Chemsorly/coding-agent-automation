@@ -34,12 +34,14 @@ public class RouteTableComponentTests : BunitContext
         new(tool, names.Select(n => new AgentModelEntry(n, null)).ToList(), Updated, "caa-models-1", null, null);
 
     private IRenderedComponent<RouteTable> RenderTable(
-        IReadOnlyList<RouteRow> rows, AgentRouting? inherited = null, IReadOnlyList<AgentModelList>? modelLists = null) =>
+        IReadOnlyList<RouteRow> rows, AgentRouting? inherited = null, IReadOnlyList<AgentModelList>? modelLists = null,
+        IReadOnlyList<UiRoutingProfile>? profiles = null, IReadOnlyDictionary<string, string>? paused = null) =>
         Render<RouteTable>(p => p
             .Add(s => s.Rows, rows)
-            .Add(s => s.Profiles, Profiles)
+            .Add(s => s.Profiles, profiles ?? Profiles)
             .Add(s => s.Inherited, inherited)
-            .Add(s => s.ModelLists, modelLists ?? []));
+            .Add(s => s.ModelLists, modelLists ?? [])
+            .Add(s => s.PausedCredentials, paused ?? new Dictionary<string, string>()));
 
     private static IEnumerable<string?> OptionValues(IRenderedComponent<RouteTable> cut, string testId) =>
         cut.FindAll($"[data-testid='{testId}'] option").Select(o => o.GetAttribute("value"));
@@ -145,7 +147,7 @@ public class RouteTableComponentTests : BunitContext
         var cut = RenderTable(rows);
 
         OptionValues(cut, "route-model-decomposition").Should().Contain(["claude-opus-5-5", "claude-row-model"]);
-        Text(cut, "route-no-list-claude").Should().Be("No model list for Claude Code yet — update it under Model lists");
+        Text(cut, "route-no-list-claude-subscription").Should().Be("No model list for Claude subscription yet — update it under Model lists");
         cut.FindAll("[data-testid^='route-unlisted-']").Should().BeEmpty("a tool without a list marks nothing (D6)");
     }
 
@@ -155,7 +157,7 @@ public class RouteTableComponentTests : BunitContext
         var rows = RouteRow.ForRepository(new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Review] = new(Claude.Id, "sonnet", "auto") });
         var cut = RenderTable(rows, Global);
 
-        Text(cut, "route-no-list-claude").Should().Be("No model list for Claude Code yet — update it");
+        Text(cut, "route-no-list-claude-subscription").Should().Be("No model list for Claude subscription yet — update it");
     }
 
     [Fact]
@@ -167,7 +169,7 @@ public class RouteTableComponentTests : BunitContext
         };
         var cut = RenderTable(RouteRow.ForRouting(routing), modelLists: [List(JobTemplateProviderType.Claude, "sonnet")]);
 
-        Text(cut, "route-unlisted-decomposition").Should().Be("Not on Claude Code's model list (updated 2026-11-28)");
+        Text(cut, "route-unlisted-decomposition").Should().Be("Not on Claude subscription's model list (updated 2026-11-28)");
         cut.FindAll("[data-testid='route-light-unlisted-decomposition']").Should().BeEmpty("sonnet is listed");
         cut.Find("[data-testid='route-model-decomposition']").GetAttribute("value").Should().Be("claude-opus-9");
         cut.Find("[data-testid='route-model-decomposition-custom']").GetAttribute("value").Should().Be("claude-opus-9");
@@ -207,7 +209,7 @@ public class RouteTableComponentTests : BunitContext
     }
 
     [Fact]
-    public void SwitchingClaudeToOpenCode_WithoutAMatch_KeepsTheModelAndMarksIt_Spec058Req4_3()
+    public void SwitchingClaudeToOpenCode_WithoutAMatch_ResetsTheModelToAuto_Spec061D14()
     {
         var rows = RouteRow.ForRouting(Global with
         {
@@ -217,9 +219,9 @@ public class RouteTableComponentTests : BunitContext
 
         cut.Find("[data-testid='route-profile-decomposition']").Change(OpenCode.Id);
 
-        rows[3].Model.Should().Be("claude-sonnet-4-6");
+        rows[3].Model.Should().Be("auto");
         rows[3].Effort.Should().Be("auto", "the effort reset still happens (req 2.5)");
-        Text(cut, "route-unlisted-decomposition").Should().StartWith("Not on OpenCode's model list");
+        cut.FindAll("[data-testid='route-unlisted-decomposition']").Should().BeEmpty();
     }
 
     [Fact]
@@ -245,8 +247,8 @@ public class RouteTableComponentTests : BunitContext
 
         var unlisted = RouteTable.Unlisted(rows, Profiles, [List(JobTemplateProviderType.Claude, "sonnet")]);
 
-        unlisted.Should().Equal(new CodingAgent.Pipeline.Services.UnlistedModel("Decomposition", "claude", "claude-opus-9"));
-        RouteTable.ConfirmText(unlisted).Should().Be("1 model is not on their tool's list: Decomposition: claude-opus-9 (Claude Code). Save anyway?");
+        unlisted.Should().Equal(new CodingAgent.Pipeline.Services.UnlistedModel("Decomposition", "claude-subscription", "claude-opus-9"));
+        RouteTable.ConfirmText(unlisted).Should().Be("1 model is not on their tool's list: Decomposition: claude-opus-9 (Claude subscription). Save anyway?");
     }
 
     [Fact]
@@ -361,11 +363,9 @@ public class RouteTableComponentTests : BunitContext
     [Fact]
     public void ARowWhoseCredentialIsPaused_ShowsThePauseText_Spec056()
     {
-        const string text = "Kiro paused — quota used up, since 2026-11-02 05:00 UTC";
-        var routing = Global with { ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Triage] = new(Retired.Id, "auto", "auto") } };
-        var cut = Render<RouteTable>(p => p
-            .Add(c => c.Rows, RouteRow.ForRouting(routing))
-            .Add(c => c.Profiles, [Kiro, Claude, OpenCode, Retired with { PausedText = text }]));
+        const string text = "Claude subscription paused — quota used up, since 2026-11-02 05:00 UTC";
+        var routing = Global with { ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Triage] = new(Claude.Id, "auto", "auto") } };
+        var cut = RenderTable(RouteRow.ForRouting(routing), paused: new Dictionary<string, string> { [AgentCredentials.ClaudeSubscription] = text });
 
         cut.Find("[data-testid='route-paused-triage']").TextContent.Should().Be(text);
         cut.FindAll("[data-testid='route-paused-default']").Should().BeEmpty();
@@ -535,5 +535,175 @@ public class RouteTableComponentTests : BunitContext
         cut.Find("[data-testid='route-set-review']").Click();
 
         rows[2].Should().BeEquivalentTo(new { UseRoute = true, ProfileId = Kiro.Id, LightModel, LightEffort = "low" });
+    }
+
+    [Fact]
+    public void AProfileChange_ResetsAnUnlistedModelToAuto_AndClosesCustom_Spec061D14()
+    {
+        var routing = Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute>
+            {
+                [WorkItemTaskType.Decomposition] = new(Claude.Id, "claude-opus-9", "max", "claude-haiku-9"),
+            },
+        };
+        var rows = RouteRow.ForRouting(routing);
+        var cut = RenderTable(rows, modelLists: [List(JobTemplateProviderType.Kiro, "claude-sonnet-4.6")]);
+        cut.Find("[data-testid='route-model-decomposition']").Change(ModelPicker.CustomSentinel);
+        cut.FindAll("[data-testid='route-model-decomposition-custom']").Should().ContainSingle();
+        cut.Find("[data-testid='route-profile-decomposition']").Change(Kiro.Id);
+
+        rows[3].Model.Should().Be("auto");
+        rows[3].LightModel.Should().Be("");
+        cut.FindAll("[data-testid='route-model-decomposition-custom']").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AProfileChange_KeepsTheModel_WhenTheNewListIsEmpty_Spec061S8()
+    {
+        var rows = RouteRow.ForRouting(Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Decomposition] = new(Claude.Id, "claude-opus-9", "max") },
+        });
+        var cut = RenderTable(rows);
+
+        cut.Find("[data-testid='route-profile-decomposition']").Change(OpenCode.Id);
+
+        rows[3].Model.Should().Be("claude-opus-9");
+    }
+
+    [Theory]
+    [InlineData("claude-opus-9", "auto")]
+    [InlineData("claude-sonnet-5-5", "claude-sonnet-5-5")]
+    public void AProfileChange_FromSubscriptionToApiKey_UsesTheKeysList_Spec061S8(string model, string expected)
+    {
+        var claudeKey = new UiRoutingProfile("p-claude-key", "Claude key", JobTemplateProviderType.Claude, "claude,dotnet")
+        {
+            BaseCredential = AgentCredentials.ClaudeApiKey,
+        };
+        var rows = RouteRow.ForRouting(Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Decomposition] = new(Claude.Id, model, "max") },
+        });
+        var list = List(JobTemplateProviderType.Claude, "claude-sonnet-5-5") with { Credential = AgentCredentials.ClaudeApiKey };
+        var cut = RenderTable(rows, modelLists: [list], profiles: [Kiro, Claude, OpenCode, Retired, claudeKey]);
+
+        cut.Find("[data-testid='route-profile-decomposition']").Change("p-claude-key");
+
+        rows[3].Model.Should().Be(expected);
+    }
+
+    [Fact]
+    public void AnOpenCodeRow_IsPausedOnlyByItsOwnBackend_Spec061Req2_1()
+    {
+        const string text = "OpenCode · commandcode paused — quota used up, since 2026-12-18 15:00 UTC";
+        var routing = Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute>
+            {
+                [WorkItemTaskType.Triage] = new(OpenCode.Id, "commandcode/deepseek/deepseek-v4.1-flash", "auto"),
+                [WorkItemTaskType.Decomposition] = new(OpenCode.Id, "inferx/deepseek-v4.1", "auto"),
+            },
+        };
+        var cut = RenderTable(RouteRow.ForRouting(routing),
+            paused: new Dictionary<string, string> { ["opencode:commandcode"] = text });
+
+        cut.Find("[data-testid='route-paused-triage']").TextContent.Should().Be(text);
+        cut.FindAll("[data-testid='route-paused-decomposition']").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void APausedLightModelBackend_MarksTheRow_Spec061Req2_2()
+    {
+        const string text = "OpenCode · commandcode paused — quota used up, since 2026-12-18 15:00 UTC";
+        var routing = Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute>
+            {
+                [WorkItemTaskType.Triage] = new(OpenCode.Id, "inferx/deepseek-v4.1", "auto", "commandcode/deepseek/deepseek-v4.1-flash"),
+            },
+        };
+        var cut = RenderTable(RouteRow.ForRouting(routing),
+            paused: new Dictionary<string, string> { ["opencode:commandcode"] = text });
+
+        cut.Find("[data-testid='route-paused-triage']").TextContent.Should().Be(text);
+    }
+
+    [Fact]
+    public void AFallbackRoute_NamesItsModelsForAListWithoutAStoredList_Spec061Req6_1()
+    {
+        var inherited = new AgentRouting
+        {
+            Default = new AgentRoute(Kiro.Id, "auto", "auto", Fallback: new AgentRoute(Claude.Id, "fallback-model", "auto", "fallback-light")),
+        };
+        var rows = RouteRow.ForRepository(new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Review] = new(Claude.Id, "auto", "auto") });
+        var cut = RenderTable(rows, inherited);
+
+        OptionValues(cut, "route-model-review").Should().Equal("auto", "fallback-model", "fallback-light", ModelPicker.CustomSentinel);
+        OptionValues(cut, "route-light-model-review").Should().Equal("", "auto", "fallback-model", "fallback-light", ModelPicker.CustomSentinel);
+    }
+
+    [Theory]
+    [InlineData("p-retired")]
+    [InlineData("")]
+    public void AProfileChange_WithinTheSameListKeyOrToAnUnknownProfile_KeepsTheModel_Spec061D14(string newProfileId)
+    {
+        var rows = RouteRow.ForRouting(Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Decomposition] = new(Kiro.Id, "claude-opus-9", "max") },
+        });
+        var cut = RenderTable(rows, modelLists: [List(JobTemplateProviderType.Kiro, "claude-sonnet-4.6")]);
+
+        cut.Find("[data-testid='route-profile-decomposition']").Change(newProfileId);
+
+        rows[3].Model.Should().Be("claude-opus-9");
+    }
+
+    [Fact]
+    public void ARowWithABlankModel_IsStillMarkedPaused_ByItsBaseCredential_Spec061Req2_2()
+    {
+        const string text = "Claude subscription paused — quota used up, since 2026-11-02 05:00 UTC";
+        var routing = Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Triage] = new(Claude.Id, "", "auto") },
+        };
+        var cut = RenderTable(RouteRow.ForRouting(routing),
+            paused: new Dictionary<string, string> { [AgentCredentials.ClaudeSubscription] = text });
+
+        cut.Find("[data-testid='route-paused-triage']").TextContent.Should().Be(text);
+    }
+
+    [Fact]
+    public void TwoClaudeLists_AreLookedUpByTheProfilesCredential_Spec061Req6_1()
+    {
+        var claudeKey = new UiRoutingProfile("p-claude-key", "Claude key", JobTemplateProviderType.Claude, "claude,dotnet")
+        {
+            BaseCredential = AgentCredentials.ClaudeApiKey,
+        };
+        var claudeSubscriptionList = List(JobTemplateProviderType.Claude, "sub-model") with { Credential = AgentCredentials.ClaudeSubscription };
+        var claudeApiKeyList = List(JobTemplateProviderType.Claude, "key-model") with { Credential = AgentCredentials.ClaudeApiKey };
+        var profiles = new List<UiRoutingProfile> { Kiro, Claude, OpenCode, Retired, claudeKey };
+        var rows = RouteRow.ForRouting(Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute>
+            {
+                [WorkItemTaskType.Decomposition] = new(Claude.Id, "claude-opus-9", "auto"),
+                [WorkItemTaskType.Triage] = new(claudeKey.Id, "claude-opus-9", "auto"),
+            },
+        });
+        var cut = RenderTable(rows, modelLists: [claudeSubscriptionList, claudeApiKeyList], profiles: profiles);
+
+        OptionValues(cut, "route-model-decomposition").Should().Equal("auto", "sub-model", "claude-opus-9", ModelPicker.CustomSentinel);
+        OptionValues(cut, "route-model-triage").Should().Equal("auto", "key-model", "claude-opus-9", ModelPicker.CustomSentinel);
+        Text(cut, "route-unlisted-decomposition").Should().Be("Not on Claude subscription's model list (updated 2026-11-28)");
+        Text(cut, "route-unlisted-triage").Should().Be("Not on Claude API key's model list (updated 2026-11-28)");
+        RouteTable.Unlisted(rows, profiles, [claudeSubscriptionList, claudeApiKeyList]).Should().Equal(
+            new CodingAgent.Pipeline.Services.UnlistedModel("Decomposition", "claude-subscription", "claude-opus-9"),
+            new CodingAgent.Pipeline.Services.UnlistedModel("Triage", "claude-api-key", "claude-opus-9"));
+
+        var noLists = RenderTable(rows, profiles: profiles);
+
+        Text(noLists, "route-no-list-claude-subscription").Should().Be("No model list for Claude subscription yet — update it under Model lists");
+        Text(noLists, "route-no-list-claude-api-key").Should().Be("No model list for Claude API key yet — update it under Model lists");
     }
 }

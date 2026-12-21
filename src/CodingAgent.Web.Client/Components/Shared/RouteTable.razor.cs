@@ -22,8 +22,11 @@ public partial class RouteTable
     /// <summary>The global routing table the rows inherit; set on the repository page.</summary>
     [Parameter] public AgentRouting? Inherited { get; set; }
 
-    /// <summary>Spec 058 DD8: the stored model list of each tool; a row's pickers offer its tool's entries.</summary>
+    /// <summary>Spec 058 DD8: the stored model list of each credential list; a row's pickers offer the entries of its profile's list.</summary>
     [Parameter] public IReadOnlyList<AgentModelList> ModelLists { get; set; } = [];
+
+    /// <summary>Spec 061 DD10: the pause text of every paused credential, from the routing page data.</summary>
+    [Parameter] public IReadOnlyDictionary<string, string> PausedCredentials { get; set; } = new Dictionary<string, string>();
 
     private bool Repository => Inherited is not null;
 
@@ -45,86 +48,148 @@ public partial class RouteTable
         return $"{profile.Name} ({tool})";
     }
 
-    /// <summary>Spec 056 req 4.6: the pause text of the row's profile's credential; null when it is available.</summary>
-    private string? PausedTextOf(string? profileId) => ProfileOf(profileId)?.PausedText;
-
-    private AgentModelList? ListOf(AgentTool? tool) =>
-        tool is null ? null : ModelLists.FirstOrDefault(l => string.Equals(l.Tool, tool.Id, StringComparison.Ordinal));
-
     /// <summary>
-    /// Req 3.1, 3.3: the models the pickers offer besides <c>auto</c>: the tool's stored list, or, when it has none,
-    /// the models the rows and the inherited table already name for profiles of the tool (no labels).
+    /// Spec 061 req 2.1: the credential a route on <paramref name="profile"/> with <paramref name="model"/> is billed to:
+    /// the profile's base credential, and for OpenCode the backend named by the model (opencode:commandcode).
     /// </summary>
-    private IReadOnlyList<AgentModelEntry> EntriesFor(AgentTool? tool)
+    public static string? CredentialOf(UiRoutingProfile? profile, string? model)
     {
-        if (tool is null)
-            return [];
-        if (ListOf(tool) is { } list && AgentModelLists.HasList(list))
-            return list.Entries;
+        if (profile is null)
+            return null;
+        var baseCredential = profile.BaseCredential ?? AgentCredentials.For(profile.Tool, null);
+        return string.Equals(baseCredential, AgentCredentials.Opencode, StringComparison.Ordinal)
+            ? AgentCredentials.For(profile.Tool, null, model) ?? baseCredential
+            : baseCredential;
+    }
 
+    /// <summary>Spec 061 req 6.1, DD11: the key of the model list a route on <paramref name="profile"/> picks from.</summary>
+    public static string? ListKeyFor(UiRoutingProfile? profile, string? model) =>
+        CredentialOf(profile, model) is { } credential ? AgentModelLists.ListKeyOf(credential) : null;
+
+    /// <summary>Spec 056 req 4.6, spec 061 req 2.2: the pause text of the first paused credential of a row (its model, then its light model).</summary>
+    private string? PausedTextOf(string? profileId, string model, string lightModel)
+    {
+        var profile = ProfileOf(profileId);
+        var main = model.Length > 0 ? model : AgentToolCatalog.Auto;
+        foreach (var m in new[] { main, lightModel }.Where(m => m.Length > 0))
+        {
+            if (CredentialOf(profile, m) is { } credential && PausedCredentials.TryGetValue(credential, out var text))
+                return text;
+        }
+        return null;
+    }
+
+    private string? ListKeyOf(string? profileId) => ListKeyFor(ProfileOf(profileId), null);
+
+    private AgentModelList? ListOf(string? listKey) => listKey is null ? null : AgentModelLists.FindList(ModelLists, listKey);
+
+    private IEnumerable<(string ProfileId, string Model)> NamedModels()
+    {
         var inherited = Inherited is null
             ? []
             : new[] { Inherited.Default }.Concat(Inherited.ByTaskType?.Values ?? []).OfType<AgentRoute>();
-        return Rows.Where(r => r.UseRoute).Select(r => (r.ProfileId, r.Model, r.LightModel))
-            .Concat(inherited.Select(r => (r.ProfileId, r.Model, LightModel: r.LightModel ?? "")))
-            .Where(r => ToolOf(r.ProfileId)?.Id == tool.Id)
-            .SelectMany(r => new[] { r.Model, r.LightModel })
-            .Select(m => m.Trim())
+        foreach (var row in Rows.Where(r => r.UseRoute))
+        {
+            yield return (row.ProfileId, row.Model);
+            yield return (row.ProfileId, row.LightModel);
+        }
+        foreach (var route in inherited)
+        {
+            yield return (route.ProfileId, route.Model);
+            yield return (route.ProfileId, route.LightModel ?? "");
+            if (route.Fallback is { } fallback)
+            {
+                yield return (fallback.ProfileId, fallback.Model);
+                yield return (fallback.ProfileId, fallback.LightModel ?? "");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Req 3.1, 3.3: the models the pickers offer besides <c>auto</c>: the profile's stored list, or, when it has none,
+    /// the models the rows and the inherited table already name for profiles with the same list key (no labels).
+    /// </summary>
+    private IReadOnlyList<AgentModelEntry> EntriesFor(string? profileId)
+    {
+        var listKey = ListKeyOf(profileId);
+        if (ListOf(listKey) is { } list && AgentModelLists.HasList(list))
+            return list.Entries;
+
+        return NamedModels()
+            .Where(m => string.Equals(ListKeyOf(m.ProfileId), listKey, StringComparison.Ordinal))
+            .Select(m => m.Model.Trim())
             .Where(m => m.Length > 0 && !string.Equals(m, AgentToolCatalog.Auto, StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.Ordinal)
             .Select(m => new AgentModelEntry(m, null))
             .ToList();
     }
 
-    /// <summary>Req 4.1: the mark of a model that is not on its tool's stored list; null when listed or there is no list.</summary>
-    private string? UnlistedText(AgentTool? tool, string? model)
+    /// <summary>Req 4.1: the mark of a model that is not on its profile's stored list; null when listed or there is no list.</summary>
+    private string? UnlistedText(string? profileId, string? model)
     {
-        var list = ListOf(tool);
-        if (tool is null || AgentModelLists.IsListed(list, model?.Trim()))
+        var listKey = ListKeyOf(profileId);
+        var list = ListOf(listKey);
+        if (listKey is null || AgentModelLists.IsListed(list, model?.Trim()))
             return null;
         var updated = list!.UpdatedAt!.Value.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-        return $"Not on {tool.DisplayName}'s model list (updated {updated})";
+        return $"Not on {AgentCredentials.DisplayName(listKey)}'s model list (updated {updated})";
     }
 
-    /// <summary>Req 3.3: the tools a row uses that have no stored list yet.</summary>
-    private IEnumerable<AgentTool> ToolsWithoutAList() =>
+    /// <summary>Req 3.3: the list keys a row uses that have no stored list yet.</summary>
+    private IEnumerable<string> ListKeysWithoutAList() =>
         Rows.Where(r => r.UseRoute)
-            .Select(r => ToolOf(r.ProfileId))
-            .OfType<AgentTool>()
-            .Distinct()
-            .Where(t => !AgentModelLists.HasList(ListOf(t)));
+            .Select(r => ListKeyOf(r.ProfileId))
+            .OfType<string>()
+            .Distinct(StringComparer.Ordinal)
+            .Where(k => !AgentModelLists.HasList(ListOf(k)));
 
-    private string NoListText(AgentTool tool) => Repository
-        ? $"No model list for {tool.DisplayName} yet — update it"
-        : $"No model list for {tool.DisplayName} yet — update it under Model lists";
+    private string NoListText(string listKey) => Repository
+        ? $"No model list for {AgentCredentials.DisplayName(listKey)} yet — update it"
+        : $"No model list for {AgentCredentials.DisplayName(listKey)} yet — update it under Model lists";
 
     /// <summary>
-    /// Req 4.3, D7: a profile of another tool carries the model and light model over to that tool's spelling when its
-    /// list has exactly one match; otherwise they stay (and are marked). Then the efforts the new tool does not take
-    /// are reset.
+    /// Spec 061 D14, S8: a profile change carries a model over to the new list when one entry matches (spec 058 req
+    /// 4.3), resets it when the new list exists and does not name it, and keeps it without a list. Then the efforts
+    /// the new tool does not take are reset.
     /// </summary>
     private void OnProfileChanged(RouteRow row, string? profileId)
     {
+        var oldProfileId = row.ProfileId;
         var oldTool = ToolOf(row.ProfileId);
         row.ProfileId = profileId ?? "";
         var newTool = ToolOf(row.ProfileId);
         var toolChanged = newTool is not null && newTool.Id != oldTool?.Id;
-        if (toolChanged)
-        {
-            var list = ListOf(newTool);
-            row.Model = AgentModelLists.CarryOver(row.Model, list) ?? row.Model;
-            if (row.LightModel.Length > 0)
-                row.LightModel = AgentModelLists.CarryOver(row.LightModel, list) ?? row.LightModel;
-        }
-
+        (row.Model, row.LightModel) = ModelsAfterProfileChange(oldProfileId, row.ProfileId, row.Model, row.LightModel);
         ResetEfforts(row, toolChanged);
+    }
+
+    /// <summary>
+    /// Spec 061 D14, review S8: a model after its row's profile changed to another list: the one entry that matches it
+    /// (spec 058 req 4.3), else <paramref name="reset"/> when the new list exists and does not name it; without a list
+    /// the model stays.
+    /// </summary>
+    private static string ModelForNewList(string model, AgentModelList? list, string reset)
+    {
+        if (AgentModelLists.CarryOver(model, list) is { } carried)
+            return carried;
+        return AgentModelLists.HasList(list) && !AgentModelLists.IsListed(list, model.Trim()) ? reset : model;
+    }
+
+    /// <summary>Spec 061 D14: the model and light model a row keeps when its profile changes; only a change of list key resets.</summary>
+    private (string Model, string LightModel) ModelsAfterProfileChange(string oldProfileId, string newProfileId, string model, string lightModel)
+    {
+        var newListKey = ListKeyOf(newProfileId);
+        if (newListKey is null || string.Equals(newListKey, ListKeyOf(oldProfileId), StringComparison.Ordinal))
+            return (model, lightModel);
+        var list = ListOf(newListKey);
+        return (ModelForNewList(model, list, AgentToolCatalog.Auto), lightModel.Length > 0 ? ModelForNewList(lightModel, list, "") : lightModel);
     }
 
     /// <summary>Req 4.2: the save confirmation, e.g. "1 model is not on their tool's list: Default: x (Claude Code). Save anyway?".</summary>
     public static string ConfirmText(IReadOnlyList<UnlistedModel> unlisted)
     {
         ArgumentNullException.ThrowIfNull(unlisted);
-        var rows = string.Join(", ", unlisted.Select(u => $"{u.Row}: {u.Model} ({AgentToolCatalog.Find(u.Tool)?.DisplayName ?? u.Tool})"));
+        var rows = string.Join(", ", unlisted.Select(u => $"{u.Row}: {u.Model} ({AgentToolCatalog.Find(u.Tool)?.DisplayName ?? AgentCredentials.DisplayName(u.Tool)})"));
         var subject = unlisted.Count == 1 ? "1 model is" : $"{unlisted.Count} models are";
         return $"{subject} not on their tool's list: {rows}. Save anyway?";
     }
@@ -144,15 +209,15 @@ public partial class RouteTable
     }
 
     /// <summary>
-    /// Req 4.2, DD8: the models and light models of <paramref name="rows"/> that are not on their tool's stored list,
+    /// Req 4.2, DD8: the models and light models of <paramref name="rows"/> that are not on their profile's stored list,
     /// for the save confirmation.
     /// </summary>
     public static IReadOnlyList<UnlistedModel> Unlisted(
         IEnumerable<RouteRow> rows, IReadOnlyList<UiRoutingProfile> profiles, IReadOnlyList<AgentModelList> lists)
     {
         ArgumentNullException.ThrowIfNull(profiles);
-        var toolByProfile = profiles.ToDictionary(p => p.Id, p => AgentToolCatalog.Find(p.Tool)?.Id, StringComparer.Ordinal);
-        return AgentModelLists.Unlisted(RouteRow.ToRouting(rows), id => toolByProfile.GetValueOrDefault(id), lists);
+        var byId = profiles.ToDictionary(p => p.Id, StringComparer.Ordinal);
+        return AgentModelLists.Unlisted(RouteRow.ToRouting(rows), id => ListKeyFor(byId.GetValueOrDefault(id), null), lists);
     }
 
     /// <summary>
@@ -160,9 +225,9 @@ public partial class RouteTable
     /// the variants of the model's list entry. A <paramref name="current"/> effort that is not among them is kept as an
     /// extra option, so a saved table always renders (a Custom model, an older list).
     /// </summary>
-    private IReadOnlyList<string> EffortsFor(AgentTool? tool, string? model, string current)
+    private IReadOnlyList<string> EffortsFor(AgentTool? tool, string? profileId, string? model, string current)
     {
-        var efforts = tool is null ? AgentToolCatalog.AllEfforts : AgentToolCatalog.EffortsFor(tool, ListOf(tool), model);
+        var efforts = tool is null ? AgentToolCatalog.AllEfforts : AgentToolCatalog.EffortsFor(tool, ListOf(ListKeyOf(profileId)), model);
         return current.Length == 0 || efforts.Contains(current, StringComparer.Ordinal) ? efforts : [.. efforts, current];
     }
 
@@ -175,20 +240,26 @@ public partial class RouteTable
     /// reset when the tool changed (<paramref name="toolChanged"/>), so a table edited before the first update keeps
     /// its variants.
     /// </summary>
-    private void ResetEfforts(RouteRow row, bool toolChanged)
+    private (string Effort, string LightEffort) KeptEfforts(
+        string profileId, bool toolChanged, string model, string effort, string lightModel, string lightEffort)
     {
-        if (ToolOf(row.ProfileId) is not { } tool)
-            return;
-        var perModel = tool.EffortsPerModel && (toolChanged || AgentModelLists.HasList(ListOf(tool)));
-        bool Takes(string model, string effort) => perModel
-            ? AgentToolCatalog.EffortsFor(tool, ListOf(tool), model).Contains(effort, StringComparer.Ordinal)
-            : AgentToolCatalog.AcceptsEffort(tool, effort);
+        if (ToolOf(profileId) is not { } tool)
+            return (effort, lightEffort);
+        var list = ListOf(ListKeyOf(profileId));
+        var perModel = tool.EffortsPerModel && (toolChanged || AgentModelLists.HasList(list));
+        bool Takes(string m, string e) => perModel
+            ? AgentToolCatalog.EffortsFor(tool, list, m).Contains(e, StringComparer.Ordinal)
+            : AgentToolCatalog.AcceptsEffort(tool, e);
 
-        if (!Takes(row.Model, row.Effort))
-            row.Effort = AgentToolCatalog.Auto;
-        if (row.LightEffort.Length > 0 && !Takes(LightModelOf(row), row.LightEffort))
-            row.LightEffort = "";
+        if (!Takes(model, effort))
+            effort = AgentToolCatalog.Auto;
+        if (lightEffort.Length > 0 && !Takes(lightModel.Length > 0 ? lightModel : model, lightEffort))
+            lightEffort = "";
+        return (effort, lightEffort);
     }
+
+    private void ResetEfforts(RouteRow row, bool toolChanged) =>
+        (row.Effort, row.LightEffort) = KeptEfforts(row.ProfileId, toolChanged, row.Model, row.Effort, row.LightModel, row.LightEffort);
 
     /// <summary>After a model change: an OpenCode variant the new model does not name is reset.</summary>
     private void AfterModelChanged(RouteRow row) => ResetEfforts(row, toolChanged: false);
