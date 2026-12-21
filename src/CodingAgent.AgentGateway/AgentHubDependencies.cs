@@ -24,4 +24,5 @@ public sealed record AgentHubDependencies(
     IAgentOrphanRecoveryService OrphanRecoveryService,
     IHubContext<UiHub> UiContext,
     IHubTriageOperations? TriageOps = null,
-    ICredentialUsageObserver? UsageObserver = null);
+    ICredentialUsageObserver? UsageObserver = null,
+    IInRunFallbackHandler? InRunFallbacks = null);

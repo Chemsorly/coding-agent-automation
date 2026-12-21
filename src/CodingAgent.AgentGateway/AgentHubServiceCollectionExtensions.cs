@@ -88,7 +88,8 @@ public static class AgentHubServiceCollectionExtensions
             sp.GetRequiredService<IAgentOrphanRecoveryService>(),
             sp.GetRequiredService<Microsoft.AspNetCore.SignalR.IHubContext<UiHub>>(),
             sp.GetService<IHubTriageOperations>(),
-            sp.GetService<ICredentialUsageObserver>()));
+            sp.GetService<ICredentialUsageObserver>(),
+            sp.GetService<IInRunFallbackHandler>()));
 
         return services;
     }
