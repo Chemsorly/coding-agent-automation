@@ -18,8 +18,7 @@ internal sealed class AgentCapacityReader(
     DispatchServiceOptions options,
     AgentCapacityStore capacity,
     Serilog.ILogger log,
-    IAgentProfileStore? profiles = null,
-    CredentialPauseStore? pauses = null)
+    CredentialPageSources? credentials = null)
 {
     private sealed record Snapshot(
         AgentCapacityLimits Ui,
@@ -81,25 +80,29 @@ internal sealed class AgentCapacityReader(
     }
 
     /// <summary>
-    /// Spec 056 req 4.6: per job template, the pause text of the credentials its profiles use that are paused (a Claude
-    /// template can carry both Claude credentials). Empty when no store is wired or nothing is paused.
+    /// Spec 056 req 4.6: per job template, the pause texts of the credentials its profiles use, through their own
+    /// settings or any route (spec 061 S17); a Claude template can carry both Claude credentials. Empty when no store
+    /// is wired or nothing is paused.
     /// </summary>
     private async Task<IReadOnlyDictionary<string, string>> PausedTextByTemplateAsync(
         IReadOnlyDictionary<string, string> toolsByKey, CancellationToken ct)
     {
-        if (profiles is null || pauses is null)
+        if (credentials is null)
             return new Dictionary<string, string>();
-        var active = (await pauses.LoadAllAsync(ct)).ToDictionary(p => p.Credential, StringComparer.Ordinal);
+        var active = (await credentials.Pauses.LoadAllAsync(ct)).ToDictionary(p => p.Credential, StringComparer.Ordinal);
         if (active.Count == 0)
             return new Dictionary<string, string>();
 
-        return (await profiles.LoadAgentProfilesAsync(ct))
-            .Select(p => (Key: JobTemplateStore.NormalizeLabels(p.JobTemplateKey()), Credential: AgentCredentials.For(p, toolsByKey)))
-            .Where(x => x.Credential is not null && active.ContainsKey(x.Credential))
+        var profiles = await credentials.Profiles.LoadAgentProfilesAsync(ct);
+        var routing = await credentials.Routing.LoadAsync(ct) ?? AgentRouting.Empty;
+        var templates = await credentials.Projects.LoadAllTemplatesAsync(ct);
+        return AgentCredentialUses.Of(routing, templates, profiles, toolsByKey)
+            .Select(u => (Key: JobTemplateStore.NormalizeLabels(u.Profile.JobTemplateKey()), u.Credential))
+            .Where(x => active.ContainsKey(x.Credential))
             .GroupBy(x => x.Key, StringComparer.Ordinal)
             .ToDictionary(
                 g => g.Key,
-                g => string.Join("; ", g.Select(x => x.Credential!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
+                g => string.Join("; ", g.Select(x => x.Credential).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
                     .Select(c => HoldTexts.CredentialPaused(active[c]))),
                 StringComparer.Ordinal);
     }

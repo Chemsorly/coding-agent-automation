@@ -161,11 +161,39 @@ public sealed class AgentRoutingSettingsEndpointTests : IClassFixture<AgentRouti
 
         page!.Routing.Should().BeEquivalentTo(routing);
         page.Profiles.Should().Contain(new UiRoutingProfile(
-            ClaudeProfileId, "Claude agent", JobTemplateProviderType.Claude, AgentRoutingSettingsFactory.ClaudeTemplate));
+            ClaudeProfileId, "Claude agent", JobTemplateProviderType.Claude, AgentRoutingSettingsFactory.ClaudeTemplate)
+        {
+            BaseCredential = AgentCredentials.ClaudeSubscription,
+        });
         page.Profiles.Should().Contain(new UiRoutingProfile(
-            SpareProfileId, "Spare agent", JobTemplateProviderType.Kiro, AgentRoutingSettingsFactory.KiroTemplate));
+            SpareProfileId, "Spare agent", JobTemplateProviderType.Kiro, AgentRoutingSettingsFactory.KiroTemplate)
+        {
+            BaseCredential = AgentCredentials.Kiro,
+        });
         page.JobTemplates.Should().Contain(new UiJobTemplate(AgentRoutingSettingsFactory.KiroTemplate, JobTemplateProviderType.Kiro))
             .And.Contain(new UiJobTemplate(AgentRoutingSettingsFactory.TemplateWithoutTool, ""));
+    }
+
+    [Fact]
+    public async Task GetRouting_ReturnsThePausedCredentials_AndEachProfilesBaseCredential_Spec061DD10()
+    {
+        await SeedAsync();
+        var pauses = _factory.Services.GetRequiredService<CredentialPauseStore>();
+        try
+        {
+            await pauses.PauseAsync(new AgentCredentialPause(
+                "opencode:commandcode", CredentialPauseReasons.Manual, CredentialPauseSources.Manual,
+                DateTimeOffset.UtcNow, null, "", PausedBy: "alice"), Ct);
+
+            var page = await Admin.GetFromJsonAsync<UiAgentRoutingPage>(RoutingUrl, Json);
+
+            page!.PausedCredentials["opencode:commandcode"].Should().StartWith("OpenCode · commandcode paused");
+            page.Profiles.Single(p => p.Id == OpenCodeProfileId).BaseCredential.Should().Be(AgentCredentials.Opencode);
+        }
+        finally
+        {
+            await pauses.ResumeAsync("opencode:commandcode", "test", Ct);
+        }
     }
 
     [Fact]

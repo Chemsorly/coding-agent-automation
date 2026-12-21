@@ -2,6 +2,7 @@ using CodingAgent.Api.Dispatch;
 using CodingAgent.AgentGateway;
 using CodingAgent.Contracts;
 using CodingAgent.Infrastructure.Persistence;
+using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Orchestration.Registry;
 using CodingAgent.Pipeline.Interfaces;
@@ -61,11 +62,14 @@ public static class AgentEndpoints
     /// Scheduler leader's <c>pipeline.agent_credential.paused</c> gauge.
     /// </summary>
     internal static async Task<Ok<IReadOnlyList<AgentCredentialStatus>>> GetAgentCredentials(
-        CodingAgent.Infrastructure.Persistence.Services.CredentialPauseStore pauses,
+        CredentialPauseStore pauses,
         IAgentProfileStore profiles,
+        AgentRoutingStore routing,
+        IProjectStore projects,
         JobTemplateStore templates,
         CancellationToken ct) =>
-        TypedResults.Ok(await Ui.AgentCredentialViews.ReadStatusAsync(pauses, profiles, templates, ct));
+        TypedResults.Ok(await Ui.AgentCredentialViews.ReadStatusAsync(
+            new Dispatch.CredentialPageSources(pauses, profiles, routing, projects, templates), ct));
 
     // ── GET /api/agents/credential-pool ──────────────────────────────────────
 

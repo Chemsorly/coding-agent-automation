@@ -1,3 +1,4 @@
+using CodingAgent.Api.Dispatch;
 using CodingAgent.Contracts.Ui;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Services;
@@ -30,14 +31,16 @@ internal static class UiCredentialEndpoints
     }
 
     /// <summary>
-    /// GET /api/ui/agent-credentials — every credential a profile uses, plus any paused one, with its pause, the items
-    /// held for it, the profiles that use it and its last usage readings; plus the usage thresholds.
+    /// GET /api/ui/agent-credentials — every credential a profile or a route uses (spec 061: OpenCode backends and
+    /// fallbacks included), plus any paused one, with its pause, the items held for it, the profiles that use it and its
+    /// last usage readings; plus the usage thresholds.
     /// </summary>
-    internal static async Task<IResult> GetCredentials(
-        CredentialPauseStore pauses, IAgentProfileStore profiles, JobTemplateStore templates,
-        IDbContextFactory<PipelineDbContext> dbFactory, CredentialUsageStore usage,
-        [AsParameters] CredentialRoutingSources routing, CancellationToken ct) =>
-        TypedResults.Ok(await AgentCredentialViews.ReadPageAsync(pauses, profiles, templates, dbFactory, ct, usage, routing));
+    internal static async Task<IResult> GetCredentials( // NOSONAR S107 — minimal API handler; the parameters are bound by the framework
+        CredentialPauseStore pauses, IAgentProfileStore profiles, AgentRoutingStore routing, IProjectStore projects,
+        JobTemplateStore templates, IDbContextFactory<PipelineDbContext> dbFactory, CredentialUsageStore usage,
+        CancellationToken ct) =>
+        TypedResults.Ok(await AgentCredentialViews.ReadPageAsync(
+            new CredentialPageSources(pauses, profiles, routing, projects, templates), dbFactory, ct, usage));
 
     /// <summary>
     /// PUT /api/ui/agent-credentials/usage-thresholds — replaces the usage thresholds of the Claude subscription (admin).
@@ -69,14 +72,14 @@ internal static class UiCredentialEndpoints
     }
 
     /// <summary>
-    /// POST /api/ui/agent-credentials/{credential}/pause — pauses it by hand (replaces any pause). 404 for an unknown
-    /// credential; 400 for an end time in the past or a note over 200 characters.
+    /// POST /api/ui/agent-credentials/{credential}/pause — pauses it by hand (replaces any pause). 404 for a credential
+    /// that is not valid (AgentCredentials.IsValid); 400 for an end time in the past or a note over 200 characters.
     /// </summary>
     internal static async Task<IResult> Pause(
         string credential, [FromBody] UiCredentialPauseRequest? request, CredentialPauseStore pauses, IUserAccess access,
         TimeProvider time, CancellationToken ct)
     {
-        if (!AgentCredentials.IsKnown(credential))
+        if (!AgentCredentials.IsValid(credential))
             return UnknownCredential(credential);
 
         var now = time.GetUtcNow();
@@ -97,14 +100,14 @@ internal static class UiCredentialEndpoints
     }
 
     /// <summary>
-    /// POST /api/ui/agent-credentials/{credential}/resume — 204 also when it was not paused; 404 when unknown. The windows
-    /// of the Claude subscription at or over their usage threshold are let through until they reset, so the resume
-    /// sticks.
+    /// POST /api/ui/agent-credentials/{credential}/resume — 204 also when it was not paused; 404 for a credential that is
+    /// not valid (AgentCredentials.IsValid). The windows of the Claude subscription at or over their usage threshold are
+    /// let through until they reset, so the resume sticks.
     /// </summary>
     internal static async Task<IResult> Resume(
         string credential, Dispatch.CredentialUsageMonitor monitor, IUserAccess access, CancellationToken ct)
     {
-        if (!AgentCredentials.IsKnown(credential))
+        if (!AgentCredentials.IsValid(credential))
             return UnknownCredential(credential);
 
         await monitor.ResumeAsync(credential, UserName(access), ct);
@@ -120,39 +123,51 @@ internal static class UiCredentialEndpoints
 /// <summary>Spec 056: the views of the credentials and their pauses, shared by the UI and the Scheduler endpoint.</summary>
 internal static class AgentCredentialViews
 {
-    /// <summary>The credentials page: every credential in use plus any paused one, in the order of <see cref="AgentCredentials.All"/>.</summary>
+    /// <summary>The credentials page: every credential a profile or a route uses plus any paused one; the four fixed credentials first, then OpenCode backends by name.</summary>
     internal static async Task<UiAgentCredentialsPage> ReadPageAsync(
-        CredentialPauseStore pauses, IAgentProfileStore profileStore, JobTemplateStore templates,
-        IDbContextFactory<PipelineDbContext>? dbFactory, CancellationToken ct, CredentialUsageStore? usage = null,
-        CredentialRoutingSources? routing = null)
+        CredentialPageSources sources, IDbContextFactory<PipelineDbContext>? dbFactory, CancellationToken ct,
+        CredentialUsageStore? usage = null)
     {
-        var profiles = await profileStore.LoadAgentProfilesAsync(ct);
+        var profiles = await sources.Profiles.LoadAgentProfilesAsync(ct);
+        var routing = await sources.Routing.LoadAsync(ct) ?? AgentRouting.Empty;
+        var templates = await sources.Projects.LoadAllTemplatesAsync(ct);
+        var tools = sources.Templates.ToolsByKey();
         var (heldByCredential, heldByReason) = await HeldCountsAsync(dbFactory, ct);
-        var tools = templates.ToolsByKey();
-        var active = (await pauses.LoadAllAsync(ct)).ToDictionary(p => p.Credential, StringComparer.Ordinal);
-        var inUse = AgentCredentials.InUse(profiles, tools);
+        var active = (await sources.Pauses.LoadAllAsync(ct)).ToDictionary(p => p.Credential, StringComparer.Ordinal);
+        var uses = AgentCredentialUses.Of(routing, templates, profiles, tools);
         var thresholds = usage is null ? null : await usage.LoadThresholdsAsync(ct);
         var readings = usage is null ? null : await usage.LoadAsync(AgentCredentials.ClaudeSubscription, ct);
-        var routed = routing is null ? null : await RoutedCredentialsAsync(routing, profiles, tools, ct);
+        var routed = RoutedCredentials(routing, templates, profiles, tools);
 
-        var rows = AgentCredentials.All
-            .Where(c => inUse.Contains(c) || active.ContainsKey(c))
-            .Select(c => ToRow(c, active.GetValueOrDefault(c), profiles, tools, heldByCredential.GetValueOrDefault(c))
+        var rows = uses.Select(u => u.Credential)
+            .Concat(active.Keys)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(Rank)
+            .ThenBy(c => c, StringComparer.Ordinal)
+            .Select(c => ToRow(c, active.GetValueOrDefault(c), uses, heldByCredential.GetValueOrDefault(c))
                 with
                 {
                     Usage = c == AgentCredentials.ClaudeSubscription ? UsageRows(readings, thresholds) : null,
-                    Routed = routed?.Contains(c) == true,
+                    Routed = routed.Contains(c),
                 })
             .ToList();
         return new UiAgentCredentialsPage(rows, heldByReason, thresholds);
     }
 
-    private static async Task<IReadOnlySet<string>> RoutedCredentialsAsync(
-        CredentialRoutingSources routing, IReadOnlyList<AgentProfile> profiles,
-        IReadOnlyDictionary<string, string> tools, CancellationToken ct)
+    private static int Rank(string credential)
     {
-        var table = await routing.Routing.LoadAsync(ct) ?? AgentRouting.Empty;
-        var templates = await routing.Projects.LoadAllTemplatesAsync(ct);
+        for (var i = 0; i < AgentCredentials.All.Count; i++)
+        {
+            if (string.Equals(AgentCredentials.All[i], credential, StringComparison.Ordinal))
+                return i;
+        }
+        return AgentCredentials.All.Count;
+    }
+
+    private static IReadOnlySet<string> RoutedCredentials(
+        AgentRouting table, IReadOnlyList<PipelineJobTemplate> templates, IReadOnlyList<AgentProfile> profiles,
+        IReadOnlyDictionary<string, string> tools)
+    {
         var routed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var taskType in AgentRouteLabels.TaskTypes)
         {
@@ -183,9 +198,9 @@ internal static class AgentCredentialViews
 
     /// <summary>The paused state of every credential in use plus any paused one (<c>GET /api/agents/credentials</c>).</summary>
     internal static async Task<IReadOnlyList<AgentCredentialStatus>> ReadStatusAsync(
-        CredentialPauseStore pauses, IAgentProfileStore profileStore, JobTemplateStore templates, CancellationToken ct)
+        CredentialPageSources sources, CancellationToken ct)
     {
-        var page = await ReadPageAsync(pauses, profileStore, templates, dbFactory: null, ct);
+        var page = await ReadPageAsync(sources, dbFactory: null, ct);
         return page.Credentials.Select(c => new AgentCredentialStatus(c.Credential, c.Paused)).ToList();
     }
 
@@ -217,12 +232,12 @@ internal static class AgentCredentialViews
     }
 
     private static UiAgentCredential ToRow(
-        string credential, AgentCredentialPause? pause, IReadOnlyList<AgentProfile> profiles,
-        IReadOnlyDictionary<string, string> tools, int heldItems)
+        string credential, AgentCredentialPause? pause, IReadOnlyList<AgentCredentialUse> uses, int heldItems)
     {
-        var names = profiles
-            .Where(p => AgentCredentials.For(p, tools) == credential)
-            .Select(p => p.DisplayName)
+        var names = uses
+            .Where(u => u.Credential == credential)
+            .Select(u => u.Profile.DisplayName)
+            .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.OrdinalIgnoreCase)
             .ToList();
         return new UiAgentCredential(
@@ -240,6 +255,3 @@ internal static class AgentCredentialViews
             names);
     }
 }
-
-/// <summary>The stores the credentials page resolves its routed credentials from.</summary>
-internal sealed record CredentialRoutingSources(AgentRoutingStore Routing, IProjectStore Projects);
