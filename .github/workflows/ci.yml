@@ -50,6 +50,7 @@ jobs:
           reports: TestResults/**/coverage.cobertura.xml
           targetdir: CoverageReport
           reporttypes: MarkdownAssembliesSummary
+          title: Unit tests
         if: ${{ always() && hashFiles('TestResults/**/coverage.cobertura.xml') != '' }}
 
       - name: Post coverage to PR
@@ -113,6 +114,7 @@ jobs:
           reports: TestResults/**/coverage.cobertura.xml
           targetdir: CoverageReport
           reporttypes: MarkdownAssembliesSummary
+          title: Migration integrity tests
         if: ${{ always() && hashFiles('TestResults/**/coverage.cobertura.xml') != '' }}
 
       - name: Post coverage to PR
@@ -160,6 +162,7 @@ jobs:
           reports: TestResults/**/coverage.cobertura.xml
           targetdir: CoverageReport
           reporttypes: MarkdownAssembliesSummary
+          title: IAM tests
         if: ${{ always() && hashFiles('TestResults/**/coverage.cobertura.xml') != '' }}
 
       - name: Post coverage to PR
