@@ -293,6 +293,11 @@ public sealed class ChatServiceTests
             [new AgentModelEntry(Flash, "DeepSeek V4.1 Flash", ["low", "high", "max"]), new AgentModelEntry(Kimi, null)],
             "caa-models-2", Now, CancellationToken.None);
 
+    private Task PauseOpenCodeAsync(string credential) =>
+        _pauses.PauseAsync(new AgentCredentialPause(
+            credential, CredentialPauseReasons.Manual, CredentialPauseSources.Manual, Now, null, "", PausedBy: "alice"),
+            CancellationToken.None);
+
     [Fact]
     public async Task Options_OpenCode_OfferEachListedModelsVariants()
     {
@@ -440,6 +445,89 @@ public sealed class ChatServiceTests
 
         options.Profiles.Single(p => p.Id == ProfileId).PausedText.Should().Be(KiroPausedText);
         options.Profiles.Single(p => p.Id == "opencode").PausedText.Should().BeNull();
+    }
+
+    // Spec 061 req 2.1: the chat check uses the chat model's OpenCode backend credential.
+    [Fact]
+    public async Task Start_AnOpenCodeModelOnAPausedBackend_Answers409_Spec061Req2_1()
+    {
+        UseProfiles(Profile("opencode", "java,opencode"));
+        await UseRoutingAsync(AgentRoutingTestData.Routing("opencode", Flash, "max"));
+        await StoreOpenCodeListAsync();
+        await PauseOpenCodeAsync("opencode:opencode-go");
+
+        var act = () => StartAsync("opencode", model: Flash, effort: "max");
+
+        var error = await act.Should().ThrowAsync<ChatRequestException>();
+        error.Which.StatusCode.Should().Be(StatusCodes.Status409Conflict);
+        error.Which.Message.Should().Be("OpenCode · opencode-go paused — paused by alice, since 2026-11-02 06:26 UTC");
+        _dispatcher.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task Start_AnOpenCodeModelOnAnotherBackend_Launches_WhileOneBackendIsPaused_Spec061Req2_1()
+    {
+        UseProfiles(Profile("opencode", "java,opencode"));
+        await UseRoutingAsync(AgentRoutingTestData.Routing("opencode", Flash, "max"));
+        await StoreOpenCodeListAsync();
+        await PauseOpenCodeAsync("opencode:commandcode");
+
+        var session = await StartAsync("opencode", model: Flash, effort: "max");
+
+        session.AgentId.Should().Be(AgentId);
+    }
+
+    [Fact]
+    public async Task Options_AnOpenCodeProfile_ShowsThePauseOfABackendItsRouteUses_Spec061DD2()
+    {
+        UseProfiles(Profile("opencode", "java,opencode"));
+        await UseRoutingAsync(AgentRoutingTestData.Routing("opencode", Flash, "max"));
+        await StoreOpenCodeListAsync();
+        await PauseOpenCodeAsync("opencode:opencode-go");
+
+        var options = await _sut.GetOptionsAsync([], CancellationToken.None);
+
+        options.Profiles.Single(p => p.Id == "opencode").PausedText.Should()
+            .Be("OpenCode · opencode-go paused — paused by alice, since 2026-11-02 06:26 UTC");
+    }
+
+    [Fact]
+    public async Task Options_AProfileWithTwoPausedCredentials_ShowsBothTextsInCredentialOrder_Spec061DD2()
+    {
+        UseProfiles(Profile("opencode", "java,opencode"));
+        await UseRoutingAsync(AgentRoutingTestData.Routing("opencode", Flash, "max"));
+        await StoreOpenCodeListAsync();
+        await PauseOpenCodeAsync(AgentCredentials.Opencode);
+        await PauseOpenCodeAsync("opencode:opencode-go");
+
+        var options = await _sut.GetOptionsAsync([], CancellationToken.None);
+
+        options.Profiles.Single(p => p.Id == "opencode").PausedText.Should().Be(
+            "OpenCode paused — paused by alice, since 2026-11-02 06:26 UTC; "
+            + "OpenCode · opencode-go paused — paused by alice, since 2026-11-02 06:26 UTC");
+    }
+
+    // Spec 061 DD7: a fallback route that names the profile offers its model in the chat.
+    [Fact]
+    public async Task Options_OfferTheModelOfAFallbackRouteThatNamesTheProfile_Spec061DD7()
+    {
+        UseProfiles(Profile(ProfileId, "dotnet,kiro"), Profile("claude", "claude,dotnet"));
+        await UseRoutingAsync(new RoutingTable
+        {
+            Default = new AgentRoute(ProfileId, DefaultModel, "high", Fallback: new AgentRoute("claude", "claude-haiku-5-5", "auto")),
+            FallbackEnabled = true,
+        });
+
+        var on = (await _sut.GetOptionsAsync([], CancellationToken.None)).Profiles.Single(p => p.Id == "claude");
+        on.Models.Should().Contain("claude-haiku-5-5");
+
+        await UseRoutingAsync(new RoutingTable
+        {
+            Default = new AgentRoute(ProfileId, DefaultModel, "high", Fallback: new AgentRoute("claude", "claude-haiku-5-5", "auto")),
+            FallbackEnabled = false,
+        });
+        var off = (await _sut.GetOptionsAsync([], CancellationToken.None)).Profiles.Single(p => p.Id == "claude");
+        off.Models.Should().NotContain("claude-haiku-5-5");
     }
 
     [Fact]

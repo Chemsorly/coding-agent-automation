@@ -57,4 +57,8 @@ public sealed record UiResolvedRoute(
     AgentRouteSource? Source,
     string? JobTemplateKey,
     string? Problem,
-    string? CredentialPausedText = null);
+    string? CredentialPausedText = null)
+{
+    /// <summary>Spec 061: "Fallback: {profile} · {model} · {effort}" when fallback routes are on and the row's fallback resolves; null otherwise.</summary>
+    public string? FallbackText { get; init; }
+}

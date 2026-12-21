@@ -114,14 +114,16 @@ public enum DispatchPendingResult
 /// <summary>
 /// Spec 056 DD9: the outcome of <c>POST /api/work-items/{id}/dispatch</c> with what the API resolved: the hold reason, and
 /// the job template key and credential the item resolved to. The Scheduler stops the template (<c>concurrency_limit</c>,
-/// <c>pvc_unavailable</c>) or the credential (<c>credential_paused</c>) for the cycle. An API of an earlier release sends
-/// no template or credential.
+/// <c>pvc_unavailable</c>) or the credential (<c>credential_paused</c>) for the cycle. Spec 061 DD5: and the fallback
+/// credential of the item's row, so the Scheduler stops the pair. An API of an earlier release sends no template or
+/// credential.
 /// </summary>
 public readonly record struct DispatchPendingOutcome(
     DispatchPendingResult Result,
     string? Reason = null,
     string? TemplateKey = null,
-    string? Credential = null)
+    string? Credential = null,
+    string? FallbackCredential = null)
 {
     /// <summary>An outcome without reason, template or credential.</summary>
     public static implicit operator DispatchPendingOutcome(DispatchPendingResult result) => new(result);

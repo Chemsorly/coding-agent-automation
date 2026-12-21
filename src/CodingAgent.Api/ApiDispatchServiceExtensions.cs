@@ -200,8 +200,12 @@ public static class ApiDispatchServiceExtensions
             sp.GetRequiredService<DispatchServiceOptions>(),
             sp.GetRequiredService<AgentCapacityStore>(),
             Log.Logger,
-            sp.GetRequiredService<IAgentProfileStore>(),
-            sp.GetRequiredService<CredentialPauseStore>()));
+            new CodingAgent.Api.Dispatch.CredentialPageSources(
+                sp.GetRequiredService<CredentialPauseStore>(),
+                sp.GetRequiredService<IAgentProfileStore>(),
+                sp.GetRequiredService<AgentRoutingStore>(),
+                sp.GetRequiredService<IProjectStore>(),
+                sp.GetRequiredService<JobTemplateStore>())));
 
         // ── DispatchWorkItemService (issue #2743) ─────────────────────────────────────────────
         // The dispatch of a Pending item (DispatchPendingWorkItem): the agent start gate and the lifecycle.

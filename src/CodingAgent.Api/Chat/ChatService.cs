@@ -9,6 +9,7 @@ using CodingAgent.Orchestration.Registry;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 using CodingAgent.Pipeline.Telemetry;
 using Microsoft.AspNetCore.SignalR;
 
@@ -41,9 +42,10 @@ internal sealed class ChatService( // NOSONAR S107 — DI primary constructor; e
     AgentModelListStore? modelLists = null)
 {
     /// <summary>
-    /// The profiles a chat can be launched for (spec 053 req 6.1, 6.5): with a job template that exists and has a tool. Each
-    /// with the models a chat may use, the preselection and, when its credential is paused, the pause text (spec 056 DD15:
-    /// the profile stays offered; the launch answers 409 with the same text).
+    /// The profiles a chat can be launched for (spec 053 req 6.1, 6.5): with a job template that exists and has a tool.
+    /// Each with the models a chat may use, the preselection and, when a credential the profile uses (its own, or one of
+    /// a route that names it) is paused, the pause text (spec 056 DD15: the profile stays offered; the launch answers
+    /// 409 with the same text).
     /// </summary>
     /// <param name="chatTemplates">The templates whose repository rows count: the chat project's, or the readable ones.</param>
     public async Task<UiChatOptions> GetOptionsAsync(IReadOnlyList<PipelineJobTemplate> chatTemplates, CancellationToken ct)
@@ -52,7 +54,9 @@ internal sealed class ChatService( // NOSONAR S107 — DI primary constructor; e
         var toolsByKey = templates.ToolsByKey();
         var paused = await ActivePausesAsync(ct);
         var lists = await ModelListsAsync(ct);
-        var chatProfiles = (await profiles.LoadAgentProfilesAsync(ct))
+        var allProfiles = await profiles.LoadAgentProfilesAsync(ct);
+        var uses = AgentCredentialUses.Of(table, chatTemplates, allProfiles, toolsByKey);
+        var chatProfiles = allProfiles
             .Select(p => (Profile: p, Tool: LaunchableTool(p, toolsByKey)))
             .Where(x => x.Tool is not null)
             .OrderBy(x => x.Profile.DisplayName, StringComparer.OrdinalIgnoreCase)
@@ -66,7 +70,7 @@ internal sealed class ChatService( // NOSONAR S107 — DI primary constructor; e
                     models,
                     [AgentToolCatalog.Auto, .. x.Tool.Efforts],
                     defaultModel, defaultEffort,
-                    PausedTextOf(AgentCredentials.For(x.Profile, toolsByKey), paused),
+                    PausedTextOf(uses.Where(u => string.Equals(u.Profile.Id, x.Profile.Id, StringComparison.Ordinal)).Select(u => u.Credential), paused),
                     ModelEffortsFor(x.Tool, list, models));
             })
             .ToList();
@@ -76,8 +80,8 @@ internal sealed class ChatService( // NOSONAR S107 — DI primary constructor; e
     /// <summary>
     /// Spec 053 req 6.2: the models a chat on <paramref name="profile"/> may use: <c>auto</c>, every model a global row or
     /// a repository row of <paramref name="chatTemplates"/> names for it, and the entries of the tool's stored model list
-    /// (spec 058 req 5.1, D9; it replaced the built-in Claude list).
-    /// No free text reaches the CLI (D13).
+    /// (spec 058 req 5.1, D9; it replaced the built-in Claude list). A fallback route that names the profile counts
+    /// (spec 061 DD7). No free text reaches the CLI (D13).
     /// </summary>
     internal static IReadOnlyList<string> ModelsFor(
         AgentProfile profile, AgentTool tool, AgentRouting routing, IReadOnlyList<PipelineJobTemplate> chatTemplates,
@@ -87,6 +91,9 @@ internal sealed class ChatService( // NOSONAR S107 — DI primary constructor; e
             .Concat(routing.ByTaskType?.Values ?? [])
             .Concat(chatTemplates.SelectMany(t => t.AgentRoutes?.Values ?? []));
         var routeModels = routes
+            .OfType<AgentRoute>()
+            .Select(r => AgentRouteSwitches.Effective(r, routing))
+            .SelectMany(r => new[] { r, r.Fallback })
             .Where(r => r is not null && string.Equals(r.ProfileId, profile.Id, StringComparison.Ordinal))
             .Select(r => r!.Model);
         return new[] { AgentToolCatalog.Auto }
@@ -149,16 +156,28 @@ internal sealed class ChatService( // NOSONAR S107 — DI primary constructor; e
             ? new Dictionary<string, AgentCredentialPause>()
             : (await pauses.LoadAllAsync(ct)).ToDictionary(p => p.Credential, StringComparer.Ordinal);
 
-    private static string? PausedTextOf(string? credential, IReadOnlyDictionary<string, AgentCredentialPause> paused) =>
-        credential is not null && paused.TryGetValue(credential, out var pause) ? HoldTexts.CredentialPaused(pause) : null;
+    private static string? PausedTextOf(
+        IEnumerable<string> credentials, IReadOnlyDictionary<string, AgentCredentialPause> paused)
+    {
+        var texts = credentials
+            .Distinct(StringComparer.Ordinal)
+            .Where(paused.ContainsKey)
+            .Order(StringComparer.Ordinal)
+            .Select(c => HoldTexts.CredentialPaused(paused[c]))
+            .ToList();
+        return texts.Count == 0 ? null : string.Join("; ", texts);
+    }
 
     /// <summary>
     /// Spec 056 DD15, req 4.5: a chat on a paused credential is refused with 409 and the pause text before the agent start
     /// gate, so it never takes the <c>dispatch-agents</c> lock (D14). A chat already running keeps running.
     /// </summary>
-    private async Task RefuseIfPausedAsync(AgentProfile profile, IReadOnlyDictionary<string, string> toolsByKey, CancellationToken ct)
+    private async Task RefuseIfPausedAsync(
+        AgentProfile profile, IReadOnlyDictionary<string, string> toolsByKey, string model, CancellationToken ct)
     {
-        var credential = AgentCredentials.For(profile, toolsByKey);
+        var credential = toolsByKey.TryGetValue(profile.JobTemplateKey(), out var tool)
+            ? AgentCredentials.For(tool, profile.Settings, model)
+            : null;
         Activity.Current?.SetTag(PipelineTelemetry.CredentialAttributes.Credential, credential);
         if (pauses is null || credential is null || await pauses.LoadAsync(credential, ct) is not { } pause)
             return;
@@ -216,7 +235,7 @@ internal sealed class ChatService( // NOSONAR S107 — DI primary constructor; e
                 $"{tool.DisplayName} does not accept effort '{effort}'.");
         }
 
-        await RefuseIfPausedAsync(profile, toolsByKey, ct);
+        await RefuseIfPausedAsync(profile, toolsByKey, model, ct);
 
         string agentId;
         try

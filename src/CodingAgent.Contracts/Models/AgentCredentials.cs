@@ -158,22 +158,9 @@ public static class AgentCredentials
     };
 
     /// <summary>
-    /// The credentials that at least one of <paramref name="profiles"/> uses, in the order of <see cref="All"/>.
-    /// A profile whose job template is missing or has no known tool uses none.
-    /// </summary>
-    public static IReadOnlyList<string> InUse(IEnumerable<AgentProfile> profiles, IReadOnlyDictionary<string, string> toolsByKey)
-    {
-        ArgumentNullException.ThrowIfNull(profiles);
-        ArgumentNullException.ThrowIfNull(toolsByKey);
-        var used = profiles.Select(p => For(p, toolsByKey)).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        return All.Where(used.Contains).ToList();
-    }
-
-    /// <summary>
-    /// Spec 061 S9: every credential in use: the base credential of every profile (as InUse(profiles, toolsByKey)) and
-    /// every credential of every route — main, light and fallback, global rows and every template's rows — after
-    /// AgentRouteSwitches.Effective. Ordered as All first, then "opencode:" backends ordinally. A route whose profile
-    /// does not exist adds nothing.
+    /// Spec 061 S9: every credential in use: the base credential of every profile and every credential of every
+    /// route — main, light and fallback, global rows and every template's rows — after AgentRouteSwitches.Effective.
+    /// Ordered as All first, then "opencode:" backends ordinally. A route whose profile does not exist adds nothing.
     /// </summary>
     public static IReadOnlyList<string> InUse(
         AgentRouting routing, IEnumerable<PipelineJobTemplate> templates, IReadOnlyList<AgentProfile> profiles,
@@ -183,7 +170,7 @@ public static class AgentCredentials
         ArgumentNullException.ThrowIfNull(templates);
         ArgumentNullException.ThrowIfNull(profiles);
         ArgumentNullException.ThrowIfNull(toolsByKey);
-        var used = InUse(profiles, toolsByKey).ToHashSet(StringComparer.Ordinal);
+        var used = profiles.Select(p => For(p, toolsByKey)).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var rows = new[] { routing.Default }
             .Concat(routing.ByTaskType?.Values ?? [])
             .Concat(templates.SelectMany(t => t.AgentRoutes?.Values ?? []));
