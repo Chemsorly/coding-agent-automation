@@ -67,10 +67,15 @@ public sealed class UiModelListEndpointTests : IClassFixture<ModelListApiFactory
         return client;
     }
 
-    private void Answer(ModelFetchReceiveResult result, Action<string>? onTool = null) =>
+    private void Answer(ModelFetchReceiveResult result, Action<string>? onTool = null)
+    {
         _factory.Receiver.Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .Callback((string _, string tool, int _, int _, CancellationToken _) => onTool?.Invoke(tool))
             .ReturnsAsync(result);
+        _factory.Receiver.Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, string tool, string? _, int _, int _, CancellationToken _) => onTool?.Invoke(tool))
+            .ReturnsAsync(result);
+    }
 
     [Fact]
     public async Task AnUnknownTool_Is400()

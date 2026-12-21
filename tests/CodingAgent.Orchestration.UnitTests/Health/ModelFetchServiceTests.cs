@@ -12,7 +12,7 @@ namespace CodingAgent.Orchestration.UnitTests.Health;
 
 /// <summary>
 /// Unit tests for <see cref="ModelFetchService"/>. Spec 058 removed the cache and <c>FetchModelsAsync(ct)</c> (F3, DD6);
-/// every fetch goes through <see cref="ModelFetchService.WaitAndFetchAsync"/>, and a result counts only when the agent
+/// every fetch goes through <see cref="ModelFetchService.WaitAndFetchAsync(string, string, int, int, CancellationToken)"/>, and a result counts only when the agent
 /// the request was sent to reports it (req 10.1 T5).
 /// </summary>
 public class ModelFetchServiceTests
@@ -35,6 +35,26 @@ public class ModelFetchServiceTests
 
     private void Register(string agentId, string connectionId) =>
         _registry.Register(new AgentRegistrationMessage { AgentId = agentId, Hostname = "h", Labels = [] }, connectionId);
+
+    private async Task<FetchModelsRequest> CaptureSentRequestAsync(
+        string agentId, string connectionId, string tool, string? authMode)
+    {
+        Register(agentId, connectionId);
+        FetchModelsRequest? sent = null;
+        _mockComm.Setup(c => c.RequestFetchModelsAsync(connectionId, It.IsAny<FetchModelsRequest>(), It.IsAny<CancellationToken>()))
+            .Returns<string, FetchModelsRequest, CancellationToken>(async (_, req, _) =>
+            {
+                sent = req;
+                await _service.CompleteRequestAsync(new FetchModelsResponse { RequestId = req.RequestId, Models = [] }, agentId);
+            });
+
+        if (authMode is null)
+            await _service.WaitAndFetchAsync(agentId, tool, 5, 50, CancellationToken.None);
+        else
+            await _service.WaitAndFetchAsync(agentId, tool, authMode, 5, 50, CancellationToken.None);
+
+        return sent!;
+    }
 
     [Fact]
     public async Task CompleteRequestAsync_UnknownRequestId_NoRedis_LogsWarning()
@@ -131,6 +151,24 @@ public class ModelFetchServiceTests
         await _service.WaitAndFetchAsync("caa-models-tool", tool, 5, 50, CancellationToken.None);
 
         sent!.Tool.Should().Be(tool);
+    }
+
+    // Spec 061 req 6.2: the request names the Claude auth mode when given.
+    [Fact]
+    public async Task WaitAndFetchAsync_SendsTheAuthMode_Spec061Req6_2()
+    {
+        var sent = await CaptureSentRequestAsync("caa-models-auth", "conn-auth", "claude", "apiKey");
+
+        sent.AuthMode.Should().Be("apiKey");
+    }
+
+    // Spec 061 req 6.2: the 5-parameter overload sends no auth mode.
+    [Fact]
+    public async Task WaitAndFetchAsync_WithoutAuthMode_SendsNone_Spec061Req6_2()
+    {
+        var sent = await CaptureSentRequestAsync("caa-models-none", "conn-none", "claude", null);
+
+        sent.AuthMode.Should().BeNull();
     }
 
     // Spec 058 F3, req 1.4: nothing is cached; a second fetch sends a second request.

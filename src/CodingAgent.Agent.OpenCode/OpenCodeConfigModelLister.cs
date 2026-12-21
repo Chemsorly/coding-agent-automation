@@ -38,7 +38,7 @@ public sealed class OpenCodeConfigModelLister(
         path => File.Exists(path) ? File.ReadAllText(path) : null,
         GetServerModelsAsync);
 
-    /// <inheritdoc />
+    /// <summary>The tool's models; throws <see cref="AgentModelListException"/> on failure.</summary>
     public async Task<IReadOnlyList<AgentModelInfo>> ListModelsAsync(CancellationToken ct)
     {
         var json = getEnvironmentVariable(ConfigContentVariable);
@@ -56,6 +56,10 @@ public sealed class OpenCodeConfigModelLister(
             .Select(m => variants.TryGetValue(m.ModelId, out var names) && names.Count > 0 ? m with { Efforts = names } : m)
             .ToList();
     }
+
+    /// <inheritdoc />
+    Task<IReadOnlyList<AgentModelInfo>> IAgentModelLister.ListModelsAsync(string? authMode, CancellationToken ct) =>
+        ListModelsAsync(ct);
 
     /// <summary>
     /// The variants by model from the server's list; empty when the server cannot be reached. OpenCode 2 fills its list

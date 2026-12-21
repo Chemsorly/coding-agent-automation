@@ -945,6 +945,48 @@ public sealed class ModelFetchJobServiceTests
             _fakeClient.LastCreatedJobName!, tool, It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData("claude-subscription", "claude", "subscription")]
+    [InlineData("claude-api-key", "claude", "apiKey")]
+    [InlineData("opencode:commandcode", "opencode", null)]
+    [InlineData("opencode", "opencode", null)]
+    [InlineData("kiro", "kiro", null)]
+    [InlineData("claude", "claude", null)]
+    public void FetchTargetOf_MapsEachCredential_Spec061Req6_2(string credential, string tool, string? authMode)
+    {
+        var (mappedTool, mappedAuthMode) = ModelFetchJobService.FetchTargetOf(credential);
+
+        mappedTool.Should().Be(tool);
+        mappedAuthMode.Should().Be(authMode);
+    }
+
+    [Fact]
+    public async Task FetchModelsAsync_NullCredential_ThrowsArgumentNullException()
+    {
+        var service = CreateServiceWithFakeClient();
+
+        var act = async () => await service.FetchModelsAsync(null!, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentNullException>();
+    }
+
+    [Fact]
+    public async Task FetchModelsAsync_ClaudeApiKey_StartsTheClaudeJob_AndAsksForTheApiKeysList_Spec061Req6_2()
+    {
+        _mockReceiver
+            .Setup(r => r.WaitAndFetchAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ModelFetchReceiveResult.Success(TwoModels));
+        var service = CreateServiceWithFakeClient(options: OptionsWithSecrets(), templateStore: AllToolsStore());
+
+        await service.FetchModelsAsync("claude-api-key", CancellationToken.None);
+
+        var container = Container(_fakeClient.LastCreatedJob!);
+        container.Env.Should().ContainSingle(e => e.Name == AgentDefaults.EnvAgentProviderType).Which.Value.Should().Be("claude");
+        _mockReceiver.Verify(r => r.WaitAndFetchAsync(
+            _fakeClient.LastCreatedJobName!, "claude", "apiKey", It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // Req 2.3 (b): each tool's credentials, as its runs get them.
     [Fact]
     public async Task FetchModelsAsync_EachToolGetsItsOwnCredentials_Spec058Req2_3()

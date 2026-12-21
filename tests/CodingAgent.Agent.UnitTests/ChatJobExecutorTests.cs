@@ -501,11 +501,45 @@ public class ChatJobExecutorTests : IDisposable
     private sealed class FakeLister(Func<CancellationToken, Task<IReadOnlyList<AgentModelInfo>>> list)
         : CodingAgent.Pipeline.Interfaces.IAgentModelLister
     {
-        public Task<IReadOnlyList<AgentModelInfo>> ListModelsAsync(CancellationToken ct) => list(ct);
+        public string? LastAuthMode { get; private set; }
+
+        public Task<IReadOnlyList<AgentModelInfo>> ListModelsAsync(string? authMode, CancellationToken ct)
+        {
+            LastAuthMode = authMode;
+            return list(ct);
+        }
     }
 
     private static FakeLister Returning(params string[] ids) =>
         new(_ => Task.FromResult<IReadOnlyList<AgentModelInfo>>(ids.Select(id => new AgentModelInfo { ModelId = id }).ToList()));
+
+    [Fact]
+    public async Task ListModelsAsync_PassesTheRequestsAuthModeToTheLister_Spec061Req6_2()
+    {
+        var lister = Returning("sonnet");
+        var (handler, _, _) = CreateHandler(
+            modelLister: lister, providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.ClaudeCode);
+
+        await handler.ListModelsAsync(new FetchModelsRequest { RequestId = "r-auth", Tool = "claude", AuthMode = "apiKey" });
+
+        lister.LastAuthMode.Should().Be("apiKey");
+    }
+
+    [Fact]
+    public async Task ListModelsAsync_SendsTheEffortsOfEachModel_Spec061Req6_2()
+    {
+        var lister = new FakeLister(_ => Task.FromResult<IReadOnlyList<AgentModelInfo>>(
+        [
+            new AgentModelInfo { ModelId = "claude-opus-5-5", Efforts = ["low", "max"] },
+        ]));
+        var (handler, _, _) = CreateHandler(
+            modelLister: lister, providerType: CodingAgent.Pipeline.Interfaces.AgentProviderType.ClaudeCode);
+
+        var response = await handler.ListModelsAsync(new FetchModelsRequest { RequestId = "r-efforts", Tool = "claude" });
+
+        response.Error.Should().BeNull();
+        response.Models.Should().ContainSingle().Which.Efforts.Should().Equal("low", "max");
+    }
 
     [Fact]
     public async Task ListModelsAsync_ARequestForAnotherTool_IsAnError_Spec058Req2_4()
