@@ -108,12 +108,11 @@ internal static class UiSettingsEndpoints
         AgentModelListStore modelLists, CancellationToken ct)
     {
         var toolsByKey = templates.ToolsByKey();
-        // Spec 056 req 4.6: each profile carries the pause text of its credential.
+        // Spec 061 DD10: the page carries the pause text of every paused credential.
         var paused = (await pauses.LoadAllAsync(ct)).ToDictionary(p => p.Credential, StringComparer.Ordinal);
         var routingProfiles = (await profiles.LoadAgentProfilesAsync(ct))
             .OrderBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase)
-            .Select(p => new UiRoutingProfile(p.Id, p.DisplayName, ToolOf(p, toolsByKey), p.JobTemplateKey(),
-                AgentCredentials.For(p, toolsByKey) is { } c && paused.TryGetValue(c, out var pause) ? HoldTexts.CredentialPaused(pause) : null)
+            .Select(p => new UiRoutingProfile(p.Id, p.DisplayName, ToolOf(p, toolsByKey), p.JobTemplateKey())
             {
                 BaseCredential = AgentCredentials.For(p, toolsByKey),
             })
