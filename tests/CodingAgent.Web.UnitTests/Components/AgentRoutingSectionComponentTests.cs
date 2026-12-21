@@ -191,7 +191,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
     {
         const string error = "The model-fetch pod could not be scheduled: 0/3 nodes are available.";
         UseTemplatesAndLists(List("claude", "sonnet"));
-        _modelLists.Setup(m => m.UpdateAsync("claude", It.IsAny<CancellationToken>()))
+        _modelLists.Setup(m => m.UpdateAsync("claude-subscription", It.IsAny<CancellationToken>()))
             .Callback(() => UseTemplatesAndLists(List("claude", "sonnet") with { LastError = error, LastErrorAt = Updated.AddHours(1) }))
             .ReturnsAsync(((AgentModelList?)null, error));
         var cut = RenderSection();
@@ -208,7 +208,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
     public void AnUpdateAlreadyRunning_ShowsThe409Text_Spec058Req2_9()
     {
         UseTemplatesAndLists();
-        _modelLists.Setup(m => m.UpdateAsync("claude", It.IsAny<CancellationToken>()))
+        _modelLists.Setup(m => m.UpdateAsync("claude-subscription", It.IsAny<CancellationToken>()))
             .ReturnsAsync(((AgentModelList?)null, "An update of Claude Code models is running."));
         var cut = RenderSection();
 
@@ -222,7 +222,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
     public void AnUnstoredFailure_ShowsOnlyTheStatus_NotARowError_Spec058Req2_9()
     {
         UseTemplatesAndLists(List("claude", "sonnet"));
-        _modelLists.Setup(m => m.UpdateAsync("claude", It.IsAny<CancellationToken>()))
+        _modelLists.Setup(m => m.UpdateAsync("claude-subscription", It.IsAny<CancellationToken>()))
             .ReturnsAsync(((AgentModelList?)null, "An update of Claude Code models is running."));
         var cut = RenderSection();
 
@@ -256,7 +256,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
         cut.Find("[data-testid='model-list-cancel-kiro']").Click();
 
         tokens["kiro"].IsCancellationRequested.Should().BeTrue();
-        tokens["claude"].IsCancellationRequested.Should().BeFalse();
+        tokens["claude-subscription"].IsCancellationRequested.Should().BeFalse();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-kiro']").Should().ContainSingle(), TimeSpan.FromSeconds(5));
         cut.FindAll("[data-testid='model-list-cancel-claude']").Should().ContainSingle("Claude's update goes on");
 

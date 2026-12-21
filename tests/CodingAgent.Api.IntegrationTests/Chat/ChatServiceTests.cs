@@ -269,6 +269,30 @@ public sealed class ChatServiceTests
         _dispatcher.VerifyNoOtherCalls();
     }
 
+    [Fact]
+    public async Task Options_AnApiKeyProfile_OffersTheApiKeysList_NotTheSubscriptionsList_Spec061Req6_1()
+    {
+        UseProfiles(Profile("claude-key", "claude,dotnet", new Dictionary<string, string> { [ProviderSettingKeys.AuthMode] = ClaudeCodeAuthModes.ApiKey }));
+        await _modelLists.SaveListAsync("claude-subscription", [new AgentModelEntry("sonnet", null)], "caa-models-1", Now, CancellationToken.None);
+        await _modelLists.SaveListAsync("claude-api-key", [new AgentModelEntry("claude-opus-5-5", null)], "caa-models-2", Now, CancellationToken.None);
+
+        var options = await _sut.GetOptionsAsync([], CancellationToken.None);
+
+        options.Profiles.Single().Models.Should().Equal("auto", "claude-opus-5-5");
+    }
+
+    [Fact]
+    public async Task Start_ASubscriptionProfile_AcceptsAModelOnlyOnTheSubscriptionsList_Spec061Req6_1()
+    {
+        UseProfiles(Profile("claude-sub", "claude,dotnet"));
+        await _modelLists.SaveListAsync("claude-subscription", [new AgentModelEntry("sonnet", null)], "caa-models-1", Now, CancellationToken.None);
+        await _modelLists.SaveListAsync("claude-api-key", [new AgentModelEntry("claude-opus-5-5", null)], "caa-models-2", Now, CancellationToken.None);
+
+        await StartAsync("claude-sub", model: "sonnet");
+
+        _dispatcher.Verify(d => d.DispatchChatPodAsync("claude,dotnet", "sonnet", It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Theory]
     [InlineData(ProfileId, "xhigh", "Kiro does not accept effort 'xhigh'.")]
     [InlineData("opencode", "high", "OpenCode does not accept effort 'high'.")]

@@ -1,9 +1,11 @@
 using AwesomeAssertions;
+using CodingAgent.Api.IntegrationTests.AgentRouting;
 using CodingAgent.Web.TestUtilities;
 using CodingAgent.Infrastructure;
 using CodingAgent.Infrastructure.Locking;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Entities;
+using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using Microsoft.AspNetCore.Builder;
@@ -13,6 +15,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using Serilog;
+using Serilog.Events;
 
 namespace CodingAgent.Api.IntegrationTests;
 
@@ -569,14 +572,46 @@ public sealed class ApiStartupSeedingTests : IDisposable
             "second run must not change the template configuration (idempotent)");
     }
 
+    // ── Spec 061 req 6.3: the model-list move runs at startup ─────────────────────
+
+    [Fact]
+    public async Task RunStartupSeeding_MovesTheClaudeModelListToItsCredentialKey_Spec061Req6_3()
+    {
+        await using (var db = _dbFactory.CreateDbContext())
+        {
+            db.KeyValueStore.Add(new KeyValueEntity
+            {
+                Key = AgentModelList.KeyOf("claude"),
+                Value = AgentModelListStore.Serialize(new AgentModelList(
+                    "claude", [new AgentModelEntry("sonnet", null)],
+                    new DateTimeOffset(2026, 12, 18, 10, 0, 0, TimeSpan.Zero), "caa-models-1", null, null)),
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var events = new List<LogEvent>();
+        await CreateService(AgentRoutingTestSupport.Logger(events))
+            .RunStartupSeedingAsync(AgentRoutingTestData.ToolsByKey(), CancellationToken.None);
+
+        await using var check = _dbFactory.CreateDbContext();
+        (await check.KeyValueStore.AnyAsync(kv => kv.Key == "agent-models:claude")).Should().BeFalse();
+        var row = await check.KeyValueStore.SingleAsync(kv => kv.Key == "agent-models:claude-subscription");
+        var list = AgentModelListStore.Deserialize(row.Value);
+        list!.Tool.Should().Be("claude");
+        list.Credential.Should().Be("claude-subscription");
+        list.Entries.Select(e => e.Name).Should().Equal("sonnet");
+        events.Should().ContainSingle(e => e.Level == LogEventLevel.Information
+            && e.MessageTemplate.Text == "Model list move: {OldKey} → {NewKey} (credential {Credential})");
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────────
 
-    private DatabaseStartupService CreateService() =>
+    private DatabaseStartupService CreateService(Serilog.ILogger? logger = null) =>
         new DatabaseStartupService(
             _dbFactory,
             _lockProvider,
             new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>()).Build(),
-            new LoggerConfiguration().CreateLogger(),
+            logger ?? new LoggerConfiguration().CreateLogger(),
             probe: null);
 
     private sealed class InMemoryDbContextFactory : IDbContextFactory<PipelineDbContext>

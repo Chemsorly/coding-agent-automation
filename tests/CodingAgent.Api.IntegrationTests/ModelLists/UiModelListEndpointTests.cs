@@ -50,7 +50,7 @@ public sealed class ModelListApiFactory : ApiWebApplicationFactory
     }
 }
 
-/// <summary>Spec 058 DD3, req 2.2, 2.9, 10.1 T1/T2: <c>POST /api/ui/settings/models/{tool}/update</c>.</summary>
+/// <summary>Spec 058 DD3, req 2.2, 2.9, 10.1 T1/T2: <c>POST /api/ui/settings/models/{credential}/update</c>.</summary>
 [Collection(ApiIntegrationTestCollection.Name)]
 public sealed class UiModelListEndpointTests : IClassFixture<ModelListApiFactory>
 {
@@ -78,21 +78,43 @@ public sealed class UiModelListEndpointTests : IClassFixture<ModelListApiFactory
         var response = await Admin().PostAsync("/api/ui/settings/models/gemini/update", null);
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        (await response.Content.ReadAsStringAsync()).Should().Contain("Unknown agent tool 'gemini'");
+        (await response.Content.ReadAsStringAsync()).Should().Contain("Unknown agent credential 'gemini'.");
     }
 
     [Fact]
-    public async Task AProviderConfigName_IsNormalisedToTheToolId_DD3()
+    public async Task AProviderConfigName_IsNotACredential_Spec061S14()
+    {
+        var response = await Admin().PostAsync("/api/ui/settings/models/ClaudeCode/update", null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("Unknown agent credential 'ClaudeCode'.");
+    }
+
+    [Fact]
+    public async Task AClaudeCredential_FetchesWithTheClaudeTool_AndReturnsItsList_Spec061Req6_1()
     {
         string? sentTool = null;
         Answer(ModelFetchReceiveResult.Success([new AgentModelInfo { ModelId = "sonnet" }]), t => sentTool = t);
 
-        var response = await Admin().PostAsync("/api/ui/settings/models/ClaudeCode/update", null);
+        var response = await Admin().PostAsync("/api/ui/settings/models/claude-subscription/update", null);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         sentTool.Should().Be("claude");
         var list = await response.Content.ReadFromJsonAsync<AgentModelList>();
         list!.Tool.Should().Be("claude");
+        list.Credential.Should().Be("claude-subscription");
+    }
+
+    [Fact]
+    public async Task AnOpenCodeBackend_UpdatesTheOpenCodeList_Spec061Req6_1()
+    {
+        Answer(ModelFetchReceiveResult.Success([new AgentModelInfo { ModelId = "sonnet" }]));
+
+        var response = await Admin().PostAsync($"/api/ui/settings/models/{Uri.EscapeDataString("opencode:commandcode")}/update", null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var json = await response.Content.ReadAsStringAsync();
+        json.Should().Contain("\"tool\":\"opencode\"").And.Contain("\"credential\":\"opencode\"");
     }
 
     [Fact]
@@ -126,12 +148,12 @@ public sealed class UiModelListEndpointTests : IClassFixture<ModelListApiFactory
     public async Task WhileAnUpdateOfTheToolRuns_Is409()
     {
         var locks = _factory.Services.GetRequiredService<IDistributedLockProvider>();
-        await using var held = await locks.AcquireAsync(AgentModelList.KeyOf("claude"));
+        await using var held = await locks.AcquireAsync(AgentModelList.KeyOf("claude-subscription"));
 
-        var response = await Admin().PostAsync("/api/ui/settings/models/claude/update", null);
+        var response = await Admin().PostAsync("/api/ui/settings/models/claude-subscription/update", null);
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        (await response.Content.ReadAsStringAsync()).Should().Contain("An update of Claude Code models is running.");
+        (await response.Content.ReadAsStringAsync()).Should().Contain("An update of the Claude subscription model list is running.");
     }
 
     // Spec 058 req 1.5: the routing page answer carries the stored lists.

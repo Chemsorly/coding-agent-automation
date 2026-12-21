@@ -189,6 +189,7 @@ public sealed class DatabaseStartupService
     ///   <item>Moves label routing to agent routing (<see cref="AgentRoutingMove.RunWithLockAsync"/>, spec 053).</item>
     ///   <item>Converts Claude Code auth mode <c>auto</c> to <c>subscription</c> (<see cref="ClaudeAuthModeConversion.RunWithLockAsync"/>, spec 056).</item>
     ///   <item>Sets the routing switches of a table stored before spec 061 (<see cref="RoutingSwitchesMove.RunWithLockAsync"/>).</item>
+    ///   <item>Keys the model lists by credential (<see cref="ModelListCredentialMove.RunWithLockAsync"/>, spec 061).</item>
     /// </list>
     /// Idempotent — safe to run on every startup. Step 1 must precede step 3 because
     /// <see cref="ClaimOrphanedTemplatesAsync"/> skips repair when the Default project is absent.
@@ -211,6 +212,7 @@ public sealed class DatabaseStartupService
         await AgentRoutingMove.RunWithLockAsync(_dbFactory, _lockProvider, toolsByKey, _logger, ct);
         await ClaudeAuthModeConversion.RunWithLockAsync(_dbFactory, _lockProvider, toolsByKey, _logger, ct);
         await RoutingSwitchesMove.RunWithLockAsync(_dbFactory, _lockProvider, _logger, ct);
+        await ModelListCredentialMove.RunWithLockAsync(_dbFactory, _lockProvider, _logger, ct);
     }
 
     /// <summary>
