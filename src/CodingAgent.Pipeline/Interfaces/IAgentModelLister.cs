@@ -9,7 +9,12 @@ namespace CodingAgent.Pipeline.Interfaces;
 public interface IAgentModelLister
 {
     /// <summary>The tool's models. Throws <see cref="AgentModelListException"/> with a reportable message on failure.</summary>
-    Task<IReadOnlyList<AgentModelInfo>> ListModelsAsync(CancellationToken ct);
+    /// <param name="authMode">
+    /// The Claude Code auth mode of the list to fetch (<c>subscription</c> or <c>apiKey</c>); null keeps the tool's
+    /// default credential choice. Other tools ignore it.
+    /// </param>
+    /// <param name="ct">Cancellation token.</param>
+    Task<IReadOnlyList<AgentModelInfo>> ListModelsAsync(string? authMode, CancellationToken ct);
 }
 
 /// <summary>

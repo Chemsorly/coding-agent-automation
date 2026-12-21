@@ -72,9 +72,18 @@ public sealed class ModelFetchService : IModelFetchReceiver
             ?? (ct => CancellationTokenSource.CreateLinkedTokenSource(ct));
     }
 
+    /// <inheritdoc />
+    public Task<ModelFetchReceiveResult> WaitAndFetchAsync(
+        string agentIdPrefix,
+        string tool,
+        int timeoutSeconds,
+        int pollIntervalMs,
+        CancellationToken ct) =>
+        WaitAndFetchAsync(agentIdPrefix, tool, null, timeoutSeconds, pollIntervalMs, ct);
+
     /// <summary>
-    /// Waits for an agent whose ID starts with <paramref name="agentIdPrefix"/> to appear in
-    /// the registry, then sends it a <c>RequestFetchModels</c> for <paramref name="tool"/> and awaits the response.
+    /// Waits for an agent whose ID starts with <paramref name="agentIdPrefix"/> to appear
+    /// in the registry, then sends it a <c>RequestFetchModels</c> for <paramref name="tool"/> and awaits the response.
     /// Used by <c>ModelFetchJobService</c> in Kubernetes mode: the one-shot job pod registers
     /// as an agent, receives the request, lists the tool's models, and reports back.
     /// No pod log reads or extra RBAC are required.
@@ -84,12 +93,14 @@ public sealed class ModelFetchService : IModelFetchReceiver
     /// <c>AGENT_ID</c> is the job name (<c>JobSpecBuilder</c>), the identity its agent key is issued for.
     /// </param>
     /// <param name="tool">The tool whose models the agent lists (<c>kiro</c>, <c>claude</c>, <c>opencode</c>).</param>
+    /// <param name="authMode">The Claude Code auth mode of the list to fetch; null keeps the tool's default.</param>
     /// <param name="timeoutSeconds">Total wall-clock budget for connection + fetch.</param>
     /// <param name="pollIntervalMs">How often to poll the registry while waiting.</param>
     /// <param name="ct">Cancellation token.</param>
     public async Task<ModelFetchReceiveResult> WaitAndFetchAsync(
         string agentIdPrefix,
         string tool,
+        string? authMode,
         int timeoutSeconds,
         int pollIntervalMs,
         CancellationToken ct)
@@ -125,10 +136,11 @@ public sealed class ModelFetchService : IModelFetchReceiver
         _logger.Debug("ModelFetchService: fetch-job agent {AgentId} connected, sending RequestFetchModels",
             agent.AgentId);
 
-        return await SendFetchRequestAsync(agent, tool, ct);
+        return await SendFetchRequestAsync(agent, tool, authMode, ct);
     }
 
-    private async Task<ModelFetchReceiveResult> SendFetchRequestAsync(AgentEntry agent, string tool, CancellationToken ct)
+    private async Task<ModelFetchReceiveResult> SendFetchRequestAsync(
+        AgentEntry agent, string tool, string? authMode, CancellationToken ct)
     {
         var requestId = Guid.NewGuid().ToString();
         var tcs = new TaskCompletionSource<FetchModelsResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -138,7 +150,7 @@ public sealed class ModelFetchService : IModelFetchReceiver
         try
         {
             await _agentComm.RequestFetchModelsAsync(
-                agent.ConnectionId, new FetchModelsRequest { RequestId = requestId, Tool = tool }, ct);
+                agent.ConnectionId, new FetchModelsRequest { RequestId = requestId, Tool = tool, AuthMode = authMode }, ct);
 
             using var timeoutCts = _timeoutCtsFactory(ct);
             timeoutCts.CancelAfter(_responseTimeout);

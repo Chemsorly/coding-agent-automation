@@ -69,7 +69,7 @@ internal sealed class ModelListUpdateService(
             ModelFetchOutcome outcome;
             try
             {
-                outcome = await fetch.FetchModelsAsync(tool, requestCt);
+                outcome = await fetch.FetchModelsAsync(listKey, requestCt);
             }
             catch (OperationCanceledException) when (requestCt.IsCancellationRequested)
             {

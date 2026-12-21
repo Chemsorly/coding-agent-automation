@@ -59,10 +59,15 @@ public sealed class ModelListUpdateServiceTests
             fetch, _store, _locks, new CredentialPause.SettableTime(Now), AgentRoutingTestSupport.Logger(_events));
     }
 
-    private void Answer(ModelFetchReceiveResult result, Action? onWait = null) =>
+    private void Answer(ModelFetchReceiveResult result, Action? onWait = null)
+    {
         _receiver.Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .Callback(() => onWait?.Invoke())
             .ReturnsAsync(result);
+        _receiver.Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Callback(() => onWait?.Invoke())
+            .ReturnsAsync(result);
+    }
 
     private static ModelFetchReceiveResult Models(params string[] ids) =>
         ModelFetchReceiveResult.Success(ids.Select(id => new AgentModelInfo { ModelId = id, Description = id + " label" }).ToList());
@@ -293,14 +298,20 @@ public sealed class ModelListUpdateServiceTests
     {
         using var measured = new Measured();
         string? sentTool = null;
-        _receiver.Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
-            .Callback((string _, string tool, int _, int _, CancellationToken _) => sentTool = tool)
+        string? sentAuthMode = null;
+        _receiver.Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, string tool, string? authMode, int _, int _, CancellationToken _) =>
+            {
+                sentTool = tool;
+                sentAuthMode = authMode;
+            })
             .ReturnsAsync(Models("sonnet"));
 
         var result = await Service().UpdateAsync("claude-subscription", CancellationToken.None);
 
         result.Error.Should().BeNull();
         sentTool.Should().Be("claude");
+        sentAuthMode.Should().Be("subscription");
         var stored = await _store.LoadAsync("claude-subscription", CancellationToken.None);
         stored!.Tool.Should().Be("claude");
         stored.Credential.Should().Be("claude-subscription");
