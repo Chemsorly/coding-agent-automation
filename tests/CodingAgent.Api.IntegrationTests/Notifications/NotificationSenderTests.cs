@@ -6,7 +6,6 @@ using AwesomeAssertions;
 using CodingAgent.Api.Notifications;
 using CodingAgent.Contracts.Notifications;
 using CodingAgent.Web.TestUtilities;
-using Microsoft.Extensions.Time.Testing;
 
 namespace CodingAgent.Api.IntegrationTests.Notifications;
 
@@ -15,12 +14,12 @@ public sealed class NotificationSenderTests
     private sealed record Harness(
         NotificationSender Sender,
         NotificationRequestLog Log,
-        FakeTimeProvider Time,
+        TimerTrackingTimeProvider Time,
         List<(int Min, int Max)> Delays);
 
     private static Harness CreateHarness()
     {
-        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 13, 52, 0, TimeSpan.Zero));
+        var time = new TimerTrackingTimeProvider(new DateTimeOffset(2026, 12, 16, 13, 52, 0, TimeSpan.Zero));
         var log = new NotificationRequestLog(time);
         var delays = new List<(int Min, int Max)>();
         var sender = new NotificationSender(
@@ -126,13 +125,17 @@ public sealed class NotificationSenderTests
             return Response(HttpStatusCode.OK);
         };
 
-        var result = await Send(h);
+        var sending = h.Sender.SendAsync(
+            "global:ops", NotificationTargets.Discord, NotificationTestSupport.DiscordUrl, "{}", false, CancellationToken.None);
+        h.Log.Requests.Should().ContainSingle("the first request hangs until its timeout");
+        h.Time.AdvanceToNextTimer().Should().BeTrue("the request timeout is the only pending timer");
+        var result = await FakeTimeDriver.RunAsync(h.Time, sending);
 
         result.Outcome.Should().Be(NotificationOutcomes.Delivered);
         result.Attempts.Should().Be(2);
         h.Log.Requests.Should().HaveCount(2);
-        h.Log.Requests[1].At.Should().BeOnOrAfter(h.Log.Requests[0].At + TimeSpan.FromSeconds(10));
-        h.Log.Requests[1].At.Should().BeOnOrBefore(h.Log.Requests[0].At + TimeSpan.FromSeconds(12));
+        // 10 s request timeout + 1 s retry delay (CreateHarness)
+        h.Log.Requests[1].At.Should().Be(h.Log.Requests[0].At + TimeSpan.FromSeconds(11));
     }
 
     [Fact]
@@ -280,8 +283,7 @@ public sealed class NotificationSenderTests
         await Send(h);
 
         h.Log.Requests.Should().HaveCount(2);
-        h.Log.Requests[1].At.Should().BeOnOrAfter(h.Log.Requests[0].At + TimeSpan.FromSeconds(2));
-        h.Log.Requests[1].At.Should().BeOnOrBefore(h.Log.Requests[0].At + TimeSpan.FromSeconds(2.25));
+        h.Log.Requests[1].At.Should().Be(h.Log.Requests[0].At + TimeSpan.FromSeconds(2));
     }
 
     [Fact]
@@ -292,8 +294,7 @@ public sealed class NotificationSenderTests
         await Send(h, type: NotificationTargets.Teams, url: NotificationTestSupport.TeamsUrl);
 
         h.Log.Requests.Should().HaveCount(2);
-        h.Log.Requests[1].At.Should().BeOnOrAfter(h.Log.Requests[0].At + TimeSpan.FromMilliseconds(250));
-        h.Log.Requests[1].At.Should().BeOnOrBefore(h.Log.Requests[0].At + TimeSpan.FromMilliseconds(500));
+        h.Log.Requests[1].At.Should().Be(h.Log.Requests[0].At + TimeSpan.FromMilliseconds(250));
     }
 
     [Fact]

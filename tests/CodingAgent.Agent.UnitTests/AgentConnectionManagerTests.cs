@@ -576,7 +576,7 @@ public class AgentConnectionManagerTests
         // Direct call with a 50 ms tick period so assertions do not wait 30 s.
         // This task is NOT stored in _heartbeatTask; DisposeAsync does not await it — we must.
         var loopTask = manager.RunHeartbeatLoopAsync(cts.Token, TimeSpan.FromMilliseconds(50));
-        await Task.Delay(200); // allow ≥2 ticks at 50 ms
+        await WaitForHeartbeatsAsync(recording, loopTask, count: 1);
 
         await cts.CancelAsync();
         await loopTask; // required: not awaited by DisposeAsync
@@ -619,7 +619,7 @@ public class AgentConnectionManagerTests
 
         using var cts = new CancellationTokenSource();
         var loopTask = manager.RunHeartbeatLoopAsync(cts.Token, TimeSpan.FromMilliseconds(50));
-        await Task.Delay(300); // allow ≥3 ticks: first fails, subsequent succeed
+        await WaitForHeartbeatsAsync(recording, loopTask, count: 2); // first fails, second succeeds
 
         await cts.CancelAsync();
         await loopTask;
@@ -655,6 +655,15 @@ public class AgentConnectionManagerTests
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Waits until the loop has sent <paramref name="count"/> heartbeats, or has ended (then the test's own assertions
+    /// report it). A fixed delay is not enough: on a stalled test host the test's cancel can overtake the loop's ticks.
+    /// The 30 s bound is only a hang detector.
+    /// </summary>
+    private static Task WaitForHeartbeatsAsync(RecordingHubConnection recording, Task loopTask, int count)
+        => Task.WhenAny(recording.WaitForInvocationsAsync(HubMethodNames.Heartbeat, count), loopTask)
+            .WaitAsync(TimeSpan.FromSeconds(30));
 
     private static AgentConnectionManager CreateManagerOver(FakeHubConnectionManager hub)
         => new(

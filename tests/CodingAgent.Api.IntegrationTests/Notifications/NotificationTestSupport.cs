@@ -30,35 +30,136 @@ internal sealed class SingleClientFactory(HttpMessageHandler handler) : IHttpCli
     }
 }
 
+/// <summary>
+/// Fake clock that knows its pending timers, so a test can jump exactly to the next one. A timer is listed only
+/// once it is armed and until it fires or is disposed.
+/// </summary>
+internal sealed class TimerTrackingTimeProvider(DateTimeOffset start) : FakeTimeProvider(start)
+{
+    private static readonly TimeSpan SmallestStep = TimeSpan.FromMilliseconds(1);
+    private readonly object _gate = new();
+    private readonly List<TrackedTimer> _pending = [];
+
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+    {
+        ArgumentNullException.ThrowIfNull(callback);
+        TrackedTimer? timer = null;
+        var inner = base.CreateTimer(
+            s =>
+            {
+                timer!.Untrack();
+                callback(s);
+            },
+            state,
+            Timeout.InfiniteTimeSpan, // armed by Change below, once the callback can reach the tracked timer
+            Timeout.InfiniteTimeSpan);
+        timer = new TrackedTimer(this, inner);
+        timer.Change(dueTime, period);
+        return timer;
+    }
+
+    /// <summary>
+    /// Moves the clock to the moment the next pending timer is due and fires it. Returns false, with the clock
+    /// unchanged, when no timer (created with a wait below <paramref name="shorterThan"/>, if given) is pending.
+    /// </summary>
+    public bool AdvanceToNextTimer(TimeSpan? shorterThan = null)
+    {
+        DateTimeOffset? next;
+        lock (_gate)
+        {
+            next = _pending
+                .Where(t => shorterThan is null || t.Wait < shorterThan)
+                .Min(t => (DateTimeOffset?)t.DueAt);
+        }
+        if (next is null)
+            return false;
+
+        // The minimum step covers a timer armed on another thread while the clock moved: it can be listed a bit early.
+        var step = next.Value - GetUtcNow();
+        Advance(step > SmallestStep ? step : SmallestStep);
+        return true;
+    }
+
+    private sealed class TrackedTimer(TimerTrackingTimeProvider clock, ITimer inner) : ITimer
+    {
+        private bool _armed;
+
+        public TimeSpan Wait { get; private set; }
+        public DateTimeOffset DueAt { get; private set; }
+
+        public bool Change(TimeSpan dueTime, TimeSpan period)
+        {
+            Untrack();
+            lock (clock._gate)
+            {
+                Wait = dueTime;
+                DueAt = clock.GetUtcNow() + dueTime;
+                _armed = dueTime != Timeout.InfiniteTimeSpan;
+            }
+            var changed = inner.Change(dueTime, period);
+            lock (clock._gate)
+            {
+                if (_armed) // false when it already fired inside inner.Change
+                    clock._pending.Add(this);
+            }
+            return changed;
+        }
+
+        public void Untrack()
+        {
+            lock (clock._gate)
+            {
+                _armed = false;
+                clock._pending.Remove(this);
+            }
+        }
+
+        public void Dispose()
+        {
+            Untrack();
+            inner.Dispose();
+        }
+
+        public ValueTask DisposeAsync()
+        {
+            Untrack();
+            return inner.DisposeAsync();
+        }
+    }
+}
+
+/// <summary>
+/// Runs code that waits on a <see cref="TimerTrackingTimeProvider"/>. The clock moves only when that code waits on a
+/// timer, and then exactly to its due time, so request times do not depend on how fast the test host is.
+/// A request timeout is never elapsed here: a pending one only shows that a request is running, not that it hangs.
+/// A test about the timeout elapses it itself with <see cref="TimerTrackingTimeProvider.AdvanceToNextTimer"/>.
+/// </summary>
 internal static class FakeTimeDriver
 {
-    /// <summary>Advances the fake clock in 50 ms steps until <paramref name="task"/> ends (at most 120 s of fake time).</summary>
-    public static async Task<T> RunAsync<T>(FakeTimeProvider time, Task<T> task)
+    /// <summary>Real time; only a hang detector.</summary>
+    private static readonly TimeSpan HangLimit = TimeSpan.FromSeconds(30);
+
+    public static async Task<T> RunAsync<T>(TimerTrackingTimeProvider time, Task<T> task)
     {
-        for (var i = 0; i < 2400 && !task.IsCompleted; i++)
-        {
-            await Task.Delay(1);
-            time.Advance(TimeSpan.FromMilliseconds(50));
-        }
-        return await task.WaitAsync(TimeSpan.FromSeconds(10));
+        await UntilAsync(time, () => task.IsCompleted);
+        return await task;
     }
 
-    public static async Task RunAsync(FakeTimeProvider time, Task task)
+    public static async Task RunAsync(TimerTrackingTimeProvider time, Task task)
     {
-        for (var i = 0; i < 2400 && !task.IsCompleted; i++)
-        {
-            await Task.Delay(1);
-            time.Advance(TimeSpan.FromMilliseconds(50));
-        }
-        await task.WaitAsync(TimeSpan.FromSeconds(10));
+        await UntilAsync(time, () => task.IsCompleted);
+        await task;
     }
 
-    public static async Task UntilAsync(FakeTimeProvider time, Func<bool> condition)
+    public static async Task UntilAsync(TimerTrackingTimeProvider time, Func<bool> condition)
     {
-        for (var i = 0; i < 2400 && !condition(); i++)
+        var elapsed = Stopwatch.StartNew();
+        while (!condition())
         {
-            await Task.Delay(1);
-            time.Advance(TimeSpan.FromMilliseconds(50));
+            if (elapsed.Elapsed > HangLimit)
+                throw new TimeoutException($"Not done after {HangLimit.TotalSeconds} s; the fake clock is at {time.GetUtcNow():O}.");
+            if (!time.AdvanceToNextTimer(shorterThan: NotificationSender.RequestTimeout))
+                await Task.Delay(1); // the code under test is still running on another thread
         }
     }
 }
@@ -237,7 +338,7 @@ internal sealed class NotificationDeliveryHarness
 {
     public NotificationDeliveryHarness(NotificationOptions? options = null)
     {
-        Time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 16, 13, 52, 0, TimeSpan.Zero));
+        Time = new TimerTrackingTimeProvider(new DateTimeOffset(2026, 12, 16, 13, 52, 0, TimeSpan.Zero));
         Log = new NotificationRequestLog(Time);
         Logger = AgentRoutingTestSupport.Logger(Logs);
         var globals = new GlobalNotificationDestinations(options ?? new NotificationOptions(), Logger);
@@ -248,7 +349,7 @@ internal sealed class NotificationDeliveryHarness
         Service = new NotificationDeliveryService(globals, Projects.Object, Templates, Statuses, sender, Time, Logger);
     }
 
-    public FakeTimeProvider Time { get; }
+    public TimerTrackingTimeProvider Time { get; }
     public NotificationRequestLog Log { get; }
     public Serilog.ILogger Logger { get; }
     public TestTemplateStore Templates { get; } = new();
