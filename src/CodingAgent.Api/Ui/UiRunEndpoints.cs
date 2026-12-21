@@ -77,19 +77,36 @@ internal static class UiRunEndpoints
     }
 
     /// <summary>
-    /// GET /api/ui/runs/{runId} — the run and the agent it ran with, as the run recorded it (spec 053 req 8.3); 404 when
-    /// the user cannot read the run's project.
+    /// GET /api/ui/runs/{runId} — the run and the agent it ran with, as the run recorded it (spec 053 req 8.3), and,
+    /// for a run on its fallback, the fallback line (spec 061 req 5.9); 404 when the user cannot read the run's project.
     /// </summary>
     internal static async Task<IResult> GetRun(
         Guid runId, IUserAccess access,
-        IPipelineRunHistoryService history, IOrchestratorRunService runService, CancellationToken ct)
+        IPipelineRunHistoryService history, IOrchestratorRunService runService,
+        IDbContextFactory<PipelineDbContext> dbFactory, CancellationToken ct)
     {
         var run = await PipelineRunEndpoints.FindRunAsync(runId, history, runService, ct);
         if (run is null)
             return TypedResults.NotFound();
         access.DemandRead(run.ProjectId);
+        var fallbackText = await FallbackTextAsync(runId, dbFactory, ct);
 
-        return TypedResults.Ok(new UiRunDetail(BrainReviewVisibility.Apply(run, access), new UiRunAgent(run.AgentProfileName, run.ModelName, run.AgentEffort)));
+        return TypedResults.Ok(new UiRunDetail(
+            BrainReviewVisibility.Apply(run, access),
+            new UiRunAgent(run.AgentProfileName, run.ModelName, run.AgentEffort) { FallbackText = fallbackText }));
+    }
+
+    /// <summary>Spec 061 req 5.9: the fallback line of the run's work item (run id = work item id); null without one.</summary>
+    private static async Task<string?> FallbackTextAsync(Guid runId, IDbContextFactory<PipelineDbContext> dbFactory, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var item = await db.WorkItems.AsNoTracking()
+            .Where(w => w.Id == runId)
+            .Select(w => new { w.Payload, w.Credential })
+            .FirstOrDefaultAsync(ct);
+        return item is not null && WorkItemPayload.TryDeserialize(item.Payload, out var request)
+            ? RunFallbackText.For(request?.Route, item.Credential)
+            : null;
     }
 
     /// <summary>
