@@ -82,13 +82,27 @@ public sealed class ModelFetchJobService
         _ = deps.Logger; // consumed via static Log; parameter kept for test injection
     }
 
+    internal static (string Tool, string? AuthMode) FetchTargetOf(string credential) =>
+        credential switch
+        {
+            AgentCredentials.ClaudeSubscription => (JobTemplateProviderType.Claude, ClaudeCodeAuthModes.Subscription),
+            AgentCredentials.ClaudeApiKey => (JobTemplateProviderType.Claude, ClaudeCodeAuthModes.ApiKey),
+            AgentCredentials.Opencode => (JobTemplateProviderType.Opencode, (string?)null),
+            _ when credential.StartsWith(AgentCredentials.OpencodeBackendPrefix, StringComparison.Ordinal) =>
+                (JobTemplateProviderType.Opencode, null),
+            _ => (credential, null),
+        };
+
     /// <summary>
-    /// Dispatches a one-shot k8s Job running the agent binary for <paramref name="providerType"/>'s first job
+    /// Dispatches a one-shot k8s Job running the agent binary for the credential's first job
     /// template, waits for its agent to report the tool's models, and deletes the Job. Never throws for a failed
     /// fetch; a cancelled one answers <see cref="ModelFetchReasons.Cancelled"/>.
     /// </summary>
-    public async Task<ModelFetchOutcome> FetchModelsAsync(string providerType, CancellationToken ct)
+    public async Task<ModelFetchOutcome> FetchModelsAsync(string credential, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(credential);
+        var (providerType, authMode) = FetchTargetOf(credential);
+
         // Spec 043 Req 8a: the fetch-models pod receives only HMAC-SHA256(master key, job name).
         if (string.IsNullOrEmpty(_options.AgentApiKeyValue))
         {
@@ -125,7 +139,7 @@ public sealed class ModelFetchJobService
         ModelFetchOutcome outcome;
         try
         {
-            var result = await WaitForAgentModelsAsync(jobName, template.ProviderType, waitSeconds, ct);
+            var result = await WaitForAgentModelsAsync(jobName, template.ProviderType, authMode, waitSeconds, ct);
             outcome = result.Failure switch
             {
                 ModelFetchFailure.None => new ModelFetchOutcome(result.Models, null, null, jobName),
@@ -252,7 +266,7 @@ public sealed class ModelFetchJobService
     }
 
     private async Task<ModelFetchReceiveResult> WaitForAgentModelsAsync(
-        string jobName, string tool, int waitSeconds, CancellationToken ct)
+        string jobName, string tool, string? authMode, int waitSeconds, CancellationToken ct)
     {
         // AGENT_ID is the job name (JobSpecBuilder), the identity the job's agent key is issued for.
         // ModelFetchService.WaitAndFetchAsync polls the registry until that agent appears,
@@ -260,12 +274,20 @@ public sealed class ModelFetchJobService
         // existing hub connection. No pod log reads, no pods/log RBAC required.
         try
         {
-            return await _modelFetchReceiver.WaitAndFetchAsync(
-                agentIdPrefix: jobName,
-                tool: tool,
-                timeoutSeconds: waitSeconds,
-                pollIntervalMs: _pollIntervalMs,
-                ct: ct);
+            return authMode is null
+                ? await _modelFetchReceiver.WaitAndFetchAsync(
+                    agentIdPrefix: jobName,
+                    tool: tool,
+                    timeoutSeconds: waitSeconds,
+                    pollIntervalMs: _pollIntervalMs,
+                    ct: ct)
+                : await _modelFetchReceiver.WaitAndFetchAsync(
+                    agentIdPrefix: jobName,
+                    tool: tool,
+                    authMode: authMode,
+                    timeoutSeconds: waitSeconds,
+                    pollIntervalMs: _pollIntervalMs,
+                    ct: ct);
         }
         catch (Exception ex)
         {

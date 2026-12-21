@@ -558,7 +558,7 @@ public sealed class ChatJobExecutor : IAsyncDisposable
             using var timeoutCts = new CancellationTokenSource(_modelListTimeout);
             try
             {
-                var models = await _modelLister.ListModelsAsync(timeoutCts.Token);
+                var models = await _modelLister.ListModelsAsync(request.AuthMode, timeoutCts.Token);
                 var entries = AgentModelLists.Normalize(models, out var dropped);
                 if (dropped > 0)
                     _logger.Information("Dropped {DroppedCount} of the {ModelCount} reported models before sending", dropped, models.Count);
@@ -566,7 +566,7 @@ public sealed class ChatJobExecutor : IAsyncDisposable
                 return new FetchModelsResponse
                 {
                     RequestId = request.RequestId,
-                    Models = entries.Select(e => new AgentModelInfo { ModelId = e.Name, Description = e.Label ?? "" }).ToList(),
+                    Models = entries.Select(e => new AgentModelInfo { ModelId = e.Name, Description = e.Label ?? "", Efforts = e.Efforts }).ToList(),
                 };
             }
             catch (AgentModelListException ex)

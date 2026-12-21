@@ -19,9 +19,18 @@ public interface IModelFetchReceiver
         int timeoutSeconds,
         int pollIntervalMs,
         CancellationToken ct);
+
+    /// <summary>Same as the other overload; the request names the Claude auth mode of the list (spec 061).</summary>
+    Task<ModelFetchReceiveResult> WaitAndFetchAsync(
+        string agentIdPrefix,
+        string tool,
+        string? authMode,
+        int timeoutSeconds,
+        int pollIntervalMs,
+        CancellationToken ct);
 }
 
-/// <summary>Spec 058 DD6: the outcome of <see cref="IModelFetchReceiver.WaitAndFetchAsync"/>.</summary>
+/// <summary>Spec 058 DD6: the outcome of <see cref="IModelFetchReceiver.WaitAndFetchAsync(string, string, int, int, CancellationToken)"/>.</summary>
 /// <param name="Models">The reported models; empty on failure.</param>
 /// <param name="Error">The reason of a failure; null on success.</param>
 /// <param name="Failure">What failed, so callers never match error texts.</param>

@@ -14,7 +14,7 @@ internal sealed class KiroModelLister(Func<ProcessStartInfo, Process?> processSt
 {
     private const int MaxStderrLength = 300;
 
-    /// <inheritdoc />
+    /// <summary>The tool's models; throws <see cref="AgentModelListException"/> on failure.</summary>
     public async Task<IReadOnlyList<AgentModelInfo>> ListModelsAsync(CancellationToken ct)
     {
         var psi = new ProcessStartInfo
@@ -43,4 +43,8 @@ internal sealed class KiroModelLister(Func<ProcessStartInfo, Process?> processSt
 
         return KiroModelListParser.Parse(output);
     }
+
+    /// <inheritdoc />
+    Task<IReadOnlyList<AgentModelInfo>> IAgentModelLister.ListModelsAsync(string? authMode, CancellationToken ct) =>
+        ListModelsAsync(ct);
 }
