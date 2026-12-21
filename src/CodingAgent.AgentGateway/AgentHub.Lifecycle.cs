@@ -249,6 +249,10 @@ public sealed partial class AgentHub
         if (report.Kind == PipelineRunEventKind.RateLimitReading)
             return ObserveRateLimitsAsync(jobId, report.RateLimits);
 
+        // An in-run fallback switch needs the work item too; the run carries on.
+        if (report.Kind == PipelineRunEventKind.CredentialFallback)
+            return SwitchToFallbackAsync(jobId, report.Fallback);
+
         var run = _facade.GetRun(jobId);
         if (run is null)
         {
@@ -322,6 +326,30 @@ public sealed partial class AgentHub
         }
 
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Hands an in-run fallback switch to the API handler. Best effort: without a handler, a report or a known reporter
+    /// nothing happens; a failure is logged and the run goes on.
+    /// </summary>
+    private async Task SwitchToFallbackAsync(JobId jobId, CredentialFallbackReport? report)
+    {
+        if (_inRunFallbacks is null || report is null || !Guid.TryParse(jobId.Value, out var workItemId))
+            return;
+
+        var reporter = _facade.GetByConnectionId(Context.ConnectionId)?.AgentId.Value;
+        if (string.IsNullOrEmpty(reporter))
+            return;
+
+        try
+        {
+            // None on purpose: the pause must be stored even if the agent's connection drops.
+            await _inRunFallbacks.SwitchAsync(workItemId, reporter, report, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.Warning(ex, "Job {JobId} in-run fallback switch could not be recorded", jobId.Value);
+        }
     }
 
     /// <summary>

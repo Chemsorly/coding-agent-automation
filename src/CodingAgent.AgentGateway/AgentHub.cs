@@ -30,6 +30,7 @@ public sealed partial class AgentHub : Hub<IAgentHubClient>, IAgentHub
     private readonly IHubContext<UiHub> _uiContext;
     private readonly IHubTriageOperations? _triageOps;
     private readonly ICredentialUsageObserver? _usageObserver;
+    private readonly IInRunFallbackHandler? _inRunFallbacks;
 
     /// <summary>
     /// Primary constructor used by SignalR's hub activator (ActivatorUtilities).
@@ -51,6 +52,7 @@ public sealed partial class AgentHub : Hub<IAgentHubClient>, IAgentHub
         _uiContext = deps.UiContext;
         _triageOps = deps.TriageOps;
         _usageObserver = deps.UsageObserver;
+        _inRunFallbacks = deps.InRunFallbacks;
     }
 
     /// <summary>

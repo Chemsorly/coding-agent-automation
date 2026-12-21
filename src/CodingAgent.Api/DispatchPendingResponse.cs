@@ -29,9 +29,15 @@ namespace CodingAgent.Api;
 /// <param name="Credential">
 /// Spec 056 DD9: the credential the item resolved to; the Scheduler stops it for the cycle on <c>credential_paused</c>.
 /// </param>
+/// <param name="FallbackCredential">
+/// Spec 061 DD5: the other route's credential (the fallback's on the main route, the main route's on the fallback);
+/// the Scheduler stops the pair (Credential, FallbackCredential) for the cycle on <c>credential_paused</c>. Null when
+/// the row has no usable fallback.
+/// </param>
 internal sealed record DispatchPendingResponse(
     bool Dispatched,
     string Reason,
     string? HoldText = null,
     string? TemplateKey = null,
-    string? Credential = null);
+    string? Credential = null,
+    string? FallbackCredential = null);

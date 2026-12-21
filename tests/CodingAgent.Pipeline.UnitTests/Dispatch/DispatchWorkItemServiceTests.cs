@@ -341,6 +341,44 @@ public sealed class DispatchWorkItemServiceTests
         gate.Entered.Should().Be(0, "D14: a held item never takes the dispatch-agents lock");
     }
 
+    // Spec 061 DD5: a credential_paused hold names both credentials of the row's pair.
+    [Fact]
+    public async Task DispatchPendingWorkItemAsync_MainAndFallbackPaused_AnswersBothCredentials_Spec061DD5()
+    {
+        var dbFactory = CreateDbFactory();
+        var id = await SeedPendingAsync(dbFactory, "kiro,dotnet");
+        var router = await FallbackRouterAsync(dbFactory, AgentCredentials.Kiro, AgentCredentials.ClaudeApiKey);
+        var gate = AgentStartGateFakes.AllowAll();
+        var svc = CreateService(gate: gate);
+
+        var result = await svc.DispatchPendingWorkItemAsync(id, dbFactory, CreateLifecycleService(), router, CancellationToken.None);
+
+        var answer = (result as Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>)!.Value!;
+        answer.Reason.Should().Be(HoldReasons.CredentialPaused);
+        answer.Credential.Should().Be(AgentCredentials.Kiro);
+        answer.FallbackCredential.Should().Be(AgentCredentials.ClaudeApiKey);
+        gate.Entered.Should().Be(0);
+    }
+
+    // Spec 061 DD5: a limit hold on the main route names the fallback credential too.
+    [Fact]
+    public async Task DispatchPendingWorkItemAsync_ALimitHoldOnTheMainRoute_AnswersTheFallbackCredential_Spec061DD5()
+    {
+        var dbFactory = CreateDbFactory();
+        var id = await SeedPendingAsync(dbFactory, "kiro,dotnet");
+        var router = await FallbackRouterAsync(dbFactory);
+        var gate = AgentStartGateFakes.Deny(new AgentStartDecision(false, LimitScope.Template, LimitSource.Ui, 3, 3));
+        var svc = CreateService(gate: gate);
+
+        var result = await svc.DispatchPendingWorkItemAsync(id, dbFactory, CreateLifecycleService(), router, CancellationToken.None);
+
+        var answer = (result as Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>)!.Value!;
+        answer.Reason.Should().Be("concurrency_limit");
+        answer.TemplateKey.Should().Be("dotnet,kiro");
+        answer.Credential.Should().Be(AgentCredentials.Kiro);
+        answer.FallbackCredential.Should().Be(AgentCredentials.ClaudeApiKey);
+    }
+
     // Spec 061 req 3.5: the fallback's own template limit gates the dispatch.
     [Fact]
     public async Task DispatchPendingWorkItemAsync_FallbackOnAnotherTemplate_IsGatedByThatTemplatesLimit_Spec061Req3_5()
@@ -486,6 +524,26 @@ public sealed class DispatchWorkItemServiceTests
         held.Status.Should().Be(WorkItemStatus.Pending, "a held item stays Pending");
         held.HoldReason.Should().Be(HoldReasons.PvcUnavailable, "the pvc_unavailable hold is recorded on the item");
         held.HoldText.Should().Be(HoldTexts.PvcUnavailable);
+    }
+
+    // Spec 061 DD5: a pvc_unavailable hold on the main route names the fallback credential too.
+    [Fact]
+    public async Task DispatchPendingWorkItemAsync_PvcHoldOnTheMainRoute_AnswersTheFallbackCredential_Spec061DD5()
+    {
+        var dbFactory = CreateDbFactory();
+        var id = await SeedPendingAsync(dbFactory, "kiro,dotnet");
+        var router = await FallbackRouterAsync(dbFactory);
+        // An empty credential pool: no PVC is available for the kiro template.
+        var lifecycle = CreateLifecycleService(pvcPool: []);
+
+        var result = await CreateService().DispatchPendingWorkItemAsync(
+            id, dbFactory, lifecycle, router, CancellationToken.None);
+
+        var answer = (result as Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>)!.Value!;
+        answer.Reason.Should().Be(HoldReasons.PvcUnavailable);
+        answer.TemplateKey.Should().Be("dotnet,kiro");
+        answer.Credential.Should().Be(AgentCredentials.Kiro);
+        answer.FallbackCredential.Should().Be(AgentCredentials.ClaudeApiKey);
     }
 
     // ── HandleUniqueViolationFallback ─────────────────────────────────────────

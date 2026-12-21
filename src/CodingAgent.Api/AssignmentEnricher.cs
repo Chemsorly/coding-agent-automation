@@ -177,7 +177,8 @@ public class AssignmentEnricher
 
     /// <summary>The route a claim runs on: the profile, the route, the agent config built from both, the template.</summary>
     private sealed record ClaimRoute(
-        AgentProfile Profile, AgentRouteSnapshot Route, ProviderConfig AgentConfig, PipelineJobTemplate? Template);
+        AgentProfile Profile, AgentRouteSnapshot Route, ProviderConfig AgentConfig, PipelineJobTemplate? Template,
+        ProviderConfig? FallbackAgentConfig = null, string? FallbackCredential = null);
 
     /// <summary>
     /// Spec 056 DD3: the claim runs on the route pinned at dispatch and never resolves one. It refuses an item without
@@ -216,8 +217,32 @@ public class AssignmentEnricher
             return Refuse(identity, template, AgentRouteRefusalReason.NoTool, AgentRouteResolver.NoToolText(key, profile));
 
         var agentConfig = AgentProviderConfigFactory.Build(profile, tool.Id, route.Model, route.Effort, route.LightModel, route.LightEffort);
+        var fallback = InRunFallbackOf(identity, profile, tool, profiles);
         PipelineTelemetry.SetRouteAttributes(Activity.Current, route.ProfileName, route.Model, route.Effort, AgentRouteLabels.Source(route.Source));
-        return (new ClaimRoute(profile, route, agentConfig, template), null);
+        return (new ClaimRoute(profile, route, agentConfig, template, fallback.Config, fallback.Credential), null);
+    }
+
+    /// <summary>
+    /// Spec 061 DD6: the agent config of the route's same-image fallback, which the agent may switch to inside the run,
+    /// and its credential; none when the route has no in-run fallback, its profile is gone, or it no longer runs on the
+    /// same job template as <paramref name="profile"/>.
+    /// </summary>
+    private (ProviderConfig? Config, string? Credential) InRunFallbackOf(
+        JobDistributionRequest identity, AgentProfile profile, AgentTool tool, IReadOnlyList<AgentProfile> profiles)
+    {
+        if (identity.Route?.InRunFallback is not { } fallbackRoute)
+            return (null, null);
+        var fallbackProfile = profiles.FirstOrDefault(p => string.Equals(p.Id, fallbackRoute.ProfileId, StringComparison.Ordinal));
+        if (fallbackProfile is null || !InRunFallbackRule.IsPossible(profile, fallbackProfile, tool.Id))
+        {
+            _logger.Information(
+                "AssignmentEnricher: the in-run fallback of {IssueIdentifier} is no longer possible; the run ends and is queued again if its credential is refused",
+                identity.IssueIdentifier);
+            return (null, null);
+        }
+        return (AgentProviderConfigFactory.Build(fallbackProfile, tool.Id, fallbackRoute.Model, fallbackRoute.Effort,
+                fallbackRoute.LightModel, fallbackRoute.LightEffort),
+            AgentCredentials.ForSnapshot(fallbackRoute, fallbackProfile).FirstOrDefault());
     }
 
     /// <summary>
@@ -344,6 +369,8 @@ public class AssignmentEnricher
             ResolvedProfileId = profile.Id,
             AgentProviderConfigId = claim.AgentConfig.Id,
             Route = claim.Route,
+            FallbackAgentConfig = claim.FallbackAgentConfig,
+            FallbackCredential = claim.FallbackCredential,
             ProjectSteeringContent = project.SteeringContent,
             RepoSteeringContent = providerConfigs
                 .TryGetProviderConfig(identity.RepoProviderConfigId)?.SteeringContent,
@@ -548,6 +575,8 @@ public class AssignmentEnricher
             ResolvedProfileId = profile.Id,
             AgentProviderConfigId = claim.AgentConfig.Id,
             Route = claim.Route,
+            FallbackAgentConfig = claim.FallbackAgentConfig,
+            FallbackCredential = claim.FallbackCredential,
             McpServers = McpServerMerge.Merge(profile.McpServers, project.McpServers),
             ProjectSteeringContent = project.SteeringContent,
             RepoSteeringContent = providerConfigs.TryGetProviderConfig(preparation.RepoProviderConfigId)?.SteeringContent,

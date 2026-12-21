@@ -145,10 +145,11 @@ public sealed class WorkItemDispatchLoop : BackgroundService
             if (ct.IsCancellationRequested)
                 break;
 
-            // The stored selector and credential are the item's last resolution: an item never resolved (empty) is always
-            // tried; a stale one costs this item one skipped cycle, never a wrong dispatch (the API resolves again).
+            // The stored selector, credential and fallback credential are the item's last resolution: an item never
+            // resolved (empty) is always tried; a stale one costs this item one skipped cycle, never a wrong dispatch
+            // (the API resolves again).
             if (!_eligibilityEvaluator.EvaluateSelectorBlocked(item.AgentSelector, stopped.Templates).IsEligible
-                || (item.Credential is { Length: > 0 } credential && stopped.Credentials.Contains(credential)))
+                || stopped.IsCredentialStopped(item))
             {
                 _logger.Debug(
                     "WorkItemDispatchLoop: skipping {WorkItemId} — job template {AgentSelector} or credential {Credential} is stopped for this cycle",
@@ -247,13 +248,21 @@ public sealed class WorkItemDispatchLoop : BackgroundService
     /// <summary>
     /// Spec 056 DD9: what one cycle stopped. <c>concurrency_limit</c> and <c>pvc_unavailable</c> stop the answer's job
     /// template (an earlier API names none: then the item's stored selector); <c>credential_paused</c> stops the answer's
-    /// credential (or the stored one); <c>not_pending</c> and an answer without a reason stop the stored selector; every other
-    /// hold stops nothing. An empty key is never stopped.
+    /// credential and fallback credential (or the stored pair); <c>not_pending</c> and an answer without a reason stop the
+    /// stored selector; every other hold stops nothing. An empty key is never stopped.
     /// </summary>
     internal sealed class CycleStops
     {
         public HashSet<string> Templates { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> Credentials { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Spec 061 DD5: the stop key of a credential and the fallback credential of its row ("" for none).</summary>
+        internal static string CredentialKey(string credential, string? fallbackCredential) =>
+            credential + "|" + (fallbackCredential ?? "");
+
+        /// <summary>True when the item's stored pair was stopped this cycle; an item without a stored credential never is.</summary>
+        public bool IsCredentialStopped(CodingAgent.Pipeline.Models.PendingWorkItemDto item) =>
+            item.Credential is { Length: > 0 } credential && Credentials.Contains(CredentialKey(credential, item.FallbackCredential));
 
         public void Apply(DispatchPendingOutcome outcome, CodingAgent.Pipeline.Models.PendingWorkItemDto item)
         {
@@ -263,7 +272,7 @@ public sealed class WorkItemDispatchLoop : BackgroundService
                     AddIfSet(Templates, outcome.TemplateKey ?? item.AgentSelector);
                     break;
                 case "credential_paused":
-                    AddIfSet(Credentials, outcome.Credential ?? item.Credential);
+                    StopCredential(outcome, item);
                     break;
                 case null or "not_pending":
                     // An answer without a reason, or an item no longer Pending (a retried 503 after a failed Job creation
@@ -271,6 +280,15 @@ public sealed class WorkItemDispatchLoop : BackgroundService
                     AddIfSet(Templates, item.AgentSelector);
                     break;
             }
+        }
+
+        // Spec 061 DD5: the answer's pair; an earlier API names no credential, then the item's stored pair.
+        private void StopCredential(DispatchPendingOutcome outcome, CodingAgent.Pipeline.Models.PendingWorkItemDto item)
+        {
+            if (outcome.Credential is { Length: > 0 } answered)
+                Credentials.Add(CredentialKey(answered, outcome.FallbackCredential));
+            else if (item.Credential is { Length: > 0 } stored)
+                Credentials.Add(CredentialKey(stored, item.FallbackCredential));
         }
 
         private static void AddIfSet(HashSet<string> set, string? key)
