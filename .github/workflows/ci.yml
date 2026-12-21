@@ -88,7 +88,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '11.0.x'
 
@@ -119,13 +119,13 @@ jobs:
         uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: coverage-integration
-          path: CoverageReport/AssembliesSummary.md
+          path: CoverageReport/Summary.md
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        if: ${{ always() && github.event_name == 'pull_request' && hashFiles('CoverageReport/AssembliesSummary.md') != '' }}
+        if: ${{ always() && github.event_name == 'pull_request' && hashFiles('CoverageReport/Summary.md') != '' }}
 
       - name: Write coverage to job summary
-        run: cat CoverageReport/AssembliesSummary.md >> $GITHUB_STEP_SUMMARY
-        if: ${{ always() && hashFiles('CoverageReport/AssembliesSummary.md') != '' }}
+        run: cat CoverageReport/Summary.md >> $GITHUB_STEP_SUMMARY
+        if: ${{ always() && hashFiles('CoverageReport/Summary.md') != '' }}
 
   # IAM — OIDC login against a real Keycloak (Spec 049). The tests start Keycloak with
   # Testcontainers, so like migration-integrity this job runs directly on the runner (no
@@ -141,7 +141,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: '11.0.x'
 
@@ -166,13 +166,13 @@ jobs:
         uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: coverage-iam
-          path: CoverageReport/AssembliesSummary.md
+          path: CoverageReport/Summary.md
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        if: ${{ always() && github.event_name == 'pull_request' && hashFiles('CoverageReport/AssembliesSummary.md') != '' }}
+        if: ${{ always() && github.event_name == 'pull_request' && hashFiles('CoverageReport/Summary.md') != '' }}
 
       - name: Write coverage to job summary
-        run: cat CoverageReport/AssembliesSummary.md >> $GITHUB_STEP_SUMMARY
-        if: ${{ always() && hashFiles('CoverageReport/AssembliesSummary.md') != '' }}
+        run: cat CoverageReport/Summary.md >> $GITHUB_STEP_SUMMARY
+        if: ${{ always() && hashFiles('CoverageReport/Summary.md') != '' }}
 
   # Secret scanning — detect leaked credentials in code
   gitleaks:
@@ -290,12 +290,19 @@ jobs:
             TARGET_ARGS="--target ${{ matrix.image.target }}"
           fi
 
+          # Per-arch tag, unique to this run: a push to main and a release tag can build the same commit
+          # at the same time, and docker-push must not mix their images in one manifest list. The run
+          # attempt is left out so that "Re-run failed jobs" finds the images of the first attempt.
+          # docker-push builds the same tag.
+          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          ARCH_REF="docker.io/chemsorly/coding-agent:${{ matrix.image.tag }}-${SHORT_SHA}-${{ github.run_id }}-${{ matrix.arch }}"
+
           # Build single-arch image natively
           buildah build \
             --platform ${{ matrix.platform }} \
             -f ${{ matrix.image.dockerfile }} \
             ${TARGET_ARGS} \
-            -t docker.io/chemsorly/coding-agent:${{ matrix.image.tag }}-${{ matrix.arch }} \
+            -t "${ARCH_REF}" \
             ${BUILD_ARGS} \
             .
 
@@ -304,8 +311,8 @@ jobs:
             buildah push \
               --authfile "${XDG_RUNTIME_DIR}/containers/auth.json" \
               --digestfile "${RUNNER_TEMP}/digest" \
-              docker.io/chemsorly/coding-agent:${{ matrix.image.tag }}-${{ matrix.arch }} \
-              docker://docker.io/chemsorly/coding-agent:${{ matrix.image.tag }}-${{ matrix.arch }}
+              "${ARCH_REF}" \
+              "docker://${ARCH_REF}"
           fi
 
       - name: Install cosign
@@ -482,18 +489,21 @@ jobs:
             fi
           }
 
-          # Create manifest from per-arch images
+          # Create manifest from the per-arch images docker-build pushed in this run
+          ARCH_PREFIX="docker://${IMG}:${{ matrix.tag }}-${SHORT_SHA}-${{ github.run_id }}"
           buildah manifest create "${IMG}:${{ matrix.tag }}"
-          buildah manifest add --authfile "${AUTHFILE}" "${IMG}:${{ matrix.tag }}" "docker://${IMG}:${{ matrix.tag }}-amd64"
-          buildah manifest add --authfile "${AUTHFILE}" "${IMG}:${{ matrix.tag }}" "docker://${IMG}:${{ matrix.tag }}-arm64"
+          buildah manifest add --authfile "${AUTHFILE}" "${IMG}:${{ matrix.tag }}" "${ARCH_PREFIX}-amd64"
+          buildah manifest add --authfile "${AUTHFILE}" "${IMG}:${{ matrix.tag }}" "${ARCH_PREFIX}-arm64"
 
           # Push SHA-tagged manifest (pinnable version) and sign it
           push_manifest "${{ matrix.tag }}-${SHORT_SHA}"
           SIGNED_DIGEST="${PUSHED_DIGEST}"
           sign_manifest "${SIGNED_DIGEST}"
 
-          # Push latest-tagged manifest
-          push_signed_manifest "${{ matrix.tag }}-latest"
+          # Only main moves -latest: a release tag can point at an older commit and must not move it back.
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            push_signed_manifest "${{ matrix.tag }}-latest"
+          fi
 
           # Push version-tagged manifest on tag pushes
           if echo "${{ github.ref }}" | grep -q "^refs/tags/v"; then
@@ -607,7 +617,7 @@ jobs:
 
       - name: Generate GitHub App token
         id: app-token
-        uses: actions/create-github-app-token@v3
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.HELM_APP_ID }}
           private-key: ${{ secrets.HELM_APP_PRIVATE_KEY }}
