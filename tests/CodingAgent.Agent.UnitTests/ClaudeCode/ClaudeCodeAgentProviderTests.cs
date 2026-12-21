@@ -1252,7 +1252,7 @@ public class ClaudeCodeAgentProviderTests : IDisposable
         ClaudeCodeAgentProvider.BuildArguments("claude-opus-4-8", AgentEffortLevel.XHigh, "sess", "/m.json")
             .Should().Equal(
                 "-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
-                "--model", "claude-opus-4-8", "--effort", "xhigh", "--resume", "sess", "--mcp-config", "/m.json");
+                "--model", "claude-opus-4-8", "--effort", "xhigh", "--resume", "sess", "--allow-account-switch", "--mcp-config", "/m.json");
     }
 
     [Fact]
