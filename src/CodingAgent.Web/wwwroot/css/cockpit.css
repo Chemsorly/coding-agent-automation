@@ -732,6 +732,12 @@
    nest a second bordered well inside the card. Add/edit panels under a list keep their frame. */
 .cockpit .settings-section > .section-description + .provider-form { padding: 0; border: 0; background: none; }
 
+/* Settings → System → Notifications: hint → subheading → hint → table or empty text → editor → Save. */
+.cockpit .notifications-section > .form-hint + h3,
+.cockpit .notifications-section > .monitoring-empty + h3 { margin-top: 20px; }
+.cockpit .notifications-section > h3 + .form-hint { margin-top: 4px; }
+.cockpit .notifications-section > .notification-template-editor + .form-buttons { margin-top: 16px; }
+
 /* Cards are as wide as the window; single-line controls stretched to 1300px at 1885px. Text areas keep
    the full width for prompts. */
 .cockpit .settings-section .form-group > :is(input:not([type="checkbox"], [type="radio"]), select),
