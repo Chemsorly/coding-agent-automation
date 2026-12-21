@@ -127,6 +127,14 @@ public static class ApiDispatchServiceExtensions
             sp.GetRequiredService<IAgentProfileStore>(),
             sp.GetService<TimeProvider>() ?? TimeProvider.System,
             Log.Logger));
+        // Spec 061 DD12: an agent that switched a running item to its same-image fallback reports it through the hub.
+        services.AddSingleton<IInRunFallbackHandler>(sp => new CodingAgent.Api.Dispatch.InRunFallbackHandler(
+            sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<PipelineDbContext>>(),
+            sp.GetRequiredService<CredentialPauseStore>(),
+            sp.GetRequiredService<IAgentProfileStore>(),
+            sp.GetRequiredService<IOrchestratorRunService>(),
+            sp.GetService<TimeProvider>() ?? TimeProvider.System,
+            Log.Logger));
 
         // ── Browse (spec 051 2.3b) ─────────────────────────────────────────────
         // The pages' provider browsing runs here with the stored credentials.
