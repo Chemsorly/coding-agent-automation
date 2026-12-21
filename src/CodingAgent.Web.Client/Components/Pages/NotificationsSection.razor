@@ -4,7 +4,7 @@
 @inject IUiNotificationClient NotificationClient
 @inject TimeProvider Time
 
-<section class="settings-section" data-testid="notifications-section">
+<section class="settings-section notifications-section" data-testid="notifications-section">
     <h2>Notifications</h2>
     <p class="section-description">Messages to Microsoft Teams or Discord when a run fails, needs refinement or has a pull request ready, a plan waits for approval, a triage needs an answer, or an agent credential is paused or available again.</p>
 
@@ -18,7 +18,7 @@
     }
     else
     {
-        <p data-testid="notifications-public-url">@PublicUrlText()</p>
+        <p class="form-hint" data-testid="notifications-public-url">@PublicUrlText()</p>
 
         <h3>Global destinations</h3>
         <p class="form-hint">Global destinations come from the Helm values (notifications.destinations) and get the events they select from every project, plus the credential events. Change them in the Helm values.</p>

@@ -24,6 +24,15 @@ public class NotificationTemplateEditorComponentTests : BunitContext
         });
 
     [Fact]
+    public void WhenNoOverride_InheritedLineIsAFormHint()
+    {
+        var cut = RenderEditor(new Dictionary<string, NotificationTemplate>());
+
+        cut.Find($"[data-testid='template-row-{Kind}'] p.form-hint").TextContent.Should()
+            .Be("Uses the built-in default.");
+    }
+
+    [Fact]
     public void ShowsThePlaceholdersOfTheEvent()
     {
         var cut = RenderEditor(new Dictionary<string, NotificationTemplate>

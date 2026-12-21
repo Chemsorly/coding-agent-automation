@@ -11,6 +11,8 @@ public class CockpitCssClassRuleTests
     [InlineData("cockpit-banner")]
     [InlineData("new-version-banner")]
     [InlineData("cockpit-link-btn")]
+    [InlineData("notification-template-row")]
+    [InlineData("notification-preview")]
     public void Stylesheets_DefineARuleForTheClass(string className)
     {
         var (fileName, selector, declarations) = className switch
@@ -21,6 +23,8 @@ public class CockpitCssClassRuleTests
             "cockpit-banner" => ("cockpit.css", ".cockpit-banner", "display: flex; align-items: center; gap: 12px; flex-wrap: wrap"),
             "new-version-banner" => ("cockpit.css", ".new-version-banner", "background: var(--bg-info); border: 1px solid var(--accent)"),
             "cockpit-link-btn" => ("cockpit.css", ".cockpit-link-btn", "background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer"),
+            "notification-template-row" => ("app.css", ".notification-template-row", "display: flex; flex-direction: column; border-top: 1px solid var(--border)"),
+            "notification-preview" => ("app.css", ".notification-preview", "white-space: pre-wrap; font-family: inherit"),
             _ => throw new ArgumentOutOfRangeException(nameof(className)),
         };
 
