@@ -144,7 +144,10 @@ public sealed class ChatServiceTests
     {
         var ownTemplate = new PipelineJobTemplate
         {
-            Id = "t-own", Name = "own", IssueProviderId = "ip", RepoProviderId = "rp",
+            Id = "t-own",
+            Name = "own",
+            IssueProviderId = "ip",
+            RepoProviderId = "rp",
             AgentRoutes = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Implementation] = AgentRoutingTestData.Route(ProfileId, "own-project-model") },
         };
 
@@ -178,8 +181,14 @@ public sealed class ChatServiceTests
         _dispatcher.Verify(d => d.DispatchChatPodAsync("dotnet,kiro", DefaultModel, "low", It.IsAny<CancellationToken>()), Times.Once);
         (await _sessions.FindAsync(AgentId)).Should().BeEquivalentTo(new
         {
-            AgentId, OwnerIdentitySource = "oidc", OwnerSubject = "oidc:tester", ProjectId = project.Id, ProfileId,
-            Prompted = false, Model = DefaultModel, Effort = "low",
+            AgentId,
+            OwnerIdentitySource = "oidc",
+            OwnerSubject = "oidc:tester",
+            ProjectId = project.Id,
+            ProfileId,
+            Prompted = false,
+            Model = DefaultModel,
+            Effort = "low",
         });
     }
 
@@ -639,7 +648,10 @@ public sealed class ChatServiceTests
     {
         var project = new PipelineProject
         {
-            Id = "6f1c2a9e-0000-0000-0000-0000000000f2", Name = "Golf", Secrets = new() { ["TOKEN"] = "s3cret" }, SteeringContent = "be brief",
+            Id = "6f1c2a9e-0000-0000-0000-0000000000f2",
+            Name = "Golf",
+            Secrets = new() { ["TOKEN"] = "s3cret" },
+            SteeringContent = "be brief",
             McpServers = [new McpServerConfig { Name = "docs", Command = "docs-mcp" }],
         };
         _projects.Setup(p => p.GetProjectByIdAsync(project.Id, It.IsAny<CancellationToken>())).ReturnsAsync(project);
@@ -650,8 +662,14 @@ public sealed class ChatServiceTests
 
         _delivered[0].Should().BeEquivalentTo(new
         {
-            SessionId = "s1", Prompt = "first", UseResume = false, ChatWindowId = "window-1",
-            ProjectSecrets = project.Secrets, ProjectSteeringContent = "be brief", ProjectId = project.Id, ProjectName = "Golf",
+            SessionId = "s1",
+            Prompt = "first",
+            UseResume = false,
+            ChatWindowId = "window-1",
+            ProjectSecrets = project.Secrets,
+            ProjectSteeringContent = "be brief",
+            ProjectId = project.Id,
+            ProjectName = "Golf",
         });
         _delivered[0].McpServers.Select(s => s.Name).Should().Equal("docs");
         _delivered[1].Should().BeEquivalentTo(new { SessionId = "s2", UseResume = true, ProjectSecrets = (object?)null, ProjectId = (string?)null });
