@@ -23,7 +23,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      pull-requests: write
     container:
       image: mcr.microsoft.com/playwright/dotnet:v1.63.0-noble
 
@@ -112,26 +111,6 @@ jobs:
           exit "$status"
         env:
           ASPNETCORE_ENVIRONMENT: Development
-
-      - name: Generate coverage report
-        uses: danielpalme/ReportGenerator-GitHub-Action@fd404d06b34ea07a99ad9bf691bfc0b2cb9fcdb4 # v5.6.3
-        with:
-          reports: TestResults/**/coverage.cobertura.xml
-          targetdir: CoverageReport
-          reporttypes: MarkdownAssembliesSummary
-        if: ${{ always() && hashFiles('TestResults/**/coverage.cobertura.xml') != '' }}
-
-      - name: Post coverage to PR
-        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
-        with:
-          header: coverage-e2e
-          path: CoverageReport/AssembliesSummary.md
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        if: ${{ always() && github.event_name == 'pull_request' && hashFiles('CoverageReport/AssembliesSummary.md') != '' }}
-
-      - name: Write coverage to job summary
-        run: cat CoverageReport/AssembliesSummary.md >> $GITHUB_STEP_SUMMARY
-        if: ${{ always() && hashFiles('CoverageReport/AssembliesSummary.md') != '' }}
 
       # TODO: Reactivate on next billing cycle (storage budget exhausted)
       # - name: Upload screenshots
