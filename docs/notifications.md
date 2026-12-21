@@ -56,6 +56,8 @@ kubectl create secret generic caa-notify-ops --from-literal=url='https://discord
 
 A destination name is 1–40 characters of `a-z`, `0-9` and `-`, starts with a letter or digit, and is unique. The chart refuses to render bad values.
 
+`events` selects what the destination gets. An empty list (`events: []`, the default) means all seven events: the two credential events **and the five project events of every project**. A project event goes to every global destination that selects it and to that project's own destinations, so a global destination and a project destination that post to the same channel show each project event twice. To keep the operator channel to the credential events, list them: `events: [credential.paused, credential.resumed]`.
+
 Settings → System → Notifications (global admin) lists the global destinations read-only, with their last delivery and a "Send test" button. An entry whose URL is not a valid webhook URL shows "invalid URL", is skipped, and the API logs an Error that names it and starts anyway.
 
 ### Project Destinations
