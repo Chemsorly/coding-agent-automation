@@ -29,7 +29,7 @@
             <div class="monitoring-empty">No agent profiles yet. Add one in Agents → Profiles, then set the default route here.</div>
         }
 
-        <RouteTable Rows="_rows" Profiles="_page.Profiles" ModelLists="_page.ModelLists" />
+        <RouteTable Rows="_rows" Profiles="_page.Profiles" ModelLists="_page.ModelLists" PausedCredentials="_page.PausedCredentials" />
 
         @if (!string.IsNullOrEmpty(_saveError))
         {
@@ -55,37 +55,31 @@
 {
     <section class="settings-section" data-testid="model-lists-section">
         <h2>Model lists</h2>
-        <p class="form-hint" data-testid="model-lists-hint">
-            The models a route row offers come from its tool's list. Update models asks the tool in a short-lived
-            Kubernetes Job with the tool's own credentials: Kiro lists the models of the Kiro service (needs a free
-            credential PVC in <code>credentialPools.kiro</code>, <code>WorkDistribution:CredentialPools:Kiro</code>),
-            Claude Code lists its aliases and the models they resolve to, OpenCode lists the models its config defines
-            under <code>provider.&lt;id&gt;.models</code>. A model not on the list can still be entered with Custom….
-        </p>
+        <p class="form-hint" data-testid="model-lists-hint">Fetched per credential on demand and stored in the database.</p>
         <table class="monitoring-table" data-testid="model-lists-table">
             <tbody>
-                @foreach (var tool in Tools())
+                @foreach (var listKey in ListKeys())
                 {
-                    var list = ListOf(tool.Id);
-                    <tr data-testid="model-list-row-@tool.Id">
-                        <td>@tool.DisplayName</td>
-                        <td data-testid="model-list-count-@tool.Id">@CountText(list)</td>
+                    var list = ListOf(listKey);
+                    <tr data-testid="model-list-row-@listKey">
+                        <td>@AgentCredentials.DisplayName(listKey)</td>
+                        <td data-testid="model-list-count-@listKey">@CountText(list)</td>
                         <td>
                             @UpdatedText(list)
                             @if (LastErrorOf(list) is { } error)
                             {
-                                <div class="form-hint status-error" data-testid="model-list-error-@tool.Id">Last update failed: @error</div>
+                                <div class="form-hint status-error" data-testid="model-list-error-@listKey">Last update failed: @error</div>
                             }
                         </td>
                         <td class="route-actions">
-                            @if (_updates.ContainsKey(tool.Id))
+                            @if (_updates.ContainsKey(listKey))
                             {
-                                <button class="btn-edit" disabled>Updating (@ElapsedSeconds(tool.Id) s…)</button>
-                                <button class="btn-cancel" data-testid="model-list-cancel-@tool.Id" @onclick="() => CancelUpdateAsync(tool.Id)">Cancel</button>
+                                <button class="btn-edit" disabled>Updating (@ElapsedSeconds(listKey) s…)</button>
+                                <button class="btn-cancel" data-testid="model-list-cancel-@listKey" @onclick="() => CancelUpdateAsync(listKey)">Cancel</button>
                             }
                             else
                             {
-                                <button class="btn-edit" data-testid="model-list-update-@tool.Id" @onclick="() => UpdateModelsAsync(tool)">Update models</button>
+                                <button class="btn-edit" data-testid="model-list-update-@listKey" @onclick="() => UpdateModelsAsync(listKey)">Update models</button>
                             }
                         </td>
                     </tr>
@@ -141,12 +135,28 @@
         }
     }
 
-    /// <summary>Req 2.1: one row per distinct tool among the deployed job templates, in catalog order.</summary>
-    private IEnumerable<AgentTool> Tools() =>
-        AgentToolCatalog.All.Where(t => _page!.JobTemplates.Any(j => AgentToolCatalog.Find(j.Tool)?.Id == t.Id));
+    /// <summary>Spec 061 req 6.1: one row per credential list, in AgentCredentials.All order; job templates add their default lists before profiles exist.</summary>
+    private IEnumerable<string> ListKeys()
+    {
+        var keys = _page!.Profiles.Select(p => RouteTable.ListKeyFor(p, null))
+            .Concat(_page.JobTemplates.Select(j => AgentModelLists.ListKeyOfTool(j.Tool)))
+            .OfType<string>()
+            .Distinct(StringComparer.Ordinal);
+        return keys.OrderBy(KeyOrder).ThenBy(k => k, StringComparer.Ordinal);
+    }
 
-    private AgentModelList? ListOf(string tool) =>
-        _page!.ModelLists.FirstOrDefault(l => string.Equals(l.Tool, tool, StringComparison.Ordinal));
+    private static int KeyOrder(string key)
+    {
+        for (var i = 0; i < AgentCredentials.All.Count; i++)
+        {
+            if (string.Equals(AgentCredentials.All[i], key, StringComparison.Ordinal))
+                return i;
+        }
+        return int.MaxValue;
+    }
+
+    private AgentModelList? ListOf(string listKey) =>
+        AgentModelLists.FindList(_page!.ModelLists, listKey);
 
     private static string CountText(AgentModelList? list) =>
         AgentModelLists.HasList(list) ? ModelCount(list!.Entries.Count) : "no list";
@@ -160,38 +170,38 @@
     private static string? LastErrorOf(AgentModelList? list) =>
         list is { LastError: { } error, LastErrorAt: { } at } && (list.UpdatedAt is null || at > list.UpdatedAt) ? error : null;
 
-    private int ElapsedSeconds(string tool) =>
-        _updates.TryGetValue(tool, out var update) ? (int)(DateTimeOffset.UtcNow - update.Started).TotalSeconds : 0;
+    private int ElapsedSeconds(string listKey) =>
+        _updates.TryGetValue(listKey, out var update) ? (int)(DateTimeOffset.UtcNow - update.Started).TotalSeconds : 0;
 
 
 
-    private async Task UpdateModelsAsync(AgentTool tool)
+    private async Task UpdateModelsAsync(string listKey)
     {
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
-        _updates[tool.Id] = (cts, DateTimeOffset.UtcNow);
+        _updates[listKey] = (cts, DateTimeOffset.UtcNow);
         _elapsedTimer ??= new System.Threading.Timer(_ => InvokeAsync(StateHasChanged), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         try
         {
-            var (list, error) = await ModelListClient.UpdateAsync(AgentModelLists.ListKeyOfTool(tool.Id) ?? tool.Id, cts.Token);
+            var (list, error) = await ModelListClient.UpdateAsync(listKey, cts.Token);
             if (list is not null)
             {
                 ReplaceList(list);
-                await OnShowStatus.InvokeAsync(($"{list.Entries.Count} models for {tool.DisplayName}.", false));
+                await OnShowStatus.InvokeAsync(($"{list.Entries.Count} models for {AgentCredentials.DisplayName(listKey)}.", false));
             }
             else
             {
                 await OnShowStatus.InvokeAsync((error ?? "The model list update failed.", true));
-                await ReloadListAsync(tool.Id, cts.Token);
+                await ReloadListAsync(listKey, cts.Token);
             }
         }
         catch (OperationCanceledException) { /* The user pressed Cancel or left the page. */ }
         catch (Exception ex)
         {
-            await OnShowStatus.InvokeAsync(($"Failed to update the {tool.DisplayName} models: {ex.Message}", true));
+            await OnShowStatus.InvokeAsync(($"Failed to update the {AgentCredentials.DisplayName(listKey)} models: {ex.Message}", true));
         }
         finally
         {
-            if (_updates.Remove(tool.Id, out var update))
+            if (_updates.Remove(listKey, out var update))
                 update.Cts.Dispose();
             await StopTimerWhenIdleAsync();
         }
@@ -199,7 +209,7 @@
 
     // Req 2.8: the API stores an error only for a failed fetch (502), not for 409, 400 or an auth failure. The row
     // shows what the API stored, with the server's times, so the client clock never hides or invents a failure.
-    private async Task ReloadListAsync(string tool, CancellationToken ct)
+    private async Task ReloadListAsync(string listKey, CancellationToken ct)
     {
         UiAgentRoutingPage page;
         try
@@ -211,20 +221,22 @@
             return; // The status line already names the failure.
         }
 
-        if (page.ModelLists.FirstOrDefault(l => string.Equals(l.Tool, tool, StringComparison.Ordinal)) is { } stored)
+        if (AgentModelLists.FindList(page.ModelLists, listKey) is { } stored)
             ReplaceList(stored);
     }
 
     private void ReplaceList(AgentModelList list) =>
         _page = _page! with
         {
-            ModelLists = _page.ModelLists.Where(l => !string.Equals(l.Tool, list.Tool, StringComparison.Ordinal)).Append(list).ToList(),
+            ModelLists = _page.ModelLists
+                .Where(l => !string.Equals(AgentModelLists.ListKeyOfList(l), AgentModelLists.ListKeyOfList(list), StringComparison.Ordinal))
+                .Append(list).ToList(),
         };
 
-    // Cancels this tool's update only; another tool's update and a save go on.
-    private async Task CancelUpdateAsync(string tool)
+    // Cancels this list's update only; another list's update and a save go on.
+    private async Task CancelUpdateAsync(string listKey)
     {
-        if (_updates.TryGetValue(tool, out var update))
+        if (_updates.TryGetValue(listKey, out var update))
             await update.Cts.CancelAsync();
     }
 
