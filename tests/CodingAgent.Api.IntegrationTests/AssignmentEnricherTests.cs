@@ -1250,6 +1250,134 @@ public sealed class AssignmentEnricherTests
 
         result.BrainProviderConfigId.Should().Be(expected);
     }
+
+    // ── Spec 061 DD6: the claim hands the same-image fallback to the agent ─────────
+
+    private const string ClaudeFallbackTemplate = "dotnet,claude";
+
+    private static readonly JobTemplateStore ClaudeFallbackJobTemplates =
+        AgentRoutingTestData.JobTemplates((ClaudeFallbackTemplate, JobTemplateProviderType.Claude));
+
+    private static readonly AgentRouteSnapshot ClaudeFallbackRoute = new(
+        "claude-sub", "claude-sub", JobTemplateProviderType.Claude, "sonnet", "high", AgentRouteSource.GlobalDefault,
+        InRunFallback: new AgentRouteSnapshot("claude-key", "claude-key", JobTemplateProviderType.Claude,
+            "claude-haiku-5-5", "low", AgentRouteSource.GlobalDefault));
+
+    private static IReadOnlyList<AgentProfile> ClaudeFallbackProfiles() =>
+    [
+        AgentRoutingTestData.Profile("claude-sub", ClaudeFallbackTemplate, "Claude sub",
+            new Dictionary<string, string> { [ProviderSettingKeys.AuthMode] = ClaudeCodeAuthModes.Subscription }),
+        AgentRoutingTestData.Profile("claude-key", ClaudeFallbackTemplate, "Claude key",
+            new Dictionary<string, string> { [ProviderSettingKeys.AuthMode] = ClaudeCodeAuthModes.ApiKey }),
+    ];
+
+    private static JobDistributionRequest ClaudeFallbackIdentity(AgentRouteSnapshot? route = null) =>
+        MakeIdentity() with
+        {
+            AgentSelector = ClaudeFallbackTemplate,
+            ResolvedProfileId = "claude-sub",
+            Route = route ?? ClaudeFallbackRoute,
+        };
+
+    private static Setup ClaudeFallbackSetup(IReadOnlyList<AgentProfile>? profiles = null) => new()
+    {
+        Profiles = profiles ?? ClaudeFallbackProfiles(),
+        JobTemplates = ClaudeFallbackJobTemplates,
+    };
+
+    private static Setup ClaudeFallbackConsolidationSetup()
+    {
+        var preparer = new Mock<IConsolidationJobPreparationService>();
+        preparer.Setup(s => s.PrepareAsync(
+                It.IsAny<ConsolidationRunType>(), It.IsAny<TemplateId?>(), It.IsAny<ProviderConfig?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MakeConsolidationPreparationResult());
+        return new Setup
+        {
+            Infra = new((_, _) => throw new InvalidOperationException(
+                "DispatchInfrastructure.PrepareDispatchCoreAsync must not be called for consolidation tasks.")),
+            Preparer = preparer,
+            Profiles = ClaudeFallbackProfiles(),
+            JobTemplates = ClaudeFallbackJobTemplates,
+        };
+    }
+
+    private static void AssertClaudeFallbackSent(JobDistributionRequest result)
+    {
+        result.FallbackAgentConfig.Should().NotBeNull();
+        result.FallbackAgentConfig!.Id.Should().Be("claude-key");
+        result.FallbackAgentConfig.Kind.Should().Be(ProviderKind.Agent);
+        result.FallbackAgentConfig.Settings.Should()
+            .Contain(ProviderSettingKeys.Model, "claude-haiku-5-5")
+            .And.Contain(ProviderSettingKeys.Effort, "low")
+            .And.Contain(ProviderSettingKeys.AuthMode, ClaudeCodeAuthModes.ApiKey);
+        result.FallbackCredential.Should().Be(AgentCredentials.ClaudeApiKey);
+        result.ProviderConfigs.Should().NotContain(c => c.Id == "claude-key");
+    }
+
+    [Fact]
+    public async Task EnrichAsync_RouteWithAnInRunFallback_SendsTheFallbacksConfigAndCredential_Spec061Req4_1()
+    {
+        var result = Enriched(await ClaudeFallbackSetup().Build()
+            .EnrichAsync(ClaudeFallbackIdentity(), MakeProject(), CancellationToken.None));
+
+        AssertClaudeFallbackSent(result);
+    }
+
+    [Fact]
+    public async Task EnrichAsync_RouteWithoutAnInRunFallback_SendsNone_Spec061Req4_1()
+    {
+        var identity = ClaudeFallbackIdentity(ClaudeFallbackRoute with { InRunFallback = null });
+
+        var result = Enriched(await ClaudeFallbackSetup().Build()
+            .EnrichAsync(identity, MakeProject(), CancellationToken.None));
+
+        result.FallbackAgentConfig.Should().BeNull();
+        result.FallbackCredential.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task EnrichAsync_TheFallbackProfileIsGone_SendsNone_AndTheClaimSucceeds_Spec061DD6()
+    {
+        var profiles = ClaudeFallbackProfiles();
+        var setup = ClaudeFallbackSetup([profiles[0]]);
+
+        var result = Enriched(await setup.Build()
+            .EnrichAsync(ClaudeFallbackIdentity(), MakeProject(), CancellationToken.None));
+
+        result.AgentProviderConfigId.Should().Be("claude-sub");
+        result.FallbackAgentConfig.Should().BeNull();
+        result.FallbackCredential.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task EnrichAsync_TheFallbackMovedToAnotherTemplate_SendsNone_Spec061DD6()
+    {
+        var profiles = ClaudeFallbackProfiles();
+        var setup = ClaudeFallbackSetup([profiles[0], profiles[1] with { JobTemplate = "dotnet,opencode" }]);
+
+        var result = Enriched(await setup.Build()
+            .EnrichAsync(ClaudeFallbackIdentity(), MakeProject(), CancellationToken.None));
+
+        result.AgentProviderConfigId.Should().Be("claude-sub");
+        result.FallbackAgentConfig.Should().BeNull();
+        result.FallbackCredential.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task EnrichAsync_ConsolidationRouteWithAnInRunFallback_SendsTheFallback_Spec061Req4_1()
+    {
+        var identity = MakeConsolidationIdentity() with
+        {
+            AgentSelector = ClaudeFallbackTemplate,
+            ResolvedProfileId = "claude-sub",
+            Route = ClaudeFallbackRoute,
+        };
+
+        var result = Enriched(await ClaudeFallbackConsolidationSetup().Build()
+            .EnrichAsync(identity, MakeProject(), CancellationToken.None));
+
+        AssertClaudeFallbackSent(result);
+    }
 }
 
 /// <summary>

@@ -51,6 +51,8 @@ public static class JobAssignmentMessageFactory
             PipelineConfiguration = request.PipelineConfiguration ?? new PipelineConfiguration(),
             InitiatedBy = request.InitiatedBy,
             ResolvedProfileId = request.ResolvedProfileId,
+            FallbackAgentConfig = request.FallbackAgentConfig,
+            FallbackCredential = request.FallbackCredential,
             QualityGateConfigs = request.QualityGateConfigs ?? [],
             McpServers = request.McpServers ?? [],
             ReviewerConfigs = request.ReviewerConfigs ?? [],
