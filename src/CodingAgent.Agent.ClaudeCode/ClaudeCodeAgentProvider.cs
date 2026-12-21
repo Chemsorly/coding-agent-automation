@@ -372,8 +372,10 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
         if (effort.ToCliValue() is { } effortValue)
             args.AddRange(["--effort", effortValue]);
 
+        // --allow-account-switch: since CLI 2.1.340 (rolling out), `claude -p` refuses to continue a session that
+        // another account or API key started, which the first resumed call after SwitchTo does.
         if (resumeSessionId is not null)
-            args.AddRange(["--resume", resumeSessionId]);
+            args.AddRange(["--resume", resumeSessionId, "--allow-account-switch"]);
 
         // Last: --mcp-config takes several values. Repo .mcp.json servers still load next to these.
         if (mcpConfigPath is not null)

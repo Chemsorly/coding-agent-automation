@@ -640,6 +640,12 @@
 /* The inherited route is information, not an aside. */
 .cockpit .route-table td[data-testid^="route-inherit-"] { font-style: normal; white-space: normal; }
 
+/* Spec 061: the Fallback sub-row of a route row and the two Routing switches. */
+.cockpit .route-table tr.route-fallback-row td { padding-top: 0; }
+.cockpit .route-table td.route-fallback-label { padding-left: 18px; color: var(--text-muted); font-size: 12px; }
+.cockpit .routing-switches { margin: 4px 0 14px; }
+.cockpit .routing-switch-hint { color: var(--text-muted); font-size: 12px; margin-left: 6px; }
+
 /* A table's first column lines up with its card title and its rows run edge to edge, in either card type:
    in a .cockpit-card the outer cells take the header's 18px (the 10px cell padding left the text 8px left of
    the title); in a padded .settings-section the table bleeds through the 20px card padding and the outer

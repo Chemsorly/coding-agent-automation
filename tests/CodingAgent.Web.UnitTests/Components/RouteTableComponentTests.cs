@@ -35,13 +35,16 @@ public class RouteTableComponentTests : BunitContext
 
     private IRenderedComponent<RouteTable> RenderTable(
         IReadOnlyList<RouteRow> rows, AgentRouting? inherited = null, IReadOnlyList<AgentModelList>? modelLists = null,
-        IReadOnlyList<UiRoutingProfile>? profiles = null, IReadOnlyDictionary<string, string>? paused = null) =>
+        IReadOnlyList<UiRoutingProfile>? profiles = null, IReadOnlyDictionary<string, string>? paused = null,
+        bool showLight = true, bool showFallback = false) =>
         Render<RouteTable>(p => p
             .Add(s => s.Rows, rows)
             .Add(s => s.Profiles, profiles ?? Profiles)
             .Add(s => s.Inherited, inherited)
             .Add(s => s.ModelLists, modelLists ?? [])
-            .Add(s => s.PausedCredentials, paused ?? new Dictionary<string, string>()));
+            .Add(s => s.PausedCredentials, paused ?? new Dictionary<string, string>())
+            .Add(s => s.ShowLight, showLight)
+            .Add(s => s.ShowFallback, showFallback));
 
     private static IEnumerable<string?> OptionValues(IRenderedComponent<RouteTable> cut, string testId) =>
         cut.FindAll($"[data-testid='{testId}'] option").Select(o => o.GetAttribute("value"));
@@ -443,7 +446,7 @@ public class RouteTableComponentTests : BunitContext
             .Should().Equal("", "auto", "low", "medium", "high", "max");
         cut.FindAll("[data-testid='route-light-effort-decomposition'] option").Select(o => o.GetAttribute("value"))
             .Should().Equal("", "auto", "low", "medium", "high", "xhigh", "max");
-        cut.FindAll("[data-testid='route-light-hint']").Should().ContainSingle();
+        cut.FindAll("[data-testid='route-light-hint']").Should().BeEmpty("the hint moved into the Light models switch");
     }
 
     public static TheoryData<string, string, string> LightEffortsOnAProfileChange() => new()
@@ -643,6 +646,26 @@ public class RouteTableComponentTests : BunitContext
         OptionValues(cut, "route-light-model-review").Should().Equal("", "auto", "fallback-model", "fallback-light", ModelPicker.CustomSentinel);
     }
 
+    [Fact]
+    public void ARowsFallback_NamesItsModelsForAListWithoutAStoredList_Spec061Req6_1()
+    {
+        var routing = new AgentRouting
+        {
+            Default = new AgentRoute(Kiro.Id, "auto", "auto"),
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute>
+            {
+                [WorkItemTaskType.Review] = new(Claude.Id, "auto", "auto",
+                    Fallback: new AgentRoute(Claude.Id, "row-fallback-model", "auto", "row-fallback-light")),
+            },
+        };
+        var cut = RenderTable(RouteRow.ForRouting(routing));
+
+        OptionValues(cut, "route-model-review").Should().Equal(
+            "auto", "row-fallback-model", "row-fallback-light", ModelPicker.CustomSentinel);
+        OptionValues(cut, "route-light-model-review").Should().Equal(
+            "", "auto", "row-fallback-model", "row-fallback-light", ModelPicker.CustomSentinel);
+    }
+
     [Theory]
     [InlineData("p-retired")]
     [InlineData("")]
@@ -705,5 +728,246 @@ public class RouteTableComponentTests : BunitContext
 
         Text(noLists, "route-no-list-claude-subscription").Should().Be("No model list for Claude subscription yet — update it under Model lists");
         Text(noLists, "route-no-list-claude-api-key").Should().Be("No model list for Claude API key yet — update it under Model lists");
+    }
+
+    // Spec 061 req 1.2, 5.2: the switch hides the fallback rows; the fallback fields stay in the table.
+    [Fact]
+    public void TheFallbackRows_AreHidden_WhileTheSwitchIsOff_Spec061Req1_2()
+    {
+        var routing = Global with
+        {
+            Default = Global.Default! with { Fallback = new AgentRoute(OpenCode.Id, "auto", "auto") },
+        };
+        var cut = RenderTable(RouteRow.ForRouting(routing));
+
+        cut.FindAll("[data-testid^='route-fallback-row-']").Should().BeEmpty();
+        cut.FindAll("[data-testid='route-no-list-opencode']").Should().BeEmpty("the fallback's list key is hidden with the switch");
+    }
+
+    [Fact]
+    public void TheFallbackProfile_OffersNoneFirst_AndNoneHidesTheOtherFields_Spec061D2()
+    {
+        var rows = RouteRow.ForRouting(Global);
+        var cut = RenderTable(rows, showFallback: true);
+
+        var profileOptions = cut.FindAll("[data-testid='route-fallback-profile-default'] option");
+        profileOptions.First().GetAttribute("value").Should().Be("");
+        profileOptions.First().TextContent.Trim().Should().Be("None");
+        cut.FindAll("[data-testid='route-fallback-model-default']").Should().BeEmpty();
+        cut.FindAll("[data-testid='route-fallback-effort-default']").Should().BeEmpty();
+
+        cut.Find("[data-testid='route-fallback-profile-default']").Change(OpenCode.Id);
+        cut.FindAll("[data-testid='route-fallback-model-default']").Should().ContainSingle();
+        cut.FindAll("[data-testid='route-fallback-effort-default']").Should().ContainSingle();
+        cut.Find("[data-testid='route-no-list-opencode']").TextContent.Should()
+            .Be("No model list for OpenCode yet — update it under Model lists");
+
+        rows[0].FallbackModel = "model-before-none";
+        rows[0].FallbackEffort = "high";
+        rows[0].FallbackLightModel = "light-before-none";
+        rows[0].FallbackLightEffort = "low";
+        cut.Find("[data-testid='route-fallback-profile-default']").Change("");
+        cut.FindAll("[data-testid='route-fallback-model-default']").Should().BeEmpty();
+        cut.FindAll("[data-testid='route-fallback-effort-default']").Should().BeEmpty();
+        cut.FindAll("[data-testid='route-no-list-opencode']").Should().BeEmpty();
+        rows[0].FallbackProfileId.Should().Be("");
+        rows[0].FallbackModel.Should().Be("auto");
+        rows[0].FallbackEffort.Should().Be("auto");
+        rows[0].FallbackLightModel.Should().Be("");
+        rows[0].FallbackLightEffort.Should().Be("");
+    }
+
+    [Fact]
+    public void ARowThatUsesDefault_HasNoFallbackRow_Spec061Req5_3()
+    {
+        var cut = RenderTable(RouteRow.ForRouting(Global), showFallback: true);
+
+        cut.FindAll("[data-testid='route-fallback-row-review']").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TheLightSwitchOff_HidesTheLightFields_AndKeepsTheirValues_Spec061Req1_2()
+    {
+        var rows = RouteRow.ForRouting(Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Decomposition] = ClaudeWithLight },
+        });
+        var cut = RenderTable(rows, showLight: false);
+
+        cut.FindAll("[data-testid='route-light-model-decomposition']").Should().BeEmpty();
+        cut.FindAll("[data-testid='route-light-effort-decomposition']").Should().BeEmpty();
+        rows[3].ToRoute().LightModel.Should().Be(LightModel);
+        rows[3].ToRoute().LightEffort.Should().Be("low");
+    }
+
+    [Fact]
+    public void AProfileChangeWhileLightIsHidden_KeepsTheLightFields_Spec061Req1_2()
+    {
+        var rows = RouteRow.ForRouting(Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute>
+            {
+                [WorkItemTaskType.Decomposition] = new(Claude.Id, "claude-opus-5-5", "xhigh", LightModel, "xhigh"),
+            },
+        });
+        var cut = RenderTable(rows, modelLists: [List(JobTemplateProviderType.Kiro, "claude-sonnet-4.6")], showLight: false);
+
+        cut.Find("[data-testid='route-profile-decomposition']").Change(Kiro.Id);
+
+        rows[3].Model.Should().Be("auto");
+        rows[3].Effort.Should().Be("auto");
+        rows[3].LightModel.Should().Be(LightModel);
+        rows[3].LightEffort.Should().Be("xhigh");
+    }
+
+    [Fact]
+    public void RouteRow_RoundTrip_KeepsTheFallback_Spec061Req1_1()
+    {
+        var routing = new AgentRouting
+        {
+            Default = new AgentRoute(Kiro.Id, "auto", "auto", Fallback: new AgentRoute(OpenCode.Id, "inferx/deepseek-v4.1", "auto", "inferx/deepseek-v4.1-flash", "low")),
+        };
+
+        RouteRow.ToRouting(RouteRow.ForRouting(routing)).Default.Should().Be(routing.Default);
+    }
+
+    [Fact]
+    public void UseForAll_CopiesTheFallback_Spec061Req1_5()
+    {
+        var fallback = new AgentRoute(OpenCode.Id, "inferx/deepseek-v4.1", "auto", "inferx/deepseek-v4.1-flash", "low");
+        var rows = RouteRow.ForRepository(new Dictionary<WorkItemTaskType, AgentRoute>
+        {
+            [WorkItemTaskType.Review] = new(Claude.Id, "claude-opus-5-5", "high", Fallback: fallback),
+        });
+        var cut = RenderTable(rows, Global, showFallback: true);
+
+        cut.Find("[data-testid='route-use-for-all-review']").Click();
+
+        RouteRow.ToRepositoryRoutes(rows).Should().HaveCount(5)
+            .And.AllSatisfy(r => r.Value.Should().Be(new AgentRoute(Claude.Id, "claude-opus-5-5", "high", Fallback: fallback)));
+    }
+
+    [Fact]
+    public void SetRoute_CopiesTheInheritedFallback_Spec061Req1_5()
+    {
+        var fallback = new AgentRoute(OpenCode.Id, "inferx/deepseek-v4.1", "auto", "inferx/deepseek-v4.1-flash", "low");
+        var inherited = Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute>
+            {
+                [WorkItemTaskType.Decomposition] = new(Claude.Id, "claude-opus-5-5", "high", Fallback: fallback),
+            },
+        };
+        var rows = RouteRow.ForRepository(null);
+        var cut = RenderTable(rows, inherited, modelLists: [List(JobTemplateProviderType.Opencode, "other-model")], showFallback: true);
+
+        cut.Find("[data-testid='route-set-decomposition']").Click();
+
+        rows[2].Should().BeEquivalentTo(new
+        {
+            UseRoute = true,
+            ProfileId = Claude.Id,
+            FallbackProfileId = OpenCode.Id,
+            FallbackModel = "inferx/deepseek-v4.1",
+            FallbackEffort = "auto",
+            FallbackLightModel = "inferx/deepseek-v4.1-flash",
+            FallbackLightEffort = "low",
+        });
+        cut.Find("[data-testid='route-fallback-profile-decomposition']").GetAttribute("value").Should().Be(OpenCode.Id);
+        cut.Find("[data-testid='route-fallback-model-decomposition']").GetAttribute("value").Should().Be("inferx/deepseek-v4.1");
+        cut.Find("[data-testid='route-fallback-light-model-decomposition']").GetAttribute("value").Should().Be("inferx/deepseek-v4.1-flash");
+        cut.Find("[data-testid='route-fallback-light-effort-decomposition']").GetAttribute("value").Should().Be("low");
+        Text(cut, "route-fallback-unlisted-decomposition").Should().Be("Not on OpenCode's model list (updated 2026-11-28)");
+        Text(cut, "route-fallback-light-unlisted-decomposition").Should().Be("Not on OpenCode's model list (updated 2026-11-28)");
+    }
+
+    [Fact]
+    public void AFallbackProfileChange_ResetsAnUnlistedModelToAuto_Spec061D14()
+    {
+        var routing = new AgentRouting
+        {
+            Default = new AgentRoute(Kiro.Id, "auto", "auto",
+                Fallback: new AgentRoute(Claude.Id, "claude-opus-9", "xhigh", "claude-haiku-4-5", "xhigh")),
+        };
+        var rows = RouteRow.ForRouting(routing);
+        var cut = RenderTable(rows, modelLists: [List(JobTemplateProviderType.Kiro, "claude-sonnet-4.6")], showFallback: true);
+
+        cut.Find("[data-testid='route-fallback-profile-default']").Change(Kiro.Id);
+
+        rows[0].FallbackModel.Should().Be("auto");
+        rows[0].FallbackEffort.Should().Be("auto");
+        rows[0].FallbackLightModel.Should().Be("");
+        rows[0].FallbackLightEffort.Should().Be("");
+
+        rows[0].FallbackEffort = "xhigh";
+        rows[0].FallbackLightEffort = "xhigh";
+        cut.Find("[data-testid='route-fallback-model-default']").Change("claude-sonnet-4.6");
+        rows[0].FallbackModel.Should().Be("claude-sonnet-4.6");
+        rows[0].FallbackEffort.Should().Be("auto");
+        rows[0].FallbackLightEffort.Should().Be("");
+    }
+
+    [Fact]
+    public void APausedFallbackCredential_IsShownUnderTheFallbackProfile_Spec061Req5_4()
+    {
+        var claudeKey = new UiRoutingProfile("p-claude-key", "Claude key", JobTemplateProviderType.Claude, "claude,dotnet")
+        {
+            BaseCredential = AgentCredentials.ClaudeApiKey,
+        };
+        var routing = Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute>
+            {
+                [WorkItemTaskType.Triage] = new AgentRoute(Kiro.Id, "auto", "auto", Fallback: new AgentRoute(claudeKey.Id, "auto", "auto")),
+            },
+        };
+        const string text = "Claude API key paused — paused by an operator, since 2026-12-18 15:05 UTC";
+        var cut = RenderTable(RouteRow.ForRouting(routing),
+            profiles: [Kiro, Claude, OpenCode, Retired, claudeKey],
+            paused: new Dictionary<string, string> { [AgentCredentials.ClaudeApiKey] = text },
+            showFallback: true);
+
+        Text(cut, "route-fallback-paused-triage").Should().Be(text);
+        cut.FindAll("[data-testid='route-paused-triage']").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void APausedLightModel_IsNotShown_WhileLightIsHidden_Spec061Req1_2()
+    {
+        const string text = "OpenCode · commandcode paused — quota used up, since 2026-12-18 15:00 UTC";
+        var routing = Global with
+        {
+            ByTaskType = new Dictionary<WorkItemTaskType, AgentRoute>
+            {
+                [WorkItemTaskType.Triage] = new(OpenCode.Id, "inferx/deepseek-v4.1", "auto", "commandcode/deepseek/deepseek-v4.1-flash"),
+            },
+        };
+        var cut = RenderTable(RouteRow.ForRouting(routing),
+            paused: new Dictionary<string, string> { ["opencode:commandcode"] = text },
+            showLight: false);
+
+        cut.FindAll("[data-testid='route-paused-triage']").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void AFallbackProfileChangeWhileLightIsHidden_KeepsTheFallbacksLightFields_Spec061Req1_2()
+    {
+        var routing = new AgentRouting
+        {
+            Default = new AgentRoute(Kiro.Id, "auto", "auto",
+                Fallback: new AgentRoute(Claude.Id, "auto", "auto", "fallback-light", "low")),
+        };
+        var rows = RouteRow.ForRouting(routing);
+        var cut = RenderTable(rows,
+            modelLists: [List(JobTemplateProviderType.Opencode, "other-model")],
+            showFallback: true, showLight: false);
+
+        cut.Find("[data-testid='route-fallback-profile-default']").Change(OpenCode.Id);
+
+        rows[0].FallbackProfileId.Should().Be(OpenCode.Id);
+        rows[0].FallbackLightModel.Should().Be("fallback-light");
+        rows[0].FallbackLightEffort.Should().Be("low");
+        cut.FindAll("[data-testid='route-fallback-light-model-default']").Should().BeEmpty();
+        cut.FindAll("[data-testid='route-fallback-light-effort-default']").Should().BeEmpty();
     }
 }

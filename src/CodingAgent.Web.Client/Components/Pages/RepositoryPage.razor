@@ -229,10 +229,10 @@ else
 
                         <div class="config-sub-fields" style="margin-top: 1rem;" data-testid="binding-routing">
                             <h3>Agent routing</h3>
-                            <p class="form-hint">Which agent profile runs each task type of this repository, with which model and effort. A task type without its own row inherits the global routing. Changes apply to queued work at its next dispatch. Running work keeps its route.</p>
+                            <p class="form-hint">Which agent profile runs each task type of this repository. A task type without its own row inherits the global routing. Changes apply at the next dispatch; running work keeps its route.</p>
                             @if (PageService.RoutingPage is { } routing)
                             {
-                                <RouteTable Rows="_routeRows" Profiles="routing.Profiles" Inherited="routing.Routing" ModelLists="routing.ModelLists" PausedCredentials="routing.PausedCredentials" />
+                                <RouteTable Rows="_routeRows" Profiles="routing.Profiles" Inherited="routing.Routing" ModelLists="routing.ModelLists" PausedCredentials="routing.PausedCredentials" ShowLight="routing.Routing.LightEnabled" ShowFallback="routing.Routing.FallbackEnabled" />
                                 @if (!string.IsNullOrEmpty(_routesError))
                                 {
                                     <div class="settings-status status-error" data-testid="binding-routing-error" style="white-space: pre-line;">@_routesError</div>
@@ -308,6 +308,10 @@ else
                                                     @if (route.ProfileName is not null && route.Problem is not null)
                                                     {
                                                         <span class="badge-disabled-table" title="@route.Problem"><Icon Name="alert-triangle" Size="12" /></span>
+                                                    }
+                                                    @if (route.FallbackText is { Length: > 0 } fallbackText)
+                                                    {
+                                                        <div class="form-hint" data-testid="binding-route-fallback-@route.TaskType.ToString().ToLowerInvariant()">@fallbackText</div>
                                                     }
                                                 </td>
                                                 <td>@RouteText.Source(route)</td>

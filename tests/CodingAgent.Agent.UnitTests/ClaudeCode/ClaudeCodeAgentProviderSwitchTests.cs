@@ -147,7 +147,8 @@ public class ClaudeCodeAgentProviderSwitchTests : IDisposable
         await provider.ExecuteAsync(Request(useResume: true), CancellationToken.None);
 
         var start = _launcher.Started[1];
-        start.ArgumentList.Should().ContainInOrder("--model", "claude-sonnet-5-5", "--effort", "low", "--resume", "s1");
+        start.ArgumentList.Should().ContainInOrder(
+            "--model", "claude-sonnet-5-5", "--effort", "low", "--resume", "s1", "--allow-account-switch");
         start.Environment["ANTHROPIC_API_KEY"].Should().Be("test-key");
         start.Environment.Should().NotContainKey("CLAUDE_CODE_OAUTH_TOKEN");
         provider.Model.Should().Be("claude-sonnet-5-5");
