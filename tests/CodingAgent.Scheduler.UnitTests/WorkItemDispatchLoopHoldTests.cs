@@ -222,4 +222,65 @@ public sealed class WorkItemDispatchLoopHoldTests
 
         _calls.Should().Equal(a.Id, c.Id);
     }
+
+    [Fact]
+    public async Task AHoldWithoutFallback_DoesNotStopAnItemWhoseFallbackIsAvailable_Spec061DD5()
+    {
+        var held = Item(Kiro, AgentCredentials.Kiro);
+        var withFallback = Item(Kiro, AgentCredentials.Kiro) with { FallbackCredential = AgentCredentials.ClaudeApiKey };
+        var sameAsHeld = Item(Kiro, AgentCredentials.Kiro);
+        Pending(held, withFallback, sameAsHeld);
+        Answers(id => id == held.Id
+            ? new DispatchPendingOutcome(DispatchPendingResult.PermanentRejection, "credential_paused", Kiro, AgentCredentials.Kiro, null)
+            : DispatchPendingResult.Dispatched);
+
+        await Loop().PollAndDispatchAsync(CancellationToken.None);
+
+        _calls.Should().Equal(held.Id, withFallback.Id);
+    }
+
+    [Fact]
+    public async Task ABothPausedHold_StopsOnlyItemsWithTheSamePair_Spec061DD5()
+    {
+        var first = Item(Kiro, AgentCredentials.Kiro) with { FallbackCredential = AgentCredentials.ClaudeApiKey };
+        var second = Item(Kiro, AgentCredentials.Kiro) with { FallbackCredential = AgentCredentials.ClaudeApiKey };
+        var third = Item(Kiro, AgentCredentials.Kiro);
+        Pending(first, second, third);
+        Answers(id => id == first.Id
+            ? new DispatchPendingOutcome(DispatchPendingResult.PermanentRejection, "credential_paused", Kiro, AgentCredentials.Kiro, AgentCredentials.ClaudeApiKey)
+            : DispatchPendingResult.Dispatched);
+
+        await Loop().PollAndDispatchAsync(CancellationToken.None);
+
+        _calls.Should().Equal(first.Id, third.Id);
+    }
+
+    [Fact]
+    public async Task AnAnswerWithoutCredential_StopsTheItemsStoredPair_Spec061DD5()
+    {
+        var first = Item(Kiro, AgentCredentials.Kiro) with { FallbackCredential = AgentCredentials.ClaudeApiKey };
+        var second = Item(Kiro, AgentCredentials.Kiro) with { FallbackCredential = AgentCredentials.ClaudeApiKey };
+        var third = Item(Kiro, AgentCredentials.Kiro);
+        Pending(first, second, third);
+        Answers(id => id == first.Id ? Held("credential_paused") : DispatchPendingResult.Dispatched);
+
+        await Loop().PollAndDispatchAsync(CancellationToken.None);
+
+        _calls.Should().Equal(first.Id, third.Id);
+    }
+
+    [Fact]
+    public async Task AFallbackPinnedItem_IsNotStoppedByAPlainHoldOfItsCredential_Spec061DD5()
+    {
+        var plain = Item(Claude, AgentCredentials.ClaudeApiKey);
+        var pinned = Item(Claude, AgentCredentials.ClaudeApiKey) with { FallbackCredential = AgentCredentials.Kiro };
+        Pending(plain, pinned);
+        Answers(id => id == plain.Id
+            ? new DispatchPendingOutcome(DispatchPendingResult.PermanentRejection, "credential_paused", Claude, AgentCredentials.ClaudeApiKey, null)
+            : DispatchPendingResult.Dispatched);
+
+        await Loop().PollAndDispatchAsync(CancellationToken.None);
+
+        _calls.Should().Equal(plain.Id, pinned.Id);
+    }
 }

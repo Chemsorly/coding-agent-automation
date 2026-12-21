@@ -711,6 +711,22 @@ public sealed class PipelineApiWorkItemClientTests : IAsyncDisposable
         result.Should().Be(new DispatchPendingOutcome(DispatchPendingResult.PermanentRejection, "credential_paused", "dotnet,kiro", "kiro"));
     }
 
+    // Spec 061 DD5: a hold names the fallback credential of the item's row, so the Scheduler stops the pair.
+    [Fact]
+    public async Task DispatchPendingAsync_AHold_ReturnsItsFallbackCredential_Spec061DD5()
+    {
+        var workItemId = Guid.NewGuid();
+        _server.Given(Request.Create().WithPath($"/api/work-items/{workItemId}/dispatch").UsingPost())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "application/json")
+                .WithBody("""{"dispatched":false,"reason":"credential_paused","holdText":"x","templateKey":"dotnet,kiro","credential":"kiro","fallbackCredential":"claude-api-key"}"""));
+
+        var result = await _client.DispatchPendingAsync(workItemId);
+
+        result.Should().Be(new DispatchPendingOutcome(DispatchPendingResult.PermanentRejection, "credential_paused", "dotnet,kiro", "kiro", "claude-api-key"));
+    }
+
     // Spec 057 req 3.5: the all-agents limit ends the Scheduler's cycle.
     [Fact]
     public async Task DispatchPendingAsync_200WithDispatchedFalse_GlobalConcurrencyLimit_ReturnsGlobalLimitReached()

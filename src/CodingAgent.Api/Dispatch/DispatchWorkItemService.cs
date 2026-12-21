@@ -323,7 +323,7 @@ internal sealed class DispatchWorkItemService
             case DispatchRouteStatus.Held:
                 WorkDistributionTelemetry.RecordDispatchAttempt(DeferredResult, route.HoldReason!);
                 return TypedResults.Ok(new DispatchPendingResponse(
-                    false, route.HoldReason!, route.HoldText, route.TemplateKey, route.Credential));
+                    false, route.HoldReason!, route.HoldText, route.TemplateKey, route.Credential, route.FallbackCredential));
         }
 
         // The job template the route resolved to (normalized); the limit check and the Job label key on it. Sanitized
@@ -416,7 +416,7 @@ internal sealed class DispatchWorkItemService
         var text = AgentStartTexts.WorkItemHold(decision, JobTemplateStore.NormalizeLabels(route.TemplateKey!));
         await WorkItemHolds.SetAsync(db, id, decision.Reason!, text, DateTimeOffset.UtcNow, ct);
         SetHoldAttributes(decision.Reason!, text);
-        return TypedResults.Ok(new DispatchPendingResponse(false, decision.Reason!, text, route.TemplateKey, route.Credential));
+        return TypedResults.Ok(new DispatchPendingResponse(false, decision.Reason!, text, route.TemplateKey, route.Credential, route.FallbackCredential));
     }
 
     /// <summary>
@@ -432,7 +432,7 @@ internal sealed class DispatchWorkItemService
         await WorkItemHolds.SetAsync(db, id, HoldReasons.PvcUnavailable, HoldTexts.PvcUnavailable, DateTimeOffset.UtcNow, ct);
         SetHoldAttributes(HoldReasons.PvcUnavailable, HoldTexts.PvcUnavailable);
         return TypedResults.Ok(new DispatchPendingResponse(
-            false, HoldReasons.PvcUnavailable, HoldTexts.PvcUnavailable, route.TemplateKey, route.Credential));
+            false, HoldReasons.PvcUnavailable, HoldTexts.PvcUnavailable, route.TemplateKey, route.Credential, route.FallbackCredential));
     }
 
     private static void SetHoldAttributes(string reason, string text)
