@@ -42,13 +42,20 @@ public sealed class HoldVisibilityTests
     private CredentialPauseStore Pauses() =>
         new(_db, new AgentRoutingTestSupport.SemaphoreLockProvider(), new SettableTime(Now), Serilog.Core.Logger.None);
 
-    private AgentCapacityReader Reader(int helmGlobal = 0)
+    private AgentCapacityReader Reader(
+        int helmGlobal = 0, IReadOnlyList<AgentProfile>? profiles = null, JobTemplateStore? templates = null,
+        IReadOnlyList<PipelineJobTemplate>? projectTemplates = null)
     {
-        var profiles = new Mock<IAgentProfileStore>();
-        profiles.Setup(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([Kiro, ClaudeKey]);
+        var profileStore = new Mock<IAgentProfileStore>();
+        profileStore.Setup(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(profiles ?? [Kiro, ClaudeKey]);
+        var projects = new Mock<IProjectStore>();
+        projects.Setup(p => p.LoadAllTemplatesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(projectTemplates ?? Array.Empty<PipelineJobTemplate>());
+        var effectiveTemplates = templates ?? Templates;
         return new AgentCapacityReader(
-            _jobs, Templates, new DispatchServiceOptions { Namespace = "test", MaxConcurrentAgents = helmGlobal },
-            new AgentCapacityStore(_db), Serilog.Core.Logger.None, profiles.Object, Pauses());
+            _jobs, effectiveTemplates, new DispatchServiceOptions { Namespace = "test", MaxConcurrentAgents = helmGlobal },
+            new AgentCapacityStore(_db), Serilog.Core.Logger.None,
+            new CredentialPageSources(Pauses(), profileStore.Object, new AgentRoutingStore(_db), projects.Object, effectiveTemplates));
     }
 
     private static V1Job RunJob(string label) => new()
@@ -125,6 +132,56 @@ public sealed class HoldVisibilityTests
         page.Templates.Single(r => r.TemplateKey == "claude").CredentialPausedText.Should().BeNull();
     }
 
+    // Spec 061 S17: a Capacity row shows the pause of an OpenCode backend its route uses.
+    [Fact]
+    public async Task CapacityRows_CarryThePauseOfAnOpenCodeBackendTheirRoutesUse_Spec061S17()
+    {
+        var templates = JobTemplateStore.LoadFromYaml("""
+            - labels: "opencode"
+              image: "agent:test"
+              providerType: "opencode"
+            """);
+        var profile = AgentRoutingTestData.Profile("p-oc", "opencode", "OpenCode");
+        await AgentRoutingTestData.SeedRoutingAsync(_db, AgentRoutingTestData.Routing("p-oc", "commandcode/deepseek/deepseek-v4.1-flash"));
+        await PauseAsync("opencode:commandcode");
+
+        var page = await Reader(profiles: [profile], templates: templates).ReadPageAsync(CancellationToken.None);
+
+        page.Templates.Single(r => r.TemplateKey == "opencode").CredentialPausedText.Should()
+            .StartWith("OpenCode · commandcode paused");
+    }
+
+    // Spec 061 S17: a Capacity row shows the pause of a credential a repository route uses.
+    [Fact]
+    public async Task CapacityRows_CarryThePauseOfARepositoryRouteCredential_Spec061S17()
+    {
+        var templates = JobTemplateStore.LoadFromYaml("""
+            - labels: "opencode"
+              image: "agent:test"
+              providerType: "opencode"
+            """);
+        var profile = AgentRoutingTestData.Profile("p-oc", "opencode", "OpenCode");
+        var projectTemplates = new[]
+        {
+            new PipelineJobTemplate
+            {
+                Id = "t1", Name = "t", IssueProviderId = "i", RepoProviderId = "r",
+                AgentRoutes = new Dictionary<WorkItemTaskType, AgentRoute>
+                {
+                    [WorkItemTaskType.Implementation] =
+                        AgentRoutingTestData.Route("p-oc", "commandcode/deepseek/deepseek-v4.1-flash"),
+                },
+            },
+        };
+        await PauseAsync("opencode:commandcode");
+
+        var page = await Reader(profiles: [profile], templates: templates, projectTemplates: projectTemplates)
+            .ReadPageAsync(CancellationToken.None);
+
+        page.Templates.Single(r => r.TemplateKey == "opencode").CredentialPausedText.Should()
+            .StartWith("OpenCode · commandcode paused");
+    }
+
     // req 4.3: a routing row whose credential is paused says so.
     [Fact]
     public void ResolvedRoutes_MarkARowWhoseCredentialIsPaused()
@@ -139,6 +196,44 @@ public sealed class HoldVisibilityTests
         routes["t1"].Should().OnlyContain(r => r.CredentialPausedText == "Claude API key paused — paused by alice, since 2026-11-02 06:26 UTC");
         ResolvedRoutes.For([template], AgentRoutingTestData.Routing("p-kiro"), [Kiro, ClaudeKey], Templates.ToolsByKey(), [pause])["t1"]
             .Should().OnlyContain(r => r.CredentialPausedText == null);
+    }
+
+    // Spec 061 req 2.2: a row whose light model on another backend is paused says so.
+    [Fact]
+    public void ResolvedRoutes_MarkARowWhoseLightModelOnAnotherBackendIsPaused_Spec061Req2_2()
+    {
+        var template = new PipelineJobTemplate { Id = "t1", Name = "t", IssueProviderId = "i", RepoProviderId = "r" };
+        var profile = AgentRoutingTestData.Profile("p-oc", "opencode", "OpenCode");
+        var routing = new Pipeline.Models.AgentRouting
+        {
+            Default = new AgentRoute("p-oc", "commandcode/deepseek/deepseek-v4.1-flash", "auto", LightModel: "inferx/deepseek-v4.1"),
+        };
+        var pause = new AgentCredentialPause(
+            "opencode:inferx", CredentialPauseReasons.Manual, CredentialPauseSources.Manual, Now, null, "", PausedBy: "alice");
+
+        var routes = ResolvedRoutes.For(
+            [template], routing, [profile], AgentRoutingTestData.ToolsByKey(("opencode", "opencode")), [pause]);
+
+        routes["t1"].Should().OnlyContain(r =>
+            r.CredentialPausedText == "OpenCode · inferx paused — paused by alice, since 2026-11-02 06:26 UTC");
+    }
+
+    // Spec 061 DD2: the resolved row names its fallback only while fallback routes are on.
+    [Fact]
+    public void ResolvedRoutes_ShowTheFallbackLine_OnlyWhenFallbackRoutesAreOn_Spec061DD2()
+    {
+        var template = new PipelineJobTemplate { Id = "t1", Name = "t", IssueProviderId = "i", RepoProviderId = "r" };
+        var on = new Pipeline.Models.AgentRouting
+        {
+            Default = new AgentRoute("p-kiro", "auto", "auto", Fallback: new AgentRoute("p-claude", "claude-haiku-5-5", "low")),
+            FallbackEnabled = true,
+        };
+        var off = on with { FallbackEnabled = false };
+
+        ResolvedRoutes.For([template], on, [Kiro, ClaudeKey], Templates.ToolsByKey())["t1"]
+            .Should().OnlyContain(r => r.FallbackText == "Fallback: Claude key · claude-haiku-5-5 · low");
+        ResolvedRoutes.For([template], off, [Kiro, ClaudeKey], Templates.ToolsByKey())["t1"]
+            .Should().OnlyContain(r => r.FallbackText == null);
     }
 
     // Spec 061 S10: a paused credential with an available fallback derives no pause text.

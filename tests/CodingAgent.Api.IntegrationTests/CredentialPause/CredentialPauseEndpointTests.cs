@@ -11,6 +11,7 @@ using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Web.TestUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
@@ -58,6 +59,7 @@ public sealed class CredentialPauseWebApplicationFactory : ApiWebApplicationFact
 public sealed class CredentialPauseEndpointTests : IClassFixture<CredentialPauseWebApplicationFactory>
 {
     private const string Route = "/api/ui/agent-credentials";
+    private const string OpenCodeProfileId = "56000000-0000-0000-0000-000000000002";
     private readonly CredentialPauseWebApplicationFactory _factory;
 
     public CredentialPauseEndpointTests(CredentialPauseWebApplicationFactory factory)
@@ -89,6 +91,127 @@ public sealed class CredentialPauseEndpointTests : IClassFixture<CredentialPause
             AgentCredentials.Kiro, AgentCredentials.ClaudeSubscription, AgentCredentials.ClaudeApiKey, AgentCredentials.Opencode);
         page.Credentials.Should().OnlyContain(c => !c.Paused && c.Text == null);
         page.Credentials.Single(c => c.Credential == AgentCredentials.ClaudeApiKey).Profiles.Should().Equal("Claude key");
+    }
+
+    [Fact]
+    public async Task Pause_AnOpenCodeBackend_IsAccepted_AndListedAfterTheFour_Spec061Req5_8()
+    {
+        try
+        {
+            using var paused = await Operator.PostAsJsonAsync(
+                $"{Route}/{Uri.EscapeDataString("opencode:commandcode")}/pause",
+                new UiCredentialPauseRequest(null, "test"), PipelineJsonOptions.Default);
+            paused.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+            var page = await Operator.GetFromJsonAsync<UiAgentCredentialsPage>(Route, PipelineJsonOptions.Default);
+            page!.Credentials.Select(c => c.Credential).Should().Equal(
+                AgentCredentials.Kiro, AgentCredentials.ClaudeSubscription, AgentCredentials.ClaudeApiKey, AgentCredentials.Opencode,
+                "opencode:commandcode");
+            var row = page.Credentials.Single(c => c.Credential == "opencode:commandcode");
+            row.Paused.Should().BeTrue();
+            row.DisplayName.Should().Be("OpenCode · commandcode");
+        }
+        finally
+        {
+            await Store.ResumeAsync("opencode:commandcode", "test", CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Pause_AnInvalidCredential_Is404_Spec061DD14()
+    {
+        using var response = await Operator.PostAsJsonAsync(
+            $"{Route}/{Uri.EscapeDataString("opencode:Bad Name")}/pause",
+            new UiCredentialPauseRequest(null, "test"), PipelineJsonOptions.Default);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Resume_AnOpenCodeBackend_IsAccepted_Spec061Req5_8()
+    {
+        try
+        {
+            using var paused = await Operator.PostAsJsonAsync(
+                $"{Route}/{Uri.EscapeDataString("opencode:commandcode")}/pause",
+                new UiCredentialPauseRequest(null, "test"), PipelineJsonOptions.Default);
+            paused.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+            using var resumed = await Operator.PostAsync(
+                $"{Route}/{Uri.EscapeDataString("opencode:commandcode")}/resume", null);
+            resumed.StatusCode.Should().Be(HttpStatusCode.NoContent);
+            (await Store.LoadAsync("opencode:commandcode", CancellationToken.None)).Should().BeNull();
+        }
+        finally
+        {
+            await Store.ResumeAsync("opencode:commandcode", "test", CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Resume_AnInvalidCredential_Is404_Spec061DD14()
+    {
+        using var response = await Operator.PostAsync(
+            $"{Route}/{Uri.EscapeDataString("opencode:Bad Name")}/resume", null);
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Pause_TwoOpenCodeBackends_ListsThemByName_Spec061Req5_8()
+    {
+        try
+        {
+            using var inferx = await Operator.PostAsJsonAsync(
+                $"{Route}/{Uri.EscapeDataString("opencode:inferx")}/pause",
+                new UiCredentialPauseRequest(null, "test"), PipelineJsonOptions.Default);
+            inferx.StatusCode.Should().Be(HttpStatusCode.NoContent);
+            using var commandcode = await Operator.PostAsJsonAsync(
+                $"{Route}/{Uri.EscapeDataString("opencode:commandcode")}/pause",
+                new UiCredentialPauseRequest(null, "test"), PipelineJsonOptions.Default);
+            commandcode.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+            var page = await Operator.GetFromJsonAsync<UiAgentCredentialsPage>(Route, PipelineJsonOptions.Default);
+            page!.Credentials.Select(c => c.Credential).Should().Equal(
+                AgentCredentials.Kiro, AgentCredentials.ClaudeSubscription, AgentCredentials.ClaudeApiKey, AgentCredentials.Opencode,
+                "opencode:commandcode", "opencode:inferx");
+            page.Credentials.Where(c => c.Credential.StartsWith(AgentCredentials.OpencodeBackendPrefix, StringComparison.Ordinal))
+                .Should().OnlyContain(c => c.Paused);
+        }
+        finally
+        {
+            await Store.ResumeAsync("opencode:inferx", "test", CancellationToken.None);
+            await Store.ResumeAsync("opencode:commandcode", "test", CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Get_ListsARouteOnlyOpenCodeBackend_WithItsProfile_WithoutAPause_Spec061Req5_8()
+    {
+        var store = _factory.Services.GetRequiredService<AgentRoutingStore>();
+        await store.SaveAsync(
+            AgentRoutingTestData.Routing(OpenCodeProfileId, "commandcode/deepseek/deepseek-v4.1-flash"),
+            CancellationToken.None);
+        try
+        {
+            var page = await Client(TestUserTokens.Global(AccessRole.ReadOnly))
+                .GetFromJsonAsync<UiAgentCredentialsPage>(Route, PipelineJsonOptions.Default);
+
+            page!.Credentials.Select(c => c.Credential).Should().Equal(
+                AgentCredentials.Kiro, AgentCredentials.ClaudeSubscription, AgentCredentials.ClaudeApiKey, AgentCredentials.Opencode,
+                "opencode:commandcode");
+            var row = page.Credentials.Single(c => c.Credential == "opencode:commandcode");
+            row.Paused.Should().BeFalse();
+            row.Profiles.Should().Equal("OpenCode");
+
+            using var scheduler = _factory.CreateClient();
+            scheduler.DefaultRequestHeaders.Authorization =
+                new AuthenticationHeaderValue("Bearer", ApiWebApplicationFactory.ApiKey);
+            var status = await scheduler.GetFromJsonAsync<List<AgentCredentialStatus>>("/api/agents/credentials", PipelineJsonOptions.Default);
+            status.Should().Contain(new AgentCredentialStatus("opencode:commandcode", false));
+        }
+        finally
+        {
+            await store.SaveAsync(Pipeline.Models.AgentRouting.Empty, CancellationToken.None);
+        }
     }
 
     [Fact]
