@@ -28,6 +28,12 @@ public partial class RouteTable
     /// <summary>Spec 061 DD10: the pause text of every paused credential, from the routing page data.</summary>
     [Parameter] public IReadOnlyDictionary<string, string> PausedCredentials { get; set; } = new Dictionary<string, string>();
 
+    /// <summary>Spec 061 req 1.2: shows the light fields; the Routing page passes its "Light models" switch.</summary>
+    [Parameter] public bool ShowLight { get; set; } = true;
+
+    /// <summary>Spec 061 req 5.2: shows a Fallback sub-row under each row that names a route.</summary>
+    [Parameter] public bool ShowFallback { get; set; }
+
     private bool Repository => Inherited is not null;
 
     private string InheritLabel => Repository ? "Inherit" : "Use default";
@@ -71,7 +77,7 @@ public partial class RouteTable
     {
         var profile = ProfileOf(profileId);
         var main = model.Length > 0 ? model : AgentToolCatalog.Auto;
-        foreach (var m in new[] { main, lightModel }.Where(m => m.Length > 0))
+        foreach (var m in new[] { main, ShowLight ? lightModel : "" }.Where(m => m.Length > 0))
         {
             if (CredentialOf(profile, m) is { } credential && PausedCredentials.TryGetValue(credential, out var text))
                 return text;
@@ -92,6 +98,11 @@ public partial class RouteTable
         {
             yield return (row.ProfileId, row.Model);
             yield return (row.ProfileId, row.LightModel);
+            if (row.FallbackProfileId.Length > 0)
+            {
+                yield return (row.FallbackProfileId, row.FallbackModel);
+                yield return (row.FallbackProfileId, row.FallbackLightModel);
+            }
         }
         foreach (var route in inherited)
         {
@@ -139,6 +150,7 @@ public partial class RouteTable
     private IEnumerable<string> ListKeysWithoutAList() =>
         Rows.Where(r => r.UseRoute)
             .Select(r => ListKeyOf(r.ProfileId))
+            .Concat(Rows.Where(r => r.UseRoute && ShowFallback && r.FallbackProfileId.Length > 0).Select(r => ListKeyOf(r.FallbackProfileId)))
             .OfType<string>()
             .Distinct(StringComparer.Ordinal)
             .Where(k => !AgentModelLists.HasList(ListOf(k)));
@@ -159,8 +171,35 @@ public partial class RouteTable
         row.ProfileId = profileId ?? "";
         var newTool = ToolOf(row.ProfileId);
         var toolChanged = newTool is not null && newTool.Id != oldTool?.Id;
-        (row.Model, row.LightModel) = ModelsAfterProfileChange(oldProfileId, row.ProfileId, row.Model, row.LightModel);
+        var (model, lightModel) = ModelsAfterProfileChange(oldProfileId, row.ProfileId, row.Model, row.LightModel);
+        row.Model = model;
+        if (ShowLight)
+            row.LightModel = lightModel;
         ResetEfforts(row, toolChanged);
+    }
+
+    /// <summary>Spec 061 req 5.2: a changed or removed fallback profile keeps its hidden light fields unless None is chosen.</summary>
+    private void OnFallbackProfileChanged(RouteRow row, string? profileId)
+    {
+        if (string.IsNullOrEmpty(profileId))
+        {
+            row.FallbackProfileId = "";
+            row.FallbackModel = AgentToolCatalog.Auto;
+            row.FallbackEffort = AgentToolCatalog.Auto;
+            row.FallbackLightModel = "";
+            row.FallbackLightEffort = "";
+            return;
+        }
+        var oldProfileId = row.FallbackProfileId;
+        var oldTool = ToolOf(row.FallbackProfileId);
+        row.FallbackProfileId = profileId;
+        var newTool = ToolOf(row.FallbackProfileId);
+        var toolChanged = newTool is not null && newTool.Id != oldTool?.Id;
+        var (model, lightModel) = ModelsAfterProfileChange(oldProfileId, row.FallbackProfileId, row.FallbackModel, row.FallbackLightModel);
+        row.FallbackModel = model;
+        if (ShowLight)
+            row.FallbackLightModel = lightModel;
+        ResetFallbackEfforts(row, toolChanged);
     }
 
     /// <summary>
@@ -258,21 +297,44 @@ public partial class RouteTable
         return (effort, lightEffort);
     }
 
-    private void ResetEfforts(RouteRow row, bool toolChanged) =>
-        (row.Effort, row.LightEffort) = KeptEfforts(row.ProfileId, toolChanged, row.Model, row.Effort, row.LightModel, row.LightEffort);
+    private void ResetEfforts(RouteRow row, bool toolChanged)
+    {
+        var (effort, lightEffort) = KeptEfforts(row.ProfileId, toolChanged, row.Model, row.Effort, row.LightModel, row.LightEffort);
+        row.Effort = effort;
+        if (ShowLight)
+            row.LightEffort = lightEffort;
+    }
+
+    private void ResetFallbackEfforts(RouteRow row, bool toolChanged)
+    {
+        if (row.FallbackProfileId.Length == 0)
+            return;
+        var (effort, lightEffort) = KeptEfforts(row.FallbackProfileId, toolChanged, row.FallbackModel, row.FallbackEffort, row.FallbackLightModel, row.FallbackLightEffort);
+        row.FallbackEffort = effort;
+        if (ShowLight)
+            row.FallbackLightEffort = lightEffort;
+    }
 
     /// <summary>After a model change: an OpenCode variant the new model does not name is reset.</summary>
     private void AfterModelChanged(RouteRow row) => ResetEfforts(row, toolChanged: false);
 
+    private void AfterFallbackModelChanged(RouteRow row) => ResetFallbackEfforts(row, toolChanged: false);
+
     private void SetRoute(RouteRow row)
     {
         var inherited = InheritedRoute(row).Route;
+        var fallback = inherited?.Fallback;
         row.UseRoute = true;
         row.ProfileId = inherited?.ProfileId ?? "";
         row.Model = inherited?.Model ?? AgentToolCatalog.Auto;
         row.Effort = inherited?.Effort ?? AgentToolCatalog.Auto;
         row.LightModel = inherited?.LightModel ?? "";
         row.LightEffort = inherited?.LightEffort ?? "";
+        row.FallbackProfileId = fallback?.ProfileId ?? "";
+        row.FallbackModel = fallback?.Model ?? AgentToolCatalog.Auto;
+        row.FallbackEffort = fallback?.Effort ?? AgentToolCatalog.Auto;
+        row.FallbackLightModel = fallback?.LightModel ?? "";
+        row.FallbackLightEffort = fallback?.LightEffort ?? "";
     }
 
     private static void Inherit(RouteRow row) => row.UseRoute = false;
@@ -288,6 +350,11 @@ public partial class RouteTable
             row.Effort = source.Effort;
             row.LightModel = source.LightModel;
             row.LightEffort = source.LightEffort;
+            row.FallbackProfileId = source.FallbackProfileId;
+            row.FallbackModel = source.FallbackModel;
+            row.FallbackEffort = source.FallbackEffort;
+            row.FallbackLightModel = source.FallbackLightModel;
+            row.FallbackLightEffort = source.FallbackLightEffort;
         }
     }
 
@@ -346,7 +413,21 @@ public sealed class RouteRow
 
     public string LightEffort { get; set; } = "";
 
-    public AgentRoute ToRoute() => new(ProfileId, Model.Trim(), Effort, BlankToNull(LightModel), BlankToNull(LightEffort));
+    public string FallbackProfileId { get; set; } = "";
+
+    public string FallbackModel { get; set; } = AgentToolCatalog.Auto;
+
+    public string FallbackEffort { get; set; } = AgentToolCatalog.Auto;
+
+    public string FallbackLightModel { get; set; } = "";
+
+    public string FallbackLightEffort { get; set; } = "";
+
+    public AgentRoute ToRoute() => new(ProfileId, Model.Trim(), Effort, BlankToNull(LightModel), BlankToNull(LightEffort), FallbackRoute());
+
+    private AgentRoute? FallbackRoute() => FallbackProfileId.Length == 0
+        ? null
+        : new(FallbackProfileId, FallbackModel.Trim(), FallbackEffort, BlankToNull(FallbackLightModel), BlankToNull(FallbackLightEffort));
 
     private static string? BlankToNull(string value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
@@ -394,5 +475,10 @@ public sealed class RouteRow
         Effort = route?.Effort ?? AgentToolCatalog.Auto,
         LightModel = route?.LightModel ?? "",
         LightEffort = route?.LightEffort ?? "",
+        FallbackProfileId = route?.Fallback?.ProfileId ?? "",
+        FallbackModel = route?.Fallback?.Model ?? AgentToolCatalog.Auto,
+        FallbackEffort = route?.Fallback?.Effort ?? AgentToolCatalog.Auto,
+        FallbackLightModel = route?.Fallback?.LightModel ?? "",
+        FallbackLightEffort = route?.Fallback?.LightEffort ?? "",
     };
 }

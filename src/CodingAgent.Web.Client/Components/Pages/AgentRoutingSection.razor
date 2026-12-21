@@ -5,11 +5,7 @@
 
 <section class="settings-section" data-testid="agent-routing-section">
     <h2>Routing</h2>
-    <p class="section-description">
-        Which agent profile runs each task type, with which model and effort. A task type without its own row uses the
-        default row. A repository can set its own rows on its page (Binding card).
-    </p>
-    <p class="form-hint" data-testid="routing-applies-note">Changes apply to queued work at its next dispatch. Running work keeps its route.</p>
+    <p class="section-description" data-testid="routing-applies-note">Which agent profile runs each task type. Rows without their own route use Default. Changes apply at the next dispatch; running work keeps its route.</p>
 
     @if (_page is null)
     {
@@ -29,7 +25,24 @@
             <div class="monitoring-empty">No agent profiles yet. Add one in Agents → Profiles, then set the default route here.</div>
         }
 
-        <RouteTable Rows="_rows" Profiles="_page.Profiles" ModelLists="_page.ModelLists" PausedCredentials="_page.PausedCredentials" />
+        <div class="feature-config-toggles routing-switches" data-testid="routing-switches">
+            <label class="feature-config-toggle">
+                <label class="toggle-switch">
+                    <input type="checkbox" role="switch" data-testid="routing-light-switch" aria-label="Light models" @bind="_lightEnabled" />
+                    <span class="toggle-slider"></span>
+                </label>
+                <span>Light models<span class="routing-switch-hint">cheaper model for small stages</span></span>
+            </label>
+            <label class="feature-config-toggle">
+                <label class="toggle-switch">
+                    <input type="checkbox" role="switch" data-testid="routing-fallback-switch" aria-label="Fallback routes" @bind="_fallbackEnabled" />
+                    <span class="toggle-slider"></span>
+                </label>
+                <span>Fallback routes<span class="routing-switch-hint">used while a credential is paused</span></span>
+            </label>
+        </div>
+
+        <RouteTable Rows="_rows" Profiles="_page.Profiles" ModelLists="_page.ModelLists" PausedCredentials="_page.PausedCredentials" ShowLight="_lightEnabled" ShowFallback="_fallbackEnabled" />
 
         @if (!string.IsNullOrEmpty(_saveError))
         {
@@ -107,6 +120,8 @@
     private readonly CancellationTokenSource _cts = new();
     private UiAgentRoutingPage? _page;
     private List<RouteRow> _rows = [];
+    private bool _lightEnabled;
+    private bool _fallbackEnabled;
     private string? _loadError;
     private string? _saveError;
     private bool _saving;
@@ -125,6 +140,8 @@
         {
             _page = await SettingsClient.GetAgentRoutingAsync(_cts.Token);
             _rows = RouteRow.ForRouting(_page.Routing);
+            _lightEnabled = _page.Routing.LightEnabled;
+            _fallbackEnabled = _page.Routing.FallbackEnabled;
             var config = await SettingsClient.GetPipelineConfigAsync(_cts.Token);
             _modelFetchTimeoutSeconds = _storedModelFetchTimeoutSeconds = config.ModelFetchTimeoutSeconds;
         }
@@ -272,7 +289,7 @@
         _saving = true;
         try
         {
-            await SettingsClient.SaveAgentRoutingAsync(RouteRow.ToRouting(_rows) with { LightEnabled = _page!.Routing.LightEnabled, FallbackEnabled = _page.Routing.FallbackEnabled }, _cts.Token);
+            await SettingsClient.SaveAgentRoutingAsync(RouteRow.ToRouting(_rows) with { LightEnabled = _lightEnabled, FallbackEnabled = _fallbackEnabled }, _cts.Token);
             await OnShowStatus.InvokeAsync(("Routing saved. It applies to work created from now on.", false));
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }

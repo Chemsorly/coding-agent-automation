@@ -60,7 +60,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
     {
         var cut = RenderSection();
 
-        cut.Find("[data-testid='routing-applies-note']").TextContent.Should().Contain("Changes apply to queued work at its next dispatch");
+        cut.Find("[data-testid='routing-applies-note']").TextContent.Should().Contain("Changes apply at the next dispatch; running work keeps its route.");
         cut.FindAll("[data-testid='route-table'] tbody tr").Should().HaveCount(6);
     }
 
@@ -97,7 +97,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
     }
 
     private const string SectionLandmarks =
-        "[data-testid='route-light-hint'], [data-testid='route-table'], [data-testid='routing-save-error'], [data-testid='routing-save'], "
+        "[data-testid='routing-switches'], [data-testid='route-table'], [data-testid='routing-save-error'], [data-testid='routing-save'], "
         + "[data-testid='model-lists-section'], [data-testid='model-lists-table'], [data-setting='ModelFetchTimeoutSeconds'], "
         + "[data-testid='model-lists-save']";
 
@@ -113,7 +113,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
         var cut = RenderSection();
 
         LandmarkNames(cut).Should().Equal(
-            "route-light-hint", "route-table", "routing-save",
+            "routing-switches", "route-table", "routing-save",
             "model-lists-section", "model-lists-table", "ModelFetchTimeoutSeconds", "model-lists-save");
         cut.Find("[data-testid='model-lists-section']").ParentElement!.GetAttribute("data-testid")
             .Should().NotBe("agent-routing-section", "Model lists is its own card, not part of the routing card");
@@ -128,7 +128,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
 
         cut.Find("[data-testid='routing-save']").Click();
 
-        LandmarkNames(cut).Take(4).Should().Equal("route-light-hint", "route-table", "routing-save-error", "routing-save");
+        LandmarkNames(cut).Take(4).Should().Equal("routing-switches", "route-table", "routing-save-error", "routing-save");
     }
 
     [Fact]
@@ -402,5 +402,43 @@ public class AgentRoutingSectionComponentTests : BunitContext
         cut.Find("[data-testid='model-list-update-claude-api-key']").Click();
 
         cut.WaitForAssertion(() => _modelLists.Verify(m => m.UpdateAsync("claude-api-key", It.IsAny<CancellationToken>()), Times.Once));
+    }
+
+    [Fact]
+    public void TheSwitches_StartFromTheStoredTable_AndAreSavedWithIt_Spec061Req5_1()
+    {
+        _page = new UiAgentRoutingPage(new AgentRouting { Default = new AgentRoute(Kiro.Id, "auto", "auto"), LightEnabled = true }, [Kiro], []);
+        var cut = RenderSection();
+
+        cut.Find("[data-testid='routing-light-switch']").HasAttribute("checked").Should().BeTrue();
+        cut.Find("[data-testid='routing-fallback-switch']").HasAttribute("checked").Should().BeFalse();
+        cut.FindAll("[data-testid='route-light-model-default']").Should().ContainSingle();
+        cut.FindAll("[data-testid='route-light-effort-default']").Should().ContainSingle();
+        cut.Find("[data-testid='routing-light-switch']").Change(false);
+        cut.Find("[data-testid='routing-fallback-switch']").Change(true);
+        cut.FindAll("[data-testid='route-light-model-default']").Should().BeEmpty();
+        cut.FindAll("[data-testid='route-light-effort-default']").Should().BeEmpty();
+        cut.Find("[data-testid='routing-save']").Click();
+
+        _saved!.LightEnabled.Should().BeFalse();
+        _saved.FallbackEnabled.Should().BeTrue();
+    }
+
+    [Fact]
+    public void TheFallbackSwitch_ShowsAndHidesTheFallbackRows_Spec061Req5_2()
+    {
+        UseTemplatesAndLists();
+        var cut = RenderSection();
+
+        cut.Find("[data-testid='routing-fallback-switch']").Change(true);
+        cut.Find("[data-testid='route-fallback-row-default']").Should().NotBeNull();
+        cut.Find("[data-testid='route-fallback-profile-default']").Change(Kiro.Id);
+        cut.Find("[data-testid='routing-fallback-switch']").Change(false);
+
+        cut.FindAll("[data-testid='route-fallback-row-default']").Should().BeEmpty();
+        cut.Find("[data-testid='routing-save']").Click();
+
+        _saved!.Default!.Fallback!.ProfileId.Should().Be(Kiro.Id);
+        _saved.FallbackEnabled.Should().BeFalse();
     }
 }

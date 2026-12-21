@@ -207,6 +207,7 @@ public sealed class HoldVisibilityTests
         var routing = new Pipeline.Models.AgentRouting
         {
             Default = new AgentRoute("p-oc", "commandcode/deepseek/deepseek-v4.1-flash", "auto", LightModel: "inferx/deepseek-v4.1"),
+            LightEnabled = true,
         };
         var pause = new AgentCredentialPause(
             "opencode:inferx", CredentialPauseReasons.Manual, CredentialPauseSources.Manual, Now, null, "", PausedBy: "alice");
