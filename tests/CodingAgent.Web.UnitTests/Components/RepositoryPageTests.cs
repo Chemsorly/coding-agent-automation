@@ -417,6 +417,54 @@ public class RepositoryPageTests : BunitContext
     }
 
     [Fact]
+    public void BindingCard_ShowsTheFallbackRows_WhenTheSwitchIsOn_Spec061Req5_7()
+    {
+        Services.AddTestAccess(TestAccess.Global(AccessRole.Admin));
+        var settings = SetupSettingsClient();
+        settings.Setup(s => s.GetAgentRoutingAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new UiAgentRoutingPage(
+            new AgentRouting { Default = new AgentRoute(KiroProfile.Id, "auto", "high"), FallbackEnabled = true, LightEnabled = true }, [KiroProfile], []));
+        RegisterServices(SetupConfigClient(MakePage()), settings);
+        var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
+
+        cut.Find("[data-testid='route-set-review']").Click();
+
+        cut.FindAll("[data-testid='route-fallback-row-review']").Should().ContainSingle();
+        cut.FindAll("[data-testid='route-light-model-review']").Should().ContainSingle();
+        cut.FindAll("[data-testid='routing-fallback-switch']").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void BindingCard_HidesTheFallbackRowsAndLightFields_WhenTheSwitchesAreOff_Spec061Req5_7()
+    {
+        Services.AddTestAccess(TestAccess.Global(AccessRole.Admin));
+        RegisterServices(SetupConfigClient(MakePage()), SettingsWithRouting());
+        var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
+
+        cut.Find("[data-testid='route-set-review']").Click();
+
+        cut.FindAll("[data-testid='route-fallback-row-review']").Should().BeEmpty();
+        cut.FindAll("[data-testid='route-light-model-review']").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Others_SeeTheFallbackOfAResolvedRoute_Spec061Req5_7()
+    {
+        Services.AddTestAccess(TestAccess.Global(AccessRole.ReadOnly));
+        var routes = AgentRouteLabels.TaskTypes.Select(Resolved)
+            .Select(r => r.TaskType == WorkItemTaskType.Triage
+                ? r with { FallbackText = "Fallback: Claude key · claude-haiku-5-5 · low" }
+                : r)
+            .ToList();
+        RegisterServices(SetupConfigClient(MakePage(routes: routes)), SetupSettingsClient());
+
+        var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
+
+        cut.Find("[data-testid='binding-route-fallback-triage']").TextContent.Trim().Should()
+            .Be("Fallback: Claude key · claude-haiku-5-5 · low");
+        cut.FindAll("[data-testid='binding-route-fallback-review']").Should().BeEmpty();
+    }
+
+    [Fact]
     public void ATemplateWithoutStackLabels_SaysThatOnlyConfigsWithoutMatchLabelsApply()
     {
         Services.AddTestAccess(TestAccess.Global(AccessRole.ReadOnly));

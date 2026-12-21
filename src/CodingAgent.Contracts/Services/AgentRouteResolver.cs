@@ -123,9 +123,8 @@ public static class AgentRouteResolver
         if (!TryFindRow(taskType, template, routing, out var row, out var source))
             return AgentRouteResult.Refused(AgentRouteRefusalReason.NoRoute, AgentRouteRefusalReason.NoRouteText);
 
-        // Spec 061: the fallback switch applies here. The light switch is applied once the Routing page can set it;
-        // until then light fields stay as they are.
-        row = AgentRouteSwitches.Effective(row, routing with { LightEnabled = true });
+        // Spec 061 req 1.2: switches that are off hide the light fields and the fallback; stored values stay.
+        row = AgentRouteSwitches.Effective(row, routing);
 
         var profile = profiles.FirstOrDefault(p => string.Equals(p.Id, row.ProfileId, StringComparison.Ordinal));
         if (profile is null)

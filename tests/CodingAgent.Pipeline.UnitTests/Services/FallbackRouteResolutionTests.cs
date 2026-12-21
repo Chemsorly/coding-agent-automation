@@ -200,7 +200,7 @@ public class FallbackRouteResolverTests
     }
 
     [Fact]
-    public void Resolve_LightFieldsOfTheFallback_AreCarried_WhenStoredLightSwitchIsOff_Spec061Req4_2()
+    public void Resolve_LightModelsSwitchedOff_DropsTheLightFieldsOfTheRowAndItsFallback_Spec061Req1_2()
     {
         var routing = new AgentRouting
         {
@@ -221,10 +221,13 @@ public class FallbackRouteResolverTests
             WorkItemTaskType.Implementation, null, routing, FallbackRouteTestData.Profiles, FallbackRouteTestData.Tools);
 
         routing.LightEnabled.Should().BeFalse();
-        result.Snapshot!.LightModel.Should().Be("kiro-light");
-        result.Snapshot.LightEffort.Should().Be("low");
-        result.Fallback!.LightModel.Should().Be("claude-haiku-5-5");
-        result.Fallback.LightEffort.Should().Be("low");
+        result.Snapshot!.LightModel.Should().BeNull();
+        result.Snapshot.LightEffort.Should().BeNull();
+        result.Fallback.Should().NotBeNull();
+        result.Fallback!.Model.Should().Be("claude-opus-5-5");
+        result.Fallback.LightModel.Should().BeNull();
+        result.Fallback.LightEffort.Should().BeNull();
+        routing.Default!.LightModel.Should().Be("kiro-light");
     }
 }
 
