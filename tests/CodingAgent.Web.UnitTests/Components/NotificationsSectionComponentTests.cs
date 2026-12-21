@@ -47,6 +47,14 @@ public class NotificationsSectionComponentTests : BunitContext
         Render<NotificationsSection>(p => p.Add(s => s.OnShowStatus, EventCallback.Factory.Create<(string, bool)>(this, s => _statuses.Add(s))));
 
     [Fact]
+    public void PublicUrlLine_IsAFormHint()
+    {
+        var cut = RenderSection();
+
+        cut.Find("[data-testid='notifications-public-url']").ClassList.Should().Contain("form-hint");
+    }
+
+    [Fact]
     public void PublicUrl_On_And_Off()
     {
         var on = RenderSection();

@@ -310,6 +310,17 @@ select option { background: var(--surface); color: var(--text); }
 .provider-form textarea:focus { border-color: var(--accent); }
 .pipeline-form-actions { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); display: flex; gap: 8px; }
 
+/* Notification template editor (spec 059): one row per event, separated by a rule. */
+.notification-template-editor { display: flex; flex-direction: column; margin-top: 8px; }
+.notification-template-row { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px 0; border-top: 1px solid var(--border); }
+.notification-template-row:first-child { border-top: 0; padding-top: 4px; }
+.notification-template-row > .form-group { align-self: stretch; }
+.notification-template-row textarea { width: 100%; resize: vertical; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: 0.85rem; font-family: var(--font-mono); outline: none; }
+.notification-template-row textarea:focus { border-color: var(--accent); }
+.notification-template-row .form-hint code { margin-right: 6px; }
+.notification-template-preview { align-self: stretch; padding: 10px 12px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius); background: var(--bg); font-size: 0.85rem; }
+.notification-preview { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; font-size: 0.82rem; color: var(--text-muted); }
+
 /* ===== Modal ===== */
 .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; z-index: 1000; }
 .modal-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; width: 480px; max-width: 90vw; max-height: 85vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }

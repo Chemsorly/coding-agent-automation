@@ -9,7 +9,7 @@
             <h4>@NotificationEventKinds.DisplayName(kind)</h4>
             @if (template is null)
             {
-                <p>Uses @InheritedLabel.</p>
+                <p class="form-hint">Uses @InheritedLabel.</p>
                 <button type="button" class="btn-edit" data-testid="template-customise-@kind" @onclick="() => CustomiseAsync(kind)">Customise</button>
             }
             else
