@@ -13,8 +13,7 @@ public sealed record UiJobTemplate(string Key, string Tool);
 /// inherits, and none of its tool settings or MCP servers.
 /// </summary>
 /// <param name="Tool">The tool of its job template; empty when the template is missing or has no tool.</param>
-/// <param name="PausedText">Spec 056: the pause text when the profile's credential is paused; null otherwise.</param>
-public sealed record UiRoutingProfile(string Id, string Name, string Tool, string JobTemplateKey, string? PausedText = null)
+public sealed record UiRoutingProfile(string Id, string Name, string Tool, string JobTemplateKey)
 {
     /// <summary>Spec 061: the profile's credential without a model (AgentCredentials.For(tool, settings)); null when unknown.</summary>
     public string? BaseCredential { get; init; }

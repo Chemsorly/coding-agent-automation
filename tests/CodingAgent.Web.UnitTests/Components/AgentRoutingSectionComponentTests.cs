@@ -150,8 +150,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
     {
         var cut = RenderSection();
 
-        cut.Find("[data-testid='model-lists-hint']").TextContent.Should()
-            .Contain("WorkDistribution:CredentialPools:Kiro").And.NotContain("KiroPvcPool");
+        cut.Find("[data-testid='model-lists-hint']").TextContent.Trim().Should().Be("Fetched per credential on demand and stored in the database.");
         cut.Find("[data-setting='ModelFetchTimeoutSeconds'] .form-hint").TextContent.Should()
             .Contain("The API waits at most 200 s for the pod. A Kiro update needs a free credential PVC (credentialPools.kiro).");
     }
@@ -165,9 +164,9 @@ public class AgentRoutingSectionComponentTests : BunitContext
         var cut = RenderSection();
 
         cut.FindAll("[data-testid^='model-list-row-']").Select(r => r.GetAttribute("data-testid"))
-            .Should().Equal("model-list-row-kiro", "model-list-row-claude");
-        cut.Find("[data-testid='model-list-count-claude']").TextContent.Should().Be("2 models");
-        cut.Find("[data-testid='model-list-row-claude']").TextContent.Should().Contain("updated 3d ago");
+            .Should().Equal("model-list-row-kiro", "model-list-row-claude-subscription");
+        cut.Find("[data-testid='model-list-count-claude-subscription']").TextContent.Should().Be("2 models");
+        cut.Find("[data-testid='model-list-row-claude-subscription']").TextContent.Should().Contain("updated 3d ago");
         cut.Find("[data-testid='model-list-count-kiro']").TextContent.Should().Be("no list");
         cut.Find("[data-testid='model-list-row-kiro']").TextContent.Should().Contain("never updated");
     }
@@ -196,11 +195,11 @@ public class AgentRoutingSectionComponentTests : BunitContext
             .ReturnsAsync(((AgentModelList?)null, error));
         var cut = RenderSection();
 
-        cut.Find("[data-testid='model-list-update-claude']").Click();
+        cut.Find("[data-testid='model-list-update-claude-subscription']").Click();
 
-        cut.WaitForAssertion(() => cut.Find("[data-testid='model-list-error-claude']").TextContent.Should()
+        cut.WaitForAssertion(() => cut.Find("[data-testid='model-list-error-claude-subscription']").TextContent.Should()
             .Be("Last update failed: The model-fetch pod could not be scheduled: 0/3 nodes are available."), TimeSpan.FromSeconds(5));
-        cut.Find("[data-testid='model-list-count-claude']").TextContent.Should().Be("1 model");
+        cut.Find("[data-testid='model-list-count-claude-subscription']").TextContent.Should().Be("1 model");
         _statuses.Should().Contain(("The model-fetch pod could not be scheduled: 0/3 nodes are available.", true));
     }
 
@@ -212,7 +211,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
             .ReturnsAsync(((AgentModelList?)null, "An update of Claude Code models is running."));
         var cut = RenderSection();
 
-        cut.Find("[data-testid='model-list-update-claude']").Click();
+        cut.Find("[data-testid='model-list-update-claude-subscription']").Click();
 
         cut.WaitForAssertion(() => _statuses.Should().Contain(("An update of Claude Code models is running.", true)), TimeSpan.FromSeconds(5));
     }
@@ -226,11 +225,11 @@ public class AgentRoutingSectionComponentTests : BunitContext
             .ReturnsAsync(((AgentModelList?)null, "An update of Claude Code models is running."));
         var cut = RenderSection();
 
-        cut.Find("[data-testid='model-list-update-claude']").Click();
+        cut.Find("[data-testid='model-list-update-claude-subscription']").Click();
 
         cut.WaitForAssertion(() => _statuses.Should().Contain(("An update of Claude Code models is running.", true)), TimeSpan.FromSeconds(5));
-        cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-claude']").Should().ContainSingle(), TimeSpan.FromSeconds(5));
-        cut.FindAll("[data-testid='model-list-error-claude']").Should().BeEmpty();
+        cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-claude-subscription']").Should().ContainSingle(), TimeSpan.FromSeconds(5));
+        cut.FindAll("[data-testid='model-list-error-claude-subscription']").Should().BeEmpty();
         _settings.Verify(s => s.GetAgentRoutingAsync(It.IsAny<CancellationToken>()), Times.Exactly(2), "the row reloads what the API stored");
     }
 
@@ -252,13 +251,13 @@ public class AgentRoutingSectionComponentTests : BunitContext
         var cut = RenderSection();
 
         cut.Find("[data-testid='model-list-update-kiro']").Click();
-        cut.Find("[data-testid='model-list-update-claude']").Click();
+        cut.Find("[data-testid='model-list-update-claude-subscription']").Click();
         cut.Find("[data-testid='model-list-cancel-kiro']").Click();
 
         tokens["kiro"].IsCancellationRequested.Should().BeTrue();
         tokens["claude-subscription"].IsCancellationRequested.Should().BeFalse();
         cut.WaitForAssertion(() => cut.FindAll("[data-testid='model-list-update-kiro']").Should().ContainSingle(), TimeSpan.FromSeconds(5));
-        cut.FindAll("[data-testid='model-list-cancel-claude']").Should().ContainSingle("Claude's update goes on");
+        cut.FindAll("[data-testid='model-list-cancel-claude-subscription']").Should().ContainSingle("Claude's update goes on");
 
         cut.Find("[data-testid='route-model-default']").Change("auto");
         cut.Find("[data-testid='routing-save']").Click();
@@ -282,7 +281,7 @@ public class AgentRoutingSectionComponentTests : BunitContext
         cut.Find("[data-testid='routing-save']").Click();
 
         cut.Find("[data-testid='routing-save-confirm']").TextContent.Should()
-            .Contain("1 model is not on their tool's list: Default: claude-opus-9 (Claude Code). Save anyway?");
+            .Contain("1 model is not on their tool's list: Default: claude-opus-9 (Claude subscription). Save anyway?");
         _saved.Should().BeNull();
         cut.Find("[data-testid='routing-save-cancel-button']").Click();
         cut.FindAll("[data-testid='routing-save-confirm']").Should().BeEmpty();
@@ -359,5 +358,49 @@ public class AgentRoutingSectionComponentTests : BunitContext
 
         _saved!.LightEnabled.Should().BeTrue();
         _saved.FallbackEnabled.Should().BeTrue();
+    }
+
+    [Fact]
+    public void TheModelListsCard_HasOneRowPerCredentialList_InTheOrderOfAll_Spec061Req6_1()
+    {
+        var claudeKey = new UiRoutingProfile("p-claude-key", "Claude key", JobTemplateProviderType.Claude, "claude")
+        {
+            BaseCredential = AgentCredentials.ClaudeApiKey,
+        };
+        var openCode = new UiRoutingProfile("p-oc", "OpenCode", JobTemplateProviderType.Opencode, "opencode,python");
+        _page = new UiAgentRoutingPage(new AgentRouting(), [Kiro, Claude, claudeKey, openCode], []);
+        var cut = RenderSection();
+
+        var rows = cut.FindAll("[data-testid^='model-list-row-']");
+        rows.Select(r => r.GetAttribute("data-testid")).Should()
+            .Equal("model-list-row-kiro", "model-list-row-claude-subscription", "model-list-row-claude-api-key", "model-list-row-opencode");
+        rows.Select(r => r.QuerySelector("td")!.TextContent.Trim()).Should()
+            .Equal("Kiro", "Claude subscription", "Claude API key", "OpenCode");
+    }
+
+    [Fact]
+    public void TheModelListsCard_HasARowForAJobTemplateWithoutProfiles_Spec061Req6_1()
+    {
+        _page = new UiAgentRoutingPage(new AgentRouting(), [], [new UiJobTemplate("dotnet,kiro", "kiro")]);
+        var cut = RenderSection();
+
+        cut.FindAll("[data-testid^='model-list-row-']").Select(r => r.GetAttribute("data-testid"))
+            .Should().Equal("model-list-row-kiro");
+    }
+
+    [Fact]
+    public void UpdateModels_SendsTheListKey_Spec061Req6_2()
+    {
+        var claudeKey = new UiRoutingProfile("p-claude-key", "Claude key", JobTemplateProviderType.Claude, "claude")
+        {
+            BaseCredential = AgentCredentials.ClaudeApiKey,
+        };
+        var openCode = new UiRoutingProfile("p-oc", "OpenCode", JobTemplateProviderType.Opencode, "opencode,python");
+        _page = new UiAgentRoutingPage(new AgentRouting(), [Kiro, Claude, claudeKey, openCode], []);
+        var cut = RenderSection();
+
+        cut.Find("[data-testid='model-list-update-claude-api-key']").Click();
+
+        cut.WaitForAssertion(() => _modelLists.Verify(m => m.UpdateAsync("claude-api-key", It.IsAny<CancellationToken>()), Times.Once));
     }
 }
