@@ -473,7 +473,9 @@ notifications:
   #     type: discord                # discord or teams
   #     existingSecret: caa-notify-ops
   #     secretKey: url               # key in the Secret that holds the URL (default: url)
-  #     events: []                   # empty: all seven events; else e.g. [run.failed, credential.paused]
+  #     events: []                   # empty: all seven events, including every project's run, plan and triage
+  #                                  # events (also sent to that project's own destinations); for the operator
+  #                                  # events only: [credential.paused, credential.resumed]
   # Events: run.failed, run.needs_refinement, run.pr_ready, plan.ready, triage.needs_you, credential.paused,
   # credential.resumed.
 
