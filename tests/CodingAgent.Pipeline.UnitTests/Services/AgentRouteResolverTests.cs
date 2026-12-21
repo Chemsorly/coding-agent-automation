@@ -100,15 +100,28 @@ public class AgentRouteResolverTests
         var template = source == AgentRouteSource.Repository ? Template((WorkItemTaskType.Implementation, row)) : Template();
         var routing = source switch
         {
-            AgentRouteSource.GlobalTaskRow => Routing((WorkItemTaskType.Implementation, row)),
-            AgentRouteSource.GlobalDefault => new AgentRouting { Default = row },
-            _ => Routing(),
+            AgentRouteSource.GlobalTaskRow => Routing((WorkItemTaskType.Implementation, row)) with { LightEnabled = true },
+            AgentRouteSource.GlobalDefault => new AgentRouting { Default = row, LightEnabled = true },
+            _ => Routing() with { LightEnabled = true },
         };
 
         var result = AgentRouteResolver.Resolve(WorkItemTaskType.Implementation, template, routing, Profiles, Tools);
 
         result.Snapshot.Should().Be(new AgentRouteSnapshot(
             "profile-claude", "Claude", "claude", "opus", "xhigh", source, "haiku", "low"));
+    }
+
+    [Fact]
+    public void Resolve_LightModelsSwitchedOff_DropsTheLightFields_Spec061Req1_2()
+    {
+        var row = AgentRoutingTestData.Route("profile-claude", "opus", "xhigh") with { LightModel = "haiku", LightEffort = "low" };
+        var routing = Routing((WorkItemTaskType.Implementation, row)) with { LightEnabled = false };
+
+        var result = AgentRouteResolver.Resolve(WorkItemTaskType.Implementation, Template(), routing, Profiles, Tools);
+
+        result.Snapshot!.LightModel.Should().BeNull();
+        result.Snapshot.LightEffort.Should().BeNull();
+        result.Snapshot.Model.Should().Be("opus");
     }
 
     [Fact]

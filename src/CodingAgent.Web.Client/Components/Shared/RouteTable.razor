@@ -1,6 +1,5 @@
 @using CodingAgent.Pipeline.Models
 
-<p class="form-hint" data-testid="route-light-hint">Each row has optional light fields under its model and effort, used for warnings fixes, cleanup, PR descriptions and review summaries. Empty uses the row's model and effort.</p>
 <div class="monitoring-table-wrap">
     <table class="monitoring-table route-table" data-testid="route-table">
         <thead>
@@ -42,12 +41,15 @@
                             {
                                 <span class="form-hint route-unlisted" data-testid="route-unlisted-@key">@unlisted</span>
                             }
-                            <ModelPicker @key="@($"{key}|light|{row.ProfileId}")" TestId="@($"route-light-model-{key}")" AriaLabel="@($"Light model for {RowLabel(row)}")"
-                                         Class="route-light" EmptyOptionText="light: same as above"
-                                         Entries="EntriesFor(row.ProfileId)" @bind-Value="row.LightModel" @bind-Value:after="() => AfterModelChanged(row)" />
-                            @if (UnlistedText(row.ProfileId, row.LightModel) is { } lightUnlisted)
+                            @if (ShowLight)
                             {
-                                <span class="form-hint route-unlisted" data-testid="route-light-unlisted-@key">@lightUnlisted</span>
+                                <ModelPicker @key="@($"{key}|light|{row.ProfileId}")" TestId="@($"route-light-model-{key}")" AriaLabel="@($"Light model for {RowLabel(row)}")"
+                                             Class="route-light" EmptyOptionText="light: same as above"
+                                             Entries="EntriesFor(row.ProfileId)" @bind-Value="row.LightModel" @bind-Value:after="() => AfterModelChanged(row)" />
+                                @if (UnlistedText(row.ProfileId, row.LightModel) is { } lightUnlisted)
+                                {
+                                    <span class="form-hint route-unlisted" data-testid="route-light-unlisted-@key">@lightUnlisted</span>
+                                }
                             }
                         </td>
                         <td>
@@ -63,13 +65,16 @@
                                         <option @key="effort" value="@effort">@(effort == AgentToolCatalog.Auto ? "auto (the tool's default)" : effort)</option>
                                     }
                                 </select>
-                                <select class="route-light" data-testid="route-light-effort-@key" aria-label="@($"Light effort for {RowLabel(row)}")" @bind="row.LightEffort">
-                                    <option value="">light: same as above</option>
-                                    @foreach (var effort in EffortsFor(tool, row.ProfileId, LightModelOf(row), row.LightEffort))
-                                    {
-                                        <option @key="effort" value="@effort">@(effort == AgentToolCatalog.Auto ? "auto (the tool's default)" : effort)</option>
-                                    }
-                                </select>
+                                @if (ShowLight)
+                                {
+                                    <select class="route-light" data-testid="route-light-effort-@key" aria-label="@($"Light effort for {RowLabel(row)}")" @bind="row.LightEffort">
+                                        <option value="">light: same as above</option>
+                                        @foreach (var effort in EffortsFor(tool, row.ProfileId, LightModelOf(row), row.LightEffort))
+                                        {
+                                            <option @key="effort" value="@effort">@(effort == AgentToolCatalog.Auto ? "auto (the tool's default)" : effort)</option>
+                                        }
+                                    </select>
+                                }
                             }
                         </td>
                         <td class="route-actions">
@@ -91,6 +96,78 @@
                         </td>
                     }
                 </tr>
+                @if (ShowFallback && row.UseRoute)
+                {
+                    var fallbackTool = ToolOf(row.FallbackProfileId);
+                    <tr class="route-fallback-row" data-testid="route-fallback-row-@key">
+                        <td class="route-fallback-label">Fallback</td>
+                        <td>
+                            <select data-testid="route-fallback-profile-@key" aria-label="@($"Fallback agent profile for {RowLabel(row)}")"
+                                    value="@row.FallbackProfileId" @onchange="e => OnFallbackProfileChanged(row, e.Value?.ToString())">
+                                <option value="" selected="@(row.FallbackProfileId.Length == 0)">None</option>
+                                @foreach (var profile in Profiles)
+                                {
+                                    <option @key="profile.Id" value="@profile.Id" selected="@(row.FallbackProfileId == profile.Id)">@ProfileLabel(profile)</option>
+                                }
+                            </select>
+                            @if (PausedTextOf(row.FallbackProfileId, row.FallbackModel, row.FallbackLightModel) is { } fallbackPaused)
+                            {
+                                <div class="form-hint credential-paused-hint" data-testid="route-fallback-paused-@key">@fallbackPaused</div>
+                            }
+                        </td>
+                        <td>
+                            @if (row.FallbackProfileId.Length > 0)
+                            {
+                                <ModelPicker @key="@($"{key}|fallback-model|{row.FallbackProfileId}")" TestId="@($"route-fallback-model-{key}")"
+                                             AriaLabel="@($"Fallback model for {RowLabel(row)}")"
+                                             Entries="EntriesFor(row.FallbackProfileId)" @bind-Value="row.FallbackModel" @bind-Value:after="() => AfterFallbackModelChanged(row)" />
+                                @if (UnlistedText(row.FallbackProfileId, row.FallbackModel) is { } fallbackUnlisted)
+                                {
+                                    <span class="form-hint route-unlisted" data-testid="route-fallback-unlisted-@key">@fallbackUnlisted</span>
+                                }
+                                @if (ShowLight)
+                                {
+                                    <ModelPicker @key="@($"{key}|fallback-light|{row.FallbackProfileId}")" TestId="@($"route-fallback-light-model-{key}")"
+                                                 AriaLabel="@($"Fallback light model for {RowLabel(row)}")" Class="route-light" EmptyOptionText="light: same as above"
+                                                 Entries="EntriesFor(row.FallbackProfileId)" @bind-Value="row.FallbackLightModel" @bind-Value:after="() => AfterFallbackModelChanged(row)" />
+                                    @if (UnlistedText(row.FallbackProfileId, row.FallbackLightModel) is { } fallbackLightUnlisted)
+                                    {
+                                        <span class="form-hint route-unlisted" data-testid="route-fallback-light-unlisted-@key">@fallbackLightUnlisted</span>
+                                    }
+                                }
+                            }
+                        </td>
+                        <td>
+                            @if (row.FallbackProfileId.Length > 0)
+                            {
+                                @if (fallbackTool is { Efforts.Count: 0, EffortsPerModel: false })
+                                {
+                                    <span class="monitoring-muted" data-testid="route-fallback-effort-@key" title="@($"{fallbackTool.DisplayName} has no effort setting")">auto</span>
+                                }
+                                else
+                                {
+                                    <select data-testid="route-fallback-effort-@key" aria-label="@($"Fallback effort for {RowLabel(row)}")" @bind="row.FallbackEffort">
+                                        @foreach (var effort in EffortsFor(fallbackTool, row.FallbackProfileId, row.FallbackModel, row.FallbackEffort))
+                                        {
+                                            <option @key="effort" value="@effort">@(effort == AgentToolCatalog.Auto ? "auto (the tool's default)" : effort)</option>
+                                        }
+                                    </select>
+                                    @if (ShowLight)
+                                    {
+                                        <select class="route-light" data-testid="route-fallback-light-effort-@key" aria-label="@($"Fallback light effort for {RowLabel(row)}")" @bind="row.FallbackLightEffort">
+                                            <option value="">light: same as above</option>
+                                            @foreach (var effort in EffortsFor(fallbackTool, row.FallbackProfileId, row.FallbackLightModel.Length > 0 ? row.FallbackLightModel : row.FallbackModel, row.FallbackLightEffort))
+                                            {
+                                                <option @key="effort" value="@effort">@(effort == AgentToolCatalog.Auto ? "auto (the tool's default)" : effort)</option>
+                                            }
+                                        </select>
+                                    }
+                                }
+                            }
+                        </td>
+                        <td></td>
+                    </tr>
+                }
             }
         </tbody>
     </table>
