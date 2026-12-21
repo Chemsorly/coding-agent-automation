@@ -285,4 +285,43 @@ public sealed class ModelListUpdateServiceTests
         failed.GetTagItem("model_list.outcome").Should().Be("failed");
         failed.GetTagItem("model_list.reason").Should().Be("tool_error");
     }
+
+    // ── List keys (spec 061 req 6.1) ────────────────────────────────────────
+
+    [Fact]
+    public async Task UpdateAsync_TheClaudeSubscription_FetchesWithTheClaudeTool_AndStoresUnderItsListKey_Spec061Req6_1()
+    {
+        using var measured = new Measured();
+        string? sentTool = null;
+        _receiver.Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, string tool, int _, int _, CancellationToken _) => sentTool = tool)
+            .ReturnsAsync(Models("sonnet"));
+
+        var result = await Service().UpdateAsync("claude-subscription", CancellationToken.None);
+
+        result.Error.Should().BeNull();
+        sentTool.Should().Be("claude");
+        var stored = await _store.LoadAsync("claude-subscription", CancellationToken.None);
+        stored!.Tool.Should().Be("claude");
+        stored.Credential.Should().Be("claude-subscription");
+        stored.Entries.Select(e => e.Name).Should().Equal("sonnet");
+        measured.Updates.Should().Equal(("claude-subscription", "updated", ""));
+    }
+
+    [Fact]
+    public async Task UpdateAsync_AnOpenCodeBackend_UpdatesTheOneOpenCodeList_Spec061Req6_1()
+    {
+        string? sentTool = null;
+        _receiver.Setup(r => r.WaitAndFetchAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, string tool, int _, int _, CancellationToken _) => sentTool = tool)
+            .ReturnsAsync(Models("sonnet"));
+
+        var result = await Service().UpdateAsync("opencode:commandcode", CancellationToken.None);
+
+        result.Error.Should().BeNull();
+        sentTool.Should().Be("opencode");
+        var stored = await _store.LoadAsync("opencode", CancellationToken.None);
+        stored!.Entries.Select(e => e.Name).Should().Equal("sonnet");
+        (await _store.LoadAsync("opencode:commandcode", CancellationToken.None)).Should().BeNull();
+    }
 }

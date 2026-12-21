@@ -5,7 +5,7 @@ namespace CodingAgent.Pipeline.Services;
 
 /// <summary>A route's model that is not on its tool's stored list (spec 058 req 4.2, 8.3).</summary>
 /// <param name="Row">The row label: <c>Default</c>, a task type name, with <c> (light)</c> for the light model.</param>
-/// <param name="Tool">The tool id of the row's profile.</param>
+/// <param name="Tool">The tool id of the row's profile. <c>Tool</c> is the list key or tool id the row was checked against.</param>
 /// <param name="Model">The model the row names.</param>
 public sealed record UnlistedModel(string Row, string Tool, string Model);
 
@@ -107,7 +107,8 @@ public static class AgentModelLists
     /// <summary>
     /// Req 4.2, 4.5: the models and light models of the global table, fallbacks included, that are not on the list of
     /// their profile's tool. <paramref name="toolOfProfile"/> gives a profile id's tool id (null when unknown). A tool
-    /// without a list adds nothing.
+    /// without a list adds nothing. Spec 061: <paramref name="toolOfProfile"/> gives a profile id's model list key; a tool id still works and
+    /// means that tool's default list.
     /// </summary>
     public static IReadOnlyList<UnlistedModel> Unlisted(
         AgentRouting routing, Func<string, string?> toolOfProfile, IReadOnlyList<AgentModelList> lists)
@@ -122,7 +123,8 @@ public static class AgentModelLists
 
     /// <summary>
     /// Req 4.2: <see cref="Unlisted(AgentRouting, Func{string, string?}, IReadOnlyList{AgentModelList})"/> for a
-    /// repository's rows, in the order the routing tables list task types.
+    /// repository's rows, in the order the routing tables list task types. Spec 061: <paramref name="toolOfProfile"/> gives a profile id's model list key; a tool id still works and
+    /// means that tool's default list.
     /// </summary>
     public static IReadOnlyList<UnlistedModel> Unlisted(
         IReadOnlyDictionary<WorkItemTaskType, AgentRoute>? rows,
@@ -152,6 +154,53 @@ public static class AgentModelLists
             : credential;
     }
 
+    /// <summary>
+    /// Spec 061 req 6.3: the list a tool's lists were before spec 061: kiro → "kiro", opencode → "opencode", Claude Code →
+    /// "claude-subscription". Null for an unknown tool. Accepts what AgentToolCatalog.Find accepts.
+    /// </summary>
+    public static string? ListKeyOfTool(string? tool)
+    {
+        var known = AgentToolCatalog.Find(tool);
+        if (ReferenceEquals(known, AgentToolCatalog.Kiro))
+            return AgentCredentials.Kiro;
+        if (ReferenceEquals(known, AgentToolCatalog.OpenCode))
+            return AgentCredentials.Opencode;
+        if (ReferenceEquals(known, AgentToolCatalog.ClaudeCode))
+            return AgentCredentials.ClaudeSubscription;
+        return null;
+    }
+
+    /// <summary>Spec 061 req 6.1: the tool id of a list key: both Claude list keys → "claude"; otherwise the tool the key names, or null.</summary>
+    public static string? ToolOfListKey(string listKey) =>
+        listKey is AgentCredentials.ClaudeSubscription or AgentCredentials.ClaudeApiKey
+            ? JobTemplateProviderType.Claude
+            : AgentToolCatalog.Find(listKey)?.Id;
+
+    /// <summary>Spec 061 req 6.1: the list key of a stored list; a list without Credential is its tool's default list.</summary>
+    public static string ListKeyOfList(AgentModelList list)
+    {
+        ArgumentNullException.ThrowIfNull(list);
+        return list.Credential ?? ListKeyOfTool(list.Tool) ?? list.Tool;
+    }
+
+    /// <summary>
+    /// Spec 061 req 6.1: the list for <paramref name="key"/>: the list whose list key is the key; for a tool id ("claude")
+    /// the tool's default list. Null for a null or blank key and when no list matches.
+    /// </summary>
+    public static AgentModelList? FindList(IReadOnlyList<AgentModelList> lists, string? key)
+    {
+        ArgumentNullException.ThrowIfNull(lists);
+        if (string.IsNullOrWhiteSpace(key))
+            return null;
+        var exact = lists.FirstOrDefault(l => string.Equals(ListKeyOfList(l), key, StringComparison.OrdinalIgnoreCase));
+        if (exact is not null)
+            return exact;
+        var fallback = ListKeyOfTool(key);
+        return fallback is not null && !string.Equals(fallback, key, StringComparison.OrdinalIgnoreCase)
+            ? lists.FirstOrDefault(l => string.Equals(ListKeyOfList(l), fallback, StringComparison.OrdinalIgnoreCase))
+            : null;
+    }
+
     private static void AddUnlisted(
         List<UnlistedModel> result, string label, AgentRoute route, Func<string, string?> toolOfProfile,
         IReadOnlyList<AgentModelList> lists)
@@ -159,7 +208,7 @@ public static class AgentModelLists
         var tool = toolOfProfile(route.ProfileId);
         if (!string.IsNullOrEmpty(tool))
         {
-            var list = lists.FirstOrDefault(l => string.Equals(l.Tool, tool, StringComparison.OrdinalIgnoreCase));
+            var list = FindList(lists, tool);
             if (!IsListed(list, route.Model))
                 result.Add(new UnlistedModel(label, tool, route.Model));
             if (!IsListed(list, route.LightModel))

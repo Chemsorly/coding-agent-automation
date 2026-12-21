@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using CodingAgent.Api.IntegrationTests.AgentRouting;
 using CodingAgent.Api.Ui;
 using CodingAgent.Infrastructure.Persistence.Services;
+using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using CodingAgent.Web.TestUtilities;
@@ -21,6 +22,10 @@ public sealed class UnlistedModelsLogTests
     private static readonly IReadOnlyList<AgentProfile> Profiles =
     [
         AgentRoutingTestData.Profile("p-claude", "claude"),
+        AgentRoutingTestData.Profile("p-claude-key", "claude", settings: new Dictionary<string, string>
+        {
+            [ProviderSettingKeys.AuthMode] = ClaudeCodeAuthModes.ApiKey,
+        }),
         AgentRoutingTestData.Profile("p-opencode", "opencode"),
     ];
 
@@ -48,6 +53,24 @@ public sealed class UnlistedModelsLogTests
         var model = models.Should().ContainSingle().Which.Should().BeOfType<StructureValue>().Which;
         model.Properties.Select(p => (p.Name, p.Value.ToString())).Should().Equal(
             ("Row", "\"Default\""), ("Tool", "\"opencode\""), ("Model", "\"inferx/not-defined\""));
+    }
+
+    [Fact]
+    public async Task AnApiKeyProfile_IsCheckedAgainstTheApiKeysList_Spec061Req6_1()
+    {
+        await StoreAsync("claude-subscription", "sonnet");
+        await StoreAsync("claude-api-key", "claude-opus-5-5");
+        var routing = AgentRoutingTestData.Routing("p-claude-key", "sonnet", "auto");
+
+        await UiModelListEndpoints.LogUnlistedAsync(
+            (toolOf, lists) => AgentModelLists.Unlisted(routing, toolOf, lists), Profiles, Templates, _lists,
+            AgentRoutingTestSupport.Logger(_events), CancellationToken.None);
+
+        var log = _events.Should().ContainSingle().Which;
+        var models = log.Properties["UnlistedModels"].Should().BeOfType<SequenceValue>().Which.Elements;
+        var model = models.Should().ContainSingle().Which.Should().BeOfType<StructureValue>().Which;
+        model.Properties.Select(p => (p.Name, p.Value.ToString())).Should().Equal(
+            ("Row", "\"Default\""), ("Tool", "\"claude-api-key\""), ("Model", "\"sonnet\""));
     }
 
     [Fact]

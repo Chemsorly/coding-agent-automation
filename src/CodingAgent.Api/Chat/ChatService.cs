@@ -62,7 +62,7 @@ internal sealed class ChatService( // NOSONAR S107 — DI primary constructor; e
             .OrderBy(x => x.Profile.DisplayName, StringComparer.OrdinalIgnoreCase)
             .Select(x =>
             {
-                var list = ListOf(x.Tool!, lists);
+                var list = ListOf(AgentCredentials.For(x.Profile, toolsByKey), lists);
                 var models = ModelsFor(x.Profile, x.Tool!, table, chatTemplates, list);
                 var (defaultModel, defaultEffort) = Defaults(x.Profile, x.Tool!, table, list);
                 return new UiChatProfile(
@@ -79,9 +79,9 @@ internal sealed class ChatService( // NOSONAR S107 — DI primary constructor; e
 
     /// <summary>
     /// Spec 053 req 6.2: the models a chat on <paramref name="profile"/> may use: <c>auto</c>, every model a global row or
-    /// a repository row of <paramref name="chatTemplates"/> names for it, and the entries of the tool's stored model list
-    /// (spec 058 req 5.1, D9; it replaced the built-in Claude list). A fallback route that names the profile counts
-    /// (spec 061 DD7). No free text reaches the CLI (D13).
+    /// a repository row of <paramref name="chatTemplates"/> names for it, and the entries of the stored model list of the
+    /// profile's credential (spec 058 req 5.1, D9; it replaced the built-in Claude list). A fallback route that names the
+    /// profile counts (spec 061 DD7). No free text reaches the CLI (D13).
     /// </summary>
     internal static IReadOnlyList<string> ModelsFor(
         AgentProfile profile, AgentTool tool, AgentRouting routing, IReadOnlyList<PipelineJobTemplate> chatTemplates,
@@ -147,8 +147,8 @@ internal sealed class ChatService( // NOSONAR S107 — DI primary constructor; e
     private async Task<IReadOnlyList<AgentModelList>> ModelListsAsync(CancellationToken ct) =>
         modelLists is null ? [] : await modelLists.LoadAllAsync(ct);
 
-    private static AgentModelList? ListOf(AgentTool tool, IReadOnlyList<AgentModelList> lists) =>
-        lists.FirstOrDefault(l => string.Equals(l.Tool, tool.Id, StringComparison.Ordinal));
+    private static AgentModelList? ListOf(string? credential, IReadOnlyList<AgentModelList> lists) =>
+        credential is null ? null : AgentModelLists.FindList(lists, AgentModelLists.ListKeyOf(credential));
 
     /// <summary>The active pauses by credential; empty when no pause store is wired.</summary>
     private async Task<IReadOnlyDictionary<string, AgentCredentialPause>> ActivePausesAsync(CancellationToken ct) =>
@@ -219,7 +219,7 @@ internal sealed class ChatService( // NOSONAR S107 — DI primary constructor; e
         }
 
         var table = await routing.LoadAsync(ct) ?? AgentRouting.Empty;
-        var list = ListOf(tool, await ModelListsAsync(ct));
+        var list = ListOf(AgentCredentials.For(profile, toolsByKey), await ModelListsAsync(ct));
         var (defaultModel, defaultEffort) = Defaults(profile, tool, table, list);
         var model = string.IsNullOrWhiteSpace(request.Model) ? defaultModel : request.Model;
         var effort = string.IsNullOrWhiteSpace(request.Effort) ? defaultEffort : request.Effort;

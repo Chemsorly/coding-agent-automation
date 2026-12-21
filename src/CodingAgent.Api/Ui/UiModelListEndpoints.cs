@@ -1,3 +1,4 @@
+using CodingAgent.Infrastructure.Common;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline.Models;
@@ -14,22 +15,24 @@ internal static class UiModelListEndpoints
 {
     public static RouteGroupBuilder MapUiModelListEndpoints(this RouteGroupBuilder settings)
     {
-        settings.MapPost("/models/{tool}/update", UpdateModels);
+        settings.MapPost("/models/{credential}/update", UpdateModels);
         return settings;
     }
 
     /// <summary>
-    /// POST /api/ui/settings/models/{tool}/update — runs a model-fetch Job for the tool and stores its list: 200 with the
-    /// list, 400 for an unknown tool, 409 while another update of the tool runs, 502 with the reason as a JSON string.
+    /// POST /api/ui/settings/models/{credential}/update — runs a model-fetch Job and stores the list of the credential's
+    /// list key (<c>opencode:&lt;backend&gt;</c> updates the one OpenCode list): 200 with the list, 400 for a credential
+    /// that is not valid, 409 while another update of the same list runs, 502 with the reason as a JSON string.
     /// </summary>
-    internal static async Task<IResult> UpdateModels(string tool, ModelListUpdateService updates, CancellationToken ct)
+    internal static async Task<IResult> UpdateModels(string credential, ModelListUpdateService updates, CancellationToken ct)
     {
-        if (AgentToolCatalog.Find(tool) is not { } agentTool)
-            return TypedResults.BadRequest($"Unknown agent tool '{tool}'");
+        if (!AgentCredentials.IsValid(credential))
+            return TypedResults.BadRequest($"Unknown agent credential '{LogSanitizer.SanitizeForLog(credential)}'.");
 
-        var result = await updates.UpdateAsync(agentTool.Id, ct);
+        var listKey = AgentModelLists.ListKeyOf(credential);
+        var result = await updates.UpdateAsync(listKey, ct);
         if (result.Busy)
-            return TypedResults.Conflict($"An update of {agentTool.DisplayName} models is running.");
+            return TypedResults.Conflict($"An update of the {AgentCredentials.DisplayName(listKey)} model list is running.");
         return result.Error is null
             ? TypedResults.Ok(result.List)
             : TypedResults.Json(result.Error, statusCode: StatusCodes.Status502BadGateway);
@@ -47,11 +50,11 @@ internal static class UiModelListEndpoints
         try
         {
             var toolsByKey = templates.ToolsByKey();
-            var toolByProfile = profiles.ToDictionary(
+            var listKeyByProfile = profiles.ToDictionary(
                 p => p.Id,
-                p => toolsByKey.TryGetValue(p.JobTemplateKey(), out var providerType) ? AgentToolCatalog.Find(providerType)?.Id : null,
+                p => AgentCredentials.For(p, toolsByKey) is { } credential ? AgentModelLists.ListKeyOf(credential) : null,
                 StringComparer.Ordinal);
-            var models = unlisted(id => toolByProfile.GetValueOrDefault(id), await modelLists.LoadAllAsync(ct));
+            var models = unlisted(id => listKeyByProfile.GetValueOrDefault(id), await modelLists.LoadAllAsync(ct));
             if (models.Count > 0)
                 log.Information("Routing saved with models not on their tool's list: {@UnlistedModels}", models);
         }

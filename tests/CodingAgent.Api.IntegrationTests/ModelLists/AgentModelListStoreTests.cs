@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Api.IntegrationTests.AgentRouting;
 using CodingAgent.Infrastructure.Persistence.Entities;
@@ -118,5 +119,53 @@ public sealed class AgentModelListStoreTests
 
         all.Select(l => l.Tool).Should().BeEquivalentTo(["kiro", "claude"]);
         _events.Should().NotContain(e => e.Level == LogEventLevel.Warning);
+    }
+
+    [Fact]
+    public async Task SaveListAsync_ForAListKey_StoresTheToolAndTheCredential_Spec061Req6_1()
+    {
+        var store = Store();
+
+        await store.SaveListAsync("claude-api-key", Entries("a"), "caa-models-1", First, CancellationToken.None);
+
+        var list = await store.LoadAsync("claude-api-key", CancellationToken.None);
+        list!.Tool.Should().Be("claude");
+        list.Credential.Should().Be("claude-api-key");
+        await using var db = AgentRoutingTestSupport.InMemoryFactory.Create(_db);
+        db.KeyValueStore.Single(kv => kv.Key == "agent-models:claude-api-key").Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task SaveListAsync_ForAToolId_KeepsTheShapeOfBeforeSpec061_Spec061Req6_3()
+    {
+        var store = Store();
+
+        await store.SaveListAsync("claude", Entries("a"), "caa-models-1", First, CancellationToken.None);
+
+        var list = await store.LoadAsync("claude", CancellationToken.None);
+        list!.Tool.Should().Be("claude");
+        list.Credential.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task RecordFailureAsync_ForAListKey_StoresTheToolAndTheCredential_Spec061Req6_1()
+    {
+        var store = Store();
+
+        await store.RecordFailureAsync("claude-api-key", "No answer", First, CancellationToken.None);
+
+        var list = await store.LoadAsync("claude-api-key", CancellationToken.None);
+        list!.Tool.Should().Be("claude");
+        list.Credential.Should().Be("claude-api-key");
+        list.Entries.Should().BeEmpty();
+        list.LastError.Should().Be("No answer");
+    }
+
+    [Fact]
+    public void Deserialize_AListWithACredentialButNoTool_IsRead_Spec061Req6_1()
+    {
+        AgentModelListStore.Deserialize("""{"tool":"","entries":[],"credential":"kiro"}""")!.Credential.Should().Be("kiro");
+        FluentActions.Invoking(() => AgentModelListStore.Deserialize("""{"tool":"","entries":[]}"""))
+            .Should().Throw<JsonException>();
     }
 }

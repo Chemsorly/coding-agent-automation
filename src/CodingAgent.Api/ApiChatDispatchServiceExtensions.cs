@@ -57,7 +57,7 @@ public static class ApiChatDispatchServiceExtensions
                 sp.GetRequiredService<IAgentStartGate>(),
                 Logger: Log.Logger)));
 
-        // Spec 058 DD3: the model list update (POST /api/ui/settings/models/{tool}/update) over the fetch Job.
+        // Spec 058 DD3: the model list update (POST /api/ui/settings/models/{credential}/update) over the fetch Job.
         services.AddSingleton(sp => new ModelListUpdateService(
             sp.GetRequiredService<ModelFetchJobService>(),
             sp.GetRequiredService<CodingAgent.Infrastructure.Persistence.Services.AgentModelListStore>(),

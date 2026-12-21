@@ -172,7 +172,7 @@
         _elapsedTimer ??= new System.Threading.Timer(_ => InvokeAsync(StateHasChanged), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
         try
         {
-            var (list, error) = await ModelListClient.UpdateAsync(tool.Id, cts.Token);
+            var (list, error) = await ModelListClient.UpdateAsync(AgentModelLists.ListKeyOfTool(tool.Id) ?? tool.Id, cts.Token);
             if (list is not null)
             {
                 ReplaceList(list);

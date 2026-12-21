@@ -242,4 +242,65 @@ public class AgentModelListsTests
         unlisted.Should().Equal(new UnlistedModel("Implementation (light)", "claude", "haiku-typo"));
         AgentModelLists.Unlisted((IReadOnlyDictionary<WorkItemTaskType, AgentRoute>?)null, ToolOf, []).Should().BeEmpty();
     }
+
+    // ── List keys (spec 061 req 6.1, 6.3) ───────────────────────────────────
+
+    [Theory]
+    [InlineData("kiro", "kiro")]
+    [InlineData("opencode", "opencode")]
+    [InlineData("claude", "claude-subscription")]
+    [InlineData("ClaudeCode", "claude-subscription")]
+    [InlineData("gemini", null)]
+    [InlineData(null, null)]
+    public void ListKeyOfTool_IsTheToolsDefaultList_Spec061Req6_3(string? tool, string? expected)
+        => AgentModelLists.ListKeyOfTool(tool).Should().Be(expected);
+
+    [Theory]
+    [InlineData("claude-subscription", "claude")]
+    [InlineData("claude-api-key", "claude")]
+    [InlineData("kiro", "kiro")]
+    [InlineData("opencode", "opencode")]
+    [InlineData("claude", "claude")]
+    [InlineData("nothing", null)]
+    public void ToolOfListKey_IsTheListsTool_Spec061Req6_1(string listKey, string? expected)
+        => AgentModelLists.ToolOfListKey(listKey).Should().Be(expected);
+
+    [Fact]
+    public void ListKeyOfList_Null_Throws_ArgumentNullException()
+    {
+        var act = () => AgentModelLists.ListKeyOfList(null!);
+
+        act.Should().Throw<ArgumentNullException>().WithParameterName("list");
+    }
+
+    [Fact]
+    public void FindList_PrefersTheListKey_ThenTheToolsDefaultList_Spec061Req6_1()
+    {
+        var legacy = List("claude", "sonnet");
+        var apiKey = List("claude", "claude-opus-5-5") with { Credential = "claude-api-key" };
+        var kiro = List("kiro", "a") with { Credential = "kiro" };
+        IReadOnlyList<AgentModelList> lists = [legacy, apiKey, kiro];
+
+        AgentModelLists.FindList(lists, "claude-api-key").Should().BeSameAs(apiKey);
+        AgentModelLists.FindList(lists, "claude-subscription").Should().BeSameAs(legacy);
+        AgentModelLists.FindList(lists, "claude").Should().BeSameAs(legacy);
+        AgentModelLists.FindList(lists, "kiro").Should().BeSameAs(kiro);
+        AgentModelLists.FindList(lists, "opencode").Should().BeNull();
+        AgentModelLists.FindList(lists, null).Should().BeNull();
+    }
+
+    [Fact]
+    public void Unlisted_ChecksAnApiKeyProfileAgainstTheApiKeyList_Spec061Req6_1()
+    {
+        var routing = AgentRoutingTestData.Routing("p-key", "claude-haiku-5-5", "auto");
+        IReadOnlyList<AgentModelList> lists =
+        [
+            List("claude", "claude-haiku-5-5") with { Credential = "claude-subscription" },
+            List("claude", "claude-opus-5-5") with { Credential = "claude-api-key" },
+        ];
+
+        var unlisted = AgentModelLists.Unlisted(routing, _ => "claude-api-key", lists);
+
+        unlisted.Should().Equal(new UnlistedModel(AgentRouteLabels.DefaultRow, "claude-api-key", "claude-haiku-5-5"));
+    }
 }
