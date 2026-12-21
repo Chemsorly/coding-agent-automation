@@ -499,8 +499,8 @@ Agent profiles on a job template with `providerType: claude` run the Claude Code
 
 | Setting | Where | Description |
 |---------|-------|-------------|
-| Model | Route (Settings → Agents → Routing, or the repository's rows) | Full model ID to pin a version (e.g. `claude-opus-5-5`, `claude-opus-4-8`), an alias for the latest of a family (`opus`, `sonnet`, `haiku`, `fable`), or `auto` for the CLI default. The picker offers Claude Code's model list, which **Update models** reads from the CLI's `initialize` answer for the pod's credential ([Model Lists](agent-routing.md#model-lists)); Custom… takes any other ID. When a restriction makes the CLI run another model than a requested full ID, the agent logs "Claude Code ran … instead of …". |
-| Effort | Route | `low`, `medium`, `high`, `xhigh`, `max` or `auto` — passed as `--effort` |
+| Model | Route (Settings → Agents → Routing, or the repository's rows) | Full model ID to pin a version (e.g. `claude-opus-5-6`, `claude-opus-5-5`), an alias for the latest of a family (`opus`, `sonnet`, `haiku`, `fable`), or `auto` for the CLI default. The picker offers Claude Code's model list, which **Update models** reads from the CLI's `initialize` answer for the pod's credential ([Model Lists](agent-routing.md#model-lists)); Custom… takes any other ID. When a restriction makes the CLI run another model than a requested full ID, the agent logs "Claude Code ran … instead of …". |
+| Effort | Route | `low`, `medium`, `high`, `xhigh`, `max` or `auto` — passed as `--effort`. `auto` leaves it to the CLI, which uses `medium` on Opus 5.6 and Sonnet 5.6. |
 | Light model, light effort | Route | Optional, for stages that need little judgement. See [Light Tier](agent-routing.md#light-tier). |
 | Auth Mode | Agent profile | `subscription` (the default; the subscription token, credential "Claude subscription") or `apiKey` (the API key, credential "Claude API key"). Exactly that credential reaches the CLI, because an API key always wins over a subscription token in the CLI's precedence order; a missing one pauses its credential on the first run. Spec 056 removed `auto`; profiles that had it run on `subscription`. |
 

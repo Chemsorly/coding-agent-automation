@@ -146,7 +146,7 @@ ARG STACK_LABELS
 # channel: DISABLE_UPDATES blocks the background updater and `claude update` alike. It is set
 # after the install because it would also block the `claude install` step.
 # ~/.claude/rules holds the pipeline steering the agent writes before each run.
-ARG CLAUDE_CODE_VERSION=2.1.296
+ARG CLAUDE_CODE_VERSION=2.1.354
 ARG CLAUDE_CODE_SIGNER_FINGERPRINT=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 RUN mkdir -p /home/ubuntu/.claude/rules && \
     CLAUDE_PLATFORM="linux-$([ "$TARGETARCH" = "arm64" ] && echo "arm64" || echo "x64")" && \
