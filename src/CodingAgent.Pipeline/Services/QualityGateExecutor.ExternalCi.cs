@@ -164,6 +164,12 @@ public partial class QualityGateExecutor
             var errorGate = CiPollingCoordinator.BuildCiErrorGateResult(ExternalCiName, message);
             ciGate = BuildWorkflowPushRefusedGate(context, errorGate);
         }
+        catch (BranchPushRefusedException ex)
+        {
+            _logger.Warning(ex, "Pipeline {RunId} push refused: someone else pushed to the branch", context.Run.RunId);
+            context.Callbacks.EmitOutputLine($"⛔ {ex.Message}");
+            ciGate = CiPollingCoordinator.BuildPushRefusedGateResult(ExternalCiName, ex.Message);
+        }
         catch (Exception ex)
         {
             _logger.Warning(ex, "Pipeline {RunId} external CI check failed, treating as gate failure", context.Run.RunId);
@@ -202,6 +208,7 @@ public partial class QualityGateExecutor
                 break;
             }
             catch (OperationCanceledException) { throw; }
+            catch (BranchPushRefusedException) { throw; }
             catch (Exception ex)
             {
                 lastEx = ex;
