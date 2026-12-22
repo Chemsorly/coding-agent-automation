@@ -49,6 +49,22 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
+Tag of one of the four service images. Accepts a dict with "name" (the image's tag prefix, e.g. coding-agent-api),
+"tag" (the tag from the values) and "root". An explicit tag wins. Without one, a released chart runs the images of
+its own version (<name>-<appVersion>), and the chart in the repository, whose appVersion is "local", runs
+<name>-latest.
+*/}}
+{{- define "coding-agent-automation.imageTag" -}}
+{{- if .tag -}}
+{{- .tag -}}
+{{- else if eq .root.Chart.AppVersion "local" -}}
+{{- printf "%s-latest" .name -}}
+{{- else -}}
+{{- printf "%s-%s" .name .root.Chart.AppVersion -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 ServiceAccount name
 */}}
 {{- define "coding-agent-automation.serviceAccountName" -}}

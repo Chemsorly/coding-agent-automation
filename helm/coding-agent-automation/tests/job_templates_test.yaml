@@ -22,7 +22,6 @@ set:
   jobController.enabled: true
   scheduler.enabled: true
   signalr.redis.connectionString: "redis:6379"
-  scheduler.image.tag: "test"
 
 tests:
 

@@ -21,16 +21,6 @@ database:
 signalr:
   redis:
     connectionString: ci-redis-placeholder:6379
-api:
-  image:
-    tag: ci-api-placeholder
-jobController:
-  image:
-    repository: chemsorly/coding-agent
-    tag: coding-agent-jobcontroller
-scheduler:
-  image:
-    tag: ci-scheduler-placeholder
 agentNetworkPolicy:
   clusterCidrs:
     - 10.42.0.0/16

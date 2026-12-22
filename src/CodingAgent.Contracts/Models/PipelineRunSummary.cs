@@ -188,14 +188,14 @@ public sealed class PipelineRunSummary
     /// Stored in the JSONB SummaryJson column; no DB migration needed.
     /// N is governed by <see cref="PipelineConstants.OutputTailCapacity"/>.
     /// </summary>
-    public IReadOnlyList<string>? OutputTail { get; init; }
+    public IReadOnlyList<string>? OutputTail { get; set; }
 
     /// <summary>
     /// The last lines of the agent pod's own log, captured by the Job Controller when Kubernetes marked the Job
     /// failed and the agent could not report. Null otherwise. Capped and redacted by the API.
     /// Stored in the JSONB SummaryJson column; no DB migration needed.
     /// </summary>
-    public IReadOnlyList<string>? PodLogTail { get; init; }
+    public IReadOnlyList<string>? PodLogTail { get; set; }
 
     /// <summary>
     /// Issue provider config ID used for this run.
@@ -276,4 +276,20 @@ public sealed class PipelineRunSummary
     /// runs; this field carries it through the API serialization path.
     /// </summary>
     public Guid? WorkItemId { get; init; }
+
+    /// <summary>
+    /// This run without <see cref="OutputTail"/> and <see cref="PodLogTail"/>, for run lists: only the run page shows
+    /// the log lines, and it reads the single run. Returns the same instance when there is no tail; otherwise a copy,
+    /// so a run held by a store keeps its lines.
+    /// </summary>
+    public PipelineRunSummary WithoutLogTails()
+    {
+        if (OutputTail is null && PodLogTail is null)
+            return this;
+
+        var copy = (PipelineRunSummary)MemberwiseClone();
+        copy.OutputTail = null;
+        copy.PodLogTail = null;
+        return copy;
+    }
 }

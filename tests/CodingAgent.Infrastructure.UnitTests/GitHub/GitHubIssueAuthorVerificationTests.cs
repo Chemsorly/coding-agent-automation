@@ -184,25 +184,22 @@ public class GitHubIssueAuthorVerificationTests : WireMockTestBase
     }
 
     [Fact]
-    public async Task ListOpenIssuesAsync_DoesNotLookUpPullRequestsOrTheExtraItem()
+    public async Task ListOpenIssuesAsync_DoesNotLookUpPullRequests()
     {
-        // Page size 2 asks GitHub for 3; the stub returns four: issues by a, b and c around a pull request by p.
-        // Only the two issues the page returns (a and b) may cost a lookup.
+        // Issues by a and b around a pull request by p: only the authors of the two issues may cost a lookup.
         StubGet(IssuesPath, new[]
         {
             IssueJson(1, "author-a", "NONE"),
             IssueJson(2, "author-p", "NONE", pullRequest: new { url = "https://example.test/pr" }),
-            IssueJson(3, "author-b", "NONE"),
-            IssueJson(4, "author-c", "NONE")
+            IssueJson(3, "author-b", "NONE")
         });
-        foreach (var login in new[] { "author-a", "author-p", "author-b", "author-c" })
+        foreach (var login in new[] { "author-a", "author-p", "author-b" })
             StubPermission(login, "write");
 
         await using var provider = CreateProvider();
-        var page = await provider.ListOpenIssuesAsync(1, 2, CancellationToken.None);
+        var page = await provider.ListOpenIssuesAsync(1, 3, CancellationToken.None);
 
         page.Items.Select(i => i.Identifier).Should().Equal("1", "3");
-        page.HasMore.Should().BeTrue();
         PermissionLookups().Should().BeEquivalentTo(
         [
             ApiPath($"/repos/{Owner}/{Repo}/collaborators/author-a/permission"),

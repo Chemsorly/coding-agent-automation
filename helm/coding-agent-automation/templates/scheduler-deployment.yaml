@@ -44,7 +44,7 @@ spec:
       {{- end }}
       containers:
         - name: scheduler
-          image: "{{ .Values.scheduler.image.repository }}:{{ required "scheduler.image.tag is required" .Values.scheduler.image.tag }}"
+          image: "{{ .Values.scheduler.image.repository }}:{{ include "coding-agent-automation.imageTag" (dict "name" "coding-agent-scheduler" "tag" .Values.scheduler.image.tag "root" .) }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
