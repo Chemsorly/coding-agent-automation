@@ -83,7 +83,6 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      pull-requests: write
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,14 +116,6 @@ jobs:
           title: Migration integrity tests
         if: ${{ always() && hashFiles('TestResults/**/coverage.cobertura.xml') != '' }}
 
-      - name: Post coverage to PR
-        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
-        with:
-          header: coverage-integration
-          path: CoverageReport/Summary.md
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        if: ${{ always() && github.event_name == 'pull_request' && hashFiles('CoverageReport/Summary.md') != '' }}
-
       - name: Write coverage to job summary
         run: cat CoverageReport/Summary.md >> $GITHUB_STEP_SUMMARY
         if: ${{ always() && hashFiles('CoverageReport/Summary.md') != '' }}
@@ -137,7 +128,6 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      pull-requests: write
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -164,14 +154,6 @@ jobs:
           reporttypes: MarkdownAssembliesSummary
           title: IAM tests
         if: ${{ always() && hashFiles('TestResults/**/coverage.cobertura.xml') != '' }}
-
-      - name: Post coverage to PR
-        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
-        with:
-          header: coverage-iam
-          path: CoverageReport/Summary.md
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        if: ${{ always() && github.event_name == 'pull_request' && hashFiles('CoverageReport/Summary.md') != '' }}
 
       - name: Write coverage to job summary
         run: cat CoverageReport/Summary.md >> $GITHUB_STEP_SUMMARY
