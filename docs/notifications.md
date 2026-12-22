@@ -83,7 +83,7 @@ Accepted hosts are `discord.com`, `discordapp.com`, `ptb.discord.com` and `canar
 
 ## Messages and Templates
 
-A message holds a title, a body, a colour and fixed buttons, each button only when its URL is known. The colours are red for `run.failed` and `credential.paused`, amber for `run.needs_refinement`, `plan.ready` and `triage.needs_you`, and green for `run.pr_ready` and `credential.resumed`. The buttons are "Open issue", "Open PR" and "Open run" for run events; "Open triage" and "Open issue" for triage; and "Open credentials" for credential events. "Open run", "Open triage" and "Open credentials" need `web.publicUrl`.
+A message holds a title, a body, a colour and fixed buttons (in Discord, links under "Links"), each only when its URL is known. The colours are red for `run.failed` and `credential.paused`, amber for `run.needs_refinement`, `plan.ready` and `triage.needs_you`, and green for `run.pr_ready` and `credential.resumed`. The buttons are "Open issue", "Open PR" and "Open run" for run events; "Open triage" and "Open issue" for triage; and "Open credentials" for credential events. "Open run", "Open triage" and "Open credentials" need `web.publicUrl`.
 
 Built-in defaults:
 
@@ -105,7 +105,7 @@ Allowed placeholders:
 | `triage.needs_you` | `event`, `project`, `time`, `triage.title`, `triage.state`, `triage.url`, `issue.url`, `drafts` |
 | `credential.paused`, `credential.resumed` | `event`, `project`, `time`, `credential`, `reason`, `source`, `until`, `detail` |
 
-An unknown value (no PR, no public URL) renders as empty text; `{{failure}}` and `{{detail}}` are masked and cut to 300 characters.
+An unknown value (no PR, no public URL) renders as empty text, except `{{until}}`, which reads `unknown` for a pause without an end time; `{{failure}}` and `{{detail}}` are masked and cut to 300 characters.
 
 - A template is plain text with `{{name}}` placeholders from the list of its event, nothing else (no conditions, loops or formatting).
 - Line breaks are kept.
@@ -128,7 +128,7 @@ An unknown value (no PR, no public URL) renders as empty text; `{{failure}}` and
 - Redirects are not followed and private or cluster-internal addresses are refused.
 - On shutdown, queued events are not sent (counted, logged).
 
-Each destination shows its last delivery (time, outcome, HTTP status and an error text without the URL), for example "Delivered 12 min ago" or "Failed 2 h ago: 404 (webhook deleted)". "Send test" sends "Test notification from Coding Agent" with a single attempt and updates it. The last delivery is runtime data: it is not exported, and a project's entries are deleted with the project.
+Each destination shows its last delivery (time, outcome, HTTP status and an error text without the URL), for example "Delivered 12 min ago" or "Rejected 2 h ago: 404 (webhook deleted)". "Send test" sends "Test notification from Coding Agent" with a single attempt and updates it. The last delivery is runtime data: it is not exported, and a project's entries are deleted with the project.
 
 Nothing is stored for later and no alert rule watches the deliveries; the counter and the last delivery show failures (see [Observability — Notifications](observability.md#notifications)).
 
@@ -152,7 +152,7 @@ Nothing is stored for later and no alert rule watches the deliveries; the counte
 
 | What you see | Why | What to do |
 |---|---|---|
-| Last delivery "Failed 2 h ago: 404 (webhook deleted)" | the Discord webhook was deleted | create a new webhook and replace the URL |
+| Last delivery "Rejected 2 h ago: 404 (webhook deleted)" | the Discord webhook was deleted | create a new webhook and replace the URL |
 | "Rejected" with a `400` or another `4xx` | the service refused the message or the URL | check the URL; for Teams check the trigger allows Anyone |
 | "invalid URL" on a global destination | the URL in the Secret breaks the URL rules | fix the Secret and restart the API |
 | Teams shows Delivered but nothing in the channel | the workflow failed after accepting the message | open the workflow's run history |
