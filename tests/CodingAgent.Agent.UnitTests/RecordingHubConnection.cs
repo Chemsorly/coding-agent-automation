@@ -19,6 +19,7 @@ internal sealed record HubInvocation(string MethodName, object?[] Args);
 internal sealed class RecordingHubConnection : HubConnection
 {
     private readonly List<HubInvocation> _invocations = [];
+    private readonly List<(string MethodName, int Count, TaskCompletionSource Reached)> _waiters = [];
 
     public RecordingHubConnection()
         : base(
@@ -53,6 +54,24 @@ internal sealed class RecordingHubConnection : HubConnection
         }
     }
 
+    /// <summary>Completes once <paramref name="methodName"/> has been invoked <paramref name="count"/> times.</summary>
+    public Task WaitForInvocationsAsync(string methodName, int count)
+    {
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_invocations)
+        {
+            _waiters.Add((methodName, count, reached));
+            CompleteWaiters();
+        }
+        return reached.Task;
+    }
+
+    private void CompleteWaiters()
+    {
+        foreach (var waiter in _waiters.Where(w => _invocations.Count(i => i.MethodName == w.MethodName) >= w.Count))
+            waiter.Reached.TrySetResult();
+    }
+
     public override Task<object?> InvokeCoreAsync(
         string methodName, Type returnType, object?[] args, CancellationToken cancellationToken = default)
     {
@@ -60,6 +79,7 @@ internal sealed class RecordingHubConnection : HubConnection
         lock (_invocations)
         {
             _invocations.Add(new HubInvocation(methodName, args));
+            CompleteWaiters();
             // Drain queue first; fall back to InvokeException when queue is empty
             ex = InvokeExceptionQueue.Count > 0
                 ? InvokeExceptionQueue.Dequeue()
