@@ -23,7 +23,7 @@ public interface IUiRunClient
     /// </summary>
     Task<string> RedispatchAsync(Guid runId, CancellationToken ct = default);
 
-    /// <summary>Of <paramref name="runIds"/>, the runs whose issue is closed in its issue provider.</summary>
+    /// <summary>Of <paramref name="runIds"/>, the runs whose issue is closed in its issue provider, or queued or running again.</summary>
     Task<IReadOnlyList<string>> GetRunsWithClosedIssuesAsync(IReadOnlyList<string> runIds, CancellationToken ct = default);
 }
 
