@@ -118,7 +118,7 @@ or `ReloadAsync` directly. The only exceptions are `Page.GotoAsync("about:blank"
 | `HeadlessE2ETestBase.cs` | Base class for state-only tests; needs no browser |
 | `MultiReplicaTestBase.cs` | Base class for multi-replica tests |
 | `E2EFixture.cs` | xUnit collection fixture: starts the API, Scheduler, Blazor and Job Controller hosts once per run; starts the shared browser on first use |
-| `E2ECollection.cs` | Shares one E2EFixture across all test classes |
+| `E2ECollection.cs` | Shares one E2EFixture across most test classes; the multi-replica, real settings and System tier classes have their own collections |
 | `MultiReplicaE2EFixture.cs` | Two API hosts sharing a fake Redis store |
 | `RealSettingsE2EFixture.cs` | E2E hosts without the settings shim, so settings routes reach the real API handlers |
 | `SystemTier/` | System tier: Testcontainers Postgres and Redis (`SystemContainers`), `SystemApiFactory`, `SystemE2ETestBase`, `RequiresDockerFact` |

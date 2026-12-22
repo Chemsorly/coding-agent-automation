@@ -41,7 +41,7 @@ flowchart TD
     L --> M[SubmitPullRequestReviewAsync]
     M -->|Success| N[Track InlineCommentsPosted]
     M -->|422 or Exception| O[Mark InlineCommentsDegraded, retry body-only]
-    O -->|Failure| Q[Log warning, return Continue]
+    O -->|Failure| Q[Fail the run with agent:error, return Stop]
 ```
 
 ### Steps
@@ -55,7 +55,7 @@ flowchart TD
 7. **Select** — `FindingsSelector` applies: filter by `SeverityThreshold` → stable sort by severity → cap at `MaxInlineComments` → consolidate same file:line.
 8. **Filter to the diff** — `FilterCommentsToDiffHunksAsync` reads `.agent/full-diff.txt` and keeps only the comments whose file and line lie inside a diff hunk (parsed by `DiffHunkParser`), because GitHub answers HTTP 422 for a line outside the diff. A dropped comment is not posted inline, and its finding stays in the per-agent sections of the review body. If the diff file is missing or cannot be parsed, all comments are submitted unfiltered. `InlineCommentsPosted` counts the comments that passed this filter.
 9. **Submit** — Build a `ReviewSubmission` with the body, inline comments, and HEAD commit SHA.
-10. **Degrade** — On HTTP 422 or exception, retry once body-only. If that fails, log warning and return `StepResult.Continue`.
+10. **Degrade** — On HTTP 422 or exception, retry once body-only. If no review can be posted, the run ends Failed with `agent:error` on the pull request and the step returns `StepResult.Stop`.
 
 ## Per-Agent Retry
 
@@ -70,9 +70,9 @@ flowchart TD
 |----------|----------|
 | Agent doesn't produce structured output after retries | Body summary only |
 | GitHub returns HTTP 422 | Retry once body-only |
-| Body-only retry also fails | Log warning, step returns `Continue` |
+| Body-only retry also fails | The run ends Failed with `agent:error` on the pull request, step returns `Stop` |
 | `SupportsInlineReviewComments` is `false` | Inline comments rendered in body under "📍 Findings by Location" |
-| `InlineComments.Enabled` is `false` | Pre-feature behavior (body-only) |
+| `InlineComments.Enabled` is `false` | Body-only review; findings are not parsed |
 
 ## PipelineRun Tracking
 

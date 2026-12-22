@@ -6,7 +6,7 @@ The Job Controller, the Scheduler and agent pods use the agent API keys describe
 
 The Pipeline API has two surfaces:
 
-- **Service surface** (`/api/**` except `/api/ui/**`, and `/hubs/agent`): API keys only.
+- **Service surface** (`/api/**` except `/api/ui/**`, and `/hubs/agent`): API keys only. The one exception is `GET /api/status/summary`, which takes only the read-only status key (see [Observability](observability.md#status-summary-for-external-dashboards)).
 - **UI surface** (`/api/ui/**` and `/hubs/ui`): a short-lived **user token** only. The web host signs it for the signed-in user (HS256, `iss=caa-web`, `aud=caa-api`, at most 5 minutes for HTTP calls; the UI hub's connect token lasts the session, is marked `use=hub` and is accepted only on `/hubs/ui`, and the hub closes the connection when it expires). It carries the user's global role and project roles, and the API enforces them itself. The signing key is the `signing-key` of the `<release>-coding-agent-automation-web-user-token` Secret ([Deployment](deployment.md#user-token-secret)), mounted into the web and API pods only. Both hosts refuse to start without it. The web host mints a token for each request it forwards (one per hub connection), and only for users with a role. Tokens never reach the browser, and the web host never calls the UI surface with the master API key.
 
 An API endpoint that declares no policy is denied. A credential of one surface is never accepted on the other.
@@ -19,7 +19,7 @@ The UI runs as Blazor WebAssembly in the browser. The web host is its backend-fo
 - evaluates the role bindings into the user's grant;
 - answers `GET /bff/session`: who is signed in, when the session ends, the evaluated grant with the matched bindings, and the OIDC provider's name (build details only for a user with a role). The browser shows what this says; it never evaluates bindings itself;
 - serves the host page and the client's files;
-- forwards `/api/ui/**` and `/hubs/ui` to the Pipeline API, and nothing else, with a user token in place of the cookie;
+- forwards `/api/ui/**` and `/hubs/ui` to the Pipeline API with a user token in place of the cookie, and `GET /status/summary` (for external dashboards) without any browser credential: the API checks its `X-Status-Key` header (see [Observability](observability.md#status-summary-for-external-dashboards)). It forwards nothing else;
 - answers `/healthz` and `/readyz`.
 
 It renders no pages, keeps no page state and has no API of its own. The web pod has no service-account token, database credentials, Redis access, master or agent API key, or provider credentials. It holds only the user token Secret (`<release>-coding-agent-automation-web-user-token`, or `userToken.existingSecret`; see [Deployment](deployment.md#user-token-secret)), the OIDC client secret, the local admin password and, when set, the OTLP exporter headers (`otel-headers` of the chart Secret). When the web host is down, only the UI is affected: the Scheduler, the Job Controller, the API and the agents keep running.
@@ -30,7 +30,7 @@ It renders no pages, keeps no page state and has no API of its own. The web pod 
 
 1. An encoded slash or backslash (`%2F`, `%5C`) in the path is `400`. An ID that contains `/` (possible only through a config import) therefore cannot be used through the UI.
 2. `/hubs/ui` without a WebSocket upgrade is `400`; an upgrade whose `Origin` is missing or another site's is `403`.
-3. Any other request without `X-CSRF: 1`, with another site's `Origin` or with `Sec-Fetch-Site: cross-site` is `400`, whatever the method. GET is checked too, because some GETs have effects.
+3. Any other request without `X-CSRF: 1`, with another site's `Origin` or with `Sec-Fetch-Site: cross-site` is `400`, whatever the method. GET is checked too, so a GET that has an effect is never open to another site.
 
 The client sends `X-CSRF: 1` on every request. The web host registers no CORS policy, so a page on another site can neither send the header nor read an answer. The own origin is the scheme from `X-Forwarded-Proto` and the `Host` header.
 
@@ -42,8 +42,8 @@ Every host's endpoints are pinned in a test: a new endpoint, hub method or liste
 
 | Host | What it serves, and what each part needs | Anonymous | Source of truth |
 |---|---|---|---|
-| Web host | Pages (a signed-in user, plus the page's role policy), `/bff/session` (a signed-in user), `/api/ui/**` and `/hubs/ui` forwarded to the API (a signed-in user with a role), the static client files | `GET /`, `/login` (GET, POST, HEAD), `POST /auth/login`, `GET /auth/oidc`, `POST /auth/logout`, `/healthz`, `/readyz`, the static client files | `tests/CodingAgent.Web.IntegrationTests/Security/web-endpoint-authorization.snapshot.txt` |
-| Pipeline API | Service surface: API keys. UI surface: the user token. Agent hub: an agent key, and the agent must own the job a method addresses | `/healthz`, `/readyz` | `tests/CodingAgent.Api.IntegrationTests/Security/api-endpoint-authorization.snapshot.txt`, `tests/CodingAgent.Web.UnitTests/Hubs/agent-hub-methods.snapshot.txt` |
+| Web host | Pages (a signed-in user, plus the page's role policy), `/bff/session` (a signed-in user), `/api/ui/**` and `/hubs/ui` forwarded to the API (a signed-in user with a role), the static client files | `GET /`, `/login` (GET, POST, HEAD), `POST /auth/login`, `GET /auth/oidc`, `POST /auth/logout`, `GET /status/summary` (forwarded; the API checks the status key), `/healthz`, `/readyz`, the static client files | `tests/CodingAgent.Web.IntegrationTests/Security/web-endpoint-authorization.snapshot.txt` |
+| Pipeline API | Service surface: API keys; `GET /api/status/summary` takes only the read-only status key (`X-Status-Key`) and exists only when a status key is configured. UI surface: the user token. Agent hub: an agent key, and the agent must own the job a method addresses | `/healthz`, `/readyz` | `tests/CodingAgent.Api.IntegrationTests/Security/api-endpoint-authorization.snapshot.txt`, `tests/CodingAgent.Web.UnitTests/Hubs/agent-hub-methods.snapshot.txt` |
 | Scheduler | Health probes only | `/health`, `/healthz`, `/readyz` | `SchedulerHealthSurfaceTests`, `LayerBoundaryTests.HostSurface` |
 | Job Controller | Health probes only | `/healthz`, `/readyz` | `JobControllerHealthSurfaceTests`, `LayerBoundaryTests.HostSurface` |
 | Agent pod | Health probes only | `/healthz`, `/readyz`, `/startupz` | `HealthSurfaceTests` (agent), `LayerBoundaryTests.HostSurface` |
@@ -125,7 +125,7 @@ auth:
 - A user's role is the highest of `defaultRole` and every matching binding; on a project it is the highest of the global role and the project's bindings.
 - A project binding names the project by its ID, shown on the project's Overview tab (Settings → Projects → project → Overview). Renaming a project does not change who can access it. Bindings are not checked against the project list: a binding to an ID that no project has opens nothing, and the profile page flags it.
 - Binding changes take effect when the web pods restart. The chart annotates the pods with a checksum of the auth configuration, so `helm upgrade` restarts them.
-- Invalid configurations stop `helm template` and the web host at startup: no login method, OIDC without issuer, client ID or client secret, a binding to the Default project (`00000000-0000-0000-0000-000000000000`), or `project` used instead of `projectId`. The web host also stops on an unknown role or a `projectId` that is not a valid GUID.
+- Invalid configurations stop `helm template` and the web host at startup: no login method, OIDC without issuer, client ID or client secret, a binding to the Default project (`00000000-0000-0000-0000-000000000000`), a `projectId` that is not a valid GUID, or `project` used instead of `projectId`. The web host also stops on an unknown role.
 - **Upgrade note:** Bindings that still use `project:` stop `helm template` and the web host at startup; replace them with `projectId: <id>` (the ID is shown on the project's Overview tab).
 
 ### Local admin password

@@ -31,9 +31,9 @@ Decomposition is one queue of the poll-cycle priority (see [Pipeline Orchestrati
 
 ### WriteOpenIssueContextStep
 
-Downloads open issues via `IAgentIssueOperations` (proxied through SignalR) and writes markdown files to `.agent/open-issues/{identifier}.md`. Each file contains YAML front-matter (identifier, title, labels) followed by the issue body.
+Downloads open issues and issues closed in the last 30 days via `IAgentIssueOperations` (proxied through SignalR) and writes markdown files to `.agent/open-issues/{identifier}.md`. Each file contains YAML front-matter (identifier, title, labels, and `status: closed` for a closed issue) followed by the issue body.
 
-Cap: `MaxOpenIssuesForContext` (default 50). Individual fetch failures logged and skipped.
+Cap: `MaxOpenIssuesForContext` (default 50) for both together; a quarter of it is for closed issues. Individual fetch failures logged and skipped.
 
 ### DecompositionAnalysisStep
 
@@ -68,7 +68,7 @@ Adversarial review validates: no overlap with open issues, each sub-issue is rig
 
 1. Parses sub-issue files via `SubIssueFileParser` (alphabetical order)
 2. Enforces `MaxDecompositionSubIssues` cap (takes first N alphabetically)
-3. Creates issues sequentially via `IAgentIssueOperations.CreateIssueAsync`, or `CreateIssueForProviderAsync` when a project epic's sub-issue is routed to another template's tracker The hub links each created issue to the epic as a native sub-issue (`IIssueProvider.AddSubIssueAsync`, best-effort, Decomposition runs only).
+3. Creates issues sequentially via `IAgentIssueOperations.CreateIssueAsync`, or `CreateIssueForProviderAsync` for a project epic (the tracker of the `targetRepository` template, else the executor template's). The hub links each created issue to the epic as a native sub-issue (`IIssueProvider.AddSubIssueAsync`, best-effort, Decomposition runs only).
 4. For each issue: sanitizes title (`TextSanitizer.SanitizeTitle`), sanitizes body (`TextSanitizer.SanitizeMarkdown`), resolves dependencies via `DependencyResolver`
 5. Applies labels: `agent:next` + `agent:generated` + custom labels from JSON
 6. Retries transient errors (3 attempts, exponential backoff: 0s, 1s, 3s)
@@ -157,8 +157,8 @@ All paths defined as constants in `AgentWorkspacePaths`.
 
 ### Cleanup
 
-- **Success**: Workspace deleted recursively
-- **Failure**: Kept until the agent pod ends; the workspace lives on the pod's disk
+- **Run ends Completed, Failed or Cancelled**: Workspace deleted recursively
+- **Run stops at another step** (an unhandled error): Kept until the agent pod ends; the workspace lives on the pod's disk
 - **Deletion failure**: Logged as warning, execution continues
 
 ## Comment Markers
@@ -168,4 +168,4 @@ All paths defined as constants in `AgentWorkspacePaths`.
 | `<!-- agent:decomposition-plan -->` | Identifies plan comment (first line) |
 | `<!-- agent:decomposition-summary -->` | Identifies summary comment |
 
-Markers enable idempotent updates on re-run. A marker counts only on a comment by a verified author.
+A rerun of Phase 1 finds the plan comment by its marker and updates it; the marker counts only on a comment by a verified author. A rerun of Phase 2 posts a new summary comment.

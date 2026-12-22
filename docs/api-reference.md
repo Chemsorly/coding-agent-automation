@@ -88,9 +88,9 @@ curl -H "Authorization: Bearer $AGENT_API_KEY" \
 ```json
 {
   "jobId": "550e8400-e29b-41d4-a716-446655440000",
-  "issueIdentifier": "owner/repo#42",
-  "issueDetail": { "title": "Fix login bug", "body": "...", "isAuthorVerified": true },
-  "parsedIssue": { "title": "Fix login bug", "body": "..." },
+  "issueIdentifier": "42",
+  "issueDetail": { "identifier": "42", "title": "Fix login bug", "description": "...", "labels": ["agent:next"], "isAuthorVerified": true },
+  "parsedIssue": { "requirementsSection": "...", "acceptanceCriteria": ["..."] },
   "issueComments": [],
   "repoProviderConfigId": "a1b2c3d4-...",
   "agentProviderConfigId": "b2c3d4e5-...",
@@ -107,7 +107,7 @@ The agent provider config in `providerConfigs` is built from the work item's rou
 
 ### POST /api/work-items
 
-Queue a work item as `Pending`. The Scheduler calls this; the request names the task type and the repository, and the API resolves the agent route (the repository's row, else the global task row, else the default) and pins its profile, model and effort on the work item.
+Queue a work item as `Pending`. The Scheduler calls this; the request names the task type and the repository. The API resolves the agent route (the repository's row, else the global task row, else the default) and pins its profile, model and effort on the work item when it is dispatched.
 
 | Property | Value |
 |----------|-------|
@@ -196,6 +196,7 @@ Report a status transition for a work item. Agents call this to indicate progres
 | `ExitCodeFailure` | Agent process exited with non-zero code |
 | `QualityGateExhausted` | All quality gate retries exhausted — run finalized as a draft PR |
 | `GateRejected` | The analysis gate rejected the issue (needs refinement or won't do). Not an agent error |
+| `ProviderUnavailable` | The agent's credential could not be used (quota used up or login rejected). The work is queued again as a new work item. Not an issue failure |
 
 Values are matched case-insensitively. If `status` is `Failed` and no `failureReason` is provided, or the value is unknown, it defaults to `AgentError`.
 
@@ -256,7 +257,7 @@ Returns the status and optional final label of the most recently created work it
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `issueIdentifier` | string | ✅ | Issue or PR identifier (e.g., `owner/repo#42`) |
+| `issueIdentifier` | string | ✅ | Issue or PR number (e.g., `42`); `issueProviderConfigId` says in which repository |
 | `issueProviderConfigId` | string | ✅ | Provider config ID that owns the issue |
 
 **Responses:**
@@ -300,7 +301,7 @@ List work items that are `Dispatched` or `Running` and were dispatched more than
 | `status` | string | `Dispatched` or `Running` |
 | `dispatchedAt` | datetime? | When the item was dispatched (null when the dispatch time was never written; such items are matched on their creation time) |
 | `agentSelector` | string | Label selector used to match an agent |
-| `issueIdentifier` | string | Issue or PR identifier (e.g., `owner/repo#42`) |
+| `issueIdentifier` | string | Issue or PR number (e.g., `42`); a consolidation or an operator triage has its own key |
 | `issueTitle` | string? | Issue title extracted from payload; null for older items |
 | `k8sJobName` | string? | K8s Job name assigned at dispatch; null if not yet dispatched |
 | `timeoutSeconds` | int | Per-item agent timeout in seconds, set when the item was queued. Items with 0 or less (rows from before the field existed) are skipped by timeout enforcement; there is no fallback to the global `AgentTimeout` |
@@ -364,11 +365,11 @@ curl -H "Authorization: Bearer $OPERATOR_API_KEY" \
   "providerConfigs": [
     {
       "id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-      "kind": "Repository",
+      "kind": 1,
       "displayName": "GitHub — my-org",
-      "providerType": "GitHubApp",
+      "providerType": "GitHub",
       "enabled": true,
-      "configuration": "{\"appId\":\"12345\",\"installationId\":\"67890\",\"privateKey\":\"...\"}"
+      "configuration": "{\"displayName\":\"GitHub — my-org\",\"kind\":\"Repository\",\"providerType\":\"GitHub\",\"settings\":{\"clientId\":\"Iv1...\",\"installationId\":\"67890\",\"privateKeyBase64\":\"...\"}}"
     }
   ],
   "agentProfiles": [
@@ -382,14 +383,14 @@ curl -H "Authorization: Bearer $OPERATOR_API_KEY" \
     {
       "id": "c3d4e5f6-a7b8-9012-cdef-123456789012",
       "name": "dotnet-build-test",
-      "configuration": "{\"buildCommand\":\"dotnet build\",\"testCommand\":\"dotnet test\"}"
+      "configuration": "{\"displayName\":\"dotnet-build-test\",\"compilationCommand\":\"dotnet\",\"compilationArguments\":[\"build\"],\"testCommand\":\"dotnet\",\"testArguments\":[\"test\"]}"
     }
   ],
   "reviewerConfigs": [
     {
       "id": "d4e5f6a7-b8c9-0123-def0-234567890123",
       "name": "security-reviewer",
-      "configuration": "{\"agentType\":\"KiroCli\",\"reviewFocus\":\"security\"}"
+      "configuration": "{\"displayName\":\"security-reviewer\",\"agents\":[{\"name\":\"Security\",\"prompt\":\"...\"}]}"
     }
   ],
   "projects": [
@@ -416,7 +417,7 @@ curl -H "Authorization: Bearer $OPERATOR_API_KEY" \
 }
 ```
 
-The `pipelineConfig`, `configuration`, `settings`, `agentRouting`, `agentCapacity`, `usageThresholds` and `notificationTemplates` fields contain serialized JSON strings (double-encoded). This preserves the exact format used internally.
+The `pipelineConfig`, `configuration`, `settings`, `agentRouting`, `agentCapacity`, `usageThresholds` and `notificationTemplates` fields contain serialized JSON strings (double-encoded). This preserves the exact format used internally. The `kind` of a provider config is exported as a number (`0` issue, `1` repository, `3` pipeline); the import also accepts the name.
 
 `agentCapacity` holds the UI agent limits (Settings → Agents → Capacity; see [Configuration — Agent Capacity](configuration.md#agent-capacity)). Invalid limits are rejected before anything is cleared, with `Invalid agent capacity:` and the reasons. A limit for a job template this cluster does not define is kept and ignored. A bundle without `agentCapacity` (from an older release) imports with no UI limits.
 
@@ -440,7 +441,7 @@ Upload a configuration bundle to replace all existing pipeline configuration.
 | **Content-Type** | `multipart/form-data` |
 | **Form field** | `file` — The JSON bundle file |
 
-**⚠️ This endpoint clears all existing configuration** (providers, profiles, quality gates, reviewers, projects, templates, agent routing, agent capacity limits and usage thresholds) before importing. Run history, work items, and consolidation data are preserved.
+**⚠️ This endpoint clears all existing configuration** (providers, profiles, quality gates, reviewers, projects, templates, agent routing, agent capacity limits, usage thresholds and global notification templates) before importing. Run history, work items, and consolidation data are preserved.
 
 **Example request:**
 
@@ -480,6 +481,7 @@ curl -X POST \
 | Agent routing unreadable or invalid | `"Invalid agent routing: {details}"` (the whole bundle is rejected; nothing is imported) |
 | Agent capacity invalid | `"Invalid agent capacity: {details}"` (nothing is imported) |
 | Usage thresholds unreadable or invalid | `"Invalid usage thresholds: {details}"` (nothing is imported) |
+| Notification templates unreadable or invalid | `"Invalid notification templates: {details}"` (nothing is imported) |
 
 ---
 
@@ -523,7 +525,7 @@ curl -H "Authorization: Bearer $OPERATOR_API_KEY" \
 [
   {
     "runId": "run-abc123",
-    "issueIdentifier": "my-org/my-repo#42",
+    "issueIdentifier": "42",
     "issueTitle": "Fix login timeout",
     "finalStep": "Completed",
     "startedAtOffset": "2026-07-15T10:30:00+00:00",
@@ -553,7 +555,7 @@ The response is a JSON array of run summary objects. Each object includes run me
 | `loop:decomposition` | Epic decomposition run dispatched by the polling loop |
 | `loop:triage` | Triage of an `agent:triage` issue dispatched by the polling loop |
 | `manual` | Run dispatched manually from the UI |
-| `consolidation:manual` | Consolidation run triggered via the Consolidation page |
+| `consolidation:manual` | Consolidation run started by hand, on the Consolidation page or (a refactoring scan) on a repository's page |
 | `consolidation:auto` | Consolidation run triggered automatically |
 | `rehydrated` | Run re-created from a restarted orchestrator (original source unknown) |
 | `recovery` | Run re-created by the orphan recovery of an agent that reconnected after an API restart (original source unknown) |
@@ -620,7 +622,8 @@ The run detail is checked against the run's own project. A run the user cannot r
 |---|---|
 | `GET /api/ui/runs` | Run history, newest first. It has the same query parameters as `GET /api/pipeline-runs`: `page`, `pageSize`, `feedbackOnly`, `includeActive`, `finalStep`, `projectId`, `since`, `runType` and `outcomes`. `page` starts at 1 and `pageSize` is 1 to 1000; a value out of bounds is `400` with the reason, never a clamped page. `outcomes` may repeat (`outcomes=NeedsRefinement&outcomes=WontDo`) and returns runs whose stored outcome is one of them. Runs that finished before outcomes were stored were backfilled from their final step and their pull request, so they can only be `Succeeded`, `PrCreated`, `Failed`, `Cancelled` or `ConflictRestart`: a completed or merged run with a pull request is `PrCreated`, one without is `Succeeded`, a failed run is `Failed`, a cancelled or closed-PR run is `Cancelled`, and a conflicted run is `ConflictRestart`. The finer distinctions were never stored and cannot be recovered: a retry-exhausted draft PR, a timeout and a requeued run are all `Failed`, and a historical not-ready or won't-do run keeps the outcome of its final step (`Succeeded`) rather than `NeedsRefinement` or `WontDo`. |
 | `GET /api/ui/runs/{runId}` | `{ run, agent }`: the run, and the agent it ran with as `{ profileName, model, effort }`. A run recorded before agent routing has only its `model`. |
-| `GET /api/ui/work-items/pending?maxResults=&projectId=` | The queue, in dispatch order. |
+| `POST /api/ui/runs/closed-issues` | From `{ runIds }` (at most 100, else `400`), the IDs of the runs whose issue is closed in its issue provider. A run that does not exist or that the user cannot read is left out, and an issue counts as open when its provider fails. |
+| `GET /api/ui/work-items/pending?maxResults=&projectId=&taskType=` | The queue, in dispatch order. `taskType` (for example `Consolidation`) keeps only the items of that type. |
 | `GET /api/ui/work-items/active?olderThanSeconds=&projectId=` | Dispatched and running work items. |
 
 For a project-scoped user, a brain consolidation run's review outcome keeps only its counts: the lines, checks, flaky tests and pushed commit are left out. Global readers see the full outcome.
@@ -636,7 +639,7 @@ Re-dispatch needs the `operator` role on the run's stored project, with the same
 
 | Path | Does |
 |---|---|
-| `POST /api/ui/runs/{runId}/redispatch` | Queues a new implementation run for the issue of a failed, cancelled or conflicted implementation run, with the run's providers and project. Returns `200` with the message to show, as a JSON string. The message says why the run waits when it would wait now. Any other run, or an issue that already has queued or running work, is refused with `409` and the reason. Blocking labels such as `agent:error` are not cleared. |
+| `POST /api/ui/runs/{runId}/redispatch` | Queues a new implementation run for the issue of a failed, cancelled or conflicted implementation run, with the run's providers and project. Returns `200` with the message to show, as a JSON string. The message says why the run waits when its route cannot run now, as for a [manual dispatch](#manual-dispatch-operator). Any other run, or an issue that already has queued or running work, is refused with `409` and the reason. Blocking labels such as `agent:error` are not cleared. |
 
 ### Backlog (any role)
 
@@ -660,7 +663,7 @@ The dispatch drawers browse a template's providers through `/api/ui/templates/{t
 
 The dispatch drawers enqueue work with `POST /api/ui/templates/{templateId}/…/dispatch`. The request names only the template and the issue or pull request. The API reads the item from the template's providers, with the stored credentials. The caller needs operator on the template's project, and a template of no project needs global operator. A template the user cannot read is `404`; one they can read but not operate is `403`.
 
-The answer is `200` with the message to show, as a JSON string. The work item is queued as `Pending`, and the Scheduler's dispatch loop starts it. When it would wait now (no route, a paused credential, a limit), the message says why, for example `⏳ Queued #42. It waits: Kiro paused — quota used up, since …` (spec 056). The item keeps waiting until it can start or is removed on the Work page; the loop's queue sweep does not cancel manually queued work. A refusal is `409`, and a provider that is gone or fails is `502`; both carry the reason as a JSON string.
+The answer is `200` with the message to show, as a JSON string. The work item is queued as `Pending`, and the Scheduler's dispatch loop starts it. When its route cannot run now (no route, a missing profile or job template, a paused credential), the message says why, for example `⏳ Queued #42. It waits: Kiro paused — quota used up, since …` (spec 056). A wait for an agent limit or a Kiro credential PVC shows only on the Work page. The item keeps waiting until it can start or is removed on the Work page; the loop's queue sweep does not cancel manually queued work. A refusal is `409`, and a provider that is gone or fails is `502`; both carry the reason as a JSON string.
 
 | Path | Dispatches |
 |---|---|
@@ -681,7 +684,7 @@ The pause of each agent credential (`kiro`, `claude-subscription`, `claude-api-k
 
 | Path | Does |
 |---|---|
-| `GET /api/ui/agent-credentials` | Any role. `{ credentials, heldByReason, usageThresholds }`: every credential a profile uses, plus any paused one, as `{ credential, displayName, paused, reason, source, since, until, detail, pausedBy, text, heldItems, profiles, usage, routed }`. `usage` (Claude subscription only) lists the last reading per window as `{ window, label, utilization, resetsAt, seenAt, thresholdPercent }`; `routed` is true when a route resolves to a profile on it; `usageThresholds` is `{ fiveHourPercent, sevenDayPercent }`. `reason` is `quota_exhausted`, `auth_failed`, `usage_threshold` or `manual`; `source` is `auto` (an agent's report) or `manual`; `until` is null for a pause until resumed; `detail` is the provider's masked line or the operator's note; `text` is the pause text the waiting work shows; `heldItems` counts the queued items waiting for it. `heldByReason` counts the queued items with a stored hold per hold reason. |
+| `GET /api/ui/agent-credentials` | Any role. `{ credentials, heldByReason, usageThresholds }`: every credential a profile uses, plus any paused one, as `{ credential, displayName, paused, reason, source, since, until, detail, pausedBy, text, heldItems, profiles, usage, routed }`. `usage` (Claude subscription only) lists the last reading per window as `{ window, label, utilization, resetsAt, seenAt, thresholdPercent }`; `routed` is true when a route resolves to a profile on it; `usageThresholds` is `{ fiveHourPercent, sevenDayPercent }`. `reason` is `quota_exhausted`, `auth_failed`, `usage_threshold` or `manual`; `source` is `auto` (an agent's report or a usage threshold) or `manual`; `until` is null for a pause until resumed; `detail` is the provider's masked line or the operator's note; `text` is the pause text the waiting work shows; `heldItems` counts the queued items waiting for it. `heldByReason` counts the queued items with a stored hold per hold reason. |
 | `POST /api/ui/agent-credentials/{credential}/pause` | Global operator. Pauses the credential from `{ until, note }` (`until` null: until resumed; `note` at most 200 characters), replacing any pause. `204`. `400` for an end time in the past or a longer note, `404` for an unknown credential. Logged with the user. |
 | `POST /api/ui/agent-credentials/{credential}/resume` | Global operator. Ends the pause; the work waiting for it becomes eligible at once. For the Claude subscription, windows at or over their usage threshold are let through until they reset. `204`, also when it was not paused; `404` for an unknown credential. Logged with the user. |
 | `PUT /api/ui/agent-credentials/usage-thresholds` | Global admin. Replaces the usage thresholds of the Claude subscription from `{ fiveHourPercent, sevenDayPercent }` (0–100, 0 = off). `204`; `400` with one line per problem. Each change is logged with the user. |
@@ -694,7 +697,7 @@ Every path needs an operator role. A chat runs with the MCP servers, secrets and
 
 | Path | Does |
 |---|---|
-| `GET /api/ui/chat/options` | Returns `{ profiles, connectTimeoutSeconds }`. `profiles` lists the agent profiles whose job template exists and has a tool, as `{ id, displayName, tool, models, efforts, defaultModel, defaultEffort, pausedText }`; `pausedText` is set when the profile's credential is paused (the profile stays listed; a launch answers `409` with that text). `models` is `auto`, the models routes name for the profile and the entries of the tool's stored model list; `efforts` are the efforts the tool accepts. The defaults are the global default route's model and effort when that route names the profile, otherwise `auto`. |
+| `GET /api/ui/chat/options` | Returns `{ profiles, connectTimeoutSeconds }`. `profiles` lists the agent profiles whose job template exists and has a tool, as `{ id, displayName, tool, models, efforts, defaultModel, defaultEffort, pausedText, modelEfforts }`; `pausedText` is set when the profile's credential is paused (the profile stays listed; a launch answers `409` with that text). `models` is `auto`, the models routes name for the profile and the entries of the tool's stored model list; `efforts` are the efforts the tool accepts; `modelEfforts` holds them per model for a tool whose efforts depend on the model (OpenCode), otherwise it is null. With the query parameter `projectId` (operator on that project) the project's repository rows count, otherwise those of every project the caller can read. The defaults are the global default route's model and effort when that route names the profile, otherwise `auto`. |
 | `POST /api/ui/chat` | Launches a chat pod from `{ profileId, projectId, model, effort }` on the profile's job template, then waits until the pod connects (up to `connectTimeoutSeconds`). Without `model` or `effort` the profile's defaults are used. Returns `{ agentId, model }`. A profile whose job template is gone, a model the options do not offer for the profile, or an effort its tool does not accept is refused with `400` and the reason. A profile whose credential is paused is refused with `409` and the pause text, for example `Kiro paused — quota used up, since 2026-11-02 06:26 UTC (until 2026-12-01 00:00 UTC)`, before the agent limits are checked. A chat counts toward the [agent limits](configuration.md#agent-capacity); a Helm limit that is reached refuses it with `409`, for example `4 of 4 agents are running for dotnet,kiro (limit set in the Helm chart). Try again when one finishes.` (for the all-agents limit: `4 of 4 agents are running (limit set in the Helm chart). …`). UI limits never refuse a chat. `502` when the running agents cannot be counted (`Could not check how many agents are running. Try again.`), when another agent start holds the lock for longer than a minute (`Another agent is starting. Try again.`), when no Kiro credential PVC is free (`No agent credentials available. Try again later.`), or when the pod does not connect in time. |
 | `POST /api/ui/chat/{agentId}/prompt` | Sends `{ sessionId, text }`. The API adds the profile's and project's MCP servers, and on the first prompt also the project's secrets and steering. The reply streams to the chat's group on the [UI hub](#ui-hub-hubsui), tagged with the `sessionId`. Returns `204`. |
 | `POST /api/ui/chat/{agentId}/keepalive` | Resets the idle clock of the chat's pod. Returns `204`. |
@@ -702,7 +705,7 @@ Every path needs an operator role. A chat runs with the MCP servers, secrets and
 
 ### Consolidation (global)
 
-The Consolidation page's API. Several templates and projects can share one brain, so a project role is not enough: reading needs a global role and triggering the global `operator` role. The page lists consolidation runs with `GET /api/ui/runs?runType=Consolidation` and cancels a queued one with `POST /api/ui/work-items/{id}/cancel`.
+The Consolidation page's API. Several templates and projects can share one brain, so reading needs a global role and starting a brain consolidation the global `operator` role. A refactoring scan covers one template, so `operator` on the template's project is enough to start it. The page lists consolidation runs with `GET /api/ui/runs?runType=Consolidation` and cancels a queued one with `POST /api/ui/work-items/{id}/cancel`.
 
 | Path | Returns |
 |---|---|
@@ -746,7 +749,7 @@ Agent profiles, routing and capacity:
 | `GET /agent-profiles` | `{ profiles, jobTemplates }`: the profiles with MCP server secrets masked, and the job templates of the Helm values as `{ key, tool }`. |
 | `PUT /agent-profiles` | Saves a profile. It needs a display name no other profile has, a job template the Helm values define with a tool, and tool settings; a body without tool settings comes from a page of an older release and is refused with `This page is out of date; reload`. A Claude Code profile needs `authMode` `subscription` or `apiKey` (`Auth mode must be subscription or apiKey.`). A profile has no enabled flag (spec 056; an `enabled` field in the body is ignored). Refusals are `400` with the reason; a refusal because of routes names each row. |
 | `DELETE /agent-profiles/{id}` | Deletes a profile. A profile that routes name is refused with `400`, naming each row. |
-| `GET /agent-routing` | `{ routing, profiles, jobTemplates, modelLists }`: the global table as `{ default, byTaskType }`, each route `{ profileId, model, effort, lightModel?, lightEffort? }` (the optional light tier; blank means the route's own model or effort); the profiles a route can name as `{ id, name, tool, jobTemplateKey, pausedText }` (`pausedText`: the pause of the profile's credential, if any); and the job templates. `modelLists` holds the stored model list of each tool that has one, as `{ tool, entries: [{ name, label }], updatedAt, jobName, lastError, lastErrorAt }`. Repository rows are on the templates (`agentRoutes`). |
+| `GET /agent-routing` | `{ routing, profiles, jobTemplates, modelLists }`: the global table as `{ default, byTaskType }`, each route `{ profileId, model, effort, lightModel?, lightEffort? }` (the optional light tier; blank means the route's own model or effort); the profiles a route can name as `{ id, name, tool, jobTemplateKey, pausedText }` (`pausedText`: the pause of the profile's credential, if any); and the job templates. `modelLists` holds the stored model list of each tool that has one, as `{ tool, entries: [{ name, label, efforts }], updatedAt, jobName, lastError, lastErrorAt }`. `efforts` are the efforts the list's source names for the model (OpenCode's variants, or the levels Anthropic's models endpoint reports for the API key), otherwise null. Repository rows are on the templates (`agentRoutes`). |
 | `PUT /agent-routing` | Replaces the global table. Every row is checked: the default row is required once a profile exists, the profile must exist on a job template with a tool, the model must be set (`auto` lets the tool choose) and the effort one the tool accepts. A light model or light effort, when set, is checked like the route's own. An invalid table is refused with `400` and one line per invalid row. A body that names a task type twice is refused with `400`. |
 | `GET /agent-capacity` | `{ all, templates, unknownTemplateRuns, unknownTemplateChats, countsAvailable }`: one row for all agents (`templateKey` null) and one per deployed job template, each `{ templateKey, tool, runningRuns, runningChats, helmLimit, uiLimit, effectiveLimit, effectiveSource, credentialPausedText }`, the last set when the template's credential is paused. A limit of `0` means none; `effectiveSource` is `helm`, `ui` or null. When the agent Jobs cannot be listed, `countsAvailable` is `false` and the counts are `0`. See [Configuration — Agent Capacity](configuration.md#agent-capacity). |
 | `PUT /agent-capacity` | Replaces the UI limits from `{ maxConcurrentAgents, maxConcurrentByJobTemplate }`, each 0–100 (0 = no limit). Returns `204`. A value out of range, an invalid or repeated template key, or more than 100 entries is refused with `400` and one line per problem. Limits for templates that are not deployed and `0` values are dropped. Each changed value is logged with the user. |
@@ -853,20 +856,20 @@ Kubernetes readiness probe. Returns 200 if ready to accept traffic, 503 during g
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| POST | `/api/work-items` | AgentApiKey or OperatorApiKey | Queue a work item (its route is resolved when it is dispatched) |
-| POST | `/api/work-items/{id}/dispatch` | AgentApiKey or OperatorApiKey | Start a pending work item |
+| POST | `/api/work-items` | OperatorApiKey | Queue a work item (its route is resolved when it is dispatched) |
+| POST | `/api/work-items/{id}/dispatch` | OperatorApiKey | Start a pending work item |
 | GET | `/api/work-items/{id}/assignment` | AgentApiKey | Fetch job assignment |
 | POST | `/api/work-items/{id}/status` | AgentApiKey | Report status transition |
-| GET | `/api/work-items/{id}/status` | AgentApiKey or OperatorApiKey | Current status of a work item (KubernetesWorkDistributor job status check and Job Controller reconciliation) |
-| POST | `/api/work-items/{id}/priority` | AgentApiKey or OperatorApiKey | Set dispatch priority weight (Pending items only) |
-| GET | `/api/work-items/pending` | AgentApiKey or OperatorApiKey | List Pending work items in dispatch order (Scheduler dispatch loop) |
-| GET | `/api/work-items/active` | AgentApiKey or OperatorApiKey | List Dispatched and Running work items older than a threshold |
-| GET | `/api/work-items/active-identifiers` | AgentApiKey or OperatorApiKey | Active or recently terminated issue/provider pairs for dispatch deduplication |
-| GET | `/api/work-items/latest-outcome` | AgentApiKey or OperatorApiKey | Status and final label of an issue's latest work item (orphaned-label recovery) |
-| GET | `/api/work-items/is-distributed` | AgentApiKey or OperatorApiKey | Whether an issue has a queued or running work item (Scheduler dedup and orphan sweep) |
-| GET | `/api/work-items/staleness` | AgentApiKey or OperatorApiKey | Whether an issue has had an agent error since a time, and its last successful completion |
-| GET | `/api/work-items/counts-by-status` | AgentApiKey or OperatorApiKey | Work item counts by status and agent selector, plus the oldest Pending timestamp (Scheduler Prometheus gauges) |
-| GET | `/api/work-items/active-decomposition-count` | AgentApiKey or OperatorApiKey | Count of active decomposition work items (Scheduler concurrency limit) |
+| GET | `/api/work-items/{id}/status` | OperatorApiKey | Current status of a work item (KubernetesWorkDistributor job status check and Job Controller reconciliation) |
+| POST | `/api/work-items/{id}/priority` | OperatorApiKey | Set dispatch priority weight (Pending items only) |
+| GET | `/api/work-items/pending` | OperatorApiKey | List Pending work items in dispatch order (Scheduler dispatch loop) |
+| GET | `/api/work-items/active` | OperatorApiKey | List Dispatched and Running work items older than a threshold |
+| GET | `/api/work-items/active-identifiers` | OperatorApiKey | Active or recently terminated issue/provider pairs for dispatch deduplication |
+| GET | `/api/work-items/latest-outcome` | OperatorApiKey | Status and final label of an issue's latest work item (orphaned-label recovery) |
+| GET | `/api/work-items/is-distributed` | OperatorApiKey | Whether an issue has a queued, running or recently terminated work item (Scheduler dedup and orphan sweep) |
+| GET | `/api/work-items/staleness` | OperatorApiKey | Whether an issue has had an agent error since a time, and its last successful completion |
+| GET | `/api/work-items/counts-by-status` | OperatorApiKey | Work item counts by status and agent selector, plus the oldest Pending timestamp (Scheduler Prometheus gauges) |
+| GET | `/api/work-items/active-decomposition-count` | OperatorApiKey | Count of active decomposition work items (Scheduler concurrency limit) |
 | GET, POST, PUT | `/api/ui/triages/…` | User token; read or operator on the triage's project | [Triage endpoints](#triage-endpoints): list, read, preview, start, re-run, edit drafts, create issues, dismiss |
 | GET | `/api/config/export` | OperatorApiKey | Download config bundle |
 | POST | `/api/config/import` | OperatorApiKey | Upload config bundle (destructive) |
@@ -890,6 +893,7 @@ Kubernetes readiness probe. Returns 200 if ready to accept traffic, 503 during g
 | GET | `/api/ui/pipeline-settings` | User token | Global settings pages outside Settings show |
 | GET | `/api/ui/pipelines` | User token | The Pipelines page: readable projects' templates and the configuration the template table shows (secrets masked) |
 | GET | `/api/ui/runs`, `/api/ui/runs/{runId}` | User token | Run history and run detail (per project) |
+| POST | `/api/ui/runs/closed-issues` | User token | Which of the given runs have a closed issue |
 | GET | `/api/ui/work-items/pending`, `/api/ui/work-items/active` | User token | Queue and in-flight work items (per project) |
 | POST, PUT | `/api/ui/work-items/{id}/cancel`, `/api/ui/work-items/{id}/priority` | User token, operator of the item's project | Cancel a run or queued item; set queue priority |
 | POST | `/api/ui/runs/{runId}/redispatch` | User token, operator of the run's project | Queue a failed run's issue again |
@@ -913,7 +917,7 @@ Kubernetes readiness probe. Returns 200 if ready to accept traffic, 503 during g
 | POST | `/api/ui/loop/start`, `/stop`, `/resume` | User token, global operator | Ask the Scheduler leader to start, stop or resume the loop |
 | PUT | `/api/scheduler/loop-status` | OperatorApiKey | The Scheduler leader pushes the loop status |
 | POST | `/api/scheduler/maintenance/retention-sweep` | OperatorApiKey | Run the database retention sweep (Scheduler hourly trigger, leader-gated) |
-| GET | `/api/status/summary` | Status key (X-Status-Key) | Aggregate queued, in-flight and 24-hour succeeded/failed work item counts (external dashboards; only exists when `secrets.statusApiKey` is set) |
+| GET | `/api/status/summary` | Status key (X-Status-Key) | Aggregate queued, in-flight and 24-hour succeeded/failed work item counts (external dashboards; only exists when a status key is configured) |
 | GET/PUT/POST/DELETE | `/api/ui/settings/**` | User token, admin (six routes: admin on the project) | Settings, including notifications (secrets masked; export unredacted) |
 | GET | `/healthz` | Anonymous | Liveness probe |
 | GET | `/readyz` | Anonymous | Readiness probe |

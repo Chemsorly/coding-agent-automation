@@ -6,7 +6,7 @@ The pipeline is a state machine that progresses through a fixed sequence of step
 2. **PR review pipeline** — Processes pull requests through code review and posts findings (see [PR Review Pipeline](#pr-review-pipeline) below)
 3. **Epic decomposition pipeline** — Processes epics through a two-phase workflow producing implementation-ready sub-issues (see [Epic Decomposition Pipeline](#epic-decomposition-pipeline) below)
 4. **Triage pipeline** — Investigates a problem report and reports a root cause analysis with issue drafts (see [Triage Pipeline](#triage-pipeline) below)
-5. **Consolidation pipeline** — Brain consolidation and refactoring detection runs. Dispatched on-demand via the Consolidation page, not by the label-based loop. See [Feedback & Consolidation](feedback-and-consolidation.md) for details.
+5. **Consolidation pipeline** — Brain consolidation runs and refactoring scans. Started by hand (Consolidation page, or a repository's page for a scan) or automatically when a threshold is reached, not by the label-based loop. See [Feedback & Consolidation](feedback-and-consolidation.md) for details.
 
 The first four workflows share the same dispatch mechanism, label lifecycle, and agent infrastructure. Consolidation jobs are created as `WorkItem` rows by `ConsolidationService.TriggerAsync` and dispatched by the Scheduler's `WorkItemDispatchLoop` in the Consolidation tier of the `dispatchOrder` setting (by default the last, after Triage, Review, Decomposition and Implementation; see [Dispatch Priority](#dispatch-priority)). Consolidation jobs do not go through the label loop.
 
@@ -14,7 +14,7 @@ The first four workflows share the same dispatch mechanism, label lifecycle, and
 
 The pipeline dispatches work via Kubernetes Jobs. `DispatchOrchestrationService` prepares each request (resolves providers, vends tokens), then `KubernetesWorkDistributor` creates a Pending `WorkItem` row through `POST /api/work-items`. Code that runs inside the Pipeline API uses `ApiWorkDistributor` instead, which creates the row in-process through `WorkItemStore`, the same code behind `POST /api/work-items`. The Scheduler's leader-elected `WorkItemDispatchLoop` polls `GET /api/work-items/pending` and calls `POST /api/work-items/{id}/dispatch` for each item; the Pipeline API's `DispatchLifecycleService` checks capacity and creates the K8s Job. The resulting ephemeral agent pod picks up the full assignment via `GET /api/work-items/{id}/assignment` and reports terminal status via `POST /api/work-items/{id}/status`. The PipelineRun is created by the Pipeline API's `POST /api/work-items` handler. The Job Controller only reconciles Jobs after dispatch (timeouts, Job status sync, orphan cleanup).
 
-**Payload snapshot:** When `POST /api/work-items` creates the row, only identity fields (issue identifier, provider config IDs, run ID, task type) are stored in `WorkItems.Payload`. Mutable configuration — provider settings, quality gate configs, steering content, MCP servers, issue context — is **not** stored at enqueue time. Instead, `GET /api/work-items/{id}/assignment` fetches all mutable config fresh via `AssignmentEnricher` at the moment the agent pod claims the job. This means configuration changes take effect immediately for queued but not-yet-claimed work items, with no risk of serving stale credentials or settings to long-queued jobs.
+**Payload snapshot:** When `POST /api/work-items` creates the row, `WorkItems.Payload` holds identity fields (issue identifier, provider config IDs, run ID, task type) and the context that is fetched at dispatch and not again: the linked issues, a review's pull request details, and the project context of a decomposition or triage. The dispatch adds the resolved agent route, which the claim uses. Mutable configuration — provider settings, quality gate configs, steering content, MCP servers — and the issue's own description and comments are **not** stored at enqueue time. Instead, `GET /api/work-items/{id}/assignment` fetches all mutable config fresh via `AssignmentEnricher` at the moment the agent pod claims the job. This means configuration changes take effect immediately for queued but not-yet-claimed work items (a routing change until the item is dispatched), with no risk of serving stale credentials or settings to long-queued jobs.
 
 **K8s Job naming** uses three formats:
 
@@ -32,9 +32,9 @@ When multiple WorkItems are pending and an agent becomes available, the Schedule
 | 2nd | Review | PR review runs |
 | 3rd | Decomposition / DecompositionAnalysis | Both epic decomposition phases |
 | 4th | Implementation | Standard issue implementation |
-| 5th (lowest) | Consolidation | Brain consolidation / refactoring detection runs |
+| 5th (lowest) | Consolidation | Brain consolidation runs and refactoring scans |
 
-Items that wait for something only an operator ends (a paused credential, a missing route, profile or job template; see [Agent Routing — Resolution Order](agent-routing.md#resolution-order)) sort behind all other pending items, so they never fill the dispatch window. A task type's tier is its position in the setting; it does not follow the `WorkItemTaskType` enum values (`Implementation=0, Review=1, Decomposition=2, Consolidation=3, Triage=4`). Within a tier, items with a higher `PriorityWeight` go first (manual dispatches get 100, closed-loop dispatches 0, and operators can change it on the Work page), then the oldest enqueue time.
+Items that wait for something only an operator ends (a paused credential, a missing route, profile or job template, or a job template without a known tool; see [Agent Routing — Resolution Order](agent-routing.md#resolution-order)) sort behind all other pending items, so they never fill the dispatch window. A task type's tier is its position in the setting; it does not follow the `WorkItemTaskType` enum values (`Implementation=0, Review=1, Decomposition=2, Consolidation=3, Triage=4`). Within a tier, items with a higher `PriorityWeight` go first (manual dispatches get 100, closed-loop dispatches 0, and operators can change it on the Work page), then the oldest enqueue time.
 
 > **Note:** Consolidation `WorkItem` rows carry `PipelineRunType.Consolidation`. The Consolidation page lists them through `IUiRunClient.GetRunHistoryAsync` (the `/api/ui` run history) with `RunType = PipelineRunType.Consolidation`.
 
@@ -76,26 +76,31 @@ stateDiagram-v2
     RunningQualityGates --> QualityGateDecision
     QualityGateDecision --> PreparingForPullRequest : all passed
     QualityGateDecision --> GeneratingCode : failed, retries remaining
+    GeneratingCode --> RunningQualityGates : gates re-run after a gate fix, without a review
     QualityGateDecision --> FinalizingPullRequest : failed, retries exhausted (draft PR)
     QualityGateDecision --> ConflictRestart : dirty PR, no retry consumed
     QualityGateDecision --> PrMerged : PR merged during CI wait
     QualityGateDecision --> PrClosed : PR closed during CI wait
 
     state FinalQualityCheck <<choice>>
-    PreparingForPullRequest --> FinalizingPullRequest : cleanup changed nothing
+    PreparingForPullRequest --> FinalizingPullRequest : cleanup changed nothing, code unchanged since the review
     PreparingForPullRequest --> FinalQualityCheck : quality gates re-run after a cleanup that changed code
-    PreparingForPullRequest --> ReviewingCode : code changed since the review
+    PreparingForPullRequest --> ReviewingCode : cleanup changed nothing, gate fixes changed code since the review
+    FinalQualityCheck --> ReviewingCode : passed after the cleanup, code changed since the review
     ReviewingCode --> FinalQualityCheck : the review of fixes changed code
     ReviewingCode --> FinalizingPullRequest : the review of fixes changed nothing
-    FinalQualityCheck --> FinalizingPullRequest : all passed
+    FinalQualityCheck --> FinalizingPullRequest : passed, no review of fixes left
     FinalQualityCheck --> GeneratingCode : failed, retries remaining
+    GeneratingCode --> FinalQualityCheck : final gates re-run after a gate fix
     FinalQualityCheck --> FinalizingPullRequest : failed, retries exhausted (draft PR)
 
     FinalizingPullRequest --> ReflectingOnRun : brain repo configured and writable
     FinalizingPullRequest --> Completed : no writable brain repo
-    FinalizingPullRequest --> Failed : draft PR (retries exhausted)
+    FinalizingPullRequest --> Failed : draft PR (retries exhausted), no writable brain repo
+    FinalizingPullRequest --> SyncingBrainRepoPostRun : draft PR, evidence only
     ReflectingOnRun --> SyncingBrainRepoPostRun
     SyncingBrainRepoPostRun --> Completed
+    SyncingBrainRepoPostRun --> Failed : draft PR
 
     Completed --> [*]
     Failed --> [*]
@@ -144,28 +149,28 @@ The workspace baseline's build and tests run next to the analysis (`AnalyzingCod
 |------|-------------|
 | **Created** | Run initialized, providers resolved and validated. Label swapped to `agent:in-progress` when the agent accepts the job (before any pipeline steps execute) |
 | **CloningRepository** | Repository cloned to a fresh workspace directory |
-| **RunningEnvironmentSetup** | Runs the repository provider's setup steps (e.g., package restore, auth configuration) with injected secrets. A step that exits non-zero fails the run, and later steps do not run. Skipped when the repository has no secrets and no setup steps |
+| **RunningEnvironmentSetup** | Runs the repository's setup steps (e.g., package restore, auth configuration) with the project's and the repository's secrets injected; the repository's value wins for the same key. A step that exits non-zero fails the run, and later steps do not run. Skipped when neither has secrets and the repository has no setup steps |
 | **SyncingBrainRepoPreRun** | Brain repository synced into workspace (if configured). Non-fatal on failure |
 | **CreatingBranch** | Feature branch created from default branch (format: `feature/auto-{issueNumber}-{slug}-{runId[..8]}` — the run ID is truncated to its first 8 characters) |
 | **VerifyingBaseline** | Agent health check (a failure stops the run), then the baseline health check starts: build and tests on the branch before the agent writes code. It flags broken base branches on the run page and does not stop the run. It continues next to the analysis, so this step ends after the agent health check. Skipped when `BaselineHealthCheckEnabled` is false |
-| **AnalyzingCode** | Agent analyzes the issue and codebase, writes `analysis.md` and `analysis-assessment.json`. Before analysis begins, the pipeline downloads images from the issue/PR body (if `EnableIssueImageExtraction` is true and the agent model supports vision input) and checks for analysis staleness — if the issue body changed, the agent previously errored, or enough commits landed since the last analysis (`AnalysisCommitThreshold`), a fresh analysis is forced The issues linked to the issue (its native parent and the issues it mentions, fetched at dispatch) are written to `.agent/linked-issue-{id}.md` before this step; the analysis and implementation prompts call them optional context. |
+| **AnalyzingCode** | Agent analyzes the issue and codebase, writes `analysis.md` and `analysis-assessment.json`. Before analysis begins, the pipeline downloads images from the issue/PR body (if `EnableIssueImageExtraction` is true and the agent model supports vision input) and checks for analysis staleness — if the issue body changed, the agent previously errored, or enough commits landed since the last analysis (`AnalysisCommitThreshold`), a fresh analysis is forced. The issues linked to the issue (its native parent and the issues it mentions, fetched at dispatch) are written to `.agent/linked-issue-{id}.md` before this step; the analysis and implementation prompts call them optional context. |
 | **ReviewingAnalysis** | Adversarial review of the analysis — validates completeness, flags gaps (when `AnalysisReviewEnabled` is true) |
 | **PostingAnalysis** | Analysis comment posted to the GitHub issue |
 | **AwaitingBaseline** | Code generation waits for the workspace baseline started in VerifyingBaseline. Entered only when the baseline is still running after the analysis; the sidebar shows it only while the run waits or when the run ended there |
 | **GeneratingCode** | Agent implements the changes. Also used during quality gate retries |
 | **CheckingDroppedIdentifiers** | Post-codegen verification that identifiers present in force-resolved conflict files were re-applied during code generation. Non-blocking — always continues regardless of outcome. |
 | **ReviewingCode** | Multi-agent code review: each review agent writes findings, then a fix agent addresses `[CRITICAL]` items. The acceptance criteria check runs next to the review agents when the provider supports parallel runs, and after them otherwise. After all review iterations complete, an AI-generated change summary and verdict (approve/request-changes) is produced. PR review runs post it with their findings; implementation runs keep it on the run only, and their PR body shows the acceptance-criteria table. If the last iteration's fix was for a non-compliant acceptance criterion, the check runs once more after it. After the quality gates passed, one more iteration reviews only the changes that the gate fixes and the cleanup made (see PreparingForPullRequest). |
-| **RunningQualityGates** | Build, tests, and external CI checks run. Fixes made here are not reviewed again by the review agents; when there were any, the PR body says so under the acceptance-criteria table. |
+| **RunningQualityGates** | Build, tests, and external CI checks run. Fixes made here are reviewed once before the PR, together with the cleanup's changes (see PreparingForPullRequest). Fixes made after that review, or after failed post-PR CI, are not reviewed again. When a fix round ran, the PR body says so under the acceptance-criteria table. |
 | **PreparingForPullRequest** | Agent cleans up the working directory (removes debug artifacts, unused code, formatting). Quality gates run one final time if the cleanup changed the commit or the working tree, or if that cannot be determined. Otherwise the earlier passing result stands. Then, if the code changed since the code review, one review iteration with the same reviewers covers only those changes, and its acceptance criteria check replaces the earlier one; if it changes code, the quality gates run once more. |
 | **FinalizingPullRequest** | PR created (normal or draft). Blacklisted file detection happens here. For a normal PR the agent then writes a structured PR description (non-fatal on failure) and the PR is marked ready for review last |
-| **ReflectingOnRun** | Agent reviews the entire run and enriches `.brain/` knowledge (if brain repo configured). After reflection and the brain sync, every non-draft run collects feedback in a separate agent call (standalone feedback prompt, `FeedbackTimeoutSeconds`, default 60 s), with or without a brain repo |
-| **SyncingBrainRepoPostRun** | Brain updates committed and pushed to brain repository |
-| **Completed** | Terminal state — run succeeded (or `wont_do` assessment) |
+| **ReflectingOnRun** | Agent proposes lessons from the run: at most 5 lines in `.agent/brain-candidates.md` (if a brain repo is configured and not read-only). It does not edit `.brain/`. After reflection and the brain sync, every non-draft run collects feedback in a separate agent call (standalone feedback prompt, `FeedbackTimeoutSeconds`, default 60 s), with or without a brain repo |
+| **SyncingBrainRepoPostRun** | The run's inbox file (evidence and the proposed lessons) is written to the brain repository through the provider's API. A draft PR run writes it too, with evidence only |
+| **Completed** | Terminal state — run succeeded, or the confidence gate stopped it (`not_ready` or `wont_do`) |
 | **Failed** | Terminal state — unrecoverable error or retries exhausted |
 | **Cancelled** | Terminal state — user cancelled the run |
 | **PrMerged** | Terminal state — the run's PR was merged while the run was active (found at run start by `CreateBranchStep` or during CI polling). The run ends Succeeded without further commits, and the label becomes `agent:done` |
 | **PrClosed** | Terminal state — the run's PR was closed without merging while the run was active. The run ends Cancelled, and the label becomes `agent:cancelled` |
-| **ConflictRestart** | Terminal-like state — PR branch became conflicted with main during CI polling (GitHub holds all CI checks in "Expected" state for dirty PRs). The pipeline terminates immediately without consuming a retry slot. `FinalLabel = agent:next` causes `PostCompletionBookkeepingAsync` to swap the issue label to `agent:next` automatically, re-queuing the run. The re-dispatched run enters `RunMode.Rework`, rebases (main wins), and re-enters the full pipeline. No human action required. |
+| **ConflictRestart** | Terminal-like state — PR branch became conflicted with main during CI polling (GitHub holds all CI checks in "Expected" state for dirty PRs). The pipeline terminates immediately without consuming a retry slot. `FinalLabel = agent:next` causes `PostCompletionBookkeepingAsync` to swap the issue label to `agent:next` automatically, re-queuing the run. If the PR was already marked ready, the re-dispatched run enters `RunMode.Rework`, rebases (main wins), and re-enters the full pipeline. If the PR is still the early draft, the run closes it and starts again on a fresh branch. No human action required. |
 
 When the workspace baseline fails, its failure lines are added to the code generation prompt with instructions to fix them as part of the change, or to report them in the PR description if they are clearly environmental. The baseline never stops the run.
 
@@ -200,11 +205,18 @@ flowchart TD
     RL -->|no| FF[CollectFailureFeedback\n60s agent call]
     FF --> DPR[Draft PR\nagent error label]
     GC --> RQG2[RunningQualityGates\nre-validate]
-    PREP --> FQG[RunningQualityGates\nfinal pass after cleanup]
-    FQG -->|pass| PR[FinalizingPullRequest]
+    RQG2 --> GP
+    PREP -->|cleanup changed code| FQG[RunningQualityGates\nfinal pass]
+    PREP -->|cleanup changed nothing| RF{Code changed since\nthe code review?}
+    FQG -->|pass| RF
+    RF -->|no, or already reviewed again| PR[FinalizingPullRequest]
+    RF -->|yes| RC[ReviewingCode\nreview of fixes, once]
+    RC -->|changed nothing| PR
+    RC -->|changed code| FQG
     FQG -->|fail| RL2{retries remaining?}
-    RL2 -->|yes| GC
-    RL2 -->|no| DPR
+    RL2 -->|yes| GC2[GeneratingCode\nagent gets error feedback]
+    GC2 --> FQG
+    RL2 -->|no| FF
     GP -->|PR conflicted| CR[ConflictRestart\nno retry consumed]
 ```
 
@@ -225,7 +237,7 @@ Before a fix round starts for a completed but failed External CI run (local gate
 
 The retry prompt includes the full gate failure details and points the agent to diagnostic output files. Each retry attempt is a `--resume` call, so the agent has full conversation history.
 
-If all retries are exhausted, a **draft PR** is created with the failing code and the issue label is set to `agent:error`. The pipeline completes with `FailureCategory = QualityGateExhausted`. When external CI failed for an infrastructure reason, it completes with `FailureCategory = InfrastructureFailure` instead. The same applies when the fix agent's model provider is misconfigured or answers 10 consecutive rate-limit/overload responses. A used-up quota or rejected credentials end the run Failed (`InfrastructureFailure`) without failure feedback and without a draft PR: the API pauses the credential and queues the work again (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). The same applies when any other agent call of the run (code review, acceptance-criteria check, cleanup) hits a used-up quota or rejected credentials before the PR is marked ready. A run that has already marked its PR ready finishes normally. `agent:error` is applied both when retries are exhausted (draft PR path) and when an unexpected exception escapes the pipeline's error boundary (e.g., unhandled infrastructure failure) — in both cases the issue requires human attention before the next run.
+If all retries are exhausted, a **draft PR** is created with the failing code and the issue label is set to `agent:error`. The pipeline completes with `FailureCategory = QualityGateExhausted`. When external CI failed for an infrastructure reason, it completes with `FailureCategory = InfrastructureFailure` instead. The same applies when the fix agent's model provider is misconfigured, answers 10 consecutive rate-limit/overload responses, or returns 3 empty answers in a row (exit code 0, no tokens, no output); none of these costs a retry. A used-up quota or rejected credentials end the run Failed (`InfrastructureFailure`) without failure feedback and without a draft PR: the API pauses the credential and queues the work again (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). The same applies when any other agent call of the run (code review, acceptance-criteria check, cleanup) hits a used-up quota or rejected credentials before the PR is marked ready. A run that has already marked its PR ready finishes normally, with one exception: when CI on the ready PR fails and the fix agent then hits the limit, the PR goes back to a draft and the run ends Failed (`InfrastructureFailure`). `agent:error` is applied both when retries are exhausted (draft PR path) and when an unexpected exception escapes the pipeline's error boundary (e.g., unhandled infrastructure failure) — in both cases the issue requires human attention before the next run.
 
 ## Label Transitions
 
@@ -259,19 +271,19 @@ stateDiagram-v2
     cancel --> next : user re-queues
 ```
 
-Re-queueing from `agent:error` or `agent:needs-refinement` requires manual dispatch via the web UI — closed-loop mode skips issues that still carry these labels. Re-queueing from `agent:wont-do` or `agent:cancelled` works in both manual and closed-loop modes.
+To re-queue an issue in closed-loop mode, add `agent:next`. The loop skips an issue that still carries `agent:error` or `agent:needs-refinement`, so remove that label as well; a leftover `agent:wont-do` or `agent:cancelled` does not stop it. A manual dispatch from the issue drawer works from any of these labels and replaces the old label with `agent:next` first; a re-dispatch from the run page leaves the label until the run starts.
 
-The `ip → next` conflict-restart transition is automatic and does not require human action. It fires when `PollCiWithNotStartedRetryAsync` detects a conflicted PR branch during CI polling. The re-dispatched run enters `RunMode.Rework` and rebases before re-entering CI. A run whose agent credential hit its quota or was rejected also returns to `agent:next` automatically; its work waits in the queue until the credential is resumed.
+The `ip → next` conflict-restart transition is automatic and does not require human action. It fires when `PollCiWithNotStartedRetryAsync` detects a conflicted PR branch during CI polling. The re-dispatched run reworks a PR that was already marked ready (`RunMode.Rework`, rebased onto the base branch); a PR that is still the early draft is closed, and the run starts on a fresh branch. A run whose agent credential hit its quota or was rejected also returns to `agent:next` automatically; its work waits in the queue until the credential is resumed.
 
 ## Housekeeping
 
-`HousekeepingService` is a per-poll-cycle orchestrator that manages `agent:done` PRs and stale agent branches. It is enabled per template via `HousekeepingEnabled: true` on the `PipelineJobTemplate`. Two extracted collaborators handle the concrete work: `IssueReworkService` (conflict rework) and `StaleBranchCleaner` (stale branch deletion).
+`HousekeepingService` is a per-poll-cycle orchestrator that manages open agent PRs (branch `feature/auto-*`, whatever label the issue carries) and stale agent branches. It is enabled per template via `HousekeepingEnabled: true` on the `PipelineJobTemplate`. Two extracted collaborators handle the concrete work: `IssueReworkService` (conflict rework) and `StaleBranchCleaner` (stale branch deletion).
 
 ### What it does each poll cycle
 
-1. **Conflict rework** — `IssueReworkService.TriggerConflictReworkAsync` handles every `agent:done` PR that is merge-conflicted: extracts linked issues, swaps the issue's label back to `agent:next` so the pipeline dispatches a rework run. Skips issues already carrying an active label (`agent:next`, `agent:in-progress`, `agent:epic`, `agent:epic-review`, `agent:epic-approved`) or an abandonment label (`agent:wont-do`, `agent:cancelled`).
+1. **Conflict rework** — `IssueReworkService.TriggerConflictReworkAsync` handles every open agent PR that is merge-conflicted: extracts linked issues, swaps the issue's label back to `agent:next` so the pipeline dispatches a rework run. Skips issues already carrying an active label (`agent:next`, `agent:in-progress`, `agent:epic`, `agent:epic-review`, `agent:epic-approved`) or an abandonment label (`agent:wont-do`, `agent:cancelled`).
 
-2. **Automated branch updates** — For every `agent:done` PR that is behind its base branch: triggers a server-side branch update (fire-and-forget). Respects the `effectiveConcurrencyLimit` (template-level `HousekeepingConcurrencyLimit` or global fallback) — at most N updates are in-flight per repository at any time. Draft PRs and branches with active runs are skipped.
+2. **Automated branch updates** — For every open agent PR that is behind its base branch: triggers a server-side branch update (fire-and-forget). Respects the `effectiveConcurrencyLimit` (template-level `HousekeepingConcurrencyLimit` or global fallback) — at most N updates are in-flight per repository at any time. Draft PRs and branches with active runs are skipped.
 
    Human PRs with auto-merge enabled also receive branch updates, at lower priority than pipeline PRs. Pipeline PRs have first claim on the free concurrency slots; human PRs use whatever slots remain after pipeline PRs are processed. A human PR that already has an in-flight update keeps its slot until the CI run finishes — these in-flight slots count against the shared limit so that the total CI load stays bounded. Human PRs are only updated on providers whose update adds a merge commit and preserves the author's branch history (GitHub); providers that rebase the branch (GitLab) would rewrite history and diverge the author's local copy, so human PRs are skipped on GitLab. Human PRs never trigger conflict rework — a conflicted human PR is silently skipped.
 
@@ -346,7 +358,7 @@ The `OrphanedLabelRecoveryService` (in `CodingAgent.Scheduler`) is a background 
 Each sweep:
 1. Collects the trackers of all pipeline job templates and the epic tracker of every enabled project, without duplicates. Only the leader Scheduler replica sweeps.
 2. For each issue provider, queries for open issues with the `agent:in-progress` label
-3. Skips an issue that still has an active WorkItem (`IPipelineApiWorkItemClient.IsIssueDistributedAsync`), then re-reads its labels.
+3. Skips an issue whose WorkItem is still active or ended in the last 5 minutes (`IPipelineApiWorkItemClient.IsIssueDistributedAsync`), then re-reads its labels.
 4. If it now carries two or more status labels, keeps one by `AgentLabels.DualLabelResolutionPrecedence`; if it already carries a terminal label, leaves it.
 5. Otherwise, if the issue's latest work item Succeeded (its completion report was lost), swaps the label to that item's final label (for example `agent:next` after a conflict restart), else `agent:done`. If it was Cancelled, the label becomes its final label, else `agent:cancelled`.
 6. Otherwise swaps the label to `agent:error`.
@@ -438,6 +450,7 @@ stateDiagram-v2
     CloningRepository --> Failed
     CreatingBranch --> Failed
     ReviewingCode --> Failed
+    PostingFindings --> Failed : the review cannot be posted
     Created --> Cancelled
 ```
 
@@ -460,6 +473,7 @@ stateDiagram-v2
     ip --> done : review succeeds
     ip --> err : review fails
     ip --> cancel : user cancels
+    ip --> next : quota used up or login rejected (automatic requeue)
     done --> next : user requests re-review
     err --> next : user re-queues
 ```
@@ -468,6 +482,7 @@ stateDiagram-v2
 - **Success**: `agent:in-progress` → `agent:done`
 - **Failure**: `agent:in-progress` → `agent:error`
 - **Cancellation**: `agent:in-progress` → `agent:cancelled`
+- **Quota used up or login rejected**: `agent:in-progress` → `agent:next`; the credential is paused and the review is queued again (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses))
 
 Re-review is always explicitly triggered by the user (remove `agent:done`, re-add `agent:next`). New commits alone do NOT trigger re-review.
 
@@ -480,7 +495,7 @@ Each `PipelineJobTemplate` has five independent toggles controlling which work t
 | `ImplementationEnabled` | `bool` | `true` | Template polls for issues and dispatches implementation jobs |
 | `ReviewEnabled` | `bool` | `true` | Template polls for PRs and dispatches review jobs |
 | `DecompositionEnabled` | `bool` | `false` | Template polls for epics and dispatches decomposition jobs |
-| `HousekeepingEnabled` | `bool` | `false` | Template evaluates `agent:done` PRs for branch updates, conflict rework, and stale branch cleanup |
+| `HousekeepingEnabled` | `bool` | `false` | Template evaluates open agent PRs for branch updates, conflict rework, and stale branch cleanup |
 | `TriageEnabled` | `bool` | `false` | Template polls for `agent:triage` issues and dispatches triage jobs |
 
 The existing `Enabled` property acts as a master switch — when `false`, all work types (implementation, review, decomposition, triage and housekeeping) are disabled regardless of individual flags.
@@ -596,7 +611,11 @@ Review findings are posted as a PR review comment with the following structure:
 <!-- agent:pr-review -->
 ## 🤖 Automated Code Review
 
-**Review Agents**: Correctness, Security, AcceptanceCriteria
+**Changes**: [AI-generated change summary, when there is one]
+
+**Review verdict**: [AI-generated verdict, when there is one]
+
+**Review Agents**: Correctness, Security
 
 | Severity | Count |
 |----------|-------|
@@ -617,6 +636,12 @@ Review findings are posted as a PR review comment with the following structure:
 [Agent findings here]
 
 </details>
+
+### 📋 Acceptance Criteria Compliance
+
+[Table of the acceptance criteria, when the check ran]
+
+[Footer with the model and the cost]
 ```
 
 The `<!-- agent:pr-review -->` marker identifies the pipeline's earlier reviews. On a re-review the pipeline dismisses the previous review (providers with inline review comments) or collapses it into a "Superseded by newer review" details block, then posts the new review.
@@ -633,7 +658,7 @@ Review runs follow the same error handling principles as implementation runs:
 - **Checkout failure** — immediate fail, label set to `agent:error`
 - **Brain sync failure** — non-fatal, review continues without brain context
 - **Review agent failure or timeout** (each agent runs with `AgentTimeout`) — that agent's findings are missing and the review continues with the others; when every review agent failed, the run fails, the label is set to `agent:error` and no review is posted
-- **Posting failure** — non-fatal (review ran successfully, posting failed), logged as warning
+- **Posting failure** — when the inline comments cannot be posted, the review is posted without them; when that fails too, the run fails (`InfrastructureFailure`) and the label is set to `agent:error`, so the PR does not read as reviewed
 - **Cancellation** — label set to `agent:cancelled`
 
 
@@ -692,6 +717,7 @@ stateDiagram-v2
     AgentEpic --> AgentInProgress : Phase 1 dispatched
     AgentInProgress --> AgentEpicReview : Phase 1 success
     AgentInProgress --> AgentError : Phase 1 failure
+    AgentInProgress --> AgentCancelled : User cancels the run
     AgentInProgress --> AgentEpic : credential paused (Phase 1, automatic requeue)
     AgentInProgress --> AgentEpicApproved : credential paused (Phase 2, automatic requeue)
     AgentEpicReview --> AgentEpic : User requests re-analysis
@@ -749,7 +775,7 @@ Decomposition has no timeout of its own: each agent call, including the adversar
 | Scenario | Behavior |
 |----------|----------|
 | Phase 1 agent error/timeout | Label → `agent:error` |
-| Phase 2 individual sub-issue creation failure | Retry 3×, then skip and continue |
+| Phase 2 individual sub-issue creation failure | Transient errors: up to 3 attempts. After that, and at once for any other error, skip and continue |
 | Phase 2 creation timeout (5 min) | Mark remaining as failed, proceed to summary |
 | Phase 2 all creations failed | Label → `agent:error`, summary lists failures |
 | Phase 2 partial success | Label → `agent:done`, summary lists successes and failures |
@@ -797,6 +823,7 @@ Created → CloningRepository (executor + read-only project repositories) → Ru
 |---|---|
 | Result reported (any verdict) | `agent:triage-review` |
 | Run failed | `agent:error` — re-run by setting `agent:triage`, or from the app |
+| Run cancelled | `agent:cancelled` — re-run by setting `agent:triage`, or from the app |
 | Dispatch failed | back to `agent:triage` (never `agent:next`) |
 | Credential paused (quota used up or login rejected) | back to `agent:triage`; the attempt is queued again and waits for the credential |
 | Issues created in the app | `agent:done` |

@@ -535,8 +535,8 @@ public class GitHubIssueProviderTests
     // is not currently exercised. [WARNING — TestQualityReviewer]
 
     // TODO: Add a test for ListClosedIssuesAsync that verifies the HasMore-with-PR-filtering edge
-    // case: raw count > pageSize but filtered count < pageSize (mirrors
-    // ListOpenIssuesAsync_HasMore_TrueWhenRawCountExceedsPageSizeDespitePrFiltering). Without it,
+    // case: a next page exists but the filtered count is below pageSize (mirrors
+    // ListOpenIssuesAsync_HasMore_TrueDespitePrFiltering). Without it,
     // a regression in EnumerateIssuesAsync that broke only the closed path would go undetected.
     // [WARNING — TestQualityReviewer]
 

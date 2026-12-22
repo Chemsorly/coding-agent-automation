@@ -293,7 +293,7 @@ Projects are managed in two places depending on your role:
 
 ### Project Page
 
-The project page at `/projects/{id}` requires `admin` on the project. It hosts the same seven tabs as the Settings tree. Access to each tab's controls depends on the role:
+The project page at `/projects/{id}` requires `admin` on the project. It has seven tabs. Access to each tab's controls depends on the role:
 
 | Tab | Project admin (`admin` on the project) | Global admin only |
 |-----|---------------------------------------|-------------------|
