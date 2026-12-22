@@ -553,6 +553,80 @@ public sealed class DependencyCheckerCrossTrackerTests
             Times.Once);
     }
 
+    /// <summary>
+    /// Issue #4853: a GitLab tracker is configured by its numeric project ID, so it has no URL prefix and the
+    /// provider itself is asked whether the URL is in its tracker.
+    /// </summary>
+    [Theory]
+    [InlineData("https://gitlab.com/org/proj/-/issues/7")]
+    [InlineData("https://gitlab.com/org/proj/-/work_items/7")]
+    public async Task CheckAsync_ProviderWithoutPrefixOwnsTheUrl_IsRoutedToIt(string url)
+    {
+        var checker = new DependencyChecker(Logger);
+        var gitLabProvider = ProviderReturning("7", isClosed: true);
+        gitLabProvider.Setup(p => p.OwnsIssueUrlAsync(url, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var result = await CheckCrossTracker(
+            checker,
+            issueIdentifier: "99",
+            issueBody: $"Depends on {url}",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-default",
+            allProviders: new() { ["p-gl"] = gitLabProvider.Object },
+            providerUrlPrefixes: new());
+
+        result.IsReady.Should().BeTrue(because: "issue #7 of the owning tracker is closed");
+        result.TotalDependencies.Should().Be(1);
+        gitLabProvider.Verify(p => p.IsIssueClosedAsync(
+                It.Is<IssueIdentifier>(id => id.Value == "7"), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task CheckAsync_ProviderWithoutPrefixDoesNotOwnTheUrl_IsNotReady()
+    {
+        var checker = new DependencyChecker(Logger);
+        var gitLabProvider = ProviderReturning("7", isClosed: true);
+
+        var result = await CheckCrossTracker(
+            checker,
+            issueIdentifier: "99",
+            issueBody: "Depends on https://gitlab.com/org/proj/-/issues/7",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-default",
+            allProviders: new() { ["p-gl"] = gitLabProvider.Object },
+            providerUrlPrefixes: new());
+
+        result.IsReady.Should().BeFalse(because: "no configured tracker owns the URL");
+        result.BlockedByUrls.Should().Equal("https://gitlab.com/org/proj/-/issues/7");
+        gitLabProvider.Verify(p => p.IsIssueClosedAsync(
+                It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task CheckAsync_OwnsIssueUrlThrows_AsksTheNextProvider()
+    {
+        const string url = "https://gitlab.com/org/proj/-/issues/7";
+        var checker = new DependencyChecker(Logger);
+        var failing = new Mock<IIssueProvider>();
+        failing.Setup(p => p.OwnsIssueUrlAsync(url, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("project not found"));
+        var owning = ProviderReturning("7", isClosed: true);
+        owning.Setup(p => p.OwnsIssueUrlAsync(url, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var result = await CheckCrossTracker(
+            checker,
+            issueIdentifier: "99",
+            issueBody: $"Depends on {url}",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-default",
+            allProviders: new() { ["p-1"] = failing.Object, ["p-2"] = owning.Object },
+            providerUrlPrefixes: new());
+
+        result.IsReady.Should().BeTrue(because: "p-2 owns the URL and its issue #7 is closed");
+    }
+
     // Guard clauses for the new overload
     [Fact]
     public async Task CheckAsync_NewOverload_NullDefaultProvider_Throws()

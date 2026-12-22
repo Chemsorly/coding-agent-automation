@@ -16,7 +16,10 @@ internal sealed class IssueDependencyRouting : IAsyncDisposable
     private readonly Dictionary<string, string> _prefixes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Dictionary<int, bool>> _stateCaches = new(StringComparer.Ordinal);
 
-    /// <summary>Creates a provider for every config in <paramref name="issueConfigs"/> that has an issue-URL prefix.</summary>
+    /// <summary>
+    /// Creates a provider for every config in <paramref name="issueConfigs"/> that has an issue-URL prefix, and for
+    /// every GitLab tracker, which is asked for its URLs (<see cref="IIssueProvider.OwnsIssueUrlAsync"/>).
+    /// </summary>
     public static IssueDependencyRouting Create(IReadOnlyList<ProviderConfig>? issueConfigs, IProviderFactory factory)
     {
         ArgumentNullException.ThrowIfNull(factory);
@@ -25,10 +28,12 @@ internal sealed class IssueDependencyRouting : IAsyncDisposable
         {
             try
             {
-                if (IssueProviderUrlPrefixResolver.Resolve(config) is not { } prefix)
+                var prefix = IssueProviderUrlPrefixResolver.Resolve(config);
+                if (prefix is null && !string.Equals(config.ProviderType, ProviderTypes.GitLab, StringComparison.OrdinalIgnoreCase))
                     continue;
                 routing._providers[config.Id] = factory.CreateIssueProvider(config);
-                routing._prefixes[config.Id] = prefix;
+                if (prefix is not null)
+                    routing._prefixes[config.Id] = prefix;
             }
             catch (Exception ex)
             {

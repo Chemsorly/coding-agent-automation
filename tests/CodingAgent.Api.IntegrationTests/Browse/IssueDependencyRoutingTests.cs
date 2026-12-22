@@ -46,6 +46,37 @@ public class IssueDependencyRoutingTests
         factory.Verify(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>()), Times.Once);
     }
 
+    /// <summary>
+    /// Issue #4853: a GitLab tracker is configured by its numeric project ID, which gives no prefix. Its provider is
+    /// still needed, because it is asked whether a URL is in its tracker.
+    /// </summary>
+    [Fact]
+    public async Task Create_GitLabTrackerWithNumericProjectId_MakesAProviderWithoutPrefix()
+    {
+        var gitLab = new ProviderConfig
+        {
+            Id = "gl",
+            Kind = ProviderKind.Issue,
+            ProviderType = "GitLab",
+            DisplayName = "gl",
+            Settings = new()
+            {
+                [ProviderSettingKeys.ApiUrl] = ProviderSettingKeys.DefaultGitLabApiUrl,
+                [ProviderSettingKeys.AccessToken] = "token",
+                [ProviderSettingKeys.ProjectId] = "42",
+            },
+        };
+        var provider = new Mock<IIssueProvider>();
+        var factory = new Mock<IProviderFactory>();
+        factory.Setup(f => f.CreateIssueProvider(gitLab)).Returns(provider.Object);
+
+        await using var routing = IssueDependencyRouting.Create([gitLab], factory.Object);
+        var context = routing.For(new Mock<IIssueProvider>().Object, "x");
+
+        context.AllProviders.Keys.Should().Equal("gl");
+        context.ProviderUrlPrefixes.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task Create_WhenAProviderCannotBeCreated_SkipsIt()
     {
