@@ -102,7 +102,7 @@ Implementation runs review their changes before the pull request is opened. PR r
 | `brainConsolidationReviewEnabled` | true | | ✓ | Discriminator review of brain consolidation changes before they are committed |
 | `hotspotAnalysisLookback` | 90.00:00:00 | 7–365 days | | Window of commits counted by the hotspot analysis of refactoring scans |
 | `refactoringOutcomeLookback` | 90.00:00:00 | 7–365 days | | Window of closed refactoring issues used as feedback |
-| `autoBrainConsolidationAfterRuns` | 0 | 0–100 | | Start brain consolidation once this many runs since its last consolidation have an inbox file for the brain. 0 = off |
+| `autoBrainConsolidationAfterRuns` | 0 | 0–100 | | Start brain consolidation once this many runs have pushed lessons to the brain since its last consolidation. 0 = off |
 | `autoRefactoringScanAfterClosedIssues` | 0 | 0–100 | | Start a refactoring scan of a template once this many issues it did not create were closed since its last scan. Automatic scans never add agent:next. 0 = off |
 | `brainReadOnly` | false | | ✓ | Runs read the brain but never write to it, and brain consolidation does not run. A project or template can also turn it on (see [Brain Consolidation](feedback-and-consolidation.md#brain-consolidation-per-brain)) |
 | `brainPushMaxRetries` | 3 | 0–10 | | Attempts to push brain changes, by runs and by brain consolidation |

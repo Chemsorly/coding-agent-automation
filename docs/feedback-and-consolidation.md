@@ -103,7 +103,7 @@ The Scheduler checks every 15 minutes whether any consolidation type has crossed
 
 | Type | Counter (since last successful run of the same scope) | Scope | Setting (0 = off) |
 |---|---|---|---|
-| Brain consolidation | Runs with an inbox file for the brain (`BrainInboxFile` is set and `BrainProviderConfigId` = the brain) | Per brain | `AutoBrainConsolidationAfterRuns` |
+| Brain consolidation | Runs that pushed lessons to the brain (`BrainUpdatesPushed` and `BrainProviderConfigId` = the brain) | Per brain | `AutoBrainConsolidationAfterRuns` |
 | Refactoring scan | Closed issues of the template's tracker that the scan did not create | Per template | `AutoRefactoringScanAfterClosedIssues` |
 
 **Anti-churn rules for the refactoring scan:**
