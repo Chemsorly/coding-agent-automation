@@ -3,6 +3,7 @@
 <section class="settings-section">
     <h2>Pipeline loop</h2>
     <p class="section-description">Controls the automated polling loop that picks up <code>agent:next</code> issues and dispatches them to available agents.</p>
+    <SettingsLoadGuard Load="LoadAsync">
     <div class="provider-form">
         <div class="form-group" data-setting="@nameof(PipelineConfiguration.ClosedLoopPollInterval)">
             <div class="label-with-hint">
@@ -99,6 +100,7 @@
             <button class="btn-save" @onclick="SaveAsync">Save Pipeline Loop Settings</button>
         </div>
     </div>
+    </SettingsLoadGuard>
 </section>
 
 @code {
@@ -116,7 +118,7 @@
     private bool _queueSweepEnabled = true;
     private bool _showAdvanced;
 
-    protected override async Task OnInitializedAsync()
+    private async Task LoadAsync()
     {
         var config = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
         _closedLoopPollIntervalSeconds = (int)config.ClosedLoopPollInterval.TotalSeconds;

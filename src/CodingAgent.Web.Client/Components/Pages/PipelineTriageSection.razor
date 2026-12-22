@@ -3,6 +3,7 @@
 <section class="settings-section">
     <h2>Triage</h2>
     <p class="section-description">Controls triage runs — an agent investigates a reported problem with the project's code, MCP servers and issues, and proposes a root cause and fix issues. Whether the loop picks up <code>agent:triage</code> issues is a switch on each template.</p>
+    <SettingsLoadGuard Load="LoadAsync">
     <div class="provider-form">
         <div class="form-group form-checkbox" data-setting="@nameof(PipelineConfiguration.TriageReviewEnabled)">
             <label>
@@ -23,6 +24,7 @@
             <button class="btn-save" @onclick="SaveAsync">Save Triage Settings</button>
         </div>
     </div>
+    </SettingsLoadGuard>
 </section>
 
 @code {
@@ -32,7 +34,7 @@
     private bool _triageReviewEnabled = true;
     private int _triageRetentionDays = PipelineConstants.DefaultTriageRetentionDays;
 
-    protected override async Task OnInitializedAsync()
+    private async Task LoadAsync()
     {
         var config = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
         _triageReviewEnabled = config.TriageReviewEnabled;
