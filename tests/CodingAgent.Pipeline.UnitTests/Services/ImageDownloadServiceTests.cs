@@ -974,8 +974,42 @@ public class ImageDownloadServiceTests : IDisposable
             _tempDir, "token", null, null, DefaultConfig(), CancellationToken.None);
 
         result.Should().BeEmpty();
-        // "Throughput below floor" then "Magic bytes mismatch" for the aborted 2-byte file
-        VerifyDebugLogged(logger, Times.Exactly(2));
+        // Only "Throughput below floor": the aborted file is deleted, not validated
+        VerifyDebugLogged(logger, Times.Once());
+    }
+
+    [Fact]
+    public async Task DownloadAllAsync_ThroughputBelowFloorAfterValidStart_DiscardsThePartialImage()
+    {
+        // The first read already holds the PNG signature and size, so the cut file would pass every later check.
+        var png = CreatePng(64, 64);
+        var stream = new StallingStream(png, firstRead: png.Length - 20, delayMs: 5_100);
+        var handler = new MockHttpMessageHandler(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(stream) };
+            response.Content.Headers.ContentType = new MediaTypeHeaderValue("image/png");
+            return response;
+        });
+        using var service = new ImageDownloadService(handler);
+
+        var result = await service.DownloadAllAsync(
+            [MakeRef("https://example.com/image.png")],
+            _tempDir, "token", null, null, DefaultConfig(), CancellationToken.None);
+
+        result.Should().BeEmpty("a download that was cut off is not a complete image");
+        Directory.GetFiles(_tempDir).Should().BeEmpty();
+    }
+
+    /// <summary>Returns the first bytes at once, then pauses before every further byte.</summary>
+    private sealed class StallingStream(byte[] data, int firstRead, int delayMs) : MemoryStream(data)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (Position == 0)
+                return Read(buffer.Span[..firstRead]);
+            await Task.Delay(delayMs, cancellationToken);
+            return Read(buffer.Span[..1]);
+        }
     }
 
     /// <summary>Yields one byte per read and pauses once so the throughput window elapses.</summary>
