@@ -402,6 +402,9 @@ public static partial class PipelineTelemetry
             return RunPhases.Other;
 
         var key = phase.ToLowerInvariant();
+        if (key.EndsWith(PhaseUsage.FallbackKeySuffix, StringComparison.Ordinal))
+            key = key[..^PhaseUsage.FallbackKeySuffix.Length];
+
         return key switch
         {
             "analysis" => RunPhases.Analysis,
