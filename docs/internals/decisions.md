@@ -38,7 +38,7 @@ The rules a plausible change could break. Details are in the linked entries.
 - Durable agent output gets an adversarial review step with its own switch. ([Adversarial review](#adversarial-review-is-a-default-pattern-for-all-durable-agent-outputs))
 - Only CRITICAL findings trigger another review round; non-compliant acceptance criteria count as CRITICAL. ([Review iteration](#code-review-iteration-critical-only-triggers-re-review-warnings-get-one-fix-pass), [Acceptance criteria](#noncompliant-acceptance-criteria-as-critical-hard-contract-retry-budget-bounds-cost))
 - Dispatch follows one global order of task types, by default Triage, Review, Decomposition, Implementation, Consolidation; no urgency crosses a type. ([Dispatch priority](#dispatch-priority-one-configurable-order-by-task-type))
-- A work item stores identity only; config is resolved at assignment, and a failed enrichment returns 503. ([Payload](#workitemspayload-config-snapshot-must-be-at-dispatch-time-not-enqueue-time))
+- A work item stores identity and its pinned route; all other config is resolved at assignment, and a failed enrichment returns 503. ([Payload](#workitemspayload-config-snapshot-must-be-at-dispatch-time-not-enqueue-time))
 - `AgentTimeout` is the only agent time limit; chat pods have their own. ([Timeouts](#agenttimeout-is-the-only-agent-time-limit))
 - An agent pod exits 0 exactly when its run's outcome is recorded and never reports SIGTERM; pod retries belong to the Kubernetes Job. ([Agent Jobs](#agent-jobs-kubernetes-retries-pods-the-agent-records-outcomes))
 - Merging is always a human action. ([Refactoring loop](#refactoring-consolidation-loop-autonomous-up-to-pr-creation-merge-is-human-gated))
@@ -71,7 +71,7 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### Only the API owns the database; each service has one job
 <!-- 2026-07-04; updated 2026-08-28 (specs 041–045) -->
-**Rule:** The web app (UI and pipeline orchestration) has no database access. The API is the sole owner of PostgreSQL and of all agent-facing endpoints. The JobController runs reconciliation, and the Scheduler runs periodic work. Web and Scheduler change state only through the API.
+**Rule:** The web host (sign-in and the UI's backend) has no database access. The API is the sole owner of PostgreSQL and of all agent-facing endpoints. The JobController runs reconciliation, and the Scheduler runs the pipeline loop, dispatch and periodic work. Web and Scheduler change state only through the API.
 **Why:** The UI must consume the API, not be the source of truth; dispatch and reconciliation need their own leader lease; scheduled maintenance is isolated from both.
 **Not:** a Kubernetes operator with CRDs; one monolith.
 **Revisit when:** a layer needs scaling it can't get, or the JobController and Scheduler should merge back for simplicity.
@@ -116,9 +116,9 @@ The rules a plausible change could break. Details are in the linked entries.
 ### One agent image per agent tool, with every tech stack
 <!-- 2026-10-04 -->
 **Rule:** Each agent tool (Kiro, OpenCode, Claude Code) has one image, a target of `dockerfiles/agent.Dockerfile`, that carries every supported stack: .NET 11 and .NET 10 SDKs, JDK 21 + Maven and Python 3.14, on Ubuntu 26.04 (the .NET 11 SDK image's base). The routing table picks the agent profile and the profile names its job template, so one job template per tool is enough.
-**Why:** The agent worker needs the .NET SDK in every image anyway, so per-stack images saved little, while nine near-copies of the Dockerfile drifted apart, CI built eighteen agent images per run, and no image could run a polyglot repository. **Accepting:** a larger image and a slower first pull on a new node, every stack's CVE findings in every agent image, and one version per stack.
+**Why:** The agent worker needs the .NET SDK in every image anyway, so per-stack images saved little, while nine near-copies of the Dockerfile drifted apart, CI built eighteen agent images per run, and no image could run a polyglot repository. **Accepting:** a larger image and a slower first pull on a new node, every stack's CVE findings in every agent image, and one version per stack except .NET.
 **Not:** one image per agent tool and stack.
-**Revisit when:** a stack needs two versions side by side (for example Java 17 and 21), or image size measurably slows pod start.
+**Revisit when:** a stack other than .NET needs two versions side by side (for example Java 17 and 21), or image size measurably slows pod start.
 
 ### Projects share the agents, their capacity and the namespace; the operator sizes them
 <!-- 2026-10-10; updated 2026-10-31, 2026-11-05 (agent limits) -->
@@ -151,8 +151,8 @@ The rules a plausible change could break. Details are in the linked entries.
 ## Security
 
 ### Token vending: private keys never leave orchestrator or API containers (security invariant)
-<!-- 2026-07-04; updated 2026-12-17 -->
-**Rule:** GitHub App private keys stay in the API, web and Scheduler processes. Agents get only short-lived installation tokens, which they request before each provider operation. No container that runs an AI agent holds a private key.
+<!-- 2026-07-04; updated 2026-12-22 -->
+**Rule:** GitHub App private keys stay in the API and Scheduler processes. Agents get only short-lived installation tokens, which they request before each provider operation. No container that runs an AI agent holds a private key.
 **Why:** A hijacked agent (prompt injection, hallucination, malicious input) must not reach secrets that allow lasting harm. So the worker process that holds the agent key and the tokens keeps them from the CLI and its children: the key leaves the worker's environment at startup, other processes of the same user can't read the worker, git credentials go only to the provider's own URL, no clone URL on disk holds a token, and the application files are read-only. **Accepting:** token refresh depends on the agent's SignalR connection. GitLab has no token vending, so the GitLab token reaches the worker, though not `origin`; use project access tokens that expire within a day. A GitLab repository whose own commands need network git passes its own token through its setup step secrets.
 **Not:** long-lived credentials as Kubernetes Secrets; projected volumes.
 **Revisit when:** never for the principle; move GitLab to short-lived tokens when they are available.
@@ -254,7 +254,7 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### WorkItems.Payload: config snapshot must be at dispatch time, not enqueue time
 <!-- 2026-08-29; 2026-08-31 -->
-**Rule:** A work item stores only identity: issue, provider IDs, run, selector, timeout and trace context. Steering, provider configs with fresh tokens, quality-gate and reviewer configs, MCP servers and pipeline settings are resolved when the agent fetches its assignment. If that enrichment fails, the API returns 503 and the agent retries; it never gets an assignment without configs.
+**Rule:** A work item stores identity (issue, provider IDs, run, timeout and trace context) and its route, which is pinned at dispatch ([Agents are routed per task type](#agents-are-routed-per-task-type-stack-labels-pick-quality-gates-and-reviewers)). Steering, provider configs with fresh tokens, quality-gate and reviewer configs, MCP servers and pipeline settings are resolved when the agent fetches its assignment. If that enrichment fails, the API returns 503 and the agent retries; it never gets an assignment without configs.
 **Why:** Config can change between enqueue and start, and a snapshot silently ignores the change (seen in production: a steering update missed a run queued an hour earlier). An assignment without configs would run without quality gates or steering.
 **Not:** a snapshot at enqueue; a re-fetch on every poll.
 **Revisit when:** never for freshness; if assignment gets slow, add a short-lived server cache that keeps it.
@@ -333,7 +333,7 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### Cleanup step before PR is intentional quality polish
 <!-- 2026-07-04; budget 2026-09-06 -->
-**Rule:** After quality gates pass, a cleanup agent call removes debris from fix iterations (debug output, temporary files, verbose logging), and the gates run again. It runs in a fresh session, so it does not carry the run's history. Cleanup shares the retry budget. Its prompt limits it to the changed files and about 10 tool calls; the budget is soft, not enforced.
+**Rule:** After quality gates pass, a cleanup agent call removes debris from fix iterations (debug output, temporary files, verbose logging). The gates run again if it changed code ([Final quality gates](#final-quality-gates-run-only-when-the-cleanup-changed-the-code)). It runs in a fresh session, so it does not carry the run's history. Cleanup shares the retry budget. Its prompt limits it to the changed files and about 10 tool calls; the budget is soft, not enforced.
 **Why:** Passing tests are not enough for a reviewable PR. Without the budget, agents spent hours linting the whole codebase; strict lint and format checks belong in CI. **Accepting:** cleanup failures use the shared retry budget.
 **Not:** no cleanup; advisory cleanup without re-validation; a separate retry budget; removing the tool-call budget.
 **Revisit when:** cleanup rarely changes anything (skip it), or normal-size diffs keep exceeding the budget (raise it or sample files; don't remove it).
@@ -354,8 +354,8 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### PR creation: draft-first then finalize, hybrid template + agent narrative
 <!-- 2026-07-25; description file 2026-08-29 -->
-**Rule:** The pipeline opens a minimal draft PR early. It then finalizes the PR with a generated body (acceptance-criteria table) and the agent's Summary and Approach. The agent writes the narrative to `.agent/pr-description.md`; the narrative never comes from the agent's stdout.
-**Why:** The early draft makes progress visible, the template guarantees structure and metrics, and the narrative explains what and why. Stdout mixes in tool output and reasoning, which scrambled PR bodies in production. **Accepting:** without the file, the PR has only the generated part.
+**Rule:** The pipeline opens a minimal draft PR early. It then finalizes the PR with a generated body (issue context, input comments, acceptance-criteria table, footer) and the agent's Summary and Approach. The agent writes the narrative to `.agent/pr-description.md`; the narrative never comes from the agent's stdout.
+**Why:** The early draft makes progress visible, the template guarantees the structure, and the narrative explains what and why. Stdout mixes in tool output and reasoning, which scrambled PR bodies in production. **Accepting:** without the file, the PR has only the generated part.
 **Not:** fully agent-written bodies; template-only bodies; parsing stdout with markers.
 **Revisit when:** reviewers find the narrative unhelpful; then drop it to save tokens.
 
@@ -550,7 +550,7 @@ The rules a plausible change could break. Details are in the linked entries.
 ### SignalR reconnection: chat pods reconnect indefinitely
 <!-- 2026-07-04; updated 2026-08-16 -->
 **Rule:** Chat pods retry their SignalR connection forever, with exponential backoff capped at 120 seconds plus jitter. Work-item pods end with their job anyway.
-**Why:** Chat pods use SignalR for their whole life and must recover when the web app or API restarts. The idle-kill circuit removes idle chat pods within about 90 seconds regardless, so endless reconnects don't leak cluster resources.
+**Why:** Chat pods use SignalR for their whole life and must recover when the API restarts. The idle-kill circuit removes idle chat pods within about 90 seconds regardless, so endless reconnects don't leak cluster resources.
 **Not:** self-termination after a set time.
 **Revisit when:** chat pod cost during long outages becomes measurable; then cap reconnection for chat pods.
 
@@ -576,11 +576,10 @@ The rules a plausible change could break. Details are in the linked entries.
 **Rule:** Kiro reports health from its OS process. OpenCode has no subprocess, so it reports health by polling session status (OpenCode 2: the running sessions and the call's background jobs; liveness is `/api/info`, which must return the server info — OpenCode 2 answers unknown paths such as v1's `/global/health` with its web app and HTTP 200). Process-death counts are therefore always 0 for OpenCode: that is expected, not a telemetry gap, and the session summary in its stall warnings is the equivalent signal.
 **Why:** Both give the stall monitor actionable signal through the same health status, and SSE disconnects are normal, so they must not count as process deaths.
 **Not:** treating an SSE disconnect as a process death.
-**Revisit when:** OpenCode exposes a server-alive endpoint.
 
 ### Kiro token/cost telemetry: provider subscription limitation, not a permanent design choice
 <!-- 2026-09-30 -->
-**Rule:** Kiro runs record session count and elapsed time only. Token and cost values stay zero, and the UI hides those tiles and columns when there is no token data.
+**Rule:** Kiro runs record session count, elapsed time and the peak context size. Token and cost values stay zero, and the UI hides those tiles and columns when there is no token data.
 **Why:** The Amazon Q subscription doesn't expose token usage through the Kiro CLI. This is a provider limitation, not policy: capture usage as soon as it is exposed.
 **Not:** estimating tokens from output or time (misleading); always showing N/A columns (clutter).
 **Revisit when:** the Kiro CLI or Amazon Q exposes usage in a parseable form.
@@ -631,13 +630,13 @@ The rules a plausible change could break. Details are in the linked entries.
 ### Prompt versioning: out of scope, scale doesn't justify the infrastructure
 <!-- 2026-07-25 -->
 **Rule:** Git history is the only version record for prompts, and changes apply to all runs on deploy. No version numbers, changelogs, A/B tests or evaluation pipelines.
-**Why:** Prompts change rarely, adversarial review catches prompt regressions, a single operator can revert quickly, and no teams with different prompt needs exist.
+**Why:** Prompts change rarely, adversarial review catches prompt regressions, a revert is quick, and no teams with different prompt needs exist.
 **Not:** content hashes in telemetry; semantic versions on prompt constants.
 **Revisit when:** several teams share the system, or a prompt regression took days to find because telemetry couldn't correlate it.
 
 ### Feedback loop: data collection only, automated calibration explicitly deferred
 <!-- 2026-07-04; 2026-07-25 -->
-**Rule:** Feedback from every run is collected, harness suggestions analyze it, and refactoring outcomes (done vs. wont-do) are tracked. Nothing adjusts itself: the operator sees the results and decides.
+**Rule:** Feedback from every run is collected and shown on the run page and on Insights, and refactoring outcomes (done vs. wont-do) are tracked. No setting or gate adjusts itself: the operator sees the results and decides.
 **Why:** No safe design for automated calibration exists, and premature automation compounds errors.
 **Not:** auto-disabling proposals above a rejection rate; auto-creating issues from suggestions; closed-loop self-improvement.
 **Revisit when:** the data shows stable patterns that a safe automatic rule could act on.
@@ -757,7 +756,7 @@ A setting's limits are standard `[Range]` attributes, the one source for the API
 ### Grafana Faro RUM: CDN-only is acceptable for now — air-gapped deployments need revision
 <!-- 2026-08-29 -->
 **Rule:** The Faro browser SDK loads from unpkg.com with pinned integrity hashes. Without internet access it silently stays off, and the app is unaffected. An empty collector URL turns it off completely.
-**Why:** The deployment target (Grafana Cloud with internet access) needs nothing more. **Accepting:** air-gapped use needs a code change to self-host the bundles, and a future Content-Security-Policy must allow unpkg.com in `script-src`.
+**Why:** The deployment target (Grafana Cloud with internet access) needs nothing more. **Accepting:** air-gapped use needs a code change to self-host the bundles, also in the [Content Security Policy](#content-security-policy-no-inline-script-without-a-nonce-inline-styles-allowed), which allows exactly these two URLs.
 **Not:** configurable bundle URLs (no demand yet); bundling with npm at build time (no JS build step).
 **Revisit when:** Faro is needed without internet access; the minimal change is SDK and tracing URL overrides.
 
