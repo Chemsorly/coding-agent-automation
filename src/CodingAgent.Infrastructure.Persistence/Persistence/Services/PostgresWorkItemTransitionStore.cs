@@ -177,7 +177,8 @@ public sealed class PostgresWorkItemTransitionStore : IWorkItemTransitionStore
     {
         // The progress write of the same step change runs at the same time and changes the row's version. The loser reads the
         // row again; a new context is needed, because the old one still tracks the outdated row.
-        for (var attempt = 1; ; attempt++)
+        var attempt = 1;
+        while (true)
         {
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             var item = await db.WorkItems.FindAsync([workItemId], ct);
@@ -194,6 +195,7 @@ public sealed class PostgresWorkItemTransitionStore : IWorkItemTransitionStore
             catch (DbUpdateConcurrencyException) when (attempt < BranchWriteAttempts)
             {
                 // Another write came first: read again.
+                attempt++;
             }
         }
     }
