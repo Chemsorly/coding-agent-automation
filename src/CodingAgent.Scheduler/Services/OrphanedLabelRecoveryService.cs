@@ -313,7 +313,8 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
 
     /// <summary>
     /// Pull requests of one repository that still carry agent:in-progress without an active review work item get the
-    /// label of the latest work item's outcome: its final label or agent:done when it Succeeded, otherwise agent:error.
+    /// label of the latest work item's outcome: its final label, else agent:done when it Succeeded or agent:cancelled
+    /// when it was Cancelled; otherwise agent:error.
     /// </summary>
     private async Task<int> ScanRepositoryForOrphanedReviewsAsync(
         string repoProviderId, IReadOnlyList<ProviderConfig> repoConfigs, IPipelineApiWorkItemClient workItemClient, CancellationToken ct)
@@ -384,8 +385,9 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
                     continue;
                 }
 
-                var label = latest?.Status == WorkItemStatus.Succeeded
-                    ? CompletionOutcomeResolver.ResolveAgentLabel(WorkItemStatus.Succeeded, latest.FinalLabel) ?? AgentLabels.Done
+                // A cancelled review is not an error: same label as the normal path, as for issues.
+                var label = latest?.Status is WorkItemStatus.Succeeded or WorkItemStatus.Cancelled
+                    ? CompletionOutcomeResolver.ResolveAgentLabel(latest.Status, latest.FinalLabel) ?? AgentLabels.Error
                     : AgentLabels.Error;
                 _logger.Information(
                     "Orphaned label recovery: pull request {Identifier} on repository provider {ProviderId} has agent:in-progress and no active review — swapping to {Label}",
