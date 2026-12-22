@@ -47,6 +47,12 @@ public sealed class FakeJobController : IAsyncDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
 
+    /// <summary>Held by the poll loop during a pass and by <see cref="RunBetweenPassesAsync"/> during its action.</summary>
+    private readonly SemaphoreSlim _passLock = new(1, 1);
+
+    /// <summary>A pass takes milliseconds, seconds at most on a loaded runner; one that takes longer than this is stuck.</summary>
+    private static readonly TimeSpan PassTimeout = TimeSpan.FromSeconds(30);
+
     /// <summary>
     /// Work item ids this controller has claimed, for test assertions.
     ///
@@ -102,7 +108,15 @@ public sealed class FakeJobController : IAsyncDisposable
         {
             try
             {
-                await DispatchOnceAsync(ct);
+                await _passLock.WaitAsync(ct);
+                try
+                {
+                    await DispatchOnceAsync(ct);
+                }
+                finally
+                {
+                    _passLock.Release();
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -123,6 +137,31 @@ public sealed class FakeJobController : IAsyncDisposable
             {
                 return;
             }
+        }
+    }
+
+    /// <summary>
+    /// Waits for the poll loop's current pass to end and runs <paramref name="action"/> before the next pass starts.
+    ///
+    /// <para>
+    /// A pass can outlive the test that started it: handing a job to an agent can end the test, and the pass then goes
+    /// on to route the remaining Pending items. Such a write between the read and the delete of the next test's
+    /// database clear failed that test with a <see cref="DbUpdateConcurrencyException"/>.
+    /// </para>
+    /// </summary>
+    /// <exception cref="TimeoutException">The current pass did not end in time; <paramref name="action"/> did not run.</exception>
+    internal async Task RunBetweenPassesAsync(Action action)
+    {
+        if (!await _passLock.WaitAsync(PassTimeout))
+            throw new TimeoutException($"The fake job controller's current pass did not end within {PassTimeout.TotalSeconds:0}s.");
+
+        try
+        {
+            action();
+        }
+        finally
+        {
+            _passLock.Release();
         }
     }
 
@@ -403,6 +442,7 @@ public sealed class FakeJobController : IAsyncDisposable
             // Expected on shutdown.
         }
         _cts.Dispose();
+        _passLock.Dispose();
     }
 }
 
