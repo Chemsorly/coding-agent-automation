@@ -38,6 +38,7 @@ The rules a plausible change could break. Details are in the linked entries.
 - Durable agent output gets an adversarial review step with its own switch. ([Adversarial review](#adversarial-review-is-a-default-pattern-for-all-durable-agent-outputs))
 - Only CRITICAL findings trigger another review round; non-compliant acceptance criteria count as CRITICAL. ([Review iteration](#code-review-iteration-critical-only-triggers-re-review-warnings-get-one-fix-pass), [Acceptance criteria](#noncompliant-acceptance-criteria-as-critical-hard-contract-retry-budget-bounds-cost))
 - Dispatch follows one global order of task types, by default Triage, Review, Decomposition, Implementation, Consolidation; no urgency crosses a type. ([Dispatch priority](#dispatch-priority-one-configurable-order-by-task-type))
+- Work the loop queued never starts once its queue label is gone, whether or not the queue sweep runs. ([Queue label](#queued-work-starts-only-while-its-queue-label-is-there))
 - A work item stores identity and its pinned route; all other config is resolved at assignment, and a failed enrichment returns 503. ([Configuration](#configuration-is-resolved-when-an-agent-claims-the-work-not-when-it-is-queued))
 - `AgentTimeout` is the only agent time limit; chat pods have their own. ([Timeouts](#agenttimeout-is-the-only-agent-time-limit))
 - An agent pod exits 0 exactly when its run's outcome is recorded and never reports SIGTERM; pod retries belong to the Kubernetes Job. ([Agent Jobs](#agent-jobs-kubernetes-retries-pods-the-agent-records-outcomes))
@@ -251,6 +252,14 @@ The rules a plausible change could break. Details are in the linked entries.
 **Why:** The system runs in the background on a loop. Speed is not a constraint, and the next pass recovers a missed attempt.
 **Not:** retry-after headers; dead-lettering after repeated 503s; an alert on the first 503.
 **Revisit when:** items wait several cycles during sustained cluster trouble; then shorten the interval or add backoff.
+
+### Queued work starts only while its queue label is there
+<!-- 2026-12-22 -->
+**Rule:** Right before work that the loop queued starts, the system checks that the label that queued it is still on the issue or pull request. If a person took it off, or the pull request is closed, the work leaves the queue: the run is recorded as cancelled, and no label is written. If the tracker can't be read, the work waits; it never starts unconfirmed and is never dropped on a guess. A broken tracker holds only its own work. Manual work is not checked, because it never needed the label.
+**Why:** Removing the label is how a person withdraws queued work. The queue sweep alone leaves a gap until its next cycle and can be switched off: 19 withdrawn items stayed queued that way, four of them for merged issues. The owner wants the check at the moment of the start, so nothing races with the sweep. `agent:cancelled` would keep conflict rework away from an issue the person only took off the queue.
+**Accepting:** one tracker request per start; a tracker outage holds its queued work until about a minute after it recovers; an issue that was closed with its label still on is left to the sweep.
+**Not:** starting unchecked when the tracker fails; checking every waiting item each cycle; relying on the sweep.
+**Revisit when:** trackers push label changes to the system.
 
 ### Configuration is resolved when an agent claims the work, not when it is queued
 <!-- 2026-08-29; 2026-08-31 -->

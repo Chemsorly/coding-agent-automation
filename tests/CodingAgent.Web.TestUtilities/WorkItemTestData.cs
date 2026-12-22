@@ -29,7 +29,8 @@ public static class WorkItemTestData
             IssueIdentifier = new IssueIdentifier(issueIdentifier),
             IssueProviderConfigId = issueProviderConfigId,
             RepoProviderConfigId = repoProviderConfigId,
-            InitiatedBy = InitiatedByConstants.LoopIssue,
+            // Queued by hand: dispatch checks the queue label of loop work, and these items have no labelled issue.
+            InitiatedBy = InitiatedByConstants.Manual,
             TaskType = taskType,
             RunType = taskType switch
             {

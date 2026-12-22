@@ -33,6 +33,9 @@ public static class HoldReasons
     /// <summary>No Kiro credential PVC is free.</summary>
     public const string PvcUnavailable = "pvc_unavailable";
 
+    /// <summary>The tracker cannot be read, so the item's queue label is not confirmed.</summary>
+    public const string TrackerUnavailable = "tracker_unavailable";
+
     /// <summary>Every hold reason.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
@@ -62,6 +65,7 @@ public static class HoldReasons
         ConcurrencyLimit => "Template limit",
         GlobalConcurrencyLimit => "Global limit",
         PvcUnavailable => "No Kiro slot",
+        TrackerUnavailable => "Tracker unavailable",
         _ => reason,
     };
 }
@@ -80,6 +84,14 @@ public static class HoldTexts
 
     /// <summary>The text of a Kiro item with no free credential PVC.</summary>
     public const string PvcUnavailable = "No Kiro credential is free";
+
+    /// <summary>The text of an item whose queue label cannot be checked because its tracker cannot be read.</summary>
+    public const string TrackerUnavailable =
+        "The tracker cannot be read, so the queue label is not confirmed — tried again about once a minute";
+
+    /// <summary>The text of an item whose queue label cannot be checked because the tracker does not find its issue.</summary>
+    public const string IssueNotFound =
+        "The tracker does not find the issue, so the queue label is not confirmed — tried again about every 10 minutes; remove the item here if the issue is gone";
 
     /// <summary>No route resolves for <paramref name="taskType"/> work.</summary>
     public static string NoRoute(WorkItemTaskType taskType) =>

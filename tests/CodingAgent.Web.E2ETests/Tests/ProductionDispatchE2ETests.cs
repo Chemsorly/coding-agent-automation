@@ -30,6 +30,7 @@ file sealed record DispatchBody(bool Dispatched, string? Reason);
 ///   <item>J6 — K8s Job creation failure fails the item and aborts the cycle.</item>
 ///   <item>J7 — deleted profile → 410 on GET /assignment, item transitioned to Failed.</item>
 ///   <item>J8 — real worker receives 410 and exits gracefully.</item>
+///   <item>J9 — the queue label is checked right before an item the loop queued starts.</item>
 /// </list>
 /// </para>
 ///
@@ -468,5 +469,60 @@ public sealed class ProductionDispatchE2ETests : HeadlessE2ETestBase
         Assert.Equal(0, Fixture.IssueProvider.PostedComments.Count(c => c.Identifier == issueId));
         Assert.DoesNotContain(nameof(IRepositoryProvider.CreatePullRequestAsync),
             Fixture.RepositoryProvider.MethodCalls);
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // J9 — the queue label is checked right before an item the loop queued starts
+    // ═══════════════════════════════════════════════════════════════════════
+
+    private async Task<Guid> QueueAsTheLoopDoesAsync(string issueId, InMemoryIssueProvider tracker, string trackerId, params string[] labels)
+    {
+        tracker.Issues.Add(new IssueDetail
+        {
+            IsAuthorVerified = true, Identifier = issueId, Title = $"Queued {issueId}", Description = "d", Labels = labels,
+        });
+        var result = await DistributeDirectlyAsync(issueId, "jc-e2e", InitiatedByConstants.LoopIssue, trackerId);
+        Assert.True(result.Success, $"DistributeDirectlyAsync failed: {result.ErrorMessage}");
+        return Guid.Parse(result.WorkItemId!);
+    }
+
+    [Fact]
+    public async Task WhenTheQueueLabelWasRemoved_ShouldDropTheItem_WriteNoLabel_AndStartTheNextInTheSameCycle()
+    {
+        await Fixture.SeedRoutedTemplateAsync("jc-e2e");
+        var withdrawn = await QueueAsTheLoopDoesAsync("7101", Fixture.IssueProvider, "issue-e2e", "bug");
+        var wanted = await QueueAsTheLoopDoesAsync("7102", Fixture.IssueProvider, "issue-e2e", AgentLabels.Next);
+
+        await PollAsync();
+
+        var dropped = await ReadAsync(withdrawn);
+        Assert.Equal(WorkItemStatus.Cancelled, dropped.Status);
+        Assert.Equal("agent:next was removed before the run started", dropped.ErrorMessage);
+        Assert.Equal(WorkItemStatus.Dispatched, (await ReadAsync(wanted)).Status);
+        Assert.Equal([JobNameFactory.ForBrain(wanted)], Fixture.K8sClient.CreatedJobs.Keys);
+
+        Assert.Empty(Fixture.IssueProvider.LabelChanges);
+        Assert.Equal(["bug"], Fixture.IssueProvider.Issues.Single(i => i.Identifier == "7101").Labels);
+        Assert.Null(Fixture.RunService.GetRun(new RunId(withdrawn.ToString())));
+        Assert.NotNull(Fixture.RunService.GetRun(new RunId(wanted.ToString())));
+    }
+
+    [Fact]
+    public async Task WhenOneTrackerCannotBeRead_ShouldHoldItsItem_AndStartTheWorkOfTheOtherTracker()
+    {
+        // The secondary tracker fails: the API remembers that for a minute, and no other test queues loop work on it.
+        await Fixture.SeedRoutedTemplateAsync("jc-e2e");
+        var waiting = await QueueAsTheLoopDoesAsync(
+            "7201", Fixture.FakeProviders.SecondaryIssueProvider, FakeProviderFactory.SecondaryIssueProviderConfigId, AgentLabels.Next);
+        var wanted = await QueueAsTheLoopDoesAsync("7202", Fixture.IssueProvider, "issue-e2e", AgentLabels.Next);
+        Fixture.FakeProviders.SecondaryIssueProvider.Faults.FailNext(nameof(IIssueProvider.GetIssueAsync));
+
+        await PollAsync();
+
+        var held = await ReadAsync(waiting);
+        Assert.Equal(WorkItemStatus.Pending, held.Status);
+        Assert.Equal(HoldReasons.TrackerUnavailable, held.HoldReason);
+        Assert.Equal(HoldTexts.TrackerUnavailable, held.HoldText);
+        Assert.Equal(WorkItemStatus.Dispatched, (await ReadAsync(wanted)).Status);
     }
 }
