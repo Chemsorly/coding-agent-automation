@@ -1,6 +1,6 @@
 # Design Decisions
 
-<!-- refcheck-ignore: backoffLimit .agent/pr-description.md -->
+<!-- refcheck-ignore: backoffLimit .agent/pr-description.md InteractiveAuto .claude/settings.json agent:triage-approved /api/info -->
 
 Why the system behaves as it does where the code can't tell you. Each entry is a rule the owner decided, with the reason and the cost accepted. Entries state intent, not implementation: read the code for how it works.
 
@@ -20,7 +20,7 @@ The rules a plausible change could break. Details are in the linked entries.
 - A webhook URL never reaches a log, span, metric, agent pod or UI response other than the admin config export. ([Notifications](#notifications-operator-destinations-in-helm-project-destinations-in-the-ui-best-effort-delivery))
 - No agent pod receives the master key; each Job gets its own derived key, and an agent can resume only its own run. ([Agent keys](#hmac-key-derivation-for-agent-auth--intentional-simplicity))
 - The browser holds only the session cookie: user tokens stay on the web host, which holds no Kubernetes rights, and every UI HTTP request carries `X-CSRF: 1`. ([BFF](#web-ui-runs-as-webassembly-behind-a-bff), [Separate BFF](#the-bff-stays-a-separate-process-merging-it-into-the-api-was-rejected), [CSRF](#csrf-a-custom-header-on-every-ui-request-whatever-the-method))
-- Agents can't set human-approval labels such as `agent:epic-approved`. ([Gated labels](#dispatchgatedlabels-extensible-set-for-human-approval-required-label-transitions))
+- Agents can't set human-approval labels such as `agent:epic-approved`. ([Gated labels](#agents-cant-set-labels-that-mark-a-human-approval))
 - The web UI requires a signed-in user. A project admin never changes connections, agent labels, the brain or another project, and the Default project takes no project bindings. ([Sign-in](#web-ui-sign-in-one-oidc-provider-roles-in-helm-values-no-user-database), [Project scope](#project-admins-edit-their-projects-behaviour-the-operator-owns-bindings-and-shared-resources))
 - Clones of a project's other repositories are read-only and never reach the diff or a commit. ([Project review](#project-review-one-project-reviewer-per-project-with-read-only-clones-of-the-projects-other-repositories))
 - Only the API reads or writes PostgreSQL. ([Services](#only-the-api-owns-the-database-each-service-has-one-job))
@@ -38,7 +38,7 @@ The rules a plausible change could break. Details are in the linked entries.
 - Durable agent output gets an adversarial review step with its own switch. ([Adversarial review](#adversarial-review-is-a-default-pattern-for-all-durable-agent-outputs))
 - Only CRITICAL findings trigger another review round; non-compliant acceptance criteria count as CRITICAL. ([Review iteration](#code-review-iteration-critical-only-triggers-re-review-warnings-get-one-fix-pass), [Acceptance criteria](#noncompliant-acceptance-criteria-as-critical-hard-contract-retry-budget-bounds-cost))
 - Dispatch follows one global order of task types, by default Triage, Review, Decomposition, Implementation, Consolidation; no urgency crosses a type. ([Dispatch priority](#dispatch-priority-one-configurable-order-by-task-type))
-- A work item stores identity and its pinned route; all other config is resolved at assignment, and a failed enrichment returns 503. ([Payload](#workitemspayload-config-snapshot-must-be-at-dispatch-time-not-enqueue-time))
+- A work item stores identity and its pinned route; all other config is resolved at assignment, and a failed enrichment returns 503. ([Configuration](#configuration-is-resolved-when-an-agent-claims-the-work-not-when-it-is-queued))
 - `AgentTimeout` is the only agent time limit; chat pods have their own. ([Timeouts](#agenttimeout-is-the-only-agent-time-limit))
 - An agent pod exits 0 exactly when its run's outcome is recorded and never reports SIGTERM; pod retries belong to the Kubernetes Job. ([Agent Jobs](#agent-jobs-kubernetes-retries-pods-the-agent-records-outcomes))
 - Merging is always a human action. ([Refactoring loop](#refactoring-consolidation-loop-autonomous-up-to-pr-creation-merge-is-human-gated))
@@ -50,7 +50,7 @@ The rules a plausible change could break. Details are in the linked entries.
 - Runs write only their own inbox file in the brain; only the brain review changes the skills; read-only brains are never written. ([Brain](#brain-runs-propose-with-evidence-a-review-admits-by-recurrence-every-run-gets-the-skills))
 - Prompt structure (scope fences, calibration, verification) is not configurable. ([Prompts](#prompt-architecture-layered-composition-with-non-overridable-structural-guardrails))
 - No setting or gate tunes itself: feedback is collected and shown, and the operator decides. Only the brain review feeds results back into runs. ([Feedback](#feedback-loop-data-collection-only-automated-calibration-explicitly-deferred))
-- Conflicted PRs are reworked unless the issue is `agent:wont-do` or `agent:cancelled`; missing active-run data skips all rework that cycle. ([Conflict rework](#conflict-rework-re-queues-issues-regardless-of-current-label--only-abandonment-labels-block), [Fail-closed rework](#issuereworkservice-fail-closed-on-missing-active-run-data-is-intentional))
+- Conflicted PRs are reworked unless the issue is `agent:wont-do` or `agent:cancelled`; missing active-run data skips all rework that cycle. ([Conflict rework](#conflict-rework-re-queues-issues-regardless-of-current-label--only-abandonment-labels-block), [Fail-closed rework](#conflict-rework-is-skipped-when-the-active-runs-cant-be-read))
 - Every pipeline progress line is also a structured log entry with the run ID. ([Telemetry](#telemetry-philosophy-instrument-every-decision-point-for-full-run-traceability))
 
 ## Deployment and topology
@@ -164,7 +164,7 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** an individual secret per agent; scoped master keys per label group.
 **Revisit when:** a single agent must be revoked without rotating the master key.
 
-### DispatchGatedLabels: extensible set for human-approval-required label transitions
+### Agents can't set labels that mark a human approval
 <!-- 2026-08-14 -->
 **Rule:** Agents can't set labels that mark a human approval (today only `agent:epic-approved`); the hub ignores such requests with a warning. Every new human-approval label joins this set.
 **Why:** An agent must not escalate its own privileges by setting its own transition label.
@@ -252,7 +252,7 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** retry-after headers; dead-lettering after repeated 503s; an alert on the first 503.
 **Revisit when:** items wait several cycles during sustained cluster trouble; then shorten the interval or add backoff.
 
-### WorkItems.Payload: config snapshot must be at dispatch time, not enqueue time
+### Configuration is resolved when an agent claims the work, not when it is queued
 <!-- 2026-08-29; 2026-08-31 -->
 **Rule:** A work item stores identity (issue, provider IDs, run, timeout and trace context) and its route, which is pinned at dispatch ([Agents are routed per task type](#agents-are-routed-per-task-type-stack-labels-pick-quality-gates-and-reviewers)). Steering, provider configs with fresh tokens, quality-gate and reviewer configs, MCP servers and pipeline settings are resolved when the agent fetches its assignment. If that enrichment fails, the API returns 503 and the agent retries; it never gets an assignment without configs.
 **Why:** Config can change between enqueue and start, and a snapshot silently ignores the change (seen in production: a steering update missed a run queued an hour earlier). An assignment without configs would run without quality gates or steering.
@@ -275,19 +275,19 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** a team needs to choose its own agents: project-level routing (#3577).
 
 ### OpenCode's effort is the model's variant, listed per model
-<!-- 2026-11-29; reverses spec 053 req 2.5 -->
-**Rule:** A route's effort on an OpenCode profile is a variant name of the route's model, set as the `variant` of the session's model (OpenCode 2 takes the model per session; until 2026-12-12 it was the prompt's `variant`); `auto` sets none. The model list names each model's variants (from the model-fetch pod's OpenCode server, `GET /api/model`, since OpenCode 2 dropped `opencode models <provider> --verbose`), and the pickers offer only those. Saving a route accepts any well-formed variant name; a chat accepts only one the list names for the model.
-**Why:** Spec 053 req 2.5 said OpenCode has no effort, because OpenCode has no effort flag. It does have one per model: variants built from the provider and the config (DeepSeek's are `reasoningEffort` overlays, `deepseek-v4.1-flash` has `low`, `high`, `max`, `kimi-k3` only `max`), chosen per prompt (verified in OpenCode 1.18.35). Without it the only way to set the effort was a fixed `options.reasoningEffort` in the config Secret, the same for every task type. A fixed effort list per tool cannot express it, since the names and their number differ per model. `opencode models --verbose` gives the variants without starting the server or needing its password, and the config still decides which models are listed (spec 058 D4). Saving does not check the list because a route outlives the list (a Custom model, an older update, an imported bundle); the chat does, since no free text reaches the CLI there (spec 053 D13).
-**Accepting:** a saved variant the model does not have reaches OpenCode as it is (what OpenCode does with an unknown variant is not verified; the pickers make it rare); a list updated before this change has no variants until the next Update models; `EffortOverride` (a fixed level some refactoring calls ask for) is not mapped to a variant.
-**Not:** a fixed effort list for OpenCode; mapping Kiro/Claude levels onto variants. (Reading the variants from the in-pod server was rejected under OpenCode 1; OpenCode 2 left no other source, see [OpenCode 2](#opencode-2-a-call-waits-for-its-subagents-pipeline-config-sits-above-the-workspaces).)
+<!-- 2026-11-29 -->
+**Rule:** A route's effort on an OpenCode profile is the name of a variant of the route's model; `auto` sets none. The model list names each model's variants, and the pickers offer only those. Saving a route accepts any well-formed variant name; a chat accepts only one that the list names for the model.
+**Why:** OpenCode has no general effort setting. It has variants per model, and their names and number differ (`deepseek-v4.1-flash` has `low`, `high` and `max`, `kimi-k3` only `max`), so one list per tool can't express them. Without variants, the only way to set the effort was one fixed value in the config Secret for every task type. Saving doesn't check the list because a route outlives it (a custom model, an older update, an import). A chat does check it, because no free text may reach the CLI there.
+**Accepting:** a saved variant that the model doesn't have reaches OpenCode as it is; a model list from before this change has no variants until the next update; the fixed effort that some refactoring calls ask for is not mapped to a variant.
+**Not:** a fixed effort list for OpenCode; mapping Kiro or Claude levels onto variants.
 
 ### OpenCode 2: a call waits for its subagents; pipeline config sits above the workspaces
 <!-- 2026-12-12 -->
-**Rule:** The agent image runs OpenCode 2 (pinned in `dockerfiles/agent.Dockerfile`). An OpenCode call returns only when its session, every subagent it started and every background job of the session tree have stopped: after the prompt it waits for the session, then for running jobs of the tree, a non-empty inbox and any busy session of the tree, and repeats until none is left. A timeout, cancel or kill interrupts the session and cancels its running jobs. The pipeline's OpenCode config (steering files, MCP servers, `experimental.todo`) lives in `/app/workspaces/.opencode/opencode.json`. MCP servers are written with `codemode: false`.
-**Why:** OpenCode 1 got only critical fixes after 2.0 (2026-09) and closed the subagent cost bug (anomalyco/opencode#45417) as "upgrade to v2". OpenCode 2 replaced the server API: a prompt returns once it is queued, and subagents run in the background and wake their parent with their result, so a call that returned at the first idle would leave subagents editing the workspace while the pipeline commits. The job list is the race-free signal: a subagent's job turns `completed` only after its result is in the parent's inbox, while the child already went idle ~6 ms before (seen on 2.5.1); an interrupt of the parent alone leaves its subagents running. OpenCode 2 reads `.opencode` directories from the session's directory up to `/`, but no longer `~/.opencode` for a workspace outside the home directory, so the old config there would have been ignored without an error; the workspaces' parent reaches every workspace and leaves the operator's `~/.config/opencode/opencode.json` alone. Code Mode would hide MCP tools behind `execute`; turning it off per server keeps the tool list and the per-tool call counts as they were. Todos were used (13 `todowrite` calls in 14 days on widow).
-**Accepting:** a call can take longer than its last reply, while subagents finish; the experimental routes (`/api/experimental/session/:id/wait`, `/api/experimental/job`) may change without notice — the wait falls back to polling `/api/session/active`; a subagent's tool calls stay on its child session and are not counted (its tokens and cost are: OpenCode 2.5.1 adds usage only to the session that made the call, so the provider sums the call's session tree); operator MCP servers in the Secret keep Code Mode unless the Secret sets `codemode: false`, and their nested calls are counted from `execute`'s metadata.
-**Not:** waiting only for the parent session; reading the tree from the event stream alone (it misses events sent before it connects); a config path under the home directory; migrating the operator's Secret to the native v2 shape (v1 shape is accepted).
-**Revisit when:** OpenCode adds child usage to the parent (count the children in `UsageSessionIdsAsync` otherwise), or the wait and job routes leave `/api/experimental`.
+**Rule:** The agent image runs OpenCode 2, pinned in `dockerfiles/agent.Dockerfile`. A call returns only when its session, every subagent it started and every background job have stopped; a timeout, cancel or kill stops them all. The pipeline's OpenCode config lives in `/app/workspaces/.opencode/opencode.json` and turns Code Mode off for its MCP servers.
+**Why:** OpenCode 1 gets only critical fixes. In OpenCode 2, subagents run in the background, so a call that returned at the first idle moment would leave them editing the workspace while the pipeline commits. A config above the workspaces reaches every workspace and leaves the operator's own config alone. Code Mode would hide MCP tools and break the counts per tool.
+**Accepting:** a call can take longer than its last reply; the wait uses experimental routes that may change without notice, with polling as the fallback; a subagent's tool calls are not counted, its tokens and cost are; the operator's MCP servers keep Code Mode unless the Secret turns it off.
+**Not:** waiting only for the parent session; reading the session tree from the event stream alone; a config path in the home directory; migrating the operator's Secret to the OpenCode 2 format.
+**Revisit when:** OpenCode adds a subagent's usage to its parent session (it would then count twice), or the experimental routes become stable.
 
 ## Pipeline behavior
 
@@ -492,8 +492,8 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** a generic failure; an immediate retry on zero context (it could loop while the cause lasts).
 **Revisit when:** infrastructure failure covers several causes that need different recovery.
 
-### RequestGetIssue double-retry tier: intentional resilience
-<!-- 2026-09-22; gap found 2026-09-25; fixed 2026-10-03 (#3279) -->
+### Provider calls that agents make through the hub are retried in two tiers
+<!-- 2026-09-22; updated 2026-10-03 -->
 **Rule:** Provider calls that agents make through the hub get a second, longer retry tier on top of the provider's own short retry budget, capped at about two minutes.
 **Why:** GitHub blips (short outages, rate-limit surges) outlast the inner budget. An outer tier gives a longer recovery window without inflating every call's inner retries.
 **Not:** one tier with a longer inner budget; no outer tier.
@@ -506,14 +506,14 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** blocking `agent:done`; blocking all non-terminal labels.
 **Revisit when:** an `agent:done` issue is re-dispatched although its PR was already merged or closed; then also check the PR state.
 
-### HousekeepingActiveLabels set: narrow by design — only live-work labels protect branches
+### Stale-branch cleanup spares only branches with queued or running work
 <!-- 2026-09-21 -->
 **Rule:** Stale-branch cleanup spares a branch whose issue has a queued or in-progress label: `agent:next`, `agent:in-progress`, `agent:epic`, `agent:epic-approved` or `agent:epic-review`. Done, error, needs-refinement, wont-do and cancelled labels don't protect a branch; an open PR does.
 **Why:** Cleanup is for branches left over after a merge or an abandonment, so only labels that mean work is queued or running protect a branch.
 **Not:** all non-terminal labels; the full label state machine.
 **Revisit when:** a new active-work label is added; it joins the set if it means work is in progress.
 
-### IssueReworkService: fail-closed on missing active-run data is intentional
+### Conflict rework is skipped when the active runs can't be read
 <!-- 2026-09-22 -->
 **Rule:** If housekeeping can't get the set of branches with active runs, it skips all conflict-rework swaps for that cycle.
 **Why:** A swap onto an issue that already has a run causes a double dispatch and a stuck label state that needs manual repair. A one-cycle delay costs nothing because the loop retries; safety beats speed for background work.
@@ -541,13 +541,13 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** a separate Helm job timeout; a separate stall-kill timeout; a global-only timeout.
 **Revisit when:** never for the single source. If a safety cap independent of `AgentTimeout` is needed, add it under its own clear name; if silence kills confuse operators, a separate stall-kill timeout becomes justified.
 
-### AgentStallMonitor: StallPollInterval is intentionally not project-overridable
+### How often agent health is polled is a global setting
 <!-- 2026-09-21 -->
 **Rule:** How often the stall monitor polls agent health is global; how often it warns can be set per project.
 **Why:** Poll frequency multiplies health calls across every active run of every project, which is a system resource concern. Warning cadence is a per-project UX choice.
 **Revisit when:** a project needs a different poll frequency.
 
-### AgentStallMonitor: stall warnings are flat (no escalation) — intentional observability signal
+### Stall warnings repeat without escalating
 <!-- 2026-09-21 -->
 **Rule:** Stall warnings repeat at Warning level in the same format until the kill, which logs separately at Error ("Forcefully terminating").
 **Why:** Repeated warnings show that the chain is alive but silent, not that a kill is near; counting them in Grafana gives the stall duration. An Error before the kill would duplicate the kill's own Error.
@@ -606,7 +606,7 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** real conflicts between the two confuse agents.
 
 ### Open issue context: cross-issue awareness to prevent conflicting parallel changes
-<!-- 2026-07-04; recently closed issues for decomposition since 2026-07-10 (#1049) -->
+<!-- 2026-07-04; recently closed issues for decomposition since 2026-07-10 -->
 **Rule:** Decomposition and triage agents get up to 50 issues (configurable; for a triage per tracker) as files, so they know about work in flight. For a decomposition, up to a quarter of them are issues closed in the last 30 days, marked as closed. A triage gets open issues only.
 **Why:** Without knowledge of sibling work, parallel agents make conflicting changes, especially within epics; recently closed issues show what is already done; the cap prevents context overload. **Accepting:** issues closed earlier are missing, and a triage sees no closed ones.
 **Not:** no cross-issue context; closed issues without a time limit; epic siblings only.
@@ -676,6 +676,7 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### Settings are read, offered and range-checked — one record, four scopes
 <!-- 2026-10-15 -->
+<!-- size-ok: four rules that belong together -->
 **Rule:** Four rules for pipeline settings:
 1. Every setting is read by code. A setting nothing reads is removed, not wired up, and its MessagePack key is retired.
 2. Every setting has a field on a settings page and a row in `docs/configuration.md`, except four internal fields that are not settings. Tests enforce both.
@@ -748,7 +749,7 @@ A setting's limits are standard `[Range]` attributes, the one source for the API
 **Revisit when:** telemetry storage costs more than its value. Lower trace sampling before you remove spans, and sample high-volume output lines if log cost grows.
 
 ### CI wait time: one histogram with a stage tag
-<!-- 2026-08-28; one metric instead of two since 2026-10-02 (#2979) -->
+<!-- 2026-08-28; one metric instead of two since 2026-10-02 -->
 **Rule:** The time a run waits for CI is one histogram, `pipeline.run.ci.wait`, with a `stage` tag: `pre_pr` for CI on the pushed branch, `post_pr` for CI after the PR is marked ready. A new CI poll phase gets its own `stage` value. Every panel on this metric splits by `stage` or filters on one value.
 **Why:** Both phases in one number double the samples of runs that go through both and distort p50 and p99. The tag keeps them apart without a second metric.
 **Not:** a histogram per phase; one total per run (loses per-phase detail).
@@ -771,10 +772,11 @@ A setting's limits are standard `[Range]` attributes, the one source for the API
 
 ### Notifications: operator destinations in Helm, project destinations in the UI, best-effort delivery
 <!-- 2026-12-16 (spec 059) -->
-**Rule:** The API posts a short message to Microsoft Teams (a Workflows webhook) or Discord when something needs a person: a run failed, needs refinement or has a pull request ready for review, an epic's plan waits for approval, a triage needs an answer, a credential was paused or is available again. Global destinations are set by the operator in the Helm values, with the URL in a Kubernetes Secret; they get every event they select, the credential events included. Project destinations are set by a project admin on the project page and get their project's events only. Each event is published once, by the code that won the transition, and publishing only enqueues. Delivery is in memory per API replica with a few retries; nothing is stored for later. Messages are plain-text templates with a fixed list of placeholders per event and fixed link buttons; a global admin overrides them for the instance, a project admin for the messages to the project's own destinations. A webhook URL is a secret: shown as `****`, never logged, traced or sent to agent pods. Messages carry no prompts, logs or secrets.
-**Why:** On 2026-11-02, 35 runs failed before anyone noticed, because the only feedback was in the browser. The operator owns where cluster traffic goes, as with Argo CD's notification destinations; a team owns where its project's news goes. A missed message is acceptable because the Attention page stays the source of truth.
-**Accepting:** a notification queued on a replica that stops is lost (counted and logged); Teams answers `202` before it posts, so a failure inside the workflow shows only in its run history; a `run.failed` is not withdrawn when the work later recovers; a credential reset is announced when the API first reads it; project webhook URLs are stored like the other project secrets, in the project's JSON, and exported in the config bundle.
-**Not:** a durable outbox or delivery receipts; a trigger and template engine with conditions (templates stay plain substitution, so [Prompt architecture](#prompt-architecture-layered-composition-with-non-overridable-structural-guardrails)'s "no template engine for everything" holds); a generic JSON webhook, Slack or email; per-user subscriptions; free-form webhook URLs (each type is locked to its vendor's hosts); an alert rule on failed deliveries; messages for cancelled runs, won't-do verdicts or merged pull requests.
+<!-- size-ok: one decision with many rejected options -->
+**Rule:** The API posts a short message to Microsoft Teams or Discord when something needs a person: a run failed, needs refinement or has a pull request ready, an epic's plan waits for approval, a triage needs an answer, or a credential was paused or is available again. The operator sets global destinations in the Helm values, with the URL in a Kubernetes Secret; they can select every event, credential events included. A project admin sets project destinations on the project page; they get only their project's events. Delivery is best effort: a few retries in memory, nothing stored for later. Messages are plain-text templates with fixed placeholders and link buttons, which a global admin can override for the instance and a project admin for the project's own destinations. A webhook URL is a secret: masked in the UI, never logged, traced or sent to agent pods. Messages carry no prompts, logs or secrets.
+**Why:** On 2026-11-02, 35 runs failed before anyone noticed, because the only feedback was in the browser. The operator owns where cluster traffic goes; a team owns where its project's news goes. A missed message is acceptable because the Attention page stays the source of truth.
+**Accepting:** a message queued on a replica that stops is lost; Teams answers before it posts, so a failure inside the workflow shows only there; a `run.failed` is not withdrawn when the work recovers; a credential reset is announced only when the API first reads it; project webhook URLs are part of the config export.
+**Not:** a durable outbox or delivery receipts; templates with conditions; a generic webhook, Slack or email; subscriptions per user; URLs outside the vendor's hosts; an alert rule on failed deliveries; messages for cancelled runs, won't-do verdicts or merged pull requests.
 **Revisit when:** a missed notification costs more than the Attention page's delay (then an outbox), or a team needs another target.
 
 ## Scope and users
