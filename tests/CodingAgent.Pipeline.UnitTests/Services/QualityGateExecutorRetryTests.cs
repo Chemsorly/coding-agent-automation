@@ -1265,7 +1265,172 @@ public class QualityGateExecutorRetryTests
             e.Role == ChatRole.System && e.Content.StartsWith("Agent error during cleanup: "));
     }
 
+    // ── No-progress stop (issue #4825) ───────────────────────────────────────
+
+    [Fact]
+    public async Task TwoFixRoundsWithoutAChange_EndTheLoopBeforeTheGatesRunAgain()
+    {
+        SetupTree(_ => "sha", _ => "hash");
+        SetupValidatorAlwaysFails();
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(CreateConfig(maxRetries: 5)), CancellationToken.None);
+
+        VerifyGatePasses(2);
+        _run.RetryCount.Should().Be(2);
+        _mockCallbacks.Verify(c => c.FinalizePullRequest(_run, true, It.IsAny<CancellationToken>()), Times.Once);
+        _run.FailureCategory.Should().Be(FailureReason.QualityGateExhausted);
+        _run.FailureReason.Should().Be(
+            "Quality gates still fail and the fix agent changed nothing twice in a row; draft PR created.");
+        VerifyStopLine(Times.Once());
+        _mockCallbacks.Verify(
+            c => c.EmitOutputLine("⚠️ Quality gates failed after 2 retries, leaving PR as draft"), Times.Once);
+        _run.RetryErrors.Count.Should().Be(2);
+        _run.BrainEvidence!.Attempts[^1].NoCodeChange.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AChangeBetweenUnchangedRounds_ResetsTheCount()
+    {
+        SetupTree(_ => "sha", n => n >= 2 ? "b" : "a");
+        SetupValidatorAlwaysFails();
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(CreateConfig(maxRetries: 3)), CancellationToken.None);
+
+        VerifyGatePasses(4);
+        _run.RetryCount.Should().Be(3);
+        VerifyStopLine(Times.Never());
+    }
+
+    [Fact]
+    public async Task AFixThatTheAgentCommitted_CountsAsAChange()
+    {
+        SetupTree(n => $"sha-{n}", _ => "hash");
+        SetupValidatorAlwaysFails();
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(CreateConfig(maxRetries: 3)), CancellationToken.None);
+
+        VerifyGatePasses(4);
+        VerifyStopLine(Times.Never());
+    }
+
+    [Fact]
+    public async Task AnUnknownTree_NeverEndsTheLoopEarly()
+    {
+        SetupValidatorAlwaysFails();
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(CreateConfig(maxRetries: 4)), CancellationToken.None);
+
+        _run.RetryCount.Should().Be(4);
+        VerifyStopLine(Times.Never());
+    }
+
+    [Fact]
+    public async Task AnEmptyAnswerBetweenUnchangedRounds_NeitherCountsNorResets()
+    {
+        SetupTree(_ => "sha", _ => "hash", agentResult: n => n == 2
+            ? new AgentResult { ExitCode = 0, OutputLines = [], Usage = new TokenUsage() }
+            : null);
+        SetupValidatorAlwaysFails();
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(CreateConfig(maxRetries: 5)), CancellationToken.None);
+
+        VerifyGatePasses(2);
+        _run.RetryCount.Should().Be(2);
+        VerifyStopLine(Times.Once());
+    }
+
+    [Fact]
+    public async Task AnEmptyAnswerBeforeAnUnchangedRound_DoesNotCount()
+    {
+        SetupTree(_ => "sha", _ => "hash", agentResult: n => n == 1
+            ? new AgentResult { ExitCode = 0, OutputLines = [], Usage = new TokenUsage() }
+            : null);
+        SetupValidatorAlwaysFails();
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(CreateConfig(maxRetries: 5)), CancellationToken.None);
+
+        VerifyGatePasses(2);
+        _run.RetryCount.Should().Be(2);
+        VerifyStopLine(Times.Once());
+    }
+
+    [Fact]
+    public async Task TheTransientCapAfterAnUnchangedRound_IsNotCountedAsUnchanged()
+    {
+        SetupTree(_ => "sha", _ => "hash", agentResult: n => n == 1
+            ? null
+            : new AgentResult
+            {
+                ExitCode = 1,
+                OutputLines = ["HTTP 429: rate limited"],
+                ErrorCategory = AgentErrorCategory.ProviderRateLimit
+            });
+        SetupValidatorAlwaysFails();
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(CreateConfig(maxRetries: 100)), CancellationToken.None);
+
+        _run.RetryCount.Should().Be(1);
+        VerifyStopLine(Times.Never());
+        _run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+    }
+
+    [Fact]
+    public async Task TheFinalGatesLoop_CountsFromZero()
+    {
+        // Agent call 1 is the first fix, call 2 the cleanup, call 3 the fix of the final gates.
+        SetupTree(_ => "sha", n => n >= 2 ? "b" : "a");
+        _mockValidator.SetupSequence(v => v.ValidateAsync(
+                It.IsAny<WorkspacePath>(),
+                It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(FailingReport)
+            .ReturnsAsync(PassingReport)
+            .ReturnsAsync(FailingReport)
+            .ReturnsAsync(PassingReport);
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(CreateConfig(maxRetries: 5)), CancellationToken.None);
+
+        VerifyGatePasses(4);
+        _run.RetryCount.Should().Be(2);
+        _mockCallbacks.Verify(c => c.FinalizePullRequest(_run, false, It.IsAny<CancellationToken>()), Times.Once);
+        VerifyStopLine(Times.Never());
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private int _agentCalls;
+
+    /// <summary>HEAD and the fingerprint of one changed file, each as a function of the agent calls made so far.</summary>
+    private void SetupTree(Func<int, string> head, Func<int, string> fileHash, Func<int, AgentResult?>? agentResult = null)
+    {
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(() =>
+            {
+                _agentCalls++;
+                return agentResult?.Invoke(_agentCalls) ?? new AgentResult
+                {
+                    ExitCode = 0,
+                    OutputLines = AgentFixOutputLines,
+                    Usage = new TokenUsage { InputTokens = 100, OutputTokens = 50 }
+                };
+            });
+        _mockRepoProvider.Setup(r => r.GetHeadCommitShaAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromResult(head(_agentCalls)));
+        _mockRepoProvider.Setup(r => r.GetWorkingTreeFingerprintAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromResult<IReadOnlyDictionary<string, string>?>(
+                new Dictionary<string, string> { ["src/A.cs"] = fileHash(_agentCalls) }));
+    }
+
+    private void VerifyGatePasses(int count) =>
+        _mockValidator.Verify(v => v.ValidateAsync(
+            It.IsAny<WorkspacePath>(),
+            It.IsAny<IReadOnlyList<QualityGateConfiguration>>(),
+            It.IsAny<CancellationToken>()), Times.Exactly(count));
+
+    private void VerifyStopLine(Times times) =>
+        _mockCallbacks.Verify(
+            c => c.EmitOutputLine(It.Is<string>(line => line.Contains("changed nothing twice in a row"))), times);
 
     /// <summary>
     /// Agent calls when every call is rate-limited until the transient cap fires: 10 loop iterations, each one

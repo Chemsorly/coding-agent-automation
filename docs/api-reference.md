@@ -194,7 +194,7 @@ Report a status transition for a work item. Agents call this to indicate progres
 | `AgentError` | Agent reported an error during execution |
 | `TokenRefreshFailure` | Token refresh failed, lost API access |
 | `ExitCodeFailure` | Agent process exited with non-zero code |
-| `QualityGateExhausted` | All quality gate retries exhausted — run finalized as a draft PR |
+| `QualityGateExhausted` | Quality gates still failed when the retries ended (all used, or the fix agent changed nothing twice in a row) — run finalized as a draft PR |
 | `GateRejected` | The analysis gate rejected the issue (needs refinement or won't do). Not an agent error |
 
 Values are matched case-insensitively. If `status` is `Failed` and no `failureReason` is provided, or the value is unknown, it defaults to `AgentError`.

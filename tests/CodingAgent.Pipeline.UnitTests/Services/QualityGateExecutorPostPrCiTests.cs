@@ -2087,6 +2087,30 @@ public class QualityGateExecutorEdgeCaseTests
     }
 
     [Fact]
+    public async Task FixRoundsWithoutAChange_WithACiFailureThatStays_EndAfterTheSecondRound()
+    {
+        SetupValidatorAlwaysPasses();
+        SetupCiAlwaysStarts();
+        _mockPipelineProvider
+            .Setup(p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CiFailedStatus);
+        _mockRepoProvider.Setup(r => r.GetWorkingTreeFingerprintAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Task.FromResult<IReadOnlyDictionary<string, string>?>(new Dictionary<string, string>()));
+
+        await _executor.ProceedToQualityGatesAsync(BuildContext(maxRetries: 10), CancellationToken.None);
+
+        _run.RetryCount.Should().Be(2);
+        // First CI run, its re-run, CI after fix round 1, the second re-run. Round 2 ends the loop before CI.
+        _mockPipelineProvider.Verify(
+            p => p.WaitForCompletionAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()),
+            Times.Exactly(4));
+        _mockCallbacks.Verify(c => c.FinalizePullRequest(_run, true, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task CiRerun_EmitsPrePrCiWaitEventAndLogLine()
     {
         SetupValidatorAlwaysPasses();

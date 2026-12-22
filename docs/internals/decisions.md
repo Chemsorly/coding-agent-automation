@@ -374,8 +374,8 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** webhook delivery becomes reliable, or CI moves to a provider with guaranteed events.
 
 ### MaxRetries=3 is an arbitrary but well-performing default
-<!-- 2026-07-04 -->
-**Rule:** The defaults are 3 quality-gate retries (4 attempts) and 2 analysis retries (3 attempts). Keep them until evidence says otherwise.
+<!-- 2026-07-04; no-progress stop 2026-12-21 -->
+**Rule:** The defaults are 3 quality-gate retries (4 attempts) and 2 analysis retries (3 attempts). Keep them until evidence says otherwise. The loop ends earlier when the fix agent changed neither the commit nor a file in two fix rounds in a row; that limit is a constant, not a setting.
 **Why:** They are not calibrated, but they work well in practice; each retry costs tokens, and the same errors tend to repeat.
 **Not:** formal A/B tests at this scale; retry counts by error type.
 **Revisit when:** exhausted-retry draft PRs become a measurable problem (tune from data), or token cost matters (lower to 2).
