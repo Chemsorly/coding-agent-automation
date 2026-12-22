@@ -262,7 +262,7 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
     private async Task<PagedResult<PipelineRunSummary>> GetRunHistoryPagedWithFeedbackFilterInternalAsync(int page, int pageSize, RunHistoryFilters filters, CancellationToken ct)
     {
         // Filter feedbackOnly at the DB query level using Postgres JSONB `?` (key-exists) operator.
-        // Since "Feedback" is embedded in the SummaryJson JSONB column (not a standalone column),
+        // Since "feedback" (camelCase, as the summary is stored) is a key in the SummaryJson JSONB column,
         // we use raw SQL to filter server-side before page offsets are computed.
         // This ensures the page boundary is correctly applied after the feedback filter —
         // unlike the export endpoint (faithful port of legacy in-memory-post-paging behaviour).
@@ -270,9 +270,10 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
         // The optional outcome (FinalStep, int), project (ProjectId, text), since (StartedAt, timestamp),
         // and runType (RunType, int) filters are folded into the SAME SQL, so all filters apply before OFFSET/LIMIT.
         // Filter values flow through EF DbParameters ({n}), so projectId is safe.
+        // SELECT * leaves out the system column xmin, which the entity maps as its row version.
         await using var db = await _dbFactory.CreateDbContextAsync(ct).ConfigureAwait(false);
 
-        var sql = @"SELECT * FROM ""PipelineRuns"" WHERE ""SummaryJson"" IS NOT NULL AND ""SummaryJson"" ? 'Feedback' AND ""SummaryJson"" ->> 'Feedback' IS NOT NULL";
+        var sql = @"SELECT *, xmin FROM ""PipelineRuns"" WHERE ""SummaryJson"" IS NOT NULL AND ""SummaryJson"" ? 'feedback' AND ""SummaryJson"" ->> 'feedback' IS NOT NULL";
         var filterArgs = new List<object>();
         if (filters.FinalStep is { } step) { sql += " AND \"FinalStep\" = {" + filterArgs.Count + "}"; filterArgs.Add((int)step); }
         if (!string.IsNullOrEmpty(filters.ProjectId)) { sql += " AND \"ProjectId\" = {" + filterArgs.Count + "}"; filterArgs.Add(filters.ProjectId); }
