@@ -178,6 +178,31 @@ public sealed class ApiFailureUiTests : E2ETestBase
             .ToBeVisibleAsync();
     }
 
+    [Fact]
+    public async Task SettingsSectionLoadFails_ShowsTheErrorAndNoSaveButton_AndReloadRecovers()
+    {
+        // Arrange: fault the section's read before navigating
+        await using var fault = await Page.FailApiAsync("/api/ui/settings/pipeline", 500, "GET");
+
+        // Act: open Settings → General while the fault is active
+        await Page.GotoCockpitPageAsync($"{BaseUrl}/settings?section={SettingsNodes.PipelineGeneral}");
+
+        // Assert: the error is shown in place of the form, and the framework crash bar is not
+        var errorLocator = Page.Locator("[data-testid='settings-load-error']");
+        await Assertions.Expect(errorLocator).ToContainTextAsync("Failed to load the settings:");
+        await Assertions.Expect(errorLocator).ToContainTextAsync("500");
+        await Assertions.Expect(Page.Locator("button:has-text('Save General Settings')")).ToHaveCountAsync(0);
+        await Assertions.Expect(Page.Locator("#blazor-error-ui")).Not.ToBeVisibleAsync();
+
+        // Act: remove the fault and reload
+        await fault.DisposeAsync();
+        await Page.ReloadCockpitPageAsync();
+
+        // Assert: the form is back
+        await Assertions.Expect(Page.Locator("button:has-text('Save General Settings')")).ToBeVisibleAsync();
+        await Assertions.Expect(errorLocator).ToHaveCountAsync(0);
+    }
+
     // ── Work mutation error tests ─────────────────────────────────────────────
 
     [Fact]

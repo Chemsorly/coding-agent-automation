@@ -3,6 +3,7 @@
 <section class="settings-section">
     <h2>External CI</h2>
     <p class="section-description">How implementation runs wait for external CI. CI runs automatically when a Pipeline Provider is configured on the pipeline job template.</p>
+    <SettingsLoadGuard Load="LoadAsync">
     <div class="provider-form">
         <div class="form-group" data-setting="@nameof(PipelineConfiguration.ExternalCiTimeout)">
             <div class="label-with-hint">
@@ -50,6 +51,7 @@
             <button class="btn-save" @onclick="SaveAsync">Save External CI Settings</button>
         </div>
     </div>
+    </SettingsLoadGuard>
 </section>
 
 @code {
@@ -63,7 +65,7 @@
     private int _ciCancelledMoveMaxRetries = PipelineConstants.DefaultCiCancelledMoveMaxRetries;
     private bool _showAdvanced;
 
-    protected override async Task OnInitializedAsync()
+    private async Task LoadAsync()
     {
         var config = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
         _externalCiTimeoutMinutes = (int)config.ExternalCiTimeout.TotalMinutes;

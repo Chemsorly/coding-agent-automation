@@ -3,6 +3,7 @@
 <section class="settings-section">
     <h2>General</h2>
     <p class="section-description">Global pipeline settings — retry limits, timeouts, commits and housekeeping that apply to all runs.</p>
+    <SettingsLoadGuard Load="LoadAsync">
     <div class="provider-form">
         <div class="form-group" data-setting="@nameof(PipelineConfiguration.MaxRetries)">
             <div class="label-with-hint">
@@ -110,6 +111,7 @@
             <button class="btn-save" @onclick="SaveAsync">Save General Settings</button>
         </div>
     </div>
+    </SettingsLoadGuard>
 </section>
 
 @code {
@@ -131,7 +133,7 @@
     private int _branchCleanupIntervalMinutes = 60;
     private int _housekeepingTriggerCooldownMinutes = 25;
 
-    protected override async Task OnInitializedAsync()
+    private async Task LoadAsync()
     {
         var config = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
         _maxRetries = config.MaxRetries;

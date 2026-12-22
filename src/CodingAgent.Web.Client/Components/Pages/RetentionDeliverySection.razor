@@ -3,6 +3,7 @@
 <section class="settings-section">
     <h2>Retention &amp; delivery</h2>
     <p class="section-description">How long finished runs and work items are kept, and how often a feedback comment is retried.</p>
+    <SettingsLoadGuard Load="LoadAsync">
     <div class="provider-form">
         <div class="config-sub-fields">
             <h3>Data Retention</h3>
@@ -40,6 +41,7 @@
             <button class="btn-save" @onclick="SaveAsync">Save Retention &amp; Delivery Settings</button>
         </div>
     </div>
+    </SettingsLoadGuard>
 </section>
 
 @code {
@@ -50,7 +52,7 @@
     private int _workItemRetentionCount;
     private int _feedbackCommentOutboxMaxAttempts = PipelineConstants.DefaultFeedbackCommentOutboxMaxAttempts;
 
-    protected override async Task OnInitializedAsync()
+    private async Task LoadAsync()
     {
         var config = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
         // -1 is the stored form of "keep every row" from before 0 meant the same.
