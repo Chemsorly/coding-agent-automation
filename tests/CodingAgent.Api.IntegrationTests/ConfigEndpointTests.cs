@@ -1347,6 +1347,71 @@ public sealed class ConfigEndpointTests
         project.MaxDecompositionSubIssues.Should().Be(12);
     }
 
+    [Fact]
+    public async Task ConfigImport_Projects_UpdatesStored_AddsNew_DeletesMissing()
+    {
+        var keptId = Guid.NewGuid();
+        var missingId = Guid.NewGuid();
+        var addedId = Guid.NewGuid();
+        await using (var db = _factory.CreateDbContext())
+        {
+            db.Projects.AddRange(
+                new ProjectEntity { Id = keptId, Name = "Shop", Enabled = true, Description = "Old text", Settings = "{}" },
+                new ProjectEntity { Id = missingId, Name = "Warehouse", Enabled = true });
+            await db.SaveChangesAsync();
+        }
+        var settings = JsonSerializer.Serialize(
+            new PipelineProject { Id = keptId.ToString(), Name = "Warehouse", MaxRetries = 5 },
+            PipelineJsonOptions.Default);
+        var bundle = new ConfigBundle
+        {
+            Projects =
+            [
+                new ProjectDto { Id = keptId, Name = "Warehouse", Enabled = false, Settings = settings },
+                new ProjectDto { Id = addedId, Name = "Billing", Enabled = true, Description = "New project" },
+            ],
+        };
+        using var content = new MultipartFormDataContent();
+        var file = new ByteArrayContent(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(bundle, CamelCaseEnumOptions)));
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        content.Add(file, "file", "config.json");
+
+        using var response = await _client.PostAsync("/api/config/import", content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await using var read = _factory.CreateDbContext();
+        var projects = await read.Projects.AsNoTracking().ToDictionaryAsync(p => p.Id);
+        projects.Keys.Should().BeEquivalentTo(new[] { keptId, addedId });
+        projects[keptId].Name.Should().Be("Warehouse");
+        projects[keptId].Enabled.Should().BeFalse();
+        projects[keptId].Description.Should().BeNull("the bundle has no description");
+        projects[keptId].Settings.Should().Be(settings);
+        projects[addedId].Name.Should().Be("Billing");
+        projects[addedId].Enabled.Should().BeTrue();
+        projects[addedId].Description.Should().Be("New project");
+    }
+
+    [Fact]
+    public async Task ConfigImport_BundleWithoutProjects_DeletesStoredProjects()
+    {
+        var storedId = Guid.NewGuid();
+        await using (var db = _factory.CreateDbContext())
+        {
+            db.Projects.Add(new ProjectEntity { Id = storedId, Name = "Shop", Enabled = true });
+            await db.SaveChangesAsync();
+        }
+        using var content = new MultipartFormDataContent();
+        var file = new ByteArrayContent(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new ConfigBundle(), CamelCaseEnumOptions)));
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        content.Add(file, "file", "config.json");
+
+        using var response = await _client.PostAsync("/api/config/import", content);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await using var read = _factory.CreateDbContext();
+        (await read.Projects.AsNoTracking().ToListAsync()).Should().BeEmpty("the bundle has no projects");
+    }
+
     /// <summary>
     /// Characterization test — regression harness for the ImportConfigAsync decomposition.
     /// Posts a bundle containing all seven config types and reads each back to confirm every

@@ -597,6 +597,7 @@ public static class ConfigEndpoints
     /// WARNING: This is destructive — run history and work items are preserved, but all config
     /// (providers, profiles, quality gate configs, reviewer configs, projects, templates, agent routing, notification
     /// templates) is erased.
+    /// A stored project that the bundle also has is updated in place, so its work items keep it.
     /// An older bundle is converted inside the same transaction: the repository-settings move and the agent routing
     /// move (spec 053) run after the bundle is written, so no reader sees the old shapes, and a failed move rolls the
     /// whole import back. It holds <see cref="DatabaseStartupService.MigrationLockKey"/> throughout, so it cannot
@@ -850,7 +851,7 @@ public static class ConfigEndpoints
     }
 
     /// <summary>
-    /// Removes all existing config rows (providers, profiles, quality gates, reviewers, projects,
+    /// Removes the config rows that are written anew (providers, profiles, quality gates, reviewers,
     /// templates, and pipeline config) then flushes the deletes.
     /// Must be called inside the retry execution strategy lambda — <paramref name="ct"/> is the
     /// per-attempt cancellation token, not the outer request token.
@@ -869,7 +870,7 @@ public static class ConfigEndpoints
         db.AgentProfiles.RemoveRange(db.AgentProfiles);
         db.QualityGateConfigs.RemoveRange(db.QualityGateConfigs);
         db.ReviewerConfigs.RemoveRange(db.ReviewerConfigs);
-        db.Projects.RemoveRange(db.Projects);
+        // Projects stay: ApplyProjectsAsync updates them, because deleting a project clears it on its work items.
         db.PipelineJobTemplates.RemoveRange(db.PipelineJobTemplates);
         // Of the key-value rows only the routing table, the agent capacity limits, the usage thresholds and the
         // notification templates are configuration; loop state, credential pauses, usage readings and the rest stay.
@@ -880,8 +881,8 @@ public static class ConfigEndpoints
     }
 
     /// <summary>
-    /// Inserts all entities from <paramref name="bundle"/> into <paramref name="db"/> then flushes
-    /// the inserts. Does not commit — the caller owns the transaction boundary.
+    /// Writes all entities from <paramref name="bundle"/> into <paramref name="db"/> then flushes
+    /// them. Does not commit — the caller owns the transaction boundary.
     /// Must be called inside the retry execution strategy lambda — <paramref name="ct"/> is the
     /// per-attempt cancellation token, not the outer request token.
     /// </summary>
@@ -939,17 +940,7 @@ public static class ConfigEndpoints
             });
         }
 
-        foreach (var proj in bundle.Projects ?? [])
-        {
-            db.Projects.Add(new ProjectEntity
-            {
-                Id = proj.Id,
-                Name = proj.Name,
-                Enabled = proj.Enabled,
-                Description = proj.Description,
-                Settings = proj.Settings
-            });
-        }
+        await ApplyProjectsAsync(db, bundle.Projects ?? [], ct);
 
         foreach (var t in bundle.JobTemplates ?? [])
         {
@@ -987,6 +978,31 @@ public static class ConfigEndpoints
             db.KeyValueStore.Add(new KeyValueEntity { Key = NotificationTemplateStore.StorageKey, Value = NotificationTemplateStore.Serialize(notificationTemplates) });
 
         await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>
+    /// Writes the projects of the bundle: updates the stored ones in place, adds the new ones and deletes those the
+    /// bundle does not have. A project that stays must not be deleted and inserted again: the foreign key of the work
+    /// items is ON DELETE SET NULL, so every work item would lose its project. The caller saves.
+    /// </summary>
+    private static async Task ApplyProjectsAsync(PipelineDbContext db, IReadOnlyList<ProjectDto> projects, CancellationToken ct)
+    {
+        var missing = await db.Projects.ToDictionaryAsync(p => p.Id, ct);
+        foreach (var project in projects)
+        {
+            if (!missing.Remove(project.Id, out var entity))
+            {
+                entity = new ProjectEntity { Id = project.Id };
+                db.Projects.Add(entity);
+            }
+
+            entity.Name = project.Name;
+            entity.Enabled = project.Enabled;
+            entity.Description = project.Description;
+            entity.Settings = project.Settings;
+        }
+
+        db.Projects.RemoveRange(missing.Values);
     }
 
     /// <summary>

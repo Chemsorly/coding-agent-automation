@@ -1719,4 +1719,126 @@ public class CiPollingCoordinatorTests
             Times.Exactly(maxRetries + 1),
             "GetPullRequestStateAsync must be called exactly once per iteration");
     }
+
+    // ── Issue #4829: a push refused because someone else pushed to the branch ──
+
+    private const string PushRefusedMessage = "Not pushing feature/x: someone pushed to the branch during this run";
+
+    [Fact]
+    public async Task PushRefusedBecauseSomeonePushed_IsInfrastructureFailure()
+    {
+        var outputLines = new List<string>();
+        _mockCallbacks.Setup(c => c.EmitOutputLine(It.IsAny<string>())).Callback<string>(outputLines.Add);
+        SetupRefusedPush();
+
+        var result = await _executor.AppendExternalCiIfNeededAsync(
+            BuildContext(CreateRun()), PassingReport, allowEmptyCommit: false);
+
+        result.ExternalCi!.Passed.Should().BeFalse();
+        result.ExternalCi.IsInfrastructureFailure.Should().BeTrue();
+        result.ExternalCi.Details.Should().Be("External CI error: " + PushRefusedMessage);
+        outputLines.Should().Equal("⛔ " + PushRefusedMessage);
+    }
+
+    [Fact]
+    public async Task RePushRefusedBecauseSomeonePushed_DoesNotPollAgain()
+    {
+        var run = CreateRun();
+        var context = BuildContext(run, ciNotStartedMaxRetries: 1, maxInfraRetries: 2);
+        SetupCiNeverStarts();
+        var pushes = 0;
+        _mockRepoProvider.Setup(r => r.PushBranchAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(), true, It.IsAny<CancellationToken>()))
+            .Returns(() => ++pushes == 1
+                ? Task.CompletedTask
+                : Task.FromException(new BranchPushRefusedException(PushRefusedMessage)));
+
+        var result = await _executor.AppendExternalCiIfNeededAsync(context, PassingReport, allowEmptyCommit: false);
+
+        result.ExternalCi!.IsInfrastructureFailure.Should().BeTrue();
+        result.ExternalCi.Details.Should().NotContain("CI status unavailable");
+        run.InfrastructureRetryCount.Should().Be(0);
+        pushes.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task WaitForPostPrCiAsync_RePushRefusedBecauseSomeonePushed_IsInfrastructureFailure()
+    {
+        var run = CreateRun();
+        var context = BuildContext(run, ciNotStartedMaxRetries: 1, maxInfraRetries: 2);
+        SetupCiNeverStarts();
+        SetupRefusedPush();
+
+        var result = await BuildCoordinator().WaitForPostPrCiAsync(
+            context, PassingReport, notBefore: null, CancellationToken.None);
+
+        result.ExternalCi!.IsInfrastructureFailure.Should().BeTrue();
+        result.ExternalCi.Details.Should().Be("Post-PR CI error: " + PushRefusedMessage);
+        run.InfrastructureRetryCount.Should().Be(0);
+        _mockRepoProvider.Verify(r => r.PushBranchAsync(
+            It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(), true, It.IsAny<CancellationToken>()), Times.Once);
+        _mockCallbacks.Verify(c => c.EmitOutputLine("⛔ " + PushRefusedMessage), Times.Once);
+    }
+
+    [Fact]
+    public async Task PushRefusedBecauseSomeonePushed_StartsNoFixAgentAndRecordsTheReason()
+    {
+        var mockAgent = new Mock<IAgentProvider>();
+        var mockHistoryService = new Mock<IPipelineRunHistoryService>();
+        var run = CreateRun();
+
+        // Agent returns a valid result for any call (e.g. the feedback-collection call).
+        mockAgent.Setup(a => a.GetHealthStatus())
+            .Returns(new AgentHealthStatus { IsExecuting = false });
+        mockAgent.Setup(a => a.ExecuteAsync(
+                It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = ["{}"] });
+        mockHistoryService.Setup(h => h.GetRunHistoryAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<PipelineRunSummary>());
+
+        SetupDefaultCallbackMocks();
+        SetupRefusedPush();
+        // The real finalize pushes too, so it is refused as well.
+        _mockCallbacks.Setup(c => c.FinalizePullRequest(
+                It.IsAny<PipelineRun>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new BranchPushRefusedException(PushRefusedMessage));
+
+        var executor = new QualityGateExecutor(
+            new Mock<IQualityGateValidator>().Object,
+            new PullRequestOrchestrator(_mockLogger.Object),
+            new CiLogWriter(_mockLogger.Object),
+            new FeedbackService(_mockLogger.Object),
+            _mockLogger.Object,
+            mockHistoryService.Object);
+        var baseContext = BuildContext(run);
+        var context = baseContext with
+        {
+            AgentProvider = mockAgent.Object,
+            // MaxRetries = 1 ensures RunRetryLoopAsync is entered and its guard is exercised.
+            Config = baseContext.Config with { MaxRetries = 1, TransientRetryDelay = TimeSpan.Zero }
+        };
+
+        await executor.ProceedToQualityGatesAsync(context, CancellationToken.None);
+
+        run.RetryCount.Should().Be(0);
+        mockAgent.Verify(
+            a => a.ExecuteAsync(
+                It.Is<AgentRequest>(r => r.Prompt.Contains("Quality gates failed")),
+                It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()),
+            Times.Never);
+        run.FailureReason.Should().Be("Quality gate validation error: " + PushRefusedMessage);
+        run.FailureCategory.Should().Be(FailureReason.InfrastructureFailure);
+        run.FinalLabel.Should().Be(AgentLabels.Error);
+    }
+
+    /// <summary>Every force push is refused, as when the run's changes conflict with what someone else pushed.</summary>
+    private void SetupRefusedPush() =>
+        _mockRepoProvider.Setup(r => r.PushBranchAsync(
+                It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(), true, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new BranchPushRefusedException(PushRefusedMessage));
+
+    private void SetupCiNeverStarts() =>
+        _mockPipelineProvider.Setup(p => p.GetRunStatusAsync(
+                It.IsAny<BranchName>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineRunStatus { State = PipelineRunState.Pending, Jobs = [] });
 }

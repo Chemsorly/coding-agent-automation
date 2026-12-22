@@ -441,7 +441,7 @@ Upload a configuration bundle to replace all existing pipeline configuration.
 | **Content-Type** | `multipart/form-data` |
 | **Form field** | `file` — The JSON bundle file |
 
-**⚠️ This endpoint clears all existing configuration** (providers, profiles, quality gates, reviewers, projects, templates, agent routing, agent capacity limits, usage thresholds and global notification templates) before importing. Run history, work items, and consolidation data are preserved.
+**⚠️ This endpoint clears all existing configuration** (providers, profiles, quality gates, reviewers, projects, templates, agent routing, agent capacity limits, usage thresholds and global notification templates) before importing. Run history, work items, and consolidation data are preserved. A work item keeps its project when the bundle contains a project with the same `id`; a project that is not in the bundle is deleted, and its work items stay without a project.
 
 **Example request:**
 
