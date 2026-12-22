@@ -87,5 +87,9 @@ namespace CodingAgent.Web.Ui;
 [JsonSerializable(typeof(DismissTriageRequest))]
 [JsonSerializable(typeof(PipelineJobTemplate))]
 [JsonSerializable(typeof(UiPipelinesPage))]
+// The payloads of the UI hub (IUiHubClient), read by UiHubConnection.
+[JsonSerializable(typeof(RunStateSnapshot))]
+[JsonSerializable(typeof(QualityGateReport))]
+[JsonSerializable(typeof(JobCompletionPayload))]
 [JsonSerializable(typeof(CodingAgent.Web.Auth.BffSession))]
 internal sealed partial class UiJsonContext : JsonSerializerContext;
