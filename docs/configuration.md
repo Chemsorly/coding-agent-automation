@@ -610,7 +610,7 @@ SSE transport uses the same `url` and `headers` fields as `http` transport. Use 
 
 ### Project-Level MCP Servers
 
-MCP servers can be configured at the **agent profile level** (global) or at the **project level** (per-project override). Both are managed in the Settings UI.
+MCP servers can be configured at the **agent profile level** (global) or at the **project level** (per-project override). Both are managed in the Settings UI. In the server form, enter one argument per line: each line is passed to the command as one argument, spaces included.
 
 **Merge semantics**: At dispatch time, project-level MCP servers are merged with the resolved agent profile's MCP servers:
 - A project server with the same `Name` (case-insensitive) as a profile server **replaces** it

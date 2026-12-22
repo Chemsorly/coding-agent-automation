@@ -332,4 +332,111 @@ public class AgentProfileSectionComponentTests : BunitContext
 
         Assert.Contains("Edit", cut.Markup);
     }
+
+    /// <summary>A stdio server whose arguments contain spaces, and an sse server: both were changed by every save.</summary>
+    private static McpServerConfig[] ServersTheFormTextUsedToChange() =>
+    [
+        new McpServerConfig
+        {
+            Name = "remote",
+            Command = "npx",
+            Args = ["-y", "mcp-remote", "--header", "Authorization: Bearer x"],
+            Env = new Dictionary<string, string> { ["TOKEN"] = "****" },
+            AutoApprove = ["search"],
+            Disabled = true,
+        },
+        new McpServerConfig
+        {
+            Name = "events",
+            Type = "sse",
+            Url = "https://mcp.example.test/sse",
+            Headers = new Dictionary<string, string> { ["Authorization"] = "****" },
+        },
+    ];
+
+    [Fact]
+    public void Save_WithoutOpeningAServer_SendsTheServersUnchanged()
+    {
+        var servers = ServersTheFormTextUsedToChange();
+        Returns(AgentRoutingTestData.Profile("p-1", KiroTemplate, "With MCP", mcpServers: [.. servers]));
+        var cut = RenderSection();
+
+        cut.Find(".btn-edit").Click();
+        cut.Find("button.btn-save").Click();
+
+        _saved!.McpServers.Should().BeEquivalentTo(servers, o => o.WithStrictOrdering());
+    }
+
+    [Fact]
+    public void EditMcpServer_SseServer_ShowsUrlAndHeadersAndKeepsThem()
+    {
+        var server = new McpServerConfig
+        {
+            Name = "events",
+            Type = "sse",
+            Url = "https://mcp.example.test/sse",
+            Headers = new Dictionary<string, string> { ["Authorization"] = "****" },
+            AutoApprove = ["search"],
+        };
+        Returns(AgentRoutingTestData.Profile("p-1", KiroTemplate, "With MCP", mcpServers: [server]));
+        var cut = RenderSection();
+
+        cut.Find(".btn-edit").Click();
+        cut.FindAll("button.btn-edit").Last().Click();
+
+        cut.Find("option[value='sse']").TextContent.Should().Be("SSE (URL-based)");
+        cut.FindAll("input").Should().ContainSingle(i => i.GetAttribute("value") == server.Url);
+        cut.FindAll("button").First(b => b.TextContent.Contains("Save Server")).Click();
+        cut.Find("button.btn-save").Click();
+        _saved!.McpServers.Should().BeEquivalentTo([server], o => o.WithStrictOrdering());
+    }
+
+    [Theory]
+    [InlineData("a", new[] { "b-edited", "c" })]
+    [InlineData("b", new[] { "a", "c" })]
+    [InlineData("c", new[] { "a", "b-edited" })]
+    public void RemoveMcpServer_WhileAServerFormIsOpen_SavesTheFormOnlyToTheServerItWasOpenedFor(
+        string removed, string[] expected)
+    {
+        McpServerConfig[] servers =
+        [
+            new McpServerConfig { Name = "a", Command = "uvx" },
+            new McpServerConfig { Name = "b", Command = "uvx", AutoApprove = ["b-tool"] },
+            new McpServerConfig { Name = "c", Command = "uvx", AutoApprove = ["c-tool"] },
+        ];
+        Returns(AgentRoutingTestData.Profile("p-1", KiroTemplate, "With MCP", mcpServers: [.. servers]));
+        var cut = RenderSection();
+        cut.Find(".btn-edit").Click();
+        AngleSharp.Dom.IElement ServerButton(string name, string selector) => cut.FindAll("tbody tr")
+            .Single(r => r.QuerySelector("td")!.TextContent == name)
+            .QuerySelector(selector)!;
+
+        ServerButton("b", ".btn-edit").Click();
+        cut.Find("input[placeholder='e.g. context7']").Change("b-edited");
+        ServerButton(removed, ".btn-delete").Click();
+        var saveServer = cut.FindAll("button").Where(b => b.TextContent.Contains("Save Server")).ToList();
+        saveServer.Should().HaveCount(removed == "b" ? 0 : 1);
+        saveServer.ForEach(b => b.Click());
+        cut.Find("button.btn-save").Click();
+
+        _saved!.McpServers.Select(s => s.Name).Should().Equal(expected);
+        _saved.McpServers.Should().OnlyContain(s => s.Name == "a" || s.AutoApprove.Single() == $"{s.Name[0]}-tool");
+    }
+
+    [Fact]
+    public void AddMcpServer_ArgumentsAreOnePerLine()
+    {
+        Returns(AgentRoutingTestData.Profile("p-1", KiroTemplate, "With MCP"));
+        var cut = RenderSection();
+        cut.Find(".btn-edit").Click();
+        cut.FindAll("button").First(b => b.TextContent.Contains("+ Add MCP Server")).Click();
+
+        cut.Find("input[placeholder='e.g. context7']").Change("remote");
+        cut.Find("input[placeholder='e.g. uvx']").Change("npx");
+        cut.Find("[data-testid='mcp-args']").Input("--header\nAuthorization: Bearer x");
+        cut.FindAll("button").First(b => b.TextContent.Contains("Save Server")).Click();
+        cut.Find("button.btn-save").Click();
+
+        _saved!.McpServers[0].Args.Should().Equal("--header", "Authorization: Bearer x");
+    }
 }
