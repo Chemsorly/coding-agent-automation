@@ -105,8 +105,7 @@ helm install coding-agent ./helm/coding-agent-automation \
   --set database.host=<postgres-host> \
   --set database.auth.existingSecret=<k8s-secret-name> \
   --set signalr.redis.connectionString=<redis-host>:6379 \
-  --set 'agentNetworkPolicy.clusterCidrs={<pod-cidr>,<service-cidr>}' \
-  --set scheduler.image.tag=coding-agent-scheduler-<version>
+  --set 'agentNetworkPolicy.clusterCidrs={<pod-cidr>,<service-cidr>}'
 ```
 
 The Pipeline API and the web UI default to two replicas each. Several API replicas need Redis; the web UI does not. For an install without Redis, set `api.replicas=1` instead of `signalr.redis.connectionString`.
@@ -142,7 +141,7 @@ The chart deploys:
 
 | Path | Description |
 |------|-------------|
-| `web.image.repository/tag` | Web container image |
+| `web.image`, `api.image`, `jobController.image`, `scheduler.image` | `repository` and `tag` of each service image. `tag` is empty by default: a released chart then runs the images of its own version (for example `coding-agent-api-0.4.16`), and the chart in the repository runs `-latest`. A tag you set is used as it is. `-latest` moves with every merge to `main`, and a node that already has it does not pull it again while `image.pullPolicy` is `IfNotPresent` (the default). |
 | `web.replicas` | Number of web replicas (default: `2`). Sticky sessions are optional: any replica serves the browser's next request. Login sessions work on every replica through the shared `data-protection-key`; the web host needs no Redis. |
 | `web.service.annotations` | Annotations on the web Service, for example Traefik's sticky-session annotations (optional). See [Authentication](authentication.md#exposing-the-ui). |
 | `web.ingress.annotations` | Annotations on the web Ingress. With ingress-nginx, set `nginx.ingress.kubernetes.io/proxy-read-timeout: "300"` and `nginx.ingress.kubernetes.io/proxy-body-size: "16m"` for the UI's long calls and the config import. See [Authentication](authentication.md#exposing-the-ui). |

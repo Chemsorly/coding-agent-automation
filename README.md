@@ -156,9 +156,10 @@ helm install coding-agent ./helm/coding-agent-automation \
   --set database.host=<postgres-host> \
   --set database.auth.existingSecret=<k8s-secret-name> \
   --set signalr.redis.connectionString=<redis-host>:6379 \
-  --set 'agentNetworkPolicy.clusterCidrs={<pod-cidr>,<service-cidr>}' \
-  --set scheduler.image.tag=coding-agent-scheduler-<version>
+  --set 'agentNetworkPolicy.clusterCidrs={<pod-cidr>,<service-cidr>}'
 ```
+
+The chart in this repository runs the `-latest` images, which move with every merge to `main`. For a fixed version, install the published chart: run `helm repo add chemsorly https://chemsorly.github.io/helm-charts` and use `chemsorly/coding-agent-automation` in place of `./helm/coding-agent-automation`. It runs the images of its own version.
 
 The agent API key and the web UI's signing keys are generated on first install. Open the web UI (port-forward the web service, or set `web.ingress.enabled=true`) and sign in as `admin` with the password from the `<release>-coding-agent-automation-admin` Secret. See [Deployment](docs/deployment.md) for all values, image verification and upgrade notes.
 
