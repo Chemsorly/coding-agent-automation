@@ -34,6 +34,30 @@ public static class BlazorPageExtensions
         "() => !document.querySelector('.auth-authorizing') && " +
         "![...document.querySelectorAll('.cockpit-empty')].some(e => e.textContent.trim().startsWith('Loading'))";
 
+    // Counts the document's unanswered API calls. The count lives in the page, so it starts again with every
+    // document; Playwright's request events never report some calls that a navigation abandons.
+    private const string CountApiCallsScript = """
+        (() => {
+            if (window.__e2eApiCalls) return;
+            const calls = window.__e2eApiCalls = { open: 0, changed: performance.now() };
+            const originalFetch = window.fetch;
+            window.fetch = function (input, init) {
+                const response = originalFetch.call(this, input, init);
+                if (!String(input?.url ?? input).includes('/api/')) return response;
+                calls.open++;
+                calls.changed = performance.now();
+                const answered = () => { calls.open--; calls.changed = performance.now(); };
+                response.then(answered, answered);
+                return response;
+            };
+        })();
+        """;
+
+    // The quiet time covers reading a response and starting the next call of a sequence.
+    private const string ApiCallsAnsweredScript =
+        "() => !window.__e2eApiCalls || " +
+        "(window.__e2eApiCalls.open === 0 && performance.now() - window.__e2eApiCalls.changed >= 250)";
+
     /// <summary>
     /// Waits until a cockpit page is interactive and has finished its first data load. A prerendered element
     /// has no Blazor event handlers (Blazor Server), and a WebAssembly page has no elements until the client
@@ -41,9 +65,11 @@ public static class BlazorPageExtensions
     /// and then the page's ".cockpit-empty" "Loading…" card.
     /// Ready means: the layout's theme toggle has a Blazor event handler (the app rendered CockpitLayout),
     /// no ".auth-authorizing" element is left, and no ".cockpit-empty" whose text starts with "Loading" is left.
+    /// On a page loaded by <see cref="GotoCockpitPageAsync"/> or <see cref="ReloadCockpitPageAsync"/>, every API
+    /// call must also be answered: pages without a placeholder show built-in defaults until then.
     /// </summary>
     /// <param name="page">The page to wait on.</param>
-    /// <param name="timeoutMs">Maximum time per step (handler, then placeholders), in milliseconds.</param>
+    /// <param name="timeoutMs">Maximum time per step (handler, placeholders, API calls), in milliseconds.</param>
     /// <exception cref="TimeoutException">A step did not finish in time; the message names the URL and the step.</exception>
     public static async Task WaitForCockpitPageReadyAsync(this IPage page, int timeoutMs = 15_000)
     {
@@ -68,6 +94,15 @@ public static class BlazorPageExtensions
                 $"Cockpit page {page.Url} is interactive but still shows a loading placeholder after {timeoutMs} ms " +
                 "('.auth-authorizing', or a '.cockpit-empty' whose text starts with 'Loading').", ex);
         }
+
+        try
+        {
+            await page.WaitForFunctionAsync(ApiCallsAnsweredScript, null, new() { Timeout = timeoutMs });
+        }
+        catch (TimeoutException ex)
+        {
+            throw new TimeoutException($"Cockpit page {page.Url} is interactive but still calls the API after {timeoutMs} ms.", ex);
+        }
     }
 
     /// <summary>
@@ -82,6 +117,7 @@ public static class BlazorPageExtensions
         // If navigation-timeout diagnostics become a pain point, wrap GotoAsync in a try/catch and
         // rethrow with a message that names the URL and intent (same pattern as WaitForCockpitPageReadyAsync).
         // (DotNetSpecialist finding, BlazorPageExtensions.cs:74)
+        await page.AddInitScriptAsync(CountApiCallsScript);
         var response = await page.GotoAsync(url);
         await page.WaitForCockpitPageReadyAsync(timeoutMs);
         return response;
@@ -90,6 +126,7 @@ public static class BlazorPageExtensions
     /// <summary>Reloads the current cockpit page and waits until it is ready (<see cref="WaitForCockpitPageReadyAsync"/>).</summary>
     public static async Task ReloadCockpitPageAsync(this IPage page, int timeoutMs = 15_000)
     {
+        await page.AddInitScriptAsync(CountApiCallsScript);
         await page.ReloadAsync();
         await page.WaitForCockpitPageReadyAsync(timeoutMs);
     }

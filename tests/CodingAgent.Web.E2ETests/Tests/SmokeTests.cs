@@ -225,6 +225,27 @@ public sealed class SmokeTests : E2ETestBase
     }
 
     [Fact]
+    public async Task GotoCockpitPageAsync_ReturnsOnlyWhenThePagesApiCallsAreAnswered()
+    {
+        // The triage section has no loading placeholder: it shows built-in defaults until its request returns.
+        await Fixture.ConfigStore.UpdatePipelineConfigAsync(
+            c => c with { TriageRetentionDays = 45 },
+            CancellationToken.None);
+        await Page.RouteAsync("**/api/ui/settings/pipeline", async route =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            await route.ContinueAsync();
+        });
+        var retentionDays = Page.Locator("[data-setting='TriageRetentionDays'] input");
+
+        await Page.GotoCockpitPageAsync($"{BaseUrl}/settings?section={SettingsNodes.PipelineTriage}");
+        Assert.Equal("45", await retentionDays.InputValueAsync());
+
+        await Page.ReloadCockpitPageAsync();
+        Assert.Equal("45", await retentionDays.InputValueAsync());
+    }
+
+    [Fact]
     public async Task GotoCockpitPageAsync_PageWithoutCockpitLayout_ThrowsTimeoutNamingTheSignal()
     {
         var ex = await Assert.ThrowsAsync<TimeoutException>(
