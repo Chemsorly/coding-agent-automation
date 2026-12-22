@@ -126,6 +126,39 @@ public class RunPageComponentTests : BunitContext
         cut.Find("[data-testid='run-agent'] .v").TextContent.Should().Be("Claude dotnet · claude-opus-5-5 · effort high");
     }
 
+    private IRenderedComponent<RunPage> RenderAgentRow(CodingAgent.Contracts.Ui.UiRunAgent agent)
+    {
+        var summary = MakeSummary(PipelineRunType.Implementation, PipelineStep.Completed);
+        RegisterServices(summary);
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        runs.Setup(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CodingAgent.Contracts.Ui.UiRunDetail(summary, agent));
+        Services.AddSingleton(runs.Object);
+
+        return Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+    }
+
+    [Fact]
+    public void TheAgentRow_ShowsTheFallbackLine_Spec061Req5_9()
+    {
+        var cut = RenderAgentRow(new CodingAgent.Contracts.Ui.UiRunAgent("Claude dotnet", "claude-opus-5-5", "high")
+        {
+            FallbackText = "Switched to Claude API key at codegen, 14:02 UTC: Claude subscription refused the call (quota used up)",
+        });
+
+        cut.Find("[data-testid='run-agent-fallback']").TextContent.Should()
+            .Be("Switched to Claude API key at codegen, 14:02 UTC: Claude subscription refused the call (quota used up)");
+        cut.Find("[data-testid='run-agent'] .v").TextContent.Should().Be("Claude dotnet · claude-opus-5-5 · effort high");
+    }
+
+    [Fact]
+    public void TheAgentRow_WithoutAFallback_HasNoFallbackLine_Spec061Req5_9()
+    {
+        var cut = RenderAgentRow(new CodingAgent.Contracts.Ui.UiRunAgent("Claude dotnet", "claude-opus-5-5", "high"));
+
+        cut.FindAll("[data-testid='run-agent-fallback']").Should().BeEmpty();
+    }
+
     /// <summary>Spec 053 req 8.2: a run recorded before agent routing has no profile; its model is shown with "—".</summary>
     [Fact]
     public void TheAgentRow_OfAnOlderRun_ShowsItsModelAndADash()
