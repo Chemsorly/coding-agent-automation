@@ -266,6 +266,26 @@ no explicit secrets.agentApiKey). Returns "true" or "".
 {{- end }}
 
 {{/*
+JSON merge patch with the operator-supplied values for the agent Secret that the secret-init hook created, for example
+{"data":{"claude-oauth-token":"<base64>"}}. It holds only keys whose value is set, never agent-api-key. Empty when the
+hook does not manage that Secret (existingSecret or secrets.agentApiKey is set) or when no value is set.
+*/}}
+{{- define "coding-agent-automation.agentCredentialsPatch" -}}
+{{- if include "coding-agent-automation.generateAgentKey" . -}}
+{{- $values := dict "otel-headers" .Values.secrets.otelHeaders "opencode-config-content" .Values.secrets.opencodeConfigContent "claude-api-key" .Values.secrets.claudeApiKey "claude-oauth-token" .Values.secrets.claudeOauthToken -}}
+{{- $data := dict -}}
+{{- range $key, $value := $values -}}
+{{- if $value -}}
+{{- $_ := set $data $key (b64enc $value) -}}
+{{- end -}}
+{{- end -}}
+{{- if $data -}}
+{{- dict "data" $data | toJson -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Spec 051 — user-token helpers.
 
 generateUserTokenKeys: no userToken.existingSecret, so the secret-init hook creates

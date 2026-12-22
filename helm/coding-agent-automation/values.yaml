@@ -127,7 +127,9 @@ secrets:
   # API key for agent authentication.
   # When empty (default), a cryptographically secure key is auto-generated on first install
   # by a pre-install/pre-upgrade hook Job and stored in the chart-managed Secret.
-  # The generated key is preserved across upgrades (the hook is a no-op when the Secret exists).
+  # The generated key is preserved across upgrades. On every install and upgrade the hook also writes the non-empty
+  # otelHeaders, opencodeConfigContent, claudeApiKey and claudeOauthToken below into that Secret; an empty one leaves
+  # the key in the Secret as it is.
   # Set explicitly to use an operator-supplied key instead of auto-generation.
   # To retrieve the auto-generated key after install:
   #   kubectl get secret <release>-coding-agent-automation -n <ns> \
