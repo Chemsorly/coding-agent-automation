@@ -411,7 +411,7 @@ The same sweep deletes triages whose last change is older than `triageRetentionD
 |----------|-------------|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP collector endpoint (e.g., `https://otlp-gateway.grafana.net/otlp`) |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | OTLP protocol: `grpc` (default) or `http/protobuf` |
-| `OTEL_EXPORTER_OTLP_HEADERS` | Authentication headers for OTLP endpoint (e.g., `Authorization=Basic xxx`) |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Authentication headers for OTLP endpoint (e.g., `Authorization=Basic xxx`). In agent pods only the worker uses it: the processes the worker starts (agent CLIs, the OpenCode server, quality gates, setup commands, git) do not get the `OTEL_*` variables. On OpenCode routes the agent's tools can still read the headers: the log-tail processes that the image's entrypoint starts keep them. |
 | `OTEL_SERVICE_NAME` | Service name for telemetry (set per process — `coding-agent-web`, `coding-agent-api`, `coding-agent-jobcontroller`, `coding-agent-scheduler`, `coding-agent-worker`). For the web service, configure via `otel.webServiceName` in `values.yaml`. For agent pods, `JobSpecBuilder` sets this to `coding-agent-worker` unconditionally. For the Pipeline API, configure via `otel.apiServiceName` (default `coding-agent-api`). The Job Controller and the Scheduler use fixed names set in their deployment templates. |
 | `OTEL_RESOURCE_ATTRIBUTES` | Additional resource attributes (e.g., `deployment.environment=production`) |
 
@@ -432,7 +432,7 @@ The same sweep deletes triages whose last change is older than `triageRetentionD
 | `OPENCODE_BASE_URL` | Override base URL for the OpenCode HTTP API (default: `http://127.0.0.1:4096`) |
 | `OPENCODE_CONFIG_CONTENT` | JSON configuration for OpenCode agents (injected as environment variable, not needed for Kiro agents) |
 | `OPENCODE_SERVER_PASSWORD` | Password for the OpenCode server. The worker generates one at startup when `OPENCODE_START_SERVER` is `true` and none is set |
-| `OPENCODE_START_SERVER` | Set to `true` in the OpenCode image: the worker starts the OpenCode server itself, after removing the agent key from its environment, with the run's project and repository secrets |
+| `OPENCODE_START_SERVER` | Set to `true` in the OpenCode image: the worker starts the OpenCode server itself, after removing the agent key and the OpenTelemetry settings from its environment, with the run's project and repository secrets |
 | `ANTHROPIC_API_KEY` | Anthropic API key for LLM access (required for OpenCode agents using Claude) |
 | `OPENAI_API_KEY` | OpenAI API key for LLM access (optional, for OpenAI-backed agents) |
 | `OPENROUTER_API_KEY` | OpenRouter API key for LLM access (optional, for OpenRouter-backed agents) |
