@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 
 namespace CodingAgent.Web.Ui;
@@ -62,10 +63,19 @@ public sealed class UiHubConnection : IUiHubConnection
                 options.Transports = HttpTransportType.WebSockets;
             })
             .WithAutomaticReconnect(new InfiniteRetryPolicy())
+            .AddJsonProtocol(UseUiJsonContext)
             .Build();
 
         _connection.Reconnected += connectionId => Reconnected?.Invoke(connectionId) ?? Task.CompletedTask;
     }
+
+    /// <summary>
+    /// Reads the hub's messages with the source-generated metadata of <see cref="UiJsonContext"/>. Without it SignalR
+    /// reads them by reflection, and the trimmed client lacks the setters that only reflection uses: the messages arrive
+    /// and their values are lost.
+    /// </summary>
+    internal static void UseUiJsonContext(JsonHubProtocolOptions options) =>
+        options.PayloadSerializerOptions.TypeInfoResolverChain.Insert(0, UiJsonContext.Default);
 
     public HubConnectionState State => _connection.State;
 

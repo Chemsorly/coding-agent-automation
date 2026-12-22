@@ -3,6 +3,7 @@
 <section class="settings-section">
     <h2>Prompts</h2>
     <p class="section-description">System prompts sent to agents during analysis and implementation phases. Customize to adjust agent behavior and output format. The acceptance criteria prompt is on the Code Review page.</p>
+    <SettingsLoadGuard Load="LoadAsync">
     <div class="provider-form">
         <div class="form-group" data-setting="@nameof(PipelineConfiguration.AnalysisPrompt)">
             <label>Analysis Prompt</label>
@@ -47,6 +48,7 @@
             <button class="btn-save" @onclick="SaveAsync">Save Prompt Settings</button>
         </div>
     </div>
+    </SettingsLoadGuard>
 </section>
 
 @code {
@@ -60,7 +62,7 @@
     private string _analysisRefinementPrompt = PipelineConfigurationDefaults.DefaultAnalysisRefinementPrompt;
     private bool _showAdvanced;
 
-    protected override async Task OnInitializedAsync()
+    private async Task LoadAsync()
     {
         var config = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
         _analysisPrompt = config.AnalysisPrompt;

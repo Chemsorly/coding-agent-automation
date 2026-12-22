@@ -2379,6 +2379,51 @@ public class RunPageReconnectTests : BunitContext
     }
 
     /// <summary>
+    /// New output keeps the log at its newest line through the followLogTail script. The log must not
+    /// get the keyboard focus: the browser scrolls a focused element into view, which moved the whole page.
+    /// </summary>
+    [Fact]
+    public async Task RunPage_NewOutput_FollowsTheLog_WithoutFocusingIt()
+    {
+        JSInterop.SetupVoid("followLogTail", _ => true).SetVoidResult();
+        var runId = Guid.NewGuid().ToString();
+        var mockHub = MakeConnectedHubMock();
+
+        Action<string, IReadOnlyList<string>>? capturedOutputHandler = null;
+        mockHub
+            .Setup(h => h.On<string, IReadOnlyList<string>>(
+                HubMethodNames.OnOutputLines, It.IsAny<Action<string, IReadOnlyList<string>>>()))
+            .Callback<string, Action<string, IReadOnlyList<string>>>((_, handler) => capturedOutputHandler = handler)
+            .Returns(Mock.Of<IDisposable>());
+
+        RegisterServices(MakeActiveSummary(runId), mockHub);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+
+        cut.WaitForAssertion(
+            () =>
+            {
+                Assert.Equal("true", cut.Find("[data-hub-subscribed]").GetAttribute("data-hub-subscribed"));
+                Assert.NotNull(capturedOutputHandler);
+            },
+            timeout: TimeSpan.FromSeconds(5));
+
+        await cut.InvokeAsync(() => capturedOutputHandler!(runId, ["line-a", "line-b"]));
+        cut.WaitForAssertion(
+            () =>
+            {
+                var text = cut.Find("pre.run-live-log").TextContent;
+                Assert.Contains("line-a", text);
+                Assert.Contains("line-b", text);
+            },
+            timeout: TimeSpan.FromSeconds(5));
+
+        Assert.Multiple(
+            () => Assert.NotEmpty(JSInterop.Invocations["followLogTail"]),
+            () => Assert.Empty(JSInterop.Invocations["Blazor._internal.domWrapper.focus"]));
+    }
+
+    /// <summary>
     /// Once a run completes (_isLive = false), raising Reconnected must not call SubscribeToRun
     /// again — there is nothing left to receive for a finished run.
     /// </summary>
