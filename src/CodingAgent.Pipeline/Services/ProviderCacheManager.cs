@@ -34,6 +34,10 @@ internal sealed class ProviderCacheManager : IAsyncDisposable
     /// <summary>Repository provider cache keyed by RepoProviderId. Reused across cycles.</summary>
     internal Dictionary<string, IRepositoryProvider> RepoProviders { get; } = new();
 
+    // The connection each cached provider was created from, to notice an edited one.
+    private readonly Dictionary<string, ProviderConfig> _issueProviderSources = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ProviderConfig> _repoProviderSources = new(StringComparer.Ordinal);
+
     internal ProviderCacheManager(IProviderFactory providerFactory, Serilog.ILogger logger)
     {
         _providerFactory = providerFactory;
@@ -49,7 +53,7 @@ internal sealed class ProviderCacheManager : IAsyncDisposable
         IReadOnlyList<ProviderConfig> issueProviderConfigs,
         CancellationToken ct)
     {
-        await ReconcileCacheAsync(IssueProviders, neededIssueProviderIds, issueProviderConfigs,
+        await ReconcileCacheAsync(IssueProviders, _issueProviderSources, neededIssueProviderIds, issueProviderConfigs,
             _providerFactory.CreateIssueProvider, "issue", ct);
 
         RebuildIssueProviderUrlPrefixes(issueProviderConfigs);
@@ -79,7 +83,7 @@ internal sealed class ProviderCacheManager : IAsyncDisposable
         HashSet<string> neededRepoProviderIds,
         IReadOnlyList<ProviderConfig> repoProviderConfigs,
         CancellationToken ct)
-        => ReconcileCacheAsync(RepoProviders, neededRepoProviderIds, repoProviderConfigs,
+        => ReconcileCacheAsync(RepoProviders, _repoProviderSources, neededRepoProviderIds, repoProviderConfigs,
             _providerFactory.CreateRepositoryProvider, "repo", ct);
 
     /// <summary>
@@ -119,22 +123,42 @@ internal sealed class ProviderCacheManager : IAsyncDisposable
     }
 
     /// <summary>
-    /// Generic cache reconciliation: evicts stale entries (disposes before removing),
-    /// creates missing entries via the factory delegate.
+    /// Generic cache reconciliation: evicts entries that are no longer needed or whose connection was edited
+    /// (disposes before removing), creates missing entries via the factory delegate.
     /// </summary>
     private async Task ReconcileCacheAsync<TProvider>(
         Dictionary<string, TProvider> cache,
+        Dictionary<string, ProviderConfig> sources,
         HashSet<string> neededIds,
         IReadOnlyList<ProviderConfig> providerConfigs,
         Func<ProviderConfig, TProvider> factory,
         string providerKindLabel,
         CancellationToken ct) where TProvider : IAsyncDisposable
     {
-        await EvictStaleProvidersAsync(cache, neededIds, providerKindLabel);
-        await CreateMissingProvidersAsync(cache, neededIds, providerConfigs, factory, providerKindLabel, ct);
+        var unchangedIds = neededIds.Where(id => !HasChanged(id, sources, providerConfigs)).ToHashSet();
+        await EvictStaleProvidersAsync(cache, unchangedIds, providerKindLabel);
+        await CreateMissingProvidersAsync(cache, sources, neededIds, providerConfigs, factory, providerKindLabel, ct);
     }
 
-    /// <summary>Disposes and removes all cache entries whose IDs are no longer needed.</summary>
+    /// <summary>
+    /// Whether the connection was edited after its provider was created. A provider without a known source, or whose
+    /// connection is gone, counts as unchanged.
+    /// </summary>
+    private static bool HasChanged(
+        string id, Dictionary<string, ProviderConfig> sources, IReadOnlyList<ProviderConfig> providerConfigs) =>
+        sources.TryGetValue(id, out var source)
+        && providerConfigs.TryGetProviderConfig(id) is { } current
+        && !HasSameSettings(source, current);
+
+    private static bool HasSameSettings(ProviderConfig a, ProviderConfig b) =>
+        string.Equals(a.ProviderType, b.ProviderType, StringComparison.OrdinalIgnoreCase)
+        && a.Settings.Count == b.Settings.Count
+        && a.Settings.All(s => b.Settings.TryGetValue(s.Key, out var value) && string.Equals(value, s.Value, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Disposes and removes all cache entries whose IDs are not in <paramref name="neededIds"/> (no longer needed, or
+    /// edited).
+    /// </summary>
     private async Task EvictStaleProvidersAsync<TProvider>(
         Dictionary<string, TProvider> cache,
         HashSet<string> neededIds,
@@ -155,6 +179,7 @@ internal sealed class ProviderCacheManager : IAsyncDisposable
     /// <summary>Creates providers for all needed IDs not already in the cache.</summary>
     private Task CreateMissingProvidersAsync<TProvider>(
         Dictionary<string, TProvider> cache,
+        Dictionary<string, ProviderConfig> sources,
         HashSet<string> neededIds,
         IReadOnlyList<ProviderConfig> providerConfigs,
         Func<ProviderConfig, TProvider> factory,
@@ -173,6 +198,7 @@ internal sealed class ProviderCacheManager : IAsyncDisposable
                     try
                     {
                         cache[neededId] = factory(config);
+                        sources[neededId] = config;
                     }
                     catch (Exception ex)
                     {

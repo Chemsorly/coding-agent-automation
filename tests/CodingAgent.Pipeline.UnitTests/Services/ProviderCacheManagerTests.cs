@@ -168,4 +168,59 @@ public sealed class ProviderCacheManagerTests
         manager.IssueProviderUrlPrefixes[ProviderId]
             .Should().Be("https://github.com/acme/second/issues/");
     }
+
+    [Fact]
+    public async Task ReconcileIssueProvidersAsync_EditedConnection_ReplacesTheProvider()
+    {
+        var (manager, _) = CreateManager();
+        await manager.ReconcileIssueProvidersAsync(Needed(ProviderId), [Config(repo: "first")], CancellationToken.None);
+        var before = manager.IssueProviders[ProviderId];
+
+        await manager.ReconcileIssueProvidersAsync(Needed(ProviderId), [Config(repo: "second")], CancellationToken.None);
+
+        manager.IssueProviders[ProviderId].Should().NotBeSameAs(before);
+        Mock.Get(before).Verify(p => p.DisposeAsync(), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReconcileIssueProvidersAsync_SameSettingsInANewObject_KeepsTheProvider()
+    {
+        var (manager, factory) = CreateManager();
+
+        await manager.ReconcileIssueProvidersAsync(Needed(ProviderId), [Config()], CancellationToken.None);
+        await manager.ReconcileIssueProvidersAsync(Needed(ProviderId), [Config()], CancellationToken.None);
+
+        factory.Verify(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReconcileRepoProvidersAsync_ReplacedToken_ReplacesTheProvider()
+    {
+        var factory = new Mock<IProviderFactory>();
+        factory
+            .Setup(f => f.CreateRepositoryProvider(It.IsAny<ProviderConfig>()))
+            .Returns(() => new Mock<IRepositoryProvider>().Object);
+        var manager = new ProviderCacheManager(factory.Object, Serilog.Core.Logger.None);
+
+        await manager.ReconcileRepoProvidersAsync(
+            Needed(ProviderId), [GitLabRepoConfig("first-token")], CancellationToken.None);
+        await manager.ReconcileRepoProvidersAsync(
+            Needed(ProviderId), [GitLabRepoConfig("second-token")], CancellationToken.None);
+
+        factory.Verify(f => f.CreateRepositoryProvider(It.IsAny<ProviderConfig>()), Times.Exactly(2));
+    }
+
+    private static ProviderConfig GitLabRepoConfig(string accessToken) => new()
+    {
+        Id = ProviderId,
+        DisplayName = "GitLab repository",
+        Kind = ProviderKind.Repository,
+        ProviderType = ProviderTypes.GitLab,
+        Settings = new Dictionary<string, string>
+        {
+            [ProviderSettingKeys.ApiUrl] = "https://gitlab.com",
+            [ProviderSettingKeys.ProjectId] = "42",
+            [ProviderSettingKeys.AccessToken] = accessToken,
+        },
+    };
 }

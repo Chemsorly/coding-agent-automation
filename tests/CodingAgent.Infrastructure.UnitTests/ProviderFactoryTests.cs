@@ -179,4 +179,33 @@ public class ProviderFactoryTests
         act.Should().Throw<NotSupportedException>()
             .WithMessage("*Agent providers are created inside agent pods*");
     }
+
+    [Fact]
+    public void GetOrCreateAuthService_ReplacedPrivateKey_ReturnsANewService()
+    {
+        var factory = new ProviderFactory(new Mock<IPipelineConfigStore>().Object);
+        var original = GitHubAppConfig(GenerateValidPrivateKeyBase64());
+        var edited = GitHubAppConfig(GenerateValidPrivateKeyBase64());
+
+        var first = factory.GetOrCreateAuthService(original);
+        var second = factory.GetOrCreateAuthService(edited);
+        var third = factory.GetOrCreateAuthService(original);
+
+        second.Should().NotBeSameAs(first);
+        third.Should().BeSameAs(first);
+    }
+
+    private static ProviderConfig GitHubAppConfig(string privateKeyBase64) => new()
+    {
+        Kind = ProviderKind.Issue,
+        ProviderType = ProviderTypes.GitHub,
+        DisplayName = "GitHub App connection",
+        Settings = new Dictionary<string, string>
+        {
+            [ProviderSettingKeys.ApiUrl] = "https://api.github.com",
+            [ProviderSettingKeys.ClientId] = "Iv1.replacedkey",
+            [ProviderSettingKeys.InstallationId] = "22222",
+            [ProviderSettingKeys.PrivateKeyBase64] = privateKeyBase64
+        }
+    };
 }
