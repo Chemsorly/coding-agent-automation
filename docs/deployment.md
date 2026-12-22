@@ -30,6 +30,16 @@ echo "AGENT_API_KEY=$(openssl rand -hex 32)" > .env
 
 The dispatcher derives each agent Job's own key, `HMAC-SHA256(master key, job name)`, and hands it to the pod through a per-Job Secret (`caa-key-{job name}`); the job name is the agent's `AGENT_ID`, and agent pods never receive the master key. A key is valid only for its own agent ID, so one pod cannot act as another pod or as the operator. A single key cannot be revoked: after a leak, rotate the master key.
 
+### Agent Secret
+
+The Secret `<release>-coding-agent-automation` holds the master key (`agent-api-key`) and the optional values `secrets.claudeOauthToken`, `secrets.claudeApiKey`, `secrets.opencodeConfigContent` and `secrets.otelHeaders`. When neither `secrets.agentApiKey` nor `existingSecret` is set, the secret-init hook manages it:
+
+- The hook generates `agent-api-key` once and never changes it.
+- Every install, upgrade and Argo CD sync writes each of the four values that is set in Helm into the Secret and replaces what is there. An empty value leaves the key in the Secret as it is, so a key you patched in by hand stays. `helm rollback` does not run the hook.
+- To remove a credential, empty the Helm value and delete the key, for example `kubectl patch secret <release>-coding-agent-automation -n <ns> --type json -p '[{"op":"remove","path":"/data/claude-oauth-token"}]'`.
+- Agent pods read the values when they start: the next run or chat uses a new one, running pods keep the old one. The web, API, Job Controller and Scheduler pods use only the `secrets.otelHeaders` value, and a change of it does not restart them: run `kubectl rollout restart deployment -n <ns> -l app.kubernetes.io/name=coding-agent-automation,app.kubernetes.io/instance=<release>`.
+- A credential that was paused because its login was rejected stays paused until someone resumes it (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)).
+
 ### User Token Secret
 
 The web host signs short-lived user tokens that the Pipeline API checks on its UI surface (`/api/ui/**`, see [Authentication](authentication.md)). The key comes from the `<release>-coding-agent-automation-web-user-token` Secret, key `signing-key`, mounted as `UserToken__SigningKey` into the web and API pods only. The Secret also holds `data-protection-key`, mounted as `DataProtection__Key` into the web pods only: the one key that encrypts the login cookie and antiforgery tokens on every web replica. The web host keeps no key ring in Redis or on disk.
@@ -62,6 +72,8 @@ For Kubernetes deployments, a Helm chart is provided at `helm/coding-agent-autom
 - Redis, unless the Pipeline API runs with one replica (the web UI never needs Redis)
 
 ### Install
+
+> **Upgrading to the release that writes changed agent credentials:** on an install without `secrets.agentApiKey` and `existingSecret`, the upgrade writes the non-empty `secrets.claudeOauthToken`, `secrets.claudeApiKey`, `secrets.opencodeConfigContent` and `secrets.otelHeaders` from your values into the agent Secret. Earlier releases ignored them after the first install. If you patched a newer value into the Secret by hand, update or empty the Helm value before you upgrade, or the old value comes back. See [Agent Secret](#agent-secret).
 
 > **Upgrading to the release with notifications (Spec 059):** nothing is sent until a destination exists. Global destinations are Helm values (`notifications.destinations`, each with a Secret that holds the webhook URL; see [Key values.yaml Settings](#key-valuesyaml-settings)); project admins add their own on the project page → Notifications. Set `web.publicUrl` to the cockpit's public address so messages link to the run, the triage and the credentials page; without it they link only to the issue and the pull request. With a destination set, the API pods connect out to `discord.com` or `*.api.powerplatform.com`: allow that where egress from the API pods is restricted. Config exports now carry the global template overrides (`notificationTemplates`) and the project destinations with their webhook URLs, so keep exports private; an older bundle imports with the built-in templates. While replicas roll, a change recorded by an old API replica sends nothing. No database migration: the last delivery of each destination is one row in the existing key-value store. See [Notifications](notifications.md).
 
@@ -151,10 +163,10 @@ The chart deploys:
 | `secrets.agentApiKey` | HMAC master key for agent auth |
 | `secrets.statusApiKey` | Read-only key for `GET /status/summary` (external dashboards); at least 32 characters; leave empty (default) to disable the endpoint. Needs `secrets.agentApiKey` to be set too, or the render fails; with `existingSecret`, put the key into that Secret as `status-api-key` instead. |
 | `userToken.existingSecret` | Existing Secret with `signing-key` and `data-protection-key` (default: empty — the secret-init hook creates `<release>-coding-agent-automation-web-user-token`). See [User Token Secret](#user-token-secret). |
-| `secrets.otelHeaders` | OTLP auth headers |
-| `secrets.opencodeConfigContent` | OpenCode config JSON for opencode agents (Secret key `opencode-config-content`; passed to the pod as `OPENCODE_CONFIG_CONTENT`, which the image's entrypoint writes to `~/.config/opencode/opencode.json`). The image runs OpenCode 2, which accepts the v1 shape as well as its native one. The models it defines under `provider.<id>.models` are what OpenCode route rows offer after Update models ([Model Lists](agent-routing.md#model-lists)). |
-| `secrets.claudeApiKey` | Anthropic API key for claude agents (Secret key `claude-api-key`; optional) |
-| `secrets.claudeOauthToken` | Subscription token from `claude setup-token` for claude agents (Secret key `claude-oauth-token`; optional, one-year lifetime) |
+| `secrets.otelHeaders` | OTLP auth headers See [Agent Secret](#agent-secret). |
+| `secrets.opencodeConfigContent` | OpenCode config JSON for opencode agents (Secret key `opencode-config-content`; passed to the pod as `OPENCODE_CONFIG_CONTENT`, which the image's entrypoint writes to `~/.config/opencode/opencode.json`). The image runs OpenCode 2, which accepts the v1 shape as well as its native one. The models it defines under `provider.<id>.models` are what OpenCode route rows offer after Update models ([Model Lists](agent-routing.md#model-lists)). See [Agent Secret](#agent-secret). |
+| `secrets.claudeApiKey` | Anthropic API key for claude agents (Secret key `claude-api-key`; optional) See [Agent Secret](#agent-secret). |
+| `secrets.claudeOauthToken` | Subscription token from `claude setup-token` for claude agents (Secret key `claude-oauth-token`; optional, one-year lifetime) See [Agent Secret](#agent-secret). |
 | `secrets.annotations` | Extra annotations on the agent Secret the chart renders when `secrets.agentApiKey` is set (default: `{}`). `helm.sh/resource-policy: keep` is always set; Argo CD ignores it, so an Argo CD install that may later drop `agentApiKey` can add `argocd.argoproj.io/sync-options: Prune=false` here, or the prune deletes the Secret with its manually added keys. The Secret the secret-init hook creates and an `existingSecret` get no annotations from the chart. |
 | `existingSecret` | Use a pre-existing K8s Secret instead of chart-managed one. Optional keys `opencode-config-content`, `claude-api-key`, `claude-oauth-token` and `status-api-key` are read from it too (e.g. synced by external-secrets). |
 | `auth.admin.enabled` / `auth.admin.existingSecret` | Local `admin` login (default: enabled). The admin password comes from `<release>-coding-agent-automation-admin`, generated by the secret-init hook, or from an existing Secret. See [Authentication](authentication.md). |

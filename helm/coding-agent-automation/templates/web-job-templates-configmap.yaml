@@ -5,6 +5,12 @@ metadata:
   labels:
     {{- include "coding-agent-automation.labels" . | nindent 4 }}
     app.kubernetes.io/component: shared-config
+  {{- with include "coding-agent-automation.agentCredentialsPatch" . }}
+  annotations:
+    # Argo CD does not compare hooks: without this checksum, a change of only the credentials that the secret-init
+    # hook writes would leave the app Synced, and automated sync would never run the hook.
+    checksum/agent-credentials: {{ sha256sum . }}
+  {{- end }}
 data:
   job-templates.yaml: |
     {{- if not .Values.jobTemplates }}
