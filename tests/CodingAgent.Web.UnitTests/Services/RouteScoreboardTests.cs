@@ -247,6 +247,25 @@ public class RouteScoreboardTests
     }
 
     [Fact]
+    public void Build_Cost_RunWithoutABreakdown_KeepsTheEstimateMark()
+    {
+        var started = RouteScoreboard.CostReliableSince.AddDays(1);
+
+        var runs = new[]
+        {
+            Run(startedAt: started, totalCost: 1m,
+                phases: Phases(("codegen", 600, "opus", AgentBillingModes.Subscription))),
+            // A run that died: it has a cost but no phase breakdown, so its billing mode is unknown.
+            Run(startedAt: started, totalCost: 3m),
+        };
+
+        var cost = RouteScoreboard.Build(runs).Single().Rows.Single().Cost;
+
+        cost.IsEstimate.Should().BeTrue("a run with an unknown billing mode does not decide");
+        cost.AveragePerRun.Should().Be(2m);
+    }
+
+    [Fact]
     public void Build_LightTimeShare_CountsPhasesWhoseModelDiffersFromRunModel()
     {
         // Two runs on the same route, each with its own light phase, so the share comes from summing both.
