@@ -46,8 +46,8 @@ Pipeline runs carry project metadata for filtering:
 |-------|--------|-------------|
 | `ProjectId` | `PipelineRun.ProjectId` | Project GUID (set at dispatch) |
 | `ProjectName` | `PipelineRun.ProjectName` | Human-readable name |
-| OpenTelemetry tag | `pipeline.project_id` | On all trace spans |
-| OpenTelemetry tag | `pipeline.project_name` | On all trace spans |
+| OpenTelemetry tag | `pipeline.project_id` | On the root span of a pipeline run (`ExecutePipeline`), on `CreatePullRequest` and on the spans that most steps start (for example `AnalyzeIssue`, `RunQualityGates`). Not on the `Step …` wrapper spans, on nested spans such as `QualityGate.Tests` and `WaitForCi`, or on consolidation runs |
+| OpenTelemetry tag | `pipeline.project_name` | On the same spans as `pipeline.project_id` |
 | Metric dimension | `pipeline.project_name` | On `pipeline.run.outcomes` only, next to `run_type`, `outcome`, `failure_reason`, `provider` and `model`. The token and cost counters (`pipeline.run.tokens`, `pipeline.run.cost_usd`) are tagged by `run_type`, `phase`, `provider` and `model`, and no metric has `pipeline.project_id` |
 
 ## Data Flow (Mono-Repo)

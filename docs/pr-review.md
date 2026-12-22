@@ -114,7 +114,7 @@ Status values: `compliant`, `non_compliant`, `not_applicable`.
 
 ### PR Body Rendering
 
-The compliance report appears in the PR body (implementation runs) or in the review body (PR review runs) as:
+The compliance report appears in the PR body (implementation runs) as below, and in the review body (PR review runs) with the same table under the heading `### 📋 Acceptance Criteria Compliance`:
 
 ```
 ## Acceptance Criteria Compliance
@@ -145,7 +145,7 @@ The Kiro CLI, OpenCode and Claude Code providers all support parallel execution.
 
 All review agents unconditionally run in isolated sessions (`UseResume = false`) with no shared context from the code generation phase. This prevents self-attribution bias — a phenomenon where models evaluate their own output as more correct.
 
-A fix round for [CRITICAL] findings resumes the code generation session, as it may need the implementation's reasoning. A fix round with only [WARNING] findings runs in a fresh session: it fixes quick wins and marks the rest with a `NOTE [WARNING]` comment, which refactoring scans pick up.
+A fix round for [CRITICAL] findings resumes the code generation session, as it may need the implementation's reasoning. A fix round with only [WARNING] findings runs in a fresh session: it fixes quick wins and marks the rest with a `NOTE [WARNING]` comment, which refactoring scans pick up. In the review of fixes before the PR it leaves the rest unmarked.
 
 ### Output Isolation
 
@@ -153,7 +153,7 @@ Each agent writes findings to a separate file: `.agent/review-findings-{agent-na
 
 ### Failure Isolation
 
-Individual agent failures are contained — if one agent crashes or times out, the remaining agents continue executing. Failed agents are logged and their findings are omitted from the review. When every agent fails, no review is posted and the run ends Failed with agent:error on the pull request. An implementation run in the same situation logs a warning and continues to its quality gates. The same applies when the review cannot be posted to the pull request after its fallbacks (body only, Comment instead of Request changes).
+Individual agent failures are contained — if one agent crashes or times out, the remaining agents continue executing. Failed agents are logged and their findings are omitted from the review. When every agent fails, no review is posted and the run ends Failed with `agent:error` on the pull request. The same happens when the review cannot be posted after its fallbacks (body only, Comment instead of Request changes). An implementation run whose agents all fail logs a warning and continues to its quality gates.
 
 ## Reviewer Configurations
 
@@ -191,7 +191,7 @@ When no custom reviewers are configured, the system uses two built-in configurat
 **.NET Reviewers** applies to repositories labelled `dotnet`:
 - **DotNetSpecialist** — .NET-specific patterns, performance, API usage
 
-Reset to defaults via Settings → Quality → Reviewer Configs → "Reset collection to defaults" (asks for confirmation). Saved reviewer prompts do not change on upgrade; "Reset collection to defaults" picks up new defaults.
+Reset to defaults via Settings → Quality → Reviewers → "Reset collection to defaults" (asks for confirmation). Saved reviewer prompts do not change on upgrade; "Reset collection to defaults" picks up new defaults.
 
 ### Project Review
 

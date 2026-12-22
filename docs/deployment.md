@@ -28,7 +28,7 @@ The Scheduler, the Job Controller and the agents authenticate to the Pipeline AP
 echo "AGENT_API_KEY=$(openssl rand -hex 32)" > .env
 ```
 
-The dispatcher derives each agent Job's own key, `HMAC-SHA256(master key, job name)`, and hands it to the pod through a per-Job Secret (`caa-key-{job name}`); the job name is the agent's `AGENT_ID`, and agent pods never receive the master key. This enables per-agent revocation without rotating the master key.
+The dispatcher derives each agent Job's own key, `HMAC-SHA256(master key, job name)`, and hands it to the pod through a per-Job Secret (`caa-key-{job name}`); the job name is the agent's `AGENT_ID`, and agent pods never receive the master key. A key is valid only for its own agent ID, so one pod cannot act as another pod or as the operator. A single key cannot be revoked: after a leak, rotate the master key.
 
 ### User Token Secret
 
@@ -42,11 +42,11 @@ The web host signs short-lived user tokens that the Pipeline API checks on its U
 
 ### Token Vending
 
-The Pipeline API generates short-lived GitHub installation tokens for agents on demand. Private keys never leave the API container — agents receive time-limited tokens for API calls.
+The Pipeline API generates short-lived GitHub installation tokens for agents on demand. GitHub App private keys are kept by the Pipeline API and read by the Scheduler, which needs them to poll the trackers; agents never receive them, only time-limited tokens for API calls.
 
 ### Per-Process Environment Variables
 
-Secrets and environment variables injected for a pipeline run (via setup steps or project secrets) are scoped to the **child agent process only**. They are set on `ProcessStartInfo.Environment` before the process launches and do not affect the agent host process, any other running agent, or any subsequently spawned processes outside that child. This means there is no risk of secret leakage between concurrent runs or into the agent host's own environment. On OpenCode routes the secrets go to the OpenCode server process, which the worker starts once per pod with the run's secrets; OpenCode chats get none.
+Secrets injected for a pipeline run (the project's and the repository's) are scoped to the **setup step processes and the child agent process**. They are set on `ProcessStartInfo.Environment` before each of these processes launches and do not affect the agent host process, any other running agent, or any other process the host starts. This means there is no risk of secret leakage between concurrent runs or into the agent host's own environment. On OpenCode routes the secrets go to the OpenCode server process, which the worker starts once per pod with the run's secrets; OpenCode chats get none.
 
 ---
 
@@ -69,7 +69,7 @@ For Kubernetes deployments, a Helm chart is provided at `helm/coding-agent-autom
 > - **Claude auth mode.** `auto` is gone. At startup every Claude Code profile with `auto` (or no or an unknown mode) is set to `subscription` and the change is logged (`Claude auth mode conversion`). Check that the agent Secret has `claude-oauth-token` (`secrets.claudeOauthToken`), or switch the profile to `apiKey` in Settings → Agents → Profiles. A deployment that ran `auto` with only an API key pauses the "Claude subscription" credential on the first Claude run instead of using the key; switch those profiles to `apiKey`. A config import converts the same way.
 > - **No enabled flag.** Agent profiles have no Enabled switch any more; a disabled profile is enabled again by the upgrade (routes may name it). To stop work on a tool, pause its credential.
 > - **Routing at dispatch.** The route is resolved when queued work is dispatched, not when it is created: a routing change applies to queued work at its next dispatch, and work is never refused for having no route — it waits, with the reason on the Work page. `POST /api/work-items` no longer answers `422`.
-> - **Credential pauses.** When an agent reports a used-up quota or a rejected login, the credential is paused, the run ends without a draft PR and the work is queued again. Global operators pause and resume credentials from the banner on Work and Fleet, the Credentials card on Fleet, or Settings → Agents → Credentials. A full Kiro PVC pool now makes only Kiro work wait instead of ending the Scheduler's dispatch cycle.
+> - **Credential pauses.** When an agent reports a used-up quota or a rejected login, the credential is paused, the run ends without a draft PR and the work is queued again. Global operators pause and resume credentials from the banner on Work and Fleet or the Credentials card on Fleet, and global admins also in Settings → Agents → Credentials. A full Kiro PVC pool now makes only Kiro work wait instead of ending the Scheduler's dispatch cycle.
 > - **While replicas roll** (minutes): an old Scheduler stops all not-yet-routed work for a cycle on the first new-style hold and fails to read the run history while it contains a requeued run; an old API replica can still answer `422` and dispatch held work without a pause check; an open browser tab of the old web app shows every profile as disabled until it reloads (the new-version banner offers the reload). Old agents send no provider failure, so their runs fail as before.
 >
 > No chart change is needed; the migration `AddWorkItemHolds` adds four nullable columns to `WorkItems`.
@@ -149,14 +149,14 @@ The chart deploys:
 | `api.replicas` | Number of Pipeline API replicas (default: `2`). Values > 1 require `signalr.redis.connectionString` to be set — the chart fails at render time otherwise, since without Redis in-memory state cannot be shared across replicas. |
 | `jobTemplates[]` | List of K8s Job templates defining pod specs per label set. Each entry controls which image, resources, securityContext, initContainers, and `maxConcurrent` to use when dispatching work-item pods. `maxConcurrent` is the infrastructure ceiling for the template's agent pods, chats included (0 or no value = no limit). See [Agent Capacity Limits](#agent-capacity-limits). |
 | `secrets.agentApiKey` | HMAC master key for agent auth |
-| `secrets.statusApiKey` | Read-only key for `GET /status/summary` (external dashboards); at least 32 characters; leave empty (default) to disable the endpoint |
+| `secrets.statusApiKey` | Read-only key for `GET /status/summary` (external dashboards); at least 32 characters; leave empty (default) to disable the endpoint. Needs `secrets.agentApiKey` to be set too, or the render fails; with `existingSecret`, put the key into that Secret as `status-api-key` instead. |
 | `userToken.existingSecret` | Existing Secret with `signing-key` and `data-protection-key` (default: empty — the secret-init hook creates `<release>-coding-agent-automation-web-user-token`). See [User Token Secret](#user-token-secret). |
 | `secrets.otelHeaders` | OTLP auth headers |
 | `secrets.opencodeConfigContent` | OpenCode config JSON for opencode agents (Secret key `opencode-config-content`; passed to the pod as `OPENCODE_CONFIG_CONTENT`, which the image's entrypoint writes to `~/.config/opencode/opencode.json`). The image runs OpenCode 2, which accepts the v1 shape as well as its native one. The models it defines under `provider.<id>.models` are what OpenCode route rows offer after Update models ([Model Lists](agent-routing.md#model-lists)). |
 | `secrets.claudeApiKey` | Anthropic API key for claude agents (Secret key `claude-api-key`; optional) |
 | `secrets.claudeOauthToken` | Subscription token from `claude setup-token` for claude agents (Secret key `claude-oauth-token`; optional, one-year lifetime) |
 | `secrets.annotations` | Extra annotations on the agent Secret the chart renders when `secrets.agentApiKey` is set (default: `{}`). `helm.sh/resource-policy: keep` is always set; Argo CD ignores it, so an Argo CD install that may later drop `agentApiKey` can add `argocd.argoproj.io/sync-options: Prune=false` here, or the prune deletes the Secret with its manually added keys. The Secret the secret-init hook creates and an `existingSecret` get no annotations from the chart. |
-| `existingSecret` | Use a pre-existing K8s Secret instead of chart-managed one. Optional keys `opencode-config-content`, `claude-api-key` and `claude-oauth-token` are read from it too (e.g. synced by external-secrets). |
+| `existingSecret` | Use a pre-existing K8s Secret instead of chart-managed one. Optional keys `opencode-config-content`, `claude-api-key`, `claude-oauth-token` and `status-api-key` are read from it too (e.g. synced by external-secrets). |
 | `auth.admin.enabled` / `auth.admin.existingSecret` | Local `admin` login (default: enabled). The admin password comes from `<release>-coding-agent-automation-admin`, generated by the secret-init hook, or from an existing Secret. See [Authentication](authentication.md). |
 | `auth.oidc.*` | The OIDC identity provider: `enabled`, `name`, `issuer`, `clientId`, `clientSecret.existingSecret`/`key`, `scopes`, `usernameClaim`, `groupsClaim`. See [Authentication](authentication.md). |
 | `auth.rbac.defaultRole` / `auth.rbac.bindings` | Roles (`readonly`, `operator`, `admin`) bound to OIDC groups or users, globally or per project. See [Authentication](authentication.md#roles). |
@@ -170,7 +170,7 @@ The chart deploys:
 | `database.host` | PostgreSQL hostname (required) |
 | `database.port` | PostgreSQL port (default: `5432`) |
 | `database.auth.existingSecret` | K8s Secret containing database credentials (keys: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`) |
-| `database.migrateOnStartup` | Apply EF Core migrations on Pipeline API startup (default: `true`). Set `false` only for blue/green deployments where you apply migrations manually via `kubectl exec` into the API pod before cutover. |
+| `database.migrateOnStartup` | Apply EF Core migrations on Pipeline API startup (default: `true`). With `false` the API refuses to start while migrations are pending. The API image has no migration tool, so to apply them, upgrade once with `true`. |
 | `database.sslMode` | Npgsql SSL mode: `Disable`, `Prefer`, `Require`, `VerifyCA`, `VerifyFull`. Defaults to `Require` in production if not set. Use `Disable` for in-cluster Postgres without TLS. |
 | `workDistribution.dispatch.rateLimitPerSecond` | Max dispatches per second (default: `10`) |
 | `workDistribution.dispatch.chatJobMaxDurationSeconds` | Max lifetime (seconds) of a **chat session** K8s Job pod (default: `7200`). Sets `activeDeadlineSeconds` on chat pods only. Work-item agent jobs and consolidation jobs derive their deadline from `PipelineConfiguration.AgentTimeout` (per-project overridable, default 30 min). |
@@ -281,7 +281,7 @@ A blocked connection leaves no signal of ours: it shows as an MCP or tool error 
 
 ### Leader Election Without Kubernetes
 
-When the Kubernetes client is unavailable (e.g., local `dotnet run`), `ILeaderElectionService` logs a warning and remains non-leader for the lifetime of the process. `PipelineLoopService` null-checks the leader gate: when the gate is `null`, the loop runs unconditionally — no leader gate needed for single-instance local dev.
+When the Kubernetes client is unavailable (e.g., local `dotnet run` without a kubeconfig), `LeaderElectionService` logs a warning and remains non-leader for the lifetime of the process, so a local Scheduler runs none of its leader-only services, the pipeline loop included. With a kubeconfig, the Scheduler takes its Lease in that cluster and runs them. Only a host without a registered `ILeaderElectionService` (the E2E test Scheduler) runs the loop without a leader gate.
 
 > **Note on Redis and multi-replica API:** When Redis is configured (`signalr.redis.connectionString` is set), `AgentRegistryService` and `OrchestratorRunService` switch to distributed Redis-backed implementations (`DistributedAgentRegistryService` / `DistributedRunService`). This enables safe agent selection and run tracking across multiple API replicas. The in-process implementations are used only when Redis is absent (local dev or single-replica deployments).
 >
@@ -292,7 +292,7 @@ When the Kubernetes client is unavailable (e.g., local `dotnet run`), `ILeaderEl
 ### Graceful Shutdown
 
 The chart supports zero-downtime rolling updates:
-- The web host uses `web.env.readinessDrainDelaySeconds` (default: 15s, range: 0–120) to stop accepting traffic before terminating
+- The web host and the Pipeline API stop accepting traffic before terminating: `web.env.readinessDrainDelaySeconds` and `api.env.readinessDrainDelaySeconds` (default: 15s each, range: 0–120)
 - Let in-flight agent Jobs finish before upgrading — no drain hook exists
 
 ### Leader Election
@@ -326,10 +326,14 @@ Two independent leases are used — one per relevant process (the Pipeline API a
 |---------|---------------------|--------------------------|
 | `PipelineLoopService` | Polls the trackers and queues eligible issues, PRs, epics and triages as Pending work items (`POST /api/work-items`) | Pauses (leader gate blocks loop entry) |
 | `OrphanedLabelRecoveryService` | Sweeps for issues with stale `agent:in-progress` labels | Waits |
-| `HousekeepingService` | Manages `agent:done` PRs, branch updates, and stale branch cleanup | Waits |
+| `HousekeepingService` | Manages open agent PRs (branch updates, conflict rework) and stale branch cleanup | Waits |
 | `WorkItemCountsService` | Emits work-item count metrics and the agent capacity gauges to `CodingAgent.WorkDistribution` | Waits |
 | `WorkItemDispatchLoop` | Dispatches Pending work items through `POST /api/work-items/{id}/dispatch`, in the order of the `dispatchOrder` setting (see [Pipeline Orchestration — Dispatch Priority](pipeline-orchestration.md#dispatch-priority)) | Waits |
 | `RetentionSweepSchedulerService` | Triggers the hourly retention sweep in the Pipeline API | Waits |
+| `LoopWatchdogService` | Every 5 seconds starts, stops or resumes the pipeline loop to match what Start, Stop and Resume saved, and reports the loop status to the Pipeline API | Waits |
+| `AutoConsolidationService` | Every 15 minutes starts the consolidation runs whose automatic threshold is reached (see [Feedback & Consolidation](feedback-and-consolidation.md)) | Waits |
+| `FeedbackCommentRelayService` | Every 60 seconds posts feedback comments that were not delivered when their run ended | Waits |
+| `AgentRegistryCleanupService`, `RunServiceCleanupService` | Remove expired agents and runs from the Redis sets (only with Redis) | Wait |
 
 #### Configuration
 
@@ -349,7 +353,7 @@ Helm sets the lease name via `jobController.leaderElection.dispatchLeaseName` (J
 
 #### RBAC Requirements
 
-The Helm chart creates ServiceAccounts and ClusterRoleBindings (or RoleBindings) automatically for each process.
+The Helm chart creates a ServiceAccount for each process, and a namespaced Role with its RoleBinding for the Pipeline API, the Job Controller and the Scheduler. It creates no ClusterRole.
 
 **Web host** (`CodingAgent.Web`): no Role, and `automountServiceAccountToken: false`. The internet-facing pod makes no Kubernetes API calls — `ChatJobDispatcher` and work-item Job creation both run in the Pipeline API.
 
@@ -408,11 +412,11 @@ The Scheduler only needs leader-election Lease access; it reaches everything els
 
 All deployments expose `/healthz` (liveness) and `/readyz` (readiness) endpoints on port 8080. No authentication required. Liveness does not check dependencies; a Redis or database outage takes the API out of rotation through /readyz without restarting it.
 
-> **Note:** The Scheduler Dockerfile uses `/health` in its `HEALTHCHECK` instruction rather than `/healthz`. Both paths return the same response — the difference only affects the Docker-level health check, not Kubernetes probes (which read from `values.yaml`).
+> **Note:** The Scheduler Dockerfile uses `/health` in its `HEALTHCHECK` instruction rather than `/healthz`. Both paths return the same response — the difference only affects the Docker-level health check, not the Kubernetes probes, for which the chart's Scheduler template uses `/healthz` and `/readyz`.
 
 | Process | `/healthz` behavior | `/readyz` behavior |
 |---------|--------------------|--------------------|
-| Pipeline API | `200 ok` | `503` when DB is unreachable or Redis backplane is configured and disconnected |
+| Pipeline API | `200 ok` | `503` during graceful drain (`readinessDrainDelaySeconds` window), when DB is unreachable, or when Redis backplane is configured and disconnected |
 | Web | `200 ok` | `503` during graceful drain (`readinessDrainDelaySeconds` window); the web host has no database to check |
 | Job Controller | `200 ok` | `200 ok` (non-leader is considered ready; availability is controlled by leader election) |
 | Scheduler | `200 ok` | `200 ok` (same rationale as Job Controller) |
@@ -477,7 +481,7 @@ kubectl delete pod kiro-auth-1 -n coding-agent
 |---------|-------|-----|
 | Job pod fails immediately with auth error | PVC has no tokens or tokens expired | Re-run auth pod workflow |
 | Job pod hangs during CLI startup | Token refresh failing (network/IdP issue) | Check pod logs, verify IdP connectivity |
-| The Pipeline API logs "no PVC available for WorkItem …" | All PVCs claimed by running Jobs | Wait for Jobs to complete, or add more PVCs to the pool |
+| Queued Kiro work waits with "No Kiro credential is free" on the Work page; the Pipeline API logs "no PVC available for kiro agent selector …" | All PVCs claimed by running Jobs | Wait for Jobs to complete, or add more PVCs to the pool |
 | Auth pod can't mount PVC | PVC bound to a different node | Ensure nodeSelector matches the PV's node affinity |
 
 ---

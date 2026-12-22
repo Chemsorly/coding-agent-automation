@@ -28,12 +28,12 @@ flowchart LR
 0. **Set up your connections** — Connect your issue tracker, repository and optionally CI and a brain repository, then bind them in a pipeline job template
 1. **Pick an issue** — Dispatch an issue from the web UI, or label it `agent:next` and let the pipeline loop pick it up
 2. **Analysis** — The agent reads the issue and its linked issues, explores the codebase and writes an analysis, which a second agent critiques
-3. **Confidence gate** — Unclear issues go back with `agent:needs-refinement`; issues that need no code change close as `agent:wont-do`
+3. **Confidence gate** — Unclear issues go back with `agent:needs-refinement`; issues that need no code change get `agent:wont-do`, with the reason as a comment
 4. **Implementation** — The agent implements the change, guided by the analysis
 5. **Code review** — Review agents (correctness, security, acceptance criteria, plus per-stack reviewers) run in parallel; the agent fixes critical findings
 6. **Quality gates** — Build, tests and optionally external CI; on failure the agent gets the errors and retries (configurable max retries)
 7. **Pull request** — On success a PR with a generated description, linked to the issue; when retries run out, a draft PR
-8. **Reflection** — The agent writes what it learned to the brain repository for later runs
+8. **Reflection** — The agent proposes lessons from the run; the pipeline saves them with the run's evidence in the brain repository, for later runs
 
 ## Agent Execution Flow
 
@@ -82,12 +82,13 @@ flowchart TD
         E2[📝 Draft PR]
         E3[🤖 Generate PR Description]
         E4[🧠 Reflect + update brain]
+        E5[🧠 Write run evidence to brain<br/>no agent call]
 
         E0 --> E0b
         E0b --> E1
         E1 --> E3
         E3 --> E4
-        E2 --> E4
+        E2 --> E5
     end
 ```
 
@@ -98,13 +99,13 @@ flowchart TD
 - **PR review** — Label a PR `agent:next` and review agents post their findings as a PR review with inline comments. Read-only: they never change code. See [PR Review](docs/pr-review.md).
 - **Epic decomposition** — An agent explores the codebase and posts a plan for human review; after approval (`agent:epic-approved`) it creates implementation-ready sub-issues. See [Epic Decomposition](docs/epic-decomposition.md).
 - **Triage** — A problem report (from the Triage page or an `agent:triage` issue) becomes a root cause analysis with proposed issue drafts. See [Triage](docs/triage.md).
-- **Consolidation** — On-demand runs that prune and merge the brain repository and look for refactoring candidates. See [Feedback & Consolidation](docs/feedback-and-consolidation.md).
+- **Consolidation** — Runs, started by hand or automatically after a set number of runs or closed issues, that curate the brain repository and look for refactoring candidates. See [Feedback & Consolidation](docs/feedback-and-consolidation.md).
 - **Chat** — An interactive session with any agent profile, in its own pod.
 
 ## Key Concepts
 
 - **Pipeline job template** — Binds an issue tracker, a repository and optionally a brain repository and CI, and switches the workflows (implementation, review, decomposition, triage, housekeeping) on or off. Managed on the Pipelines page. Not to be confused with the Helm `jobTemplates[]`, which define agent pods.
-- **Brain repository** — A separate repository with markdown knowledge (lessons learned, architecture decisions, project context). Each run clones it into the workspace's `.brain/` folder, never committed to the target repo; agents read it before starting and write to it after the run. One brain can serve several projects.
+- **Brain repository** — A separate repository with markdown knowledge (lessons learned, architecture decisions, project context). Each run clones it into the workspace's `.brain/` folder, never committed to the target repo; agents read it before starting, and after the run the pipeline adds a file with the run's evidence and the lessons the agent proposed. One brain can serve several projects.
 - **Agent routing** — A routing table picks the agent profile, model and effort per task type, globally or per repository. A repository's stack labels pick its quality gates and review agents. When an agent reports a used-up quota or rejected login, its credential is paused and the work waits instead of failing. See [Agent Routing](docs/agent-routing.md).
 - **Closed-loop mode** — The pipeline loop polls for labelled issues, PRs and epics and processes them without manual dispatch, honouring `Blocked by #N` / `Depends on #N` dependencies and a circuit breaker.
 - **Projects** — Group repositories that belong to one product, optionally with an epic tracker, and share project-level configuration. See [Pipeline Projects](docs/projects.md).

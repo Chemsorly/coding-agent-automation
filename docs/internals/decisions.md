@@ -600,11 +600,11 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** real conflicts between the two confuse agents.
 
 ### Open issue context: cross-issue awareness to prevent conflicting parallel changes
-<!-- 2026-07-04 -->
-**Rule:** Decomposition and triage agents get up to 50 open issues (configurable) as files, so they know about work in flight. Closed issues are not included.
-**Why:** Without knowledge of sibling work, parallel agents make conflicting changes, especially within epics; the cap prevents context overload. **Accepting:** recently closed sibling issues are missing.
-**Not:** no cross-issue context; closed issues included; epic siblings only.
-**Revisit when:** agents still make conflicting changes, or recently closed context proves valuable.
+<!-- 2026-07-04; recently closed issues for decomposition since 2026-07-10 (#1049) -->
+**Rule:** Decomposition and triage agents get up to 50 issues (configurable; for a triage per tracker) as files, so they know about work in flight. For a decomposition, up to a quarter of them are issues closed in the last 30 days, marked as closed. A triage gets open issues only.
+**Why:** Without knowledge of sibling work, parallel agents make conflicting changes, especially within epics; recently closed issues show what is already done; the cap prevents context overload. **Accepting:** issues closed earlier are missing, and a triage sees no closed ones.
+**Not:** no cross-issue context; closed issues without a time limit; epic siblings only.
+**Revisit when:** agents still make conflicting changes.
 
 ### Implementation runs get their linked issues as optional context
 <!-- 2026-12-11 -->
@@ -747,12 +747,12 @@ A setting's limits are standard `[Range]` attributes, the one source for the API
 **Not:** job-level counters only; instrumenting only the critical path; a span event per output line; automatic trace propagation on every HTTP client.
 **Revisit when:** telemetry storage costs more than its value. Lower trace sampling before you remove spans, and sample high-volume output lines if log cost grows.
 
-### ExternalCiDuration vs PostPrCiDuration: two separate histograms for two distinct CI poll phases
-<!-- 2026-08-28 -->
-**Rule:** Pre-PR CI (on branch push) and post-PR CI (on the pull_request event after promotion) each have their own duration histogram. A new CI poll phase also gets its own histogram.
-**Why:** One histogram for both doubles the samples on runs that go through both phases and inflates p50 and p99 dashboards.
-**Not:** one metric with a phase tag (equally valid, but every panel needs a filter); one total per run (loses per-phase detail).
-**Revisit when:** never for the separation.
+### CI wait time: one histogram with a stage tag
+<!-- 2026-08-28; one metric instead of two since 2026-10-02 (#2979) -->
+**Rule:** The time a run waits for CI is one histogram, `pipeline.run.ci.wait`, with a `stage` tag: `pre_pr` for CI on the pushed branch, `post_pr` for CI after the PR is marked ready. A new CI poll phase gets its own `stage` value. Every panel on this metric splits by `stage` or filters on one value.
+**Why:** Both phases in one number double the samples of runs that go through both and distort p50 and p99. The tag keeps them apart without a second metric.
+**Not:** a histogram per phase; one total per run (loses per-phase detail).
+**Revisit when:** never for the separation of the phases.
 
 ### Grafana Faro RUM: CDN-only is acceptable for now — air-gapped deployments need revision
 <!-- 2026-08-29 -->
