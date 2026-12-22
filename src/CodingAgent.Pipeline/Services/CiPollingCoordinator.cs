@@ -426,6 +426,19 @@ internal sealed class CiPollingCoordinator
             Details = $"{prefix} error: {message}"
         };
 
+    /// <summary>
+    /// Builds the <see cref="GateResult"/> for a push refused because someone else pushed to the branch. It counts as an
+    /// infrastructure failure, so the retry loop starts no fix agent: a code change cannot resolve it.
+    /// </summary>
+    internal static GateResult BuildPushRefusedGateResult(string prefix, string message) =>
+        new GateResult
+        {
+            GateName = ExternalCiGateName,
+            Passed = false,
+            Details = $"{prefix} error: {message}",
+            IsInfrastructureFailure = true
+        };
+
     // ── Private helpers: PollCiWithNotStartedRetryAsync decomposition ─────────
 
     /// <summary>
@@ -722,6 +735,12 @@ internal sealed class CiPollingCoordinator
             callbacks.EmitOutputLine($"❌ {PostPrCiPrefix} timed out after {config.ExternalCiTimeout}");
         }
         catch (OperationCanceledException) { throw; }
+        catch (BranchPushRefusedException ex)
+        {
+            _logger.Warning(ex, "Pipeline {RunId} post-PR CI push refused: someone else pushed to the branch", run.RunId);
+            callbacks.EmitOutputLine($"⛔ {ex.Message}");
+            ciGate = BuildPushRefusedGateResult(PostPrCiPrefix, ex.Message);
+        }
         catch (Exception ex)
         {
             _logger.Warning(ex, "Pipeline {RunId} post-PR CI check failed, treating as gate failure", run.RunId);
@@ -777,6 +796,7 @@ internal sealed class CiPollingCoordinator
                 break;
             }
             catch (OperationCanceledException) { throw; }
+            catch (BranchPushRefusedException) { throw; }
             catch (Exception ex)
             {
                 lastEx = ex;

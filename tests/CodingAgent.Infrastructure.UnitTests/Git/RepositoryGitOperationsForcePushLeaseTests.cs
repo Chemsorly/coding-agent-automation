@@ -1,8 +1,10 @@
 using AwesomeAssertions;
 using CodingAgent.Infrastructure.Git;
+using CodingAgent.Infrastructure.Resilience;
 using CodingAgent.Web.TestUtilities;
 using LibGit2Sharp;
 using Polly;
+using BranchPushRefusedException = CodingAgent.Pipeline.Models.BranchPushRefusedException;
 
 namespace CodingAgent.Infrastructure.UnitTests.Git;
 
@@ -54,12 +56,12 @@ public sealed class RepositoryGitOperationsForcePushLeaseTests : IDisposable
 
         var person = _fixture.Clone("person");
         RepositoryGitOperations.CheckoutRemoteBranch(person, FeatureBranch);
-        var personSha = CommitFile(person, "person.txt", "person\n");
+        var personSha = CommitFile(person, "first.txt", "person\n");
         await PushAsync(person, forcePush: false);
 
         using (var repo = new Repository(_workPath))
             repo.Reset(ResetMode.Hard, repo.Head.Tip.Parents.Single());
-        CommitFile(_workPath, "second.txt", "second\n");
+        CommitFile(_workPath, "first.txt", "run\n");
 
         var act = () => PushAsync(_workPath, forcePush: true);
 
@@ -76,12 +78,12 @@ public sealed class RepositoryGitOperationsForcePushLeaseTests : IDisposable
 
         var person = _fixture.Clone("person");
         RepositoryGitOperations.CheckoutRemoteBranch(person, FeatureBranch);
-        var personSha = CommitFile(person, "person.txt", "person\n");
+        var personSha = CommitFile(person, "first.txt", "person\n");
         await PushAsync(person, forcePush: false);
 
         using (var repo = new Repository(_workPath))
             repo.Reset(ResetMode.Hard, repo.Head.Tip.Parents.Single());
-        CommitFile(_workPath, "second.txt", "second\n");
+        CommitFile(_workPath, "first.txt", "run\n");
 
         using (var repo = new Repository(_workPath))
         {
@@ -147,6 +149,251 @@ public sealed class RepositoryGitOperationsForcePushLeaseTests : IDisposable
         var act = () => RepositoryGitOperations.EnsureForcePushLease(repo, FeatureBranch, head);
 
         act.Should().NotThrow("the remote tip is already part of local HEAD's history");
+    }
+
+    [Fact]
+    public async Task ForcePush_WhenSomeonePushedMeanwhile_MergesTheirCommit()
+    {
+        var personSha = await PersonPushesAsync("person.txt", "person\n");
+        var runSha = CommitFile(_workPath, "second.txt", "second\n");
+
+        await PushAsync(_workPath, forcePush: true);
+
+        using var repo = new Repository(_workPath);
+        repo.Head.Tip.Parents.Select(p => p.Sha).Should().Equal(runSha, personSha);
+        RemoteTipSha().Should().Be(repo.Head.Tip.Sha);
+        LeaseSha(_workPath).Should().Be(repo.Head.Tip.Sha);
+        File.Exists(Path.Combine(_workPath, "first.txt")).Should().BeTrue();
+        File.Exists(Path.Combine(_workPath, "second.txt")).Should().BeTrue();
+        File.Exists(Path.Combine(_workPath, "person.txt")).Should().BeTrue();
+        repo.RetrieveStatus().IsDirty.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterARewrite_MergesOnlyTheChangeSinceTheLease()
+    {
+        await PersonPushesAsync("person.txt", "person\n");
+
+        using (var repo = new Repository(_workPath))
+            repo.Reset(ResetMode.Hard, repo.Head.Tip.Parents.Single());
+        CommitFile(_workPath, "second.txt", "second\n");
+
+        await PushAsync(_workPath, forcePush: true);
+
+        using var work = new Repository(_workPath);
+        RemoteTipSha().Should().Be(work.Head.Tip.Sha);
+        work.Head.Tip.Tree["second.txt"].Should().NotBeNull();
+        work.Head.Tip.Tree["person.txt"].Should().NotBeNull();
+        work.Head.Tip.Tree["first.txt"].Should().BeNull("the run removed it with its rewrite");
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterUpdateBranch_KeepsTheMergedBaseCommits()
+    {
+        var person = await StartWithPersonCloneAsync(
+            beforeClone: () => _fixture.WriteFileOnRemote("main.txt", "main\n", "main moves on"));
+        using (var repo = new Repository(person))
+        {
+            var signature = new Signature("test", "test@example.com", DateTimeOffset.UtcNow);
+            repo.Merge(repo.Branches["origin/main"], signature,
+                new MergeOptions { FastForwardStrategy = FastForwardStrategy.NoFastForward });
+        }
+        await PushAsync(person, forcePush: false);
+        CommitFile(_workPath, "second.txt", "second\n");
+
+        await PushAsync(_workPath, forcePush: true);
+
+        using var work = new Repository(_workPath);
+        using var remote = new Repository(_fixture.RemotePath);
+        work.Head.Tip.Tree["main.txt"].Should().NotBeNull();
+        work.Head.Tip.Tree["second.txt"].Should().NotBeNull();
+        work.Branches["origin/main"].Tip.Sha.Should().Be(remote.Branches["main"].Tip.Sha);
+    }
+
+    [Fact]
+    public async Task ForcePush_WithoutOwnCommits_FastForwardsToTheirCommit()
+    {
+        var personSha = await PersonPushesAsync("person.txt", "person\n");
+
+        await PushAsync(_workPath, forcePush: true);
+
+        using var repo = new Repository(_workPath);
+        repo.Head.Tip.Sha.Should().Be(personSha);
+        RemoteTipSha().Should().Be(personSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_WithUncommittedFiles_KeepsThem()
+    {
+        await PersonPushesAsync("person.txt", "person\n");
+        CommitFile(_workPath, "second.txt", "second\n");
+        File.WriteAllText(Path.Combine(_workPath, "injected.txt"), "injected\n");
+        File.WriteAllText(Path.Combine(_workPath, "README.md"), "local\n");
+
+        var act = () => PushAsync(_workPath, forcePush: true);
+
+        await act.Should().NotThrowAsync();
+        File.ReadAllText(Path.Combine(_workPath, "injected.txt")).Should().Be("injected\n");
+        File.ReadAllText(Path.Combine(_workPath, "README.md")).Should().Be("local\n");
+        File.Exists(Path.Combine(_workPath, "person.txt")).Should().BeTrue("their commit was merged");
+        using var repo = new Repository(_workPath);
+        ((Blob)repo.Head.Tip["README.md"].Target).GetContentText().Should().Be("seed\n");
+    }
+
+    [Fact]
+    public async Task ForcePush_WhenBothSidesChangedALine_ChangesNothing()
+    {
+        var personSha = await PersonPushesAsync("first.txt", "person\n");
+        var runSha = CommitFile(_workPath, "first.txt", "run\n");
+
+        var act = () => PushAsync(_workPath, forcePush: true);
+
+        await act.Should().ThrowAsync<BranchPushRefusedException>();
+        using var repo = new Repository(_workPath);
+        repo.Head.Tip.Sha.Should().Be(runSha);
+        File.ReadAllText(Path.Combine(_workPath, "first.txt")).Should().Be("run\n");
+        repo.RetrieveStatus().IsDirty.Should().BeFalse();
+        RemoteTipSha().Should().Be(personSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_WhenTheirChangeHitsAnUncommittedFile_IsRefusedAndNotRetried()
+    {
+        var personSha = await PersonPushesAsync("README.md", "person\n");
+        var runSha = CommitFile(_workPath, "second.txt", "second\n");
+        File.WriteAllText(Path.Combine(_workPath, "README.md"), "local text\n");
+        var tokenCalls = 0;
+        var request = new GitPushRequest(_workPath, _fixture.RemotePath, FeatureBranch, ForcePush: true, "user",
+            _ =>
+            {
+                tokenCalls++;
+                return Task.FromResult("token");
+            },
+            ResiliencePipelineFactory.CreateGitNetworkPipeline(Serilog.Log.Logger));
+
+        var act = () => RepositoryGitOperations.Push(request, CancellationToken.None);
+
+        await act.Should().ThrowAsync<BranchPushRefusedException>();
+        tokenCalls.Should().Be(1);
+        using var repo = new Repository(_workPath);
+        repo.Head.Tip.Sha.Should().Be(runSha);
+        File.ReadAllText(Path.Combine(_workPath, "README.md")).Should().Be("local text\n");
+        RemoteTipSha().Should().Be(personSha);
+    }
+
+    [Fact]
+    public async Task EnsureForcePushLease_CalledAgainAfterAMerge_AddsNoSecondMerge()
+    {
+        var personSha = await PersonPushesAsync("person.txt", "person\n");
+        var runSha = CommitFile(_workPath, "second.txt", "second\n");
+        using var repo = new Repository(_workPath);
+
+        RepositoryGitOperations.EnsureForcePushLease(repo, FeatureBranch, personSha);
+        var mergedSha = repo.Head.Tip.Sha;
+        RepositoryGitOperations.EnsureForcePushLease(repo, FeatureBranch, personSha);
+
+        mergedSha.Should().NotBe(runSha, "the first call merges their commit");
+        repo.Head.Tip.Sha.Should().Be(mergedSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_WhenHeadIsNotOnTheBranch_IsRefused()
+    {
+        var personSha = await PersonPushesAsync("person.txt", "person\n");
+        CommitFile(_workPath, "second.txt", "second\n");
+        using (var repo = new Repository(_workPath))
+            Commands.Checkout(repo, repo.Head.Tip);
+
+        var act = () => PushAsync(_workPath, forcePush: true);
+
+        await act.Should().ThrowAsync<BranchPushRefusedException>();
+        RemoteTipSha().Should().Be(personSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_WhenTheyAddAFileThatIsIgnoredHere_IsRefused()
+    {
+        var personSha = await PersonPushesAsync("agent.local", "person\n");
+        CommitFile(_workPath, "second.txt", "second\n");
+        File.AppendAllText(Path.Combine(_workPath, ".git", "info", "exclude"), "\nagent.local\n");
+        File.WriteAllText(Path.Combine(_workPath, "agent.local"), "injected\n");
+        using (var repo = new Repository(_workPath))
+            repo.Ignore.IsPathIgnored("agent.local").Should().BeTrue();
+
+        var act = () => PushAsync(_workPath, forcePush: true);
+
+        await act.Should().ThrowAsync<BranchPushRefusedException>();
+        File.ReadAllText(Path.Combine(_workPath, "agent.local")).Should().Be("injected\n");
+        RemoteTipSha().Should().Be(personSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_WhenTheyAddAFileWhereAnIgnoredDirectoryIsHere_IsRefused()
+    {
+        var personSha = await PersonPushesAsync(".brain", "person\n");
+        CommitFile(_workPath, "second.txt", "second\n");
+        File.AppendAllText(Path.Combine(_workPath, ".git", "info", "exclude"), "\n.brain/\n");
+        var note = Path.Combine(_workPath, ".brain", "note.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(note)!);
+        File.WriteAllText(note, "injected\n");
+
+        var act = () => PushAsync(_workPath, forcePush: true);
+
+        await act.Should().ThrowAsync<BranchPushRefusedException>();
+        File.ReadAllText(note).Should().Be("injected\n");
+        RemoteTipSha().Should().Be(personSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_WhenSomeonePushedAChangeToATrackedFile_MergesIt()
+    {
+        await PersonPushesAsync("README.md", "person\n");
+        CommitFile(_workPath, "second.txt", "second\n");
+
+        await PushAsync(_workPath, forcePush: true);
+
+        using var repo = new Repository(_workPath);
+        RemoteTipSha().Should().Be(repo.Head.Tip.Sha);
+        ((Blob)repo.Head.Tip["README.md"].Target).GetContentText().Should().Be("person\n");
+        File.ReadAllText(Path.Combine(_workPath, "README.md")).Should().Be("person\n");
+    }
+
+    [Fact]
+    public async Task ForcePush_WhenSomeonePushedTwoCommits_MergesBoth()
+    {
+        var person = await StartWithPersonCloneAsync();
+        CommitFile(person, "one.txt", "one\n");
+        CommitFile(person, "two.txt", "two\n");
+        await PushAsync(person, forcePush: false);
+        CommitFile(_workPath, "second.txt", "second\n");
+
+        await PushAsync(_workPath, forcePush: true);
+
+        using var repo = new Repository(_workPath);
+        repo.Head.Tip.Tree["one.txt"].Should().NotBeNull();
+        repo.Head.Tip.Tree["two.txt"].Should().NotBeNull();
+        repo.Head.Tip.Tree["second.txt"].Should().NotBeNull();
+    }
+
+    /// <summary>The work clone pushes one commit to the branch, then a second clone ("person") checks it out.</summary>
+    private async Task<string> StartWithPersonCloneAsync(Action? beforeClone = null)
+    {
+        CommitFile(_workPath, "first.txt", "first\n");
+        await PushAsync(_workPath, forcePush: false);
+        beforeClone?.Invoke();
+
+        var person = _fixture.Clone("person");
+        RepositoryGitOperations.CheckoutRemoteBranch(person, FeatureBranch);
+        return person;
+    }
+
+    /// <summary>The person commits one file on the branch and pushes it. Returns the person's commit SHA.</summary>
+    private async Task<string> PersonPushesAsync(string name, string content)
+    {
+        var person = await StartWithPersonCloneAsync();
+        var sha = CommitFile(person, name, content);
+        await PushAsync(person, forcePush: false);
+        return sha;
     }
 
     private Task PushAsync(string repoPath, bool forcePush) =>

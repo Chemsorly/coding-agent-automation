@@ -35,7 +35,7 @@ internal static class UiRunEndpoints
         return group;
     }
 
-    /// <summary>GET /api/ui/runs — run history, newest first, with the same filters as the service surface.</summary>
+    /// <summary>GET /api/ui/runs — run history, newest first, with the same filters as the service surface. The runs come without their log tails.</summary>
     internal static async Task<IResult> GetRuns(
         [AsParameters] RunHistoryQuery query, IUserAccess access,
         IPipelineRunHistoryService history, IOrchestratorRunService runService,
@@ -44,9 +44,18 @@ internal static class UiRunEndpoints
         access.DemandList(query.ProjectId);
         var result = await PipelineRunEndpoints.GetRunHistory(history, runService, dbFactory, query, ct);
         return result is Ok<PagedResult<PipelineRunSummary>> ok
-            ? TypedResults.Ok(BrainReviewVisibility.Apply(ok.Value!, access))
+            ? TypedResults.Ok(BrainReviewVisibility.Apply(WithoutLogTails(ok.Value!), access))
             : result;
     }
+
+    /// <summary>The page with runs that carry no log lines (up to 300 per run): only the run page shows them (<see cref="GetRun"/>).</summary>
+    private static PagedResult<PipelineRunSummary> WithoutLogTails(PagedResult<PipelineRunSummary> page) => new()
+    {
+        Items = page.Items.Select(r => r.WithoutLogTails()).ToList(),
+        Page = page.Page,
+        PageSize = page.PageSize,
+        HasMore = page.HasMore,
+    };
 
     /// <summary>
     /// POST /api/ui/runs/closed-issues — of the given runs, the ones whose issue is closed in its issue provider.

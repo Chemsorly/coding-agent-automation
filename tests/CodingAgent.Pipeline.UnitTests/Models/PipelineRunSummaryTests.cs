@@ -607,4 +607,76 @@ public class PipelineRunSummaryTests
 
         run.ToSummary(PipelineStep.Failed).Outcome.Should().Be(RunOutcome.Failed);
     }
+
+    [Fact]
+    public void WithoutLogTails_DropsOnlyTheTails_AndLeavesTheOriginalUnchanged()
+    {
+        var original = new PipelineRunSummary
+        {
+            RunId = "r1",
+            IssueIdentifier = "42",
+            IssueTitle = "Tails",
+            FinalStep = PipelineStep.Failed,
+            FailureReason = "boom",
+            TotalTokens = 5,
+            CodeReviewAgentsRun = ["Security"],
+            ProjectId = "p1",
+            OutputTail = ["line 1", "line 2"],
+            PodLogTail = ["pod line"],
+        };
+
+        var copy = original.WithoutLogTails();
+
+        copy.Should().NotBeSameAs(original);
+        copy.OutputTail.Should().BeNull();
+        copy.PodLogTail.Should().BeNull();
+        original.OutputTail.Should().HaveCount(2);
+        original.PodLogTail.Should().HaveCount(1);
+        var others = typeof(PipelineRunSummary).GetProperties()
+            .Where(p => p.Name is not (nameof(PipelineRunSummary.OutputTail) or nameof(PipelineRunSummary.PodLogTail)));
+        foreach (var p in others)
+            p.GetValue(copy).Should().Be(p.GetValue(original), p.Name);
+
+        // One tail alone is dropped too: a finished run usually has an output tail and no pod log.
+        var outputOnly = new PipelineRunSummary
+        {
+            RunId = "r2",
+            IssueIdentifier = "42",
+            IssueTitle = "Output tail only",
+            FinalStep = PipelineStep.Completed,
+            OutputTail = ["line 1"],
+        };
+        var podLogOnly = new PipelineRunSummary
+        {
+            RunId = "r3",
+            IssueIdentifier = "42",
+            IssueTitle = "Pod log tail only",
+            FinalStep = PipelineStep.Failed,
+            PodLogTail = ["pod line"],
+        };
+
+        var outputOnlyCopy = outputOnly.WithoutLogTails();
+        var podLogOnlyCopy = podLogOnly.WithoutLogTails();
+
+        outputOnlyCopy.Should().NotBeSameAs(outputOnly);
+        outputOnlyCopy.OutputTail.Should().BeNull();
+        outputOnly.OutputTail.Should().Equal("line 1");
+        podLogOnlyCopy.Should().NotBeSameAs(podLogOnly);
+        podLogOnlyCopy.PodLogTail.Should().BeNull();
+        podLogOnly.PodLogTail.Should().Equal("pod line");
+    }
+
+    [Fact]
+    public void WithoutLogTails_WithoutTails_ReturnsTheSameInstance()
+    {
+        var run = new PipelineRunSummary
+        {
+            RunId = "r1",
+            IssueIdentifier = "42",
+            IssueTitle = "No tails",
+            FinalStep = PipelineStep.Completed,
+        };
+
+        run.WithoutLogTails().Should().BeSameAs(run);
+    }
 }
