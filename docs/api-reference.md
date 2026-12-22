@@ -733,7 +733,7 @@ The SignalR hub of the signed-in UI: live output of runs and replies of chats. I
 
 | Method | Allowed when | Then receives |
 |---|---|---|
-| `SubscribeToRun(runId)` / `UnsubscribeFromRun(runId)` | The user can read the project of the run's work item. | The output so far and, while the run is active, a `RunStateSnapshot` (`OnRunStateSnapshot`); then `OnOutputLines`, `OnStepTransition`, `OnChatEntry`, `OnQualityGateResult` and `OnRunCompleted`. |
+| `SubscribeToRun(runId)` / `UnsubscribeFromRun(runId)` | The user can read the project of the run's work item. | The output so far and, while the run is active, a `RunStateSnapshot` (`OnRunStateSnapshot`); then `OnOutputLines`, `OnStepTransition`, `OnChatEntry`, `OnQualityGateResult` and `OnRunCompleted`. `OnRunCompleted` is sent only when the agent itself reports the end over the hub. A cancelled, timed-out or failed run can end without it, so a client also reads `GET /api/ui/runs/{runId}`. |
 | `SubscribeToChat(agentId)` / `UnsubscribeFromChat(agentId)` | The user launched the chat (or is a global `admin`) and can still operate on its project, as for the chat endpoints. | `OnChatResponse` and `OnChatCompleted` for every prompt of the chat; each carries the prompt's `sessionId`. |
 
 A refused subscription fails with a `HubException` that reads the same whether the run or chat does not exist or belongs to someone else. `/hubs/agent` is for agent pods only: a connection without an `agentId` is closed, and user tokens are refused.

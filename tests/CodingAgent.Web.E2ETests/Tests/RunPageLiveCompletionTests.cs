@@ -7,14 +7,14 @@ using Microsoft.Playwright;
 namespace CodingAgent.Web.E2ETests.Tests;
 
 /// <summary>
-/// E2E tests that the Run page flips to its terminal state through the live hub event
-/// (<c>OnCompleted</c> in RunPage.razor), not through a reload.
+/// E2E tests that the Run page flips to its terminal state by itself, not through a reload.
 ///
 /// <para>
 /// Each test opens a live run, marks the document with <c>window.__noReload</c>, finishes the run
 /// and then asserts the terminal state with no navigation in between. A reload or a re-navigation
-/// would discard the marker, so a marker that is still set proves the flip came from the hub
-/// subscription. The existing cancel tests re-navigate before they assert and cannot prove that.
+/// would discard the marker, so a marker that is still set proves the page was not reloaded; the live
+/// view ends through the hub event (<c>OnCompleted</c> in RunPage.razor) or the 15-second refresh.
+/// The existing cancel tests re-navigate before they assert and cannot prove that.
 /// </para>
 /// </summary>
 [Trait("Category", "E2E")]
@@ -110,7 +110,7 @@ public sealed class RunPageLiveCompletionTests : E2ETestBase
     private async Task AssertNotReloadedAsync()
     {
         Assert.True(await Page.EvaluateAsync<bool>(CheckMarkerScript),
-            "The page was reloaded: the terminal state must come from the live hub event, not from a navigation");
+            "The page was reloaded: the terminal state must appear without a navigation");
     }
 
     // ── Tests ─────────────────────────────────────────────────────────────
@@ -142,6 +142,23 @@ public sealed class RunPageLiveCompletionTests : E2ETestBase
             .ToHaveTextAsync(RunOutcomeDisplay.Label(PipelineStep.Failed), new() { Timeout = 15_000 });
         await Assertions.Expect(Page.Locator("[data-testid='diagnosis-card']")).ToBeVisibleAsync();
         await Assertions.Expect(runPage.RedispatchButton).ToBeVisibleAsync();
+        await AssertNotReloadedAsync();
+    }
+
+    [Fact]
+    public async Task RunTimesOut_PageShowsTheTimeout_WithoutHubEventOrReload()
+    {
+        await using var agent = new FakeAgentClient("live-complete-agent-3", "e2e");
+        var (runPage, assignment) = await OpenMarkedLiveRunAsync(agent, "9513");
+
+        // The Job Controller ends a run this way: the agent reports nothing over the hub, so no OnRunCompleted is sent.
+        await Fixture.RunLifecycleManager.FailRunAsync(
+            assignment.JobId, "Job was active longer than specified deadline", FailureReason.Timeout);
+
+        await Assertions.Expect(Page.Locator(".step-badge"))
+            .ToHaveTextAsync(RunOutcomeDisplay.Label(PipelineStep.Failed), new() { Timeout = 30_000 });
+        await Assertions.Expect(Page.Locator("[data-testid='diagnosis-title']")).ToHaveTextAsync("The run hit the agent timeout");
+        await Assertions.Expect(runPage.CancelButton).ToHaveCountAsync(0);
         await AssertNotReloadedAsync();
     }
 }
