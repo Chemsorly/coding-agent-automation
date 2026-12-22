@@ -90,6 +90,21 @@
         window.scrollElementToBottom = function (element) {
             if (element) element.scrollTop = element.scrollHeight;
         };
+        // Keeps a log at its newest line, unless the user scrolled up in it.
+        window.followLogTail = function (element) {
+            if (!element) return;
+            if (element.__followsTail === undefined) {
+                element.__followsTail = true;
+                element.__lastTop = element.scrollTop;
+                element.addEventListener('scroll', function () {
+                    var atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+                    if (atEnd) element.__followsTail = true;
+                    else if (element.scrollTop < element.__lastTop) element.__followsTail = false;
+                    element.__lastTop = element.scrollTop;
+                });
+            }
+            if (element.__followsTail) element.scrollTop = element.scrollHeight;
+        };
         window.scrollToBottom = function (elementId) {
             var element = document.getElementById(elementId);
             if (element) {
