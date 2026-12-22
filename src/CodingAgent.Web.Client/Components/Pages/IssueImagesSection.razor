@@ -3,6 +3,7 @@
 <section class="settings-section">
     <h2>Issue images</h2>
     <p class="section-description">Images in issues and pull requests: whether runs download them, how many and how large, and how the agent gets them.</p>
+    <SettingsLoadGuard Load="LoadAsync">
     <div class="provider-form">
         <div class="form-group form-checkbox" data-setting="@nameof(PipelineConfiguration.EnableIssueImageExtraction)">
             <label>
@@ -50,6 +51,7 @@
             <button class="btn-save" @onclick="SaveAsync">Save Issue Image Settings</button>
         </div>
     </div>
+    </SettingsLoadGuard>
 </section>
 
 @code {
@@ -63,7 +65,7 @@
     private int _maxTotalImageSizeMegabytes = 20;
     private int _totalImageDownloadTimeoutSeconds = 60;
 
-    protected override async Task OnInitializedAsync()
+    private async Task LoadAsync()
     {
         var config = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
         _enableIssueImageExtraction = config.EnableIssueImageExtraction;

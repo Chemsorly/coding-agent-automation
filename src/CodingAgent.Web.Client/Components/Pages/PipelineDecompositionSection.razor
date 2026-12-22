@@ -3,6 +3,7 @@
 <section class="settings-section">
     <h2>Decomposition</h2>
     <p class="section-description">Controls the epic decomposition pipeline — how epics labeled <code>agent:epic</code> are broken into implementation-ready sub-issues.</p>
+    <SettingsLoadGuard Load="LoadAsync">
     <div class="provider-form">
         <div class="form-group" data-setting="@nameof(PipelineConfiguration.MaxDecompositionSubIssues)">
             <div class="label-with-hint">
@@ -44,6 +45,7 @@
             <button class="btn-save" @onclick="SaveAsync">Save Decomposition Settings</button>
         </div>
     </div>
+    </SettingsLoadGuard>
 </section>
 
 @code {
@@ -56,7 +58,7 @@
     private int _maxOpenIssuesForContext = 50;
     private bool _showAdvanced;
 
-    protected override async Task OnInitializedAsync()
+    private async Task LoadAsync()
     {
         var config = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
         _maxDecompositionSubIssues = config.MaxDecompositionSubIssues;

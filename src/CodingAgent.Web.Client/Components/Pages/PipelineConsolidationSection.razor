@@ -3,6 +3,7 @@
 <section class="settings-section">
     <h2>Consolidation</h2>
     <p class="section-description">Controls for the consolidation loops: refactoring detection, brain consolidation and the brain repository.</p>
+    <SettingsLoadGuard Load="LoadAsync">
     <div class="provider-form">
         <div class="form-group" data-setting="@nameof(PipelineConfiguration.MaxRefactoringProposals)">
             <div class="label-with-hint">
@@ -89,6 +90,7 @@
             <button class="btn-save" @onclick="SaveAsync">Save Consolidation Settings</button>
         </div>
     </div>
+    </SettingsLoadGuard>
 </section>
 
 @code {
@@ -106,7 +108,7 @@
     private bool _brainReadOnly;
     private int _brainPushMaxRetries = 3;
 
-    protected override async Task OnInitializedAsync()
+    private async Task LoadAsync()
     {
         var config = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
         _maxRefactoringProposals = config.MaxRefactoringProposals;
