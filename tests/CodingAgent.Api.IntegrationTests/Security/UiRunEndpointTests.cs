@@ -223,6 +223,36 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task RunList_LeavesTheLogTailsOut_AndTheRunDetailKeepsThem()
+    {
+        var run = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = $"ui-run-{Guid.NewGuid():N}",
+            IssueTitle = "UI run",
+            FinalStep = PipelineStep.Failed,
+            FailureReason = "boom",
+            OutputTail = ["line 1", "line 2"],
+            PodLogTail = ["pod line"],
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = DateTimeOffset.UtcNow,
+            ProjectId = ProjectR,
+        };
+        using (var scope = factory.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<IPipelineRunHistoryService>().AddRunSummaryAsync(run, CancellationToken.None);
+
+        var runs = await Runs(ReaderOfR).GetRunHistoryAsync(new RunHistoryQuery(PageSize: 100, ProjectId: ProjectR));
+        var listed = runs.Items.Single(r => r.RunId == run.RunId);
+        var detail = await Runs(ReaderOfR).GetRunAsync(Guid.Parse(run.RunId));
+
+        listed.OutputTail.Should().BeNull();
+        listed.PodLogTail.Should().BeNull();
+        listed.FailureReason.Should().Be("boom");
+        detail!.Run.OutputTail.Should().Equal("line 1", "line 2");
+        detail.Run.PodLogTail.Should().Equal("pod line");
+    }
+
+    [Fact]
     public async Task WorkItemLists_AProjectThatIsNotAGuid_MatchesNothing()
     {
         // Such a scope used to be ignored, which returned every project's work items.
