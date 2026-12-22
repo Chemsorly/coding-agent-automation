@@ -1,12 +1,12 @@
 # User Interaction via GitHub Issues
 
-The pipeline is driven entirely through GitHub issue labels. Users never interact with the pipeline directly — they manage issues on GitHub, and the pipeline reacts to label changes.
+The pipeline is driven mainly through issue labels: users manage issues on GitHub or GitLab, and the pipeline reacts to label changes. Issues, pull requests and epics can also be dispatched from the web UI, without a label.
 
 See also: [Pipeline Orchestration](pipeline-orchestration.md) for the internal state machine, and [Configuration](configuration.md) for closed-loop settings.
 
 ## Labels
 
-The pipeline uses these `agent:*` labels (created automatically on first run):
+The pipeline uses these `agent:*` labels. When you save an issue tracker under Settings → Connections and its labels are missing, the page offers to create them; the **Create labels** button on the tracker's card does it later:
 
 | Label | Color | Meaning | Terminal? |
 |-------|-------|---------|-----------|
@@ -115,7 +115,7 @@ If either phase fails, the label is swapped to `agent:error`. The user can retry
 When a **project** has an `EpicIssueProviderId` configured, epics in that tracker are **project epics**: their decomposition may route sub-issues to the tracker of any enabled template in the project. Epics in a template's own tracker are **repo epics**, and their sub-issues stay in that tracker. Each decomposed sub-issue of a project epic can include a `targetRepository` field naming the template whose issue provider should receive it.
 
 - If `targetRepository` resolves to a known template in the project → the issue is created in that template's issue provider
-- If `targetRepository` is unresolvable or empty → the issue goes to the executor template's issue provider, never to the epic tracker
+- If `targetRepository` is unresolvable or empty → the issue goes to the executor template's issue provider (the epic tracker only when the executor uses it as its own tracker)
 - Issues are created as regular issues. Where the platform has native sub-issues (GitHub), each one is then linked to the epic as a sub-issue, also across repositories of the same owner; a failed link is logged and the issue is kept. GitLab issues are not linked.
 
 See [Epic Decomposition — Epic Scope](epic-decomposition.md#epic-scope-repo-epics-and-project-epics) and [Projects — Multi-Repo](projects.md#use-case-multi-repo-cross-repo-decomposition) for configuration details.
@@ -160,7 +160,7 @@ Marking reduces the odds that outside text steers a run. It does not prevent it.
 
 ## Issue Dependencies
 
-An `agent:next` issue whose body says `Blocked by`, `Depends on`, `Requires` or `After`, followed by `#N` or a full issue URL on `https://github.com` or `https://gitlab.com`, waits until every referenced issue is closed. The check runs again on every poll cycle, and the label does not change while the issue waits. `#N` means an issue in the same tracker; a recognized URL is checked in the configured tracker it belongs to, and a recognized URL that matches no configured tracker keeps the issue waiting. URLs on other hosts (GitHub Enterprise, self-hosted GitLab) are not recognized and do not block dispatch.
+An `agent:next` issue whose body says `Blocked by`, `Depends on`, `Requires` or `After`, followed by `#N` or a full issue URL on `https://github.com` or `https://gitlab.com`, waits until every referenced issue is closed. Such text inside a fenced code block, inline code or a block quote does not count. The check runs again on every poll cycle, and the label does not change while the issue waits. `#N` means an issue in the same tracker; a recognized URL is checked in the configured tracker it belongs to, and a recognized URL that matches no configured tracker keeps the issue waiting. A `https://gitlab.com` issue URL never matches a tracker, because a GitLab tracker is set up with its numeric Project ID, so it keeps the issue waiting; GitLab's `/-/work_items/` URLs are not recognized. URLs on other hosts (GitHub Enterprise, self-hosted GitLab) are not recognized and do not block dispatch.
 
 ## Closed-Loop Mode
 
@@ -169,7 +169,7 @@ When the pipeline loop is active, it polls for `agent:next` issues automatically
 - Issues are processed FIFO (oldest `CreatedAt` first)
 - Issues with `agent:error` or `agent:needs-refinement` are **skipped** (even if they also have `agent:next`)
 - Runs execute in parallel, each in its own Kubernetes Job. Each poll cycle dispatches up to `closedLoopMaxRunsPerCycle` items (0 = no limit). How many run at once is capped by the agent limits, per job template and for all agents, set in the Helm chart and lowered under Settings → Agents → Capacity (see [Configuration — Agent Capacity](configuration.md#agent-capacity)), and by the available credential PVCs; chats count toward the limits too. Decomposition is additionally capped by `MaxConcurrentDecompositions`. Work beyond that capacity waits in the queue (Work page) until a slot frees up
-- Configurable poll interval, max runs per cycle, and backoff on failures
+- Configurable poll interval and max runs per cycle. When every enabled template has failed `closedLoopMaxConsecutivePollFailures` polls in a row (default 5), the loop pauses for `closedLoopCircuitBreakerCooldown` (default 5 minutes) or until someone resumes it
 - When `DecompositionEnabled` is true on a template, the loop also polls for `agent:epic` and `agent:epic-approved` issues and dispatches them for decomposition
 - When a project has an `EpicIssueProviderId` configured, the loop also polls that provider for epics and queues them with the project's first decomposition-enabled template, oldest first, in the same round-robin (see [Epic Decomposition — Epic Scope](epic-decomposition.md#epic-scope-repo-epics-and-project-epics))
 - When `TriageEnabled` is true on a template, the loop also polls its tracker for `agent:triage` issues; a project's epic tracker is polled for them too, run by the project's first triage-enabled template. By default, triage is dispatched before all other work types (before Review, Decomposition, and Implementation; the order is the `dispatchOrder` setting, see [Pipeline Orchestration — Dispatch Priority](pipeline-orchestration.md#dispatch-priority)), with no concurrency cap of its own; triage runs count toward the job template and all-agents limits (see [Triage](triage.md))

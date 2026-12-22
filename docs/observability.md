@@ -43,7 +43,7 @@ Recorded by the API when an agent reports a step, a quality gate result, a pipel
 | `pipeline.run.rate_limit_utilization` | Histogram | `1` | `provider`, `window`, `status` | Fraction (0–1) of the window used, when the CLI reports it |
 | `pipeline.run.context_peak_tokens` | Histogram | `{token}` | `phase`, `provider` | Largest context one model call sent in a phase: input + cache read + cache write tokens of the main conversation (subagents excluded). The maximum over the phase's sessions, so auto-compaction does not hide it. Claude Code, OpenCode and Kiro. Kiro prints no figures in `--no-interactive` mode; its peak is the largest `context_usage_percentage` of the call's turns in kiro-cli's session file (`~/.kiro/sessions/cli/<id>.json`) times the window, so it is accurate to the turn, not the model call. Parallel Kiro calls in one workspace (parallel reviewers) whose session is not known report nothing rather than each other's context |
 | `pipeline.run.context_peak_utilization` | Histogram | `1` | `phase`, `provider` | `context_peak_tokens` as a fraction (0–1) of the model's context window. Claude Code and Kiro (OpenCode does not report the window) |
-| `pipeline.run.quality_gate.results` | Counter | `{evaluation}` | `run_type`, `gate`, `result`, `infrastructure_failure` | Quality gate evaluations: one per gate each time the gates run (first run, each fix round, final run after cleanup). `gate`: `compilation`, `tests`, `external_ci` |
+| `pipeline.run.quality_gate.results` | Counter | `{evaluation}` | `run_type`, `gate`, `result`, `infrastructure_failure` | Quality gate evaluations: one per gate for each report the agent sends (first run, each fix round, final run after cleanup, final run after the review of fixes, CI re-run). The CI re-run on unchanged code runs only external CI, but its report repeats the earlier compilation and tests results, so these are counted again. `gate`: `compilation`, `tests`, `external_ci` |
 | `pipeline.run.ci.not_started_retriggers` | Counter | `{retrigger}` | `run_type` | Empty commits pushed to restart CI that never started |
 | `pipeline.run.ci.wait` | Histogram | s | `run_type`, `stage`, `result` | Push → CI conclusion. `stage`: `pre_pr`, `post_pr`; `result`: `pass`, `fail` |
 | `pipeline.run.agent_stalls` | Counter | `{stall}` | `run_type`, `phase`, `kind` | Agent killed for silence (`stall_kill`), agent process died (`process_death`), or a quality gate process timed out (`process_timeout`). The API maps the agent-reported phase and kind onto the closed sets |
@@ -82,15 +82,15 @@ Recorded by the API when an agent reports a step, a quality gate result, a pipel
 | `pipeline.loop.polls` | Counter | `result` (`success`, `partial_failure`, `failure`) | Scheduler | Closed-loop poll cycles. `partial_failure` means some but not all templates failed to poll |
 | `pipeline.loop.issues_found` | Counter | — | Scheduler | Issues/PRs/epics discovered per poll |
 | `pipeline.loop.dispatch_decisions` | Counter | `decision` | Scheduler | `dispatched`, `skipped_already_processing`, `skipped_dependency_blocked`, `skipped_no_agent`, `skipped_max_runs`, `skipped_filtered_by_label` |
-| `pipeline.loop.backoff_events` | Counter | — | Scheduler | Template poll failures that escalated the backoff |
+| `pipeline.loop.backoff_events` | Counter | — | Scheduler | Template polls that failed (a rate-limited poll is not counted). The loop has no backoff: it polls the template again at the normal interval |
 | `pipeline.loop.circuit_breaker_trips` | Counter | — | Scheduler | All templates failing |
 | `pipeline.queue_sweep.cancelled` / `.skipped` / `.failed` | Counter | — | Scheduler | Stale WorkItems cancelled, skipped (fail-open), or unexpected sweep failures |
-| `pipeline.dispatch.linked_issues_resolved` | Counter | `source` (`closing_keyword`, `issue_url`, `parent`, `issue_body`) | Scheduler | Linked issues resolved during dispatch enrichment |
-| `pipeline.dispatch.linked_issue_fetch_failed` | Counter | — | Scheduler | Linked issue lookups that failed (non-fatal) |
+| `pipeline.dispatch.linked_issues_resolved` | Counter | `source` (`closing_keyword`, `issue_url`, `parent`, `issue_body`) | Scheduler, API (dispatches from the UI) | Linked issues resolved during dispatch enrichment |
+| `pipeline.dispatch.linked_issue_fetch_failed` | Counter | — | Scheduler, API (dispatches from the UI) | Linked issue lookups that failed (non-fatal) |
 | `consolidation.dispatch.permanent_failures` | Counter | `run.type` | Scheduler | Consolidation dispatches that cannot succeed (e.g. no job template) |
 | `pipeline.housekeeping.triggered` / `.succeeded` / `.failed` | Counter | `repo_provider_id` | Scheduler | Server-side branch updates. `.triggered` also carries `pr_origin` (`pipeline` or `human`) to distinguish pipeline-created PRs from human PRs with auto-merge enabled. `.succeeded` and `.failed` do not carry this tag. |
 | `pipeline.housekeeping.skipped` | Counter | `repo_provider_id`, `skip_reason` | Scheduler | PRs skipped during candidate selection |
-| `pipeline.housekeeping.evicted` | Counter | `repo_provider_id` | Scheduler | In-flight entries removed (CI resolved, PR merged or label removed) |
+| `pipeline.housekeeping.evicted` | Counter | `repo_provider_id` | Scheduler | In-flight entries removed (CI resolved, PR merged or closed, or PR still blocked after the trigger cooldown) |
 | `pipeline.housekeeping.slot_exhausted` | Counter | `repo_provider_id` | Scheduler | Cycles that hit the in-flight slot limit |
 | `pipeline.housekeeping.pr_evaluated` | Counter | `repo_provider_id`, `mergeability_status` | Scheduler | PRs evaluated per mergeability status |
 | `pipeline.housekeeping.reprobe_triggered` / `.reprobe_resolved` | Counter | `repo_provider_id` (+ `resolved_state`) | Scheduler | Re-probes for PRs whose mergeability came back unknown |
@@ -248,7 +248,7 @@ Each phase entry in `PipelineRunSummary.PhaseBreakdown` also carries:
 
 **Claude Code** populates these fields from `tool_use` blocks in `assistant` events (calls), `tool_result` blocks in `user` events (failures), and the `mcp_servers` array of the `init` system event (unavailable servers).
 
-Two Warning log lines are emitted from agent pods (starting when each provider sub-issue lands):
+Agent pods emit two Warning log lines (Kiro only the first, because it reports no server status):
 
 | Event | Message template | Properties |
 |---|---|---|
@@ -279,7 +279,7 @@ The **Attention page** (`/attention`) surfaces MCP server health automatically. 
 
 ### Session Spans (GenAI Semantic Conventions)
 
-Every agent CLI invocation creates a child span of the current step span:
+Every agent CLI invocation of a pipeline step, except the feedback collection, creates a child span of the current step span. Consolidation and chat calls create none (the `BrainConsolidation.*` and `RefactoringDetection.*` spans cover the consolidation calls). The span carries:
 
 | Attribute | Value |
 |-----------|-------|
@@ -295,7 +295,8 @@ Every agent CLI invocation creates a child span of the current step span:
 | `gen_ai.usage.input_tokens` / `gen_ai.usage.output_tokens` | OpenCode and Claude Code; omitted for Kiro |
 | `gen_ai.usage.total_tokens`, `gen_ai.usage.reasoning_tokens`, `gen_ai.usage.cache_read_input_tokens`, `gen_ai.usage.cache_creation_input_tokens` | when > 0 |
 | `agent.cost_usd` | provider-reported cost when known |
-| `agent.billing` / `agent.turns` / `agent.api_duration_s` / `agent.web_search_requests` / `agent.error_category` | Claude Code usage details (`agent.error_category` only on provider-side failures) |
+| `agent.billing` / `agent.turns` / `agent.api_duration_s` / `agent.web_search_requests` | Claude Code usage details; OpenCode sets `agent.turns` too |
+| `agent.error_category` | Category of a provider-side failure (rate limit, overload, rejected login, used-up quota, misconfiguration); all providers, absent otherwise |
 | `agent.context.peak_tokens` / `agent.context.window_tokens` | Largest context one model call sent in the session, and the model's context window; when the provider reports them (peak: Claude Code, OpenCode, Kiro; window: Claude Code, Kiro) |
 | `agent.context.start_tokens` / `agent.context.end_tokens` | Context of the session's first model call (prompt plus resumed history) and of its last one (roughly what a resumed next session starts from). Claude Code and OpenCode, main conversation only. Compare them across a trace's session spans to see where context grows; they are not aggregated into metrics |
 | `agent.provider_retry` | Retry number (1–30) when the call was sent again after a provider rate limit or overload; absent on the first attempt |
@@ -377,7 +378,7 @@ resumed by an operator or when the pause's end time passes (spec 056; see
 |---|---|
 | Pause / resume | `pipeline.agent_credential.pauses` / `.resumes`; the log lines `Credential {Credential} paused: {PauseReason} ({PauseSource}) until {PausedUntil}; {PauseDetail}` and `Credential {Credential} resumed ({PauseSource}) by {User}` |
 | Paused now | `pipeline.agent_credential.paused` (Scheduler leader), the Work and Fleet banners, `GET /api/ui/agent-credentials` |
-| Work waiting for it | `workdistribution.dispatch.attempts{reason="credential_paused"}`; the item\'s hold on the Work page |
+| Work waiting for it | `workdistribution.dispatch.attempts{reason="credential_paused"}`; the item's hold on the Work page |
 | A run that hit the limit | `pipeline.run.outcomes{outcome="requeued", failure_reason="provider_unavailable"}`; the span attribute `pipeline.provider_failure`; the log line `Requeued work item {WorkItemId} ({IssueIdentifier}) as {NewWorkItemId}: {Credential} {ProviderFailure} — {PauseDetail}`. The ended item is `Failed` with `ProviderUnavailable`; its history row says `Requeued: … paused — …` |
 | A refused chat | `workdistribution.chat.launch_refusals{reason="credential_paused"}` |
 | A usage threshold reached | `pipeline.agent_credential.pauses{reason="usage_threshold"}`; the log line `Usage threshold reached: {PauseDetail}; new work waits until {PausedUntil} (reported by {Reporter})` (`Reporter` is "work item …", "a chat" or "a threshold change by …"). The run that reported it carries on. A threshold change that no window justifies any more ends the pause: `Usage threshold pause of {Credential} ended: no window is over its threshold after the change by {User}`. Each agent call's readings are logged on the worker as `Claude Code rate limit: window=…, status=…, utilization=…, resets_at=…` |
@@ -395,13 +396,14 @@ No alert rule watches the pauses: the banner on Work and Fleet and the `credenti
 ### Model lists
 
 A model list update (spec 058; see [Agent Routing — Model Lists](agent-routing.md#model-lists)) starts a model-fetch
-Job and stores the tool's list. A failed update leaves no run and no work item behind, so these are its only signals:
+Job and stores the credential's list (all OpenCode backends share one list). A failed update leaves no run and no work
+item behind, so these are its only signals:
 
 | Signal | Where |
 |---|---|
-| Updates | `pipeline.model_list.updates` (API, unit `{update}`), tags `tool` (`kiro`, `claude`, `opencode`), `outcome` (`updated`, `failed`) and `reason` (empty on success; `no_template`, `no_credential_pvc`, `start_lock`, `job_failed`, `not_scheduled`, `not_connected`, `no_answer`, `tool_error`, `no_models`, `cancelled`). One increment per update that reaches the tool's Job logic; a `409` (another update of the tool runs) is not counted |
-| Span | `ModelList.Update` (API) with `gen_ai.provider.name`, `k8s.job.name`, `model_list.count`, `model_list.dropped`, `model_list.outcome`, `model_list.reason`, error status with the reason on failure; the fetch pod's `FetchModels` span joins the trace through `TRACEPARENT` |
-| Log, update finished | `Model list update {Outcome}: {Tool} {ModelCount} models ({DroppedCount} dropped) via {JobName}` (Information) or `Model list update {Outcome}: {Tool} via {JobName}: {Reason} {Error}` (Warning) |
+| Updates | `pipeline.model_list.updates` (API, unit `{update}`), tags `tool` (`kiro`, `claude`, `opencode`), `outcome` (`updated`, `failed`) and `reason` (empty on success; `no_template`, `no_credential_pvc`, `start_lock`, `job_failed`, `not_scheduled`, `not_connected`, `no_answer`, `tool_error`, `no_models`, `cancelled`). One increment per update that reaches the tool's Job logic; a `409` (another update of the same list runs) is not counted |
+| Span | `ModelList.Update` (API) with `gen_ai.provider.name` (the tool, `claude` for both Claude lists), `k8s.job.name`, `model_list.count`, `model_list.dropped`, `model_list.outcome`, `model_list.reason`, error status with the reason on failure; the fetch pod's `FetchModels` span joins the trace through `TRACEPARENT` |
+| Log, update finished | `Model list update {Outcome}: {Tool} {ModelCount} models ({DroppedCount} dropped) via {JobName}` (Information) or `Model list update {Outcome}: {Tool} via {JobName}: {Reason} {Error}` (Warning). `Tool` is the list's credential, for example `claude-subscription` |
 | Log, routing saved with unlisted models | `Routing saved with models not on their tool's list: {@UnlistedModels}`, a structured list of `{ Row, Tool, Model }`; a repository save adds `TemplateId` |
 | Log, Claude ran another model | `Claude Code ran {ReportedModel} instead of {RequestedModel}` (agent, Warning), when the model Claude Code reports does not start with a requested full model ID (a restriction such as `availableModels` applied); the session span carries `gen_ai.response.model` |
 
@@ -481,10 +483,10 @@ The UI runs in the browser and calls only the web host, which forwards `/api/ui/
 
 ### Trace Hierarchy
 
-Each agent run's spans are connected to the API request that created the WorkItem. The linkage is:
+Each agent run's spans belong to the trace whose context is stored with the work item. The linkage is:
 
 ```
-POST /api/work-items (API request span)
+DispatchOrchestration (Scheduler loop), or the API request span of a dispatch from the UI
 └── WorkItemAgent.Execute (K8s agent pod)
     └── ExecutePipeline
         ├── Step CloneRepository
@@ -510,7 +512,7 @@ POST /api/work-items (API request span)
         └── PrePrCleanup
 ```
 
-Every agent CLI call inside a step adds an `invoke_agent {phase}` span (see [Session Spans](#session-spans-genai-semantic-conventions)).
+Every agent CLI call inside a step, except the feedback collection, adds an `invoke_agent {phase}` span (see [Session Spans](#session-spans-genai-semantic-conventions)).
 
 **Span structure rules:**
 
@@ -527,7 +529,7 @@ Every agent CLI call inside a step adds an `invoke_agent {phase}` span (see [Ses
 - Non-critical failures (`TryNonCriticalAsync`) add an `exception` event with `pipeline.non_critical=true` to the current step span. The span status remains Unset — no Error.
 - `ExecutePipeline` has Error status only when the run ends `PipelineStep.Failed`. All other terminal states (`Completed`, `ConflictRestart`, `PrMerged`, `PrClosed`, `Cancelled`) leave it Ok or Unset.
 
-This is achieved by capturing the W3C `traceparent` from the API request span at WorkItem creation time (`WorkItemDispatchEndpoints.cs`, `DispatchWorkItemService.cs`), storing it in `WorkItemEntity.TraceParent`, and injecting it as the `TRACEPARENT` environment variable in the K8s Job (`DispatchLifecycleService.CreateK8sJobAsync` → `JobSpecBuilder.Build`). The agent process restores this context in `WorkItemAgentService.ExecuteAsync` and starts `WorkItemAgent.Execute` as a child.
+This is achieved by taking the W3C `traceparent` that the dispatch request carries (`DispatchOrchestration` or `TriggerConsolidation` for work the Scheduler starts, the UI's API request otherwise), or that of the creating API request when it carries none (triage) (`WorkItemEntityBuilder.BuildWorkItemEntity`), storing it in `WorkItemEntity.TraceParent`, and injecting it as the `TRACEPARENT` environment variable in the K8s Job (`DispatchLifecycleService.CreateK8sJobAsync` → `JobSpecBuilder.Build`). The agent process restores this context in `WorkItemAgentService.ExecuteAsync` and starts `WorkItemAgent.Execute` as a child.
 
 ### Scheduler Spans
 
@@ -536,6 +538,8 @@ The Scheduler emits spans only when actual work occurs — idle ticks produce no
 | Span Name | Tags | Emitter |
 |-----------|------|---------|
 | `Dispatch.Attempt` | `work_item_id`, `agent_selector`, `result`, `reason` (the API's answer reason, when it gave one, for example a hold reason) | `WorkItemDispatchLoop.DispatchItemAsync` (called from `PollAndDispatchAsync`) — one span per item dispatched; result is `Dispatched`, `PermanentRejection`, `Transient`, `GlobalLimitReached` (the all-agents limit is reached; the loop ends its cycle), plus `Cancelled` (shutdown) and `Exception` (unexpected client error) |
+| `DispatchOrchestration` | — | `DispatchOrchestrationService` — an instant span per prepared dispatch, only when no other span is active. Its trace context is stored with the work item |
+| `TriggerConsolidation` | — | `ConsolidationService.TriggerAsync` — the same for a consolidation run the Scheduler starts |
 | `Loop.Enqueue` | `issue_identifier`, `template_name` | `DispatchScheduler.DispatchIssueRoundAsync` — one span per issue the closed loop enqueues |
 | `Housekeeping.BranchUpdate` | `pr_number`, `repo_provider_id` | `HousekeepingService.UpdateAsync` — one span per PR branch update triggered |
 | `Housekeeping.ConflictRework` | `issue_id`, `pr_number` | `IssueReworkService.TrySwapIssueToNextAsync` — one span per issue re-queued for rework due to merge conflict |
@@ -575,7 +579,7 @@ The API has no span of its own around dispatch. When a work item is held by an a
 
 The API logs one Information line per held dispatch, `{CallerName}: {Scope} concurrency limit reached for selector {Selector} ({Current}/{Max}, {LimitSource}) — deferred`, and one per refused chat, ending `— chat refused`. `Scope` and `LimitSource` are lowercase, as on the spans, so `| Scope="global"` and `| LimitSource="ui"` filter them in Loki. A failed Job list logs the Warning `AgentStartGate: could not list the agent Jobs — no agent started`, and each saved change of a UI limit logs `Agent capacity limit {Key} changed from {Old} to {New} by {User}` (`Key` is `all` for the all-agents limit).
 
-The API creates no span for the run itself; the run's trace is the agent's `WorkItemAgent.Execute` → `ExecutePipeline` tree, parented to the API request that created the WorkItem. The request spans of `POST /api/work-items/{id}/dispatch` and `GET /api/work-items/{id}/assignment` carry the route attributes (`pipeline.agent_profile`, `pipeline.model`, `pipeline.effort`, `pipeline.route_source`, or `pipeline.route_refusal`): see [Routing](#routing).
+The API creates no span for the run itself; the run's trace is the agent's `WorkItemAgent.Execute` → `ExecutePipeline` tree, parented to the span whose trace context is stored with the work item (see [Trace Hierarchy](#trace-hierarchy)). The request spans of `POST /api/work-items/{id}/dispatch` and `GET /api/work-items/{id}/assignment` carry the route attributes (`pipeline.agent_profile`, `pipeline.model`, `pipeline.effort`, `pipeline.route_source`, or `pipeline.route_refusal`): see [Routing](#routing).
 
 ### Pipeline Spans
 
@@ -584,7 +588,7 @@ All emitted by the agent pod.
 | Span Name | Tags | Emitter |
 |-----------|------|---------|
 | `ExecutePipeline` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type`, `pipeline.project_id`, `pipeline.project_name`, `pipeline.final_step`, `pipeline.agent_id`, `pipeline.failure_reason`, `pipeline.cancelled` | Top-level span wrapping the full pipeline execution (`LocalPipelineExecutor`). Error status set only when run ends `Failed`. |
-| `invoke_agent {phase}` | see [Session Spans](#session-spans-genai-semantic-conventions) | One per agent CLI call (`AgentStallMonitor`) |
+| `invoke_agent {phase}` | see [Session Spans](#session-spans-genai-semantic-conventions) | One per agent CLI call of a pipeline step, except the feedback collection (`AgentStallMonitor`) |
 | `Step {StepName}` | `pipeline.step`, `pipeline.run_id` | Runner-created span per step (emitted by `PipelineStepRunner`). Error status set on unhandled exception. Non-critical failures add exception event, no Error. |
 | `CloneRepository` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type`, `pipeline.repository` | Repository clone into workspace (child of `Step CloneRepository`) |
 | `VerifyBaseline` | `pipeline.run_id`, `pipeline.issue` | Agent health check + workspace baseline verification (child of `Step VerifyBaseline`). Error status set on fatal health-check failure only. Stays open after its parent step ended, until the baseline, which runs next to the analysis, has finished. |
@@ -597,17 +601,17 @@ All emitted by the agent pod.
 | `GenerateCode` | `pipeline.run_id`, `pipeline.issue`, `pipeline.is_rework` | Code generation / rework |
 | `CheckDroppedIdentifiers` | `pipeline.run_id`, `pipeline.issue` | Check that identifiers the branch had added in force-resolved conflict files were re-applied during code generation (rework after a force-resolved rebase) |
 | `RunQualityGates` | `pipeline.run_id`, `pipeline.issue` | Quality gate execution |
-| `QualityGate.Compilation` | `gate_name` | Compilation command execution (child of RunQualityGates) |
-| `QualityGate.Tests` | `gate_name` | Test command execution (child of RunQualityGates) |
+| `QualityGate.Compilation` | `gate_name` | Compilation command execution (child of `RunQualityGates`, or of `VerifyBaseline` for the workspace baseline) |
+| `QualityGate.Tests` | `gate_name` | Test command execution (child of `RunQualityGates`, or of `VerifyBaseline` for the workspace baseline) |
 | `WaitForCi` | `pipeline.run_id`, `pipeline.run_type`, `pipeline.ci_path`, `pipeline.ci_status`, `pipeline.ci_infra_retries` | External CI polling span. `pipeline.ci_path` is `pre_pr` (inside `RunExternalCiPollAsync`) or `post_pr` (inside `WaitForPostPrCiAsync`). |
 | `ReviewCode` | `pipeline.run_id`, `pipeline.issue` | Multi-agent code review |
 | `CodeReview.Iteration` | `pipeline.run_id`, `pipeline.issue`, `code_review.iteration`, `code_review.max_iterations`, `code_review.parallel` | Single code review iteration (child of ReviewCode). The review of fixes before the PR runs one more iteration (code_review.max_iterations 1) as a child of RunQualityGates. |
 | `CodeReview.Agent` | `pipeline.run_id`, `pipeline.issue`, `code_review.agent_name`, `code_review.iteration`, `code_review.exit_code`, `code_review.findings_critical`, `code_review.findings_warning`, `code_review.findings_suggestion`, `code_review.has_findings_file` | Individual review agent execution (child of CodeReview.Iteration) |
 | `CreatePullRequest` | `pipeline.run_id`, `pipeline.issue`, `pipeline.pr.is_draft` | PR creation, then the post-PR sequence (description, reflection, brain sync, feedback) |
 | `GateConfigGuard` | `pipeline.run_id`, `pipeline.pr.guard_result` | Quality-gate configuration check on the PR's changed files. A child of `CreatePullRequest`, or of the post-PR CI retry. |
-| `GeneratePrDescription` | `pipeline.run_id`, `pipeline.issue` | Agent-generated PR description |
+| `GeneratePrDescription` | `pipeline.run_id` | Agent-generated PR description |
 | `PostReviewFindings` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type` | Posting review findings to PR |
-| `WritePrConversationContext` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type`, `pipeline.comments.total`, `pipeline.comments.unverified` | Writing PR conversation context to workspace |
+| `WritePrConversationContext` | `pipeline.run_id`, `pipeline.issue`, `pipeline.pr_number`, `pipeline.comments.total`, `pipeline.comments.unverified` | Writing PR conversation context to workspace |
 | `WriteLinkedIssueContext` | `pipeline.run_id`, `pipeline.issue`, `pipeline.linked_issues.count` | Writing an implementation run's linked issues to the workspace (only when there are any) |
 | `ExtractLinkedIssues` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type`, `pipeline.comments.total`, `pipeline.comments.unverified`, `pipeline.issue.author_verified` | Extracting linked issues from PR |
 | `Decomposition` | `pipeline.run_id`, `pipeline.issue`, `pipeline.run_type`, `pipeline.comments.total`, `pipeline.comments.unverified`, `pipeline.issue.author_verified` | Sub-issue generation (Phase 2) |
@@ -622,12 +626,13 @@ All emitted by the agent pod.
 | `BrainSyncPostRun` | `pipeline.run_id`, `pipeline.brain.inbox_bytes`, `pipeline.brain.evidence_attempts`, `pipeline.brain.push_result` (`pushed`, `failed`) | Writing the run's brain inbox file |
 | `FeedbackCollection` | `pipeline.run_id` | Structured feedback collection |
 | `PrePrCleanup` | `pipeline.run_id` | Workspace deletion + reporter disposal (child of ExecutePipeline, emitted by `PipelineCleanup.RunAsync`) |
-| `WorkItemAgent.Execute` | `work_item_id`, `agent_id` | Top-level span for K8s work-item agent lifecycle (connect, execute, report). Parent is the API request that created the WorkItem (via TRACEPARENT env var). |
+| `WorkItemAgent.Execute` | `work_item_id`, `agent_id` | Top-level span for K8s work-item agent lifecycle (connect, execute, report). Parent is the span whose trace context is stored with the work item (via the TRACEPARENT env var). |
 | `ExecuteConsolidation` | `pipeline.run_id`, `pipeline.consolidation_type` | Top-level span wrapping a consolidation run (brain or refactoring) |
 | `BrainConsolidation.Clone` | `pipeline.run_id` | Brain repo clone during consolidation |
 | `BrainConsolidation.AgentExecution` | `pipeline.run_id` | Main agent LLM call for brain consolidation |
 | `BrainConsolidation.DiffGeneration` | `pipeline.run_id` | Diff summary agent call (LLM execution) |
 | `BrainConsolidation.AdversarialReview` | `pipeline.run_id` | Adversarial review of brain consolidation |
+| `BrainConsolidation.Repair` | `pipeline.run_id` | One repair round, when the validation refuses the review for a reason the agent can fix |
 | `BrainConsolidation.Commit` | `pipeline.run_id` | Committing brain consolidation changes |
 | `BrainConsolidation.Push` | `pipeline.run_id` | Pushing brain consolidation changes |
 | `RefactoringDetection.Clone` | `pipeline.run_id` | Code repo clone for refactoring detection |
@@ -659,7 +664,7 @@ All emitted by the agent pod.
 | `pipeline.phase` | `analysis`, `analysis_review`, `codegen`, `review`, `quality_gate`, `acceptance_criteria`, `pr_description`, `reflection`, `decomposition`, `other` | Normalized phase on `invoke_agent` spans; same values as the metric `phase` tag |
 | `pipeline.repository` | string | Repository name (on `CloneRepository` span) |
 | `pipeline.branch_name` | string | Branch name created or checked out (on `CreateBranch` span) |
-| `pipeline.brain_sync.skipped` | `true`/`false` | Whether brain sync was skipped due to missing provider (on `SyncBrainPreRun` span) |
+| `pipeline.brain_sync.skipped` | `true` | Set when brain sync was skipped because the run has no brain provider; absent otherwise (on `SyncBrainPreRun` span) |
 | `pipeline.brain.skills_result` | `injected`, `empty`, `truncated`, `skipped_invalid`, `no_brain`, `unknown` | Brain skills injection result (on `SyncBrainPreRun` span) |
 | `pipeline.brain.skills_bytes` | integer | Size of the injected brain skills (on `SyncBrainPreRun` span) |
 | `pipeline.brain.stack_labels` | integer | Number of the repository's stack labels (on `SyncBrainPreRun` span) |
@@ -709,7 +714,7 @@ Every host reads `OTEL_SERVICE_NAME` and falls back to a fixed name. `service.ve
 
 | `service.name` | Component | Port | How configured |
 |----------------|-----------|------|----------------|
-| `coding-agent-web` | Web host (BFF of the WebAssembly UI) | — | `otel.webServiceName` in `values.yaml` (default `coding-agent-web`); fallback when `OTEL_SERVICE_NAME` is unset |
+| `coding-agent-web` | Web host (BFF of the WebAssembly UI) | Port 8080 | `otel.webServiceName` in `values.yaml` (default `coding-agent-web`); fallback when `OTEL_SERVICE_NAME` is unset |
 | `coding-agent-api` *(default)* or override | REST/WebSocket API | Port 8080 | Set via `otel.apiServiceName` in `values.yaml` (default: `coding-agent-api`). Override if you need a different name. |
 | `coding-agent-jobcontroller` | Job Controller | Port 8080 | Fixed fallback; overridable via `OTEL_SERVICE_NAME` env var |
 | `coding-agent-scheduler` | Scheduler | Port 8080 | Fixed fallback; overridable via `OTEL_SERVICE_NAME` env var |
@@ -818,6 +823,7 @@ ExecuteConsolidation
 ├── BrainConsolidation.AgentExecution
 ├── BrainConsolidation.DiffGeneration
 ├── BrainConsolidation.AdversarialReview
+├── BrainConsolidation.Repair  (only when the validation refused the review and the agent can fix it)
 ├── BrainConsolidation.Commit
 └── BrainConsolidation.Push
 ```
@@ -897,10 +903,11 @@ curl -H "X-Status-Key: $KEY" https://<web-host>/status/summary
 
 ### Helm configuration
 
-Set `secrets.statusApiKey` in `values.yaml` (at least 32 characters, never the same value as `secrets.agentApiKey`):
+Set `secrets.statusApiKey` in `values.yaml` (at least 32 characters, never the same value as `secrets.agentApiKey`). The chart needs `secrets.agentApiKey` to be set too; with `existingSecret`, put the key into that Secret as `status-api-key` instead (see [Deployment](deployment.md#key-valuesyaml-settings)):
 
 ```yaml
 secrets:
+  agentApiKey: "<your agent API key>"
   statusApiKey: "your-random-32+-char-status-key"
 ```
 
