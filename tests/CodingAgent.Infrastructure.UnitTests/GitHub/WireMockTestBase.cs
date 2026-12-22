@@ -43,6 +43,23 @@ public abstract class WireMockTestBase : IAsyncDisposable
                 .WithBody(JsonSerializer.Serialize(responseBody, JsonOptions)));
     }
 
+    /// <summary>
+    /// Stubs one page of a GitHub list endpoint. With <paramref name="hasNext"/> the answer carries the Link header
+    /// GitHub sends when a next page exists.
+    /// </summary>
+    protected void StubGetPage(string path, int page, object responseBody, bool hasNext)
+    {
+        var response = Response.Create()
+            .WithStatusCode(200)
+            .WithHeader("Content-Type", "application/json")
+            .WithBody(JsonSerializer.Serialize(responseBody, JsonOptions));
+        if (hasNext)
+            response = response.WithHeader("Link", $"<{Server.Url}{path}?page={page + 1}>; rel=\"next\"");
+
+        Server.Given(Request.Create().WithPath(path).UsingGet().WithParam("page", page.ToString()))
+            .RespondWith(response);
+    }
+
     /// <summary>Stubs a GET endpoint returning a raw string body.</summary>
     protected void StubGetRaw(string path, string body, int statusCode = 200)
     {

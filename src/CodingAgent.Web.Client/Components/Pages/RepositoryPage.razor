@@ -408,7 +408,8 @@ else
                             </div>
                         }
 
-                        <RepositorySettingsEditor Form="_behaviourSettingsForm" HideLabels="true" SecretsWriteOnly="true"
+                        <RepositorySettingsEditor @ref="_settingsEditor" @key="_settingsEditorVersion"
+                                                  Form="_behaviourSettingsForm" HideLabels="true" SecretsWriteOnly="true"
                                                   SteeringHintOverride="Written next to the project's steering for every run of this repository." />
 
                         <div class="form-buttons">
@@ -592,6 +593,9 @@ else
 
     // The TemplateFormModel wrapping the BehaviourForm for RepositorySettingsEditor
     private TemplateTableSection.TemplateFormModel _behaviourSettingsForm = new();
+    private RepositorySettingsEditor? _settingsEditor;
+    // A new key makes Blazor create the editor again: after a save its rows are the stored ones.
+    private int _settingsEditorVersion;
 
     // Refactoring modal state
     private bool _showRefactoringModal;
@@ -727,6 +731,11 @@ else
     {
         _behaviourError = null;
         _behaviourSuccess = null;
+        if (_settingsEditor?.ValidateNewSecrets() == false)
+        {
+            _behaviourError = "Nothing was saved: a new secret is incomplete or invalid. See the Secrets section.";
+            return;
+        }
         _behaviourSaving = true;
 
         // Sync the RepositorySettingsEditor form values back to _behaviourForm
@@ -743,6 +752,7 @@ else
             {
                 _behaviourSuccess = message;
                 _template = PageService.Template;
+                _settingsEditorVersion++;
                 _ = ClearBehaviourSuccessAfterDelay();
             }
         }
