@@ -57,4 +57,4 @@ No internal state persisted between cycles. No new labels introduced.
 | Strikethrough matching | `~~Blocked by #123~~` still matches |
 | No circular dependency detection | A depends on B and B depends on A = both skipped indefinitely |
 | Cross-tracker by URL only | `#N` is resolved in the dependent issue's own tracker. Another tracker's issue needs its full `https://github.com` or `https://gitlab.com` issue URL; `owner/repo#N` shorthand and URLs on other hosts (GitHub Enterprise, self-hosted GitLab) are not recognized and do not block dispatch |
-| GitLab trackers with a numeric Project ID | A `https://gitlab.com` issue URL matches a tracker only when the tracker's Project ID is its namespace path (`group/project`). With a numeric ID the dependency stays unresolved and the issue is not dispatched |
+| GitLab trackers by URL | A `https://gitlab.com` issue URL (`/-/issues/N`) never matches a tracker: matching needs the namespace path, and the Project ID of a GitLab tracker must be a number. The dependency stays unresolved and the issue is not dispatched. A `/-/work_items/N` URL is not recognized and does not block dispatch |
