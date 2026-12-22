@@ -37,20 +37,36 @@
                     var index = i;
                     var secret = _secrets[index];
                     <div class="secret-row">
-                        <span class="secret-key-readonly">@secret.Key</span>
-                        @if (_replacingSecrets.Contains(index))
+                        @if (secret.IsNew)
                         {
+                            <input type="text"
+                                   class="secret-key-input"
+                                   value="@secret.Key"
+                                   @onchange="e => UpdateSecretKey(index, e.Value?.ToString() ?? string.Empty)"
+                                   placeholder="ENV_VAR_NAME" />
                             <input type="text"
                                    class="secret-value-input"
                                    value="@secret.Value"
                                    @onchange="e => UpdateSecretValue(index, e.Value?.ToString() ?? string.Empty)"
-                                   placeholder="new value (blank = keep existing)" />
-                            <button type="button" class="btn-icon" title="Cancel replace" @onclick="() => CancelReplace(index)">✕</button>
+                                   placeholder="secret value" />
                         }
                         else
                         {
-                            <span class="secret-value-masked">••••••••</span>
-                            <button type="button" class="btn-icon" title="Replace" @onclick="() => StartReplace(index)">Replace</button>
+                            <span class="secret-key-readonly">@secret.Key</span>
+                            @if (secret.IsReplacing)
+                            {
+                                <input type="text"
+                                       class="secret-value-input"
+                                       value="@secret.Value"
+                                       @onchange="e => UpdateSecretValue(index, e.Value?.ToString() ?? string.Empty)"
+                                       placeholder="new value (blank = keep existing)" />
+                                <button type="button" class="btn-icon" title="Cancel replace" @onclick="() => CancelReplace(index)">✕</button>
+                            }
+                            else
+                            {
+                                <span class="secret-value-masked">••••••••</span>
+                                <button type="button" class="btn-icon" title="Replace" @onclick="() => StartReplace(index)">Replace</button>
+                            }
                         }
                         <button type="button" class="btn-icon btn-icon-danger" title="Remove" @onclick="() => RemoveSecret(index)">🗑</button>
                     </div>
@@ -174,7 +190,8 @@
     private List<SecretEntry> _secrets = new();
     private List<SetupStepEntry> _setupSteps = new();
     private readonly HashSet<int> _revealedSecrets = new();
-    private readonly HashSet<int> _replacingSecrets = new();
+    // Write-only mode: the secrets as loaded (real values or ****). Never rendered; a row without a new value keeps its own.
+    private Dictionary<string, string> _storedSecrets = new();
     private bool _secretsExpanded;
     private bool _setupStepsExpanded;
 
@@ -193,7 +210,8 @@
         if (SecretsWriteOnly)
         {
             // In write-only mode, populate key names only; never populate values from Form.
-            _secrets = Form.Secrets?.Select(kv => new SecretEntry { Key = kv.Key, Value = "" }).ToList() ?? new();
+            _storedSecrets = Form.Secrets is null ? new() : new Dictionary<string, string>(Form.Secrets);
+            _secrets = _storedSecrets.Keys.Select(key => new SecretEntry { Key = key }).ToList();
         }
         else
         {
@@ -224,7 +242,7 @@
 
     private void AddSecret()
     {
-        _secrets.Add(new SecretEntry());
+        _secrets.Add(new SecretEntry { IsNew = true });
         UpdateFormSecrets();
     }
 
@@ -232,7 +250,6 @@
     {
         _secrets.RemoveAt(index);
         _revealedSecrets.Remove(index);
-        _replacingSecrets.Remove(index);
         UpdateFormSecrets();
     }
 
@@ -244,7 +261,7 @@
 
     private void UpdateSecretValue(int index, string value)
     {
-        _secrets[index] = _secrets[index] with { Value = value };
+        _secrets[index] = _secrets[index] with { Value = value, ValidationError = ValidateSecretKey(_secrets[index].Key) };
         UpdateFormSecrets();
     }
 
@@ -258,24 +275,15 @@
 
     private void StartReplace(int index)
     {
-        _replacingSecrets.Add(index);
         // Reset value to empty so the user types a new one; blank on save = keep existing.
-        _secrets[index] = _secrets[index] with { Value = "" };
+        _secrets[index] = _secrets[index] with { Value = "", IsReplacing = true };
         UpdateFormSecrets();
     }
 
     private void CancelReplace(int index)
     {
-        _replacingSecrets.Remove(index);
-        // NOTE: CancelReplace does not restore Form.Secrets to its pre-replace state.
-        // Scenario: (1) user clicks Replace, (2) types a new value — UpdateFormSecrets writes it into
-        // Form.Secrets, (3) user clicks Cancel. After clearing Value to "" and calling UpdateFormSecrets
-        // the write-only merge does not overwrite the already-stored new value, so the "cancelled" value
-        // survives into the next Save. Fix: either track the original value per-index and restore it, or
-        // defer all Form.Secrets writes to the Cancel/Confirm step rather than the @onchange handler.
-        // (Correctness review finding, issue #3576)
         // Clear the in-progress value; the key name is preserved in _secrets.
-        _secrets[index] = _secrets[index] with { Value = "" };
+        _secrets[index] = _secrets[index] with { Value = "", IsReplacing = false };
         UpdateFormSecrets();
     }
 
@@ -293,7 +301,7 @@
     {
         if (SecretsWriteOnly)
         {
-            Form.Secrets = ApplyWriteOnlySecretMerge();
+            Form.Secrets = BuildWriteOnlySecrets();
         }
         else
         {
@@ -305,28 +313,51 @@
     }
 
     /// <summary>
-    /// In write-only mode, merges user-typed replacement values into the existing stored secrets.
-    /// Keys with a blank replacement keep their stored value; deleted keys are removed.
+    /// Write-only mode: every stored secret with its typed replacement, or else its loaded value, plus the complete new
+    /// ones. Built from the loaded values each time, so a cancelled replacement leaves no trace. A removed row is left out.
     /// </summary>
-    private Dictionary<string, string>? ApplyWriteOnlySecretMerge()
+    private Dictionary<string, string>? BuildWriteOnlySecrets()
     {
-        // Only include entries where the user has typed a new value.
-        // An empty value means "keep existing" — do not overwrite the stored secret.
-        var replacements = _secrets
-            .Where(s => !string.IsNullOrEmpty(s.Key) && !string.IsNullOrEmpty(s.Value))
-            .ToList();
-        // Start from the existing Form.Secrets (preserving unchanged keys),
-        // then apply any replacements the user typed.
-        var merged = Form.Secrets != null
-            ? new Dictionary<string, string>(Form.Secrets)
-            : new Dictionary<string, string>();
-        foreach (var r in replacements)
-            merged[r.Key] = r.Value;
-        // Remove keys the user deleted from _secrets.
-        var currentKeys = new HashSet<string>(_secrets.Select(s => s.Key).Where(k => !string.IsNullOrEmpty(k)));
-        foreach (var key in merged.Keys.Where(k => !currentKeys.Contains(k)).ToList())
-            merged.Remove(key);
-        return merged.Count > 0 ? merged : null;
+        var secrets = new Dictionary<string, string>();
+        foreach (var secret in _secrets)
+        {
+            if (!secret.IsNew)
+                secrets[secret.Key] = string.IsNullOrEmpty(secret.Value) ? _storedSecrets[secret.Key] : secret.Value;
+            else if (!string.IsNullOrEmpty(secret.Key) && !string.IsNullOrEmpty(secret.Value))
+                secrets.TryAdd(secret.Key, secret.Value);
+        }
+        return secrets.Count > 0 ? secrets : null;
+    }
+
+    /// <summary>
+    /// Write-only mode, called by the page before it saves: false when a new secret misses its key or value, has an
+    /// invalid key or repeats one. The reason is shown below the row.
+    /// </summary>
+    public bool ValidateNewSecrets()
+    {
+        for (var i = 0; i < _secrets.Count; i++)
+        {
+            if (_secrets[i].IsNew)
+                _secrets[i] = _secrets[i] with { ValidationError = NewSecretError(i) };
+        }
+        if (_secrets.All(s => !s.IsNew || s.ValidationError is null))
+            return true;
+
+        _secretsExpanded = true;
+        StateHasChanged();
+        return false;
+    }
+
+    private string? NewSecretError(int index)
+    {
+        var secret = _secrets[index];
+        if (string.IsNullOrEmpty(secret.Key))
+            return "Key is required.";
+        if (ValidateSecretKey(secret.Key) is { } invalidKey)
+            return invalidKey;
+        if (_secrets.Where((other, i) => i != index && other.Key == secret.Key).Any())
+            return "Duplicate key.";
+        return string.IsNullOrEmpty(secret.Value) ? "Value is required." : null;
     }
 
     // ── Setup Steps ────────────────────────────────────────────────────────
@@ -395,6 +426,9 @@
         public string Key { get; init; } = "";
         public string Value { get; init; } = "";
         public string? ValidationError { get; init; }
+        /// <summary>Not stored yet; write-only mode shows a key and a value input.</summary>
+        public bool IsNew { get; init; }
+        public bool IsReplacing { get; init; }
     }
 
     private sealed record SetupStepEntry
