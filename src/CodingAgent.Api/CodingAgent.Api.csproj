@@ -9,6 +9,7 @@
     <InternalsVisibleTo Include="CodingAgent.Pipeline.UnitTests" />
     <InternalsVisibleTo Include="CodingAgent.Web.UnitTests" />
     <InternalsVisibleTo Include="CodingAgent.Api.IntegrationTests" />
+    <InternalsVisibleTo Include="CodingAgent.Infrastructure.IntegrationTests" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
   <ItemGroup>
