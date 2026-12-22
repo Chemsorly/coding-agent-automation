@@ -519,13 +519,17 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
         // an entry that is already present.
         _activeWatchers[identity.AgentId.Value] = entry;
 
+        // Read the token here, not inside the lambda: on a stalled thread pool the task can start after a terminate call
+        // has force-deleted the session and disposed the CTS. Token would then throw ObjectDisposedException, which
+        // faults WatcherTask and reaches every other TerminateChatSessionAsync call that still waits on it.
+        var watcherToken = watcherCts.Token;
         entry.WatcherTask = Task.Run(
             () => _sessionWatcher.WatchJobUntilTerminalAsync(
                 identity.JobName,
                 entry,
                 (id, ct) => TerminateChatSessionAsync(id, ct),
                 (agentId, e, selectorEncoded, outcome) => CleanupSession(agentId, e, selectorEncoded, outcome),
-                watcherCts.Token),
+                watcherToken),
             CancellationToken.None);
 
         var selectorTag = new KeyValuePair<string, object?>(TagAgentSelector, AgentJobSnapshot.SelectorLabelValue(identity.NormalizedSelector));

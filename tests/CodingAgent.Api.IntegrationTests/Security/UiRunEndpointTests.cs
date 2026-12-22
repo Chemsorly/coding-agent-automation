@@ -104,6 +104,39 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
         return entity.Id;
     }
 
+    private void SeedRunWorkItem(Guid id, AgentRouteSnapshot route, string credential)
+    {
+        var issue = $"ui-fb-{Guid.NewGuid():N}";
+        var request = new JobDistributionRequest
+        {
+            IssueIdentifier = new IssueIdentifier(issue),
+            IssueProviderConfigId = "prov-1",
+            RepoProviderConfigId = "repo-1",
+            InitiatedBy = "test",
+            TaskType = WorkItemTaskType.Implementation,
+            AgentSelector = "",
+            TimeoutSeconds = 3600,
+            ProjectId = Guid.Parse(ProjectR),
+            Route = route,
+        };
+        using var db = factory.CreateDbContext();
+        db.WorkItems.Add(new WorkItemEntity
+        {
+            Id = id,
+            TaskType = WorkItemTaskType.Implementation,
+            IssueIdentifier = issue,
+            IssueProviderConfigId = "prov-1",
+            Status = WorkItemStatus.Succeeded,
+            Payload = JsonSerializer.Serialize(request, PipelineJsonOptions.Default),
+            AgentSelector = "",
+            TimeoutSeconds = 3600,
+            CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-10),
+            ProjectId = Guid.Parse(ProjectR),
+            Credential = credential,
+        });
+        db.SaveChanges();
+    }
+
     private Guid SeedConsolidationWorkItem(string? projectId, WorkItemStatus status)
     {
         var issue = $"BrainConsolidation:{Guid.NewGuid():N}";
@@ -240,6 +273,59 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
         var detail = await Runs(ReaderOfR).GetRunAsync(Guid.Parse(run.RunId));
 
         detail!.Agent.Should().Be(new UiRunAgent(null, "auto", null));
+    }
+
+    private static AgentRouteSnapshot FallbackRoute() =>
+        new("p-key", "Claude key", "claude", "sonnet", "auto", AgentRouteSource.GlobalDefault);
+
+    [Fact]
+    public async Task RunDetail_OfARunOnItsFallback_HasTheFallbackLine_Spec061Req5_9()
+    {
+        var run = await SeedRunAsync(ProjectR, "Claude key", "sonnet", "auto");
+        SeedRunWorkItem(Guid.Parse(run.RunId),
+            FallbackRoute() with
+            {
+                IsFallback = true,
+                FallbackReason = "manual",
+                FallbackFrom = "claude-subscription",
+            },
+            "claude-api-key");
+
+        var detail = await Runs(ReaderOfR).GetRunAsync(Guid.Parse(run.RunId));
+
+        detail!.Agent.FallbackText.Should().Be("Fallback: Claude subscription paused (paused by an operator)");
+    }
+
+    [Fact]
+    public async Task RunDetail_OfARunThatSwitched_NamesTheStepAndTime_Spec061Req5_9()
+    {
+        var run = await SeedRunAsync(ProjectR, "Claude key", "sonnet", "auto");
+        SeedRunWorkItem(Guid.Parse(run.RunId),
+            FallbackRoute() with
+            {
+                IsFallback = true,
+                SwitchedAtStep = "codegen",
+                SwitchedAt = new DateTimeOffset(2026, 12, 18, 14, 2, 0, TimeSpan.Zero),
+                FallbackReason = "quota_exhausted",
+                FallbackFrom = "claude-subscription",
+            },
+            "claude-api-key");
+
+        var detail = await Runs(ReaderOfR).GetRunAsync(Guid.Parse(run.RunId));
+
+        detail!.Agent.FallbackText.Should()
+            .Be("Switched to Claude API key at codegen, 14:02 UTC: Claude subscription refused the call (quota used up)");
+    }
+
+    [Fact]
+    public async Task RunDetail_OfARunOnItsMainRoute_HasNoFallbackLine_Spec061Req5_9()
+    {
+        var run = await SeedRunAsync(ProjectR, "Claude key", "sonnet", "auto");
+        SeedRunWorkItem(Guid.Parse(run.RunId), FallbackRoute(), "claude-api-key");
+
+        var detail = await Runs(ReaderOfR).GetRunAsync(Guid.Parse(run.RunId));
+
+        detail!.Agent.FallbackText.Should().BeNull();
     }
 
     [IdorCase("GET /api/ui/runs/{runId:guid}")]
