@@ -27,9 +27,9 @@ public static class BrainReviewRefusalReasons
         Shrank, PendingInvalid, SummaryMissing, SummaryInvalid, ValidationError, SkillFileChangedRemotely
     };
 
-    /// <summary>Refusals the agent may fix in one repair round: format problems inside one skill file.</summary>
+    /// <summary>Refusals the agent may fix in one repair round: format problems inside one skill file or in <c>review/pending.md</c>.</summary>
     public static readonly IReadOnlySet<string> Repairable = new HashSet<string>(StringComparer.Ordinal)
     {
-        InvalidLine, MissingMarker, OverBudget, SharedLineContent
+        InvalidLine, MissingMarker, OverBudget, SharedLineContent, PendingInvalid
     };
 }
