@@ -310,13 +310,8 @@ public sealed class ImageDownloadService : IDisposable
 
     /// <summary>
     /// Streams response content to a file with per-image size cap and throughput detection.
-    /// Returns bytes downloaded, or 0 if aborted (file is cleaned up by caller).
-    /// When bytesDownloaded exceeds MaxImageSizeBytes, the loop breaks with a non-zero value;
-    /// the caller must pass the result to PostDownloadValidate which performs the over-size check
-    /// and cleans up the file in its finally block.
-    /// NOTE: [WARNING] The file-cleanup contract is split: zero-bytes cleanup is documented here
-    /// ("cleaned up by caller"), but over-size cleanup is silently delegated to PostDownloadValidate.
-    /// Future callers that omit PostDownloadValidate will leave partial files on disk.
+    /// Returns the bytes of a complete download, or 0 when the body is empty or the download was aborted
+    /// (too large or too slow). The caller deletes the file when the result is 0, so a partial image is never kept.
     /// </summary>
     private async Task<long> StreamWithBudgetAsync(
         HttpResponseMessage response,
@@ -332,8 +327,7 @@ public sealed class ImageDownloadService : IDisposable
             await using var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 8192, useAsync: true);
 
             var buffer = new byte[8192];
-            var windowStart = Environment.TickCount64;
-            long windowBytes = 0;
+            var throughput = new ThroughputWindow();
 
             while (true)
             {
@@ -342,29 +336,21 @@ public sealed class ImageDownloadService : IDisposable
                     break;
 
                 bytesDownloaded += read;
-                windowBytes += read;
 
                 if (bytesDownloaded > config.MaxImageSizeBytes)
                 {
                     if (_logger?.IsEnabled(LogLevel.Debug) == true)
                         _logger.LogDebug("Per-image size exceeded during streaming for {Url}: {Bytes} bytes", imageRef.Url, bytesDownloaded);
-                    break;
+                    return 0;
                 }
 
                 await fileStream.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
 
-                var elapsed = Environment.TickCount64 - windowStart;
-                if (elapsed >= ThroughputWindowSeconds * 1000)
+                if (throughput.AddRead(read) is { } bytesPerSecond)
                 {
-                    var bytesPerSecond = windowBytes * 1000.0 / elapsed;
-                    if (bytesPerSecond < MinBytesPerSecond)
-                    {
-                        if (_logger?.IsEnabled(LogLevel.Debug) == true)
-                            _logger.LogDebug("Throughput below floor for {Url}: {Bps} B/s", imageRef.Url, bytesPerSecond);
-                        break;
-                    }
-                    windowStart = Environment.TickCount64;
-                    windowBytes = 0;
+                    if (_logger?.IsEnabled(LogLevel.Debug) == true)
+                        _logger.LogDebug("Throughput below floor for {Url}: {Bps} B/s", imageRef.Url, bytesPerSecond);
+                    return 0;
                 }
             }
         }
@@ -375,6 +361,30 @@ public sealed class ImageDownloadService : IDisposable
         }
 
         return bytesDownloaded;
+    }
+
+    /// <summary>Measures one download in windows of <see cref="ThroughputWindowSeconds"/>.</summary>
+    private sealed class ThroughputWindow
+    {
+        private long _start = Environment.TickCount64;
+        private long _bytes;
+
+        /// <summary>
+        /// Adds the bytes of one read. Returns the bytes per second when a window ended below
+        /// <see cref="MinBytesPerSecond"/>; otherwise null.
+        /// </summary>
+        public double? AddRead(int bytes)
+        {
+            _bytes += bytes;
+            var elapsed = Environment.TickCount64 - _start;
+            if (elapsed < ThroughputWindowSeconds * 1000)
+                return null;
+
+            var bytesPerSecond = _bytes * 1000.0 / elapsed;
+            _start = Environment.TickCount64;
+            _bytes = 0;
+            return bytesPerSecond < MinBytesPerSecond ? bytesPerSecond : null;
+        }
     }
 
     /// <summary>
@@ -393,9 +403,6 @@ public sealed class ImageDownloadService : IDisposable
         var downloadSucceeded = false;
         try
         {
-            if (bytesDownloaded > config.MaxImageSizeBytes)
-                return null;
-
             if (!ValidateMagicBytes(filePath, contentType))
             {
                 if (_logger?.IsEnabled(LogLevel.Debug) == true)
