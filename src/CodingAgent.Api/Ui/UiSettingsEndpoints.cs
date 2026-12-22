@@ -315,6 +315,8 @@ internal static class UiSettingsEndpoints
             var cleared = await PendingHoldResets.ClearOperatorHoldsAsync(db, ct, paused);
             if (cleared > 0)
                 Serilog.Log.Information("Routing saved: cleared the holds of {HeldItems} waiting work items", cleared);
+            // The saved table can move any queued item to another job template.
+            await PendingHoldResets.ResetJobTemplatesAsync(db, onlyWithFallback: false, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
