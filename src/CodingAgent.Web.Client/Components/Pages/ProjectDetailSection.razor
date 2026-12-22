@@ -9,9 +9,22 @@
 @inject CurrentAccess Access
 
 <section class="settings-section">
-    <h2>@_project.Name</h2>
+    <h2>@(_loaded ? _project.Name : "")</h2>
     <p class="section-description">Project configuration — overview, template membership, and behavioral settings that override global defaults.</p>
 
+    @if (!_loaded)
+    {
+        @if (_loadError is not null)
+        {
+            <div class="settings-status status-error" data-testid="project-load-error">@_loadError</div>
+        }
+        else
+        {
+            <div class="monitoring-empty">Loading…</div>
+        }
+    }
+    else
+    {
     <div class="project-tabs">
         <button class="tab-btn @(IsTab(TabOverview))" @onclick="() => SetTab(TabOverview)">Overview</button>
         <button class="tab-btn @(IsTab(TabTemplates))" @onclick="() => SetTab(TabTemplates)">Templates</button>
@@ -56,6 +69,7 @@
     else if (_activeTab == TabReview && !IsDefaultProject)
     {
         @RenderReviewTab()
+    }
     }
 </section>
 
@@ -133,12 +147,40 @@
     // on every parameter set would discard the unsaved edits after a refused save; only another project is loaded.
     private string? _loadedProjectId;
 
+    // The tabs are shown only for a completely loaded project: a save combines _project with the fields of its tab.
+    private bool _loaded;
+    private string? _loadError;
+
     protected override async Task OnParametersSetAsync()
     {
         if (ProjectId == _loadedProjectId)
             return;
-        _loadedProjectId = ProjectId;
-        await LoadDataAsync();
+
+        var projectId = ProjectId;
+        _loadedProjectId = projectId;
+        _loaded = false;
+        _loadError = null;
+        try
+        {
+            await LoadDataAsync();
+        }
+        catch (Exception ex)
+        {
+            // NOTE [WARNING] The stale-load guard (here and in LoadDataAsync) compares only ProjectId, so it does not spot
+            // an older load of the same project after A -> B -> A: if A's first load is still pending, the user opens B and
+            // then A again, the newer load succeeds and the old one then times out or fails, the guard passes and sets
+            // _loadedProjectId = null and _loadError (hidden because _loaded is true), so the next parent re-render (e.g. the
+            // status after a refused save) reloads the page and discards unsaved edits; an old load that succeeds late
+            // likewise overwrites the newer fields. A load counter would fix it (as _statusRequestVersion does in
+            // ProjectNotificationsTab), but the current code follows the issue's prescribed code verbatim.
+            // Another project was opened meanwhile; its own load decides what is shown.
+            if (projectId != ProjectId)
+                return;
+
+            // Includes an HTTP timeout, which Blazor would ignore. Without the marker the next parameter set loads again.
+            _loadedProjectId = null;
+            _loadError = $"Failed to load the project: {ex.Message}";
+        }
     }
 
     public async ValueTask DisposeAsync()
@@ -149,16 +191,8 @@
 
     private async Task LoadDataAsync()
     {
-        var project = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None);
-        if (project is null)
-        {
-            // New project being created — pre-populate with defaults, don't persist yet
-            _project = new PipelineProject { Id = ProjectId, Name = "", Enabled = true };
-        }
-        else
-        {
-            _project = project;
-        }
+        var projectId = ProjectId;
+        var project = await ConfigClient.GetProjectByIdAsync(projectId, CancellationToken.None);
         _globalConfig = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
         if (Access.IsAdmin)
         {
@@ -173,6 +207,22 @@
             _issueProviders = page.IssueProviders.ToList();
             _allTemplates = page.Templates.ToList();
         }
+
+        // NOTE [WARNING] Superseded loads are detected by project ID only (here and in the catch in OnParametersSetAsync),
+        // so switching A->B->A while the first load of A is pending lets both loads of A pass: if the first succeeds and
+        // the second then fails, _loadError is set and _loadedProjectId cleared while _loaded stays true, so no error shows
+        // and the next same-project parameter set reloads and drops unsaved edits; if the second instead succeeds late, it
+        // overwrites edits made since the first, and ReloadAfterMoveAsync can likewise start a second load of B after a
+        // switch during a pending move. A load generation counter checked at both guards would fix it, but the issue
+        // prescribes the ID comparison verbatim.
+        // Another project was opened during the reads; its own load fills the page.
+        if (projectId != ProjectId)
+            return;
+
+        // Only now, after the last read and together with the fields below: a save that combined this project with the
+        // empty fields of a half-loaded page would remove its stored secrets and MCP servers.
+        // A project that is not stored yet is being created — pre-populate with defaults, don't persist yet.
+        _project = project ?? new PipelineProject { Id = projectId, Name = "", Enabled = true };
 
         // Populate overview fields
         _name = _project.Name;
@@ -210,6 +260,7 @@
         _showMcpForm = false;
         _editingMcpIndex = -1;
         _mcpForm = new();
+        _loaded = true;
     }
 
     private RenderFragment RenderOverviewTab() => __builder =>
@@ -734,9 +785,7 @@
             await Guard.DemandAsync(AccessRole.Admin, null, "AddTemplate");
             await ConfigClient.MoveTemplateAsync(sourceProject.Id, _project.Id, _selectedTemplateToAdd, _cts.Token);
             _selectedTemplateToAdd = null;
-            await LoadDataAsync();
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Template added to project.", false));
+            await ReloadAfterMoveAsync("Template added to project.");
         }
         catch (AccessDeniedException)
         {
@@ -766,9 +815,7 @@
         {
             await Guard.DemandAsync(AccessRole.Admin, null, "RemoveTemplate");
             await ConfigClient.MoveTemplateAsync(_project.Id, WellKnownIds.DefaultProjectId, templateId, _cts.Token);
-            await LoadDataAsync();
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Template moved to Default project.", false));
+            await ReloadAfterMoveAsync("Template moved to Default project.");
         }
         catch (AccessDeniedException)
         {
@@ -792,9 +839,7 @@
         {
             await Guard.DemandAsync(AccessRole.Admin, null, "MoveTemplateToProject");
             await ConfigClient.MoveTemplateAsync(_project.Id, targetProjectId, templateId, CancellationToken.None);
-            await LoadDataAsync();
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Template moved to another project.", false));
+            await ReloadAfterMoveAsync("Template moved to another project.");
         }
         catch (AccessDeniedException)
         {
@@ -804,6 +849,26 @@
         {
             await OnShowStatus.InvokeAsync(($"Failed to move template: {ex.Message}", true));
         }
+    }
+
+    /// <summary>
+    /// Reads the page again after a template was moved. The move is stored, so a failed read is not reported as a failed
+    /// move: the page keeps the project and the edits it shows, and the message says that they may be old.
+    /// </summary>
+    private async Task ReloadAfterMoveAsync(string done)
+    {
+        try
+        {
+            await LoadDataAsync();
+        }
+        catch (Exception ex)
+        {
+            await OnShowStatus.InvokeAsync(($"{done} The page could not be reloaded and may show old data: {ex.Message}", true));
+            return;
+        }
+
+        await OnProjectSaved.InvokeAsync();
+        await OnShowStatus.InvokeAsync((done, false));
     }
 
     private async Task SaveOverviewAsync()
