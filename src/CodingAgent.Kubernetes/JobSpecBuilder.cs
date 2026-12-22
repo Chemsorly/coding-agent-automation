@@ -33,7 +33,7 @@ public static class JobSpecBuilder
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true,
-        // JobTemplateStore hands over every affinity scalar as a string, weight included.
+        // A quoted number in an integer field (runAsUser: "1000") counts as that number.
         NumberHandling = JsonNumberHandling.AllowReadingFromString
     };
 

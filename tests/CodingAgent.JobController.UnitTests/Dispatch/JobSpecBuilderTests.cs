@@ -1069,6 +1069,92 @@ public sealed class JobSpecBuilderTests
         tolerations[0].Key.Should().Be("agents");
     }
 
+    /// <summary>A quoted YAML value is text, also when it looks like a boolean, a number or null.</summary>
+    [Theory]
+    [InlineData("true")]
+    [InlineData("False")]
+    [InlineData("1")]
+    [InlineData("007")]
+    [InlineData("1.10")]
+    [InlineData("null")]
+    public void Build_WithAQuotedTolerationValueFromYaml_KeepsItAsText(string value)
+    {
+        var yaml = $"""
+        - labels: "dotnet,kiro"
+          image: "agent:latest"
+          providerType: kiro
+          tolerations:
+            - key: dedicated
+              operator: Equal
+              value: "{value}"
+              effect: NoSchedule
+        """;
+        var template = JobTemplateStore.LoadFromYaml(yaml).Resolve("dotnet,kiro")!;
+
+        var tolerations = JobSpecBuilder.Build(template, BaseCtx(Guid.NewGuid())).Spec.Template.Spec.Tolerations;
+
+        tolerations.Should().ContainSingle().Which.Value.Should().Be(value);
+    }
+
+    /// <summary>
+    /// Text and typed values side by side in an init container: quoted env values and arguments stay text, unquoted
+    /// booleans and numbers keep their type.
+    /// </summary>
+    [Fact]
+    public void Build_WithInitContainerFromYaml_KeepsQuotedValuesAsTextAndUnquotedOnesTyped()
+    {
+        const string yaml = """
+        - labels: "dotnet,kiro"
+          image: "agent:latest"
+          providerType: kiro
+          initContainers:
+            - name: prepare
+              image: busybox:latest
+              args: ["--port", "8080"]
+              env:
+                - name: ENABLED
+                  value: "true"
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 256Mi
+              securityContext:
+                runAsUser: 0
+                runAsGroup: 1000660000
+                readOnlyRootFilesystem: true
+        """;
+        var template = JobTemplateStore.LoadFromYaml(yaml).Resolve("dotnet,kiro")!;
+
+        var container = JobSpecBuilder.Build(template, BaseCtx(Guid.NewGuid())).Spec.Template.Spec.InitContainers.Should().ContainSingle().Subject;
+
+        container.Args.Should().Equal("--port", "8080");
+        container.Env.Should().ContainSingle().Which.Value.Should().Be("true");
+        container.Resources.Limits["cpu"].ToString().Should().Be("1");
+        container.SecurityContext.RunAsUser.Should().Be(0);
+        container.SecurityContext.RunAsGroup.Should().Be(1000660000);
+        container.SecurityContext.ReadOnlyRootFilesystem.Should().BeTrue();
+    }
+
+    /// <summary>A quoted number in an integer field is read as that number, so existing templates keep working.</summary>
+    [Fact]
+    public void Build_WithAQuotedNumberInAnIntegerFieldFromYaml_ReadsTheNumber()
+    {
+        const string yaml = """
+        - labels: "dotnet,kiro"
+          image: "agent:latest"
+          providerType: kiro
+          podSecurityContext:
+            runAsUser: "1000"
+            runAsNonRoot: true
+        """;
+        var template = JobTemplateStore.LoadFromYaml(yaml).Resolve("dotnet,kiro")!;
+
+        var securityContext = JobSpecBuilder.Build(template, BaseCtx(Guid.NewGuid())).Spec.Template.Spec.SecurityContext;
+
+        securityContext.RunAsUser.Should().Be(1000);
+        securityContext.RunAsNonRoot.Should().BeTrue();
+    }
+
     // ── InitContainers VolumeMounts Injection ───────────────────────
 
     [Fact]
