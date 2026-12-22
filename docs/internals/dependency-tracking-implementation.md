@@ -4,7 +4,7 @@ Internal reference for the dependency tracking mechanism in the dispatch loop.
 
 ## Regex Pattern
 
-The regex runs over a masked copy of the body, not the raw text. Before matching, `DependencyParser` replaces the contents of fenced code blocks (three or more backticks or tildes), inline code spans, blockquote lines and their lazy continuation lines with a non-whitespace sentinel character. The replacement preserves line breaks and is not whitespace on purpose: a keyword on one side of an ignored region cannot be joined to a reference on the other side by the regex's `\s+`. The pattern itself and its capture groups are unchanged:
+The regex runs over a masked copy of the body, not the raw text. Before matching, `DependencyParser` replaces the contents of fenced code blocks (three or more backticks or tildes), inline code spans, blockquote lines and their lazy continuation lines with a non-whitespace sentinel character. The replacement preserves line breaks and is not whitespace on purpose: a keyword on one side of an ignored region cannot be joined to a reference on the other side by the regex's `\s+`. The pattern:
 
 ```
 \b(?:blocked\s+by|depends\s+on|requires|after)\s+(?:(https://github\.com/[^/\s]+/[^/\s]+/issues/\d+)|(https://gitlab\.com/[^/\s]+(?:/[^/\s]+)+/-/issues/\d+)|#(\d+)|([A-Za-z][\w-]*))
@@ -57,3 +57,4 @@ No internal state persisted between cycles. No new labels introduced.
 | Strikethrough matching | `~~Blocked by #123~~` still matches |
 | No circular dependency detection | A depends on B and B depends on A = both skipped indefinitely |
 | Cross-tracker by URL only | `#N` is resolved in the dependent issue's own tracker. Another tracker's issue needs its full `https://github.com` or `https://gitlab.com` issue URL; `owner/repo#N` shorthand and URLs on other hosts (GitHub Enterprise, self-hosted GitLab) are not recognized and do not block dispatch |
+| GitLab trackers with a numeric Project ID | A `https://gitlab.com` issue URL matches a tracker only when the tracker's Project ID is its namespace path (`group/project`). With a numeric ID the dependency stays unresolved and the issue is not dispatched |
