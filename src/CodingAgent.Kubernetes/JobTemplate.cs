@@ -6,8 +6,8 @@ namespace CodingAgent.Kubernetes;
 /// <summary>
 /// Represents a K8s Job pod template for a specific agent label set.
 /// Deserialized from the job-templates.json ConfigMap.
-/// Fields like <see cref="InitContainers"/>, <see cref="PodSecurityContext"/>, and
-/// <see cref="Tolerations"/> use <see cref="JsonElement"/> for pass-through to the k8s API
+/// Fields like <see cref="InitContainers"/>, <see cref="PodSecurityContext"/>, <see cref="Tolerations"/> and
+/// <see cref="Affinity"/> use <see cref="JsonElement"/> for pass-through to the k8s API
 /// without modeling every K8s spec field.
 /// </summary>
 public sealed record JobTemplate
@@ -51,6 +51,13 @@ public sealed record JobTemplate
     /// <summary>Pod tolerations for scheduling. Pass-through to List&lt;V1Toleration&gt;.</summary>
     [JsonPropertyName("tolerations")]
     public JsonElement? Tolerations { get; init; }
+
+    /// <summary>
+    /// Pod affinity. Pass-through to V1Affinity. Replaces the default rule, which prefers a node without another
+    /// agent pod (see <see cref="JobSpecBuilder"/>).
+    /// </summary>
+    [JsonPropertyName("affinity")]
+    public JsonElement? Affinity { get; init; }
 }
 
 /// <summary>
