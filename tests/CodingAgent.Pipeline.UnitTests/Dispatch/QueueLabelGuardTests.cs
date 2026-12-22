@@ -374,6 +374,55 @@ public sealed class QueueLabelGuardTests
         (await _queue.DispatchAsync(id)).Dispatched.Should().BeTrue("the tracker did not fail, so nothing waits for it");
     }
 
+    // ── The dispatch window ─────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // lost repository access: every issue is "not found", and each item waits on its own
+    public async Task WhenOneTrackersItemsCouldFillTheWindow_ShouldStillStartTheWorkOfAnotherTracker(bool issuesAreMissing)
+    {
+        _queue.FailIssueReads(Tracker, issuesAreMissing
+            ? new Octokit.NotFoundException("Not Found", HttpStatusCode.NotFound)
+            : new HttpRequestException("502"));
+        _queue.Issue(OtherTracker, "wanted", "agent:next");
+        for (var i = 1; i <= 60; i++)
+            await _queue.AddAsync(i.ToString());
+        var wanted = await _queue.AddAsync("wanted", tracker: OtherTracker); // the newest: behind all sixty
+
+        await _queue.TickAsync(); // the first fifty are found to wait
+        await _queue.TickAsync();
+
+        (await _queue.ReadAsync(wanted)).Status.Should().Be(WorkItemStatus.Dispatched);
+    }
+
+    [Fact]
+    public async Task WhenThePauseEnds_ShouldFetchTheItemsInTheirTurnAgain()
+    {
+        _queue.FailIssueReads(Tracker, new HttpRequestException("502"));
+        var oldest = await _queue.AddAsync("1");
+        var newest = await _queue.AddAsync("2", tracker: OtherTracker);
+        (await _queue.FetchAsync()).Should().Equal(oldest, newest);
+        await _queue.DispatchAsync(oldest);
+
+        (await _queue.FetchAsync()).Should().Equal(newest, oldest);
+        _queue.Time.Advance(TimeSpan.FromMinutes(1));
+
+        (await _queue.FetchAsync()).Should().Equal([oldest, newest], "work must not stay behind newer work once its tracker may be asked again");
+    }
+
+    [Fact]
+    public async Task WhenATrackerIsPaused_ShouldNotMoveManualWorkOnIt()
+    {
+        _queue.FailIssueReads(Tracker, new HttpRequestException("502"));
+        var held = await _queue.AddAsync("1");
+        var byHand = await _queue.AddAsync("2", initiatedBy: InitiatedByConstants.Manual);
+        var newest = await _queue.AddAsync("3", tracker: OtherTracker);
+
+        await _queue.DispatchAsync(held);
+
+        (await _queue.FetchAsync()).Should().Equal(byHand, newest, held);
+    }
+
     // ── Another transition comes first ──────────────────────────────────────
 
     [Theory]
@@ -402,6 +451,7 @@ public sealed class QueueLabelGuardTests
         private readonly Dictionary<string, Func<string, Task<IssueDetail>>> _trackers = new(StringComparer.Ordinal);
         private readonly Dictionary<int, IReadOnlyList<string>> _pullRequests = [];
         private readonly List<PipelineRun> _history = [];
+        private readonly QueueLabelGuard _guard;
         private readonly DispatchWorkItemService _service;
         private readonly DispatchLifecycleService _lifecycle;
         private readonly DispatchRouter _router;
@@ -448,11 +498,12 @@ public sealed class QueueLabelGuardTests
             AgentRoutingTestData.SeedRoutingAsync(_db).GetAwaiter().GetResult();
             _router = TestDispatchRouter.Create(_db, jobTemplates, runs: Runs);
 
-            _service = new DispatchWorkItemService(Gate, new QueueLabelGuard(
+            _guard = new QueueLabelGuard(
                 Configs(), Providers(),
                 new WorkItemStatusTransitionService(
                     transitions, runLifecycle, NullLogger<WorkItemStatusTransitionService>.Instance, _db),
-                Time, Serilog.Core.Logger.None));
+                Time, Serilog.Core.Logger.None);
+            _service = new DispatchWorkItemService(Gate, _guard);
         }
 
         public FakeAgentStartGate Gate { get; }
@@ -550,6 +601,23 @@ public sealed class QueueLabelGuardTests
         {
             var result = await _service.DispatchPendingWorkItemAsync(id, _db, _lifecycle, _router, ct);
             return result.Should().BeOfType<Ok<DispatchPendingResponse>>().Subject.Value!;
+        }
+
+        /// <summary>The items the Scheduler fetches in one cycle, in order.</summary>
+        public async Task<IReadOnlyList<Guid>> FetchAsync()
+        {
+            var config = new Mock<IPipelineConfigStore>();
+            config.Setup(c => c.LoadPipelineConfigAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new PipelineConfiguration());
+            var result = await WorkItemQueryEndpoints.GetPendingWorkItems(_db, config.Object, maxResults: 50, queueLabels: _guard);
+            return result.Should().BeOfType<Ok<IReadOnlyList<PendingWorkItemDto>>>().Subject.Value!.Select(i => i.Id).ToList();
+        }
+
+        /// <summary>One Scheduler cycle: tries every fetched item, then ten seconds pass.</summary>
+        public async Task TickAsync()
+        {
+            foreach (var id in await FetchAsync())
+                await DispatchAsync(id);
+            Time.Advance(TimeSpan.FromSeconds(10));
         }
 
         public async Task<WorkItemEntity> ReadAsync(Guid id)

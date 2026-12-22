@@ -40,7 +40,7 @@ public static class HoldReasons
     public static IReadOnlyList<string> All { get; } =
     [
         NoRoute, ProfileUnavailable, NoTool, NoTemplate, CredentialPaused,
-        ConcurrencyLimit, GlobalConcurrencyLimit, PvcUnavailable,
+        ConcurrencyLimit, GlobalConcurrencyLimit, PvcUnavailable, TrackerUnavailable,
     ];
 
     /// <summary>

@@ -27,6 +27,12 @@ internal enum QueueLabelVerdict
 internal sealed record QueueLabelResult(QueueLabelVerdict Verdict, string? HoldText = null);
 
 /// <summary>
+/// The label reads that are paused at this moment: every item of <paramref name="Trackers"/> (provider config ids) and
+/// the single <paramref name="WorkItems"/>.
+/// </summary>
+internal sealed record QueueLabelPauses(IReadOnlyList<string> Trackers, IReadOnlyList<Guid> WorkItems);
+
+/// <summary>
 /// Right before a queued item starts: is the label that queued it still on its issue or pull request? A person who takes
 /// the label off withdraws the work, so the item leaves the queue instead of starting. This closes the gap between the
 /// label's removal and the loop's next queue sweep, and holds when the sweep is off.
@@ -73,6 +79,20 @@ internal sealed class QueueLabelGuard(
     /// </summary>
     public string? WaitText(Guid id, JobDistributionRequest request) =>
         ExpectedLabel(request) is null ? null : PauseText(TrackerOf(request)) ?? PauseText(id.ToString());
+
+    /// <summary>
+    /// What is paused now; null when nothing is. The pending query puts the held items of a pause last, so they do not
+    /// fill the dispatch window while no request may be made for them. When the pause ends they are back in their turn.
+    /// </summary>
+    public QueueLabelPauses? Paused()
+    {
+        var now = time.GetUtcNow();
+        var keys = _pauses.Where(p => p.Value.Until > now).Select(p => p.Key).ToList();
+        // A key is either; an id that is none of the two matches nothing.
+        return keys.Count == 0
+            ? null
+            : new QueueLabelPauses(keys, keys.Where(k => Guid.TryParse(k, out _)).Select(Guid.Parse).ToList());
+    }
 
     /// <summary>
     /// Reads the labels and decides. On <see cref="QueueLabelVerdict.Removed"/> the item is already cancelled. The caller

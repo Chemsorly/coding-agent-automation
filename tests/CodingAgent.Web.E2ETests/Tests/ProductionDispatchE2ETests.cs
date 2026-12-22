@@ -525,4 +525,22 @@ public sealed class ProductionDispatchE2ETests : HeadlessE2ETestBase
         Assert.Equal(HoldTexts.TrackerUnavailable, held.HoldText);
         Assert.Equal(WorkItemStatus.Dispatched, (await ReadAsync(wanted)).Status);
     }
+
+    [Fact]
+    public async Task WhenOneTrackersItemsFillTheFetchWindow_ShouldStartTheWorkOfTheOtherTrackerInTheNextCycle()
+    {
+        await Fixture.SeedRoutedTemplateAsync("jc-e2e");
+        for (var i = 0; i < WorkItemDispatchLoop.FetchSize; i++)
+            await QueueAsTheLoopDoesAsync(
+                $"73{i:00}", Fixture.FakeProviders.SecondaryIssueProvider, FakeProviderFactory.SecondaryIssueProviderConfigId, AgentLabels.Next);
+        var wanted = await QueueAsTheLoopDoesAsync("7400", Fixture.IssueProvider, "issue-e2e", AgentLabels.Next);
+        Fixture.FakeProviders.SecondaryIssueProvider.Faults.FailNext(nameof(IIssueProvider.GetIssueAsync), times: 1000);
+        using var loop = new WorkItemDispatchLoop(Fixture.WorkItems, null, Serilog.Log.Logger, rateLimitPerSecond: 1000);
+
+        await loop.PollAndDispatchAsync(CancellationToken.None);
+        await loop.PollAndDispatchAsync(CancellationToken.None);
+
+        Assert.Equal(WorkItemStatus.Dispatched, (await ReadAsync(wanted)).Status);
+        Assert.Equal([JobNameFactory.ForBrain(wanted)], Fixture.K8sClient.CreatedJobs.Keys);
+    }
 }

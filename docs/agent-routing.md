@@ -164,7 +164,8 @@ drawers, the run page's re-dispatch, the operator triage and the consolidation t
 waits when its route cannot run now. A wait for an agent limit, a Kiro credential PVC or the tracker shows only on the
 Work page.
 A wait that only an operator ends (a paused credential, a missing route, profile or template, a template without a
-tool) moves the item behind the other queued work, so it never keeps other work from starting. Pausing a credential
+tool) moves the item behind the other queued work, so it never keeps other work from starting. A wait for the tracker
+does the same until the tracker is asked again, about a minute later. Pausing a credential
 moves all its queued work behind at once. Resuming the credential makes its work eligible again at once; saving the
 routing does so for the other waits, while work for a credential that is still paused stays behind until it is
 reached.
