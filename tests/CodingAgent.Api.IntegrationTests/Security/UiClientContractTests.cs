@@ -29,6 +29,18 @@ public sealed class UiClientContractTests(ApiWebApplicationFactory factory)
         public ValueTask<string?> GetTokenAsync(CancellationToken ct = default) => ValueTask.FromResult<string?>(token);
     }
 
+    private sealed class RecordingHandler : DelegatingHandler
+    {
+        public List<Uri> RequestUris { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri is { } uri)
+                RequestUris.Add(uri);
+            return base.SendAsync(request, cancellationToken);
+        }
+    }
+
     private static FixedToken Token(AccessGrant grant) => new(TestUserTokens.For(grant));
 
     private UiSettingsClient Settings(AccessGrant? grant = null) =>
@@ -116,6 +128,32 @@ public sealed class UiClientContractTests(ApiWebApplicationFactory factory)
         }
 
         (await credentials.GetAsync()).Credentials.Should().NotContain(c => c.Credential == AgentCredentials.ClaudeApiKey && c.Paused);
+    }
+
+    [Fact]
+    public async Task AgentCredentials_PauseAndResumeAnOpenCodeBackend_ThroughTheEncodedPath_Spec061Req2_3()
+    {
+        var recorder = new RecordingHandler();
+        var credentials = new UiCredentialsClient(
+            factory.CreateDefaultClient(recorder), Token(TestUserTokens.Global(AccessRole.Operator)));
+        try
+        {
+            await credentials.PauseAsync("opencode:commandcode", DateTimeOffset.UtcNow.AddHours(3), "contract test");
+            recorder.RequestUris.Should().ContainSingle(u =>
+                u.AbsolutePath == "/api/ui/agent-credentials/opencode%3Acommandcode/pause");
+            var paused = (await credentials.GetAsync()).Credentials.Single(c => c.Credential == "opencode:commandcode");
+            paused.Paused.Should().BeTrue();
+            paused.DisplayName.Should().Be("OpenCode · commandcode");
+        }
+        finally
+        {
+            await credentials.ResumeAsync("opencode:commandcode");
+        }
+        recorder.RequestUris.Should().ContainSingle(u =>
+            u.AbsolutePath == "/api/ui/agent-credentials/opencode%3Acommandcode/resume");
+
+        (await credentials.GetAsync()).Credentials
+            .Should().NotContain(c => c.Credential == "opencode:commandcode" && c.Paused);
     }
 
     [Fact]
