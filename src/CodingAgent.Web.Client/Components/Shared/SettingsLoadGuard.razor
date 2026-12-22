@@ -1,0 +1,41 @@
+@*
+    Loads a settings section before its form is shown. The form's fields start with C# defaults, and a save writes all of
+    them, so the form and its Save button are not rendered while the load runs or after it failed.
+    It adds no element around the form: cockpit.css styles the form as the direct neighbour of the section description.
+*@
+
+@if (_loaded)
+{
+    @ChildContent
+}
+else if (_loadError is not null)
+{
+    <div class="settings-status status-error" data-testid="settings-load-error">@_loadError</div>
+}
+else
+{
+    <div class="monitoring-empty">Loading…</div>
+}
+
+@code {
+    /// <summary>Reads the stored settings into the section's fields. Called once, when the section opens.</summary>
+    [Parameter, EditorRequired] public Func<Task> Load { get; set; } = default!; // NOSONAR S8970 — Razor compiler generates #nullable disable; ! is required here to satisfy C# nullable analysis
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private bool _loaded;
+    private string? _loadError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            await Load();
+            _loaded = true;
+        }
+        catch (Exception ex)
+        {
+            // Includes an HTTP timeout: Blazor ignores a canceled OnInitializedAsync, so nobody would see it.
+            _loadError = $"Failed to load the settings: {ex.Message}";
+        }
+    }
+}

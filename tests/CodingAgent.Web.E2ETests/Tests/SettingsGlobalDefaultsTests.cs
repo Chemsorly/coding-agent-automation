@@ -212,6 +212,7 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
         Assert.Contains("saved", status, StringComparison.OrdinalIgnoreCase);
 
         await settingsPage.SelectTreeNodeAsync("Retention & delivery");
+        await Page.WaitForSelectorAsync("[data-setting='PipelineRunRetentionCount']", new() { Timeout = 5_000 });
         var markup = await Page.ContentAsync();
         // Agent routing moved to its own page (spec 053 req 5.4).
         Assert.DoesNotContain("Default Required Agent Labels", markup);

@@ -16,7 +16,8 @@
          CodingAgent.Contracts, MessagePack and Microsoft.NET.StringTools shipped whole, and MessagePack
          kept System.Linq.Expressions and System.Runtime.Numerics, although the browser never uses
          MessagePack (the UI hub speaks JSON): 520 KB brotli. The reflection-based parts of the client
-         are covered: the router's pages by TrimmerRootAssembly below, JSON by UiJsonContext. -->
+         are covered: the router's pages by TrimmerRootAssembly below, JSON by UiJsonContext, for the API
+         clients and for the UI hub: a type the hub sends must be listed there. -->
     <TrimMode>full</TrimMode>
     <!-- Number and date formatting stay invariant and no ICU data ships; ToLocalTime() keeps the
          browser's time zone (D6, DD10). -->
