@@ -146,10 +146,10 @@ internal static class AgentCredentialViews
             .ThenBy(c => c, StringComparer.Ordinal)
             .Select(c => ToRow(c, active.GetValueOrDefault(c), uses, heldByCredential.GetValueOrDefault(c))
                 with
-                {
-                    Usage = c == AgentCredentials.ClaudeSubscription ? UsageRows(readings, thresholds) : null,
-                    Routed = routed.Contains(c),
-                })
+            {
+                Usage = c == AgentCredentials.ClaudeSubscription ? UsageRows(readings, thresholds) : null,
+                Routed = routed.Contains(c),
+            })
             .ToList();
         return new UiAgentCredentialsPage(rows, heldByReason, thresholds);
     }
@@ -171,18 +171,23 @@ internal static class AgentCredentialViews
         var routed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var taskType in AgentRouteLabels.TaskTypes)
         {
-            AddRouted(routed, AgentRouteResolver.Resolve(taskType, template: null, table, profiles, tools), tools);
+            AddRouted(routed, AgentRouteResolver.Resolve(taskType, template: null, table, profiles, tools));
             foreach (var template in templates)
-                AddRouted(routed, AgentRouteResolver.Resolve(taskType, template, table, profiles, tools), tools);
+                AddRouted(routed, AgentRouteResolver.Resolve(taskType, template, table, profiles, tools));
         }
         return routed;
     }
 
-    private static void AddRouted(
-        HashSet<string> routed, AgentRouteResult result, IReadOnlyDictionary<string, string> tools)
+    /// <summary>
+    /// Adds the credentials dispatch would use for the resolved route: those of its model and light model, and the same of
+    /// its fallback. The resolver has applied the Routing page's switches, so a fallback that is switched off is not here.
+    /// </summary>
+    private static void AddRouted(HashSet<string> routed, AgentRouteResult result)
     {
-        if (result.Profile is { } profile && AgentCredentials.For(profile, tools) is { } credential)
-            routed.Add(credential);
+        if (result.Snapshot is { } route && result.Profile is { } profile)
+            routed.UnionWith(AgentCredentials.ForSnapshot(route, profile));
+        if (result.Fallback is { } fallback && result.FallbackProfile is { } fallbackProfile)
+            routed.UnionWith(AgentCredentials.ForSnapshot(fallback, fallbackProfile));
     }
 
     private static List<UiCredentialUsage>? UsageRows(CredentialUsageState? state, CredentialUsageThresholds? thresholds) =>
