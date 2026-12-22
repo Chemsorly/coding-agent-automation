@@ -659,4 +659,110 @@ public class RepositoryPageTests : BunitContext
             button.ClassList.Should().Contain("btn-edit").And.NotContain("btn-save");
         }
     }
+
+    // ── Behaviour card: repository secrets (issue #4822) ──
+
+    private const string BehaviourCard = "[data-testid='behaviour-card']";
+
+    /// <summary>A settings client that adds every saved template to <paramref name="saved"/>.</summary>
+    private static Mock<IUiSettingsClient> SettingsCapturingSaves(List<PipelineJobTemplate> saved)
+    {
+        var settings = SetupSettingsClient();
+        settings.Setup(s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
+            .Callback<ProjectId, PipelineJobTemplate, CancellationToken>((_, t, _) => saved.Add(t))
+            .Returns(Task.CompletedTask);
+        return settings;
+    }
+
+    /// <summary>The page of a template with one stored secret, seen by a global admin, with the Secrets section open.</summary>
+    private IRenderedComponent<RepositoryPage> RenderWithOpenSecrets(
+        string key, string value, Mock<IUiSettingsClient> settingsClient)
+    {
+        Services.AddTestAccess(TestAccess.Global(AccessRole.Admin));
+        var template = DefaultTemplate with { Secrets = new Dictionary<string, string> { [key] = value } };
+        RegisterServices(SetupConfigClient(MakePage(template)), settingsClient);
+        var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
+        cut.Find($"{BehaviourCard} .secrets-section-header").Click();
+        return cut;
+    }
+
+    private static Task ClickInBehaviourCardAsync(IRenderedComponent<RepositoryPage> cut, string selector) =>
+        cut.InvokeAsync(() => cut.Find($"{BehaviourCard} {selector}").Click());
+
+    [Fact]
+    public async Task SaveBehaviour_WithANewSecret_SavesItNextToTheStoredOnes()
+    {
+        var saved = new List<PipelineJobTemplate>();
+        var cut = RenderWithOpenSecrets("OLD", "****", SettingsCapturingSaves(saved));
+
+        await ClickInBehaviourCardAsync(cut, ".secrets-section-body button.btn-add-inline");
+        cut.Find($"{BehaviourCard} input.secret-key-input").Change("NUGET_TOKEN");
+        cut.Find($"{BehaviourCard} input.secret-value-input").Change("new-value");
+        await ClickInBehaviourCardAsync(cut, "button.btn-save");
+
+        saved.Should().ContainSingle().Which.Secrets.Should().BeEquivalentTo(
+            new Dictionary<string, string> { ["OLD"] = "****", ["NUGET_TOKEN"] = "new-value" });
+    }
+
+    [Fact]
+    public async Task SaveBehaviour_WithAnIncompleteNewSecret_SavesNothingAndSaysWhy()
+    {
+        var settingsClient = SetupSettingsClient();
+        var cut = RenderWithOpenSecrets("OLD", "****", settingsClient);
+
+        await ClickInBehaviourCardAsync(cut, ".secrets-section-body button.btn-add-inline");
+        cut.Find($"{BehaviourCard} input.secret-value-input").Change("new-value");
+        await ClickInBehaviourCardAsync(cut, "button.btn-save");
+
+        settingsClient.Verify(
+            s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()),
+            Times.Never());
+        cut.Find($"{BehaviourCard} .settings-status.status-error").TextContent.Should()
+            .Contain("Nothing was saved: a new secret is incomplete or invalid.");
+        cut.FindAll($"{BehaviourCard} .settings-status.status-success").Should().BeEmpty();
+        cut.Find($"{BehaviourCard} input.secret-value-input").GetAttribute("value").Should().Be("new-value");
+    }
+
+    [Fact]
+    public async Task SaveBehaviour_AfterSavingAReplacedSecret_TheRowIsStoredAgain()
+    {
+        var saved = new List<PipelineJobTemplate>();
+        var cut = RenderWithOpenSecrets("DB_PASS", "old-pass", SettingsCapturingSaves(saved));
+        await ClickInBehaviourCardAsync(cut, "button[title='Replace']");
+        cut.Find($"{BehaviourCard} input.secret-value-input").Change("new-pass");
+        await ClickInBehaviourCardAsync(cut, "button.btn-save");
+
+        // The new editor starts collapsed. The Replace button shows that this click opened the section: without it the
+        // two checks below would also pass on a closed section.
+        await ClickInBehaviourCardAsync(cut, ".secrets-section-header");
+        cut.FindAll($"{BehaviourCard} button[title='Replace']").Should().ContainSingle();
+        cut.FindAll($"{BehaviourCard} button[title='Cancel replace']").Should().BeEmpty();
+        cut.Markup.Should().NotContain("old-pass").And.NotContain("new-pass");
+
+        // A cancelled replacement now falls back to the saved value, not to the one from before the save.
+        await ClickInBehaviourCardAsync(cut, "button[title='Replace']");
+        await ClickInBehaviourCardAsync(cut, "button[title='Cancel replace']");
+        await ClickInBehaviourCardAsync(cut, "button.btn-save");
+
+        saved.Should().HaveCount(2);
+        saved[1].Secrets!["DB_PASS"].Should().Be("new-pass");
+    }
+
+    [Fact]
+    public async Task SaveBehaviour_WhenTheSaveFails_KeepsTheTypedSecret()
+    {
+        var settingsClient = SetupSettingsClient();
+        settingsClient.Setup(s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("the API is down"));
+        var cut = RenderWithOpenSecrets("OLD", "****", settingsClient);
+
+        await ClickInBehaviourCardAsync(cut, ".secrets-section-body button.btn-add-inline");
+        cut.Find($"{BehaviourCard} input.secret-key-input").Change("NUGET_TOKEN");
+        cut.Find($"{BehaviourCard} input.secret-value-input").Change("new-value");
+        await ClickInBehaviourCardAsync(cut, "button.btn-save");
+
+        cut.Find($"{BehaviourCard} .settings-status.status-error").TextContent.Should().Contain("the API is down");
+        cut.Find($"{BehaviourCard} input.secret-key-input").GetAttribute("value").Should().Be("NUGET_TOKEN");
+        cut.Find($"{BehaviourCard} input.secret-value-input").GetAttribute("value").Should().Be("new-value");
+    }
 }
