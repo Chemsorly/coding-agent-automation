@@ -1,0 +1,33 @@
+# helm unittest suite for removed database values.
+# Run with: helm unittest helm/coding-agent-automation
+#
+# Covers:
+#   1. database.migrateOnStartup: false fails the render (the API always applies pending migrations)
+#   2. A leftover database.migrateOnStartup: true is ignored
+
+suite: database
+
+templates:
+  - templates/web-deployment.yaml
+
+# Required values to avoid render failures in dependent templates
+set:
+  database.host: "pg-host"
+  database.auth.existingSecret: "my-secret"
+  signalr.redis.connectionString: "redis:6379"
+
+tests:
+
+  - it: fails when migrateOnStartup is false
+    set:
+      database.migrateOnStartup: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "database.migrateOnStartup is removed"
+
+  - it: ignores a leftover migrateOnStartup true
+    set:
+      database.migrateOnStartup: true
+    asserts:
+      - hasDocuments:
+          count: 1

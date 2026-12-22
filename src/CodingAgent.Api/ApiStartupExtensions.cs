@@ -17,12 +17,10 @@ namespace CodingAgent.Api;
 internal static class ApiStartupExtensions
 {
     /// <summary>
-    /// Runs database migration verification and startup seeding before app.Run().
+    /// Applies pending database migrations and runs the startup seeding before app.Run().
     /// Calls <see cref="DatabaseStartupService.HandleMigrationsAsync"/> and
     /// <see cref="DatabaseStartupService.RunStartupSeedingAsync"/>.
     /// Honours <c>Database:SkipStartupInit</c> (Req 4.3) for integration tests.
-    /// With <c>Database:MigrateOnStartup=false</c> this method verifies and throws on pending
-    /// migrations instead of applying them (Req 9.5a/9.5b).
     /// </summary>
     public static async Task RunApiMigrationsAsync(
         this WebApplication app,
@@ -45,7 +43,7 @@ internal static class ApiStartupExtensions
         var probe = app.Services.GetService<IDatabaseProbe>();
 
         var startupService = startupServiceOverride
-            ?? new DatabaseStartupService(dbFactory, lockProvider, configuration, Log.Logger, probe);
+            ?? new DatabaseStartupService(dbFactory, lockProvider, Log.Logger, probe);
 
         // NOTE: All three calls use CancellationToken.None instead of app.Lifetime.ApplicationStopping.
         // If the host begins shutting down while RunStartupSeedingAsync is waiting on the distributed lock

@@ -4,7 +4,6 @@ using CodingAgent.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.PostgreSql;
 
@@ -120,7 +119,6 @@ public sealed class BaselineMigrationTests : IAsyncLifetime
         return new DatabaseStartupService(
             _provider.GetRequiredService<IDbContextFactory<PipelineDbContext>>(),
             _provider.GetRequiredService<IDistributedLockProvider>(),
-            new ConfigurationBuilder().Build(),
             Serilog.Core.Logger.None);
     }
 

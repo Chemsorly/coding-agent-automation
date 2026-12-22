@@ -99,6 +99,13 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** a new baseline ID plus a startup step that rewrites the migration history (an older build would then re-run its first migration).
 **Revisit when:** squashing again: reuse the newest migration's ID the same way.
 
+### The API applies pending migrations when it starts
+<!-- 2026-12-22 -->
+**Rule:** The Pipeline API applies pending database migrations when it starts, before it serves requests. No setting turns this off.
+**Why:** No operator changes Helm values to run a migration. The former switch only made the API refuse to start, and nothing else could apply the migrations.
+**Not:** a setting that turns it off.
+**Revisit when:** migrations need a step of their own; a Kubernetes Job would then run them.
+
 ### Dispatch loop belongs in a leader-elected controller, not the stateless API
 <!-- 2026-09-12; includes the 2026-08-14 leader-gating decisions -->
 **Rule:** Every background loop runs on exactly one elected leader: dispatch in the Scheduler, reconciliation in the JobController, maintenance sweeps triggered by the Scheduler, and the pipeline loop in the Scheduler. The API and the web app hold no loops and no leases. Kubernetes Job creation stays in the API because that is where the RBAC lives.
