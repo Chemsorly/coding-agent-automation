@@ -139,7 +139,7 @@ The rules a plausible change could break. Details are in the linked entries.
 **Rule:** Control-plane Deployments with more than one replica, and all agent pods, spread over nodes with preferred (soft) anti-affinity.
 **Why:** Hard anti-affinity leaves pods Pending on clusters with fewer nodes than replicas or agents. The services are stateless, so co-location lowers availability but never corrupts state. Two agents on one small node can use all its CPU and starve the other pods there.
 **Not:** required anti-affinity; none.
-**Revisit when:** a deployment needs hard node isolation; the chart's `affinity` override covers that.
+**Revisit when:** a deployment or the agents need hard node isolation; the chart's `affinity` override of each Deployment and job template covers that.
 
 ### Chat keepalive Redis: required for multi-replica deployments
 <!-- 2026-08-28 -->

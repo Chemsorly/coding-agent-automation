@@ -1215,6 +1215,73 @@ public sealed class JobSpecBuilderTests
             "a required rule would leave agents Pending when there are fewer nodes than agents");
     }
 
+    /// <summary>
+    /// A job template's <c>affinity</c> replaces the default rule, here with at most one agent per node.
+    /// Label values that look like booleans or numbers ("true", "4") stay strings, as Kubernetes needs them.
+    /// </summary>
+    [Fact]
+    public void Build_WithTemplateAffinityFromYaml_ReplacesTheDefaultRule()
+    {
+        const string yaml = """
+        - labels: "dotnet,kiro"
+          image: "agent:latest"
+          providerType: kiro
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      caa/agent-pod: "true"
+            nodeAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 50
+                  preference:
+                    matchExpressions:
+                      - key: example.com/cores
+                        operator: Gt
+                        values: ["4"]
+        """;
+        var template = JobTemplateStore.LoadFromYaml(yaml).Resolve("dotnet,kiro")!;
+
+        var affinity = JobSpecBuilder.Build(template, BaseCtx(Guid.NewGuid())).Spec.Template.Spec.Affinity;
+
+        affinity.PodAntiAffinity.PreferredDuringSchedulingIgnoredDuringExecution.Should().BeNullOrEmpty();
+        var required = affinity.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution.Should().ContainSingle().Subject;
+        required.TopologyKey.Should().Be("kubernetes.io/hostname");
+        required.LabelSelector.MatchLabels.Should().Equal(new Dictionary<string, string> { ["caa/agent-pod"] = "true" });
+        affinity.NodeAffinity.Should().NotBeNull();
+        var preferred = affinity.NodeAffinity!.PreferredDuringSchedulingIgnoredDuringExecution.Should().ContainSingle().Subject;
+        preferred.Weight.Should().Be(50);
+        var expression = preferred.Preference.MatchExpressions.Should().ContainSingle().Subject;
+        expression.OperatorProperty.Should().Be("Gt");
+        expression.Values.Should().Equal("4");
+    }
+
+    /// <summary>Templates in the JSON format take <c>affinity</c> too.</summary>
+    [Fact]
+    public void Build_WithTemplateAffinityFromJson_ReplacesTheDefaultRule()
+    {
+        const string json = """
+        [{
+          "labels": "dotnet,kiro", "image": "agent:latest", "providerType": "kiro",
+          "affinity": { "podAntiAffinity": { "preferredDuringSchedulingIgnoredDuringExecution": [
+            { "weight": 10, "podAffinityTerm": {
+                "topologyKey": "topology.kubernetes.io/zone",
+                "labelSelector": { "matchLabels": { "caa/agent-pod": "true" } } } }
+          ] } }
+        }]
+        """;
+        var template = JobTemplateStore.LoadFromJson(json).Resolve("dotnet,kiro")!;
+
+        var affinity = JobSpecBuilder.Build(template, BaseCtx(Guid.NewGuid())).Spec.Template.Spec.Affinity;
+
+        var preferred = affinity.PodAntiAffinity.PreferredDuringSchedulingIgnoredDuringExecution.Should().ContainSingle().Subject;
+        preferred.Weight.Should().Be(10);
+        preferred.PodAffinityTerm.TopologyKey.Should().Be("topology.kubernetes.io/zone");
+        preferred.PodAffinityTerm.LabelSelector.MatchLabels.Should().Equal(new Dictionary<string, string> { ["caa/agent-pod"] = "true" });
+    }
+
     // ── Full Job Spec Validation (K8s API compliance) ───────────────
 
     /// <summary>

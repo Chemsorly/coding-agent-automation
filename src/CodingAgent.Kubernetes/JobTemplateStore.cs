@@ -227,6 +227,7 @@ internal sealed class JobTemplateYamlDto
     public Dictionary<string, string>? NodeSelector { get; set; }
     public List<object>? InitContainers { get; set; }
     public List<object>? Tolerations { get; set; }
+    public Dictionary<string, object>? Affinity { get; set; }
 
     public JobTemplate ToJobTemplate()
     {
@@ -241,7 +242,10 @@ internal sealed class JobTemplateYamlDto
             PodSecurityContext = ToJsonElement(PodSecurityContext),
             NodeSelector = NodeSelector,
             InitContainers = ToJsonElement(InitContainers),
-            Tolerations = ToJsonElement(Tolerations)
+            Tolerations = ToJsonElement(Tolerations),
+            // Not ToJsonElement: it turns the label value "true" into a boolean, which V1Affinity refuses. Every
+            // affinity scalar but weight is a string, and JobSpecBuilder reads weight from a string.
+            Affinity = Affinity is null ? null : JsonSerializer.SerializeToElement(Affinity)
         };
     }
 

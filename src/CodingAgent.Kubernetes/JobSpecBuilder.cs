@@ -1,6 +1,7 @@
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using k8s.Models;
 using Serilog;
 
@@ -31,7 +32,9 @@ public static class JobSpecBuilder
     private static readonly JsonSerializerOptions K8sDeserializerOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        PropertyNameCaseInsensitive = true
+        PropertyNameCaseInsensitive = true,
+        // JobTemplateStore hands over every affinity scalar as a string, weight included.
+        NumberHandling = JsonNumberHandling.AllowReadingFromString
     };
 
     /// <summary>
@@ -135,6 +138,10 @@ public static class JobSpecBuilder
         IList<V1Toleration>? tolerations = template.Tolerations is { } tolElement
             ? DeserializeK8s<List<V1Toleration>>(tolElement) : null;
 
+        // ── Affinity ────────────────────────────────────────────────────────
+        var affinity = template.Affinity is { } affinityElement
+            ? DeserializeK8s<V1Affinity>(affinityElement) : PreferNodeWithoutAgentPod();
+
         return new V1Job
         {
             Metadata = new V1ObjectMeta
@@ -193,35 +200,39 @@ public static class JobSpecBuilder
                         Volumes = volumes,
                         NodeSelector = template.NodeSelector,
                         Tolerations = tolerations,
-                        // Two agents on one small node can use all its CPU and starve the other pods
-                        // there. Preferred, not required: with fewer nodes than agents they share a
-                        // node instead of staying Pending.
-                        Affinity = new V1Affinity
-                        {
-                            PodAntiAffinity = new V1PodAntiAffinity
-                            {
-                                PreferredDuringSchedulingIgnoredDuringExecution =
-                                [
-                                    new V1WeightedPodAffinityTerm
-                                    {
-                                        Weight = 100,
-                                        PodAffinityTerm = new V1PodAffinityTerm
-                                        {
-                                            TopologyKey = "kubernetes.io/hostname",
-                                            LabelSelector = new V1LabelSelector
-                                            {
-                                                MatchLabels = new Dictionary<string, string> { [AgentPodLabel] = "true" }
-                                            }
-                                        }
-                                    }
-                                ]
-                            }
-                        }
+                        Affinity = affinity
                     }
                 }
             }
         };
     }
+
+    /// <summary>
+    /// The default affinity: prefer a node without another agent pod. Two agents on one small node can use all
+    /// its CPU and starve the other pods there. Preferred, not required: with fewer nodes than agents they share
+    /// a node instead of staying Pending.
+    /// </summary>
+    private static V1Affinity PreferNodeWithoutAgentPod() => new()
+    {
+        PodAntiAffinity = new V1PodAntiAffinity
+        {
+            PreferredDuringSchedulingIgnoredDuringExecution =
+            [
+                new V1WeightedPodAffinityTerm
+                {
+                    Weight = 100,
+                    PodAffinityTerm = new V1PodAffinityTerm
+                    {
+                        TopologyKey = "kubernetes.io/hostname",
+                        LabelSelector = new V1LabelSelector
+                        {
+                            MatchLabels = new Dictionary<string, string> { [AgentPodLabel] = "true" }
+                        }
+                    }
+                }
+            ]
+        }
+    };
 
     /// <summary>
     /// Builds the environment variable list for the agent container.

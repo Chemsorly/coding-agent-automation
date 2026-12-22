@@ -159,7 +159,8 @@ The chart deploys:
 | `web.ingress.annotations` | Annotations on the web Ingress. With ingress-nginx, set `nginx.ingress.kubernetes.io/proxy-read-timeout: "300"` and `nginx.ingress.kubernetes.io/proxy-body-size: "16m"` for the UI's long calls and the config import. See [Authentication](authentication.md#exposing-the-ui). |
 | `web.ingress.httpsRedirect` | With a `tls` section on the Ingress, redirect clients that reached it over plain HTTP to HTTPS (default: `true`). Set `false` when TLS ends in front of the ingress. See [Authentication](authentication.md#exposing-the-ui). |
 | `api.replicas` | Number of Pipeline API replicas (default: `2`). Values > 1 require `signalr.redis.connectionString` to be set — the chart fails at render time otherwise, since without Redis in-memory state cannot be shared across replicas. |
-| `jobTemplates[]` | List of K8s Job templates defining pod specs per label set. Each entry controls which image, resources, securityContext, initContainers, and `maxConcurrent` to use when dispatching work-item pods. `maxConcurrent` is the infrastructure ceiling for the template's agent pods, chats included (0 or no value = no limit). See [Agent Capacity Limits](#agent-capacity-limits). |
+| `web.affinity`, `api.affinity`, `jobController.affinity`, `scheduler.affinity` | Pod affinity of each Deployment (default: `{}`). Empty means that several replicas prefer different nodes (soft anti-affinity); a value replaces that rule. |
+| `jobTemplates[]` | List of K8s Job templates defining pod specs per label set. Each entry controls which image, resources, securityContext, initContainers, `affinity`, and `maxConcurrent` to use when dispatching work-item pods. `maxConcurrent` is the infrastructure ceiling for the template's agent pods, chats included (0 or no value = no limit). See [Agent Capacity Limits](#agent-capacity-limits). |
 | `secrets.agentApiKey` | HMAC master key for agent auth |
 | `secrets.statusApiKey` | Read-only key for `GET /status/summary` (external dashboards); at least 32 characters; leave empty (default) to disable the endpoint. Needs `secrets.agentApiKey` to be set too, or the render fails; with `existingSecret`, put the key into that Secret as `status-api-key` instead. |
 | `userToken.existingSecret` | Existing Secret with `signing-key` and `data-protection-key` (default: empty — the secret-init hook creates `<release>-coding-agent-automation-web-user-token`). See [User Token Secret](#user-token-secret). |
@@ -235,7 +236,19 @@ jobTemplates:
         effect: NoSchedule
 ```
 
-Agent pods of all templates prefer a node without another agent pod (soft anti-affinity), and share a node when no other one fits.
+Agent pods of all templates prefer a node without another agent pod (soft anti-affinity), and share a node when no other one fits. A template's `affinity` replaces this rule, for example to allow at most one agent per node:
+
+```yaml
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                caa/agent-pod: "true"
+```
+
+With this example, an agent that finds no free node waits as a Pending pod while its run's time limit already counts, and a chat gives up after `chatPodConnectTimeoutSeconds`. Unless a cluster autoscaler adds nodes, set `workDistribution.maxConcurrentAgents` to at most the number of nodes agents can run on, so that work waits in the queue instead.
 
 Each agent tool has one image with every tech stack (`coding-agent-kiro`, `coding-agent-opencode`, `coding-agent-claude`), so one job template per tool is enough; add another template of a tool only for different capacity or resources. Agent profiles name their job template, and the routing table names the profiles. A repository whose work should run on another template than the default route's needs its own routing rows (see [Agent Routing — Repository Rows](agent-routing.md#repository-rows)). See [Agent Routing — Agent Images](agent-routing.md#agent-images).
 
