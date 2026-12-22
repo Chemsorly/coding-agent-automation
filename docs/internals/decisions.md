@@ -47,9 +47,9 @@ The rules a plausible change could break. Details are in the linked entries.
 - One enabled template is one repository and one tracker; an epic's tracker decides where its sub-issues go. ([1:1:1](#111-template-binding-one-repo-one-tracker-per-enabled-template--intentional-constraint), [Epic scope](#epic-scope-tracker-of-record-determines-sub-issue-routing--intentional-same-rationale-as-111))
 - Every setting is read by code, shown on a settings page, documented and range-checked. ([Settings](#settings-are-read-offered-and-range-checked--one-record-four-scopes))
 - Context reaches agents as workspace files, and agents return structured output as files. ([Files](#filesystem-as-context-workspace-files-are-the-context-delivery-mechanism))
-- Runs only append to the brain; only consolidation rewrites it; read-only brains are never written. ([Brain](#brain-runs-append-consolidation-curates))
+- Runs write only their own inbox file in the brain; only the brain review changes the skills; read-only brains are never written. ([Brain](#brain-runs-propose-with-evidence-a-review-admits-by-recurrence-every-run-gets-the-skills))
 - Prompt structure (scope fences, calibration, verification) is not configurable. ([Prompts](#prompt-architecture-layered-composition-with-non-overridable-structural-guardrails))
-- Nothing calibrates itself: feedback is collected and shown, and the operator decides. ([Feedback](#feedback-loop-data-collection-only-automated-calibration-explicitly-deferred))
+- No setting or gate tunes itself: feedback is collected and shown, and the operator decides. Only the brain review feeds results back into runs. ([Feedback](#feedback-loop-data-collection-only-automated-calibration-explicitly-deferred))
 - Conflicted PRs are reworked unless the issue is `agent:wont-do` or `agent:cancelled`; missing active-run data skips all rework that cycle. ([Conflict rework](#conflict-rework-re-queues-issues-regardless-of-current-label--only-abandonment-labels-block), [Fail-closed rework](#issuereworkservice-fail-closed-on-missing-active-run-data-is-intentional))
 - Every pipeline progress line is also a structured log entry with the run ID. ([Telemetry](#telemetry-philosophy-instrument-every-decision-point-for-full-run-traceability))
 
@@ -613,12 +613,13 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** the 50 open issues that decomposition and triage get; requiring the agent to read the files; letting the agent look issues up through an MCP server (not available for every tracker, and its text is not marked as unverified input).
 **Revisit when:** agents implement a linked issue's scope or reject issues because of a linked one.
 
-### Brain: runs append, consolidation curates
-<!-- 2026-07-04; 2026-07-25; read-only update 2026-09-29; token scope 2026-10-11 -->
-**Rule:** The brain is plain files in a git repository. Runs read it before they start and only append lessons afterwards, with source and citation tracking. Only consolidation merges, prunes and resolves contradictions, optionally with an adversarial review. A read-only brain is read but never written or consolidated; the operator sets read-only globally, per project or per template, and a template can switch it on but not off. The feature is experimental. A read-only brain gets a read-only token where the provider allows it.
-**Why:** Appending is safe, unchecked growth hurts agents, and consolidation keeps the brain small; citation tracking guides pruning. Git gives history, rollback and human inspection. Read-only serves templates that should use shared knowledge without adding to it. A GitLab or personal-access-token brain keeps its own token, so for those the pipeline's behaviour is the only guard; use a token without write access for a brain that should stay read-only.
-**Not:** a database store (loses git history and inspectability); expiry by age (drops rare but useful entries); periodic full resets; brain access per provider or per run.
-**Revisit when:** the feature becomes stable, brain size measurably slows runs, or consolidation keeps finding nothing to change.
+### Brain: runs propose with evidence, a review admits by recurrence, every run gets the skills
+<!-- 2026-10-25 -->
+**Rule:** The brain is plain files in a git repository that several repositories can share. Each implementation run writes one inbox file: up to five candidate lessons and the evidence the pipeline recorded. Only brain consolidation, the review, changes the skill files that every run gets. A cause becomes a repository line when it recurs in two issues or a person raised it, and a shared line when it recurs in two repositories. No person approves a line; the pipeline validates every review before it pushes. The operator can make a brain read-only globally, per project or per template (a template can only switch it on): it is then never written, and runs get a read-only token where the provider allows it.
+**Why:** When runs appended freely, the store grew to 1 MB, 90% written by agents about themselves. Half of the runs never read it, and known failure causes recurred.
+**Accepting:** run pods hold a write token for the brain, so validation is the guard; repositories that share a brain share their evidence; GitLab and personal access tokens can't be narrowed, so give a read-only brain a token without write access.
+**Not:** agents writing knowledge files; regenerating skill files; expiring skill lines by age; a database store; retrieval by a subagent.
+**Revisit when:** teams with different trust share a brain, a wrong shared line reaches runs, or recurrence stops dropping.
 
 ### Prompt architecture: layered composition with non-overridable structural guardrails
 <!-- 2026-07-25 -->
@@ -636,9 +637,9 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### Feedback loop: data collection only, automated calibration explicitly deferred
 <!-- 2026-07-04; 2026-07-25 -->
-**Rule:** Feedback from every run is collected and shown on the run page and on Insights, and refactoring outcomes (done vs. wont-do) are tracked. No setting or gate adjusts itself: the operator sees the results and decides.
+**Rule:** Feedback from every run is collected and shown on the run page and on Insights, and refactoring outcomes (done vs. wont-do) are tracked. No setting or gate adjusts itself: the operator sees the results and decides. Only the brain review feeds results back into runs, as skill lines ([Brain](#brain-runs-propose-with-evidence-a-review-admits-by-recurrence-every-run-gets-the-skills)).
 **Why:** No safe design for automated calibration exists, and premature automation compounds errors.
-**Not:** auto-disabling proposals above a rejection rate; auto-creating issues from suggestions; closed-loop self-improvement.
+**Not:** auto-disabling proposals above a rejection rate; auto-creating issues from suggestions; closed-loop changes to settings, gates or prompts.
 **Revisit when:** the data shows stable patterns that a safe automatic rule could act on.
 
 ## Data and serialization
@@ -842,17 +843,4 @@ Decisions that no longer hold. Don't bring one back without asking the owner.
 - Agent label routing: layered resolution from provider to global default (2026-07-04, retired 2026-10-21) and Agent profile names its job template; the closest fit picks the profile (2026-10-10, retired 2026-10-21): superseded by [Agents are routed per task type](#agents-are-routed-per-task-type-stack-labels-pick-quality-gates-and-reviewers).
 - The route is pinned when work is created and a route that does not resolve refuses the work (spec 053 D7, 2026-10-21, retired 2026-11-07): superseded by dispatch-time routing in [Agents are routed per task type](#agents-are-routed-per-task-type-stack-labels-pick-quality-gates-and-reviewers).
 - An agent profile can be disabled (2026-10-21, retired 2026-11-07), and Claude Code's auth mode `auto` (retired 2026-11-07): superseded by [A paused credential holds work](#a-paused-credential-holds-work-the-routing-table-is-the-fallback) and [Prefer the Claude subscription](#prefer-the-claude-subscription-over-the-api-key).
-
-
-## Brain v2: inbox-based learning loop (2026-10-28)
-
-Spec 054. Each run proposes candidates and the pipeline records evidence into one inbox file per run. A review promotes causes that recur into short skill files. Every run reads the skills through a steering file.
-
-Reasons: by 2026-10-25 the brain held 770 lessons in 1 MB, 90% written about the agent itself. Half of runs never read it, 63% of lesson pushes failed, and the most frequent failure cause recurred in 8 issues despite existing lessons.
-
-Key decisions:
-- One inbox file per run (rewritten on post-PR retry, D21).
-- Skills injected via steering so they reach the agent without prompt construction changes (req 5, D15).
-- Review validates changes with `BrainReviewValidator` before committing (req 7.5).
-- MCP secrets masked in the inbox file (req 12.4).
-- `BrainInboxFileUrl` sanitized to https-only before storage (req 12.8).
+- Brain: runs append, consolidation curates (2026-07-04, retired 2026-10-25): superseded by [Brain: runs propose with evidence](#brain-runs-propose-with-evidence-a-review-admits-by-recurrence-every-run-gets-the-skills).
