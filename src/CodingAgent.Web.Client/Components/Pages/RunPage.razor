@@ -153,7 +153,13 @@
         <div class="cockpit-card">
             <div class="cockpit-card-pad cockpit-detail-grid">
                 <div class="cockpit-detail-item"><div class="k">Duration</div><div class="v">@Dur(run.StartedAtOffset, run.CompletedAtOffset)</div></div>
-                <div class="cockpit-detail-item" data-testid="run-agent"><div class="k">Agent</div><div class="v mono">@AgentText(run)</div></div>
+                <div class="cockpit-detail-item" data-testid="run-agent">
+                    <div class="k">Agent</div><div class="v mono">@AgentText(run)</div>
+                    @if (_agent?.FallbackText is { Length: > 0 } fallbackText)
+                    {
+                        <div class="monitoring-muted" data-testid="run-agent-fallback" style="font-size: 12px;">@fallbackText</div>
+                    }
+                </div>
                 <div class="cockpit-detail-item"><div class="k">Initiated by</div><div class="v">@InitiatedByConstants.ToDisplayString(run.InitiatedBy, run.RunMode)</div></div>
                 @{
                     var _runUsage = RunUsage.From(run);
