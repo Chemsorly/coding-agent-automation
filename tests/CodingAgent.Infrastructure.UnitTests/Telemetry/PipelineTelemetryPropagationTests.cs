@@ -141,4 +141,39 @@ public class PipelineTelemetryPropagationTests : IDisposable
         result.Should().MatchRegex(@"^00-[0-9a-f]{32}-[0-9a-f]{16}-0[0-3]$",
             "traceparent must conform to the W3C spec");
     }
+
+    // ── ResolveRunParent ─────────────────────────────────────────────────────
+
+    /// <summary>
+    /// With an active span the helper returns the default context, so <see cref="ActivitySource.StartActivity"/>
+    /// takes <see cref="Activity.Current"/> as the parent instead of the stored context.
+    /// </summary>
+    [Fact]
+    public void ResolveRunParent_WithAnActiveSpan_ReturnsDefault()
+    {
+        using var active = PipelineTelemetry.ActivitySource.StartActivity("Test.ActiveWorkerSpan");
+        active.Should().NotBeNull("a listener is registered");
+        var stored = new Dictionary<string, string>
+        {
+            ["traceparent"] = $"00-{ActivityTraceId.CreateRandom()}-{ActivitySpanId.CreateRandom()}-01"
+        };
+
+        var result = PipelineTelemetry.ResolveRunParent(stored);
+
+        result.Should().Be(default(ActivityContext));
+    }
+
+    [Fact]
+    public void ResolveRunParent_WithoutAnActiveSpan_ReturnsTheStoredContext()
+    {
+        Activity.Current.Should().BeNull("this test must run without an active activity");
+        var traceId = ActivityTraceId.CreateRandom();
+        var spanId = ActivitySpanId.CreateRandom();
+        var stored = new Dictionary<string, string> { ["traceparent"] = $"00-{traceId}-{spanId}-01" };
+
+        var result = PipelineTelemetry.ResolveRunParent(stored);
+
+        result.TraceId.Should().Be(traceId);
+        result.SpanId.Should().Be(spanId);
+    }
 }
