@@ -73,7 +73,8 @@
     <PackageVersion Include="Serilog.Formatting.Compact" Version="3.0.0" />
     <PackageVersion Include="Serilog.Enrichers.Span" Version="3.1.0" />
     <PackageVersion Include="Serilog.Sinks.OpenTelemetry" Version="4.2.0" />
-    <PackageVersion Include="YamlDotNet" Version="18.1.0" />
+    <!-- At least 18.1.2: resolves GHSA-r5w3-c3gf-w53h (high severity stack exhaustion, fixed in 18.1.2). -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <!-- Test packages -->
