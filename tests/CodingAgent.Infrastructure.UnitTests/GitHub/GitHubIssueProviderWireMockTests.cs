@@ -507,15 +507,13 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
     }
 
     [Fact]
-    public async Task ListOpenIssuesAsync_HasMore_WhenExtraItemReturned()
+    public async Task ListOpenIssuesAsync_HasMore_WhenGitHubLinksANextPage()
     {
-        // Request pageSize=2, return 3 items → HasMore=true, only 2 items returned
-        StubGet(IssuesPath, new[]
+        StubGetPage(IssuesPath, 1, new[]
         {
             BuildIssueJson(1, "First", "b", []),
-            BuildIssueJson(2, "Second", "b", []),
-            BuildIssueJson(3, "Third", "b", [])
-        });
+            BuildIssueJson(2, "Second", "b", [])
+        }, hasNext: true);
 
         await using var provider = CreateProvider();
         var result = await provider.ListOpenIssuesAsync(1, 2, CancellationToken.None);
@@ -534,7 +532,7 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
 
         var query = ListRequestQuery();
         query["page"].Should().Be("3");
-        query["per_page"].Should().Be("11", "one extra item is fetched to detect HasMore");
+        query["per_page"].Should().Be("10");
         query["state"].Should().Be("open");
     }
 
@@ -588,7 +586,7 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
         var query = ListRequestQuery();
         query["state"].Should().Be("closed");
         query["page"].Should().Be("1");
-        query["per_page"].Should().Be("21");
+        query["per_page"].Should().Be("20");
         DateTimeOffset.Parse(query["since"], System.Globalization.CultureInfo.InvariantCulture)
             .UtcDateTime.Should().Be(since);
     }
@@ -621,14 +619,13 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
     }
 
     [Fact]
-    public async Task ListClosedIssuesAsync_HasMore_WhenExtraItemReturned()
+    public async Task ListClosedIssuesAsync_HasMore_WhenGitHubLinksANextPage()
     {
-        StubGet(IssuesPath, new[]
+        StubGetPage(IssuesPath, 1, new[]
         {
             BuildIssueJson(1, "A", "b", []),
-            BuildIssueJson(2, "B", "b", []),
-            BuildIssueJson(3, "C", "b", [])
-        });
+            BuildIssueJson(2, "B", "b", [])
+        }, hasNext: true);
 
         await using var provider = CreateProvider();
         var result = await provider.ListClosedIssuesAsync(1, 2, null, null, CancellationToken.None);
@@ -638,39 +635,92 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
     }
 
     [Fact]
-    public async Task ListOpenIssuesAsync_HasMore_TrueWhenRawCountExceedsPageSizeDespitePrFiltering()
+    public async Task ListOpenIssuesAsync_HasMore_TrueDespitePrFiltering()
     {
-        // 11 raw results: 8 real issues + 3 PRs, pageSize=10
-        // Raw count 11 > 10 → HasMore=true even though filtered count (8) < pageSize
+        // 10 raw results: 8 real issues + 2 PRs, pageSize=10, and GitHub links a next page
+        // → HasMore=true even though filtered count (8) < pageSize
         var raw = new List<object>();
         for (var i = 1; i <= 8; i++)
             raw.Add(BuildIssueJson(i, $"Issue {i}", "b", []));
-        for (var i = 9; i <= 11; i++)
+        for (var i = 9; i <= 10; i++)
             raw.Add(BuildPullRequestIssueJson(i, $"PR {i}"));
-        StubGet(IssuesPath, raw);
+        StubGetPage(IssuesPath, 1, raw, hasNext: true);
 
         await using var provider = CreateProvider();
         var result = await provider.ListOpenIssuesAsync(1, 10, CancellationToken.None);
 
         result.HasMore.Should().BeTrue();
-        result.Items.Should().HaveCountLessThanOrEqualTo(10);
+        result.Items.Should().HaveCount(8);
     }
 
     [Fact]
-    public async Task ListOpenIssuesAsync_HasMore_FalseWhenRawCountDoesNotExceedPageSize()
+    public async Task ListOpenIssuesAsync_HasMore_FalseWhenAFullPageHasNoNextLink()
     {
-        // 5 raw results, 0 PRs, pageSize=10
-        // Raw count 5 ≤ 10 → HasMore=false
+        // A full page (10 raw results, pageSize=10) without a next link → HasMore=false
         var raw = new List<object>();
-        for (var i = 1; i <= 5; i++)
+        for (var i = 1; i <= 10; i++)
             raw.Add(BuildIssueJson(i, $"Issue {i}", "b", []));
-        StubGet(IssuesPath, raw);
+        StubGetPage(IssuesPath, 1, raw, hasNext: false);
 
         await using var provider = CreateProvider();
         var result = await provider.ListOpenIssuesAsync(1, 10, CancellationToken.None);
 
         result.HasMore.Should().BeFalse();
-        result.Items.Should().HaveCount(5);
+        result.Items.Should().HaveCount(10);
+    }
+
+    [Fact]
+    public async Task ListOpenIssuesAsync_HasMore_FalseWhenTheLinkHeaderHasNoNextLink()
+    {
+        // GitHub's last page after page 1 still sends a Link header, with rel="prev" and rel="first" only
+        var url = $"{Server.Url}{IssuesPath}?page=1";
+        Server.Given(Request.Create().WithPath(IssuesPath).UsingGet())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "application/json")
+                .WithHeader("Link", $"<{url}>; rel=\"prev\", <{url}>; rel=\"first\"")
+                .WithBodyAsJson(new[] { BuildIssueJson(1, "A", "b", []) }));
+
+        await using var provider = CreateProvider();
+        var result = await provider.ListOpenIssuesAsync(2, 2, CancellationToken.None);
+
+        result.Items.Should().ContainSingle().Which.Identifier.Should().Be("1");
+        result.HasMore.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ListOpenIssuesAsync_ReadingAllPages_ReturnsEveryIssueOnce()
+    {
+        StubGetPage(IssuesPath, 1, new[] { BuildIssueJson(5, "E", "b", []), BuildIssueJson(4, "D", "b", []) }, hasNext: true);
+        StubGetPage(IssuesPath, 2, new[] { BuildIssueJson(3, "C", "b", []), BuildIssueJson(2, "B", "b", []) }, hasNext: true);
+        StubGetPage(IssuesPath, 3, new[] { BuildIssueJson(1, "A", "b", []) }, hasNext: false);
+
+        await using var provider = CreateProvider();
+        var identifiers = new List<string>();
+        var page = 1;
+        bool hasMore;
+        do
+        {
+            var result = await provider.ListOpenIssuesAsync(page++, 2, CancellationToken.None);
+            identifiers.AddRange(result.Items.Select(i => i.Identifier));
+            hasMore = result.HasMore;
+        } while (hasMore);
+
+        identifiers.Should().Equal("5", "4", "3", "2", "1");
+    }
+
+    [Fact]
+    public async Task ListClosedIssuesAsync_PageSize100_AsksFor100AndSeesTheNextPage()
+    {
+        var raw = Enumerable.Range(1, 100).Select(i => BuildIssueJson(i, $"Issue {i}", "b", [])).ToList();
+        StubGetPage(IssuesPath, 1, raw, hasNext: true);
+
+        await using var provider = CreateProvider();
+        var result = await provider.ListClosedIssuesAsync(1, 100, null, null, CancellationToken.None);
+
+        ListRequestQuery()["per_page"].Should().Be("100");
+        result.Items.Should().HaveCount(100);
+        result.HasMore.Should().BeTrue();
     }
 
     // --- Sub-issues ---
