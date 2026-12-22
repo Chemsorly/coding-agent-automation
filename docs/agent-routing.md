@@ -90,7 +90,7 @@ choose the effort per route, remove it from the config and route a variant.
 ## Model Lists
 
 Each agent tool has one stored model list, shown under Settings → Agents → Routing → **Model lists** with its size,
-when it was last updated and the error of the last failed update. **Update models** asks the tool itself in a
+when it was last updated and the error of the last failed update. **Update models** fetches the list in a
 short-lived Kubernetes Job (`caa-models-*`) that runs the tool's agent image with the tool's own credentials, the same
 ones its runs get:
 
@@ -150,16 +150,19 @@ dispatch tries again; the resolution does not fall through to the next level, an
 
 | Waits because | Text on the Work page |
 |---|---|
-| No row resolves (for example a fresh install), or the stored request cannot be read | "No agent route for Implementation — set it in Settings → Agents → Routing" |
+| No row resolves (for example a fresh install) | "No agent route for Implementation — set it in Settings → Agents → Routing" |
+| The stored request cannot be read | "The work item's request cannot be read" |
 | The route names a profile that was deleted | "… names agent profile '…', which does not exist" |
 | The profile's job template has no tool, or is not in the Helm values | the template and the profile |
 | The route's credential is paused | "Kiro paused — quota used up, since … (until …)" |
-| An agent limit is reached, or no Kiro credential PVC is free | the limit and how many agents run |
+| An agent limit is reached | the limit and how many agents run |
+| No Kiro credential PVC is free | "No Kiro credential is free" |
 
 The Work page shows the reason in its Waiting column and counts the waiting items per reason. The issue, PR and epic
 drawers, the run page's re-dispatch, the operator triage and the consolidation trigger queue the work and say why it
-waits when it would wait now. A wait that only an operator ends (a paused credential, a missing route, profile or
-template) moves the item behind the other queued work, so it never keeps other work from starting. Pausing a credential
+waits when its route cannot run now. A wait for an agent limit or a Kiro credential PVC shows only on the Work page.
+A wait that only an operator ends (a paused credential, a missing route, profile or template, a template without a
+tool) moves the item behind the other queued work, so it never keeps other work from starting. Pausing a credential
 moves all its queued work behind at once. Resuming the credential makes its work eligible again at once; saving the
 routing does so for the other waits, while work for a credential that is still paused stays behind until it is
 reached.
@@ -197,9 +200,10 @@ credential is paused, work routed to it waits, chats on it are refused, and work
 There is no automatic fallback to another tool: to move the work, change the routing.
 
 Work and Fleet show a banner per paused credential: what is paused, why, since and until when, and how much work
-waits. Global operators resume a credential or pause it until a time (with a note) from the banner, from the
-Credentials card on Fleet, or in Settings → Agents → Credentials, which also lists the profiles per credential. A pause
-whose end time passed ends by itself at the next dispatch. An automatic pause never replaces an operator's pause.
+waits. Global operators resume a credential or pause it until a time (with a note) from the banner or from the
+Credentials card on Fleet. Global admins can do the same in Settings → Agents → Credentials,
+which also lists the profiles per credential. A pause whose end time passed ends by itself at the next dispatch. An
+automatic pause never replaces an operator's pause.
 The top bar shows a pill for the credentials the routing table uses, naming the one paused or nearest its threshold,
 with a list on click.
 
@@ -258,7 +262,7 @@ preview on the Pipelines page lists what a repository's labels pick.
 
 ### Quality Gate Configurations
 
-QGCs define per-stack quality gates. Configured in Settings → Quality → Quality Gate Configs.
+QGCs define per-stack quality gates. Configured in Settings → Quality → Quality gates.
 
 | QGC | Match Labels | Compilation | Tests |
 |-----|-------------|-------------|-------|
@@ -272,7 +276,7 @@ Resolution: all QGCs whose labels intersect with the repository's stack labels a
 
 ### Reviewer Configurations
 
-Reviewer Configurations define per-stack code review agents. Configured in Settings → Quality → Reviewer Configs.
+Reviewer Configurations define per-stack code review agents. Configured in Settings → Quality → Reviewers.
 
 | Reviewer Config | Match Labels | Agents |
 |----------------|-------------|--------|
@@ -281,7 +285,7 @@ Reviewer Configurations define per-stack code review agents. Configured in Setti
 
 The default reviewers do not depend on the stack, so they apply to every repository. A stack's specialist matches the stack label, like the stack's quality gate config: add one per stack you use (for example a Python reviewer with `python`).
 
-Resolution: all Reviewer Configurations whose labels intersect with the repository's stack labels are applied sequentially (ANY match). Each configuration contains one or more review agents that run in order. A configuration with empty MatchLabels acts as a global fallback (applies to all jobs). When no reviewer config matches (or all are disabled), or the matching configs define no review agents, the review phase is **skipped**. A warning is logged (`Pipeline {RunId} no reviewer configurations matched — review phase skipped`). An implementation run then opens its PR without a review; a PR review run posts a comment on the pull request that says why no review ran. To ensure review always runs, keep the default reviewer configuration (`MatchLabels = []`) enabled in Settings → Quality → Reviewer Configs.
+Resolution: all Reviewer Configurations whose labels intersect with the repository's stack labels are applied sequentially (ANY match). Each configuration contains one or more review agents that run in order. A configuration with empty MatchLabels acts as a global fallback (applies to all jobs). When no reviewer config matches (or all are disabled), or the matching configs define no review agents, the review phase is **skipped**. A warning is logged (`Pipeline {RunId} no reviewer configurations matched — review phase skipped`). An implementation run then opens its PR without a review; a PR review run posts a comment on the pull request that says why no review ran. To ensure review always runs, keep the default reviewer configuration (`MatchLabels = []`) enabled in Settings → Quality → Reviewers.
 
 The other code review settings (iterations, fix prompt, inline comments, acceptance criteria) are on Settings → Pipeline defaults → Code review; see [Configuration — Code Review](configuration.md#code-review).
 
@@ -301,6 +305,6 @@ The pipeline's `agent:*` labels, which of them are terminal and how to re-queue 
 1. **Add a job template** if the tool has none yet — In `values.yaml`, add an entry to `jobTemplates[]` with its `labels`, `image` and `providerType`
 2. **Create an Agent Profile** — In Settings → Agents → Profiles, choose the job template and fill in the tool's settings and MCP servers
 3. **Route work to it** — In Settings → Agents → Routing, name the profile in the Default row or in the rows of the task types it should run, with a model and an effort; or set a repository's own rows in its Binding card
-4. **Create a QGC** — In Settings → Quality → Quality Gate Configs, define the build/test commands for the stack and match them to its stack label
-5. **Create a Reviewer Config** (optional) — In Settings → Quality → Reviewer Configs, define stack-specific review agents
+4. **Create a QGC** — In Settings → Quality → Quality gates, define the build/test commands for the stack and match them to its stack label
+5. **Create a Reviewer Config** (optional) — In Settings → Quality → Reviewers, define stack-specific review agents
 6. **Configure the repository** — On the Pipelines page, add the pipeline job template (issue provider, repo provider, optional brain/CI providers), then set its stack labels in the Binding card of its page

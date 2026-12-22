@@ -30,4 +30,4 @@ Triage runs never create issues: the hub refuses `RequestCreateIssue` and `Reque
 
 The hub decides the scope of a refreshed token, whatever the agent asks for. `RequestTokenRefresh` grants issue permission only on the repository token of a refactoring scan, the only run that files issues with its own token. Any other request gets the token without the permission, with a Warning log and the `token_vending.scope_refused` counter. An unknown job counts as not allowed. The parameter stays for wire compatibility. Static tokens ignore it, as before.
 
-This keeps the agent's credential surface minimal — private keys and tokens never leave the orchestrator container.
+This keeps the agent's credential surface minimal: private keys never reach an agent pod, and an agent gets only the tokens of its own run's repositories.
