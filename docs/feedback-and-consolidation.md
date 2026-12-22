@@ -30,7 +30,7 @@ The feedback prompt includes previously-used category labels from the last 50 ru
 
 ## Consolidation Loops
 
-Two maintenance loops that review accumulated state and produce improvements. Each is triggered from the **Consolidation** page, or automatically (see Automatic Start).
+Two maintenance loops that review accumulated state and produce improvements. Each is triggered from the **Consolidation** page, or automatically (see Automatic Start). A refactoring scan can also be started on the repository's page ("Scan for refactorings"), by an operator of its project.
 
 ### Brain Consolidation (per brain)
 
@@ -42,13 +42,13 @@ Dispatches an agent to review the brain knowledge repository. Several repositori
 
 It runs the brain review (see [Brain consolidation v2 review prompt](#brain-consolidation-v2-review-prompt)): the agent reads `.agent/brain-review-input.md`, which lists the recent inbox files and the current skill files, promotes causes that recur across runs or repositories into the skill files (`projects/<repository>/SKILL.md`, `technology/<label>/SKILL.md`, `general/SKILL.md`), and writes `.agent/brain-review-summary.json`.
 
-After the agent produces changes, an **adversarial review** pass evaluates the diff summary (`.agent/brain-consolidation-diff.md`). The discriminator checks for incorrectly removed entries, bad merges, contradictions, and inaccurate factual updates. If CRITICAL or WARNING findings are found, a refinement pass revises the `.brain/` files.
+After the agent produces changes, an **adversarial review** pass evaluates the diff summary (`.agent/brain-consolidation-diff.md`). The discriminator checks for incorrectly removed entries, bad merges, contradictions, and inaccurate factual updates. If CRITICAL or WARNING findings are found, a refinement pass revises the skill files.
 
 Changes are committed and pushed to the brain's base branch automatically. Git history provides rollback. Runs of the other repositories keep pushing their lessons to the brain while a consolidation works on its clone. When the push is rejected because the brain moved on, the consolidation is merged on top of it: the consolidated files are kept, and the lines the other runs added to them are appended, so nothing they learned is lost. A file the consolidation deleted comes back with only those lines. The next consolidation folds them in. The push is tried up to `BrainPushMaxRetries` times (default 3), like the runs' own brain pushes; no force push is used.
 
 Configuration: `BrainConsolidationReviewEnabled` (default: `true`) controls whether the adversarial review runs.
 
-### Refactoring Detection (per template)
+### Refactoring Scan (per template)
 
 Dispatches agents to analyze the codebase holistically for architectural drift using a multi-phase, multi-agent pipeline. Produces up to `MaxRefactoringProposals` (default: 3) GitHub issues with bounded refactoring proposals. Each issue includes:
 
@@ -134,10 +134,10 @@ Consolidation runs report their steps and stream their agent output the same way
 
 1. `CloningRepository` — brain repo cloned into the run workspace
 2. `ConsolidatingKnowledge` — the agent runs the brain review prompt: it reads `.agent/brain-review-input.md`, edits the skill files and writes `.agent/brain-review-summary.json`
-3. `ReviewingBrainChanges` — diff summary generated; adversarial review executed (if enabled)
+3. `ReviewingBrainChanges` — if the adversarial review is enabled, the diff summary is generated and reviewed; then the changes are validated
 4. `PushingBrainChanges` — changes committed and pushed to the brain repo
 
-**Refactoring detection steps** (in order):
+**Refactoring scan steps** (in order):
 
 1. `CloningRepository` — code repo (and optionally brain repo) cloned
 2. `AnalyzingHotspots` — git log analysed for frequently-changed files
@@ -162,7 +162,7 @@ The brain is a central git repository of curated lessons shared across pipeline 
 
 Every successful implementation run proposes up to 5 candidate lessons by writing `.agent/brain-candidates.md` (spec 054, req 3.3). The pipeline then composes an **inbox file** (`inbox/YYYY-MM-DD_<runId>.md`) from the candidates and the recorded evidence (gate failures, CI logs, review findings, comments by verified people) and writes that one file to the brain repository through the provider's API, not local git. The run's `.brain/` clone is read context only: nothing in it reaches the brain repository, and the run's own inbox file does not appear in it.
 
-Draft runs (post-PR CI failure) still write evidence-only inbox files (no candidates).
+Runs that end with a draft PR (the quality gates or the post-PR CI still fail after the retries) write evidence-only inbox files (no candidates).
 
 After enough runs have contributed inbox files, a brain review (brain consolidation run of type `BrainConsolidation`) reads them and promotes causes that recur across multiple runs or repositories into short, curated **skill files** (`projects/<name>/SKILL.md`, `technology/<label>/SKILL.md`, `general/SKILL.md`).
 
@@ -172,7 +172,7 @@ Before each run starts, `SyncBrainPreRunStep` clones the brain and reads the rep
 
 ### Brain consolidation v2 review prompt
 
-The review agent reads `.agent/brain-review-input.md` (which lists up to 100 recent inbox files and the current skill file contents), edits skill files directly, and writes `.agent/brain-review-summary.json` with the changes it made. The pipeline validates the changes with `BrainReviewValidator` before committing and pushing. Both the review prompt and the refinement prompt state the skill line format (`BrainLineFormat.SkillFileFormatRules`); a refusal for a malformed or shared-content line logs the file and the line. When the refusal is a format problem in one skill file (`BrainReviewRefusalReasons.Repairable`), the agent gets one repair round with a prompt that names the refused line, and the changes are validated again. A review that is still refused pushes nothing and fails the run; the inbox stays for a later run. When the validation itself fails (for example git cannot list the changes), the review is refused with `validation_error` the same way.
+The review agent reads `.agent/brain-review-input.md` (which lists the newest inbox files, up to 100, the skill lines those runs were given, and the current skill files with their line counts), edits skill files directly, and writes `.agent/brain-review-summary.json` with the changes it made. The pipeline validates the changes with `BrainReviewValidator` before committing and pushing. Both the review prompt and the refinement prompt state the skill line format (`BrainLineFormat.SkillFileFormatRules`); a refusal for a malformed or shared-content line logs the file and the line. When the refusal is a format problem in one skill file (`BrainReviewRefusalReasons.Repairable`), the agent gets one repair round with a prompt that names the refused line, and the changes are validated again. An accepted review deletes the inbox files it was given in the same commit; files that other runs pushed meanwhile stay. A review that is still refused pushes nothing and fails the run; the inbox stays for a later run. When the validation itself fails (for example git cannot list the changes), the review is refused with `validation_error` the same way.
 
 ### Observability
 

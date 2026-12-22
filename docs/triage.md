@@ -143,16 +143,17 @@ issue write access.
 | `agent:triage-review` | The RCA is posted; the drafts wait for review in the app |
 
 `agent:triage` → `agent:in-progress` → `agent:triage-review` → `agent:done` (issues created) or `agent:wont-do`
-(dismissed), or back to `agent:triage` for another attempt. A failed run sets `agent:error`. A failed dispatch, or a
-run that ended because its agent credential was paused (quota used up or login rejected; see
-[Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)), returns the issue to
-`agent:triage`, never to `agent:next`.
+(dismissed), or back to `agent:triage` for another attempt. A failed run sets `agent:error`, a cancelled one
+`agent:cancelled`. A failed dispatch, or a run that ended because its agent credential was paused (quota used up or
+login rejected; see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)), returns the
+issue to `agent:triage`, never to `agent:next`.
 
 ## The Triage Page and History
 
 **Triage** in the navigation lists the triages of the project selected in the switcher (global roles may choose all
-projects): status, problem, source, verdict and confidence, created issues, tokens of the latest attempt and the
-last change. Tabs: All, Need you (RCA ready or questions), Investigating, Done; a source filter and a title search.
+projects): status, problem, source, verdict and confidence, created issues, cost of the latest attempt (its tokens when
+the tool reports no cost) and the last change. Tabs: All, Need you (RCA ready or questions), Investigating, Done; a
+source filter and a title search.
 Triages that need someone also appear on **Attention** and in its badge, and go as `triage.needs_you` to the notification destinations that select it (see [Notifications](notifications.md)).
 
 A Triage run's run page shows its own steps — Preparation (including *Downloading issues and triage history*),

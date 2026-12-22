@@ -8,7 +8,7 @@ The pipeline can decompose high-level epics into implementation-ready sub-issues
 2. **Phase 1 (Analysis)** — The pipeline picks up the epic, explores the codebase, and posts a decomposition plan as a comment on the epic
 3. **Review the plan** — The epic transitions to `agent:epic-review`. Review the proposed sub-issues on GitHub
 4. **Approve or reject** — To approve, swap the label to `agent:epic-approved`. To request changes, post a comment with feedback and swap back to `agent:epic`
-5. **Phase 2 (Creation)** — After approval, the pipeline creates implementation-ready sub-issues with dependencies resolved On GitHub each sub-issue is also linked to the epic as a native sub-issue (best-effort).
+5. **Phase 2 (Creation)** — After approval, the pipeline creates implementation-ready sub-issues with dependencies resolved. On GitHub each sub-issue is also linked to the epic as a native sub-issue (best-effort).
 
 ## Two-Phase Workflow
 
@@ -44,7 +44,7 @@ Every epic follows the same two-phase workflow. The only difference is its scope
 - The scope is decided again when the agent picks up the job, from the configuration at that time.
 - If the epic tracker is also a template's tracker, its epics are project epics, and each epic is queued once, with the executor. An epic tracker belongs to one project; if two projects share one, the first by name owns it.
 - Project epics wait in the executor's queue next to its repo epics, oldest first, in the same round-robin as all other templates. While the executor is not polled (for example because it is rate-limited), project epics wait.
-- The open-issue context for deduplication comes from the tracker the epic lives in. For a project epic that is the epic tracker, not the repository trackers, so a rerun of Phase 2 does not see the sub-issues an earlier, partly failed run already created.
+- The open-issue context for deduplication comes from the tracker the epic lives in. For a project epic that is the epic tracker, not the repository trackers. Phase 2 also gives the agent the titles of the open `agent:generated` issues, for a project epic from the trackers of its enabled templates with `DecompositionEnabled` too. So a rerun sees the open sub-issues an earlier, partly failed run created there, but not those in the tracker of a template without `DecompositionEnabled`.
 - Any project can have an epic tracker, including the Default project. Templates moved into a project (for example into Default, when their project is deleted) widen what its project epics can reach.
 
 See [Projects — Multi-Repo](projects.md#use-case-multi-repo-cross-repo-decomposition) for a cross-repo setup.
@@ -56,6 +56,7 @@ See [Projects — Multi-Repo](projects.md#use-case-multi-repo-cross-repo-decompo
 | `agent:epic` | Phase 1 dispatched | `agent:in-progress` |
 | `agent:in-progress` | Phase 1 success | `agent:epic-review` |
 | `agent:in-progress` | Phase 1/2 failure | `agent:error` |
+| `agent:in-progress` | User cancels the run | `agent:cancelled` |
 | `agent:in-progress` | Phase 1 ended by a paused credential | `agent:epic` (queued again) |
 | `agent:in-progress` | Phase 2 ended by a paused credential | `agent:epic-approved` (queued again) |
 | `agent:epic-review` | User approves | `agent:epic-approved` |

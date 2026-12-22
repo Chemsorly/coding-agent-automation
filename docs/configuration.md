@@ -140,7 +140,7 @@ The pipeline loop polls for `agent:next` issues, PRs and epics and dispatches th
 | `closedLoopMaxConsecutivePollFailures` | 5 | 1–50 | | Consecutive poll failures before the circuit breaker pauses the loop |
 | `closedLoopCircuitBreakerCooldown` | 00:05:00 | 30 s–1 h | | Pause before the circuit breaker resumes polling |
 | `orphanedLabelSweepIntervalMinutes` | 30 | 5–1440 | | Minutes between sweeps for issues stuck with an agent label and no active run. Read when the Scheduler starts; restart the Scheduler to apply a change. |
-| `queueSweepEnabled` | true | | | After each dispatch pass, cancel Pending work items whose issue or PR is no longer eligible (closed, label removed, or terminal) Work queued by hand (dispatch drawers, Work backlog, re-dispatch) is never cancelled by the sweep; remove it on the Work page. |
+| `queueSweepEnabled` | true | | | After each dispatch pass, cancel Pending work items whose issue or PR is no longer eligible (closed, label removed, or terminal). Work queued by hand (dispatch drawers, Work backlog, re-dispatch) is never cancelled by the sweep; remove it on the Work page. |
 
 ### Issue Images
 
@@ -262,6 +262,7 @@ The retry loop classifies agent failures into categories to distinguish provider
 | `ProviderQuotaExhausted` | Claude Code `billing_error` or a usage limit, Kiro's monthly limit, OpenCode's quota error | **No** | Loop aborts immediately and the run ends without a draft PR. A code review, acceptance-criteria check or cleanup call that hits it ends the run the same way, before the PR is marked ready. The credential is paused and the work is queued again (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). Top up the credit, wait for the reset, or route the work to another profile. |
 | `ProviderMisconfigured` | The agent CLI refused its own configuration before doing any work (Kiro, for example an unknown agent name) | **No** | Loop aborts immediately; the run ends with a draft PR as an infrastructure failure. Fix the agent profile's tool settings. |
 | `None` (default) | — | **Yes** | Normal code-fix attempt: `RetryCount` incremented, QG re-run after fix. |
+| `None`, but the answer is empty (exit code 0, no tokens, no output) | — | **No** | The loop asks again in a new session, without running the gates. After 3 empty answers in a row it stops and the run ends with a draft PR as an infrastructure failure. |
 
 The tools recognize a used-up quota or a rejected login from their own error output: Claude Code from its `result` event (`billing_error`, usage limit, `authentication_failed`), OpenCode from its error event, Kiro only from an `error:` line of a call that failed, so tool output that quotes such a message pauses nothing. A Claude Code profile whose credential is missing from the agent Secret records a rejected login before any agent call. A Kiro credential PVC that is signed out (kiro-cli whoami says "not logged in") records a rejected login before any agent call, which pauses the Kiro credential. The provider's line, masked, is shown as the pause detail.
 
@@ -271,7 +272,7 @@ Before any phase sees a `ProviderRateLimit` or `ProviderOverload` result, the ag
 
 ## Housekeeping
 
-Housekeeping manages the agent's pull requests for pipeline job templates with `HousekeepingEnabled: true`. On each poll cycle it evaluates `agent:done` PRs: it triggers server-side branch updates for PRs that are behind base (fire-and-forget, within the concurrency limit), and re-queues conflicted PRs for rework by swapping the linked issue label back to `agent:next`. Human PRs with auto-merge enabled also get branch updates, after the pipeline's PRs and within the same concurrency limit, on GitHub only; they are never re-queued for rework (see [Pipeline Orchestration — Housekeeping](pipeline-orchestration.md#housekeeping)). It can also delete stale agent branches at an interval. The global settings are `housekeepingConcurrencyLimit`, `housekeepingBranchCleanupIntervalMinutes` and `housekeepingTriggerCooldownMinutes` (see [General](#general)).
+Housekeeping manages the agent's pull requests for pipeline job templates with `HousekeepingEnabled: true`. On each poll cycle it evaluates the open agent PRs (branch `feature/auto-*`, whatever label the issue carries): it triggers server-side branch updates for PRs that are behind base (fire-and-forget, within the concurrency limit), and re-queues conflicted PRs for rework by swapping the linked issue label back to `agent:next`. Human PRs with auto-merge enabled also get branch updates, after the pipeline's PRs and within the same concurrency limit, on GitHub only; they are never re-queued for rework (see [Pipeline Orchestration — Housekeeping](pipeline-orchestration.md#housekeeping)). It can also delete stale agent branches at an interval. The global settings are `housekeepingConcurrencyLimit`, `housekeepingBranchCleanupIntervalMinutes` and `housekeepingTriggerCooldownMinutes` (see [General](#general)).
 
 Per-template controls (on `PipelineJobTemplate`):
 
@@ -305,7 +306,7 @@ Changes on the repository page apply from the next poll cycle. A template keeps 
 | ReviewEnabled | No | Whether this template processes PRs for code review (default: true) |
 | DecompositionEnabled | No | Whether this template processes epics for decomposition (default: false) |
 | TriageEnabled | No | Whether the loop triages `agent:triage` issues of this template's tracker; the project's first triage-enabled template also runs those of the epic tracker (default: false). Operator triages from the Triage page don't need it. See [Triage](triage.md) |
-| HousekeepingEnabled | No | Whether this template manages agent:done PRs for branch updates and stale cleanup (default: false) |
+| HousekeepingEnabled | No | Whether this template manages open agent PRs for branch updates, conflict rework and stale branch cleanup (default: false) |
 | BrainReadOnly | No | When `true`, forces brain read-only mode for this template regardless of global and project-level settings: its runs do not write to the brain, and brain consolidation does not run from it. Shown in the Binding card alongside the brain provider. **One-directional override** — can only be set to `true`; a template cannot re-enable brain writes if the project has disabled them. Default: `false`. |
 
 ## Environment Variables
@@ -322,7 +323,7 @@ These environment variables are used by the Kubernetes deployment.
 | `Database__Password` | PostgreSQL password |
 | `Database__Name` | PostgreSQL database name (default: `coding_agent_automation`). |
 | `Database__SslMode` | Npgsql SSL mode: `Disable`, `Prefer`, `Require`, `VerifyCA`, `VerifyFull`. The application normalizes `Prefer` to `Require` in production environments when no explicit value is set. Use `Disable` for local/in-cluster Postgres without TLS. |
-| `Database__MigrateOnStartup` | Apply EF Core migrations on Pipeline API startup. The Helm default is `true` (applied automatically). Set `false` only for blue/green deployments where you apply migrations manually via `kubectl exec` into the API pod before cutover. |
+| `Database__MigrateOnStartup` | Apply EF Core migrations on Pipeline API startup. The Helm default is `true` (applied automatically). With `false` the API refuses to start while migrations are pending; to apply them, upgrade once with `database.migrateOnStartup=true` (see [Deployment](deployment.md#key-valuesyaml-settings)). |
 
 ### Config Import/Export
 
@@ -354,7 +355,7 @@ For full request/response examples, authentication details, and query parameters
 | Variable | Description |
 |----------|-------------|
 | `LOG_LEVEL` | Serilog log level (default: `Information`) |
-| `READINESS_DRAIN_DELAY_SECONDS` | Seconds to wait after marking `/readyz` as 503 before shutting down (default: 15, range: 0–120). Used for zero-downtime rolling updates. |
+| `READINESS_DRAIN_DELAY_SECONDS` | Seconds to wait after marking `/readyz` as 503 before shutting down (default: 15, range: 0–120). Used for zero-downtime rolling updates. The Pipeline API reads it too; the Helm values are `web.env.readinessDrainDelaySeconds` and `api.env.readinessDrainDelaySeconds`. |
 | `PipelineApi__BaseUrl` | Base URL of the Pipeline API (e.g., `http://my-release-api.coding-agent.svc.cluster.local:8080`). **Required.** The UI clients call its `/api/ui` surface and the pages connect to its UI hub, `{PipelineApi__BaseUrl}/hubs/ui`, as the signed-in user. Set automatically by the Helm chart; override via `api.baseUrl` in `values.yaml` when the API is deployed externally or in a different namespace. |
 | `WebUI__BasePath` | The `<base href>` of the host page (default: `./`). Set by the Helm chart from `web.env.basePath`; see [Deployment](deployment.md#key-valuesyaml-settings). |
 | `WebUI__HttpsRedirect` | `true` redirects clients that reached the ingress over plain HTTP to HTTPS. The Helm chart sets it to `true` only when the Ingress is enabled, has a `tls` section and `web.ingress.httpsRedirect` is true. |
@@ -439,33 +440,36 @@ The same sweep deletes triages whose last change is older than `triageRetentionD
 
 ## Environment Setup Steps
 
-Repository providers can define shell commands that run in the agent workspace after clone but before the agent starts. This is useful for package restore, private feed authentication, or tool installation.
+A pipeline job template can define shell commands that run in the agent workspace after clone but before the agent starts. This is useful for package restore, private feed authentication, or tool installation.
 
 Setup steps are configured on the **Pipeline Job Template** in the Pipelines page → (select template) → Repository Settings:
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `Secrets` | Dictionary | Key-value pairs injected as environment variables during setup step execution. Values are plaintext and masked in pipeline output (values ≥ 4 characters are redacted). |
+| `Secrets` | Dictionary | Key-value pairs injected as environment variables into the setup steps and into the agent calls that analyze, write, fix and clean up code (with OpenCode, whose server holds them for the whole run, into every agent call). Values are plaintext and masked in pipeline output (values ≥ 4 characters are redacted). |
 | `SetupSteps` | List | Ordered shell commands executed sequentially via `/bin/bash -c`. Each step has a `Name` (display label) and a `Command` (the shell command). |
 
 ### Example Configuration
 
+An excerpt of a template's `configuration` in the [config export](api-reference.md#get-apiconfigexport), decoded; the other fields are left out. In the UI you enter the same values as form fields.
+
 ```json
 {
-  "providerType": "GitHub",
-  "settings": { ... },
-  "Secrets": {
+  "name": "payments-api",
+  "repoProviderId": "...",
+  "issueProviderId": "...",
+  "secrets": {
     "NUGET_TOKEN": "ghp_xxxxxxxxxxxx",
     "PRIVATE_FEED_URL": "https://nuget.pkg.github.com/my-org/index.json"
   },
-  "SetupSteps": [
+  "setupSteps": [
     {
-      "Name": "Configure NuGet feed",
-      "Command": "dotnet nuget add source $PRIVATE_FEED_URL --name private --username bot --password $NUGET_TOKEN --store-password-in-clear-text"
+      "name": "Configure NuGet feed",
+      "command": "dotnet nuget add source $PRIVATE_FEED_URL --name private --username bot --password $NUGET_TOKEN --store-password-in-clear-text"
     },
     {
-      "Name": "Restore packages",
-      "Command": "dotnet restore"
+      "name": "Restore packages",
+      "command": "dotnet restore"
     }
   ]
 }
@@ -499,7 +503,7 @@ Agent profiles on a job template with `providerType: claude` run the Claude Code
 
 | Setting | Where | Description |
 |---------|-------|-------------|
-| Model | Route (Settings → Agents → Routing, or the repository's rows) | Full model ID to pin a version (e.g. `claude-opus-5-6`, `claude-opus-5-5`), an alias for the latest of a family (`opus`, `sonnet`, `haiku`, `fable`), or `auto` for the CLI default. The picker offers Claude Code's model list, which **Update models** reads from the CLI's `initialize` answer for the pod's credential ([Model Lists](agent-routing.md#model-lists)); Custom… takes any other ID. When a restriction makes the CLI run another model than a requested full ID, the agent logs "Claude Code ran … instead of …". |
+| Model | Route (Settings → Agents → Routing, or the repository's rows) | Full model ID to pin a version (e.g. `claude-opus-5-6`, `claude-opus-5-5`), an alias for the latest of a family (`opus`, `sonnet`, `haiku`, `fable`), or `auto` for the CLI default. The picker offers the model list of the profile's credential, which **Update models** fetches: for the subscription from the CLI's `initialize` answer, for the API key from Anthropic's models endpoint ([Model Lists](agent-routing.md#model-lists)); Custom… takes any other ID. When a restriction makes the CLI run another model than a requested full ID, the agent logs "Claude Code ran … instead of …". |
 | Effort | Route | `low`, `medium`, `high`, `xhigh`, `max` or `auto` — passed as `--effort`. `auto` leaves it to the CLI, which uses `medium` on Opus 5.6 and Sonnet 5.6. |
 | Light model, light effort | Route | Optional, for stages that need little judgement. See [Light Tier](agent-routing.md#light-tier). |
 | Auth Mode | Agent profile | `subscription` (the default; the subscription token, credential "Claude subscription") or `apiKey` (the API key, credential "Claude API key"). Exactly that credential reaches the CLI, because an API key always wins over a subscription token in the CLI's precedence order; a missing one pauses its credential on the first run. Spec 056 removed `auto`; profiles that had it run on `subscription`. |
