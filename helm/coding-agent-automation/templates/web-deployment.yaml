@@ -71,7 +71,7 @@ spec:
       {{- end }}
       containers:
         - name: web
-          image: "{{ $web.image.repository }}:{{ $web.image.tag }}"
+          image: "{{ $web.image.repository }}:{{ include "coding-agent-automation.imageTag" (dict "name" "coding-agent-web" "tag" $web.image.tag "root" .) }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http

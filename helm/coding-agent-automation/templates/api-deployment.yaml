@@ -55,7 +55,7 @@ spec:
       {{- end }}
       containers:
         - name: api
-          image: "{{ .Values.api.image.repository }}:{{ required "api.image.tag is required" .Values.api.image.tag }}"
+          image: "{{ .Values.api.image.repository }}:{{ include "coding-agent-automation.imageTag" (dict "name" "coding-agent-api" "tag" .Values.api.image.tag "root" .) }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http
