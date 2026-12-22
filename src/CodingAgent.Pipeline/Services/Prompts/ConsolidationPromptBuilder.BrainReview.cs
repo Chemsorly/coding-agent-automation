@@ -29,6 +29,7 @@ public static partial class ConsolidationPromptBuilder
         sb.AppendLine($"- Edit only `projects/*/SKILL.md`, `technology/*/SKILL.md`, `general/SKILL.md`, `review/pending.md` and `README.md`. Do not delete or edit inbox files.");
         sb.AppendLine($"- Do not remove more than half of the lines of a skill file that has {BrainLayout.ShrinkRuleMinLines} or more lines in one review.");
         sb.AppendLine($"- Each skill file starts with `{BrainLayout.SkillMarker}`. Budgets: {BrainLayout.RepositorySkillMaxLines} lines per repository skill, {BrainLayout.TechnologySkillMaxLines} per technology skill, {BrainLayout.GeneralSkillMaxLines} for the general skill, {BrainLayout.MaxSkillFileBytes / 1024} KB per file.");
+        sb.AppendLine($"- The first line of `{BrainLayout.PendingPath}` is exactly `{BrainLayout.PendingMarker}`. After it the file holds at most {BrainLayout.PendingMaxLines} non-blank lines. If it gets longer, remove the oldest entries first: `git blame {BrainLayout.PendingPath}` shows when each line was added.");
         sb.AppendLine();
         sb.AppendLine("### Skill line format");
         foreach (var rule in BrainLineFormat.SkillFileFormatRules)
@@ -74,6 +75,17 @@ public static partial class ConsolidationPromptBuilder
         sb.AppendLine(safeDetail);
         sb.AppendLine("```");
         sb.AppendLine();
+        if (reason == BrainReviewRefusalReasons.PendingInvalid)
+            AppendPendingFileRepair(sb);
+        else
+            AppendSkillFileRepair(sb);
+        sb.AppendLine();
+        sb.AppendLine("Do NOT commit. The orchestrator handles git operations.");
+        return sb.ToString().TrimEnd();
+    }
+
+    private static void AppendSkillFileRepair(StringBuilder sb)
+    {
         sb.AppendLine("Fix only this problem, in the file named above. Keep the meaning of every line. Remove lines only to get under a budget. Do not edit inbox files, `review/pending.md` or any other file.");
         sb.AppendLine();
         sb.AppendLine("### Skill line format");
@@ -81,9 +93,18 @@ public static partial class ConsolidationPromptBuilder
             sb.AppendLine($"- {rule}");
         sb.AppendLine("- In technology and general lines, write no repository name, no URL and no file path.");
         sb.AppendLine($"- Budgets: {BrainLayout.RepositorySkillMaxLines} lines per repository skill, {BrainLayout.TechnologySkillMaxLines} per technology skill, {BrainLayout.GeneralSkillMaxLines} for the general skill, {BrainLayout.MaxSkillFileBytes / 1024} KB per file. Only `- ` list lines count toward the line budget.");
+    }
+
+    private static void AppendPendingFileRepair(StringBuilder sb)
+    {
+        sb.AppendLine($"Fix only this problem, in `{BrainLayout.PendingPath}`. Do not edit inbox files, skill files or any other file.");
         sb.AppendLine();
-        sb.AppendLine("Do NOT commit. The orchestrator handles git operations.");
-        return sb.ToString().TrimEnd();
+        sb.AppendLine($"### Format of `{BrainLayout.PendingPath}`");
+        sb.AppendLine("The file breaks at least one of these two rules. Check both.");
+        sb.AppendLine($"- The first line is exactly `{BrainLayout.PendingMarker}`, with nothing before it.");
+        sb.AppendLine($"- After the first line the file holds at most {BrainLayout.PendingMaxLines} non-blank lines.");
+        sb.AppendLine();
+        sb.AppendLine($"Remove entries only when the file is over this limit, and only as many as needed. Remove whole entries, the oldest first: `git blame {BrainLayout.PendingPath}` shows when each line was added. Among entries of the same age, remove the upper ones first. Keep every other entry as it is.");
     }
 
     /// <summary>Formats a brief outcome summary for display (spec 054, Task 7B.1).</summary>
