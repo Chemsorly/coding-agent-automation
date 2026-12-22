@@ -142,4 +142,206 @@ public class RepositorySettingsEditorParameterTests : BunitContext
         // would not be detected. Add an assertion that the input's value equals "my-token" after
         // clicking Reveal (switching to input[type='text']). (TestQualityReviewer finding, issue #3576)
     }
+
+    // ── Write-only mode: adding, replacing and removing secrets (issue #4822) ──
+
+    private static TemplateTableSection.TemplateFormModel FormWithSecrets(params (string Key, string Value)[] secrets) =>
+        new() { Secrets = secrets.ToDictionary(s => s.Key, s => s.Value) };
+
+    /// <summary>Write-only mode with the Secrets section open, as on the repository page.</summary>
+    private IRenderedComponent<RepositorySettingsEditor> OpenWriteOnly(TemplateTableSection.TemplateFormModel form)
+    {
+        var cut = Render(form, secretsWriteOnly: true);
+        cut.Find(".secrets-section-header").Click();
+        return cut;
+    }
+
+    /// <summary>Adds a row and types into it. A new row is the last one, so its inputs are the last ones.</summary>
+    private static void AddRow(IRenderedComponent<RepositorySettingsEditor> cut, string key, string value)
+    {
+        cut.Find(".secrets-section-body button.btn-add-inline").Click();
+        cut.FindAll("input.secret-key-input")[^1].Change(key);
+        cut.FindAll("input.secret-value-input")[^1].Change(value);
+    }
+
+    [Fact]
+    public void SecretsWriteOnly_AddSecret_HasAKeyAndAValueInput_AndReachesTheForm()
+    {
+        var form = FormWithSecrets(("OLD", "****"));
+        var cut = OpenWriteOnly(form);
+
+        AddRow(cut, "NUGET_TOKEN", "new-value");
+
+        Assert.Equal(new Dictionary<string, string> { ["OLD"] = "****", ["NUGET_TOKEN"] = "new-value" }, form.Secrets);
+    }
+
+    [Fact]
+    public void SecretsWriteOnly_CancelReplace_RestoresTheLoadedValue()
+    {
+        var form = FormWithSecrets(("DB_PASS", "stored-value"));
+        var cut = OpenWriteOnly(form);
+        cut.Find("button[title='Replace']").Click();
+        cut.Find("input.secret-value-input").Change("typed");
+        Assert.Equal("typed", form.Secrets!["DB_PASS"]);
+
+        cut.Find("button[title='Cancel replace']").Click();
+
+        Assert.Equal("stored-value", form.Secrets!["DB_PASS"]);
+        Assert.DoesNotContain("stored-value", cut.Markup);
+        // The row has left replace mode and is masked again.
+        Assert.Empty(cut.FindAll("input.secret-value-input"));
+        Assert.Empty(cut.FindAll("button[title='Cancel replace']"));
+        Assert.Single(cut.FindAll("button[title='Replace']"));
+    }
+
+    [Fact]
+    public void SecretsWriteOnly_BlankReplacement_KeepsTheLoadedValue()
+    {
+        var form = FormWithSecrets(("DB_PASS", "stored-value"));
+        var cut = OpenWriteOnly(form);
+
+        cut.Find("button[title='Replace']").Click();
+
+        Assert.Single(cut.FindAll("input.secret-value-input"));
+        Assert.Equal("stored-value", form.Secrets!["DB_PASS"]);
+    }
+
+    [Fact]
+    public void SecretsWriteOnly_ClearedReplacement_KeepsTheLoadedValue()
+    {
+        var form = FormWithSecrets(("DB_PASS", "stored-value"));
+        var cut = OpenWriteOnly(form);
+        cut.Find("button[title='Replace']").Click();
+        cut.Find("input.secret-value-input").Change("typed");
+
+        cut.Find("input.secret-value-input").Change("");
+
+        Assert.Equal("stored-value", form.Secrets!["DB_PASS"]);
+    }
+
+    [Fact]
+    public void SecretsWriteOnly_RemovingAnEarlierRow_KeepsTheReplacementOnItsRow()
+    {
+        var form = FormWithSecrets(("A", "a"), ("B", "b"));
+        var cut = OpenWriteOnly(form);
+        cut.FindAll("button[title='Replace']")[1].Click();
+        cut.Find("input.secret-value-input").Change("new-b");
+
+        cut.FindAll(".secrets-section-body button[title='Remove']")[0].Click();
+
+        Assert.Equal(new Dictionary<string, string> { ["B"] = "new-b" }, form.Secrets);
+        Assert.Equal("B", cut.Find(".secret-key-readonly").TextContent);
+        var input = Assert.Single(cut.FindAll("input.secret-value-input"));
+        Assert.Equal("new-b", input.GetAttribute("value"));
+    }
+
+    [Fact]
+    public void SecretsWriteOnly_RemovingEveryRow_ClearsTheSecrets()
+    {
+        var form = FormWithSecrets(("OLD", "****"));
+        var cut = OpenWriteOnly(form);
+
+        cut.Find(".secrets-section-body button[title='Remove']").Click();
+
+        Assert.Null(form.Secrets);
+    }
+
+    // ── Write-only mode: the check the page runs before it saves (issue #4822) ──
+
+    /// <summary>Runs the check on the renderer's thread; null when it did not run.</summary>
+    private static async Task<bool?> ValidateNewSecretsAsync(IRenderedComponent<RepositorySettingsEditor> cut)
+    {
+        bool? valid = null;
+        await cut.InvokeAsync(() => { valid = cut.Instance.ValidateNewSecrets(); });
+        return valid;
+    }
+
+    [Theory]
+    [InlineData("", "v", "Key is required.")]
+    [InlineData("1BAD", "v", "Key must start with a letter or underscore and contain only letters, digits and underscores.")]
+    [InlineData("OLD", "v", "Duplicate key.")]
+    [InlineData("NEW", "", "Value is required.")]
+    public async Task ValidateNewSecrets_AnIncompleteOrInvalidRow_IsReported(string key, string value, string message)
+    {
+        var form = FormWithSecrets(("OLD", "****"));
+        var cut = OpenWriteOnly(form);
+        AddRow(cut, key, value);
+
+        Assert.False(await ValidateNewSecretsAsync(cut));
+
+        Assert.Contains(message, cut.Find(".secret-validation-error").TextContent);
+        // A new row never overwrites a stored secret, and a row without a key is no secret at all.
+        Assert.Equal("****", form.Secrets!["OLD"]);
+        Assert.DoesNotContain("", form.Secrets.Keys);
+    }
+
+    [Fact]
+    public async Task ValidateNewSecrets_TwoNewRowsWithTheSameKey_AreReportedAsDuplicates()
+    {
+        var cut = OpenWriteOnly(FormWithSecrets(("OLD", "****")));
+        AddRow(cut, "A", "1");
+        AddRow(cut, "A", "2");
+
+        Assert.False(await ValidateNewSecretsAsync(cut));
+
+        Assert.Equal(["Duplicate key.", "Duplicate key."], cut.FindAll(".secret-validation-error").Select(e => e.TextContent));
+    }
+
+    [Fact]
+    public async Task ValidateNewSecrets_ACompleteAndAnIncompleteNewRow_IsFalse()
+    {
+        var cut = OpenWriteOnly(FormWithSecrets(("OLD", "****")));
+        AddRow(cut, "FIRST", "v");
+        AddRow(cut, "SECOND", "");
+
+        Assert.False(await ValidateNewSecretsAsync(cut));
+
+        Assert.Equal("Value is required.", Assert.Single(cut.FindAll(".secret-validation-error")).TextContent);
+    }
+
+    [Fact]
+    public async Task ValidateNewSecrets_CompleteRowsOrNoNewRow_IsTrue()
+    {
+        // "stored-key" is not a valid name, so typing a replacement puts an error on its row. That row is not new:
+        // it must neither fail the check nor be reported as a new secret.
+        var cut = OpenWriteOnly(FormWithSecrets(("OLD", "****"), ("stored-key", "****")));
+        cut.FindAll("button[title='Replace']")[1].Click();
+        cut.Find("input.secret-value-input").Change("replacement");
+
+        Assert.True(await ValidateNewSecretsAsync(cut));
+        Assert.Single(cut.FindAll(".secret-validation-error"));
+
+        AddRow(cut, "NEW_KEY", "v");
+
+        Assert.True(await ValidateNewSecretsAsync(cut));
+        Assert.Single(cut.FindAll(".secret-validation-error"));
+    }
+
+    [Fact]
+    public async Task ValidateNewSecrets_CollapsedSection_IsOpenedToShowTheReason()
+    {
+        var cut = OpenWriteOnly(FormWithSecrets(("OLD", "****")));
+        cut.Find(".secrets-section-body button.btn-add-inline").Click();
+        cut.Find(".secrets-section-header").Click();
+        Assert.Empty(cut.FindAll(".secret-row"));
+
+        Assert.False(await ValidateNewSecretsAsync(cut));
+
+        Assert.Contains("Key is required.", cut.Find(".secret-validation-error").TextContent);
+    }
+
+    [Fact]
+    public async Task SecretsWriteOnly_TypingTheMissingValue_ClearsTheMessageAndAddsTheSecret()
+    {
+        var form = FormWithSecrets(("OLD", "****"));
+        var cut = OpenWriteOnly(form);
+        AddRow(cut, "NEW", "");
+        Assert.False(await ValidateNewSecretsAsync(cut));
+        Assert.Equal(["OLD"], form.Secrets!.Keys);
+
+        cut.Find("input.secret-value-input").Change("v");
+
+        Assert.Empty(cut.FindAll(".secret-validation-error"));
+        Assert.Equal("v", form.Secrets!["NEW"]);
+    }
 }

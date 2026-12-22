@@ -1,0 +1,91 @@
+# helm unittest suite for the tags of the four service images.
+# Run with: helm unittest helm/coding-agent-automation
+#
+# Covers:
+#   1. A released chart runs the images of its own version
+#   2. The chart in the repository (appVersion "local") runs the -latest images
+#   3. An explicit tag is used as it is
+
+suite: service image tags
+
+templates:
+  - templates/web-deployment.yaml
+  - templates/api-deployment.yaml
+  - templates/jobcontroller-deployment.yaml
+  - templates/scheduler-deployment.yaml
+
+# Required values to avoid render failures in dependent templates
+set:
+  database.host: "pg-host"
+  database.auth.existingSecret: "my-secret"
+  signalr.redis.connectionString: "redis:6379"
+
+tests:
+
+  - it: a released chart runs the images of its own version
+    chart:
+      appVersion: 1.2.3
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "chemsorly/coding-agent:coding-agent-web-1.2.3"
+        template: templates/web-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "chemsorly/coding-agent:coding-agent-api-1.2.3"
+        template: templates/api-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "chemsorly/coding-agent:coding-agent-jobcontroller-1.2.3"
+        template: templates/jobcontroller-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "chemsorly/coding-agent:coding-agent-scheduler-1.2.3"
+        template: templates/scheduler-deployment.yaml
+
+  - it: the chart in the repository runs the latest images
+    chart:
+      appVersion: local
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "chemsorly/coding-agent:coding-agent-web-latest"
+        template: templates/web-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "chemsorly/coding-agent:coding-agent-api-latest"
+        template: templates/api-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "chemsorly/coding-agent:coding-agent-jobcontroller-latest"
+        template: templates/jobcontroller-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "chemsorly/coding-agent:coding-agent-scheduler-latest"
+        template: templates/scheduler-deployment.yaml
+
+  - it: an explicit tag is used as it is
+    chart:
+      appVersion: 1.2.3
+    set:
+      web.image.tag: web-custom
+      api.image.tag: api-custom
+      jobController.image.tag: jc-custom
+      scheduler.image.tag: scheduler-custom
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "chemsorly/coding-agent:web-custom"
+        template: templates/web-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "chemsorly/coding-agent:api-custom"
+        template: templates/api-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "chemsorly/coding-agent:jc-custom"
+        template: templates/jobcontroller-deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: "chemsorly/coding-agent:scheduler-custom"
+        template: templates/scheduler-deployment.yaml

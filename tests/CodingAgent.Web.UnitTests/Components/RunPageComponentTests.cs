@@ -788,6 +788,30 @@ public class RunPageComponentTests : BunitContext
             RepoProviderConfigId = "rp-1",
         };
 
+    private static CodingAgent.Contracts.Ui.UiRunDetail Detail(PipelineRunSummary run) =>
+        new(run, new CodingAgent.Contracts.Ui.UiRunAgent(null, null, null));
+
+    /// <summary>One tick of the page's 15-second refresh, without waiting for the timer.</summary>
+    private static Task TickAsync(IRenderedComponent<RunPage> cut) =>
+        cut.InvokeAsync(() => cut.FindComponent<CodingAgent.Web.Components.Shared.AutoRefresh>().Instance.OnTick.InvokeAsync());
+
+    /// <summary>The run of <see cref="MakeActiveSummary"/> after its end; a failed one hit the timeout.</summary>
+    private static PipelineRunSummary MakeEndedSummary(string runId, PipelineStep finalStep, DateTimeOffset? completedAt) =>
+        new PipelineRunSummary
+        {
+            RunId = runId,
+            IssueIdentifier = "2937",
+            IssueTitle = "Active run cancel test",
+            FinalStep = finalStep,
+            LastActiveStep = PipelineStep.GeneratingCode,
+            FailureCategory = finalStep == PipelineStep.Failed ? FailureReason.Timeout : null,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = completedAt,
+            IssueProviderConfigId = "ip-1",
+            RepoProviderConfigId = "rp-1",
+        };
+
     /// <summary>
     /// On an active run, clicking "Cancel Pipeline" in the sidebar must show the confirmation
     /// prompt; CancelAsync must NOT be called until "Yes, cancel" is clicked.
@@ -966,6 +990,192 @@ public class RunPageComponentTests : BunitContext
                 : null;
             Entries.Enqueue((logLevel, formatter(state, exception), runId));
         }
+    }
+
+    // ── Issue #4824: a live run that ends without OnRunCompleted ──────────────
+
+    /// <summary>A timeout sends no OnRunCompleted: the refresh alone must switch to the finished view.</summary>
+    [Fact]
+    public async Task LiveRun_EndedWithoutHubEvent_RefreshShowsTheFinishedView()
+    {
+        var runId = Guid.NewGuid().ToString();
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        RegisterServices(MakeActiveSummary(runId), runs);
+        runs.SetupSequence(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Detail(MakeActiveSummary(runId)))
+            .ReturnsAsync(new CodingAgent.Contracts.Ui.UiRunDetail(
+                MakeEndedSummary(runId, PipelineStep.Failed, DateTimeOffset.UtcNow),
+                new CodingAgent.Contracts.Ui.UiRunAgent("Claude dotnet", "claude-opus-5-5", "high")));
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+
+        await TickAsync(cut);
+
+        cut.Find(".step-badge").TextContent.Trim().Should().Be("Failed");
+        cut.Find("[data-testid='run-agent'] .v").TextContent.Should().Be("Claude dotnet · claude-opus-5-5 · effort high");
+        cut.Find("[data-testid='diagnosis-title']").TextContent.Should().Be("The run hit the agent timeout");
+        cut.FindAll("[data-testid='redispatch-btn']").Should().ContainSingle();
+        cut.FindAll("[data-testid='cancel-pipeline-btn']").Should().BeEmpty();
+        cut.FindAll("[data-hub-subscribed]").Should().BeEmpty("the live output card belongs to a live run");
+        cut.FindComponents<CodingAgent.Web.Components.Shared.AutoRefresh>().Should().BeEmpty();
+        // The active summary stood at AnalyzingCode; the page missed the later step events.
+        cut.Find("#step-GeneratingCode").ClassList.Should().Contain("step-card-failed");
+        cut.Find("#step-AnalyzingCode").ClassList.Should().NotContain("step-card-failed");
+    }
+
+    [Fact]
+    public async Task LiveRun_StillRunning_RefreshKeepsTheLiveViewAndTheOpenCancelPrompt()
+    {
+        var runId = Guid.NewGuid().ToString();
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        RegisterServices(MakeActiveSummary(runId), runs);
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+        await cut.InvokeAsync(() => cut.Find("[data-testid='cancel-pipeline-btn']").Click());
+
+        await TickAsync(cut);
+
+        runs.Verify(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Exactly(2),
+            "the page load and the refresh each read the run");
+        cut.FindAll("[data-testid='cancel-pipeline-confirm-section']").Should().ContainSingle();
+        cut.FindAll("[data-hub-subscribed]").Should().ContainSingle();
+        cut.FindComponents<CodingAgent.Web.Components.Shared.AutoRefresh>().Should().ContainSingle();
+    }
+
+    /// <summary>
+    /// Between the end of a run and its history row the API answers 404; that and a failed request
+    /// must leave the live view in place for the next refresh.
+    /// </summary>
+    [Fact]
+    public async Task LiveRun_RefreshFindsNoRunOrFails_KeepsTheLiveViewAndTriesAgain()
+    {
+        var runId = Guid.NewGuid().ToString();
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        RegisterServices(MakeActiveSummary(runId), runs);
+        runs.SetupSequence(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Detail(MakeActiveSummary(runId)))
+            .ReturnsAsync((CodingAgent.Contracts.Ui.UiRunDetail?)null)
+            .ThrowsAsync(new System.Net.Http.HttpRequestException("503"))
+            .ReturnsAsync(Detail(MakeEndedSummary(runId, PipelineStep.Cancelled, DateTimeOffset.UtcNow)));
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+
+        await TickAsync(cut);
+
+        cut.FindAll("[data-hub-subscribed]").Should().ContainSingle();
+        cut.Markup.Should().NotContain("Run not found.");
+
+        await TickAsync(cut);
+
+        cut.FindAll("[data-hub-subscribed]").Should().ContainSingle();
+        cut.Markup.Should().NotContain("Run not found.");
+
+        await TickAsync(cut);
+
+        cut.Find(".step-badge").TextContent.Trim().Should().Be("Cancelled");
+    }
+
+    /// <summary>The agent reports the terminal step before its final result: the page waits for the completion time.</summary>
+    [Fact]
+    public async Task LiveRun_TerminalStepWithoutCompletionTime_StaysLive()
+    {
+        var runId = Guid.NewGuid().ToString();
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        RegisterServices(MakeActiveSummary(runId), runs);
+        runs.SetupSequence(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Detail(MakeActiveSummary(runId)))
+            .ReturnsAsync(Detail(MakeEndedSummary(runId, PipelineStep.Completed, completedAt: null)));
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+
+        await TickAsync(cut);
+
+        runs.Verify(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Exactly(2),
+            "the page load and the refresh each read the run");
+        cut.FindAll("[data-hub-subscribed]").Should().ContainSingle();
+        cut.Find(".step-badge").TextContent.Trim().Should().Be("Running");
+    }
+
+    /// <summary>A slow answer for the run the user has left must not replace the run they navigated to.</summary>
+    [Fact]
+    public async Task LiveRun_RefreshAnswersAfterNavigatingToAnotherRun_KeepsTheOtherRun()
+    {
+        var runA = Guid.NewGuid().ToString();
+        var runB = Guid.NewGuid().ToString();
+        var pending = new TaskCompletionSource<CodingAgent.Contracts.Ui.UiRunDetail?>();
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        RegisterServices(MakeActiveSummary(runA), runs);
+        runs.SetupSequence(c => c.GetRunAsync(Guid.Parse(runA), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Detail(MakeActiveSummary(runA)))
+            .Returns(pending.Task);
+        runs.Setup(c => c.GetRunAsync(Guid.Parse(runB), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Detail(MakeActiveSummary(runB)));
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runA));
+        var tick = TickAsync(cut);
+        cut.Render(ps => ps.Add(p => p.RunId, runB));
+        tick.IsCompleted.Should().BeFalse("the refresh of the first run is still waiting for its answer");
+
+        pending.SetResult(Detail(MakeEndedSummary(runA, PipelineStep.Failed, DateTimeOffset.UtcNow)));
+        await tick;
+
+        cut.Find(".cockpit-page-sub.mono").TextContent.Should().Contain(runB[..12]);
+        cut.Find(".step-badge").TextContent.Trim().Should().Be("Running");
+        cut.FindAll("[data-hub-subscribed]").Should().ContainSingle();
+    }
+
+    /// <summary>The timer, the hub event and a cancel can read at the same time: only one of them switches the view.</summary>
+    [Fact]
+    public async Task LiveRun_OverlappingRefreshes_SwitchToTheFinishedViewOnce()
+    {
+        var runId = Guid.NewGuid().ToString();
+        var pending = new TaskCompletionSource<CodingAgent.Contracts.Ui.UiRunDetail?>();
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        RegisterServices(MakeActiveSummary(runId), runs);
+        runs.SetupSequence(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Detail(MakeActiveSummary(runId)))
+            .Returns(pending.Task)
+            .Returns(pending.Task);
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+        var first = TickAsync(cut);
+        var second = TickAsync(cut);
+
+        pending.SetResult(Detail(MakeEndedSummary(runId, PipelineStep.Failed, DateTimeOffset.UtcNow)));
+        await Task.WhenAll(first, second);
+
+        runs.Verify(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Exactly(3),
+            "the page load and both refreshes read the run");
+        runs.Verify(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()),
+            Times.Once, "the failure history belongs to the switch to the finished view");
+    }
+
+    [Fact]
+    public void FinishedRun_HasNoRefresh()
+    {
+        var summary = MakeSummary(PipelineRunType.Implementation, PipelineStep.Completed);
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.Find(".step-badge").TextContent.Trim().Should().Be("Completed");
+        cut.FindComponents<CodingAgent.Web.Components.Shared.AutoRefresh>().Should().BeEmpty();
+    }
+
+    /// <summary>A cancel sends no OnRunCompleted: the page reads the run again as soon as the cancel is done.</summary>
+    [Fact]
+    public async Task CancelRun_Confirmed_ShowsTheCancelledRunAtOnce()
+    {
+        var runId = Guid.NewGuid().ToString();
+        _workItemActions
+            .Setup(w => w.CancelAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        RegisterServices(MakeActiveSummary(runId), runs);
+        runs.SetupSequence(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Detail(MakeActiveSummary(runId)))
+            .ReturnsAsync(Detail(MakeEndedSummary(runId, PipelineStep.Cancelled, DateTimeOffset.UtcNow)));
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+
+        await cut.InvokeAsync(() => cut.Find("[data-testid='cancel-pipeline-btn']").Click());
+        await cut.InvokeAsync(() => cut.Find("[data-testid='confirm-cancel-pipeline-btn']").Click());
+
+        cut.Find(".step-badge").TextContent.Trim().Should().Be("Cancelled");
+        cut.FindAll("[data-testid='cancel-pipeline-btn']").Should().BeEmpty();
     }
 
     // ── Terminal-like final steps ─────────────────────────────────────────

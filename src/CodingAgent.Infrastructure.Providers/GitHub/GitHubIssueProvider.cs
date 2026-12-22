@@ -401,34 +401,33 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
     #region Private Helpers
 
     /// <summary>
-    /// Fetches a single page of issues using the overfetch-by-one pattern to determine HasMore,
-    /// then filters out pull requests and assembles the <see cref="PagedResult{T}"/>.
+    /// Fetches a single page of issues, filters out pull requests and assembles the <see cref="PagedResult{T}"/>.
     /// </summary>
     /// <remarks>
     /// <paramref name="request"/> must already have State (and optionally Since/Labels) set by the caller.
-    /// <c>hasMore</c> is computed from the raw count before PR filtering — this is intentional so that
-    /// a page full of PRs still signals that more pages may exist.
+    /// <c>HasMore</c> comes from the <c>rel="next"</c> link of GitHub's Link header. Asking for one extra item does not
+    /// work here: GitHub caps <c>per_page</c> at 100, and the extra item would be missing from the next page.
+    /// A page can hold fewer items than <paramref name="pageSize"/>, or none, and still have a next page, because the
+    /// Issues API lists pull requests too.
     /// </remarks>
     private async Task<PagedResult<IssueSummary>> EnumerateIssuesAsync(
         RepositoryIssueRequest request, int page, int pageSize, string resilienceLabel, CancellationToken ct)
     {
         var parameters = request.ToParametersDictionary();
-        parameters["per_page"] = (pageSize + 1).ToString(); // fetch one extra to detect HasMore
+        parameters["per_page"] = pageSize.ToString();
         parameters["page"] = page.ToString();
 
-        var issues = await ExecuteWithResilienceAsync(
+        var (issues, hasMore) = await ExecuteWithResilienceAsync(
             async client =>
             {
                 var uri = new Uri(client.Connection.BaseAddress, $"repos/{Owner}/{Repo}/issues");
                 var response = await client.Connection.Get<List<GitHubIssueDto>>(uri, parameters, GitHubJsonMediaType, ct);
-                return response.Body;
+                return (response.Body, response.HttpResponse.ApiInfo.Links.ContainsKey("next"));
             },
             resilienceLabel, ct);
 
-        var hasMore = issues.Count > pageSize;
-
         var items = new List<IssueSummary>();
-        foreach (var issue in issues.Where(i => i.PullRequest == null).Take(pageSize))
+        foreach (var issue in issues.Where(i => i.PullRequest == null))
             items.Add(MapToIssueSummary(issue, await IsAuthorVerifiedAsync(issue, ct)));
 
         return new PagedResult<IssueSummary>

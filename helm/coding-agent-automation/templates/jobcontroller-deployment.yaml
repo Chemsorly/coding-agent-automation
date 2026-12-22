@@ -50,7 +50,7 @@ spec:
       {{- end }}
       containers:
         - name: jobcontroller
-          image: "{{ .Values.jobController.image.repository }}:{{ .Values.jobController.image.tag | default .Chart.AppVersion }}"
+          image: "{{ .Values.jobController.image.repository }}:{{ include "coding-agent-automation.imageTag" (dict "name" "coding-agent-jobcontroller" "tag" .Values.jobController.image.tag "root" .) }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - name: http

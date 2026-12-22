@@ -283,7 +283,7 @@ public sealed class RunDetailCancelAndRedispatchTests : E2ETestBase
         {
             await runPage.ConfirmCancelButton.ClickAsync(new() { Force = false, Timeout = 2_000 });
         }
-        catch (PlaywrightException)
+        catch (Exception ex) when (ex is PlaywrightException or TimeoutException)
         {
             // Element gone or not actionable — the prompt was already dismissed by the first click.
             // This is a valid outcome: the double-click guard removed the button before we could click it.
