@@ -45,6 +45,11 @@
         var result = RunOutcomeDisplay.Label(run);
         var resultClass = RunOutcomeDisplay.BadgeClass(run);
 
+        @if (_isLive)
+        {
+            <AutoRefresh IntervalSeconds="15" OnTick="ReloadCompletedRunAsync" />
+        }
+
         <div class="cockpit-page-header">
             <div class="cockpit-page-titles">
                 <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
@@ -916,55 +921,57 @@
         if (jobId != RunId) return;
         _ = InvokeAsync(async () =>
         {
-            _isLive = false;
-            // Reload the now-terminal summary for final metadata, and advance the sidebar model's
-            // step to the terminal step — without discarding the live pipeline detail (quality gates,
-            // PR, review) already accumulated from snapshots.
+            // The fast path; the 15-second refresh does the same when this event never comes.
             await ReloadCompletedRunAsync();
             StateHasChanged();
         });
     }
 
+    /// <summary>
+    /// Reads the live run again and switches to the finished view once the run is over. Called every 15 seconds, on
+    /// OnRunCompleted and after a cancel. The event alone is not enough: only the agent's own hub report sends it, so a
+    /// cancel, a timeout, a lost pod and most failures end without it.
+    /// </summary>
     private async Task ReloadCompletedRunAsync()
     {
-        if (!Guid.TryParse(RunId, out var id)) return;
+        if (!_isLive || !Guid.TryParse(RunId, out var id)) return;
         try
         {
-            _run = (await RunHistory.GetRunAsync(id, _cts.Token))?.Run;
-            if (_run is not null && _model is not null)
-            {
-                _model.CurrentStep = _run.FinalStep;
-                if (StepOrder.GetOrder(_run.FinalStep) > StepOrder.GetOrder(_model.HighWaterMark))
-                    _model.HighWaterMark = _run.FinalStep;
-                // NOTE: [WARNING] Unconditionally overwriting HighWaterMark with FinalStep
-                // (Completed/Failed ordinal) for terminal states clobbers the real last-active
-                // step if no live snapshots were received before OnCompleted fired (e.g. reconnect
-                // race). In that case _model has no data fields set and GetLastReachedStep falls
-                // back to Created. Consider using _run.LastActiveStep here for terminal FinalSteps,
-                // mirroring the logic in BuildRunModelFromSummary.
-                // Seed CompletedAtOffset so GetElapsedTime() and Dur() show the real duration
-                // instead of continuing to use DateTimeOffset.UtcNow after the run finishes.
-                _model.CompletedAtOffset = _run.CompletedAtOffset;
-            }
-
-            if (_run?.FinalStep == PipelineStep.Failed)
-            {
-                IReadOnlyList<PipelineRunSummary> recentFailed = [];
-                try
-                {
-                    var hist = await RunHistory.GetRunHistoryAsync(RecentFailuresQuery(_run), _cts.Token);
-                    recentFailed = hist?.Items ?? [];
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    Logger.LogWarning(ex, "RunPage: failed to load recent failed runs for the diagnosis of {RunId}", RunGuid);
-                }
-                _diagnosis = RunDiagnoser.Diagnose(_run, recentFailed);
-            }
+            var detail = await RunHistory.GetRunAsync(id, _cts.Token);
+            // Null: the run left the active store and its history row is not written yet. The next refresh finds it.
+            if (detail is null || !IsFinished(detail.Run)) return;
+            // Another caller was faster, or the page shows another run by now.
+            if (!_isLive || _run?.RunId != detail.Run.RunId) return;
+            await ShowCompletedRunAsync(detail);
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
-        catch (Exception ex) { Logger.LogWarning(ex, "RunPage: failed to reload completed run {RunId}", RunGuid); }
+        catch (Exception ex) { Logger.LogDebug(ex, "RunPage: failed to refresh live run {RunId}", RunGuid); }
+    }
+
+    // A terminal step alone is not the end: the agent reports it before its final result (cost, feedback, failure).
+    private static bool IsFinished(PipelineRunSummary r) => !IsActive(r) && r.CompletedAtOffset is not null;
+
+    // Shows the final metadata and advances the sidebar to the terminal step, without discarding the live pipeline
+    // detail (quality gates, PR, review) already accumulated from snapshots.
+    private async Task ShowCompletedRunAsync(UiRunDetail detail)
+    {
+        _isLive = false;
+        _run = detail.Run;
+        _agent = detail.Agent;
+        if (_model is not null)
+        {
+            _model.CurrentStep = _run.FinalStep;
+            // Step events missed while the hub was disconnected must not leave an older step marked as the failed one.
+            if (_run.LastActiveStep is { } last && StepOrder.GetOrder(last) > StepOrder.GetOrder(_model.HighWaterMark))
+                _model.HighWaterMark = last;
+            if (StepOrder.GetOrder(_run.FinalStep) > StepOrder.GetOrder(_model.HighWaterMark))
+                _model.HighWaterMark = _run.FinalStep;
+            // Seed CompletedAtOffset so GetElapsedTime() and Dur() show the real duration
+            // instead of continuing to use DateTimeOffset.UtcNow after the run finishes.
+            _model.CompletedAtOffset = _run.CompletedAtOffset;
+        }
+
+        await LoadDiagnosisAsync();
     }
 
     // Accumulates incremental chat entries pushed by the hub during an active run.
@@ -1001,7 +1008,8 @@
 
     // Cancels the active run via /api/ui (WorkItem.Id == PipelineRun.RunId), which checks the run's
     // stored project and drives RunLifecycleManager.CancelRunAsync on the server — the same effect as
-    // the old modal's "Cancel Run". The live OnRunCompleted event will flip the view to its terminal state.
+    // the old modal's "Cancel Run". The page then reads the run again and shows its terminal state:
+    // a cancel sends no OnRunCompleted.
     private async Task CancelRunAsync()
     {
         if (!Guid.TryParse(RunId, out var id)) return;
@@ -1015,6 +1023,7 @@
         {
             await Guard.DemandAsync(AccessRole.Operator, _run?.ProjectId, "CancelRun");
             await WorkItemActions.CancelAsync(id, _cts.Token);
+            await ReloadCompletedRunAsync();
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch (AccessDeniedException)
