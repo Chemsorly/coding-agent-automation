@@ -238,9 +238,9 @@ public partial class QualityGateExecutor
     internal static CiTerminalOutcome ClassifyCiResult(PipelineRunStatus ciStatus)
     {
         if (ciStatus.State == PipelineRunState.ConflictRestart) return CiTerminalOutcome.ConflictRestart;
-        if (ciStatus.State == PipelineRunState.PrMerged)        return CiTerminalOutcome.PrMerged;
-        if (ciStatus.State == PipelineRunState.PrClosed)        return CiTerminalOutcome.PrClosed;
-        if (ciStatus.IsInfrastructureFailure)           return CiTerminalOutcome.InfrastructureFailure;
+        if (ciStatus.State == PipelineRunState.PrMerged) return CiTerminalOutcome.PrMerged;
+        if (ciStatus.State == PipelineRunState.PrClosed) return CiTerminalOutcome.PrClosed;
+        if (ciStatus.IsInfrastructureFailure) return CiTerminalOutcome.InfrastructureFailure;
         return CiTerminalOutcome.NormalResult;
     }
 
