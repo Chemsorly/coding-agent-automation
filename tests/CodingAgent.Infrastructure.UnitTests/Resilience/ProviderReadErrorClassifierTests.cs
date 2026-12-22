@@ -33,12 +33,12 @@ public class ProviderReadErrorClassifierTests
     };
 
     [Theory]
-    [MemberData(nameof(MissingItems))]
+    [MemberData(nameof(MissingItems), DisableDiscoveryEnumeration = true)]
     public void IsItemMissing_WhenTheProviderAnswersThatTheItemDoesNotExist_ShouldBeTrue(string error, Exception exception) =>
         ProviderReadErrorClassifier.IsItemMissing(exception).Should().BeTrue(error);
 
     [Theory]
-    [MemberData(nameof(ProviderFailures))]
+    [MemberData(nameof(ProviderFailures), DisableDiscoveryEnumeration = true)]
     public void IsItemMissing_WhenTheProviderItselfFails_ShouldBeFalse(string error, Exception exception) =>
         ProviderReadErrorClassifier.IsItemMissing(exception).Should().BeFalse(error);
 
