@@ -38,6 +38,14 @@ public sealed class CredentialPauseComponentTests : BunitContext
     private static UiAgentCredential OpenCode() =>
         new(AgentCredentials.Opencode, "OpenCode", false, null, null, null, null, null, null, null, 0, ["OpenCode java", "OpenCode docs"]);
 
+    private static UiAgentCredential OpenCodeBackend(bool paused) =>
+        new("opencode:commandcode", "OpenCode · commandcode", paused,
+            paused ? CredentialPauseReasons.Manual : null, paused ? CredentialPauseSources.Manual : null,
+            paused ? new DateTimeOffset(2026, 12, 18, 15, 0, 0, TimeSpan.Zero) : null, null,
+            paused ? "e2e" : null, paused ? "ops" : null,
+            paused ? "OpenCode · commandcode paused — paused by ops, since 2026-12-18 15:00 UTC" : null,
+            0, ["OpenCode commandcode"]);
+
     private void Returns(params UiAgentCredential[] credentials) =>
         _credentials.Setup(c => c.GetAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UiAgentCredentialsPage(credentials, new Dictionary<string, int>()));
@@ -191,6 +199,34 @@ public sealed class CredentialPauseComponentTests : BunitContext
         cut.Find("[data-testid=credential-pause-submit]").Click();
 
         _credentials.Verify(c => c.PauseAsync(AgentCredentials.Opencode, null, null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public void Card_ListsAnOpenCodeBackend_ByItsName_AndPausesIt_Spec061Req5_8()
+    {
+        AsOperator();
+        Returns(Kiro(paused: false), OpenCodeBackend(paused: false));
+
+        var cut = Render<AgentCredentialsCard>();
+
+        var row = cut.Find("[data-testid='credential-row-opencode:commandcode']");
+        row.TextContent.Should().Contain("OpenCode · commandcode").And.Contain("Available");
+        cut.Find("[data-testid='credential-card-pause-opencode:commandcode']").Click();
+        cut.Find("[data-testid=credential-pause-submit]").Click();
+
+        _credentials.Verify(c => c.PauseAsync("opencode:commandcode", null, null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public void Card_ResumesAPausedOpenCodeBackend_Spec061Req5_8()
+    {
+        AsOperator();
+        Returns(OpenCodeBackend(paused: true));
+
+        var cut = Render<AgentCredentialsCard>();
+        cut.Find("[data-testid='credential-card-resume-opencode:commandcode']").Click();
+
+        _credentials.Verify(c => c.ResumeAsync("opencode:commandcode", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
