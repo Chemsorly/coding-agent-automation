@@ -19,7 +19,7 @@ namespace CodingAgent.Contracts.Ui;
 /// <param name="HeldItems">Pending items held because this credential is paused.</param>
 /// <param name="Profiles">The display names of the profiles that use it.</param>
 /// <param name="Usage">The last usage reading per window (Claude subscription only); null or empty without readings.</param>
-/// <param name="Routed">True when at least one route of the routing table resolves to a profile on this credential.</param>
+/// <param name="Routed">True when a route of the routing table uses this credential: for its model, its light model or, while fallback routes are on, its fallback.</param>
 public sealed record UiAgentCredential(
     string Credential,
     string DisplayName,
