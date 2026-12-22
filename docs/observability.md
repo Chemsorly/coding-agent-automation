@@ -483,10 +483,10 @@ The UI runs in the browser and calls only the web host, which forwards `/api/ui/
 
 ### Trace Hierarchy
 
-Each agent run's spans are connected to the API request that created the WorkItem. The linkage is:
+Each agent run's spans belong to the trace whose context is stored with the work item. The linkage is:
 
 ```
-POST /api/work-items (API request span)
+DispatchOrchestration (Scheduler loop), or the API request span of a dispatch from the UI
 └── WorkItemAgent.Execute (K8s agent pod)
     └── ExecutePipeline
         ├── Step CloneRepository
@@ -529,7 +529,7 @@ Every agent CLI call inside a step, except the feedback collection, adds an `inv
 - Non-critical failures (`TryNonCriticalAsync`) add an `exception` event with `pipeline.non_critical=true` to the current step span. The span status remains Unset — no Error.
 - `ExecutePipeline` has Error status only when the run ends `PipelineStep.Failed`. All other terminal states (`Completed`, `ConflictRestart`, `PrMerged`, `PrClosed`, `Cancelled`) leave it Ok or Unset.
 
-This is achieved by capturing the W3C `traceparent` from the API request span at WorkItem creation time (`WorkItemEntityBuilder.BuildWorkItemEntity`), storing it in `WorkItemEntity.TraceParent`, and injecting it as the `TRACEPARENT` environment variable in the K8s Job (`DispatchLifecycleService.CreateK8sJobAsync` → `JobSpecBuilder.Build`). The agent process restores this context in `WorkItemAgentService.ExecuteAsync` and starts `WorkItemAgent.Execute` as a child.
+This is achieved by taking the W3C `traceparent` that the dispatch request carries (`DispatchOrchestration` or `TriggerConsolidation` for work the Scheduler starts, the UI's API request otherwise), or that of the creating API request when it carries none (triage) (`WorkItemEntityBuilder.BuildWorkItemEntity`), storing it in `WorkItemEntity.TraceParent`, and injecting it as the `TRACEPARENT` environment variable in the K8s Job (`DispatchLifecycleService.CreateK8sJobAsync` → `JobSpecBuilder.Build`). The agent process restores this context in `WorkItemAgentService.ExecuteAsync` and starts `WorkItemAgent.Execute` as a child.
 
 ### Scheduler Spans
 
@@ -579,7 +579,7 @@ The API has no span of its own around dispatch. When a work item is held by an a
 
 The API logs one Information line per held dispatch, `{CallerName}: {Scope} concurrency limit reached for selector {Selector} ({Current}/{Max}, {LimitSource}) — deferred`, and one per refused chat, ending `— chat refused`. `Scope` and `LimitSource` are lowercase, as on the spans, so `| Scope="global"` and `| LimitSource="ui"` filter them in Loki. A failed Job list logs the Warning `AgentStartGate: could not list the agent Jobs — no agent started`, and each saved change of a UI limit logs `Agent capacity limit {Key} changed from {Old} to {New} by {User}` (`Key` is `all` for the all-agents limit).
 
-The API creates no span for the run itself; the run's trace is the agent's `WorkItemAgent.Execute` → `ExecutePipeline` tree, parented to the API request that created the WorkItem. The request spans of `POST /api/work-items/{id}/dispatch` and `GET /api/work-items/{id}/assignment` carry the route attributes (`pipeline.agent_profile`, `pipeline.model`, `pipeline.effort`, `pipeline.route_source`, or `pipeline.route_refusal`): see [Routing](#routing).
+The API creates no span for the run itself; the run's trace is the agent's `WorkItemAgent.Execute` → `ExecutePipeline` tree, parented to the span whose trace context is stored with the work item (see [Trace Hierarchy](#trace-hierarchy)). The request spans of `POST /api/work-items/{id}/dispatch` and `GET /api/work-items/{id}/assignment` carry the route attributes (`pipeline.agent_profile`, `pipeline.model`, `pipeline.effort`, `pipeline.route_source`, or `pipeline.route_refusal`): see [Routing](#routing).
 
 ### Pipeline Spans
 
@@ -626,7 +626,7 @@ All emitted by the agent pod.
 | `BrainSyncPostRun` | `pipeline.run_id`, `pipeline.brain.inbox_bytes`, `pipeline.brain.evidence_attempts`, `pipeline.brain.push_result` (`pushed`, `failed`) | Writing the run's brain inbox file |
 | `FeedbackCollection` | `pipeline.run_id` | Structured feedback collection |
 | `PrePrCleanup` | `pipeline.run_id` | Workspace deletion + reporter disposal (child of ExecutePipeline, emitted by `PipelineCleanup.RunAsync`) |
-| `WorkItemAgent.Execute` | `work_item_id`, `agent_id` | Top-level span for K8s work-item agent lifecycle (connect, execute, report). Parent is the API request that created the WorkItem (via TRACEPARENT env var). |
+| `WorkItemAgent.Execute` | `work_item_id`, `agent_id` | Top-level span for K8s work-item agent lifecycle (connect, execute, report). Parent is the span whose trace context is stored with the work item (via the TRACEPARENT env var). |
 | `ExecuteConsolidation` | `pipeline.run_id`, `pipeline.consolidation_type` | Top-level span wrapping a consolidation run (brain or refactoring) |
 | `BrainConsolidation.Clone` | `pipeline.run_id` | Brain repo clone during consolidation |
 | `BrainConsolidation.AgentExecution` | `pipeline.run_id` | Main agent LLM call for brain consolidation |
