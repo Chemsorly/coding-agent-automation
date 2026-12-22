@@ -28,7 +28,6 @@ The rules a plausible change could break. Details are in the linked entries.
 - All images build from one commit and deploy together. Never reorder enum members in hub types or reuse a retired MessagePack key. ([Images](#agent-images-rebuild-with-the-control-plane--no-wire-skew-window), [MessagePack](#messagepack-int-ordinals-for-signalr--homogeneous-deployment-assumed))
 - Configuration evolves append-only: new fields get defaults; no renames or repurposing. ([Schema](#no-schema-versioning--append-only-config-evolution-via-nullable-properties))
 - Agent-produced JSON is read leniently; orchestrator JSON is written strictly. ([JSON](#dual-json-options-strict-write-default-lenient-read-lenient))
-- Every new pipeline enum gets a JSON roundtrip test. ([Enum test](#enum-roundtrip-test-is-a-mandatory-invariant-for-new-pipeline-enums))
 - The confidence gate fails closed. ([Confidence gate](#confidence-gate-is-intentionally-fail-closed))
 - Critical-path failures are fatal, enrichment failures are not; new steps are non-fatal unless a later step needs their output. ([Partial failure](#partial-failure-contract-enrichment-steps-are-non-fatal-critical-path-steps-are-fatal))
 - Exhausted retries end in a draft PR labeled `agent:error`. ([Draft PR](#draft-pr-is-the-retry-exhausted-fallback)) A run that hits its credential's limit is queued again instead, and its credential paused. ([Paused credential](#a-paused-credential-holds-work-the-routing-table-is-the-fallback))
@@ -666,13 +665,6 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** PascalCase or snake_case everywhere; one mandatory converter style.
 **Revisit when:** a bug traces to a missing converter; then require self-annotation for agent-facing enums.
 
-### Enum roundtrip test is a mandatory invariant for new pipeline enums
-<!-- 2026-07-04 -->
-**Rule:** Every new enum in the pipeline namespace gets a case in the enum JSON roundtrip test, which checks that every value serializes as a string and back.
-**Why:** An enum that silently serializes as a number corrupts persisted data after a code change, and the test costs one line per enum.
-**Not:** relying on property or integration tests.
-**Revisit when:** a source generator can verify string serialization for all enums.
-
 ### No schema versioning — append-only config evolution via nullable properties
 <!-- 2026-07-04 -->
 **Rule:** Configuration has no version field. New properties get defaults. Renames and type changes are avoided: to change a meaning, add a new field and retire the old one. A removed field leaves its key retired, so stored data still loads. One-time data migrations are fine; version gating is not.
@@ -830,15 +822,11 @@ The owner has no preference in these areas. Follow best practice and the surroun
 
 - Value types, class decomposition and DI wiring: follow DDD and .NET conventions.
 - Error style at new dispatch entry points (throw or return a result): match the method's existing contract.
-- Phase 2 of the `ProviderConfigId` value-type migration: do it when a natural opportunity comes up.
-- Orphaned-run reconciliation: use set-based updates and rethrow cancellation like the other sweeps when you next touch it.
 - Wrapper types for user-controlled strings such as selectors: follow the `IssueIdentifier` pattern for new ones.
 - How the agent reconnect race, completed-job status posts and the active-Job count are handled: only the outcome matters (in-flight runs survive an API restart, each completed Job's status is posted once, and finished Jobs don't count as active).
 - Agent registry cache staleness: acceptable while dispatch reads fresh data.
 - Work-item payload schema detection: add a version field at the next breaking payload change.
-- Chat idle-kill self-await: may be fixed by deleting the pod directly, as long as cleanup stays idempotent.
 - A startup warning when chat heartbeats run without Redis: optional, for consistency.
-- The advisory lock on the agent-synchronous dispatch path: add it if concurrent calls are possible there.
 - Where `PvcPoolExhaustions` is emitted: keep it consistent with its documented meaning.
 
 ## Retired
@@ -851,4 +839,5 @@ Decisions that no longer hold. Don't bring one back without asking the owner.
 - Agent label routing: layered resolution from provider to global default (2026-07-04, retired 2026-10-21) and Agent profile names its job template; the closest fit picks the profile (2026-10-10, retired 2026-10-21): superseded by [Agents are routed per task type](#agents-are-routed-per-task-type-stack-labels-pick-quality-gates-and-reviewers).
 - The route is pinned when work is created and a route that does not resolve refuses the work (spec 053 D7, 2026-10-21, retired 2026-11-07): superseded by dispatch-time routing in [Agents are routed per task type](#agents-are-routed-per-task-type-stack-labels-pick-quality-gates-and-reviewers).
 - An agent profile can be disabled (2026-10-21, retired 2026-11-07), and Claude Code's auth mode `auto` (retired 2026-11-07): superseded by [A paused credential holds work](#a-paused-credential-holds-work-the-routing-table-is-the-fallback) and [Prefer the Claude subscription](#prefer-the-claude-subscription-over-the-api-key).
+- Enum roundtrip test is a mandatory invariant for new pipeline enums (2026-07-04, retired 2026-12-22): the test now finds every enum by itself, so a new one needs no extra case.
 - Brain: runs append, consolidation curates (2026-07-04, retired 2026-10-25): superseded by [Brain: runs propose with evidence](#brain-runs-propose-with-evidence-a-review-admits-by-recurrence-every-run-gets-the-skills).
