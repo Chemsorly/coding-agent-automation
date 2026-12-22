@@ -332,11 +332,11 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** a non-fatal step's silent failures cause consistent quality drops; then make it fatal.
 
 ### Cleanup step before PR is intentional quality polish
-<!-- 2026-07-04; budget 2026-09-06 -->
-**Rule:** After quality gates pass, a cleanup agent call removes debris from fix iterations (debug output, temporary files, verbose logging). The gates run again if it changed code ([Final quality gates](#final-quality-gates-run-only-when-the-cleanup-changed-the-code)). It runs in a fresh session, so it does not carry the run's history. Cleanup shares the retry budget. Its prompt limits it to the changed files and about 10 tool calls; the budget is soft, not enforced.
-**Why:** Passing tests are not enough for a reviewable PR. Without the budget, agents spent hours linting the whole codebase; strict lint and format checks belong in CI. **Accepting:** cleanup failures use the shared retry budget.
-**Not:** no cleanup; advisory cleanup without re-validation; a separate retry budget; removing the tool-call budget.
-**Revisit when:** cleanup rarely changes anything (skip it), or normal-size diffs keep exceeding the budget (raise it or sample files; don't remove it).
+<!-- 2026-07-04; budget 2026-09-06; confirmed 2026-12-22 -->
+**Rule:** On every run, after quality gates pass, a cleanup agent call removes debris from fix iterations (debug output, temporary files, verbose logging). The gates run again if it changed code ([Final quality gates](#final-quality-gates-run-only-when-the-cleanup-changed-the-code)). It runs in a fresh session, so it does not carry the run's history. Cleanup shares the retry budget. Its prompt limits it to the changed files and about 10 tool calls; the budget is soft, not enforced.
+**Why:** Passing tests are not enough for a reviewable PR. Changes made late in a run can introduce bugs and inconsistencies, and the cleanup keeps the result consistent, even if most cleanups find nothing to change. Without the budget, agents spent hours linting the whole codebase; strict lint and format checks belong in CI. **Accepting:** cleanup failures use the shared retry budget.
+**Not:** no cleanup; cleanup only after fix rounds; advisory cleanup without re-validation; a separate retry budget; removing the tool-call budget.
+**Revisit when:** normal-size diffs keep exceeding the budget (raise it or sample files; don't remove it).
 
 ### Draft PR is the retry-exhausted fallback
 <!-- 2026-07-04 -->
