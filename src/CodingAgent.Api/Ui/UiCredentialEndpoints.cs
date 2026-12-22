@@ -146,10 +146,10 @@ internal static class AgentCredentialViews
             .ThenBy(c => c, StringComparer.Ordinal)
             .Select(c => ToRow(c, active.GetValueOrDefault(c), uses, heldByCredential.GetValueOrDefault(c))
                 with
-                {
-                    Usage = c == AgentCredentials.ClaudeSubscription ? UsageRows(readings, thresholds) : null,
-                    Routed = routed.Contains(c),
-                })
+            {
+                Usage = c == AgentCredentials.ClaudeSubscription ? UsageRows(readings, thresholds) : null,
+                Routed = routed.Contains(c),
+            })
             .ToList();
         return new UiAgentCredentialsPage(rows, heldByReason, thresholds);
     }
