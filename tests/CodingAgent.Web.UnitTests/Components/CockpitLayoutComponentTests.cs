@@ -449,6 +449,106 @@ public class CockpitLayoutComponentTests : BunitContext
             "after a project change, GetRunHistoryAsync must be called with the selected projectId");
     }
 
+    // ── First count runs behind the page (issue #4826) ─────────────────────
+
+    private static PipelineRunSummary FailedRun(string issueIdentifier) => new()
+    {
+        RunId = Guid.NewGuid().ToString(),
+        IssueIdentifier = issueIdentifier,
+        IssueTitle = "Failed issue",
+        RunType = PipelineRunType.Implementation,
+        FinalStep = PipelineStep.Failed,
+        StartedAtOffset = DateTimeOffset.UtcNow.AddHours(-1),
+    };
+
+    private static PagedResult<PipelineRunSummary> HistoryPage(params PipelineRunSummary[] runs) => new()
+    {
+        Items = runs,
+        Page = 1,
+        PageSize = 100,
+        HasMore = false
+    };
+
+    [Fact]
+    public async Task FirstPage_RendersBeforeTheAttentionCountIsThere()
+    {
+        // The pending projects task makes the layout's first render happen before the count starts.
+        var projects = new TaskCompletionSource<IReadOnlyList<UiProject>>();
+        var history = new TaskCompletionSource<PagedResult<PipelineRunSummary>>();
+        _mockUiConfig.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
+            .Returns(projects.Task);
+        _mockRunHistory.Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .Returns(history.Task);
+
+        var cut = Render<CockpitLayout>(p => p.Add(x => x.Body,
+            b => b.AddMarkupContent(0, "<p data-testid=\"page-body\">page</p>")));
+        cut.Find(".auth-authorizing");
+
+        await cut.InvokeAsync(() => projects.SetResult([]));
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("[data-testid=page-body]");
+            cut.FindAll(".auth-authorizing").Should().BeEmpty();
+        });
+
+        await cut.InvokeAsync(() => history.SetResult(HistoryPage(FailedRun("owner/repo#1"))));
+
+        cut.WaitForAssertion(() => _state.AttentionCount.Should().Be(1));
+    }
+
+    [Fact]
+    public async Task AttentionCount_OfThePreviousProject_DoesNotOverwriteTheNewOne()
+    {
+        var allProjectsHistory = new TaskCompletionSource<PagedResult<PipelineRunSummary>>();
+        var staleRun = FailedRun("owner/repo#stale");
+        _mockUiConfig.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<UiProject> { new("proj-abc", "Alpha", true) });
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.Is<RunHistoryQuery>(q => q.ProjectId == "proj-abc"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(HistoryPage(FailedRun("owner/repo#1"), FailedRun("owner/repo#2")));
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.Is<RunHistoryQuery>(q => q.ProjectId == ""), It.IsAny<CancellationToken>()))
+            .Returns(allProjectsHistory.Task);
+
+        var cut = Render<CockpitLayout>();
+        var select = cut.Find("select[aria-label='Project scope']");
+        await cut.InvokeAsync(() => select.Change("proj-abc"));
+        cut.WaitForAssertion(() => _state.AttentionCount.Should().Be(2));
+
+        await cut.InvokeAsync(() => allProjectsHistory.SetResult(HistoryPage(staleRun)));
+        await cut.InvokeAsync(() => { });
+
+        _state.AttentionCount.Should().Be(2, "the count of 'All projects' started before the user switched the project");
+        // Positive control: that older count did run to its end.
+        _mockRunHistory.Verify(c => c.GetRunsWithClosedIssuesAsync(
+            It.Is<IReadOnlyList<string>>(ids => ids.Contains(staleRun.RunId)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public void RestoredProject_StartsOneAttentionCount()
+    {
+        _mockUiConfig.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<UiProject>
+            {
+                new("proj-123", "My Project", true)
+            });
+        _mockJs
+            .Setup(j => j.InvokeAsync<string?>("localStorageGet", It.IsAny<object[]?>()))
+            .ReturnsAsync("proj-123");
+
+        var cut = Render<CockpitLayout>();
+
+        cut.WaitForAssertion(() => _state.SelectedProjectId.Should().Be("proj-123"));
+        _mockRunHistory.Verify(
+            c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+        _mockRunHistory.Verify(
+            c => c.GetRunHistoryAsync(It.Is<RunHistoryQuery>(q => q.ProjectId == "proj-123"), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
     // ── Responsive sidebar tests (issue #2946) ─────────────────────────────
 
     /// <summary>

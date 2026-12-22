@@ -299,7 +299,8 @@
             _attentionRefreshCts = new CancellationTokenSource();
             _attentionRefreshTimer = new PeriodicTimer(AttentionRefreshInterval, Time);
             _ = RunAttentionRefreshLoopAsync(_attentionRefreshTimer, _attentionRefreshCts.Token);
-            await RefreshAttentionCountAsync();
+            // Not awaited: the first page renders only when this method ends, and the count waits for the issue providers.
+            _ = RefreshAttentionCountAsync();
             _ = RefreshCredentialsAsync();
         }
     }
@@ -349,12 +350,15 @@
     {
         // Top-bar Attention count from recent run history, scoped to the selected project.
         // Runs at start, whenever the project scope changes, and every AttentionRefreshInterval.
+        var projectId = State.SelectedProjectId;
         try
         {
-            var runs = await RunHistory.GetRunHistoryAsync(new RunHistoryQuery(Page: 1, PageSize: 100, FeedbackOnly: false, IncludeActive: false, ProjectId: State.SelectedProjectId));
-            var triages = await AttentionAggregator.LoadTriagesNeedingYouAsync(Triages, State.SelectedProjectId, Logger, CancellationToken.None);
+            var runs = await RunHistory.GetRunHistoryAsync(new RunHistoryQuery(Page: 1, PageSize: 100, FeedbackOnly: false, IncludeActive: false, ProjectId: projectId));
+            var triages = await AttentionAggregator.LoadTriagesNeedingYouAsync(Triages, projectId, Logger, CancellationToken.None);
             var attn = await AttentionAggregator.DropClosedIssuesAsync(AttentionAggregator.Aggregate(runs.Items, triages), RunHistory, Logger, CancellationToken.None);
-            State.SetAttentionCount(attn.TotalCount);
+            // The user can switch the project while a count runs; that switch started its own count.
+            if (projectId == State.SelectedProjectId)
+                State.SetAttentionCount(attn.TotalCount);
         }
         catch (Exception ex)
         {
@@ -390,6 +394,7 @@
     // also escape the current ObjectDisposedException guard.
     private async void HandleProjectChanged()
     {
+        if (!_accessReady) return; // OnInitializedAsync starts the first count once the scope is settled.
         try { await RefreshAttentionCountAsync(); }
         catch (ObjectDisposedException) { /* Already disposed. */ }
     }
