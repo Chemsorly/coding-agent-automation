@@ -95,7 +95,7 @@ public sealed class BrainConsolidationExecutor : ConsolidationExecutorBase
             // 6. Validate and record review outcome (spec 054, Task 7B)
             var review = await ValidateBrainReviewAsync(job, workspacePath, ct);
 
-            // A format problem in one skill file is mechanical: give the agent one repair round before refusing.
+            // A format problem in one skill file or in review/pending.md is mechanical: give the agent one repair round before refusing.
             review = await RepairRefusedReviewAsync(job, agentProvider, review, onOutputLine, ct);
 
             // A refused review changes nothing: no commit, no push, and the inbox stays for a later run.

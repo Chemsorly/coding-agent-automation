@@ -109,6 +109,7 @@ internal static class WorkItemEntityBuilder
             // Consolidation identity
             ConsolidationRunType = request.ConsolidationRunType,
             ConsolidationTemplateId = request.ConsolidationTemplateId,
+            ConsolidationTemplateName = request.ConsolidationTemplateName,
             AutoDispatch = request.AutoDispatch,
             RefactoringFocus = request.RefactoringFocus,
 
