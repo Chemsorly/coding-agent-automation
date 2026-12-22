@@ -1181,6 +1181,40 @@ public sealed class JobSpecBuilderTests
             .WhoseValue.Should().Be("true");
     }
 
+    // ── Spreading over nodes ─────────────────────────────────────────────────
+
+    /// <summary>
+    /// Every agent pod prefers a node without another agent pod. The rule is soft: with one node, or
+    /// more agents than nodes, agents still share a node instead of staying Pending.
+    /// </summary>
+    [Theory]
+    [InlineData("kiro", true)]
+    [InlineData("kiro", false)]
+    [InlineData("opencode", true)]
+    [InlineData("opencode", false)]
+    [InlineData("claude", true)]
+    [InlineData("claude", false)]
+    public void Build_PrefersANodeWithoutAnotherAgentPod_ForEveryProviderAndJobShape(string providerType, bool isWorkItem)
+    {
+        var template = new JobTemplate { Labels = "dotnet", Image = "agent:latest", ProviderType = providerType, MaxConcurrent = 0 };
+
+        var job = JobSpecBuilder.Build(template, BaseCtx(workItemId: isWorkItem ? Guid.NewGuid() : null));
+
+        var antiAffinity = job.Spec.Template.Spec.Affinity?.PodAntiAffinity;
+        antiAffinity.Should().NotBeNull();
+        var preferred = antiAffinity!.PreferredDuringSchedulingIgnoredDuringExecution.Should().ContainSingle().Subject;
+        preferred.Weight.Should().Be(100);
+        preferred.PodAffinityTerm.TopologyKey.Should().Be("kubernetes.io/hostname");
+
+        var selector = preferred.PodAffinityTerm.LabelSelector;
+        selector.MatchExpressions.Should().BeNullOrEmpty();
+        selector.MatchLabels.Should().ContainSingle("an empty selector would match every pod in the namespace");
+        job.Spec.Template.Metadata.Labels.Should().Contain(selector.MatchLabels, "agent pods must match their own rule");
+
+        antiAffinity.RequiredDuringSchedulingIgnoredDuringExecution.Should().BeNullOrEmpty(
+            "a required rule would leave agents Pending when there are fewer nodes than agents");
+    }
+
     // ── Full Job Spec Validation (K8s API compliance) ───────────────
 
     /// <summary>

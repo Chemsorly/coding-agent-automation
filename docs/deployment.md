@@ -235,6 +235,8 @@ jobTemplates:
         effect: NoSchedule
 ```
 
+Agent pods of all templates prefer a node without another agent pod (soft anti-affinity), and share a node when no other one fits.
+
 Each agent tool has one image with every tech stack (`coding-agent-kiro`, `coding-agent-opencode`, `coding-agent-claude`), so one job template per tool is enough; add another template of a tool only for different capacity or resources. Agent profiles name their job template, and the routing table names the profiles. A repository whose work should run on another template than the default route's needs its own routing rows (see [Agent Routing — Repository Rows](agent-routing.md#repository-rows)). See [Agent Routing — Agent Images](agent-routing.md#agent-images).
 
 #### Agent Capacity Limits
