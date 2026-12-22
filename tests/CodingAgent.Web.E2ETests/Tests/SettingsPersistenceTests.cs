@@ -114,7 +114,13 @@ public sealed class SettingsPersistenceTests : E2ETestBase
     [Fact]
     public async Task Triage_ReviewCheckbox_SurvivesSaveAndReload()
     {
+        // The section shows built-in defaults until its settings request returns. A non-default value shows that it has.
+        await Fixture.ConfigStore.UpdatePipelineConfigAsync(
+            c => c with { TriageRetentionDays = 45 },
+            CancellationToken.None);
+
         await Page.GotoCockpitPageAsync($"{BaseUrl}/settings?section={SettingsNodes.PipelineTriage}");
+        await Assertions.Expect(Page.Locator("[data-setting='TriageRetentionDays'] input")).ToHaveValueAsync("45");
 
         // Read the current stored value so the test is state-independent
         var configBefore = await Fixture.ConfigStore.LoadPipelineConfigAsync(CancellationToken.None);
@@ -135,6 +141,7 @@ public sealed class SettingsPersistenceTests : E2ETestBase
         // Assert persists after reload
         await Page.ReloadCockpitPageAsync();
         var checkboxLocator = Page.Locator("[data-setting='TriageReviewEnabled'] input[type='checkbox']");
+        await Assertions.Expect(Page.Locator("[data-setting='TriageRetentionDays'] input")).ToHaveValueAsync("45");
         var reloadedValue = await checkboxLocator.IsCheckedAsync();
         Assert.Equal(!before, reloadedValue);
     }

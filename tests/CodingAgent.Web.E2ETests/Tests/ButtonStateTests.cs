@@ -262,6 +262,8 @@ public sealed class ButtonStateTests : E2ETestBase
             "button:has-text('Start Loop')",
             new() { Timeout = 5_000 });
         Assert.NotNull(startLoopBtn);
+        // The button stays disabled until the page's own requests return.
+        await Assertions.Expect(Page.Locator("button:has-text('Start Loop')")).ToBeEnabledAsync();
         var isDisabled = await startLoopBtn.IsDisabledAsync();
         Assert.False(isDisabled, "Start Loop button should be enabled when prerequisites are met");
     }
@@ -395,7 +397,9 @@ public sealed class ButtonStateTests : E2ETestBase
         var codingPage = new AgentCodingPage(Page, BaseUrl);
         await codingPage.NavigateAsync();
 
-        // Assert: enabled template is in dropdown, disabled is not
+        // Assert: enabled template is in dropdown, disabled is not. The options appear when the page's own requests return.
+        await Assertions.Expect(Page.Locator("[data-testid='template-select'] option", new() { HasTextString = "Enabled Template" }))
+            .ToHaveCountAsync(1);
         var hasEnabled = await Page.EvaluateAsync<bool>(
             @"() => {
                 const select = document.querySelector('[data-testid=""template-select""]');

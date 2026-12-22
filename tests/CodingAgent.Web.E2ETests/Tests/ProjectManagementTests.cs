@@ -174,7 +174,11 @@ public sealed class ProjectManagementTests : E2ETestBase
         var helper = new TemplateTableSectionHelper(Page, BaseUrl);
         await helper.NavigateAsync();
 
-        // Verify the template is initially in Default
+        // Verify the template is initially in Default. The table fills after the page's own requests return.
+        await WaitUntilAsync(
+            async () => await helper.IsTemplateInGroupAsync("E2E Move Template", "Default"),
+            timeout: TimeSpan.FromSeconds(10),
+            pollInterval: TimeSpan.FromMilliseconds(200));
         Assert.True(await helper.IsTemplateInGroupAsync("E2E Move Template", "Default"),
             "Template should start in the Default group");
 
