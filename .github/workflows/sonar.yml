@@ -5,6 +5,13 @@ on:
       - main
   pull_request:
     types: [opened, synchronize, reopened]
+
+# A newer push to a pull request cancels the analysis of the older one. On main every run has its own
+# group, because a shared group would also cancel a waiting run, even without cancel-in-progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   build:
     name: Build and analyze
@@ -46,6 +53,8 @@ jobs:
         run: |
           sudo mkdir -p /app/workspaces/chat /app/workspaces/chat-sessions
           sudo chmod 777 /app/workspaces/chat /app/workspaces/chat-sessions
+      # The compiler server: Directory.Build.props turns it off for local builds; on a throwaway runner one
+      # warm compiler for every project is faster. ci.yml does the same.
       - name: Build and analyze
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -57,7 +66,7 @@ jobs:
             "/d:sonar.cs.cobertura.reportsPaths=**/TestResults/**/coverage.cobertura.xml" \
             /s:"${{ github.workspace }}/SonarQube.Analysis.xml" \
             /d:sonar.qualitygate.wait=true
-          dotnet build --no-incremental
+          dotnet build --no-incremental -p:UseSharedCompilation=true
           dotnet test \
             --no-build \
             --collect:"XPlat Code Coverage" \
