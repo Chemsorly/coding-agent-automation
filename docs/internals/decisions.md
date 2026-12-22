@@ -32,6 +32,7 @@ The rules a plausible change could break. Details are in the linked entries.
 - The confidence gate fails closed. ([Confidence gate](#confidence-gate-is-intentionally-fail-closed))
 - Critical-path failures are fatal, enrichment failures are not; new steps are non-fatal unless a later step needs their output. ([Partial failure](#partial-failure-contract-enrichment-steps-are-non-fatal-critical-path-steps-are-fatal))
 - Exhausted retries end in a draft PR labeled `agent:error`. ([Draft PR](#draft-pr-is-the-retry-exhausted-fallback)) A run that hits its credential's limit is queued again instead, and its credential paused. ([Paused credential](#a-paused-credential-holds-work-the-routing-table-is-the-fallback))
+- A PR that changes quality-gate configuration stays a draft until a person marks it ready. ([Gate configuration](#a-pr-that-changes-quality-gate-configuration-stays-a-draft))
 - `agent:done` means every step finished and post-PR CI passed. ([agent:done](#agentdone-ordering-full-pipeline--post-pr-ci-before-label-is-set))
 - A label swap adds the new label before it removes the old one. ([Label swap](#label-swap-add-first-ordering-for-crash-safety))
 - Reviewers run in isolated sessions. ([Isolated review](#code-review-always-uses-isolated-sessions-no-shared-mode))
@@ -345,6 +346,13 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** failing without a PR; a summary comment only.
 **Revisit when:** abandoned draft PRs become a measurable housekeeping burden.
 
+### A PR that changes quality-gate configuration stays a draft
+<!-- 2026-10-10 -->
+**Rule:** When a PR changes files that configure a quality gate (analyzers, coverage, lint or CI), or its list of changed files can't be read completely, the pipeline leaves it a draft and says why in the PR body. The run still ends as completed, with `agent:done`. After a rework that still changes such a file, a ready PR becomes a draft again.
+**Why:** Fix rounds had widened coverage exclusions to get past the gate, and two such PRs were merged. The prompts ask agents to fix the cause instead, but a model can ignore a prompt. Marking the PR ready is a person's sign-off.
+**Accepting:** an issue with `agent:done` can have a draft PR; a configuration change that a person wanted needs the sign-off again after each rework.
+**Not:** a setting for the list of files; a separate label or a failed outcome.
+
 ### agent:done ordering: full pipeline + post-PR CI before label is set
 <!-- 2026-09-30 -->
 **Rule:** `agent:done` is set only after every step, post-PR enrichment included, has finished and CI on the PR's head commit has passed. A ready-for-review PR can exist while enrichment still runs. A CI failure on the head commit after promotion makes the run an error.
@@ -396,8 +404,8 @@ The rules a plausible change could break. Details are in the linked entries.
 
 ### NonCompliant acceptance criteria as CRITICAL: hard contract, retry budget bounds cost
 <!-- 2026-07-25 -->
-**Rule:** A non-compliant acceptance criterion becomes a CRITICAL finding that forces another fix attempt. If it is still non-compliant when the retries run out, the PR ships with that status visible. The check runs once more after the last fix, so the status shown is that of the shipped code.
-**Why:** Acceptance criteria are both the Definition of Ready and the Definition of Done. An agent that is still sure after several rounds is valid signal: the criterion may be infeasible, or the evaluator wrong. **Accepting:** the retry budget bounds the cost of evaluator false negatives.
+**Rule:** A non-compliant acceptance criterion becomes a CRITICAL finding that forces another fix attempt. If it is still non-compliant when the retries run out, the PR ships with that status visible. The check runs once more after the last fix, so the status shown is that of the shipped code. A criterion that can't be checked in the workspace, such as a SonarCloud value, is `not_applicable`: the PR shows it as ⚠️, and it never forces a fix.
+**Why:** Acceptance criteria are both the Definition of Ready and the Definition of Done. An agent that is still sure after several rounds is valid signal: the criterion may be infeasible, or the evaluator wrong. No code change can resolve a criterion the agent can't see. **Accepting:** the retry budget bounds the cost of evaluator false negatives.
 **Not:** downgrading to a warning; confidence thresholds.
 **Revisit when:** correct implementations regularly exhaust their retries on evaluator false negatives.
 
