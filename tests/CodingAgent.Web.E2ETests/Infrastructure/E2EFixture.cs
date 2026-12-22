@@ -249,13 +249,10 @@ public sealed class E2EFixture : IAsyncLifetime
     }
 
     /// <summary>
-    /// Clears per-test state across <em>both</em> hosts and the fake job controller.
-    ///
-    /// Tests must call this rather than <c>Fixture.Factory.ResetAll()</c>, which only knows about
-    /// the monolith. The agent registry and run state moved to the API host in Spec 044, so
-    /// resetting the monolith alone leaves the state that actually matters untouched.
+    /// Clears per-test state across <em>both</em> hosts and the fake job controller. Private, because it is only safe
+    /// with the background writers held off, as <see cref="ResetAllAsync"/> does.
     /// </summary>
-    public void ResetAll()
+    private void ResetAll()
     {
         Factory.ResetAll();
         _apiFactory?.ResetAll();
@@ -268,7 +265,13 @@ public sealed class E2EFixture : IAsyncLifetime
     }
 
     /// <summary>
-    /// <see cref="ResetAll"/> plus a stopped pipeline loop.
+    /// <see cref="ResetAll"/> with the pipeline loop stopped and the fake job controller between two passes.
+    ///
+    /// <para>
+    /// Tests must call this rather than <c>Fixture.Factory.ResetAll()</c>, which only knows about
+    /// the monolith. The agent registry and run state moved to the API host in Spec 044, so
+    /// resetting the monolith alone leaves the state that actually matters untouched.
+    /// </para>
     ///
     /// <para>
     /// <c>PipelineLoopService</c> is a singleton that survives the test that started it, and
@@ -277,6 +280,11 @@ public sealed class E2EFixture : IAsyncLifetime
     /// handed the next one a page showing "Loop stopping… (finishing current run)" and a Stop Loop
     /// button where it expected Start Loop — which is what <c>LoopControlTests</c> kept failing on,
     /// with no hint that the cause was the previous test.
+    /// </para>
+    ///
+    /// <para>
+    /// The job controller's poll loop runs for the life of the fixture, so a pass the previous test started may still
+    /// be writing to its work items; see <see cref="FakeJobController.RunBetweenPassesAsync"/>.
     /// </para>
     /// </summary>
     public async Task ResetAllAsync()
@@ -313,7 +321,7 @@ public sealed class E2EFixture : IAsyncLifetime
             }
         }
 
-        ResetAll();
+        await JobController.RunBetweenPassesAsync(ResetAll);
     }
 
     /// <summary>
