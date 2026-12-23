@@ -287,11 +287,11 @@ The `ip → next` conflict-restart transition is automatic and does not require 
 
 ## Housekeeping
 
-`HousekeepingService` is a per-poll-cycle orchestrator that manages open agent PRs (branch `feature/auto-*`, whatever label the issue carries) and stale agent branches. It is enabled per template via `HousekeepingEnabled: true` on the `PipelineJobTemplate`. Two extracted collaborators handle the concrete work: `IssueReworkService` (conflict rework) and `StaleBranchCleaner` (stale branch deletion).
+`HousekeepingService` is a per-poll-cycle orchestrator that manages open agent PRs (branch `feature/auto-*` in the repository itself, whatever label the issue carries) and stale agent branches. A PR from a fork is never an agent PR, whatever its branch is called; one whose branch starts with `feature/auto-` gets no housekeeping at all. It is enabled per template via `HousekeepingEnabled: true` on the `PipelineJobTemplate`. Two extracted collaborators handle the concrete work: `IssueReworkService` (conflict rework) and `StaleBranchCleaner` (stale branch deletion).
 
 ### What it does each poll cycle
 
-1. **Conflict rework** — `IssueReworkService.TriggerConflictReworkAsync` handles every open agent PR that is merge-conflicted: extracts linked issues, swaps the issue's label back to `agent:next` so the pipeline dispatches a rework run. Skips issues already carrying an active label (`agent:next`, `agent:in-progress`, `agent:epic`, `agent:epic-review`, `agent:epic-approved`) or an abandonment label (`agent:wont-do`, `agent:cancelled`).
+1. **Conflict rework** — `IssueReworkService.TriggerConflictReworkAsync` handles every open agent PR that is merge-conflicted: extracts linked issues, swaps the issue's label back to `agent:next` so the pipeline dispatches a rework run. Skips issues already carrying an active label (`agent:next`, `agent:in-progress`, `agent:epic`, `agent:epic-review`, `agent:epic-approved`) or an abandonment label (`agent:wont-do`, `agent:cancelled`). Only an issue that carries `agent:done`, `agent:error` or `agent:needs-refinement`, the labels a finished run leaves, is re-queued: an issue without an agent label, or one in triage, stays as it is, even when the PR's text or a mention of the PR links it.
 
 2. **Automated branch updates** — For every open agent PR that is behind its base branch: triggers a server-side branch update (fire-and-forget). Respects the `effectiveConcurrencyLimit` (template-level `HousekeepingConcurrencyLimit` or global fallback) — at most N updates are in-flight per repository at any time. Draft PRs and branches with active runs are skipped.
 
@@ -579,13 +579,26 @@ The review pipeline extracts linked issues from the PR to provide requirements c
 
 Linked issues are found at dispatch time by `FetchLinkedIssueContextsAsync` in `DispatchOrchestrationService`, which parses the PR title and description. `ExtractLinkedIssuesStep` (agent-side) parses nothing: it writes the pre-fetched issues to the workspace, or falls back to the PR title and description when there are none.
 
-#### Recognized Patterns (GitHub)
+#### Close Line of a Pipeline PR
+
+The issue tracker and the code repository of a template can be different repositories, and GitHub and GitLab resolve a bare `#N` in the repository of the PR. The pipeline therefore writes the close line from the issue's URL (`IRepositoryProvider.FormatCloseReference`):
+
+| Issue | Close line |
+|-------|------------|
+| In the code repository, or its URL is unknown | `Closes #N` |
+| GitHub code repository, issue in another repository on the same host | `Closes owner/repo#N` |
+| Anything else | `Closes <issue URL>` (on a foreign host this is only a link) |
+
+#### Recognized Patterns
 
 The patterns below apply at dispatch time, parsed by `FetchLinkedIssueContextsAsync` in `DispatchOrchestrationService`.
 
 - Closing keywords: `closes #N`, `fixes #N`, `resolves #N` (and all verb forms: `close`, `fixed`, `closed`, `resolve`, `resolved`) — recognized by `ParseAllClosingKeywords`, which also accepts `GH-N` after a closing keyword
-- `https://github.com/owner/repo/issues/N` — full GitHub issue URL (HTTP or HTTPS, optional `www.` prefix) — recognized by `ParseIssueUrls`; recognized at dispatch time by `FetchLinkedIssueContextsAsync`
-- Standalone `#N`, `owner/repo#N` and bare `GH-N` references are not recognized, to avoid false positives on markdown prose.
+- A closing keyword followed by a reference that names its repository — `owner/repo#N`, or an issue URL with `/issues/N`, `/-/issues/N` or `/-/work_items/N` — recognized by `ParseQualifiedClosingReferences`. It counts only when it points to the run's tracker: the loaded issue's URL has the same repository path and number, and for a URL the same host.
+- `https://github.com/owner/repo/issues/N` — full GitHub issue URL (HTTP or HTTPS, optional `www.` prefix) — recognized by `ParseIssueUrls`, with or without a keyword, whatever the repository
+- Standalone `#N` and bare `GH-N` references, and `owner/repo#N` without a closing keyword, are not recognized, to avoid false positives on markdown prose.
+
+Conflict rework (`IssueReworkService`) reads the same repository-naming forms from the PR description, in addition to the references the repository provider extracts.
 
 #### How Context is Provided
 
@@ -599,7 +612,7 @@ When no linked issue is found, the review proceeds normally using PR metadata (t
 
 #### Multiple Issues
 
-When multiple issue references are found, ALL are retrieved and written as separate files. The review agent infers which issue(s) are most relevant based on the PR title, description, and diff. At most 5 linked issues are fetched per dispatch (cap applied to the combined set of keyword + URL references).
+When multiple issue references are found, ALL are retrieved and written as separate files. The review agent infers which issue(s) are most relevant based on the PR title, description, and diff. At most 5 issues are linked per dispatch, from at most 15 looked-up numbers (both caps apply to the combined set of keyword, repository-naming and URL references); a number that links nothing, such as a reference to a foreign repository, does not count toward the 5. Closing references are fetched first and listed first: the first issue is the review's primary one.
 
 #### Implementation Runs
 
