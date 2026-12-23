@@ -64,15 +64,12 @@ public sealed class DbModeRaceConditionTests : HeadlessE2ETestBase
 
 
     // ═══════════════════════════════════════════════════════════════════════
-    // C4: Simultaneous job completion + heartbeat timeout — only one finalizes
+    // C4: Job completion while the job controller reports the pod as gone — only one finalizes
     // ═══════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task Race_CompletionAndHeartbeatTimeout_OnlyOneFinalizes()
+    public async Task Race_CompletionAndPodGoneReport_OnlyOneFinalizes()
     {
-        // Arrange: short disconnect grace period
-        Fixture.JobController.DisconnectGracePeriod = TimeSpan.FromSeconds(1);
-
         await SeedIssueAndProfileAsync("2001", "Completion vs timeout race");
         await using var agent = new FakeAgentClient("race-agent-c4", "race-e2e");
         await agent.ConnectAsync(AgentHubUrl, Fixture.ApiKey);
@@ -84,13 +81,20 @@ public sealed class DbModeRaceConditionTests : HeadlessE2ETestBase
         var assignment = await agent.JobAssigned.Task.WaitAsync(TimeSpan.FromSeconds(10));
         await agent.AcceptJobAsync(assignment.JobId);
 
-        // Stop sending heartbeats (let timeout begin) but immediately complete the job
-        // This creates a race: HeartbeatMonitor may try to fail the run at the same time
-        // the completion path processes it.
-        await Task.Delay(TimeSpan.FromSeconds(3)); // Let heartbeat go stale
-
-        // Complete the job — this races with HeartbeatMonitor sweep
-        await agent.AcceptAndCompleteJobAsync(assignment.JobId);
+        // Act: the agent reports its result over the hub while the job controller posts the failure of a pod it no longer sees.
+        var completion = agent.ReportCompletionAsync(assignment.JobId, new JobCompletionPayload
+        {
+            FinalStep = PipelineStep.Completed,
+            CompletedAt = DateTimeOffset.UtcNow
+        });
+        var podGone = Fixture.WorkItems.PostStatusAsync(workItemId, new WorkItemStatusUpdate
+        {
+            Status = nameof(WorkItemStatus.Failed),
+            AgentId = "race-agent-c4",
+            ErrorMessage = "Agent pod terminated before reporting completion.",
+            FailureReason = nameof(FailureReason.InfrastructureFailure)
+        });
+        await Task.WhenAll(completion, podGone);
 
         // Assert: WorkItem reaches a terminal state (either Succeeded or Failed — not both)
         await WaitUntilAsync(async () =>
@@ -101,7 +105,8 @@ public sealed class DbModeRaceConditionTests : HeadlessE2ETestBase
         }, TimeSpan.FromSeconds(20));
 
         // Assert: exactly one history entry (no double-persist from racing paths)
-        await Task.Delay(TimeSpan.FromSeconds(2)); // Allow any trailing async work to complete
+        await WaitForHistoryAsync(r => r.IssueIdentifier == "2001");
+        await Fixture.JobController.WaitForFullPassAsync();
         var historyEntries = (await Fixture.HistoryService.GetRunHistoryAsync())
             .Where(r => r.IssueIdentifier == "2001")
             .ToList();
@@ -149,7 +154,8 @@ public sealed class DbModeRaceConditionTests : HeadlessE2ETestBase
             $"Expected terminal state, got {item.Status}");
 
         // Assert: history has exactly one entry
-        await Task.Delay(TimeSpan.FromSeconds(1));
+        await WaitForHistoryAsync(r => r.IssueIdentifier == "2002");
+        await Fixture.JobController.WaitForFullPassAsync();
         var history = (await Fixture.HistoryService.GetRunHistoryAsync())
             .Where(r => r.IssueIdentifier == "2002")
             .ToList();
