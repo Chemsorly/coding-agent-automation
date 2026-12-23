@@ -49,6 +49,29 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
+Affinity of a control-plane Deployment. Accepts a dict with "values" (the component's values), "component" (its
+app.kubernetes.io/component label) and "root". The component's affinity value wins. Without one, several replicas prefer
+different nodes: a soft rule, so no pod stays Pending on a cluster with fewer nodes than replicas.
+*/}}
+{{- define "coding-agent-automation.affinity" -}}
+{{- if .values.affinity -}}
+affinity:
+  {{- toYaml .values.affinity | nindent 2 }}
+{{- else if gt (int .values.replicas) 1 -}}
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              {{- include "coding-agent-automation.selectorLabels" .root | nindent 14 }}
+              app.kubernetes.io/component: {{ .component }}
+          topologyKey: kubernetes.io/hostname
+{{- end }}
+{{- end }}
+
+{{/*
 Tag of one of the four service images. Accepts a dict with "name" (the image's tag prefix, e.g. coding-agent-api),
 "tag" (the tag from the values) and "root". An explicit tag wins. Without one, a released chart runs the images of
 its own version (<name>-<appVersion>), and the chart in the repository, whose appVersion is "local", runs

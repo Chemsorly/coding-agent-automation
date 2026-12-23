@@ -199,6 +199,44 @@ public sealed class AgentHubFacadeProgressTrackingTests : IDisposable
         (await db.WorkItems.CountAsync()).Should().Be(0);
     }
 
+    /// <summary>
+    /// Issue #4890: the progress write of the same step change hits the same row, so the branch write
+    /// can lose the version check. It must read the row again instead of dropping the branch.
+    /// </summary>
+    [Fact]
+    public async Task RecordBranchNameAsync_AnotherWriteCameFirst_StoresTheBranchOnTheNextAttempt()
+    {
+        var workItemId = Guid.NewGuid();
+        await InsertWorkItem(workItemId);
+        var factory = new ConflictingDbContextFactory(_dbOptions, conflicts: 1);
+        var store = new PostgresWorkItemTransitionStore(
+            factory, new WorkItemTransitionService(factory, NullLogger<WorkItemTransitionService>.Instance));
+
+        var exception = await Record.ExceptionAsync(async () =>
+            await store.RecordBranchNameAsync(workItemId, "feature/auto-4890-retry", CancellationToken.None));
+
+        exception.Should().BeNull();
+        await using var db = _dbFactory.CreateDbContext();
+        var item = await db.WorkItems.FindAsync(workItemId);
+        item!.BranchName.Should().Be("feature/auto-4890-retry");
+    }
+
+    [Fact]
+    public async Task RecordBranchNameAsync_ConflictEveryTime_GivesUpAfterThreeAttempts()
+    {
+        var workItemId = Guid.NewGuid();
+        await InsertWorkItem(workItemId);
+        var factory = new ConflictingDbContextFactory(_dbOptions, conflicts: 10);
+        var store = new PostgresWorkItemTransitionStore(
+            factory, new WorkItemTransitionService(factory, NullLogger<WorkItemTransitionService>.Instance));
+
+        var exception = await Record.ExceptionAsync(async () =>
+            await store.RecordBranchNameAsync(workItemId, "feature/auto-4890-retry", CancellationToken.None));
+
+        exception.Should().BeOfType<DbUpdateConcurrencyException>();
+        factory.SaveCount.Should().Be(3);
+    }
+
     // ── GetWorkItemIssueMetadataAsync ─────────────────────────────────
 
     [Fact]
@@ -270,7 +308,7 @@ public sealed class AgentHubFacadeProgressTrackingTests : IDisposable
 
     // ── Test Infrastructure ─────────────────────────────────────────────
 
-    private sealed class TestPipelineDbContext : PipelineDbContext
+    private class TestPipelineDbContext : PipelineDbContext
     {
         public TestPipelineDbContext(DbContextOptions<PipelineDbContext> options) : base(options) { }
 
@@ -301,5 +339,44 @@ public sealed class AgentHubFacadeProgressTrackingTests : IDisposable
         public PipelineDbContext CreateDbContext() => new TestPipelineDbContext(_options);
         public Task<PipelineDbContext> CreateDbContextAsync(CancellationToken ct = default)
             => Task.FromResult(CreateDbContext());
+    }
+
+    /// <summary>
+    /// The in-memory database never reports a version conflict, so the first <c>conflicts</c> saves
+    /// across all contexts of this factory throw one.
+    /// </summary>
+    private sealed class ConflictingDbContextFactory : IDbContextFactory<PipelineDbContext>
+    {
+        private readonly DbContextOptions<PipelineDbContext> _options;
+        private readonly int _conflicts;
+
+        public ConflictingDbContextFactory(DbContextOptions<PipelineDbContext> options, int conflicts)
+        {
+            _options = options;
+            _conflicts = conflicts;
+        }
+
+        public int SaveCount { get; private set; }
+
+        public PipelineDbContext CreateDbContext() => new ConflictingDbContext(_options, this);
+        public Task<PipelineDbContext> CreateDbContextAsync(CancellationToken ct = default)
+            => Task.FromResult(CreateDbContext());
+
+        private sealed class ConflictingDbContext : TestPipelineDbContext
+        {
+            private readonly ConflictingDbContextFactory _factory;
+
+            public ConflictingDbContext(DbContextOptions<PipelineDbContext> options, ConflictingDbContextFactory factory)
+                : base(options) => _factory = factory;
+
+            public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+            {
+                _factory.SaveCount++;
+                if (_factory.SaveCount <= _factory._conflicts)
+                    throw new DbUpdateConcurrencyException("The row was changed");
+
+                return base.SaveChangesAsync(cancellationToken);
+            }
+        }
     }
 }
