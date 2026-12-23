@@ -446,7 +446,7 @@ public class RepositoryPageServiceTests
         var (success, _, message) = await svc.SaveRoutesAsync(rows);
 
         success.Should().BeTrue();
-        message.Should().Contain("work created from now on");
+        message.Should().Be("Agent routing saved. It applies at the next dispatch; running work keeps its route.");
         sent!.AgentRoutes.Should().BeEquivalentTo(new Dictionary<WorkItemTaskType, AgentRoute>
         {
             [WorkItemTaskType.Decomposition] = new("p-claude", "claude-opus-5-5", "auto"),
