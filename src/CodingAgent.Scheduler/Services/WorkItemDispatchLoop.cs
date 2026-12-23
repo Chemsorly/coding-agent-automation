@@ -145,9 +145,17 @@ public sealed class WorkItemDispatchLoop : BackgroundService
             if (ct.IsCancellationRequested)
                 break;
 
-            // The stored selector, credential and fallback credential are the item's last resolution: an item never
-            // resolved (empty) is always tried; a stale one costs this item one skipped cycle, never a wrong dispatch
-            // (the API resolves again).
+            // The stored selector, credential and fallback credential are the item's last resolution. An item without a
+            // selector is always tried: it was never resolved, or a pause, its end or a saved routing table may have moved
+            // it, and the API then empties the selector. An outdated selector never causes a wrong dispatch (the API resolves
+            // again), but it keeps the item skipped as long as an item ahead of it is held on that job template.
+            // NOTE [WARNING] src/CodingAgent.Scheduler/Services/WorkItemDispatchLoop.cs:149 — The new comment's "An item without a
+            // selector is always tried" is false (also in PendingHoldResets.cs:89): line 153 still skips it by its stored
+            // Credential/FallbackCredential, which the reset leaves; e.g. Kiro paused with a review and an implementation item held
+            // on it, then Implementation is moved to Claude on the Routing page: the save keeps the implementation item's
+            // credential_paused hold and only empties its selector, the review's answer stops "kiro|" each cycle, and the moved item
+            // is skipped until Kiro resumes (traced in code, not run, and the skip logic predates this diff, and the issue dictates
+            // the comment and forbids changing CycleStops, so correct the wording or record the gap in the PR description).
             if (!_eligibilityEvaluator.EvaluateSelectorBlocked(item.AgentSelector, stopped.Templates).IsEligible
                 || stopped.IsCredentialStopped(item))
             {

@@ -78,12 +78,12 @@ public sealed class ConsolidationStalenessServiceTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(PageOf([
                 // Runs with inbox file → count
-                MakeSummary(brainInboxFile: "inbox/run1.md", brainProviderConfigId: "bp-1"),
-                MakeSummary(brainInboxFile: "inbox/run2.md", brainProviderConfigId: "bp-1"),
+                MakeSummary(brainUpdatesPushed: true, brainInboxFile: "inbox/run1.md", brainProviderConfigId: "bp-1"),
+                MakeSummary(brainUpdatesPushed: true, brainInboxFile: "inbox/run2.md", brainProviderConfigId: "bp-1"),
                 // Different brain → don't count
-                MakeSummary(brainInboxFile: "inbox/run3.md", brainProviderConfigId: "bp-2"),
+                MakeSummary(brainUpdatesPushed: true, brainInboxFile: "inbox/run3.md", brainProviderConfigId: "bp-2"),
                 // Consolidation run → don't count
-                MakeSummary(runType: PipelineRunType.Consolidation, brainInboxFile: "inbox/run4.md", brainProviderConfigId: "bp-1"),
+                MakeSummary(runType: PipelineRunType.Consolidation, brainUpdatesPushed: true, brainInboxFile: "inbox/run4.md", brainProviderConfigId: "bp-1"),
                 // No inbox file → don't count
                 MakeSummary(brainProviderConfigId: "bp-1"),
             ]));
@@ -95,6 +95,56 @@ public sealed class ConsolidationStalenessServiceTests
 
         // Assert: only the 2 non-consolidation runs with an inbox file for bp-1
         count.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task CountBrainRuns_RunWithFailedInboxPush_IsNotCounted()
+    {
+        _history
+            .Setup(h => h.GetRunHistoryAsync(
+                It.Is<RunHistoryQuery>(q => q.FinalStep == PipelineStep.Completed && q.RunType == PipelineRunType.Consolidation),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PageOf()); // no previous consolidation success
+
+        _history
+            .Setup(h => h.GetRunHistoryAsync(
+                It.Is<RunHistoryQuery>(q => q.FinalStep == null && q.RunType == null),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PageOf([
+                MakeSummary(brainUpdatesPushed: true, brainInboxFile: "inbox/run1.md", brainProviderConfigId: "bp-1"),
+                // A failed push keeps the file name, but nothing reached the brain
+                MakeSummary(brainUpdatesPushed: false, brainInboxFile: "inbox/run2.md", brainProviderConfigId: "bp-1"),
+            ]));
+
+        var sut = CreateSut();
+        var count = await sut.CountBrainRunsSinceLastConsolidationAsync("bp-1", CancellationToken.None);
+
+        count.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task CountBrainRuns_PushedRunWithoutInboxFile_IsNotCounted()
+    {
+        _history
+            .Setup(h => h.GetRunHistoryAsync(
+                It.Is<RunHistoryQuery>(q => q.FinalStep == PipelineStep.Completed && q.RunType == PipelineRunType.Consolidation),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PageOf()); // no previous consolidation success
+
+        _history
+            .Setup(h => h.GetRunHistoryAsync(
+                It.Is<RunHistoryQuery>(q => q.FinalStep == null && q.RunType == null),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PageOf([
+                MakeSummary(brainUpdatesPushed: true, brainInboxFile: "inbox/run1.md", brainProviderConfigId: "bp-1"),
+                // Runs of the first brain version pushed without an inbox file
+                MakeSummary(brainUpdatesPushed: true, brainProviderConfigId: "bp-1"),
+            ]));
+
+        var sut = CreateSut();
+        var count = await sut.CountBrainRunsSinceLastConsolidationAsync("bp-1", CancellationToken.None);
+
+        count.Should().Be(1);
     }
 
     [Fact]

@@ -273,50 +273,11 @@ public sealed partial class AgentHub
                 break;
 
             case PipelineRunEventKind.CiWait:
-                if (report.DurationSeconds.HasValue && report.Stage is not null && report.Result is not null)
-                {
-                    var ciStage = PipelineTelemetry.CiWaitStages.Normalize(report.Stage);
-                    var ciResult = PipelineTelemetry.CiWaitResults.Normalize(report.Result);
-                    if (ciStage is null || ciResult is null)
-                    {
-                        _logger.Warning(
-                            "Job {JobId} CiWait event has unrecognized Stage={Stage} or Result={Result} — skipped",
-                            jobId.Value, report.Stage, report.Result);
-                        break;
-                    }
-                    PipelineTelemetry.RunCiWait.Record(report.DurationSeconds.Value,
-                        PipelineTelemetry.RunTypeTag(runType),
-                        new KeyValuePair<string, object?>("stage", ciStage),
-                        new KeyValuePair<string, object?>("result", ciResult));
-                    _logger.Debug("Job {JobId} CI wait recorded: stage={Stage} result={Result} duration={Duration:F1}s",
-                        jobId.Value, ciStage, ciResult, report.DurationSeconds.Value);
-                }
-                else
-                {
-                    _logger.Warning("Job {JobId} CiWait event missing required fields (DurationSeconds, Stage, Result) — skipped",
-                        jobId.Value);
-                }
+                RecordCiWait(jobId, runType, report);
                 break;
 
             case PipelineRunEventKind.AgentStall:
-                if (report.Stage is not null
-                    && PipelineTelemetry.AgentStallKinds.Normalize(report.Result) is { } stallKind)
-                {
-                    // Both tags are mapped onto closed sets so an agent (including an older image that
-                    // still reports qgc_retry_agent / code_review / unknown) cannot add label values.
-                    var phase = PipelineTelemetry.NormalizeRunPhase(report.Stage);
-                    PipelineTelemetry.RunAgentStalls.Add(1,
-                        PipelineTelemetry.RunTypeTag(runType),
-                        new KeyValuePair<string, object?>("phase", phase),
-                        new KeyValuePair<string, object?>("kind", stallKind));
-                    _logger.Debug("Job {JobId} agent stall recorded: phase={Phase} kind={Kind}",
-                        jobId.Value, phase, stallKind);
-                }
-                else
-                {
-                    _logger.Warning("Job {JobId} AgentStall event without a stage or with unknown kind {Kind} — skipped",
-                        jobId.Value, report.Result);
-                }
+                RecordAgentStall(jobId, runType, report);
                 break;
 
             default:
@@ -326,6 +287,54 @@ public sealed partial class AgentHub
         }
 
         return Task.CompletedTask;
+    }
+
+    private void RecordCiWait(JobId jobId, PipelineRunType runType, PipelineRunEventReport report)
+    {
+        if (!report.DurationSeconds.HasValue || report.Stage is null || report.Result is null)
+        {
+            _logger.Warning("Job {JobId} CiWait event missing required fields (DurationSeconds, Stage, Result) — skipped",
+                jobId.Value);
+            return;
+        }
+
+        var ciStage = PipelineTelemetry.CiWaitStages.Normalize(report.Stage);
+        var ciResult = PipelineTelemetry.CiWaitResults.Normalize(report.Result);
+        if (ciStage is null || ciResult is null)
+        {
+            _logger.Warning(
+                "Job {JobId} CiWait event has unrecognized Stage={Stage} or Result={Result} — skipped",
+                jobId.Value, report.Stage, report.Result);
+            return;
+        }
+
+        PipelineTelemetry.RunCiWait.Record(report.DurationSeconds.Value,
+            PipelineTelemetry.RunTypeTag(runType),
+            new KeyValuePair<string, object?>("stage", ciStage),
+            new KeyValuePair<string, object?>("result", ciResult));
+        _logger.Debug("Job {JobId} CI wait recorded: stage={Stage} result={Result} duration={Duration:F1}s",
+            jobId.Value, ciStage, ciResult, report.DurationSeconds.Value);
+    }
+
+    private void RecordAgentStall(JobId jobId, PipelineRunType runType, PipelineRunEventReport report)
+    {
+        if (report.Stage is null
+            || PipelineTelemetry.AgentStallKinds.Normalize(report.Result) is not { } stallKind)
+        {
+            _logger.Warning("Job {JobId} AgentStall event without a stage or with unknown kind {Kind} — skipped",
+                jobId.Value, report.Result);
+            return;
+        }
+
+        // Both tags are mapped onto closed sets so an agent (including an older image that
+        // still reports qgc_retry_agent / code_review / unknown) cannot add label values.
+        var phase = PipelineTelemetry.NormalizeRunPhase(report.Stage);
+        PipelineTelemetry.RunAgentStalls.Add(1,
+            PipelineTelemetry.RunTypeTag(runType),
+            new KeyValuePair<string, object?>("phase", phase),
+            new KeyValuePair<string, object?>("kind", stallKind));
+        _logger.Debug("Job {JobId} agent stall recorded: phase={Phase} kind={Kind}",
+            jobId.Value, phase, stallKind);
     }
 
     /// <summary>

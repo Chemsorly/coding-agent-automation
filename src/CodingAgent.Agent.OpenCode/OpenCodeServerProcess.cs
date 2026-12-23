@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using CodingAgent.Pipeline;
+using KiroCliLib.Core;
 
 namespace CodingAgent.Agent.OpenCode;
 
@@ -67,6 +68,9 @@ public sealed class OpenCodeServerProcess : IOpenCodeServer, IAsyncDisposable
 
         startInfo.Environment.Remove(AgentDefaults.EnvAgentApiKey);
         startInfo.Environment.Remove("DOTNET_EnableDiagnostics");
+        // Before the secrets: the server's tools must not get the OTLP write token or report test hosts as the worker,
+        // but a project secret deliberately named OTEL_* must survive.
+        ChildProcessEnvironment.StripTelemetry(startInfo);
 
         if (secrets is not null)
         {

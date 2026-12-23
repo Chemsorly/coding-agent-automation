@@ -20,45 +20,29 @@ public sealed class RunDetailPage
         _baseUrl = baseUrl;
     }
 
-    /// <summary>Navigates directly to a run's detail page and waits for the header to render.</summary>
+    /// <summary>
+    /// Navigates directly to a run's detail page and waits until the run has loaded and, for a live run, until its hub
+    /// subscription stands. The page sets <c>data-initialized</c> in the render that also decides whether the run is live,
+    /// so a page without the live card afterwards shows a finished run (or none) and has nothing more to wait for.
+    /// </summary>
     public async Task NavigateAsync(string runId)
     {
         await _page.GotoCockpitPageAsync($"{_baseUrl}/runs/{runId}");
-        await _page.WaitForSelectorAsync("h1", new() { Timeout = 15_000 });
-        // For live runs the hub-subscribed card is the definitive circuit-ready signal: it is set
-        // via InvokeAsync(StateHasChanged) in SubscribeLiveAsync which only fires after the
-        // interactive circuit has processed its first render. Wait up to 12 s for it.
-        // For terminal runs (no hub card) WaitForSelectorAsync throws System.TimeoutException;
-        // we fall back to a longer fixed wait that matches CI's measured Blazor circuit setup time.
-        try
-        {
-            await _page.WaitForSelectorAsync(
-                "[data-hub-subscribed='true']",
-                new() { Timeout = 12_000 });
-            // After hub subscription, the server immediately sends a RunStateSnapshot which
-            // triggers a Blazor re-render. Wait briefly for the DOM to stabilise before
-            // attempting button clicks — clicks during a re-render can land on detached nodes.
-            await _page.WaitForTimeoutAsync(1000);
-        }
-        catch (TimeoutException)
-        {
-            // Terminal run — no hub subscription card. Wait for data-initialized='true' on the
-            // run-page root, which is set by RunPage's OnParametersSetAsync after _loading = false.
-            // This signals that the Blazor Server circuit has connected and rendered at least one
-            // interactive cycle, making event handlers live. Falls back to a fixed 8 s wait on
-            // slow CI runners if the attribute never appears (e.g. error page, no data-testid).
-            try
-            {
-                await _page.WaitForSelectorAsync(
-                    "[data-testid='run-page'][data-initialized='true']",
-                    new() { Timeout = 12_000 });
+        await _page.WaitForSelectorAsync(
+            "[data-testid='run-page'][data-initialized='true']",
+            new() { Timeout = 15_000 });
+        await _page.WaitForFunctionAsync(
+            """
+            () => {
+                const live = document.querySelector('[data-hub-subscribed]');
+                return !live || live.getAttribute('data-hub-subscribed') === 'true';
             }
-            catch (TimeoutException)
-            {
-                // Last-resort fixed wait for CI runners where the attribute signal is unavailable.
-                await _page.WaitForTimeoutAsync(8_000);
-            }
-        }
+            """,
+            null,
+            new() { Timeout = 15_000 });
+        // The server answers a subscription with a RunStateSnapshot, which renders the page again. A click during that
+        // render can land on a detached node.
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>The whole-page text, for asserting the issue identifier / title is shown.</summary>

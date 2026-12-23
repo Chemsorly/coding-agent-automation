@@ -14,6 +14,20 @@ public partial class QualityGateExecutor
     /// <summary>Consecutive empty fix-agent answers (exit 0, no tokens, no output) before the retry loop is aborted.</summary>
     private const int MaxConsecutiveSessionRestarts = 3;
 
+    /// <summary>Fix rounds in a row that changed neither the commit nor a file before the retry loop is ended.</summary>
+    private const int MaxConsecutiveUnchangedFixes = 2;
+
+    private const string UnchangedFixesFailureReason =
+        "Quality gates still fail and the fix agent changed nothing twice in a row; draft PR created.";
+
+    /// <summary>What the fix rounds of one retry loop did in a row. Every loop starts with a new instance.</summary>
+    private sealed class FixRoundCounters
+    {
+        public int TransientRetries { get; set; }
+        public int SessionRestarts { get; set; }
+        public int UnchangedFixes { get; set; }
+    }
+
     private const int MaxCiRerunsPerLoop = 2;
 
     internal sealed class CiRerunState
@@ -365,9 +379,9 @@ public partial class QualityGateExecutor
         }
         else
         {
-            _logger.Warning("Pipeline {RunId} max retries ({MaxRetries}) {LogContext}, finalizing as draft PR",
-                run.RunId, config.MaxRetries, logContext);
-            callbacks.EmitOutputLine($"⚠️ Quality gates failed after {config.MaxRetries} retries, leaving PR as draft");
+            _logger.Warning("Pipeline {RunId} retry loop ended after {RetryCount} of {MaxRetries} retries ({LogContext}), finalizing as draft PR",
+                run.RunId, run.RetryCount, config.MaxRetries, logContext);
+            callbacks.EmitOutputLine($"⚠️ Quality gates failed after {run.RetryCount} retries, leaving PR as draft");
         }
 
         var errorSummary = BuildQualityGateErrorSummary(report);
@@ -514,8 +528,7 @@ public partial class QualityGateExecutor
         var callbacks = context.Callbacks;
         var report = initialReport;
 
-        var consecutiveTransientRetries = 0;
-        var consecutiveSessionRestarts = 0;
+        var fixRounds = new FixRoundCounters();
         var endedByProviderFailure = false;
 
         var attemptFailures = new List<string>();
@@ -583,20 +596,8 @@ public partial class QualityGateExecutor
             callbacks.NotifyChange();
 
             // Run the fix agent and classify the result; extracted to reduce cognitive complexity.
-            // RetryDecision carries the control-flow intent and updated counters.
-            var before = await TryFingerprintAsync(context, ct);
-            var decision = await RunFixAgentIterationAsync(
-                context, fixPrompt, retryAgentDescription, pendingAttemptNum, consecutiveTransientRetries, ct);
-            var after = await TryFingerprintAsync(context, ct);
-            BrainEvidenceRecorder.RecordFixFingerprints(run, before, after);
-            consecutiveTransientRetries = decision.ConsecutiveTransientRetries;
-            consecutiveSessionRestarts = decision.IsSessionRestart ? consecutiveSessionRestarts + 1 : 0;
-            if (HasHitEmptyAnswerCap(run, callbacks, consecutiveSessionRestarts))
-            {
-                endedByProviderFailure = true;
-                break;
-            }
-
+            // RetryDecision carries the control-flow intent; fixRounds carries the counters to the next round.
+            var decision = await RunFixRoundAsync(context, fixPrompt, retryAgentDescription, pendingAttemptNum, fixRounds, ct);
             if (decision.ShouldContinue) continue;
             if (decision.ShouldBreak)
             {
@@ -623,6 +624,41 @@ public partial class QualityGateExecutor
         return (report, endedByProviderFailure);
     }
 
+    /// <summary>
+    /// Runs the fix agent once, records what it changed and applies the caps on rounds in a row. The returned decision
+    /// ends the loop after <see cref="MaxConsecutiveSessionRestarts"/> empty answers or
+    /// <see cref="MaxConsecutiveUnchangedFixes"/> rounds without a change. A transient or empty answer neither counts as
+    /// an unchanged round nor resets the count.
+    /// </summary>
+    private async Task<RetryDecision> RunFixRoundAsync(
+        QualityGateContext context,
+        string fixPrompt,
+        string retryAgentDescription,
+        int pendingAttemptNum,
+        FixRoundCounters counters,
+        CancellationToken ct)
+    {
+        var run = context.Run;
+        var before = await TryCaptureTreeStateAsync(context, ct);
+        var decision = await RunFixAgentIterationAsync(
+            context, fixPrompt, retryAgentDescription, pendingAttemptNum, counters.TransientRetries, ct);
+        var after = await TryCaptureTreeStateAsync(context, ct);
+        BrainEvidenceRecorder.RecordFixFingerprints(run, before?.Files, after?.Files);
+
+        counters.TransientRetries = decision.ConsecutiveTransientRetries;
+        counters.SessionRestarts = decision.IsSessionRestart ? counters.SessionRestarts + 1 : 0;
+        if (HasHitEmptyAnswerCap(run, context.Callbacks, counters.SessionRestarts))
+            return decision with { ShouldBreak = true, ShouldContinue = false, EndedByProviderFailure = true };
+
+        if (decision.ShouldContinue || decision.ShouldBreak)
+            return decision;
+
+        counters.UnchangedFixes = IsSameTreeState(before, after) ? counters.UnchangedFixes + 1 : 0;
+        return HasHitUnchangedFixCap(run, context.Callbacks, counters.UnchangedFixes)
+            ? decision with { ShouldBreak = true }
+            : decision;
+    }
+
     private bool HasHitEmptyAnswerCap(PipelineRun run, IPipelineCallbacks callbacks, int consecutiveSessionRestarts)
     {
         if (consecutiveSessionRestarts < MaxConsecutiveSessionRestarts)
@@ -632,6 +668,19 @@ public partial class QualityGateExecutor
             "Pipeline {RunId} retry {RetryCount}: the fix agent returned {Count} empty answers in a row, breaking retry loop",
             run.RunId, run.RetryCount, consecutiveSessionRestarts);
         callbacks.EmitOutputLine($"❌ The fix agent returned {consecutiveSessionRestarts} empty answers in a row — stopping the retries");
+        return true;
+    }
+
+    private bool HasHitUnchangedFixCap(PipelineRun run, IPipelineCallbacks callbacks, int consecutiveUnchangedFixes)
+    {
+        if (consecutiveUnchangedFixes < MaxConsecutiveUnchangedFixes)
+            return false;
+
+        _logger.Warning(
+            "Pipeline {RunId} retry {RetryCount}: the fix agent changed nothing {Count} times in a row, breaking retry loop",
+            run.RunId, run.RetryCount, consecutiveUnchangedFixes);
+        callbacks.EmitOutputLine("⏹️ The fix agent changed nothing twice in a row — stopping the retries");
+        run.FailureReason = UnchangedFixesFailureReason;
         return true;
     }
 
@@ -668,7 +717,7 @@ public partial class QualityGateExecutor
     /// </summary>
     private async Task<TreeState?> TryCaptureTreeStateAsync(QualityGateContext context, CancellationToken ct)
     {
-        var head = await _ciPollingCoordinator.TryReadHeadShaAsync(context, "could not read HEAD to detect cleanup changes", ct);
+        var head = await _ciPollingCoordinator.TryReadHeadShaAsync(context, "could not read HEAD to detect changes", ct);
         var files = await TryFingerprintAsync(context, ct);
         return head is null || files is null ? null : new TreeState(head, files);
     }
@@ -825,7 +874,7 @@ public partial class QualityGateExecutor
     /// Handles a <see cref="RetryOutcome.RestartSession"/> iteration. Clears
     /// <c>run.CodegenSessionId</c> and continues the loop without running QG validation.
     /// Does not consume a retry-budget slot (<c>RetryCountDelta: 0</c>).
-    /// Consecutive empty answers are capped by <see cref="MaxConsecutiveSessionRestarts"/> in <see cref="RunRetryLoopAsync"/>.
+    /// Consecutive empty answers are capped by <see cref="MaxConsecutiveSessionRestarts"/> in <see cref="RunFixRoundAsync"/>.
     /// </summary>
     private Task<RetryDecision> HandleSessionRestartAsync(PipelineRun run, int consecutiveTransientRetries)
     {

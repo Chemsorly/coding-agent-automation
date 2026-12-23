@@ -680,8 +680,10 @@ public class DispatchInfrastructure
         // ── Step 4.5: Commit-count staleness (1F-001) ──
         if (!forceRefresh && issueContext.ExistingAnalysis is not null && config.AnalysisCommitThreshold > 0)
         {
+            // rawConfigs, not providerConfigs: the exchanged configs have no App private key, and this check creates a
+            // provider in this process.
             (forceRefresh, stalenessSignal) = await CheckCommitCountStalenessAsync(
-                issueContext, repoProviderId, providerConfigs, config.AnalysisCommitThreshold, request.Logger, ct);
+                issueContext, repoProviderId, rawConfigs, config.AnalysisCommitThreshold, request.Logger, ct);
         }
 
         return (resolvedQgcs, resolvedReviewerConfigs, issueContext, providerConfigs, config,

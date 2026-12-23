@@ -42,7 +42,7 @@ Dispatches an agent to review the brain knowledge repository. Several repositori
 
 It runs the brain review (see [Brain consolidation v2 review prompt](#brain-consolidation-v2-review-prompt)): the agent reads `.agent/brain-review-input.md`, which lists the recent inbox files and the current skill files, promotes causes that recur across runs or repositories into the skill files (`projects/<repository>/SKILL.md`, `technology/<label>/SKILL.md`, `general/SKILL.md`), and writes `.agent/brain-review-summary.json`.
 
-After the agent produces changes, an **adversarial review** pass evaluates the diff summary (`.agent/brain-consolidation-diff.md`). The discriminator checks for incorrectly removed entries, bad merges, contradictions, and inaccurate factual updates. If CRITICAL or WARNING findings are found, a refinement pass revises the skill files.
+After the agent produces changes, an **adversarial review** pass evaluates the diff summary (`.agent/brain-consolidation-diff.md`). The reviewer checks that an inbox file or a pending entry backs every promoted line and every added issue reference, that the promotion rules are met, that technology and general lines name no repository, URL or file path, and that no line was removed without a reason. If CRITICAL or WARNING findings are found, a refinement pass revises the skill files.
 
 Changes are committed and pushed to the brain's base branch automatically. Git history provides rollback. Runs of the other repositories keep pushing their lessons to the brain while a consolidation works on its clone. When the push is rejected because the brain moved on, the consolidation is merged on top of it: the consolidated files are kept, and the lines the other runs added to them are appended, so nothing they learned is lost. A file the consolidation deleted comes back with only those lines. The next consolidation folds them in. The push is tried up to `BrainPushMaxRetries` times (default 3), like the runs' own brain pushes; no force push is used.
 
@@ -103,7 +103,7 @@ The Scheduler checks every 15 minutes whether any consolidation type has crossed
 
 | Type | Counter (since last successful run of the same scope) | Scope | Setting (0 = off) |
 |---|---|---|---|
-| Brain consolidation | Runs that pushed lessons to the brain (`BrainUpdatesPushed` and `BrainProviderConfigId` = the brain) | Per brain | `AutoBrainConsolidationAfterRuns` |
+| Brain consolidation | Runs that pushed an inbox file to the brain (`BrainUpdatesPushed` and `BrainInboxFile` are set, and `BrainProviderConfigId` = the brain). A run whose push failed does not count | Per brain | `AutoBrainConsolidationAfterRuns` |
 | Refactoring scan | Closed issues of the template's tracker that the scan did not create | Per template | `AutoRefactoringScanAfterClosedIssues` |
 
 **Anti-churn rules for the refactoring scan:**

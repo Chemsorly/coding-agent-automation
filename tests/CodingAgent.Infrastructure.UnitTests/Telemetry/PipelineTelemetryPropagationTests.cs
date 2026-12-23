@@ -141,4 +141,34 @@ public class PipelineTelemetryPropagationTests : IDisposable
         result.Should().MatchRegex(@"^00-[0-9a-f]{32}-[0-9a-f]{16}-0[0-3]$",
             "traceparent must conform to the W3C spec");
     }
+
+    // ── ResolveRunParent ─────────────────────────────────────────────────────
+
+    [Fact]
+    public void ResolveRunParent_WithAnActiveSpan_ReturnsDefault()
+    {
+        using var active = PipelineTelemetry.ActivitySource.StartActivity("Test.ActiveSpan");
+        active.Should().NotBeNull("a listener is registered");
+
+        var result = PipelineTelemetry.ResolveRunParent(new Dictionary<string, string>
+        {
+            ["traceparent"] = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+        });
+
+        result.Should().Be(default(ActivityContext));
+    }
+
+    [Fact]
+    public void ResolveRunParent_WithoutAnActiveSpan_ReturnsTheStoredContext()
+    {
+        Activity.Current.Should().BeNull("this test must run without an active activity");
+
+        var result = PipelineTelemetry.ResolveRunParent(new Dictionary<string, string>
+        {
+            ["traceparent"] = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
+        });
+
+        result.TraceId.ToHexString().Should().Be("0af7651916cd43dd8448eb211c80319c");
+        result.SpanId.ToHexString().Should().Be("b7ad6b7169203331");
+    }
 }

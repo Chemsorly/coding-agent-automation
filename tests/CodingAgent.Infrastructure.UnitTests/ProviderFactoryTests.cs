@@ -179,4 +179,48 @@ public class ProviderFactoryTests
         act.Should().Throw<NotSupportedException>()
             .WithMessage("*Agent providers are created inside agent pods*");
     }
+
+    // --- GitHub App auth service cache ---
+
+    private static ProviderConfig GitHubApp(string privateKeyBase64, string apiUrl = "https://api.github.com") => new()
+    {
+        Kind = ProviderKind.Issue,
+        ProviderType = "GitHub",
+        DisplayName = "GitHub App",
+        Settings = new Dictionary<string, string>
+        {
+            [ProviderSettingKeys.ApiUrl] = apiUrl,
+            [ProviderSettingKeys.ClientId] = "Iv1.testclientidreplaced",
+            [ProviderSettingKeys.InstallationId] = "24680",
+            [ProviderSettingKeys.PrivateKeyBase64] = privateKeyBase64
+        }
+    };
+
+    [Fact]
+    public void GetOrCreateAuthService_ReplacedPrivateKey_ReturnsANewService()
+    {
+        var factory = new ProviderFactory(new Mock<IPipelineConfigStore>().Object);
+
+        var oldKey = GitHubApp(GenerateValidPrivateKeyBase64());
+        var newKey = GitHubApp(GenerateValidPrivateKeyBase64());
+
+        var oldService = factory.GetOrCreateAuthService(oldKey);
+        var newService = factory.GetOrCreateAuthService(newKey);
+
+        newService.Should().NotBeSameAs(oldService);
+        factory.GetOrCreateAuthService(oldKey).Should().BeSameAs(oldService);
+    }
+
+    [Fact]
+    public void GetOrCreateAuthService_ChangedApiUrl_ReturnsANewService()
+    {
+        var factory = new ProviderFactory(new Mock<IPipelineConfigStore>().Object);
+        var privateKey = GenerateValidPrivateKeyBase64();
+
+        var publicService = factory.GetOrCreateAuthService(GitHubApp(privateKey));
+        var enterpriseService = factory.GetOrCreateAuthService(
+            GitHubApp(privateKey, "https://github.example.com/api/v3"));
+
+        enterpriseService.Should().NotBeSameAs(publicService);
+    }
 }
