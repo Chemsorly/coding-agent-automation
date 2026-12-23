@@ -63,16 +63,15 @@ spec:
           annotations:
             summary: "Dispatcher keeps deferring work: no job template matches an agent selector. Check the agent profile's job template in Settings → Agents → Profiles, Settings → Agents → Routing and the {{ include "coding-agent-automation.fullname" . }}-job-templates ConfigMap."
             description: >-
-              Work items stay Pending because the dispatcher finds no job template for their agent selector,
-              the job template of the agent profile they were routed to.
-              The API logs "DispatchPendingWorkItem: no job template for selector <selector>" with the selector.
-              Add a jobTemplates[] entry for it in values.yaml and redeploy. Pointing the agent profile at an
-              existing job template, or routing the work to another profile, helps only work created afterwards:
-              cancel the waiting items and queue them again.
+              Work items stay Pending because the agent profile their route names uses a job template that the Helm
+              values do not define. The Waiting column on the Work page names the job template and the profile.
+              Add a jobTemplates[] entry for it in values.yaml and redeploy, point the agent profile at an existing
+              job template, or route the work to another profile. Waiting work picks up the change at its next
+              dispatch.
 
-        # Alert when web DB is unreachable
-        # Uses the app-exported readiness state. When DatabaseReadinessMonitor detects
-        # DB is down, /readyz goes 503 and the kube-state-metrics probe reports unhealthy.
+        # Alert when the web pod is Running but not Ready.
+        # The web host has no database: its /readyz answers 503 only while the pod drains at shutdown, so a pod that
+        # stays not Ready does not answer its probes. The alert keeps its old name for existing routes and silences.
         - alert: WebDatabaseUnreachable
           expr: |
             kube_pod_status_ready{pod=~".*-web-.*", condition="true"} == 0
@@ -82,8 +81,8 @@ spec:
           labels:
             severity: critical
           annotations:
-            summary: "Web not ready (likely database unreachable)"
-            description: "Web pod is Running but not Ready for over 2 minutes. Check database connectivity."
+            summary: "Web not ready"
+            description: "Web pod is Running but not Ready for over 2 minutes. The web host does not use the database: check the pod's logs and its probe events."
 
         # Alert when too many work items are failing (failed or timed out).
         # Metric: pipeline_run_outcomes_total, recorded once per terminal transition.
@@ -128,7 +127,7 @@ spec:
             summary: "Dispatch service stalled"
             description: "Dispatcher has not polled for pending work items in over 2 minutes."
 
-        # Alert when the dispatcher metric is entirely absent (Scheduler dead or not scraping).
+        # Alert when the dispatcher metric is entirely absent (Scheduler dead or not exporting).
         # Complements DispatcherStalled: a dead process stops exporting the series entirely,
         # so time()-based staleness detection resolves after ~5 min. This rule fires instead.
         # Scoped to .Release.Namespace to prevent a live Scheduler in another namespace
@@ -142,12 +141,12 @@ spec:
             severity: critical
           annotations:
             summary: "Dispatcher metric absent — Scheduler may be down"
-            description: "workdistribution_dispatcher_last_poll_epoch_seconds has not been scraped for 2 minutes in namespace {{ .Release.Namespace }}. The Scheduler may be crashed or not running."
+            description: "workdistribution_dispatcher_last_poll_epoch_seconds has not been received for 2 minutes in namespace {{ .Release.Namespace }}. The Scheduler may be crashed or not running."
 
 {{- if .Values.jobController.enabled }}
         # Alert when the Job Controller pod is Running but not Ready.
-        # Most likely cause: leader election lease not yet acquired (e.g. slow K8s API,
-        # or a previous leader holding the lease). No dispatch occurs while not Ready.
+        # /readyz answers 200 on every replica, leader or not, so a pod that stays not Ready does not answer its
+        # probes; it says nothing about leader election. The alert keeps its old name for existing routes and silences.
         - alert: JobControllerLeaderNotAcquired
           expr: |
             kube_pod_status_ready{pod=~".*jobcontroller.*", condition="true"} == 0
@@ -157,36 +156,14 @@ spec:
           labels:
             severity: critical
           annotations:
-            summary: "Job Controller not ready (leader election may have stalled)"
-            description: "Job controller pod is Running but not Ready for over 2 minutes. No dispatch is occurring."
+            summary: "Job Controller not ready"
+            description: "Job Controller pod is Running but not Ready for over 2 minutes. Dispatch goes on without it. Unless another replica leads, agent Jobs that time out or end without reporting a result are not recorded, and orphaned Jobs are not removed. Check the pod's logs and its probe events."
 {{- end }}
-
-        # Alert when a label-swap remove phase exhausts all retries.
-        # Indicates a dual-label state (issue carries both new and old agent:* labels).
-        # Dispatcher and housekeeping skip such issues — manual intervention required.
-        # Metric: label_swap_remove_exhausted_total (counter, tagged by label and identifier).
-        # TODO: This alert uses increase(...[10m]) > 0 with for: 0m, which causes it to auto-resolve
-        # after the 10-minute window passes even if the dual-label state has not been remediated.
-        # An operator cleaning up a stuck issue may see the alert self-clear while still working.
-        # Consider raising `for:` (e.g. 1m) to absorb evaluation jitter, or tracking the raw counter
-        # delta differently so the alert persists until the issue is actually resolved.
-        - alert: LabelSwapRemoveExhausted
-          expr: |
-            increase(label_swap_remove_exhausted_total[10m]) > 0
-          for: 0m
-          labels:
-            severity: warning
-          annotations:
-            summary: "Label swap remove-phase retry exhaustion detected"
-            description: >-
-              AgentLabelOperations.SwapAsync failed to remove an old agent:* label after 3 attempts
-              for label {{ "{{ $labels.label }}" }} on issue {{ "{{ $labels.identifier }}" }}.
-              The issue is now in a dual-label state and requires manual cleanup.
 
 {{- if .Values.api.enabled }}
         # Alert when the API pod is Running but not Ready.
-        # Separate from WebDatabaseUnreachable — the API's most likely cause during
-        # upgrades is pending migrations (Req 9.5b), which is expected and self-resolving.
+        # Its /readyz answers 503 during shutdown drain, while the database is unreachable and while a configured
+        # Redis backplane is disconnected.
         - alert: PipelineApiNotReady
           expr: |
             kube_pod_status_ready{pod=~".*-api-.*", condition="true"} == 0
@@ -197,6 +174,6 @@ spec:
             severity: critical
           annotations:
             summary: "Pipeline API not ready"
-            description: "API pod is Running but not Ready for over 2 minutes. Check database connectivity and pending migrations (Req 9.5b — expected during upgrades, self-resolving)."
+            description: "API pod is Running but not Ready for over 2 minutes. Check database connectivity, the Redis connection and pending migrations (expected during upgrades, self-resolving)."
 {{- end }}
 {{- end }}

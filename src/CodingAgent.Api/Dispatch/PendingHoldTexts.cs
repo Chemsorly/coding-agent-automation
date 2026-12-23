@@ -7,7 +7,11 @@ using CodingAgent.Pipeline.Services;
 namespace CodingAgent.Api.Dispatch;
 
 /// <summary>What the Work page's pending query derives hold texts from (spec 056 DD7).</summary>
-internal sealed record PendingHoldSources(AgentCapacityReader Capacity, CredentialPauseStore Pauses);
+/// <param name="Capacity">The running agents and their limits.</param>
+/// <param name="Pauses">The paused credentials.</param>
+/// <param name="QueueLabels">Not a text source: keeps the page in the order the Scheduler fetches.</param>
+internal sealed record PendingHoldSources(
+    AgentCapacityReader Capacity, CredentialPauseStore Pauses, QueueLabelGuard? QueueLabels = null);
 
 /// <summary>
 /// Spec 056 DD7 (S5): the Scheduler's loop never sends some items in a cycle (behind the global limit, a stopped
