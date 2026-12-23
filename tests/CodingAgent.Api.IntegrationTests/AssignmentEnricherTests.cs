@@ -900,6 +900,113 @@ public sealed class AssignmentEnricherTests
         setup.Infra.CapturedRequest!.AdditionalRepoProviderIds.Should().BeNull("a repo epic clones no other repository");
     }
 
+    // ── Feedback category labels of earlier runs ──────────────────────────────────
+
+    [Fact]
+    public async Task EnrichAsync_ImplementationTask_SendsTheFeedbackLabelsOfTheProject()
+    {
+        var project = MakeProject();
+        var history = new Mock<IPipelineRunHistoryService>();
+        history
+            .Setup(h => h.GetRunHistoryAsync(
+                It.Is<RunHistoryQuery>(q => q.ProjectId == project.Id), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary>
+            {
+                Items =
+                [
+                    new PipelineRunSummary
+                    {
+                        RunId = "earlier-run",
+                        IssueIdentifier = "owner/repo#1",
+                        IssueTitle = "Earlier issue",
+                        FinalStep = PipelineStep.Completed,
+                        Feedback = new RunFeedback
+                        {
+                            Outcome = FeedbackOutcome.Success,
+                            CollectedAtUtc = DateTime.UtcNow,
+                            Harness = new HarnessFeedback { Category = "missing file context" },
+                            Issue = new IssueFeedback { Category = "unclear criteria" },
+                        },
+                    },
+                ],
+                Page = 1,
+                PageSize = 50,
+                HasMore = false,
+            });
+        var identity = MakeIdentity() with { ProjectId = Guid.Parse(project.Id) };
+        var enricher = new Setup { RunHistory = history.Object }.Build();
+
+        var result = Enriched(await enricher.EnrichAsync(identity, project, CancellationToken.None));
+
+        result.PreviousFeedbackCategories.Should().NotBeNull();
+        result.PreviousFeedbackCategories!.Harness.Should().Equal("missing file context");
+        result.PreviousFeedbackCategories.Issue.Should().Equal("unclear criteria");
+    }
+
+    [Fact]
+    public async Task EnrichAsync_ImplementationTaskWithoutProject_ReadsNoFeedbackLabels()
+    {
+        var history = new Mock<IPipelineRunHistoryService>();
+        var identity = MakeIdentity() with { ProjectId = null };
+        var enricher = new Setup { RunHistory = history.Object }.Build();
+
+        var result = Enriched(await enricher.EnrichAsync(identity, MakeProject(), CancellationToken.None));
+
+        result.PreviousFeedbackCategories.Should().BeNull();
+        history.Invocations.Should().BeEmpty("labels must not cross projects, so a run without a project reads none");
+    }
+
+    [Fact]
+    public async Task EnrichAsync_ReviewTask_ReadsNoFeedbackLabels()
+    {
+        var project = MakeProject();
+        var history = new Mock<IPipelineRunHistoryService>();
+        var identity = MakeIdentity() with { TaskType = WorkItemTaskType.Review, ProjectId = Guid.Parse(project.Id) };
+        var enricher = new Setup { RunHistory = history.Object }.Build();
+
+        var result = Enriched(await enricher.EnrichAsync(identity, project, CancellationToken.None));
+
+        result.PreviousFeedbackCategories.Should().BeNull();
+        history.Invocations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EnrichAsync_ImplementationTask_FeedbackHistoryFails_StillEnriches()
+    {
+        var project = MakeProject();
+        var history = new Mock<IPipelineRunHistoryService>();
+        history
+            .Setup(h => h.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("database timeout"));
+        var logger = new Mock<Serilog.ILogger>();
+        var identity = MakeIdentity() with { ProjectId = Guid.Parse(project.Id) };
+        var enricher = new Setup { RunHistory = history.Object, Logger = logger.Object }.Build();
+
+        var result = Enriched(await enricher.EnrichAsync(identity, project, CancellationToken.None));
+
+        result.PreviousFeedbackCategories.Should().BeNull();
+        history.Verify(h => h.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()), Times.Once);
+        logger.Verify(
+            l => l.Warning(It.Is<Exception>(e => e is TimeoutException), It.IsAny<string>(), project.Id, identity.IssueIdentifier),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task EnrichAsync_ImplementationTask_FeedbackHistoryCancelled_Propagates()
+    {
+        var project = MakeProject();
+        var history = new Mock<IPipelineRunHistoryService>();
+        history
+            .Setup(h => h.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+        var identity = MakeIdentity() with { ProjectId = Guid.Parse(project.Id) };
+        var enricher = new Setup { RunHistory = history.Object }.Build();
+
+        var act = () => enricher.EnrichAsync(identity, project, CancellationToken.None);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     // ── PrepareDispatchCoreAsync returns null ─────────────────────────────────────
 
     [Fact]

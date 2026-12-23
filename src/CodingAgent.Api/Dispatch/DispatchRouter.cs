@@ -40,6 +40,7 @@ public enum DispatchRouteStatus
 /// <param name="HoldText">The hold text; set for <see cref="DispatchRouteStatus.Held"/>.</param>
 /// <param name="FallbackCredential">Spec 061: the other route's first credential: the fallback's when the item stays on its main route (routed or
 /// held), the main route's when it is routed to its fallback; null when the row has no usable fallback.</param>
+/// <param name="Request">The item's stored request; set for <see cref="DispatchRouteStatus.Routed"/>.</param>
 public sealed record DispatchRouteOutcome(
     DispatchRouteStatus Status,
     string? TemplateKey = null,
@@ -47,7 +48,8 @@ public sealed record DispatchRouteOutcome(
     JobTemplate? Template = null,
     string? HoldReason = null,
     string? HoldText = null,
-    string? FallbackCredential = null);
+    string? FallbackCredential = null,
+    JobDistributionRequest? Request = null);
 
 /// <summary>
 /// Spec 056 DD2, DD12 (replaces spec 053's creation-time router and its D7): routes a Pending work item when it is
@@ -106,7 +108,7 @@ public sealed class DispatchRouter( // NOSONAR S107 — a DI singleton; each dep
             if (resolution.Snapshot is not null)
                 newFallback = PinRoute(entity, request, resolution);
             TagFallback(resolution);
-            outcome = resolution.Outcome;
+            outcome = resolution.Outcome with { Request = request };
             // A hold text can carry configured names (a job template key, a profile name): no raw line breaks.
             if (outcome.HoldText is { } text)
                 outcome = outcome with { HoldText = LogSanitizer.SanitizeForLog(text) };
@@ -147,6 +149,26 @@ public sealed class DispatchRouter( // NOSONAR S107 — a DI singleton; each dep
         return resolution.Outcome.Status == DispatchRouteStatus.Held
             ? LogSanitizer.SanitizeForLog(resolution.Outcome.HoldText)
             : null;
+    }
+
+    /// <summary>
+    /// Sets the run's start to now. The run exists since its item was queued, so without this its duration contains the
+    /// wait in the queue. Called directly before the agent Job is created: no agent writes to the run yet. A failure is
+    /// logged and never stops the dispatch.
+    /// </summary>
+    public void MarkRunStarted(Guid id)
+    {
+        try
+        {
+            if (runs.GetRun(new RunId(id.ToString())) is not { } run)
+                return;
+            run.ResetStartedAt(time.GetUtcNow());
+            runs.ReplaceRun(run);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Could not set the start time of run {RunId}: its duration will contain the wait in the queue", id);
+        }
     }
 
     /// <summary>The result of resolving a request: the outcome, and the chosen route to pin when one resolved.</summary>

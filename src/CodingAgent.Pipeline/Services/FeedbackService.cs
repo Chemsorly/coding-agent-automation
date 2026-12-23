@@ -94,7 +94,10 @@ public sealed class FeedbackService
 
         try
         {
-            var categories = await LoadPreviousCategoriesAsync(request.HistoryService, ct).ConfigureAwait(false);
+            // The agent has no run history: the API sends the labels with the assignment.
+            var categories = run.PreviousFeedbackCategories is { } labels
+                ? (labels.Harness, labels.Issue)
+                : await LoadPreviousCategoriesAsync(request.HistoryService, ct).ConfigureAwait(false);
             var feedbackPrompt = promptFactory(categories);
 
             // Create a timeout-linked CTS as defence in depth for providers that do not handle

@@ -35,7 +35,7 @@ public sealed class NotificationDeliveryStatusStore(IDbContextFactory<PipelineDb
 
     /// <summary>
     /// The value in <paramref name="json"/>; null for null or blank input. Does NOT catch <see cref="JsonException"/>:
-    /// the two call sites below wrap it in try/catch (JsonException).
+    /// this class reads through <see cref="DeserializeOrNull"/>.
     /// </summary>
     public static StoredValue? Deserialize(string? json) =>
         string.IsNullOrWhiteSpace(json)
@@ -46,47 +46,60 @@ public sealed class NotificationDeliveryStatusStore(IDbContextFactory<PipelineDb
     public async Task UpsertAsync(NotificationDeliveryResult result, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(result);
-        var key = StorageKeyOf(result.Key);
-
-        for (var attempt = 1; ; attempt++)
+        try
         {
-            await using var db = await dbFactory.CreateDbContextAsync(ct);
-            try
-            {
-                var row = await db.KeyValueStore.FirstOrDefaultAsync(kv => kv.Key == key, ct);
-                StoredValue? previous;
-                try
-                {
-                    previous = row is null ? null : Deserialize(row.Value);
-                }
-                catch (JsonException)
-                {
-                    // An unreadable entry is overwritten.
-                    previous = null;
-                }
+            await WriteAsync(result, ct);
+        }
+        catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException || PostgresErrorClassifier.IsUniqueViolation(ex))
+        {
+            // Another replica wrote the same key at the same moment; retry once with a fresh context.
+            await WriteAsync(result, ct);
+        }
+    }
 
-                var attemptedAt = result.AttemptedAt.ToUniversalTime();
-                var value = new StoredValue(
-                    attemptedAt,
-                    result.Outcome,
-                    result.StatusCode,
-                    result.Error is null ? null : NotificationTemplateRenderer.Cut(result.Error, MaxErrorLength),
-                    result.Outcome == NotificationOutcomes.Delivered ? attemptedAt : previous?.LastDeliveredAt);
-                var json = Serialize(value);
+    private async Task WriteAsync(NotificationDeliveryResult result, CancellationToken ct)
+    {
+        var key = StorageKeyOf(result.Key);
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var row = await db.KeyValueStore.FirstOrDefaultAsync(kv => kv.Key == key, ct);
 
-                if (row is null)
-                    db.KeyValueStore.Add(new KeyValueEntity { Key = key, Value = json });
-                else
-                    row.Value = json;
+        var attemptedAt = result.AttemptedAt.ToUniversalTime();
+        // An unreadable entry is overwritten.
+        // NOTE [WARNING]: tests/CodingAgent.Api.IntegrationTests/Notifications/NotificationDeliveryStatusStoreTests.cs:118
+        // — UpsertAsync_UnreadableStoredValue_IsOverwritten upserts Delivered, and WriteAsync now reads the stored
+        // value only for other outcomes, so the test no longer covers the unreadable-entry read on the write path:
+        // replacing DeserializeOrNull(row?.Value) with Deserialize(row?.Value) there (a "{not json" row plus a Failed
+        // result would then throw JsonException) leaves all 204 Notifications integration tests green; the fix is a
+        // Failed-outcome case, but the issue forbids test changes, so record it in the PR description or a follow-up
+        // instead of editing tests here.
+        var lastDeliveredAt = result.Outcome == NotificationOutcomes.Delivered
+            ? attemptedAt
+            : DeserializeOrNull(row?.Value)?.LastDeliveredAt;
+        var json = Serialize(new StoredValue(
+            attemptedAt,
+            result.Outcome,
+            result.StatusCode,
+            result.Error is null ? null : NotificationTemplateRenderer.Cut(result.Error, MaxErrorLength),
+            lastDeliveredAt));
 
-                await db.SaveChangesAsync(ct);
-                return;
-            }
-            catch (DbUpdateException ex) when (attempt == 1 && (ex is DbUpdateConcurrencyException || PostgresErrorClassifier.IsUniqueViolation(ex)))
-            {
-                // Another replica wrote the same key at the same moment; retry with a fresh context.
-                continue;
-            }
+        if (row is null)
+            db.KeyValueStore.Add(new KeyValueEntity { Key = key, Value = json });
+        else
+            row.Value = json;
+
+        await db.SaveChangesAsync(ct);
+    }
+
+    /// <summary>The value in <paramref name="json"/>; null when it is blank or unreadable.</summary>
+    private static StoredValue? DeserializeOrNull(string? json)
+    {
+        try
+        {
+            return Deserialize(json);
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 
@@ -106,18 +119,8 @@ public sealed class NotificationDeliveryStatusStore(IDbContextFactory<PipelineDb
         var records = new List<NotificationDeliveryRecord>(rows.Count);
         foreach (var row in rows)
         {
-            StoredValue? value;
-            try
-            {
-                value = Deserialize(row.Value);
-            }
-            catch (JsonException)
-            {
-                // An unreadable row is left out.
-                continue;
-            }
-
-            if (value is null)
+            // A blank or unreadable row is left out.
+            if (DeserializeOrNull(row.Value) is not { } value)
                 continue;
 
             records.Add(new NotificationDeliveryRecord(

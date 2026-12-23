@@ -132,6 +132,22 @@ public class CockpitLayoutComponentTests : BunitContext
     }
 
     [Fact]
+    public async Task AttentionBadge_WithOneItem_UsesTheSingular()
+    {
+        var cut = Render<CockpitLayout>();
+        cut.WaitForAssertion(() => cut.Find("[data-testid=topbar-attention-badge]"));
+
+        await cut.InvokeAsync(() => _state.SetAttentionCount(1));
+
+        cut.WaitForAssertion(() =>
+        {
+            var badge = cut.Find("[data-testid=topbar-attention-badge]");
+            badge.TextContent.Trim().Should().Be("1 needs attention");
+            badge.GetAttribute("aria-label").Should().Be("1 needs attention");
+        });
+    }
+
+    [Fact]
     public void AttentionBadge_WithZeroCount_KeepsTheAttentionWordVisible()
     {
         var cut = Render<CockpitLayout>();

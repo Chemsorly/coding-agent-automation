@@ -72,8 +72,8 @@ public class ReviewSnapshotCoverageTests : IDisposable
         result.Should().BeNull();
         logger.Verify(
             l => l.Warning(
-                It.Is<string>(m => m.Contains("Pipeline review snapshot failed")),
-                It.IsAny<string>()),
+                It.IsAny<InvalidOperationException>(),
+                It.Is<string>(m => m.Contains("Pipeline review snapshot failed"))),
             Times.Once);
         File.Exists(Path.Combine(_workspacePath, AgentWorkspacePaths.ReviewSnapshotIndexPath)).Should().BeFalse();
     }
@@ -89,8 +89,30 @@ public class ReviewSnapshotCoverageTests : IDisposable
         result.Should().BeNull();
         logger.Verify(
             l => l.Warning(
-                It.Is<string>(m => m.Contains("Pipeline review snapshot failed")),
-                It.IsAny<string>()),
+                It.IsAny<InvalidOperationException>(),
+                It.Is<string>(m => m.Contains("Pipeline review snapshot failed"))),
+            Times.Once);
+        File.Exists(Path.Combine(_workspacePath, AgentWorkspacePaths.ReviewSnapshotIndexPath)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task CaptureAsync_WhenGitAddFails_ReturnsNullAndLogsTheCause()
+    {
+        await ReviewSnapshotTestGit.InitGitRepoAsync(_workspacePath);
+        await File.WriteAllTextAsync(Path.Combine(_workspacePath, "base.txt"), "modified\n");
+        // git add refuses a nested repository without a commit (exit code 128) and then adds nothing at all.
+        var nested = Path.Combine(_workspacePath, "nested");
+        Directory.CreateDirectory(nested);
+        await ReviewSnapshotTestGit.RunGitAsync(nested, "init");
+        var logger = new Mock<Serilog.ILogger>();
+
+        var result = await ReviewSnapshot.CaptureAsync(_workspacePath, logger.Object, CancellationToken.None);
+
+        result.Should().BeNull("the tree of HEAD would hide the change to base.txt");
+        logger.Verify(
+            l => l.Warning(
+                It.Is<InvalidOperationException>(e => e.Message.Contains("exit code 128")),
+                It.Is<string>(m => m.Contains("Pipeline review snapshot failed"))),
             Times.Once);
         File.Exists(Path.Combine(_workspacePath, AgentWorkspacePaths.ReviewSnapshotIndexPath)).Should().BeFalse();
     }

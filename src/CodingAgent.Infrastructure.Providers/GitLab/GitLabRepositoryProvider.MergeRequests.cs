@@ -296,8 +296,9 @@ public partial class GitLabRepositoryProvider
             }).Take(100).ToList(),
             "GetAgentMergeRequests.List", ct);
 
+        // A fork names its own branches, so an MR from a fork is never the pipeline's, whatever its branch is called.
         var matching = allMrs
-            .Where(mr => mr.SourceBranch.StartsWith(branchPrefix, StringComparison.Ordinal))
+            .Where(mr => mr.SourceBranch.StartsWith(branchPrefix, StringComparison.Ordinal) && !IsFromFork(mr))
             .ToList();
 
         if (matching.Count == 0)
@@ -427,7 +428,15 @@ public partial class GitLabRepositoryProvider
         IsAuthorVerified = isAuthorVerified,
         CreatedAt = mr.CreatedAt.ToUniversalTime(),
         HasAutoMerge = mr.MergeWhenPipelineSucceeds,
+        IsFromFork = IsFromFork(mr),
     };
+
+    /// <summary>
+    /// Whether the MR's source branch lives in another project than its target (a fork). A missing source
+    /// project id counts as another project.
+    /// </summary>
+    private static bool IsFromFork(MergeRequest mr) =>
+        mr.SourceProjectId is not > 0 || mr.SourceProjectId != mr.TargetProjectId;
 
     // ─── Label Management ────────────────────────────────────────────────────────
 
@@ -535,9 +544,9 @@ public partial class GitLabRepositoryProvider
                     //           author.Contains("bot", StringComparison.OrdinalIgnoreCase)
                     IsBot = SharedPrOperations.IsBotAuthor(author),
                     IsAuthor = SharedPrOperations.IsCommentAuthor(author, prAuthor),
-                    FilePath = null,
-                    Line = null,
-                    IsResolved = null,
+                    FilePath = note.Position?.NewPath ?? note.Position?.OldPath,
+                    Line = note.Position?.NewLine,
+                    IsResolved = note.Resolvable ? note.Resolved : null,
                     IsVerified = await verifier.IsVerifiedAsync(note.Author?.Id, ct)
                 });
             }

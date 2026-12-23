@@ -415,9 +415,7 @@ public sealed class ProjectSwitcherTests : E2ETestBase
         // Reload — CockpitLayout should detect the missing project, clear the key, and stay on "All".
         await Page.ReloadCockpitPageAsync();
         await Page.WaitForSelectorAsync("h1", new() { Timeout = 15_000 });
-        // TODO: [WARNING] Fixed 2000 ms sleep is fragile on slow/fast CI. Replace with a
-        // deterministic wait (e.g. poll GetSelectedValueAsync() until "" or timeout fires).
-        await Page.WaitForTimeoutAsync(2000);
+        await Page.WaitForSettledAsync();
 
         // No Blazor error UI should be visible.
         var blazorError = Page.Locator("#blazor-error-ui");
@@ -486,7 +484,7 @@ public sealed class ProjectSwitcherTests : E2ETestBase
         // Navigate back to overview first to reload the switcher in context.
         await Page.GotoCockpitPageAsync($"{BaseUrl}/overview");
         await Page.WaitForSelectorAsync("h1", new() { Timeout = 15_000 });
-        await Page.WaitForTimeoutAsync(1000);
+        await Page.WaitForSettledAsync();
 
         var switcherBack = new ProjectSwitcher(Page);
         await switcherBack.SelectAllProjectsAsync();

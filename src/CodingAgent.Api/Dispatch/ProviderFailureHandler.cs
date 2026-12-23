@@ -107,16 +107,20 @@ internal sealed class ProviderFailureHandler( // NOSONAR S107 — a DI singleton
     }
 
     /// <summary>
-    /// Spec 061 req 2.4: the credential of the call that failed, from the failure's model and the route the item ran on;
-    /// the item's own credential when the report names no model (an agent of an earlier release), the payload has no
-    /// route, the route's profile is gone, the profiles cannot be read, or the derived credential is not one of the
-    /// route's own credentials (the model comes from the agent pod: a made-up model must not pause another backend).
+    /// Spec 061 req 2.4: the credential of the call that failed. For an item on OpenCode it comes from the failure's
+    /// model and the route the item ran on. It is the item's own credential for every other tool, and when the report
+    /// names no model (an agent of an earlier release), the payload has no route, the route's profile is gone, the
+    /// profiles cannot be read, or the derived credential is not one of the route's own credentials (the model comes
+    /// from the agent pod: a made-up model must not pause another backend).
     /// </summary>
     private async Task<string?> FailedCredentialAsync(
         Infrastructure.Persistence.Entities.WorkItemEntity before, JobDistributionRequest? request,
         AgentProviderFailure failure, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(failure.Model) || request?.Route is not { } route)
+        // Only an OpenCode credential depends on the model. Any other one is the item's own, stored at dispatch: the
+        // profile's settings may have changed since, for example a Claude profile's auth mode.
+        if (!AgentCredentials.IsOpencode(before.Credential)
+            || string.IsNullOrWhiteSpace(failure.Model) || request?.Route is not { } route)
             return before.Credential;
         try
         {

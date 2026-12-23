@@ -274,6 +274,9 @@ public static class ConfigEndpoints
         IQualityGateConfigStore store,
         CancellationToken ct)
     {
+        if (QualityGateConfigValidator.Validate(config) is { IsValid: false } invalid)
+            return TypedResults.BadRequest(invalid.ErrorMessage);
+
         return await SaveAsync(() => store.SaveQualityGateConfigAsync(config, ct));
     }
 
@@ -673,6 +676,17 @@ public static class ConfigEndpoints
     }
 
     /// <summary>
+    /// Parts that every export has contained since the first release, also when they are empty. A JSON file without
+    /// them is not an export. Parts added later (agent routing, capacity, thresholds, notification templates) must not
+    /// be listed here: older bundles lack them.
+    /// </summary>
+    private static readonly string[] ExportParts = ["providerConfigs", "projects", "jobTemplates"];
+
+    private static bool IsConfigExport(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object
+        && ExportParts.All(part => root.EnumerateObject().Any(p => string.Equals(p.Name, part, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
     /// Deserializes and validates the uploaded config bundle.
     /// Returns a non-null <see cref="ConfigBundle"/> when successful (error is null),
     /// or a non-null <see cref="IResult"/> error when validation fails (bundle is a stub).
@@ -696,15 +710,18 @@ public static class ConfigEndpoints
         try
         {
             using var stream = file.OpenReadStream();
-            bundle = await JsonSerializer.DeserializeAsync<ConfigBundle>(stream, ImportOptions, ct);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            // Every member of the bundle is optional, so any other JSON object would read as an empty bundle and erase everything.
+            bundle = IsConfigExport(document.RootElement) ? document.Deserialize<ConfigBundle>(ImportOptions) : null;
         }
-        catch (JsonException ex)
+        // InvalidOperationException: reading a property name that is not valid text (a lone surrogate, non-UTF-8 bytes).
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid JSON: {ex.Message}" }));
         }
 
         if (bundle is null)
-            return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = "Empty or invalid bundle" }));
+            return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = "This file is not a configuration export. Nothing was changed." }));
 
         var settingsErrors = ValidateImportedSettings(bundle);
         if (settingsErrors.Count > 0)
@@ -725,6 +742,10 @@ public static class ConfigEndpoints
         var notificationTemplateErrors = ValidateImportedNotificationTemplates(bundle);
         if (notificationTemplateErrors.Count > 0)
             return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid notification templates: {string.Join(" ", notificationTemplateErrors)}" }));
+
+        var qualityGateErrors = ValidateImportedQualityGates(bundle);
+        if (qualityGateErrors.Count > 0)
+            return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid quality gates: {string.Join(" ", qualityGateErrors)}" }));
 
         return (bundle, null);
     }
@@ -772,6 +793,40 @@ public static class ConfigEndpoints
         {
             return [$"The agent capacity limits cannot be read: {ex.Message}"];
         }
+    }
+
+    /// <summary>
+    /// The bundle's quality gates that cannot be read or that a save would refuse, each named. The gate is read with the
+    /// options the store loads it with.
+    /// </summary>
+    private static List<string> ValidateImportedQualityGates(ConfigBundle bundle)
+    {
+        var errors = new List<string>();
+        foreach (var dto in bundle.QualityGateConfigs ?? [])
+        {
+            if (dto is null)
+            {
+                errors.Add("A quality gate entry cannot be read: it is null.");
+                continue;
+            }
+
+            var name = string.IsNullOrWhiteSpace(dto.Name) ? dto.Id.ToString() : dto.Name;
+            try
+            {
+                var gate = string.IsNullOrWhiteSpace(dto.Configuration)
+                    ? null
+                    : JsonSerializer.Deserialize<QualityGateConfiguration>(dto.Configuration, PipelineJsonOptions.Lenient);
+                if (gate is null)
+                    errors.Add($"Quality gate '{name}' cannot be read: it has no configuration.");
+                else if (QualityGateConfigValidator.Validate(gate) is { IsValid: false } invalid)
+                    errors.Add($"Quality gate '{name}': {invalid.ErrorMessage}");
+            }
+            catch (JsonException ex)
+            {
+                errors.Add($"Quality gate '{name}' cannot be read: {ex.Message}");
+            }
+        }
+        return errors;
     }
 
     /// <summary>
