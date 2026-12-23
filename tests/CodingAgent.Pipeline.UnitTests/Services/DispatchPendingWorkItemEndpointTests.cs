@@ -191,7 +191,7 @@ public sealed class DispatchPendingWorkItemEndpointTests
     /// </summary>
     private DispatchWorkItemService CreateDispatchService(
         JobTemplateStore templateStore, IDistributedLockProvider? lockProvider = null) =>
-        new(CreateGate(lockProvider ?? CreateNoOpLockProvider(), templateStore));
+        new(CreateGate(lockProvider ?? CreateNoOpLockProvider(), templateStore), TestQueueLabelGuard.WithoutTrackers());
 
     private AgentStartGate CreateGate(IDistributedLockProvider lockProvider, JobTemplateStore? templateStore = null) =>
         new(lockProvider,

@@ -55,9 +55,9 @@ public static class AttentionAggregator
     private const string DecompBucket = "decomp";
 
     /// <summary>
-    /// Drops the runs whose issue is closed from Needs refinement, Failed runs and Plans to approve: closing an
-    /// issue creates no run, so run history alone keeps listing it. Degrades to <paramref name="result"/>
-    /// unchanged when the check fails.
+    /// Drops the runs whose issue is closed, or queued or running again, from Needs refinement, Failed runs and
+    /// Plans to approve: neither shows in the run history, so it alone keeps listing them. Degrades to
+    /// <paramref name="result"/> unchanged when the check fails.
     /// </summary>
     public static async Task<AttentionResult> DropClosedIssuesAsync(
         AttentionResult result, IUiRunClient client, ILogger logger, CancellationToken ct)

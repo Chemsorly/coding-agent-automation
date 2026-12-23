@@ -208,6 +208,36 @@ public class LocalPipelineExecutorErrorPathTests
     }
 
     [Fact]
+    public void BuildStepMetadata_IncludesBrainSkills_OnceKnown()
+    {
+        var run = CreateRunAtStep(PipelineStep.AnalyzingCode);
+        run.BrainSkillsResult = "injected";
+        run.BrainSkillsBytes = 2048;
+        run.BrainSkillsCommit = "abc123";
+
+        var metadata = PipelineSignalRReporter.BuildStepMetadata(run, PipelineStep.AnalyzingCode);
+
+        metadata.Should().NotBeNull();
+        metadata!["BrainSkillsResult"].Should().Be("injected");
+        metadata["BrainSkillsBytes"].Should().Be("2048");
+        metadata["BrainSkillsCommit"].Should().Be("abc123");
+    }
+
+    [Fact]
+    public void BuildStepMetadata_NoBrain_SendsOnlyTheResult()
+    {
+        var run = CreateRunAtStep(PipelineStep.AnalyzingCode);
+        run.BrainSkillsResult = "no_brain";
+
+        var metadata = PipelineSignalRReporter.BuildStepMetadata(run, PipelineStep.AnalyzingCode);
+
+        metadata.Should().NotBeNull();
+        metadata!["BrainSkillsResult"].Should().Be("no_brain");
+        metadata.Should().NotContainKey("BrainSkillsBytes");
+        metadata.Should().NotContainKey("BrainSkillsCommit");
+    }
+
+    [Fact]
     public void BuildStepMetadata_IncludesRetryCount_WhenNonZero()
     {
         var run = CreateRunAtStep(PipelineStep.GeneratingCode);

@@ -42,6 +42,14 @@ public static class AgentCredentials
                 && credential[OpencodeBackendPrefix.Length..] != "auto"));
 
     /// <summary>
+    /// True for <see cref="Opencode"/> and every "opencode:" backend: the only credentials that depend on the model of a
+    /// call. A run on any other tool has one credential for all its models.
+    /// </summary>
+    public static bool IsOpencode(string? credential) =>
+        credential is not null
+        && (credential == Opencode || credential.StartsWith(OpencodeBackendPrefix, StringComparison.Ordinal));
+
+    /// <summary>
     /// The credential of <paramref name="tool"/> (a job template's <c>providerType</c>) with a profile's
     /// <paramref name="settings"/>: Claude Code with <c>authMode</c> <c>apiKey</c> → <see cref="ClaudeApiKey"/>, any other
     /// Claude Code auth mode → <see cref="ClaudeSubscription"/> (D9). Null for an empty or unknown tool.
