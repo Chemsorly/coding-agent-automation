@@ -673,6 +673,17 @@ public static class ConfigEndpoints
     }
 
     /// <summary>
+    /// Parts that every export has contained since the first release, also when they are empty. A JSON file without
+    /// them is not an export. Parts added later (agent routing, capacity, thresholds, notification templates) must not
+    /// be listed here: older bundles lack them.
+    /// </summary>
+    private static readonly string[] ExportParts = ["providerConfigs", "projects", "jobTemplates"];
+
+    private static bool IsConfigExport(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object
+        && ExportParts.All(part => root.EnumerateObject().Any(p => string.Equals(p.Name, part, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
     /// Deserializes and validates the uploaded config bundle.
     /// Returns a non-null <see cref="ConfigBundle"/> when successful (error is null),
     /// or a non-null <see cref="IResult"/> error when validation fails (bundle is a stub).
@@ -696,15 +707,18 @@ public static class ConfigEndpoints
         try
         {
             using var stream = file.OpenReadStream();
-            bundle = await JsonSerializer.DeserializeAsync<ConfigBundle>(stream, ImportOptions, ct);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            // Every member of the bundle is optional, so any other JSON object would read as an empty bundle and erase everything.
+            bundle = IsConfigExport(document.RootElement) ? document.Deserialize<ConfigBundle>(ImportOptions) : null;
         }
-        catch (JsonException ex)
+        // InvalidOperationException: reading a property name that is not valid text (a lone surrogate, non-UTF-8 bytes).
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid JSON: {ex.Message}" }));
         }
 
         if (bundle is null)
-            return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = "Empty or invalid bundle" }));
+            return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = "This file is not a configuration export. Nothing was changed." }));
 
         var settingsErrors = ValidateImportedSettings(bundle);
         if (settingsErrors.Count > 0)
