@@ -404,8 +404,8 @@ public sealed class ProjectSettingsUiToAssignmentTests : E2ETestBase
         // filling — the form renders asynchronously after the + Add click.
         await stdioForm.Locator("input[type='text']").Nth(1).WaitForAsync(new() { Timeout = 5_000 });
         await stdioForm.Locator("input[type='text']").Nth(1).FillAsync("uvx"); // Command
-        await stdioForm.Locator("input[type='text']").Nth(2).FillAsync("some-mcp@1 --flag"); // Args
-        await stdioForm.Locator("textarea").FillAsync("LOG=debug"); // Environment Variables
+        await stdioForm.Locator("[data-testid='mcp-args']").FillAsync("some-mcp@1\n--flag"); // Args
+        await stdioForm.Locator("[data-testid='mcp-env']").FillAsync("LOG=debug"); // Environment Variables
         await stdioForm.Locator("input[type='checkbox']").UncheckAsync(); // Uncheck Enabled
         await Page.ClickAsync("button:has-text('Save Server')");
         await addBtn.WaitForAsync(new() { Timeout = 5_000 });
