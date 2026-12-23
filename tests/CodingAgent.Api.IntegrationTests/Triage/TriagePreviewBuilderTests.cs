@@ -52,9 +52,19 @@ public class TriagePreviewBuilderTests
             new TriagePreviewServer("grafana", "project"),
             new TriagePreviewServer("sonarqube", "profile"));
         preview.Repositories.Select(r => (r.Name, r.IsExecutor)).Should().Equal(("checkout-api", true), ("storefront-web", false));
-        preview.TrackerCount.Should().Be(3, "two template trackers and the epic tracker");
+        preview.TrackerCount.Should().Be(2, "an operator triage downloads the template trackers only, not the epic tracker");
         preview.HasBrain.Should().BeTrue();
         preview.HasProjectSteering.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Preview_EpicTrackerThatIsATemplatesTracker_IsCountedOnce()
+    {
+        var preview = TriagePreviewBuilder.Build(
+            Project(epicTracker: "ip-web"), [Web, Web with { Id = "t-web2", Name = "storefront-admin", RepoProviderId = "rp-web2" }, Api, Off],
+            null, [Profile], AgentRoutingTestData.Routing("p1"), AgentRoutingTestData.ToolsByKey(), new PipelineConfiguration());
+
+        preview.TrackerCount.Should().Be(2);
     }
 
     [Fact]

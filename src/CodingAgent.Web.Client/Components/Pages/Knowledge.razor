@@ -274,9 +274,10 @@
         _inboxPushed = selected.Count(r => r.BrainUpdatesPushed && !string.IsNullOrEmpty(r.BrainInboxFile));
         _inboxFailed = selected.Count(r => r.BrainPushFailed == true);
 
-        // "Does the brain help?": with skills = BrainSkillsBytes > 0.
+        // "Does the brain help?": with skills = BrainSkillsBytes > 0. A run without a skills result (it died before the
+        // brain was loaded, or it is older than the field) says nothing about the brain and is in neither group.
         var withSkills = selected.Where(r => r.BrainSkillsBytes > 0).ToList();
-        var withoutSkills = selected.Where(r => !(r.BrainSkillsBytes > 0)).ToList();
+        var withoutSkills = selected.Where(r => r.BrainSkillsResult is not null && !(r.BrainSkillsBytes > 0)).ToList();
         _withSkillsRuns = withSkills.Count;
         _withoutSkillsRuns = withoutSkills.Count;
         _withSkillsSuccess = RunOutcomeDisplay.SuccessRate(withSkills) ?? 0;

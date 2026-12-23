@@ -5,7 +5,6 @@ using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Pipeline.Models;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.PostgreSql;
 
@@ -141,7 +140,6 @@ public sealed class StartupSeedingPostgresFixture : IAsyncLifetime
         return new DatabaseStartupService(
             provider.GetRequiredService<IDbContextFactory<PipelineDbContext>>(),
             provider.GetRequiredService<IDistributedLockProvider>(),
-            new ConfigurationBuilder().Build(),
             Serilog.Core.Logger.None);
     }
 

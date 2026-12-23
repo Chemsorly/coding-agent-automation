@@ -42,7 +42,7 @@ Settings are listed by their page: General to Prompts are under Settings → Pip
 
 | Setting | Default | Range | Project | Description |
 |---------|---------|-------|---------|-------------|
-| `maxRetries` | 3 | 0–10 | ✓ | Max retry attempts when quality gates fail |
+| `maxRetries` | 3 | 0–10 | ✓ | Max retry attempts when quality gates fail. The retries end earlier when the fix agent changed nothing twice in a row |
 | `agentTimeout` | 00:30:00 | 1 min–1 day | ✓ | Limit for each agent call, in every run type including decomposition. Also the job deadline: Kubernetes stops the job after this value plus 60 seconds. The minimum is the reconciliation canary minimum |
 | `maxInfrastructureRetries` | 5 | 0–10 | ✓ | Max retries for transient infrastructure failures; they don't consume the quality gate retry budget |
 | `housekeepingConcurrencyLimit` | 1 | 1–20 | | Max PRs per repository in the "update triggered, CI running" state. A template can override it (see [Housekeeping](#housekeeping)) |
@@ -102,7 +102,7 @@ Implementation runs review their changes before the pull request is opened. PR r
 | `brainConsolidationReviewEnabled` | true | | ✓ | Discriminator review of brain consolidation changes before they are committed |
 | `hotspotAnalysisLookback` | 90.00:00:00 | 7–365 days | | Window of commits counted by the hotspot analysis of refactoring scans |
 | `refactoringOutcomeLookback` | 90.00:00:00 | 7–365 days | | Window of closed refactoring issues used as feedback |
-| `autoBrainConsolidationAfterRuns` | 0 | 0–100 | | Start brain consolidation once this many runs have pushed lessons to the brain since its last consolidation. 0 = off |
+| `autoBrainConsolidationAfterRuns` | 0 | 0–100 | | Start brain consolidation once this many runs have pushed an inbox file to the brain since its last consolidation. 0 = off |
 | `autoRefactoringScanAfterClosedIssues` | 0 | 0–100 | | Start a refactoring scan of a template once this many issues it did not create were closed since its last scan. Automatic scans never add agent:next. 0 = off |
 | `brainReadOnly` | false | | ✓ | Runs read the brain but never write to it, and brain consolidation does not run. A project or template can also turn it on (see [Brain Consolidation](feedback-and-consolidation.md#brain-consolidation-per-brain)) |
 | `brainPushMaxRetries` | 3 | 0–10 | | Attempts to push brain changes, by runs and by brain consolidation |
@@ -204,7 +204,7 @@ How the limits work:
 - Chats count toward every limit, but only Helm limits refuse a chat. A UI limit only holds pipeline work.
 - A change applies at the next dispatch, without a restart. Lowering a limit does not stop running agents; new ones wait until fewer run.
 - The page lists only the deployed job templates, and saving writes their values only. An imported limit for a template that is not deployed is kept and ignored.
-- Work that waits for a limit shows it on the Work page (Waiting column: "4 of 4 agents are running for dotnet,kiro …"). A template whose credential is paused is marked on the page; its work waits for the credential whatever the limit (see [Credentials and Pauses](agent-routing.md#credentials-and-pauses)).
+- Work that waits for a limit shows it on the Work page (Waiting column: "All agents busy"). A template whose credential is paused is marked on the page; its work waits for the credential whatever the limit (see [Credentials and Pauses](agent-routing.md#credentials-and-pauses)).
 
 ## Usage Thresholds
 
@@ -323,7 +323,6 @@ These environment variables are used by the Kubernetes deployment.
 | `Database__Password` | PostgreSQL password |
 | `Database__Name` | PostgreSQL database name (default: `coding_agent_automation`). |
 | `Database__SslMode` | Npgsql SSL mode: `Disable`, `Prefer`, `Require`, `VerifyCA`, `VerifyFull`. The application normalizes `Prefer` to `Require` in production environments when no explicit value is set. Use `Disable` for local/in-cluster Postgres without TLS. |
-| `Database__MigrateOnStartup` | Apply EF Core migrations on Pipeline API startup. The Helm default is `true` (applied automatically). With `false` the API refuses to start while migrations are pending; to apply them, upgrade once with `database.migrateOnStartup=true` (see [Deployment](deployment.md#key-valuesyaml-settings)). |
 
 ### Config Import/Export
 
@@ -411,7 +410,7 @@ The same sweep deletes triages whose last change is older than `triageRetentionD
 |----------|-------------|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP collector endpoint (e.g., `https://otlp-gateway.grafana.net/otlp`) |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | OTLP protocol: `grpc` (default) or `http/protobuf` |
-| `OTEL_EXPORTER_OTLP_HEADERS` | Authentication headers for OTLP endpoint (e.g., `Authorization=Basic xxx`) |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Authentication headers for OTLP endpoint (e.g., `Authorization=Basic xxx`). In agent pods only the worker uses it: the processes the worker starts (agent CLIs, the OpenCode server, quality gates, setup commands, git) do not get the `OTEL_*` variables. On OpenCode routes the agent's tools can still read the headers: the log-tail processes that the image's entrypoint starts keep them. |
 | `OTEL_SERVICE_NAME` | Service name for telemetry (set per process — `coding-agent-web`, `coding-agent-api`, `coding-agent-jobcontroller`, `coding-agent-scheduler`, `coding-agent-worker`). For the web service, configure via `otel.webServiceName` in `values.yaml`. For agent pods, `JobSpecBuilder` sets this to `coding-agent-worker` unconditionally. For the Pipeline API, configure via `otel.apiServiceName` (default `coding-agent-api`). The Job Controller and the Scheduler use fixed names set in their deployment templates. |
 | `OTEL_RESOURCE_ATTRIBUTES` | Additional resource attributes (e.g., `deployment.environment=production`) |
 
@@ -432,7 +431,7 @@ The same sweep deletes triages whose last change is older than `triageRetentionD
 | `OPENCODE_BASE_URL` | Override base URL for the OpenCode HTTP API (default: `http://127.0.0.1:4096`) |
 | `OPENCODE_CONFIG_CONTENT` | JSON configuration for OpenCode agents (injected as environment variable, not needed for Kiro agents) |
 | `OPENCODE_SERVER_PASSWORD` | Password for the OpenCode server. The worker generates one at startup when `OPENCODE_START_SERVER` is `true` and none is set |
-| `OPENCODE_START_SERVER` | Set to `true` in the OpenCode image: the worker starts the OpenCode server itself, after removing the agent key from its environment, with the run's project and repository secrets |
+| `OPENCODE_START_SERVER` | Set to `true` in the OpenCode image: the worker starts the OpenCode server itself, after removing the agent key and the OpenTelemetry settings from its environment, with the run's project and repository secrets |
 | `ANTHROPIC_API_KEY` | Anthropic API key for LLM access (required for OpenCode agents using Claude) |
 | `OPENAI_API_KEY` | OpenAI API key for LLM access (optional, for OpenAI-backed agents) |
 | `OPENROUTER_API_KEY` | OpenRouter API key for LLM access (optional, for OpenRouter-backed agents) |
@@ -610,7 +609,7 @@ SSE transport uses the same `url` and `headers` fields as `http` transport. Use 
 
 ### Project-Level MCP Servers
 
-MCP servers can be configured at the **agent profile level** (global) or at the **project level** (per-project override). Both are managed in the Settings UI.
+MCP servers can be configured at the **agent profile level** (global) or at the **project level** (per-project override). Both are managed in the Settings UI. In the server form, enter one argument per line: each line is passed to the command as one argument, spaces included.
 
 **Merge semantics**: At dispatch time, project-level MCP servers are merged with the resolved agent profile's MCP servers:
 - A project server with the same `Name` (case-insensitive) as a profile server **replaces** it

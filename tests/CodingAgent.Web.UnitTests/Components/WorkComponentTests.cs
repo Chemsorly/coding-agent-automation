@@ -140,6 +140,27 @@ public class WorkComponentTests : BunitContext
         cut.Markup.Should().NotContain("refused", "texts say waiting, never refused");
     }
 
+    /// <summary>Only some items that wait for a free agent carry a stored hold, so a count of them would be too low.</summary>
+    [Fact]
+    public void WorkQueueTable_CountsOnlyWaitsAnOperatorEnds()
+    {
+        var paused = MakePendingItem(Guid.NewGuid()) with { HoldReason = HoldReasons.CredentialPaused, HoldText = "Kiro paused" };
+        var template = MakePendingItem(Guid.NewGuid()) with { HoldReason = HoldReasons.ConcurrencyLimit, HoldText = HoldTexts.AgentsBusy };
+        var global = MakePendingItem(Guid.NewGuid()) with { HoldReason = HoldReasons.GlobalConcurrencyLimit, HoldText = HoldTexts.AgentsBusy };
+        var pvc = MakePendingItem(Guid.NewGuid()) with { HoldReason = HoldReasons.PvcUnavailable, HoldText = HoldTexts.PvcUnavailable };
+        var derived = MakePendingItem(Guid.NewGuid()) with { HoldText = HoldTexts.AgentsBusy };
+        _mockLists
+            .Setup(l => l.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([paused, template, global, pvc, derived]);
+
+        var cut = Render<Work>();
+
+        cut.FindAll("[data-testid='work-waiting-counts'] .cockpit-chip").Should().ContainSingle()
+            .Which.TextContent.Trim().Should().Be("Credential paused 1");
+        cut.Find($"[data-testid='waiting-{template.Id}']").TextContent.Should().Be("All agents busy");
+        cut.Find($"[data-testid='waiting-{derived.Id}']").TextContent.Should().Be("All agents busy");
+    }
+
     // ── Test 2: Priority weight rendered in input ─────────────────────────────
 
     [Fact]

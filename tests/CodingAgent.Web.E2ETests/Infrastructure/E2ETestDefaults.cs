@@ -48,9 +48,14 @@ internal static class E2ETestDefaults
         Environment.SetEnvironmentVariable("Database__Password", "test");
         Environment.SetEnvironmentVariable("Database__Name", "test_db");
         Environment.SetEnvironmentVariable("Database__SslMode", "Disable");
-        Environment.SetEnvironmentVariable("Database__MigrateOnStartup", "false");
         Environment.SetEnvironmentVariable("Database__SkipStartupInit", "true");
     }
+
+    /// <summary>
+    /// Turns off the wait between "not ready" and shutdown. It gives Kubernetes time to take the pod out of the Service;
+    /// here it only made every host stop take 15 s, half a minute for a fixture with two hosts.
+    /// </summary>
+    public static void DisableReadinessDrain() => Environment.SetEnvironmentVariable("READINESS_DRAIN_DELAY_SECONDS", "0");
 
     /// <summary>
     /// Applies the pod-dispatch settings <c>DispatchServiceOptionsFactory</c> reads.
@@ -92,8 +97,8 @@ internal static class E2ETestDefaults
         foreach (var key in new[]
                  {
                      "Database__Host", "Database__Port", "Database__Username", "Database__Password",
-                     "Database__Name", "Database__SslMode", "Database__MigrateOnStartup",
-                     "Database__SkipStartupInit", "AGENT_API_KEY",
+                     "Database__Name", "Database__SslMode",
+                     "Database__SkipStartupInit", "READINESS_DRAIN_DELAY_SECONDS", "AGENT_API_KEY",
                      "PipelineApi__BaseUrl", "PipelineApi__HubUrl", "PipelineLoop__ConfigCacheTtlSeconds",
                      "WorkDistribution__Namespace", "WorkDistribution__OrchestratorUrl",
                      "WorkDistribution__AgentApiKeySecretName", "WorkDistribution__AgentServiceAccountName",
