@@ -359,7 +359,7 @@ Output ONLY the following JSON block. Reuse an existing category label if the ro
     private const string Snapshot_BuildFailureFeedbackPrompt = """
 # Pipeline Failure Feedback
 
-The pipeline has exhausted its retry budget and quality gates still fail.
+The pipeline stopped retrying and quality gates still fail.
 Please provide structured feedback explaining what went wrong and what could be improved.
 
 ## Original Issue

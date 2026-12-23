@@ -69,8 +69,7 @@ public sealed class AgentCodingPage
         // The component uses explicit @onchange handler (not @bind) for reliable event capture.
         await select.SelectOptionAsync(new SelectOptionValue { Label = templateName });
 
-        // Wait for Blazor Server to process the change event via SignalR round-trip
-        await _page.WaitForTimeoutAsync(1000);
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>Clicks the "Browse Issues" button to open the drawer.</summary>

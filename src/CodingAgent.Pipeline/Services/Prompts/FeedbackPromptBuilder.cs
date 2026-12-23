@@ -131,7 +131,7 @@ public static class FeedbackPromptBuilder
 
         sb.AppendLine("# Pipeline Failure Feedback");
         sb.AppendLine();
-        sb.AppendLine("The pipeline has exhausted its retry budget and quality gates still fail.");
+        sb.AppendLine("The pipeline stopped retrying and quality gates still fail.");
         sb.AppendLine("Please provide structured feedback explaining what went wrong and what could be improved.");
         sb.AppendLine();
 

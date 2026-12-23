@@ -1,3 +1,4 @@
+using CodingAgent.Web.E2ETests.Infrastructure;
 using Microsoft.Playwright;
 
 namespace CodingAgent.Web.E2ETests.PageObjects;
@@ -158,9 +159,7 @@ public sealed class ReviewerConfigSectionHelper
         await row.Locator("button.btn-delete").ClickAsync();
         await DeleteConfirmDialog.WaitForAsync(new() { Timeout = 3_000 });
         await DeleteConfirmDialog.Locator("button.btn-delete").ClickAsync();
-        // TODO [WARNING]: Fixed 1s sleep; replace with DeleteConfirmDialog.WaitForAsync(Hidden) or
-        // a row-disappears wait to avoid false-positive assertions on slow CI.
-        await _page.WaitForTimeoutAsync(1_000);
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>Returns the Display Name text of every row currently in the table.</summary>
@@ -215,9 +214,7 @@ public sealed class ReviewerConfigSectionHelper
     public async Task ConfirmResetAsync()
     {
         await DeleteConfirmDialog.Locator("button.btn-delete").ClickAsync();
-        // TODO [WARNING]: Fixed 1s sleep; replace with DeleteConfirmDialog.WaitForAsync(Hidden) or
-        // a table-row appears wait to avoid false-positive assertions on slow CI.
-        await _page.WaitForTimeoutAsync(1_000);
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>

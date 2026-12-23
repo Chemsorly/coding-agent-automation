@@ -530,6 +530,33 @@ public class RepositoryPageTests : BunitContext
     }
 
     [Fact]
+    public void BehaviourCard_GlobalAdmin_HasATriageSwitch()
+    {
+        Services.AddTestAccess(TestAccess.Global(AccessRole.Admin));
+        var template = DefaultTemplate with { TriageEnabled = true };
+        RegisterServices(SetupConfigClient(MakePage(template)), SetupSettingsClient());
+
+        var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
+
+        cut.FindAll("input[aria-label='Enable Triage for DotNet Repo']").Should().ContainSingle()
+            .Which.HasAttribute("checked").Should().BeTrue("the repository runs triages");
+    }
+
+    [Fact]
+    public void BehaviourCard_ProjectAdmin_SeesTheTriageState_ButNoSwitch()
+    {
+        Services.AddTestAccess(TestAccess.Scoped((TestProjectId, AccessRole.Admin)));
+        var template = DefaultTemplate with { TriageEnabled = true };
+        RegisterServices(SetupConfigClient(MakePage(template)), SetupSettingsClient());
+
+        var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
+
+        cut.FindAll("input[aria-label='Enable Triage for DotNet Repo']").Should().BeEmpty();
+        cut.FindAll("[data-testid=triage-readonly]").Should().ContainSingle()
+            .Which.TextContent.Should().Contain("On");
+    }
+
+    [Fact]
     public void ProjectOperator_BehaviourCard_IsReadOnly()
     {
         // The operator fixes the NOTE from ProjectOperator_BothCardsReadOnly_CanOpenDispatchButtons:

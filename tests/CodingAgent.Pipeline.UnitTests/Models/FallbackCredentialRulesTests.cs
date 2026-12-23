@@ -125,6 +125,18 @@ public class FallbackCredentialRulesTests
     public void IsValid_AcceptsTheFourCredentialsAndOpenCodeBackends_Spec061Req2_3(string? credential, bool expected) =>
         AgentCredentials.IsValid(credential).Should().Be(expected);
 
+    [Theory]
+    [InlineData("opencode", true)]
+    [InlineData("opencode:commandcode", true)]
+    [InlineData("claude-subscription", false)]
+    [InlineData("claude-api-key", false)]
+    [InlineData("kiro", false)]
+    [InlineData("opencodex", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void IsOpencode_IsTrueOnlyForOpenCodeAndItsBackends(string? credential, bool expected) =>
+        AgentCredentials.IsOpencode(credential).Should().Be(expected);
+
     [Fact]
     public void DisplayName_OfABackend_NamesOpenCodeAndTheBackend_Spec061()
     {
