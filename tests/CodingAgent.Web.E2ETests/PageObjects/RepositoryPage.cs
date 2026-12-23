@@ -55,7 +55,7 @@ public sealed class RepositoryPageObject
         var textarea = _page.Locator("[data-testid='behaviour-card'] textarea").First;
         await textarea.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5_000 });
         await textarea.FillAsync(value);
-        await _page.WaitForTimeoutAsync(300); // allow Blazor event propagation
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>Clicks the Save button in the Behaviour card and waits for a success feedback.</summary>

@@ -42,7 +42,7 @@ public sealed class SettingsPage
             for (var i = 0; i < count; i++)
             {
                 await headers.Nth(i).ClickAsync();
-                await _page.WaitForTimeoutAsync(300);
+                await _page.WaitForSettledAsync();
             }
         }
 
@@ -52,8 +52,8 @@ public sealed class SettingsPage
         await _page.WaitForSelectorAsync($".tree-node.active:text-is('{nodeText}')",
             new() { Timeout = 5_000 });
 
-        // Allow Blazor Server to render the new content panel
-        await _page.WaitForTimeoutAsync(1500);
+        // The new panel loads its data after it rendered
+        await _page.WaitForSettledAsync();
     }
 
     // ── Per-kind Add shortcuts ──────────────────────────────────────────
@@ -103,7 +103,7 @@ public sealed class SettingsPage
         await _page.WaitForSelectorAsync("div.provider-form", new() { Timeout = 5_000 });
 
         // Allow Blazor to populate form fields
-        await _page.WaitForTimeoutAsync(500);
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>Fills in the Display Name field in the provider form.</summary>
@@ -126,7 +126,7 @@ public sealed class SettingsPage
         await select.SelectOptionAsync(new SelectOptionValue { Value = providerType });
 
         // Allow Blazor to re-render after the provider type change
-        await _page.WaitForTimeoutAsync(500);
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>
@@ -157,7 +157,7 @@ public sealed class SettingsPage
         await _page.ClickAsync("div.form-buttons button.btn-save");
 
         // Wait for Blazor to process the save and re-render
-        await _page.WaitForTimeoutAsync(1500);
+        await _page.WaitForSettledAsync();
 
         // After saving a provider, the Settings page may open a "Create related connections" or
         // "Configure Labels" modal overlay (via OnIssueProviderSaved / OnGitHubProviderSaved).
@@ -215,7 +215,7 @@ public sealed class SettingsPage
         await confirmDialog.Locator("button.btn-delete").ClickAsync();
 
         // Wait for Blazor to process the deletion and re-render
-        await _page.WaitForTimeoutAsync(1500);
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>Checks if a status message containing the specified text is visible.</summary>
@@ -246,7 +246,7 @@ public sealed class SettingsPage
             if (!classes.Contains("expanded"))
             {
                 await toggles.Nth(i).ClickAsync();
-                await _page.WaitForTimeoutAsync(500);
+                await _page.WaitForSettledAsync();
             }
         }
     }
@@ -303,7 +303,7 @@ public sealed class SettingsPage
             var body = _page.Locator(".setup-steps-section-body");
             if (!await body.IsVisibleAsync())
                 await header.ClickAsync();
-            await _page.WaitForTimeoutAsync(300);
+            await _page.WaitForSettledAsync();
         }
 
         // Capture the current row count before clicking Add so we can wait for it to increase.
@@ -314,13 +314,7 @@ public sealed class SettingsPage
         var addBtn = _page.Locator(".setup-steps-section button.btn-add-inline");
         await addBtn.ClickAsync();
 
-        // TODO [WARNING]: Previously a fixed WaitForTimeoutAsync(300) was used here, which is racy:
-        // if the new row has not rendered when CountAsync() runs (slow Blazor Server circuit under CI
-        // load), rowCount is 0 and Nth(-1) is passed to Playwright, producing an opaque locator
-        // failure rather than a clear "row was not added" diagnostic. Use
-        // Expect(rows).ToHaveCountAsync(previousCount + 1) instead once the Playwright Expect API is
-        // available in this test harness; until then the fixed timeout is a pragmatic workaround.
-        await _page.WaitForTimeoutAsync(300);
+        await Assertions.Expect(stepRowsBefore).ToHaveCountAsync(previousCount + 1);
 
         // Fill the last step row (most recently added)
         var stepRows = _page.Locator(".setup-step-row");
@@ -337,7 +331,7 @@ public sealed class SettingsPage
         await cmdInput.FillAsync(command);
         await cmdInput.PressAsync("Tab");
 
-        await _page.WaitForTimeoutAsync(200);
+        await _page.WaitForSettledAsync();
     }
 
     // ── Secrets helpers ─────────────────────────────────────────────────
@@ -361,7 +355,7 @@ public sealed class SettingsPage
             var body = _page.Locator(".secrets-section-body");
             if (!await body.IsVisibleAsync())
                 await header.ClickAsync();
-            await _page.WaitForTimeoutAsync(300);
+            await _page.WaitForSettledAsync();
         }
 
         // Capture the current row count before clicking Add so we can wait for it to increase.
@@ -372,10 +366,7 @@ public sealed class SettingsPage
         var addBtn = _page.Locator(".secrets-section button.btn-add-inline");
         await addBtn.ClickAsync();
 
-        // TODO [WARNING]: Same timing race as AddSetupStepAsync — fixed timeout before CountAsync can
-        // yield rowCount==0 and Nth(-1) under CI load. Replace with Expect(rows).ToHaveCountAsync(previousCount + 1)
-        // once Playwright Expect API is available in this harness.
-        await _page.WaitForTimeoutAsync(300);
+        await Assertions.Expect(secretRowsBefore).ToHaveCountAsync(previousCount + 1);
 
         // Fill the last secret row
         var secretRows = _page.Locator(".secret-row");
@@ -392,6 +383,6 @@ public sealed class SettingsPage
         await valueInput.FillAsync(value);
         await valueInput.PressAsync("Tab");
 
-        await _page.WaitForTimeoutAsync(200);
+        await _page.WaitForSettledAsync();
     }
 }
