@@ -454,19 +454,18 @@ public sealed class AutoConsolidationServiceTests
             Times.Once);
     }
 
-    // ── WorkItemRefusedException handler ──────────────────────────────────
+    // ── A trigger that throws ──
 
     [Fact]
-    public async Task RunOnce_TriggerThrowsWorkItemRefusedException_IsCaughtPerScope_AndLogged()
+    public async Task RunOnce_TriggerThrows_IsCaughtPerScope_AndLogged()
     {
-        // Spec 056 DD1: the API no longer refuses for routing; only an API of the previous release can (rollout window).
         // The per-scope catch absorbs it and logs a warning — the loop must NOT exit.
         _staleness.Setup(s => s.CountBrainRunsSinceLastConsolidationAsync("bp-auto-1", It.IsAny<CancellationToken>()))
             .ReturnsAsync(5); // meets the threshold of 5
 
         _consolidation.Setup(c => c.TriggerAutomaticAsync(
                 ConsolidationRunType.BrainConsolidation, It.IsAny<TemplateId?>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new WorkItemRefusedException("No agent route configured for this template"));
+            .ThrowsAsync(new InvalidOperationException("Simulated trigger failure"));
 
         var sut = CreateSut(new PipelineConfiguration
         {
@@ -479,7 +478,7 @@ public sealed class AutoConsolidationServiceTests
 
         // Production call: _logger.Warning(ex, "Auto consolidation: error checking {Type} for {Scope}", type, scopeKey).
         _logger.Verify(l => l.Warning(
-                It.IsAny<WorkItemRefusedException>(),
+                It.IsAny<InvalidOperationException>(),
                 It.IsAny<string>(),
                 It.IsAny<ConsolidationRunType>(),
                 It.IsAny<string>()),

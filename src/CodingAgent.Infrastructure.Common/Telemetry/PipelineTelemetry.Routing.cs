@@ -23,9 +23,6 @@ public static partial class PipelineTelemetry
     /// </summary>
     public static readonly Counter<long> RouteFallbacks;
 
-    /// <summary>Counter: consolidation dispatch permanent failures (e.g. no job template for selector). Tagged by run.type.</summary>
-    public static readonly Counter<long> ConsolidationDispatchPermanentFailures;
-
     // ── Token vending metrics ────────────────────────────────────────────────────
 
     /// <summary>Counter: token vending failures.</summary>

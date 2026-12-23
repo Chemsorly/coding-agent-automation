@@ -2,8 +2,6 @@ using AwesomeAssertions;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
-using CodingAgent.Pipeline.Telemetry;
-using Microsoft.Extensions.Diagnostics.Metrics.Testing;
 using Moq;
 using Serilog;
 using Serilog.Core;
@@ -18,15 +16,8 @@ namespace CodingAgent.Pipeline.UnitTests.Services;
 /// <para>
 /// These tests verify:
 /// (A) A valid trigger creates exactly one <c>Pending</c> WorkItem via <c>IWorkDistributor</c>.
-/// (B) A refused trigger (permanent failure) creates no WorkItem and throws the API's reason (spec 053 req 2.9).
-/// </para>
-/// <para>
-/// Issue #3642: a permanent failure (the API refused the work item) also logs the reason at
-/// Error and increments <c>consolidation.dispatch.permanent_failures</c>. The counter lives on the
-/// process-global <see cref="PipelineTelemetry.Meter"/>, so the class is in the <c>Metrics</c> collection.
 /// </para>
 /// </summary>
-[Collection("Metrics")]
 public sealed class ConsolidationServiceSynchronousTriggerTests
 {
     // ── Shared mocks ──────────────────────────────────────────────────────────
@@ -148,62 +139,6 @@ public sealed class ConsolidationServiceSynchronousTriggerTests
         // (removed in issue #3031), so store writes cannot occur regardless of trigger outcome.
     }
 
-    // ── Test B: Config-error trigger creates no WorkItem ─────────────────────
-
-    /// <summary>
-    /// Acceptance criterion (issue #3026, Test B — updated for issue #3028):
-    /// When IWorkDistributor.DistributeAsync returns a permanent failure, TriggerAsync throws
-    /// <see cref="WorkItemRefusedException"/> with the API's reason (spec 053 req 2.9). No store writes occur
-    /// (issue #3028).
-    /// </summary>
-    [Fact]
-    public async Task TriggerAsync_ConfigError_CreatesNoWorkItemAndSurfacesPermanentFailure()
-    {
-        // Arrange: distributor returns permanent failure
-        _mockWorkDistributor
-            .Setup(d => d.DistributeAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DistributionResult(
-                Success: false,
-                WorkItemId: null,
-                ErrorMessage: AgentRouteRefusalReason.NoRouteText,
-                IsPermanentFailure: true));
-
-        var sut = CreateSut();
-
-        // Act
-        var act = () => sut.TriggerAsync(
-            ConsolidationRunType.BrainConsolidation,
-            new TemplateId(Template.Id),
-            CancellationToken.None);
-
-        // Assert: the refusal reaches the caller with the API's text
-        await act.Should().ThrowAsync<WorkItemRefusedException>()
-            .WithMessage(AgentRouteRefusalReason.NoRouteText);
-
-        // Assert: IWorkDistributor.DistributeAsync was called exactly once
-        _mockWorkDistributor.Verify(
-            d => d.DistributeAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()),
-            Times.Once,
-            "the dispatch must still be attempted even when it will fail");
-
-        // Verify re-triggering after fixing config must succeed
-        _mockWorkDistributor
-            .Setup(d => d.DistributeAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DistributionResult(Success: true, WorkItemId: "wi-retry-1", ErrorMessage: null));
-
-        var retryRun = await sut.TriggerAsync(
-            ConsolidationRunType.BrainConsolidation,
-            new TemplateId(Template.Id),
-            CancellationToken.None);
-
-        retryRun.Should().NotBeNull(
-            "after a permanent failure the dedup key must be clear, allowing a re-trigger");
-        // Status (ConsolidationRunStatus) was removed in issue #3032 — success is implied by non-null return.
-        // TODO [WARNING]: Assertion is too weak — only non-null is checked. A ConsolidationTriggerResult with
-        // empty RunId or wrong Type would still pass. Add retryRun!.RunId.Should().NotBeNullOrEmpty() and
-        // retryRun.Type.Should().Be(ConsolidationRunType.BrainConsolidation) to match Test A's happy-path pattern.
-    }
-
     // ── Additional edge cases ─────────────────────────────────────────────────
 
     /// <summary>
@@ -217,8 +152,7 @@ public sealed class ConsolidationServiceSynchronousTriggerTests
             .ReturnsAsync(new DistributionResult(
                 Success: false,
                 WorkItemId: null,
-                ErrorMessage: "capacity limit reached",
-                IsPermanentFailure: false));
+                ErrorMessage: "capacity limit reached"));
 
         var sut = CreateSut();
 
@@ -317,55 +251,8 @@ public sealed class ConsolidationServiceSynchronousTriggerTests
             "when DistributeAsync throws, TriggerAsync must return null (not a ConsolidationRun)");
     }
 
-    // ── Issue #3642 / spec 053: a run the API refuses ────────────────────────
-
-    /// <summary>
-    /// <c>POST /api/work-items</c> answers 422 for a consolidation run it cannot route, and
-    /// <c>KubernetesWorkDistributor</c> maps that to a permanent failure with the API's reason. TriggerAsync must
-    /// throw it, log the failure at Error with the reason, and count it.
-    /// </summary>
     [Fact]
-    public async Task TriggerAsync_RefusedWorkItem_Throws_LogsTheReasonAtError_AndCountsPermanentFailure()
-    {
-        _mockWorkDistributor
-            .Setup(d => d.DistributeAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DistributionResult(
-                Success: false,
-                WorkItemId: null,
-                ErrorMessage: AgentRouteRefusalReason.NoRouteText,
-                IsPermanentFailure: true));
-
-        var sink = new CapturingSink();
-        var logger = new LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(sink).CreateLogger();
-        var sut = CreateSut(logger: logger);
-        using var collector = new MetricCollector<long>(PipelineTelemetry.ConsolidationDispatchPermanentFailures);
-
-        var act = () => sut.TriggerAsync(
-            ConsolidationRunType.BrainConsolidation,
-            new TemplateId(Template.Id),
-            CancellationToken.None);
-
-        await act.Should().ThrowAsync<WorkItemRefusedException>(
-            "a run that can never be dispatched must not be reported as queued");
-
-        var failureLog = sink.Events.Should().ContainSingle(e => e.Level == LogEventLevel.Error).Subject;
-        failureLog.Properties.Should().ContainKey("Error");
-        failureLog.Properties["Error"].ToString().Should().Contain(AgentRouteRefusalReason.NoRouteText,
-            "the operator needs to know what to fix");
-        failureLog.RenderMessage().Should().Contain("permanent dispatch failure");
-
-        var measurements = collector.GetMeasurementSnapshot();
-        measurements.Should().HaveCount(1);
-        measurements[0].Value.Should().Be(1);
-        measurements[0].Tags.Should().ContainKey("run.type")
-            .WhoseValue.Should().Be(ConsolidationRunType.BrainConsolidation.ToString());
-    }
-
-    /// <summary>
-    /// A transient failure is not a permanent one: it logs at Warning and leaves the permanent-failure counter alone.
-    /// </summary>
-    [Fact]
-    public async Task TriggerAsync_TransientFailure_LogsWarning_AndDoesNotCountPermanentFailure()
+    public async Task TriggerAsync_TransientFailure_LogsWarning_AndNoError()
     {
         _mockWorkDistributor
             .Setup(d => d.DistributeAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
@@ -374,7 +261,6 @@ public sealed class ConsolidationServiceSynchronousTriggerTests
         var sink = new CapturingSink();
         var logger = new LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(sink).CreateLogger();
         var sut = CreateSut(logger: logger);
-        using var collector = new MetricCollector<long>(PipelineTelemetry.ConsolidationDispatchPermanentFailures);
 
         var run = await sut.TriggerAsync(
             ConsolidationRunType.BrainConsolidation,
@@ -385,7 +271,6 @@ public sealed class ConsolidationServiceSynchronousTriggerTests
         sink.Events.Should().NotContain(e => e.Level == LogEventLevel.Error);
         sink.Events.Should().ContainSingle(e => e.Level == LogEventLevel.Warning
             && e.RenderMessage().Contains("transient dispatch failure"));
-        collector.GetMeasurementSnapshot().Should().BeEmpty("only permanent failures are counted");
     }
 
     /// <summary>Serilog sink that captures log events for assertion.</summary>
