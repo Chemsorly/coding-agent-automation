@@ -20,7 +20,7 @@ public enum FailureReason
     /// <summary>Agent process exited with a non-zero exit code (SIGINT, OOM kill, crash).</summary>
     ExitCodeFailure,
 
-    /// <summary>All quality gate retries were exhausted; run finalized as draft PR.</summary>
+    /// <summary>Quality gates still failed when the retries ended; run finalized as draft PR.</summary>
     QualityGateExhausted,
 
     /// <summary>Analysis gate rejected the issue (needs-refinement or won't-do). Not an agent error.</summary>
