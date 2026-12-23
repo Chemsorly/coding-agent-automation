@@ -168,6 +168,10 @@ public class TriageListAndFormComponentTests : BunitContext
         preview.Should().Contain("checkout-api").And.Contain("runs the job").And.Contain("storefront-web").And.Contain("read-only");
         preview.Should().Contain("grafana").And.Contain("project").And.Contain("sonarqube").And.Contain("profile");
         cut.FindAll("[data-testid='triage-preview-problem']").Should().BeEmpty();
+
+        var context = cut.FindAll(".triage-list li").Select(li => li.TextContent).ToList();
+        context.Should().ContainSingle(line => line.StartsWith("Open issues, ")).Which.Should().EndWith("≤ 50 each");
+        context.Should().Contain("Recently closed issues≤ 200 each");
     }
 
     [Fact]

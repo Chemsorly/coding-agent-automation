@@ -22,7 +22,7 @@ if (string.IsNullOrEmpty(apiBaseUrl))
 }
 
 // ── Fast-fail: Agent API key ─────────────────────────────────────────────────
-var agentApiKey = builder.Configuration.GetValue<string>("AGENT_API_KEY");
+var agentApiKey = builder.Configuration.GetValue<string>(AgentDefaults.EnvAgentApiKey);
 if (string.IsNullOrEmpty(agentApiKey))
 {
     Log.Fatal("AGENT_API_KEY is not configured. Exiting.");

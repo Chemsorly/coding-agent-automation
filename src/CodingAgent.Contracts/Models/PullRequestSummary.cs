@@ -22,6 +22,14 @@ public sealed class PullRequestSummary : IHasCreatedAt
     /// <summary>Whether the PR's author is on the repository, by the same rule as <see cref="IssueComment.IsVerified"/>.</summary>
     public bool IsAuthorVerified { get; init; }
 
+    /// <summary>
+    /// Whether the PR's head branch lives in another repository than its base (a fork). Its author chose the
+    /// branch name, so <see cref="BranchName"/> says nothing about who made it: a fork PR is never a pipeline PR,
+    /// whatever its branch is called. GitHub: head repository differs from the base repository, or was deleted.
+    /// GitLab: <c>source_project_id</c> differs from <c>target_project_id</c>.
+    /// </summary>
+    public bool IsFromFork { get; init; }
+
     /// <summary>PR creation date, used for FIFO ordering in the pipeline loop.</summary>
     public DateTime? CreatedAt { get; init; }
 

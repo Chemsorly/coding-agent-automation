@@ -193,6 +193,7 @@
                             <h3 class="triage-h3">Context</h3>
                             <ul class="triage-list">
                                 <li><span>Open issues, @_preview.TrackerCount tracker@(_preview.TrackerCount == 1 ? "" : "s")</span><span class="triage-muted">≤ @_preview.MaxOpenIssuesPerTracker each</span></li>
+                                <li><span>Recently closed issues</span><span class="triage-muted">≤ @TriageConstants.MaxClosedIssuesPerTracker each</span></li>
                                 <li><span>Triage history</span><span class="triage-muted">@(_historyCount?.ToString() ?? "…") · @(_retentionDays) days</span></li>
                                 <li><span>Brain</span><span class="triage-muted">@(_preview.HasBrain ? "read-only" : "none")</span></li>
                                 <li><span>Project steering</span><span class="triage-muted">@(_preview.HasProjectSteering ? "yes" : "none")</span></li>
