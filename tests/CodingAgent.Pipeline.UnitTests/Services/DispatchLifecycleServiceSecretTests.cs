@@ -1,3 +1,4 @@
+using System.Net;
 using AwesomeAssertions;
 using CodingAgent.Api.Dispatch;
 using CodingAgent.Infrastructure.Persistence;
@@ -12,6 +13,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Moq;
+using Serilog;
+using Serilog.Events;
 
 namespace CodingAgent.Pipeline.UnitTests.Services;
 
@@ -68,7 +71,7 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
 
     // ── Helpers ─────────────────────────────────────────────────────────────────────────────────
 
-    private DispatchLifecycleService CreateService(IKubernetesJobClient k8sClient)
+    private DispatchLifecycleService CreateService(IKubernetesJobClient k8sClient, Serilog.ILogger? logger = null)
     {
         var transitionSvc = new WorkItemTransitionService(
             _dbFactory,
@@ -82,7 +85,7 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
             AgentServiceAccountName = "sa",
             KiroPvcPool = ["pvc-0"]
         };
-        return new DispatchLifecycleService(k8sClient, transitionSvc, opts);
+        return new DispatchLifecycleService(k8sClient, transitionSvc, opts, logger);
     }
 
     /// <summary>
@@ -136,11 +139,12 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
     /// <see cref="ProjectTestData.SeedProjectWithSecretsAsync"/> and pass the project id to
     /// <see cref="SeedPendingWorkItemAsync"/>.
     /// </summary>
-    private async Task RunDispatchAsync(WorkItemEntity entity, IKubernetesJobClient k8sClient)
+    private async Task RunDispatchAsync(
+        WorkItemEntity entity, IKubernetesJobClient k8sClient, Serilog.ILogger? logger = null)
     {
         await using var db = await _dbFactory.CreateDbContextAsync();
 
-        var service = CreateService(k8sClient);
+        var service = CreateService(k8sClient, logger);
         using var _ = service; // ensure Dispose is called
 
         var ctx = new DispatchLifecycleContext(
@@ -512,6 +516,56 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
             .Which.Metadata.Name.Should().StartWith("caa-key-", "a missing project row must not create a project-secrets Secret");
 
         (await ReloadAsync(entity.Id)).Status.Should().Be(WorkItemStatus.Dispatched);
+    }
+
+    // ── Test 8: the project-secrets Secret cannot be created ────────────────────────────────────
+
+    /// <summary>
+    /// A project-secrets Secret that cannot be created does not stop the dispatch. One that already
+    /// exists (409) is expected and logs no warning; any other answer logs one.
+    /// </summary>
+    [Theory]
+    [InlineData(HttpStatusCode.Conflict, 0)]
+    [InlineData(HttpStatusCode.InternalServerError, 1)]
+    public async Task ExecuteDispatchLifecycleAsync_ProjectSecretCreationFails_StillDispatchesAndWarnsUnlessItExists(
+        HttpStatusCode response, int expectedWarnings)
+    {
+        // Arrange: the agent key Secret succeeds, only the project-secrets Secret fails.
+        var projectId = await ProjectTestData.SeedProjectWithSecretsAsync(_dbFactory, TestSecrets);
+        var entity = await SeedPendingWorkItemAsync(projectId);
+
+        var k8sMock = BuildSucceedingK8sMock([]);
+        k8sMock
+            .Setup(k => k.CreateSecretAsync(
+                It.Is<V1Secret>(s => s.Metadata.Name.StartsWith("caa-secrets-", StringComparison.Ordinal)),
+                It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpOperationException("create failed")
+            {
+                Response = new HttpResponseMessageWrapper(new HttpResponseMessage(response), "")
+            });
+
+        var sink = new CaptureSink();
+        using var logger = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(sink).CreateLogger();
+
+        // Act
+        await RunDispatchAsync(entity, k8sMock.Object, logger);
+
+        // Assert
+        k8sMock.Verify(
+            k => k.CreateSecretAsync(
+                It.Is<V1Secret>(s => s.Metadata.Name.StartsWith("caa-secrets-", StringComparison.Ordinal)),
+                It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+        k8sMock.Verify(
+            k => k.DeleteJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        (await ReloadAsync(entity.Id)).Status.Should().Be(WorkItemStatus.Dispatched);
+
+        var warnings = sink.Events.Where(e => e.Level >= LogEventLevel.Warning).ToList();
+        warnings.Should().HaveCount(expectedWarnings);
+        warnings.Count(e => e.MessageTemplate.Text.Contains(
+                "failed to create project-secrets K8s Secret", StringComparison.Ordinal))
+            .Should().Be(expectedWarnings);
     }
 
     // ── Test infrastructure ──────────────────────────────────────────────────────────────────────
