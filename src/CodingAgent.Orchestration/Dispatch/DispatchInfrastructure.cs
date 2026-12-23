@@ -91,44 +91,6 @@ public class DispatchInfrastructure
     // ── Provider Config Building (inlined from ProviderConfigBuilder) ──────────────
 
     /// <summary>
-    /// Builds the provider configs list and prepares tokens via the token vending service.
-    /// </summary>
-    /// <remarks>
-    /// <paramref name="additionalRepoProviderIds"/> lists the other project repositories a project epic's
-    /// decomposition clones. The agent only reads them, so they get read-only tokens and none of their
-    /// secrets or setup steps; see <see cref="ITokenVendingService.PrepareReadOnlyCloneConfigsAsync"/>.
-    /// </remarks>
-    // NOTE (issue #3573): this helper is no longer called from any production dispatch path — the dispatch
-    // path is PrepareDispatchCoreAsync (BuildAgentProviderConfigsAsync + explicit
-    // PrepareAgentConfigsAsync(repoScope, readOnlyConfigIds)). However, this method remains internal and
-    // callable from tests or subclasses. It does NOT pass readOnlyConfigIds, so any future dispatch
-    // path that reuses this helper would silently vend write tokens for read-only brains.
-    // Either remove this method or add a readOnlyConfigIds parameter and forward it to
-    // PrepareAgentConfigsAsync (DotNetSpecialist finding).
-    internal async Task<IReadOnlyList<ProviderConfig>> PrepareProviderConfigsAsync(
-        ProviderConfigId repoProviderId,
-        ProviderConfig? agentConfig,
-        string? brainProviderId,
-        string? pipelineProviderId,
-        RepositoryTokenScope repoScope,
-        ILogger logger,
-        CancellationToken ct,
-        IEnumerable<string>? additionalRepoProviderIds = null)
-    {
-        var rawConfigs = await BuildAgentProviderConfigsAsync(
-            repoProviderId, agentConfig, brainProviderId, pipelineProviderId, logger, ct);
-        var jobConfigs = await TokenVending.PrepareAgentConfigsAsync(rawConfigs, repoProviderId.Value, repoScope, ct);
-
-        if (additionalRepoProviderIds is null)
-            return jobConfigs;
-
-        var additionalConfigs = await ResolveAdditionalRepoConfigsAsync(
-            additionalRepoProviderIds, excludedIds: [repoProviderId.Value, brainProviderId], logger, ct);
-        var cloneConfigs = await TokenVending.PrepareReadOnlyCloneConfigsAsync(additionalConfigs, ct);
-        return [.. jobConfigs, .. cloneConfigs];
-    }
-
-    /// <summary>
     /// Builds the list of provider configs to send to the agent.
     /// Excludes issue provider configs (agents don't get issue access).
     /// The repository config is enriched with the five repository settings

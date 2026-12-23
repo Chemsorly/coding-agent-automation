@@ -571,17 +571,20 @@ public sealed partial class TokenVendingService : ITokenVendingService
         return CodingAgent.Pipeline.GitHub.GitHubJwtGenerator.GenerateFromBase64(clientId, privateKeyBase64);
     }
 
+    private const string ReadAccess = "read";
+    private const string WriteAccess = "write";
+
     /// <summary>
     /// Builds the permission set for the token request from <paramref name="scope"/>; see
     /// <see cref="RepositoryTokenScope"/>. An unknown scope reads only.
     /// </summary>
     private static TokenPermissions BuildPermissions(RepositoryTokenScope scope) => scope switch
     {
-        RepositoryTokenScope.Push => new TokenPermissions { Contents = "write", PullRequests = "write", Actions = "read" },
-        RepositoryTokenScope.Review => new TokenPermissions { Contents = "read", PullRequests = "write" },
-        RepositoryTokenScope.ReadAndIssues => new TokenPermissions { Contents = "read", Issues = "write" },
-        RepositoryTokenScope.CiRead => new TokenPermissions { Contents = "read", Actions = "read" },
-        _ => new TokenPermissions { Contents = "read" }
+        RepositoryTokenScope.Push => new TokenPermissions { Contents = WriteAccess, PullRequests = WriteAccess, Actions = ReadAccess },
+        RepositoryTokenScope.Review => new TokenPermissions { Contents = ReadAccess, PullRequests = WriteAccess },
+        RepositoryTokenScope.ReadAndIssues => new TokenPermissions { Contents = ReadAccess, Issues = WriteAccess },
+        RepositoryTokenScope.CiRead => new TokenPermissions { Contents = ReadAccess, Actions = ReadAccess },
+        _ => new TokenPermissions { Contents = ReadAccess }
     };
 
     // ── JSON serialization types for GitHub API ─────────────────────────

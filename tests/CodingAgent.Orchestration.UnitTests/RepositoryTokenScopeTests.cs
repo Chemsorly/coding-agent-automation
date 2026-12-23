@@ -90,20 +90,18 @@ public class RepositoryTokenScopeTests
 
     // ── Vending: scope → permissions requested from GitHub ───────────────
 
-    public static TheoryData<RepositoryTokenScope, Dictionary<string, string>> PermissionsPerScope => new()
-    {
-        { RepositoryTokenScope.Read, new() { ["contents"] = "read" } },
-        { RepositoryTokenScope.Review, new() { ["contents"] = "read", ["pull_requests"] = "write" } },
-        { RepositoryTokenScope.ReadAndIssues, new() { ["contents"] = "read", ["issues"] = "write" } },
-        { RepositoryTokenScope.CiRead, new() { ["contents"] = "read", ["actions"] = "read" } },
-        { RepositoryTokenScope.Push, new() { ["contents"] = "write", ["pull_requests"] = "write", ["actions"] = "read" } },
-    };
-
     [Theory]
-    [MemberData(nameof(PermissionsPerScope))]
+    [InlineData(RepositoryTokenScope.Read, "contents=read")]
+    [InlineData(RepositoryTokenScope.Review, "contents=read pull_requests=write")]
+    [InlineData(RepositoryTokenScope.ReadAndIssues, "contents=read issues=write")]
+    [InlineData(RepositoryTokenScope.CiRead, "contents=read actions=read")]
+    [InlineData(RepositoryTokenScope.Push, "contents=write pull_requests=write actions=read")]
     public async Task GenerateAgentTokenAsync_ShouldAskGitHubForExactlyTheScopesPermissions(
-        RepositoryTokenScope scope, Dictionary<string, string> expected)
+        RepositoryTokenScope scope, string expectedPermissions)
     {
+        var expected = expectedPermissions.Split(' ')
+            .Select(p => p.Split('='))
+            .ToDictionary(p => p[0], p => p[1]);
         var (service, requests) = CreateCapturingService();
 
         await service.GenerateAgentTokenAsync(GitHubAppConfig("repo-1", "work-repo"), scope, CancellationToken.None);

@@ -147,7 +147,7 @@ public class ProviderConfigBuilderTests
         result[3].Id.Should().Be(PipelineProviderId);
     }
 
-    // ── PrepareProviderConfigsAsync — a project epic's other repositories are clone-only ──
+    // ── PrepareDispatchCoreAsync — tokens, and a project's other repositories as clone-only ──
 
     /// <summary>Token vending that passes configs through and records what was prepared how.</summary>
     private (List<ProviderConfig> JobConfigs, List<ProviderConfig> CloneConfigs) CapturePreparedConfigs()
@@ -163,8 +163,34 @@ public class ProviderConfigBuilderTests
         return (jobConfigs, cloneConfigs);
     }
 
+    /// <summary>
+    /// A dispatch about a pull request (a review's subject), so no tracker is read; the pipeline configuration is the
+    /// global default.
+    /// </summary>
+    private DispatchCoreRequest CoreRequest(
+        string? brainProviderId = null,
+        IReadOnlyList<string>? additionalRepoProviderIds = null,
+        RepositoryTokenScope repoTokenScope = RepositoryTokenScope.Push)
+    {
+        _mockConfigStore.Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineConfiguration());
+        return new DispatchCoreRequest(
+            StackLabels: null,
+            IssueIdentifier: new IssueIdentifier("5"),
+            IssueProviderId: new ProviderConfigId(RepoProviderId),
+            RepoProviderId: new ProviderConfigId(RepoProviderId),
+            AgentConfig: AgentConfig,
+            BrainProviderId: brainProviderId,
+            PipelineProviderId: null,
+            Project: new PipelineProject { Id = "project-1", Name = "Project" },
+            Logger: _logger,
+            RepoTokenScope: repoTokenScope,
+            AdditionalRepoProviderIds: additionalRepoProviderIds,
+            PullRequest: new IssueDetail { Identifier = "5", Title = "Add pagination", Description = "", Labels = [], IsAuthorVerified = true });
+    }
+
     [Fact]
-    public async Task PrepareAsync_WithAdditionalRepoProviderIds_PreparesThemAsCloneOnlyConfigs()
+    public async Task PrepareDispatchCoreAsync_WithAdditionalRepoProviderIds_PreparesThemAsCloneOnlyConfigs()
     {
         var additionalRepoConfig = CreateConfig("repo-2", ProviderKind.Repository);
         _mockConfigStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()))
@@ -173,39 +199,52 @@ public class ProviderConfigBuilderTests
             .ReturnsAsync(Array.Empty<PipelineJobTemplate>());
         var (jobConfigs, cloneConfigs) = CapturePreparedConfigs();
 
-        var result = await _infra.PrepareProviderConfigsAsync(
-            RepoProviderId, AgentConfig, null, null, RepositoryTokenScope.Push, _logger, CancellationToken.None,
-            additionalRepoProviderIds: new[] { "repo-2" });
+        var result = await _infra.PrepareDispatchCoreAsync(CoreRequest(additionalRepoProviderIds: ["repo-2"]), CancellationToken.None);
 
         jobConfigs.Select(c => c.Id).Should().Equal(RepoProviderId, AgentProviderId);
         cloneConfigs.Select(c => c.Id).Should().Equal("repo-2");
-        result.Select(c => c.Id).Should().Equal(RepoProviderId, AgentProviderId, "repo-2");
+        result!.Value.ProviderConfigs.Select(c => c.Id).Should().Equal(RepoProviderId, AgentProviderId, "repo-2");
     }
 
     [Fact]
-    public async Task PrepareAsync_AdditionalIds_SkipThePrimaryRepoTheBrainDuplicatesAndEmptyIds()
+    public async Task PrepareDispatchCoreAsync_AdditionalIds_SkipThePrimaryRepoTheBrainDuplicatesAndEmptyIds()
     {
         SetupConfigStore();
         var (_, cloneConfigs) = CapturePreparedConfigs();
 
-        await _infra.PrepareProviderConfigsAsync(
-            RepoProviderId, AgentConfig, BrainProviderId, null, RepositoryTokenScope.Push, _logger, CancellationToken.None,
-            additionalRepoProviderIds: new[] { RepoProviderId, BrainProviderId, null!, "", RepoProviderId });
+        await _infra.PrepareDispatchCoreAsync(
+            CoreRequest(BrainProviderId, additionalRepoProviderIds: [RepoProviderId, BrainProviderId, null!, "", RepoProviderId]),
+            CancellationToken.None);
 
         cloneConfigs.Should().BeEmpty("the job's own repository and brain already have job configs");
     }
 
     [Fact]
-    public async Task PrepareAsync_WithoutAdditionalRepoProviderIds_PreparesNoCloneConfigs()
+    public async Task PrepareDispatchCoreAsync_WithoutAdditionalRepoProviderIds_PreparesNoCloneConfigs()
     {
         SetupConfigStore();
         CapturePreparedConfigs();
 
-        await _infra.PrepareProviderConfigsAsync(
-            RepoProviderId, AgentConfig, null, null, RepositoryTokenScope.Push, _logger, CancellationToken.None);
+        await _infra.PrepareDispatchCoreAsync(CoreRequest(), CancellationToken.None);
 
         _mockTokenVending.Verify(t => t.PrepareReadOnlyCloneConfigsAsync(
             It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(RepositoryTokenScope.Push)]
+    [InlineData(RepositoryTokenScope.Review)]
+    [InlineData(RepositoryTokenScope.Read)]
+    public async Task PrepareDispatchCoreAsync_ShouldVendTheRepositoryTokenWithTheRequestsScope(RepositoryTokenScope scope)
+    {
+        SetupConfigStore();
+        CapturePreparedConfigs();
+
+        await _infra.PrepareDispatchCoreAsync(CoreRequest(repoTokenScope: scope), CancellationToken.None);
+
+        _mockTokenVending.Verify(t => t.PrepareAgentConfigsAsync(
+            It.IsAny<IReadOnlyList<ProviderConfig>>(), RepoProviderId, scope, It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()),
+            Times.Once);
     }
 
     [Fact]
@@ -306,33 +345,30 @@ public class ProviderConfigBuilderTests
         // Assert all five fields are null to fully characterize the contract.
     }
 
-    // ── PrepareProviderConfigsAsync ──
+    // ── PrepareDispatchCoreAsync — token vending ──
 
-    // TODO: This test uses It.IsAny<IReadOnlyList<ProviderConfig>>() which doesn't verify the correct
-    // raw configs (repo + agent) were passed to PrepareAgentConfigsAsync. If the builder assembled
-    // configs incorrectly (wrong order, missing entries), this test would still pass. Consider using
-    // a callback capture or It.Is<> matcher to assert the correct configs are forwarded.
     [Fact]
-    public async Task PrepareAsync_AppliesTokenVending()
+    public async Task PrepareDispatchCoreAsync_ShouldReturnTheTokenVendedConfigs()
     {
         SetupConfigStore();
+        var request = CoreRequest();
 
         var vendedConfigs = new List<ProviderConfig>
         {
             CreateConfig("vended-repo", ProviderKind.Repository),
             CreateConfig("vended-agent", ProviderKind.Agent)
         }.AsReadOnly();
+        IReadOnlyList<ProviderConfig>? rawConfigs = null;
         _mockTokenVending
-            .Setup(t => t.PrepareAgentConfigsAsync(It.IsAny<IReadOnlyList<ProviderConfig>>(), RepoProviderId, It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>()))
+            .Setup(t => t.PrepareAgentConfigsAsync(It.IsAny<IReadOnlyList<ProviderConfig>>(), RepoProviderId, It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Callback<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
+                (configs, _, _, _, _) => rawConfigs = configs)
             .ReturnsAsync(vendedConfigs);
 
-        var result = await _infra.PrepareProviderConfigsAsync(
-            RepoProviderId, AgentConfig, null, null, RepositoryTokenScope.Push, _logger, CancellationToken.None);
+        var result = await _infra.PrepareDispatchCoreAsync(request, CancellationToken.None);
 
         // Should return the token-vended configs, not the raw ones
-        result.Should().BeSameAs(vendedConfigs);
-        _mockTokenVending.Verify(
-            t => t.PrepareAgentConfigsAsync(It.IsAny<IReadOnlyList<ProviderConfig>>(), RepoProviderId, It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>()),
-            Times.Once);
+        result!.Value.ProviderConfigs.Should().BeSameAs(vendedConfigs);
+        rawConfigs!.Select(c => c.Id).Should().Equal(RepoProviderId, AgentProviderId);
     }
 }
