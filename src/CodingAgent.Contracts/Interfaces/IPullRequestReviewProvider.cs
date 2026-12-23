@@ -29,6 +29,7 @@ public interface IPullRequestReviewProvider : IAsyncDisposable
     /// Submits a review with optional inline comments. When <see cref="ReviewSubmission.Comments"/>
     /// is empty, produces the same result as the body-only overload.
     /// Default delegates to the body-only overload.
+    /// Throws when the platform rejects the whole review because of its inline comments; the caller then posts it without them.
     /// </summary>
     Task SubmitPullRequestReviewAsync(int prNumber, ReviewSubmission submission, CancellationToken ct)
         => SubmitPullRequestReviewAsync(prNumber, submission.Body, submission.Type, ct);

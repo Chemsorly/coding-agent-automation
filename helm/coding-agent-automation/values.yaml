@@ -76,6 +76,7 @@ web:
       maxUnavailable: 0
       maxSurge: 1
   nodeSelector: {}
+  # Replaces the default: with several replicas, prefer different nodes (soft anti-affinity).
   affinity: {}
   tolerations: []
   ingress:
@@ -436,6 +437,13 @@ jobTemplates: []
   #     - key: agents
   #       operator: Exists
   #       effect: NoSchedule
+  #   affinity:                # replaces the default: prefer a node without another agent pod
+  #     podAntiAffinity:       # here: at most one agent per node, further agents wait as Pending
+  #       requiredDuringSchedulingIgnoredDuringExecution:
+  #         - topologyKey: kubernetes.io/hostname
+  #           labelSelector:
+  #             matchLabels:
+  #               caa/agent-pod: "true"
 
 # ── SignalR Backplane (Redis) ────────────────────────────────────────────────
 
@@ -543,6 +551,8 @@ api:
   # is documented in prose but not enforced at helm render time (unlike the replicas>1/Redis guard in
   # _deprecations.tpl). Consider adding a Helm validation or a clear operator note in docs.
   terminationGracePeriodSeconds: 45
+  # Replaces the default: with several replicas, prefer different nodes (soft anti-affinity).
+  affinity: {}
   env:
     logLevel: Information
     dbLogLevel: Warning
@@ -587,6 +597,8 @@ jobController:
     # Set explicitly to use a fixed name across Helm releases (e.g. shared namespaces).
     dispatchLeaseName: ""
   terminationGracePeriodSeconds: 30
+  # Replaces the default: with several replicas, prefer different nodes (soft anti-affinity).
+  affinity: {}
 
 # =============================================================================
 # Scheduler microservice (Spec 047)
@@ -618,5 +630,7 @@ scheduler:
     leaseName: ""
   terminationGracePeriodSeconds: 90
   nodeSelector: {}
+  # Replaces the default: with several replicas, prefer different nodes (soft anti-affinity).
+  affinity: {}
   env:
     logLevel: Information
