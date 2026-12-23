@@ -103,6 +103,17 @@ public sealed class JobAssignmentMessageFactoryTests
         message.ReviewPrAuthor.Should().Be("alice");
     }
 
+    [Fact]
+    public void BuildJobAssignmentMessage_CarriesPreviousFeedbackCategories()
+    {
+        var labels = new FeedbackCategoryLabels { Harness = ["missing file context"], Issue = ["unclear criteria"] };
+        var request = MinimalRequest() with { PreviousFeedbackCategories = labels };
+
+        var message = JobAssignmentMessageFactory.BuildJobAssignmentMessage(Guid.NewGuid(), request);
+
+        message.PreviousFeedbackCategories.Should().BeSameAs(labels);
+    }
+
     // ── Null defaults ─────────────────────────────────────────────────────
 
     [Fact]

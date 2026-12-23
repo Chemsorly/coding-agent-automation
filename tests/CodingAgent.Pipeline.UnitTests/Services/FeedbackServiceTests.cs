@@ -589,6 +589,82 @@ public class FeedbackServiceTests
     }
 
     [Fact]
+    public async Task CollectFeedbackCoreAsync_AssignedCategories_ReachThePrompt()
+    {
+        var received = await CollectPromptCategoriesWithAssignedLabelsAsync(historyService: null);
+
+        received.HarnessCategories.Should().Equal("missing file context", "flaky tests");
+        received.IssueCategories.Should().Equal("unclear criteria");
+    }
+
+    [Fact]
+    public async Task CollectFeedbackCoreAsync_AssignedCategories_WinOverTheHistoryService()
+    {
+        // The agent always has a history service, so the assigned labels must not depend on it being null.
+        var history = new Mock<IPipelineRunHistoryService>();
+        history
+            .Setup(h => h.GetRunHistoryAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                new PipelineRunSummary
+                {
+                    RunId = "run-1",
+                    IssueIdentifier = "org/repo#1",
+                    IssueTitle = "Test Issue",
+                    FinalStep = PipelineStep.Completed,
+                    Feedback = new RunFeedback
+                    {
+                        Outcome = FeedbackOutcome.Success,
+                        CollectedAtUtc = DateTime.UtcNow,
+                        Harness = new HarnessFeedback { Category = "history harness label" },
+                        Issue = new IssueFeedback { Category = "history issue label" }
+                    }
+                }
+            ]);
+
+        var received = await CollectPromptCategoriesWithAssignedLabelsAsync(history.Object);
+
+        received.HarnessCategories.Should().Equal("missing file context", "flaky tests");
+        received.IssueCategories.Should().Equal("unclear criteria");
+    }
+
+    private async Task<(IReadOnlyList<string> HarnessCategories, IReadOnlyList<string> IssueCategories)>
+        CollectPromptCategoriesWithAssignedLabelsAsync(IPipelineRunHistoryService? historyService)
+    {
+        var run = BuildMinimalRun();
+        run.PreviousFeedbackCategories = new FeedbackCategoryLabels
+        {
+            Harness = ["missing file context", "flaky tests"],
+            Issue = ["unclear criteria"]
+        };
+        var agentProvider = new Mock<IAgentProvider>();
+        agentProvider
+            .Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+        (IReadOnlyList<string> HarnessCategories, IReadOnlyList<string> IssueCategories)? received = null;
+
+        await _sut.CollectFeedbackCoreAsync(
+            new FeedbackCollectionRequest
+            {
+                Run = run,
+                AgentProvider = agentProvider.Object,
+                HistoryService = historyService,
+                PromptFactory = categories =>
+                {
+                    received = categories;
+                    return "prompt";
+                },
+                Outcome = FeedbackOutcome.Success,
+                FeedbackTimeoutSeconds = 30,
+                EmitOutputLine = _ => { }
+            },
+            CancellationToken.None);
+
+        received.Should().NotBeNull();
+        return received!.Value;
+    }
+
+    [Fact]
     public async Task CollectFeedbackCoreAsync_ProviderRateLimit_IsRetried()
     {
         var run = BuildMinimalRun();

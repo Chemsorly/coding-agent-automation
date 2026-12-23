@@ -105,3 +105,18 @@ public static class FeedbackConstraints
     public const int FailureFeedbackTimeoutSeconds = 60;
     public const int MaxRecentRunsForCategories = 50;
 }
+
+/// <summary>
+/// Feedback category labels of earlier runs of the same project, so that a run reuses a label instead of inventing one.
+/// </summary>
+[MessagePackObject]
+public sealed record FeedbackCategoryLabels
+{
+    /// <summary>Labels of <see cref="HarnessFeedback.Category"/>, newest run first.</summary>
+    [Key(0)]
+    public IReadOnlyList<string> Harness { get; init; } = [];
+
+    /// <summary>Labels of <see cref="IssueFeedback.Category"/>, newest run first.</summary>
+    [Key(1)]
+    public IReadOnlyList<string> Issue { get; init; } = [];
+}
