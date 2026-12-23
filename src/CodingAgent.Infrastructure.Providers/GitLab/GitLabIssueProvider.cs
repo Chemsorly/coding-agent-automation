@@ -333,6 +333,23 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
     }
 
     /// <inheritdoc />
+    public async Task<bool> OwnsIssueUrlAsync(string issueUrl, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(issueUrl);
+
+        // A URL on another host is never this tracker's, so no API call is made for it.
+        var instance = ApiUrl.Trim().TrimEnd('/') + "/";
+        if (!issueUrl.StartsWith(instance, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        // The connection holds only the numeric project ID; ValidateAsync loads and keeps the namespace path.
+        if (PathWithNamespace is null)
+            await ValidateAsync(ct);
+
+        return issueUrl.StartsWith($"{instance}{PathWithNamespace}/-/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<string>> ListRepositoryLabelsAsync(CancellationToken ct)
     {
         var projectLabels = await ExecuteWithResilienceAsync(
