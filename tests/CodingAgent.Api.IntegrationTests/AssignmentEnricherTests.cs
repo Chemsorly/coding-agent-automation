@@ -1378,6 +1378,58 @@ public sealed class AssignmentEnricherTests
 
         AssertClaudeFallbackSent(result);
     }
+
+    // ── Repository token scope ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task EnrichAsync_ImplementationRun_ShouldVendARepositoryTokenThatCanPush()
+    {
+        var setup = new Setup();
+
+        await setup.Build().EnrichAsync(MakeIdentity(), MakeProject(), CancellationToken.None);
+
+        setup.Infra.CapturedRequest!.RepoTokenScope.Should().Be(RepositoryTokenScope.Push,
+            "an implementation run pushes its branch and opens its pull request");
+    }
+
+    [Fact]
+    public async Task EnrichAsync_ReviewRun_ShouldVendARepositoryTokenThatOnlyReadsAndReviews()
+    {
+        var identity = MakeIdentity() with
+        {
+            IssueIdentifier = new IssueIdentifier("5"),
+            IssueProviderConfigId = "repo-prov-1",
+            TaskType = WorkItemTaskType.Review,
+            RunType = PipelineRunType.Review,
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = "5", Title = "Add pagination", Description = "", Labels = [] },
+            LinkedPullRequest = new LinkedPullRequest
+            {
+                Url = "https://github.com/org/repo/pull/5",
+                BranchName = "feature/pages",
+                IsDraft = false,
+                Number = 5
+            }
+        };
+        var setup = new Setup();
+
+        await setup.Build().EnrichAsync(identity, MakeProject(), CancellationToken.None);
+
+        setup.Infra.CapturedRequest!.RepoTokenScope.Should().Be(RepositoryTokenScope.Review,
+            "a review posts its review on the pull request and never pushes");
+    }
+
+    [Fact]
+    public async Task EnrichAsync_DecompositionRun_ShouldVendARepositoryTokenThatOnlyReads()
+    {
+        var project = MakeProject() with { EpicIssueProviderId = "issue-epics" };
+        var setup = new Setup();
+        setup.Infra.ProjectEpicContext = ShopProjectContext();
+
+        await setup.Build().EnrichAsync(EpicIdentity("issue-epics"), project, CancellationToken.None);
+
+        setup.Infra.CapturedRequest!.RepoTokenScope.Should().Be(RepositoryTokenScope.Read,
+            "a decomposition only clones; its plan and sub-issues go through the hub");
+    }
 }
 
 /// <summary>

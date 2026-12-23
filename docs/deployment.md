@@ -54,6 +54,17 @@ The web host signs short-lived user tokens that the Pipeline API checks on its U
 
 The Pipeline API generates short-lived GitHub installation tokens for agents on demand. GitHub App private keys are kept by the Pipeline API and read by the Scheduler, which needs them to poll the trackers; agents never receive them, only time-limited tokens for API calls.
 
+Each token holds only what its run does with the repository. The API picks the scope from the run type of the stored work item, when the agent claims it and on every refresh, never from what the agent asks for:
+
+| Run | Repository token | CI token |
+|---|---|---|
+| Implementation (rework included): pushes its branch, opens and updates its pull request | `contents: write`, `pull_requests: write`, `actions: read` | `contents: read`, `actions: read` |
+| PR review: posts its review | `contents: read`, `pull_requests: write` | `contents: read` |
+| Decomposition, triage, brain consolidation: clone only | `contents: read` | `contents: read` |
+| Refactoring scan: clones and creates its issues | `contents: read`, `issues: write` | — |
+
+A run's brain keeps `contents: write`, `pull_requests: write` and `actions: read` unless the brain is read-only (then `contents: read`). The other repositories a run only clones get `contents: read`. A run whose type the API cannot tell gets `contents: read`. The GitHub App installation still needs the widest of these permissions. GitLab and personal access tokens cannot be narrowed: the agent gets the stored token.
+
 ### Per-Process Environment Variables
 
 Secrets injected for a pipeline run (the project's and the repository's) are scoped to the **setup step processes and the child agent process**. They are set on `ProcessStartInfo.Environment` before each of these processes launches and do not affect the agent host process, any other running agent, or any other process the host starts. This means there is no risk of secret leakage between concurrent runs or into the agent host's own environment. On OpenCode routes the secrets go to the OpenCode server process, which the worker starts once per pod with the run's secrets; OpenCode chats get none.

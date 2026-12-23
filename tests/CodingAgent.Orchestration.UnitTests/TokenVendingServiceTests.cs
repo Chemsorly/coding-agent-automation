@@ -60,7 +60,7 @@ public class TokenVendingServiceTests
     public async Task GenerateAgentTokenAsync_NullConfig_Throws()
     {
         var service = new TokenVendingService(_mockLogger.Object, new HttpClient());
-        var act = () => service.GenerateAgentTokenAsync(null!, CancellationToken.None);
+        var act = () => service.GenerateAgentTokenAsync(null!, RepositoryTokenScope.Push, CancellationToken.None);
         await act.Should().ThrowAsync<ArgumentNullException>();
     }
 
@@ -84,7 +84,7 @@ public class TokenVendingServiceTests
             Settings = settings
         };
 
-        var act = () => service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        var act = () => service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage($"*{missingKey}*");
     }
@@ -108,7 +108,7 @@ public class TokenVendingServiceTests
         };
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.GenerateAgentTokenAsync(config, CancellationToken.None));
+            service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None));
 
         ex.Message.Should().Contain("installationId");
     }
@@ -134,7 +134,7 @@ public class TokenVendingServiceTests
         };
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.GenerateAgentTokenAsync(config, CancellationToken.None));
+            service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None));
 
         ex.Message.Should().Contain("PEM");
     }
@@ -143,7 +143,7 @@ public class TokenVendingServiceTests
     public async Task PrepareAgentConfigsAsync_NullConfigs_Throws()
     {
         var service = new TokenVendingService(_mockLogger.Object, new HttpClient());
-        var act = () => service.PrepareAgentConfigsAsync(null!, "repo-1", CancellationToken.None);
+        var act = () => service.PrepareAgentConfigsAsync(null!, "repo-1", RepositoryTokenScope.Push, CancellationToken.None);
         await act.Should().ThrowAsync<ArgumentNullException>();
     }
 
@@ -151,7 +151,7 @@ public class TokenVendingServiceTests
     public async Task PrepareAgentConfigsAsync_NullRepoConfigId_Throws()
     {
         var service = new TokenVendingService(_mockLogger.Object, new HttpClient());
-        var act = () => service.PrepareAgentConfigsAsync(Array.Empty<ProviderConfig>(), null!, CancellationToken.None);
+        var act = () => service.PrepareAgentConfigsAsync(Array.Empty<ProviderConfig>(), null!, RepositoryTokenScope.Push, CancellationToken.None);
         await act.Should().ThrowAsync<ArgumentNullException>();
     }
 
@@ -175,7 +175,7 @@ public class TokenVendingServiceTests
             }
         };
 
-        var result = await service.PrepareAgentConfigsAsync(configs, "repo-1", CancellationToken.None);
+        var result = await service.PrepareAgentConfigsAsync(configs, "repo-1", RepositoryTokenScope.Push, CancellationToken.None);
 
         result.Should().HaveCount(1);
         result[0].Id.Should().Be("agent-1");
@@ -209,7 +209,7 @@ public class TokenVendingServiceTests
         };
 
         // Use a non-matching repoConfigId so this tests the non-critical fallback path
-        var result = await service.PrepareAgentConfigsAsync(configs, "other-repo-id", CancellationToken.None);
+        var result = await service.PrepareAgentConfigsAsync(configs, "other-repo-id", RepositoryTokenScope.Push, CancellationToken.None);
 
         result.Should().HaveCount(1);
         result[0].Id.Should().Be("rp-1");
@@ -242,7 +242,7 @@ public class TokenVendingServiceTests
 
         // Config ID matches repoConfigId — this is a critical provider
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.PrepareAgentConfigsAsync(configs, "repo-1", CancellationToken.None));
+            service.PrepareAgentConfigsAsync(configs, "repo-1", RepositoryTokenScope.Push, CancellationToken.None));
 
         ex.Message.Should().Contain("Test Repo");
         ex.Message.Should().Contain("repo-1");
@@ -269,7 +269,7 @@ public class TokenVendingServiceTests
             }
         };
 
-        var result = await service.PrepareAgentConfigsAsync(configs, "repo-1", CancellationToken.None);
+        var result = await service.PrepareAgentConfigsAsync(configs, "repo-1", RepositoryTokenScope.Push, CancellationToken.None);
 
         result[0].Settings[ProviderSettingKeys.Model].Should().Be("claude-sonnet-4");
         result[0].Settings["executablePath"].Should().Be("/usr/bin/kiro-cli");
@@ -291,7 +291,7 @@ public class TokenVendingServiceTests
             }
         };
 
-        var result = await service.PrepareAgentConfigsAsync(configs, "repo-1", CancellationToken.None);
+        var result = await service.PrepareAgentConfigsAsync(configs, "repo-1", RepositoryTokenScope.Push, CancellationToken.None);
 
         result[0].Id.Should().Be("my-id");
         result[0].Kind.Should().Be(ProviderKind.Agent);
@@ -348,7 +348,7 @@ public class TokenVendingServiceTests
         var httpClient = new HttpClient(mockHandler.Object);
         var service = new TokenVendingService(_mockLogger.Object, httpClient);
 
-        var (token, expiresAt) = await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        var (token, expiresAt) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
 
         token.Should().NotBeNullOrEmpty();
         token.Should().Be("ghs_test_token_123");
@@ -378,7 +378,7 @@ public class TokenVendingServiceTests
         var httpClient = new HttpClient(mockHandler.Object);
         var service = new TokenVendingService(_mockLogger.Object, httpClient);
 
-        var (token, expiresAt) = await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        var (token, expiresAt) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
 
         token.Should().Be("ghs_another_token");
         expiresAt.Should().Be(DateTimeOffset.Parse(expectedExpiration));
@@ -394,7 +394,7 @@ public class TokenVendingServiceTests
         var service = new TokenVendingService(_mockLogger.Object, new HttpClient());
 
         var result = await service.PrepareAgentConfigsAsync(
-            Array.Empty<ProviderConfig>(), "repo-1", CancellationToken.None);
+            Array.Empty<ProviderConfig>(), "repo-1", RepositoryTokenScope.Push, CancellationToken.None);
 
         result.Should().BeEmpty();
     }
@@ -433,7 +433,7 @@ public class TokenVendingServiceTests
         var httpClient = new HttpClient(mockHandler.Object);
         var service = new TokenVendingService(_mockLogger.Object, httpClient);
 
-        await service.GenerateAgentTokenAsync(config, CancellationToken.None, includeIssuePermission: false);
+        await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
 
         capturedRequestBody.Should().NotBeNull();
         capturedRequestBody.Should().NotContain("\"issues\"",
@@ -468,7 +468,7 @@ public class TokenVendingServiceTests
         var httpClient = new HttpClient(mockHandler.Object);
         var service = new TokenVendingService(_mockLogger.Object, httpClient);
 
-        await service.GenerateAgentTokenAsync(config, CancellationToken.None, includeIssuePermission: true);
+        await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.ReadAndIssues, CancellationToken.None);
 
         capturedRequestBody.Should().NotBeNull();
         capturedRequestBody.Should().Contain("\"issues\":\"write\"");
@@ -507,7 +507,7 @@ public class TokenVendingServiceTests
             }
         };
 
-        var result = await service.PrepareAgentConfigsAsync(configs, "repo-1", CancellationToken.None);
+        var result = await service.PrepareAgentConfigsAsync(configs, "repo-1", RepositoryTokenScope.Push, CancellationToken.None);
 
         result.Should().HaveCount(1);
         result[0].SteeringContent.Should().Be(expectedSteering);
@@ -539,7 +539,7 @@ public class TokenVendingServiceTests
             }
         };
 
-        var result = await service.PrepareAgentConfigsAsync(configs, "repo-1", CancellationToken.None);
+        var result = await service.PrepareAgentConfigsAsync(configs, "repo-1", RepositoryTokenScope.Push, CancellationToken.None);
 
         result.Should().HaveCount(1);
         result[0].SteeringContent.Should().BeNull();
@@ -596,7 +596,7 @@ public class TokenVendingServiceTests
             }
         };
 
-        var result = await service.PrepareAgentConfigsAsync(configs, "repo-1", CancellationToken.None);
+        var result = await service.PrepareAgentConfigsAsync(configs, "repo-1", RepositoryTokenScope.Push, CancellationToken.None);
 
         result.Should().HaveCount(1);
         var output = result[0];
@@ -660,7 +660,7 @@ public class TokenVendingServiceTests
 
         // Act: Use a non-matching repoConfigId so this tests the non-critical fallback path
         var result = service.PrepareAgentConfigsAsync(
-            new List<ProviderConfig> { config }, "non-matching-repo-id", CancellationToken.None)
+            new List<ProviderConfig> { config }, "non-matching-repo-id", RepositoryTokenScope.Push, CancellationToken.None)
             .GetAwaiter().GetResult();
 
         // Assert: privateKeyBase64 must NOT be present in the result
@@ -701,7 +701,7 @@ public class TokenVendingServiceTests
         try
         {
             service.PrepareAgentConfigsAsync(
-                new List<ProviderConfig> { config }, configId.Get, CancellationToken.None)
+                new List<ProviderConfig> { config }, configId.Get, RepositoryTokenScope.Push, CancellationToken.None)
                 .GetAwaiter().GetResult();
             return false; // Should have thrown
         }
@@ -756,19 +756,19 @@ public class TokenVendingServiceTests
         var service = new TokenVendingService(_mockLogger.Object, httpClient, clock);
 
         // First call — mints from GitHub
-        var (token1, _) = await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        var (token1, _) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
         callCount.Should().Be(1);
         token1.Should().Be("ghs_token_1");
 
         // Second call at the same time — cache hit, no HTTP call
-        var (token2, _) = await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        var (token2, _) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
         callCount.Should().Be(1, "second call should be a cache hit at the same clock time");
         token2.Should().Be("ghs_token_1");
 
         // Advance clock into the renewal buffer (token expires at start+1h; buffer is 5 min;
         // so advancing to start+56min triggers a fresh mint)
         clock.Advance(TimeSpan.FromMinutes(56));
-        var (token3, _) = await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        var (token3, _) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
         callCount.Should().Be(2, "advancing past the renewal buffer should trigger a new mint");
         token3.Should().Be("ghs_token_2");
     }
@@ -810,7 +810,7 @@ public class TokenVendingServiceTests
         var service = new TokenVendingService(_mockLogger.Object, httpClient, clock);
 
         // Seed the cache
-        await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
         service.CacheCount.Should().Be(1);
         service.SemaphoreCount.Should().Be(1);
 
@@ -854,7 +854,7 @@ public class TokenVendingServiceTests
         var service = new TokenVendingService(_mockLogger.Object, httpClient, clock);
 
         // Seed the cache
-        await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
         service.CacheCount.Should().Be(1);
 
         // Trim without advancing the clock
@@ -908,7 +908,7 @@ public class TokenVendingServiceTests
 
         // ── Round 1: make 3 requests for the same key ─────────────────────
         for (var i = 0; i < 3; i++)
-            await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+            await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
 
         // Only 1 HTTP call should have been made (the other 2 are cache hits)
         httpCallCount.Should().Be(1, "repeated requests for the same key within its lifetime must be cache hits");
@@ -925,7 +925,7 @@ public class TokenVendingServiceTests
 
         // ── Round 2: make 3 more requests for the same key ───────────────
         for (var i = 0; i < 3; i++)
-            await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+            await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
 
         // Exactly 1 additional HTTP call for the re-mint (not 3 more)
         httpCallCount.Should().Be(2, "only one re-mint should occur — the subsequent 2 calls are cache hits");
@@ -969,7 +969,7 @@ public class TokenVendingServiceTests
         var service = new TokenVendingService(_mockLogger.Object, httpClient, clock);
 
         // Seed the cache with a token that expires in 1 hour
-        await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
         service.CacheCount.Should().Be(1);
 
         // Advance clock past expiry BEFORE starting the housekeeping service
@@ -1052,14 +1052,14 @@ public class TokenVendingServiceTests
         var service = new TokenVendingService(_mockLogger.Object, new HttpClient(mockHandler.Object), clock);
 
         // Seed the cache: first call mints T1 (expires startTime + 1h)
-        await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
         service.CacheCount.Should().Be(1);
 
         // Advance clock past T1's expiry
         clock.Advance(TimeSpan.FromHours(1).Add(TimeSpan.FromSeconds(1)));
 
         // Start Caller A: misses fast path (T1 expired), acquires semaphore, blocks in MintTokenFromGitHubAsync
-        var mintTask = service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        var mintTask = service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
 
         // Wait until Caller A is inside the HTTP handler (confirms it holds the semaphore)
         handlerEntered.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue("Caller A should enter the handler within 10 s");
@@ -1134,16 +1134,16 @@ public class TokenVendingServiceTests
         var service = new TokenVendingService(_mockLogger.Object, new HttpClient(mockHandler.Object), clock);
 
         // Seed the cache
-        await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
         clock.Advance(TimeSpan.FromHours(1).Add(TimeSpan.FromSeconds(1)));
 
         // Caller A: misses fast path (T1 expired), acquires semaphore, blocks in MintTokenFromGitHubAsync
-        var taskA = service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        var taskA = service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
         handlerEntered.Wait(TimeSpan.FromSeconds(10)).Should().BeTrue("Caller A should be in the handler within 10 s");
 
         // Caller B: retrieves the same semaphore instance via GetOrAdd, then blocks on WaitAsync
         // (the semaphore is currently held by Caller A)
-        var taskB = service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        var taskB = service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
 
         // Allow Caller B's async continuation to be scheduled and reach sem.WaitAsync.
         // NOTE: GenerateTokenAsync has no async suspension point before sem.WaitAsync — all code
@@ -1230,7 +1230,7 @@ public class TokenVendingServiceTests
         var service = new TokenVendingService(_mockLogger.Object, new HttpClient(mockHandler.Object), clock);
 
         // Step 1: Seed — mint T1 (expires startTime + 1h)
-        await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
         httpCallCount.Should().Be(1);
         service.CacheCount.Should().Be(1);
 
@@ -1245,7 +1245,7 @@ public class TokenVendingServiceTests
         service.OnBeforeCacheRemove = () =>
         {
             service.OnBeforeCacheRemove = null; // self-clear; run once
-            service.GenerateAgentTokenAsync(config, CancellationToken.None).GetAwaiter().GetResult();
+            service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None).GetAwaiter().GetResult();
         };
 
         // Step 4: Trim
@@ -1261,7 +1261,7 @@ public class TokenVendingServiceTests
         httpCallCount.Should().Be(2, "the hook must have triggered exactly one re-mint");
 
         // Step 5: Subsequent call must be a cache hit — T2 is still valid
-        var (cachedToken, _) = await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        var (cachedToken, _) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
         httpCallCount.Should().Be(2, "T2 is still valid; no new HTTP call must occur");
         cachedToken.Should().Be("ghs_token_2", "cached T2 must be returned directly");
     }
@@ -1318,7 +1318,7 @@ public class TokenVendingServiceTests
         var readOnlySet = new HashSet<string> { "brain-1" };
 
         var result = await service.PrepareAgentConfigsAsync(
-            new[] { brainConfig }, "repo-1", CancellationToken.None,
+            new[] { brainConfig }, "repo-1", RepositoryTokenScope.Push, CancellationToken.None,
             readOnlyConfigIds: readOnlySet);
 
         // Token was vended
@@ -1397,7 +1397,7 @@ public class TokenVendingServiceTests
         var readOnlySet = new HashSet<string> { "brain-1" };
 
         await service.PrepareAgentConfigsAsync(
-            new[] { repoConfig, brainConfig }, "repo-1", CancellationToken.None,
+            new[] { repoConfig, brainConfig }, "repo-1", RepositoryTokenScope.Push, CancellationToken.None,
             readOnlyConfigIds: readOnlySet);
 
         capturedRequestBodies.Should().HaveCount(2);
@@ -1454,7 +1454,7 @@ public class TokenVendingServiceTests
 
         // No readOnlyConfigIds — defaults to null
         await service.PrepareAgentConfigsAsync(
-            new[] { repoConfig }, "repo-1", CancellationToken.None);
+            new[] { repoConfig }, "repo-1", RepositoryTokenScope.Push, CancellationToken.None);
 
         capturedRequestBody.Should().Contain("\"write\"",
             "default call (null readOnlyConfigIds) must produce a write token");
@@ -1485,7 +1485,7 @@ public class TokenVendingServiceTests
 
         // Should not throw — GitLab/PAT configs are copied through unchanged
         var result = await service.PrepareAgentConfigsAsync(
-            new[] { gitlabConfig }, "repo-1", CancellationToken.None,
+            new[] { gitlabConfig }, "repo-1", RepositoryTokenScope.Push, CancellationToken.None,
             readOnlyConfigIds: readOnlySet);
 
         result.Should().HaveCount(1);
@@ -1574,10 +1574,10 @@ public class TokenVendingServiceTests
         var service = new TokenVendingService(_mockLogger.Object, new HttpClient(mockHandler.Object));
 
         // Call for App A — mints a fresh token
-        var (tokenA, _) = await service.GenerateAgentTokenAsync(configAppA, CancellationToken.None);
+        var (tokenA, _) = await service.GenerateAgentTokenAsync(configAppA, RepositoryTokenScope.Push, CancellationToken.None);
 
         // Call for App B — must produce a SEPARATE cache entry, not reuse App A's token
-        var (tokenB, _) = await service.GenerateAgentTokenAsync(configAppB, CancellationToken.None);
+        var (tokenB, _) = await service.GenerateAgentTokenAsync(configAppB, RepositoryTokenScope.Push, CancellationToken.None);
 
         // Each config must have its own distinct cache entry
         service.CacheCount.Should().Be(2,
@@ -1587,7 +1587,7 @@ public class TokenVendingServiceTests
         tokenA.Should().NotBe(tokenB, "each app must receive its own distinct token");
 
         // Repeat call for App A must be a cache hit — no additional HTTP call
-        var (tokenA2, _) = await service.GenerateAgentTokenAsync(configAppA, CancellationToken.None);
+        var (tokenA2, _) = await service.GenerateAgentTokenAsync(configAppA, RepositoryTokenScope.Push, CancellationToken.None);
         httpCallCount.Should().Be(2, "repeat call for App A must be a cache hit, not a new mint");
         tokenA2.Should().Be(tokenA, "cached token for App A must be returned unchanged");
     }

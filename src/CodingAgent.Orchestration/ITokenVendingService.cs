@@ -9,16 +9,15 @@ namespace CodingAgent.Orchestration;
 public interface ITokenVendingService
 {
     /// <summary>
-    /// Generates a short-lived GitHub installation access token scoped to the target repository
-    /// with <c>contents: write</c>, <c>pull_requests: write</c>, and <c>actions: read</c> permissions.
-    /// Optionally includes <c>issues: write</c> when <paramref name="includeIssuePermission"/> is true.
+    /// Generates a short-lived GitHub installation access token scoped to the target repository with the
+    /// permissions of <paramref name="scope"/>.
     /// </summary>
     /// <param name="repoConfig">Repository provider config containing GitHub App credentials.</param>
+    /// <param name="scope">The permission set; the caller picks it from the run's stored work item.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <param name="includeIssuePermission">Whether to include issues:write permission (default: false).</param>
     /// <returns>A tuple of the token string and its expiration time.</returns>
     Task<(string Token, DateTimeOffset ExpiresAt)> GenerateAgentTokenAsync(
-        ProviderConfig repoConfig, CancellationToken ct, bool includeIssuePermission = false);
+        ProviderConfig repoConfig, RepositoryTokenScope scope, CancellationToken ct);
 
     /// <summary>
     /// Clones the provided <see cref="ProviderConfig"/> list, replacing <c>privateKeyBase64</c>
@@ -26,18 +25,24 @@ public interface ITokenVendingService
     /// receive the GitHub App private key.
     /// </summary>
     /// <param name="configs">Original provider configs from the configuration store.</param>
-    /// <param name="repoConfigId">The repository provider config ID to generate a token for.</param>
+    /// <param name="repoConfigId">The run's own repository provider config ID.</param>
+    /// <param name="repoScope">
+    /// The scope of the run's repository token (<see cref="RepositoryTokenScopes.ForRun"/>). The other GitHub App
+    /// configs follow from it: a config in <paramref name="readOnlyConfigIds"/> gets <c>contents: read</c>; the run's
+    /// brain (another repository config) keeps the write scope, since a run's brain writes are by design; a pipeline
+    /// config gets <see cref="RepositoryTokenScopes.ForPipeline"/>, an issue tracker config
+    /// <see cref="RepositoryTokenScopes.ForIssueTracker"/>; anything else <c>contents: read</c>.
+    /// </param>
     /// <param name="ct">Cancellation token.</param>
-    /// <param name="includeIssuePermission">Whether to include issues:write permission in vended tokens (default: false).</param>
     /// <param name="readOnlyConfigIds">
     /// Optional set of provider config IDs whose GitHub App tokens should be minted with
-    /// <c>contents: read</c> instead of <c>contents: write</c>. Configs without GitHub App
-    /// credentials are unaffected. Pass the brain config's ID when <c>BrainReadOnly</c> is true.
+    /// <c>contents: read</c> only. Configs without GitHub App credentials are unaffected.
+    /// Pass the brain config's ID when <c>BrainReadOnly</c> is true.
     /// </param>
-    /// <returns>Cloned configs with the repo config's private key replaced by a short-lived token.</returns>
+    /// <returns>Cloned configs with each GitHub App private key replaced by a short-lived token.</returns>
     Task<IReadOnlyList<ProviderConfig>> PrepareAgentConfigsAsync(
-        IReadOnlyList<ProviderConfig> configs, string repoConfigId, CancellationToken ct,
-        bool includeIssuePermission = false, IReadOnlySet<string>? readOnlyConfigIds = null);
+        IReadOnlyList<ProviderConfig> configs, string repoConfigId, RepositoryTokenScope repoScope, CancellationToken ct,
+        IReadOnlySet<string>? readOnlyConfigIds = null);
 
     /// <summary>
     /// Prepares the configs of repositories the agent only clones (a project epic's or a project review's other

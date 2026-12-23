@@ -322,7 +322,8 @@ public class AssignmentEnricher
         // ── Step 3: Prepare dispatch core (QGs, reviewers, issue context, provider configs, pipeline config) ──
         // The repository template's stack labels pick the quality gates and reviewers (spec 053 DD7); the agent config
         // is built from the routed profile and route (DD5). A project epic's other repositories, or the project
-        // review's, get clone-only provider configs so the agent can read them.
+        // review's, get clone-only provider configs so the agent can read them. The repository token's scope comes
+        // from the stored work item's task type: only an implementation run may push.
         var coreRequest = new DispatchCoreRequest(
             StackLabels: claim.Template?.RequiredLabels ?? [],
             IssueIdentifier: identity.IssueIdentifier,
@@ -333,6 +334,7 @@ public class AssignmentEnricher
             PipelineProviderId: identity.PipelineProviderConfigId,
             Project: project,
             Logger: _logger,
+            RepoTokenScope: RepositoryTokenScopes.ForWorkItem(identity.TaskType, consolidationType: null),
             AdditionalRepoProviderIds: (projectContext?.Repositories ?? projectReviewRepositories)?
                 .Select(r => r.RepoProviderId).OfType<string>().ToList(),
             PullRequest: prebuiltSubject,
