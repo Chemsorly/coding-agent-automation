@@ -400,6 +400,66 @@ public class GitLabRepositoryProviderTests
 
     #endregion
 
+    #region FormatCloseReference
+
+    [Theory]
+    // The same project keeps the bare form, for both issue URL forms and whatever the casing.
+    [InlineData("https://gitlab.example.com/group/project.git",
+        "https://gitlab.example.com/group/project/-/issues/12", "Closes #12")]
+    [InlineData("https://gitlab.example.com/group/project.git",
+        "https://gitlab.example.com/group/project/-/work_items/12", "Closes #12")]
+    [InlineData("https://gitlab.example.com/group/project.git",
+        "https://GitLab.example.com/Group/Project/-/issues/12", "Closes #12")]
+    // Subgroups, an install under a path, and GitLab reporting http:// behind a TLS proxy.
+    [InlineData("https://gitlab.example.com/group/sub/project.git",
+        "https://gitlab.example.com/group/sub/project/-/issues/12", "Closes #12")]
+    [InlineData("https://host.example.com/gitlab/group/project.git",
+        "https://host.example.com/gitlab/group/project/-/issues/12", "Closes #12")]
+    [InlineData("http://gitlab.example.com/group/project.git",
+        "https://gitlab.example.com/group/project/-/issues/12", "Closes #12")]
+    // Another project on the same host.
+    [InlineData("https://gitlab.example.com/group/project.git",
+        "https://gitlab.example.com/group/tracker/-/issues/12",
+        "Closes https://gitlab.example.com/group/tracker/-/issues/12")]
+    [InlineData("https://gitlab.example.com/group/project.git",
+        "https://gitlab.example.com/group/project-tracker/-/issues/12",
+        "Closes https://gitlab.example.com/group/project-tracker/-/issues/12")]
+    // Another host.
+    [InlineData("https://gitlab.example.com/group/project.git",
+        "https://gitlab.com/group/project/-/issues/12", "Closes https://gitlab.com/group/project/-/issues/12")]
+    [InlineData("https://gitlab.example.com/group/project.git",
+        "https://gitlab.example.com:8443/group/project/-/issues/12",
+        "Closes https://gitlab.example.com:8443/group/project/-/issues/12")]
+    // No URL.
+    [InlineData("https://gitlab.example.com/group/project.git", null, "Closes #12")]
+    [InlineData("https://gitlab.example.com/group/project.git", "", "Closes #12")]
+    public void FormatCloseReference_NamesTheIssueWhenItIsNotInThisProject(
+        string httpUrlToRepo, string? issueUrl, string expected)
+    {
+        var (client, projectId) = CreateServerWithProject();
+        var gitlab = new TestableGitLabRepositoryProvider(client, projectId, "main");
+        gitlab.SetHttpUrlToRepo(httpUrlToRepo);
+        IRepositoryProvider provider = gitlab;
+
+        var result = provider.FormatCloseReference("12", issueUrl);
+
+        result.Should().Be(expected);
+    }
+
+    [Fact]
+    public void FormatCloseReference_OwnProjectPathUnknown_UsesTheUrlForm()
+    {
+        var (client, projectId) = CreateServerWithProject();
+        // ValidateAsync has not run, so the provider does not know which project it is.
+        IRepositoryProvider provider = new GitLabRepositoryProvider(client, projectId, "main");
+
+        var result = provider.FormatCloseReference("12", "https://gitlab.example.com/group/project/-/issues/12");
+
+        result.Should().Be("Closes https://gitlab.example.com/group/project/-/issues/12");
+    }
+
+    #endregion
+
     #endregion
 }
 

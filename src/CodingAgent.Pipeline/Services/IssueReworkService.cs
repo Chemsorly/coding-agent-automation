@@ -13,6 +13,18 @@ namespace CodingAgent.Pipeline.Services;
 /// </summary>
 public sealed class IssueReworkService : IIssueReworkService
 {
+    /// <summary>
+    /// The labels a finished implementation run leaves on its issue. Only an issue that carries one of them is
+    /// re-queued: an issue the pipeline never finished a run on (no agent label, or one in triage) is not the
+    /// pipeline's to start, whatever links it to the PR — the PR's text, or a mention of the PR in that issue.
+    /// </summary>
+    private static readonly HashSet<string> ReworkTargetLabels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        AgentLabels.Done,
+        AgentLabels.Error,
+        AgentLabels.NeedsRefinement,
+    };
+
     private readonly ILogger _logger;
 
     public IssueReworkService(ILogger logger)
@@ -53,7 +65,9 @@ public sealed class IssueReworkService : IIssueReworkService
 
     /// <summary>
     /// Handles a conflicted PR: extracts linked issues and swaps eligible issue labels
-    /// to <c>agent:next</c> so the pipeline dispatches a rework run.
+    /// to <c>agent:next</c> so the pipeline dispatches a rework run. The description can also name the issue's
+    /// repository (<c>owner/repo#N</c> or an issue URL), as the pipeline writes it when the tracker is not the
+    /// code repository; such a reference counts only when it points to the tracker's issue.
     /// </summary>
     private async Task TriggerReworkAsync(
         IRepositoryProvider repoProvider,
@@ -76,7 +90,12 @@ public sealed class IssueReworkService : IIssueReworkService
             return;
         }
 
-        if (linkedIssues.Count == 0)
+        var qualifiedOnly = IssueReferenceParser.ParseQualifiedClosingReferences(pr.Description)
+            .ToLookup(reference => reference.Number, StringComparer.Ordinal)
+            .Where(references => !linkedIssues.Contains(references.Key))
+            .ToList();
+
+        if (linkedIssues.Count == 0 && qualifiedOnly.Count == 0)
         {
             _logger.Information(
                 "IssueReworkService: PR #{PrNumber} is conflicted but has no linked issues — skipping rework",
@@ -86,7 +105,12 @@ public sealed class IssueReworkService : IIssueReworkService
 
         foreach (var issueIdString in linkedIssues)
         {
-            await TrySwapIssueToNextAsync(issueProvider, issueProviderId, pr.Number, issueIdString, repoTag, ct);
+            await TrySwapIssueToNextAsync(issueProvider, issueProviderId, pr.Number, issueIdString, null, repoTag, ct);
+        }
+
+        foreach (var references in qualifiedOnly)
+        {
+            await TrySwapIssueToNextAsync(issueProvider, issueProviderId, pr.Number, references.Key, references, repoTag, ct);
         }
     }
 
@@ -94,18 +118,21 @@ public sealed class IssueReworkService : IIssueReworkService
     /// Fetches the issue linked to a conflicted PR and swaps its label to <c>agent:next</c>
     /// so it is re-queued for rework — unless the issue already carries an active label
     /// (see <see cref="AgentLabels.HousekeepingActiveLabels"/>) or an abandonment label
-    /// (see <see cref="AgentLabels.HousekeepingTerminalReworkBlockers"/>),
-    /// in which case it returns early without modifying any labels.
-    /// <c>agent:error</c>, <c>agent:needs-refinement</c>, and <c>agent:done</c> are valid rework
-    /// targets — an open conflicted PR always needs another agent run regardless of the issue's
-    /// current label. Only <c>agent:wont-do</c> and <c>agent:cancelled</c> block re-queue, as
-    /// these represent explicit human decisions to abandon the work.
+    /// (see <see cref="AgentLabels.HousekeepingTerminalReworkBlockers"/>), or carries none of
+    /// <see cref="ReworkTargetLabels"/>, in which case it returns early without modifying any labels.
+    /// <c>agent:error</c>, <c>agent:needs-refinement</c>, and <c>agent:done</c> are the rework
+    /// targets — an open conflicted PR needs another agent run whichever of them the issue carries.
+    /// <c>agent:wont-do</c> and <c>agent:cancelled</c> block re-queue, as these represent explicit
+    /// human decisions to abandon the work.
+    /// With <paramref name="requiredReferences"/>, one of them must point to the fetched issue: a reference that
+    /// names its repository may mean the same number of another repository.
     /// </summary>
     private async Task TrySwapIssueToNextAsync(
         IIssueProvider issueProvider,
         string issueProviderId,
         int prNumber,
         string issueIdString,
+        IEnumerable<QualifiedIssueReference>? requiredReferences,
         KeyValuePair<string, object?> repoTag,
         CancellationToken ct)
     {
@@ -123,6 +150,14 @@ public sealed class IssueReworkService : IIssueReworkService
             return;
         }
 
+        if (requiredReferences is not null && !requiredReferences.Any(reference => reference.PointsTo(issue.Url)))
+        {
+            _logger.Debug(
+                "IssueReworkService: PR #{PrNumber} names issue {IssueId} of another repository than the tracker — skipping rework swap",
+                prNumber, issueIdString);
+            return;
+        }
+
         if (issue.Labels.Any(l => AgentLabels.HousekeepingActiveLabels.Contains(l)))
         {
             _logger.Debug(
@@ -135,6 +170,14 @@ public sealed class IssueReworkService : IIssueReworkService
         {
             _logger.Debug(
                 "IssueReworkService: issue {IssueId} linked to conflicted PR #{PrNumber} has an abandonment label (agent:wont-do or agent:cancelled) — skipping rework swap",
+                issueIdString, prNumber);
+            return;
+        }
+
+        if (!issue.Labels.Any(l => ReworkTargetLabels.Contains(l)))
+        {
+            _logger.Debug(
+                "IssueReworkService: issue {IssueId} linked to conflicted PR #{PrNumber} has none of agent:done, agent:error or agent:needs-refinement — skipping rework swap",
                 issueIdString, prNumber);
             return;
         }

@@ -341,63 +341,8 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
 
             foreach (var pr in result.Items)
             {
-                if (_runService.IsIssueBeingProcessed(pr.Identifier, repoProviderId)
-                    || _runService.WasRecentlyCompleted(pr.Identifier, repoProviderId))
-                {
-                    _logger.Debug("Orphaned label recovery: pull request {Identifier} is active or completed recently, skipping", pr.Identifier);
-                    continue;
-                }
-
-                if (pr.Labels.Any(l => AgentLabels.TerminalLabels.Contains(l)))
-                {
-                    _logger.Debug("Orphaned label recovery: pull request {Identifier} already has terminal label, skipping", pr.Identifier);
-                    continue;
-                }
-
-                try
-                {
-                    if (await workItemClient.IsIssueDistributedAsync(pr.Identifier, repoProviderId, ct))
-                    {
-                        _logger.Debug("Orphaned label recovery: pull request {Identifier} has an active review, skipping", pr.Identifier);
-                        continue;
-                    }
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    _logger.Warning(ex,
-                        "Orphaned label recovery: IsIssueDistributed check failed for pull request {Identifier}, skipping to avoid false-positive",
-                        pr.Identifier);
-                    continue;
-                }
-
-                WorkItemLatestOutcome? latest;
-                try
-                {
-                    latest = await workItemClient.GetLatestOutcomeAsync(pr.Identifier, repoProviderId, ct);
-                }
-                catch (OperationCanceledException) { throw; }
-                catch (Exception ex)
-                {
-                    _logger.Warning(ex,
-                        "Orphaned label recovery: latest-outcome check failed for pull request {Identifier}, skipping to avoid false-positive",
-                        pr.Identifier);
-                    continue;
-                }
-
-                // A cancelled review is not an error: same label as the normal path, as for issues.
-                var label = latest?.Status is WorkItemStatus.Succeeded or WorkItemStatus.Cancelled
-                    ? CompletionOutcomeResolver.ResolveAgentLabel(latest.Status, latest.FinalLabel) ?? AgentLabels.Error
-                    : AgentLabels.Error;
-                _logger.Information(
-                    "Orphaned label recovery: pull request {Identifier} on repository provider {ProviderId} has agent:in-progress and no active review — swapping to {Label}",
-                    pr.Identifier, repoProviderId, label);
-                if (await _labelService.TrySwapLabelAsync(
-                        repoProviderId, pr.Identifier, label, LabelTargetKind.PullRequest,
-                        _logger, "OrphanedLabelRecovery.ScanRepositoryForOrphanedReviewsAsync", ct))
-                {
+                if (await TryRecoverSingleReviewAsync(pr, repoProviderId, workItemClient, ct))
                     recovered++;
-                }
             }
 
             if (!result.HasMore)
@@ -407,6 +352,63 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
         }
 
         return recovered;
+    }
+
+    private async Task<bool> TryRecoverSingleReviewAsync(
+        PullRequestSummary pr, string repoProviderId, IPipelineApiWorkItemClient workItemClient, CancellationToken ct)
+    {
+        if (_runService.IsIssueBeingProcessed(pr.Identifier, repoProviderId)
+            || _runService.WasRecentlyCompleted(pr.Identifier, repoProviderId))
+        {
+            _logger.Debug("Orphaned label recovery: pull request {Identifier} is active or completed recently, skipping", pr.Identifier);
+            return false;
+        }
+
+        if (pr.Labels.Any(l => AgentLabels.TerminalLabels.Contains(l)))
+        {
+            _logger.Debug("Orphaned label recovery: pull request {Identifier} already has terminal label, skipping", pr.Identifier);
+            return false;
+        }
+
+        try
+        {
+            if (await workItemClient.IsIssueDistributedAsync(pr.Identifier, repoProviderId, ct))
+            {
+                _logger.Debug("Orphaned label recovery: pull request {Identifier} has an active review, skipping", pr.Identifier);
+                return false;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.Warning(ex,
+                "Orphaned label recovery: IsIssueDistributed check failed for pull request {Identifier}, skipping to avoid false-positive",
+                pr.Identifier);
+            return false;
+        }
+
+        WorkItemLatestOutcome? latest;
+        try
+        {
+            latest = await workItemClient.GetLatestOutcomeAsync(pr.Identifier, repoProviderId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.Warning(ex,
+                "Orphaned label recovery: latest-outcome check failed for pull request {Identifier}, skipping to avoid false-positive",
+                pr.Identifier);
+            return false;
+        }
+
+        // A cancelled review is not an error: same label as the normal path, as for issues.
+        var label = latest?.Status is WorkItemStatus.Succeeded or WorkItemStatus.Cancelled
+            ? CompletionOutcomeResolver.ResolveAgentLabel(latest.Status, latest.FinalLabel) ?? AgentLabels.Error
+            : AgentLabels.Error;
+        _logger.Information(
+            "Orphaned label recovery: pull request {Identifier} on repository provider {ProviderId} has agent:in-progress and no active review — swapping to {Label}",
+            pr.Identifier, repoProviderId, label);
+        return await _labelService.TrySwapLabelAsync(
+            repoProviderId, pr.Identifier, label, LabelTargetKind.PullRequest,
+            _logger, "OrphanedLabelRecovery.ScanRepositoryForOrphanedReviewsAsync", ct);
     }
 
     private async Task<int> ScanProviderAsync(

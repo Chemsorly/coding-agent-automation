@@ -28,7 +28,7 @@ public class IRepositoryProviderDefaultMethodTests
 
         IssueIdentifier id = "org/repo#42";
 
-        var result = mock.Object.FormatCloseReference(id);
+        var result = mock.Object.FormatCloseReference(id, issueUrl: null);
 
         result.Should().Be("Closes #org/repo#42");
     }
@@ -42,8 +42,19 @@ public class IRepositoryProviderDefaultMethodTests
         // Verify the IssueIdentifier.ToString() is used (not struct map format)
         IssueIdentifier id = "42";
 
-        var result = mock.Object.FormatCloseReference(id);
+        var result = mock.Object.FormatCloseReference(id, issueUrl: null);
 
         result.Should().Be("Closes #42");
+    }
+
+    [Fact]
+    public void FormatCloseReference_Default_IgnoresTheIssueUrl()
+    {
+        var mock = new Mock<IRepositoryProvider>();
+        mock.CallBase = true;
+
+        var result = mock.Object.FormatCloseReference("12", "https://github.com/acme/issues/issues/12");
+
+        result.Should().Be("Closes #12");
     }
 }
