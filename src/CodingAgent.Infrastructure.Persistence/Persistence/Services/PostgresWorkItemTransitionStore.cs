@@ -20,6 +20,9 @@ public sealed class PostgresWorkItemTransitionStore : IWorkItemTransitionStore
     /// </summary>
     private static readonly TimeSpan ProgressWriteThrottle = TimeSpan.FromMinutes(5);
 
+    /// <summary>Attempts of <see cref="RecordBranchNameAsync"/> when another write changed the row first.</summary>
+    private const int BranchWriteAttempts = 3;
+
     private readonly IDbContextFactory<PipelineDbContext> _dbFactory;
     private readonly WorkItemTransitionService _transitionService;
 
@@ -172,13 +175,28 @@ public sealed class PostgresWorkItemTransitionStore : IWorkItemTransitionStore
     /// <inheritdoc />
     public async Task RecordBranchNameAsync(Guid workItemId, string branchName, CancellationToken ct)
     {
-        await using var db = await _dbFactory.CreateDbContextAsync(ct);
-        var item = await db.WorkItems.FindAsync([workItemId], ct);
+        // The progress write of the same step change runs at the same time and changes the row's version. The loser reads the
+        // row again; a new context is needed, because the old one still tracks the outdated row.
+        var attempt = 1;
+        while (true)
+        {
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            var item = await db.WorkItems.FindAsync([workItemId], ct);
 
-        if (item is null || item.BranchName == branchName)
-            return;
+            if (item is null || item.BranchName == branchName)
+                return;
 
-        item.BranchName = branchName;
-        await db.SaveChangesAsync(ct);
+            item.BranchName = branchName;
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                return;
+            }
+            catch (DbUpdateConcurrencyException) when (attempt < BranchWriteAttempts)
+            {
+                // Another write came first: read again.
+                attempt++;
+            }
+        }
     }
 }

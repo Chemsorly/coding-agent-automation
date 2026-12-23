@@ -1,8 +1,10 @@
 using AwesomeAssertions;
 using CodingAgent.Agent.Executors;
+using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Brain;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services.Prompts;
 using Moq;
 
 namespace CodingAgent.Agent.UnitTests.Executors;
@@ -1095,6 +1097,85 @@ public class BrainConsolidationExecutorTests
         prompts.Any(p => p.Contains(RepairHeader)).Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData("# Pending", 1)]
+    [InlineData(BrainLayout.PendingMarker, BrainLayout.PendingMaxLines + 1)]
+    public async Task WhenPendingFileIsInvalid_RepairRoundFixesIt_AndPushes(string firstLine, int entries)
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var reviewedInbox = BrainLayout.InboxFileName(new DateOnly(2026, 12, 1), "pending-accepted");
+        var (job, workspacePath, prompts) = await ArrangePendingFileReviewAsync(firstLine, entries, [reviewedInbox]);
+        SetupAgentRecordingPrompts(prompts, _ =>
+            WritePendingFile(workspacePath, BrainLayout.PendingMarker, Math.Min(entries, BrainLayout.PendingMaxLines)));
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.Success.Should().BeTrue();
+        result.BrainReviewRefusalReason.Should().BeNull();
+        prompts.Where(p => p.Contains(RepairHeader)).Should().ContainSingle()
+            .Which.Should().Contain($"Fix only this problem, in `{BrainLayout.PendingPath}`.");
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            It.IsAny<WorkspacePath>(),
+            It.Is<string>(m => m == BrainLayout.ReviewCommitMessage(job.JobId)),
+            It.IsAny<CancellationToken>()), Times.Once);
+        File.Exists(Path.Combine(workspacePath, reviewedInbox.Replace('/', Path.DirectorySeparatorChar)))
+            .Should().BeFalse("an accepted repair consumes the reviewed inbox, as any accepted review does");
+    }
+
+    [Fact]
+    public async Task WhenRepairDoesNotFixThePendingFile_ReturnsRefusedWithoutCommit()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var reviewedInbox = BrainLayout.InboxFileName(new DateOnly(2026, 12, 1), "pending-refused");
+        var (job, workspacePath, prompts) = await ArrangePendingFileReviewAsync("# Pending", 1, [reviewedInbox]);
+        SetupAgentRecordingPrompts(prompts);
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.Success.Should().BeFalse();
+        result.BrainReviewRefusalReason.Should().Be(BrainReviewRefusalReasons.PendingInvalid);
+        prompts.Count(p => p.Contains(RepairHeader)).Should().Be(1);
+        File.Exists(Path.Combine(workspacePath, reviewedInbox.Replace('/', Path.DirectorySeparatorChar)))
+            .Should().BeTrue("a still-refused repair keeps the inbox for a later run");
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task WhenTheRefinementBreaksThePendingFile_RepairRoundFixesIt_AndPushes()
+    {
+        // Arrange: the review leaves a valid file, and the refinement rewrites it without the marker.
+        var executor = CreateExecutor();
+        var (job, workspacePath, prompts) = await ArrangePendingFileReviewAsync(BrainLayout.PendingMarker, 1);
+        var refinementPrompt = ConsolidationPromptBuilder.BuildBrainConsolidationRefinementPrompt();
+        SetupAgentRecordingPrompts(prompts, _ => WritePendingFile(workspacePath, BrainLayout.PendingMarker, 2));
+        SetupAgentStep(prompts, ConsolidationPromptBuilder.BuildBrainConsolidationDiffPrompt(), () =>
+            File.WriteAllText(Path.Combine(workspacePath, AgentWorkspacePaths.BrainConsolidationDiffFilePath),
+                "- general/SKILL.md: promoted one line about a flaky gate"));
+        SetupAgentStep(prompts, ConsolidationPromptBuilder.BuildBrainConsolidationReviewPrompt(), () =>
+            File.WriteAllText(Path.Combine(workspacePath, AgentWorkspacePaths.BrainConsolidationReviewFilePath),
+                "[CRITICAL] The promoted line has one issue as evidence"));
+        SetupAgentStep(prompts, refinementPrompt, () => WritePendingFile(workspacePath, "# Pending", 2));
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        prompts.Should().Contain(refinementPrompt, "the refinement has to run for this case");
+        prompts.Count(p => p.Contains(RepairHeader)).Should().Be(1);
+        result.Success.Should().BeTrue();
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            It.IsAny<WorkspacePath>(),
+            It.Is<string>(m => m == BrainLayout.ReviewCommitMessage(job.JobId)),
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     private const string RepairHeader = "## Brain Review Repair";
 
     private async Task<(ConsolidationJobMessage job, string workspacePath, List<string> prompts)>
@@ -1144,6 +1225,37 @@ public class BrainConsolidationExecutorTests
         }
 
         return (job, workspacePath, new List<string>());
+    }
+
+    private async Task<(ConsolidationJobMessage job, string workspacePath, List<string> prompts)>
+        ArrangePendingFileReviewAsync(string firstLine, int entries, IReadOnlyList<string>? reviewedInbox = null)
+    {
+        var arranged = await ArrangeSkillFileReviewAsync(reviewedInbox);
+        WritePendingFile(arranged.workspacePath, firstLine, entries);
+        _mockBrainUpdateService
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Returns(new List<BrainPathChange> { new(BrainLayout.PendingPath, BrainPathChangeKind.Modified) });
+        return arranged;
+    }
+
+    private static void WritePendingFile(string workspacePath, string firstLine, int entries)
+    {
+        var path = Path.Combine(workspacePath, BrainLayout.PendingPath.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllLines(path, [firstLine, .. Enumerable.Range(1, entries).Select(n => $"- cause {n} (#{n})")]);
+    }
+
+    /// <summary>Runs <paramref name="step"/> when the agent gets exactly this prompt. Call after <see cref="SetupAgentRecordingPrompts"/>.</summary>
+    private void SetupAgentStep(List<string> prompts, string prompt, Action step)
+    {
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.Is<AgentRequest>(r => r.Prompt == prompt), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((request, _, _) =>
+            {
+                prompts.Add(request.Prompt);
+                step();
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
     }
 
     private void SetupAgentRecordingPrompts(List<string> prompts, Action<string>? onRepairPrompt = null)
