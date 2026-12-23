@@ -249,9 +249,7 @@ public sealed class ConsolidationService : IConsolidationService
 
     /// <summary>
     /// Submits <paramref name="request"/> to the work distributor. Returns null (after logging) when
-    /// the call throws or the distributor reports a transient failure. A permanent failure (the API refused the
-    /// work item: no agent route, or one that cannot run) throws <see cref="WorkItemRefusedException"/> with the
-    /// API's reason, so the Consolidation page shows it (spec 053 req 2.9).
+    /// the call throws or the distributor reports a transient failure.
     /// </summary>
     private async Task<DistributionResult?> TryDistributeAsync(
         IWorkDistributor workDistributor,
@@ -280,19 +278,7 @@ public sealed class ConsolidationService : IConsolidationService
         if (result.Success)
             return result;
 
-        if (result.IsPermanentFailure)
-        {
-            // Permanent failure: the API refused the work item, with the reason the operator has to fix.
-            PipelineTelemetry.ConsolidationDispatchPermanentFailures.Add(1,
-                new KeyValuePair<string, object?>("run.type", type.ToString()));
-            _logger.Error(
-                "ConsolidationService: permanent dispatch failure for {Type}/{TemplateId}: {Error}. " +
-                "No WorkItem created. Re-trigger after fixing the agent routing.",
-                type, templateIdValue ?? GlobalScopeName, result.ErrorMessage);
-            throw new WorkItemRefusedException(result.ErrorMessage ?? "The work item was refused");
-        }
-
-        // Transient failure (capacity limit, PVC unavailable, etc.).
+        // The enqueue failed; the caller can trigger again.
         _logger.Warning(
             "ConsolidationService: transient dispatch failure for {Type}/{TemplateId}: {Error}. " +
             "Re-trigger to retry.",
