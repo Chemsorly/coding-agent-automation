@@ -43,6 +43,7 @@
                             }
                             @if (ShowLight)
                             {
+                                <span class="route-light-label">Light model</span>
                                 <ModelPicker @key="@($"{key}|light|{row.ProfileId}")" TestId="@($"route-light-model-{key}")" AriaLabel="@($"Light model for {RowLabel(row)}")"
                                              Class="route-light" EmptyOptionText="light: same as above"
                                              Entries="EntriesFor(row.ProfileId)" @bind-Value="row.LightModel" @bind-Value:after="() => AfterModelChanged(row)" />
@@ -67,6 +68,7 @@
                                 </select>
                                 @if (ShowLight)
                                 {
+                                    <span class="route-light-label">Light effort</span>
                                     <select class="route-light" data-testid="route-light-effort-@key" aria-label="@($"Light effort for {RowLabel(row)}")" @bind="row.LightEffort">
                                         <option value="">light: same as above</option>
                                         @foreach (var effort in EffortsFor(tool, row.ProfileId, LightModelOf(row), row.LightEffort))
@@ -127,6 +129,7 @@
                                 }
                                 @if (ShowLight)
                                 {
+                                    <span class="route-light-label">Light model</span>
                                     <ModelPicker @key="@($"{key}|fallback-light|{row.FallbackProfileId}")" TestId="@($"route-fallback-light-model-{key}")"
                                                  AriaLabel="@($"Fallback light model for {RowLabel(row)}")" Class="route-light" EmptyOptionText="light: same as above"
                                                  Entries="EntriesFor(row.FallbackProfileId)" @bind-Value="row.FallbackLightModel" @bind-Value:after="() => AfterFallbackModelChanged(row)" />
@@ -154,6 +157,7 @@
                                     </select>
                                     @if (ShowLight)
                                     {
+                                        <span class="route-light-label">Light effort</span>
                                         <select class="route-light" data-testid="route-fallback-light-effort-@key" aria-label="@($"Fallback light effort for {RowLabel(row)}")" @bind="row.FallbackLightEffort">
                                             <option value="">light: same as above</option>
                                             @foreach (var effort in EffortsFor(fallbackTool, row.FallbackProfileId, row.FallbackLightModel.Length > 0 ? row.FallbackLightModel : row.FallbackModel, row.FallbackLightEffort))

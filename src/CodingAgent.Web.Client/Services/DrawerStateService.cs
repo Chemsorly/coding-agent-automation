@@ -64,11 +64,13 @@ public class DrawerStateService<TItem> : IDisposable
     {
         Template = template;
         IsOpen = true;
+        Loading = true;
         CancelAndResetCts();
         if (notifyStateChanged != null) await notifyStateChanged();
         var labelsTask = _loadLabelsAsync(template);
         var error = await _loadItemsAsync(template);
         await labelsTask;
+        Loading = false;
         if (error != null) return error;
         // Capture token here — after CancelAndResetCts — so postLoadAsync always gets the token
         // for THIS open, not a future re-open that may replace _cts before the delegate executes.

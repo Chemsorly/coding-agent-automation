@@ -89,7 +89,7 @@ public sealed class AutoConsolidationE2ETests : E2ETestBase
     }
 
     /// <summary>
-    /// Adds a completed Implementation run summary with <c>BrainInboxFile = "inbox/x.md"</c> and
+    /// Adds a completed Implementation run summary with <c>BrainInboxFile = "inbox/x.md"</c>, <c>BrainUpdatesPushed = true</c> and
     /// <c>BrainProviderConfigId = brain-e2e</c>. Each call uses a fresh RunId so the staleness
     /// counter increments correctly.
     /// </summary>
@@ -103,6 +103,7 @@ public sealed class AutoConsolidationE2ETests : E2ETestBase
             FinalStep = PipelineStep.Completed,
             RunType = PipelineRunType.Implementation,
             BrainInboxFile = "inbox/x.md",
+            BrainUpdatesPushed = true,
             BrainProviderConfigId = BrainId,
             StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-1),
             CompletedAtOffset = DateTimeOffset.UtcNow,

@@ -26,7 +26,7 @@ Each run produces a `RunFeedback` record with two sections:
 
 ### Category Reuse
 
-The feedback prompt includes previously-used category labels from the last 50 runs, encouraging the agent to reuse existing labels for clustering rather than inventing new ones each time.
+The feedback prompt of an implementation run lists the category labels of the newest 50 runs of the same project that have feedback, so the agent reuses a label instead of inventing a new one each time. The API reads the labels when an agent claims the work and sends them with the assignment. Labels of other projects are never sent, and a label that is not plain text (letters, digits, spaces and `- _ / & . , '`, up to 50 characters) is left out.
 
 ## Consolidation Loops
 
@@ -103,7 +103,7 @@ The Scheduler checks every 15 minutes whether any consolidation type has crossed
 
 | Type | Counter (since last successful run of the same scope) | Scope | Setting (0 = off) |
 |---|---|---|---|
-| Brain consolidation | Runs that pushed lessons to the brain (`BrainUpdatesPushed` and `BrainProviderConfigId` = the brain) | Per brain | `AutoBrainConsolidationAfterRuns` |
+| Brain consolidation | Runs that pushed an inbox file to the brain (`BrainUpdatesPushed` and `BrainInboxFile` are set, and `BrainProviderConfigId` = the brain). A run whose push failed does not count | Per brain | `AutoBrainConsolidationAfterRuns` |
 | Refactoring scan | Closed issues of the template's tracker that the scan did not create | Per template | `AutoRefactoringScanAfterClosedIssues` |
 
 **Anti-churn rules for the refactoring scan:**
