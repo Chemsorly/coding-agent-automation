@@ -117,6 +117,24 @@ public partial class GitHubRepositoryProvider : GitHubProviderBase, IRepositoryP
             ? null
             : $"{WebBaseUrl}/{Owner}/{Repo}/commit/{commitSha}";
 
+    /// <inheritdoc />
+    public string? FormatCloseReference(IssueIdentifier issueIdentifier, string? issueUrl)
+    {
+        var bare = $"Closes #{issueIdentifier}";
+        if (string.IsNullOrEmpty(issueUrl))
+            return bare;
+
+        // GitHub resolves owner/repo#N on its own host only. Anywhere else the URL is the reference.
+        if (!IssueReferenceParser.TryParseIssueUrl(issueUrl, out var issue)
+            || !Uri.TryCreate(WebBaseUrl, UriKind.Absolute, out var web)
+            || !string.Equals(issue.Host, web.Authority, StringComparison.OrdinalIgnoreCase))
+            return $"Closes {issueUrl}";
+
+        return string.Equals(issue.RepositoryPath, RepositoryFullName, StringComparison.OrdinalIgnoreCase)
+            ? bare
+            : $"Closes {issue.RepositoryPath}#{issueIdentifier}";
+    }
+
     public Task PullAsync(WorkspacePath workspacePath, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(workspacePath.Value);

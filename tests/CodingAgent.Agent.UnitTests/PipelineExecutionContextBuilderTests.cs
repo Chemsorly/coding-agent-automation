@@ -1216,7 +1216,7 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
             .Callback<PullRequestInfo, CancellationToken>((info, _) => createdPr = info)
             .ReturnsAsync("https://github.com/org/repo/pull/99");
         repository.Setup(r => r.BaseBranch).Returns("main");
-        repository.Setup(r => r.FormatCloseReference(It.IsAny<IssueIdentifier>())).Returns("Closes #42");
+        repository.Setup(r => r.FormatCloseReference(It.IsAny<IssueIdentifier>(), It.IsAny<string?>())).Returns("Closes #42");
 
         var sutBuilder = CreateBuilder();
         var prJob = CreateTestJob() with

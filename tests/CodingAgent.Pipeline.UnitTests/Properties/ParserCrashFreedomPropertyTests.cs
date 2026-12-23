@@ -251,6 +251,48 @@ public class ParserCrashFreedomPropertyTests
     }
 
     /// <summary>
+    /// For any arbitrary string input, the qualified reference parser and the issue URL parser never throw.
+    /// </summary>
+    [Property(MaxTest = 20)]
+    public Property ParseQualifiedClosingReferences_NeverThrows_ForAnyString()
+    {
+        var randomStringGen = Gen.Choose(1, 200)
+            .SelectMany(len => Gen.ArrayOf(Gen.Choose(0, 127).Select(i => (char)i), len))
+            .Select(chars => new string(chars));
+
+        var adversarialGen = Gen.Elements(
+            "",
+            "Closes a/b#abc",
+            "Fixes https://",
+            "Fixes https://[::1/a/b/issues/1",
+            "Resolves https://host:99999999/a/b/issues/1",
+            "Closes " + string.Concat(Enumerable.Repeat("a/", 2000)),
+            "Closes a/b#99999999999999999999");
+
+        var gen = Gen.OneOf(randomStringGen, adversarialGen);
+
+        return Prop.ForAll(gen.ToArbitrary(), (string input) =>
+        {
+            foreach (var reference in IssueReferenceParser.ParseQualifiedClosingReferences(input))
+            {
+                reference.Number.Should().MatchRegex(@"^\d+$");
+                reference.RepositoryPath.Should().Contain("/");
+            }
+
+            IssueReferenceParser.TryParseIssueUrl(input, out _);
+        });
+    }
+
+    /// <summary>
+    /// Null input to ParseQualifiedClosingReferences does not throw.
+    /// </summary>
+    [Fact]
+    public void ParseQualifiedClosingReferences_Null_DoesNotThrow()
+    {
+        IssueReferenceParser.ParseQualifiedClosingReferences(null).Should().BeEmpty();
+    }
+
+    /// <summary>
     /// Idempotence: calling ParseIssueReferences twice with the same text and set
     /// produces the same set as calling once (HashSet deduplication).
     /// </summary>
