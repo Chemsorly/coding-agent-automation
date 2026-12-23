@@ -316,9 +316,6 @@ public static partial class PipelineTelemetry
         RouteFallbacks = Meter.CreateCounter<long>(
             "pipeline.routing.fallbacks", "{fallback}",
             "Work routed to its fallback route by task type, stage (dispatch | in_run), reason and credentials");
-        ConsolidationDispatchPermanentFailures = Meter.CreateCounter<long>(
-            "consolidation.dispatch.permanent_failures", UnitFailure,
-            "Consolidation dispatch permanent failures (e.g. no job template for selector). Tagged by run.type.");
         TokenVendingFailures = Meter.CreateCounter<long>(
             "token_vending.failures", UnitFailure, "Token vending failures");
         TokenVendingScopeRefused = Meter.CreateCounter<long>(
