@@ -286,6 +286,66 @@ public sealed class InRunFallbackHandlerTests
     }
 
     [Fact]
+    public async Task Switch_AfterTheMainProfileMovedToTheApiKey_PausesTheCredentialTheRunUsed()
+    {
+        _profiles.Setup(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([ClaudeSub with { Settings = ClaudeKey.Settings }, ClaudeKey]);
+        var item = await SeedClaudeRunningAsync();
+
+        var switched = await Handler().SwitchAsync(item.Id, Job, Report(), CancellationToken.None);
+
+        switched.Should().BeTrue();
+        (await _pauses.LoadAsync(AgentCredentials.ClaudeSubscription, CancellationToken.None)).Should().NotBeNull();
+        (await _pauses.LoadAsync(AgentCredentials.ClaudeApiKey, CancellationToken.None)).Should().BeNull();
+        var stored = (await AllAsync()).Single();
+        stored.Credential.Should().Be(AgentCredentials.ClaudeApiKey);
+        stored.FallbackCredential.Should().Be(AgentCredentials.ClaudeSubscription);
+        ReadPayload(stored).Route!.FallbackFrom.Should().Be(AgentCredentials.ClaudeSubscription);
+    }
+
+    [Fact]
+    public async Task Switch_AfterTheFallbackProfileChangedItsAuthMode_KeepsTheCredentialStoredAtDispatch()
+    {
+        _profiles.Setup(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([ClaudeSub, ClaudeKey with { Settings = ClaudeSub.Settings }]);
+        var item = await SeedClaudeRunningAsync();
+
+        var switched = await Handler().SwitchAsync(item.Id, Job, Report(), CancellationToken.None);
+
+        switched.Should().BeTrue();
+        var stored = (await AllAsync()).Single();
+        stored.Credential.Should().Be(AgentCredentials.ClaudeApiKey);
+        stored.FallbackCredential.Should().Be(AgentCredentials.ClaudeSubscription);
+    }
+
+    [Fact]
+    public async Task Switch_ItemHasNoFallbackCredential_TakesTheFallbackProfiles()
+    {
+        var item = await SeedClaudeRunningAsync(configure: e => e.FallbackCredential = null);
+
+        var switched = await Handler().SwitchAsync(item.Id, Job, Report(), CancellationToken.None);
+
+        switched.Should().BeTrue();
+        var stored = (await AllAsync()).Single();
+        stored.Credential.Should().Be(AgentCredentials.ClaudeApiKey);
+        stored.FallbackCredential.Should().Be(AgentCredentials.ClaudeSubscription);
+    }
+
+    [Fact]
+    public async Task Switch_OpenCodeMainProfileIsMissing_PausesTheItemsCredential()
+    {
+        _profiles.Setup(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([OpenCodeFallback]);
+        var item = await SeedOpenCodeRunningAsync(OpenCodeRoute("commandcode/deepseek/x", "cheap/light-x"));
+
+        var switched = await Handler().SwitchAsync(item.Id, Job, Report("cheap/light-x"), CancellationToken.None);
+
+        switched.Should().BeTrue();
+        (await _pauses.LoadAsync("opencode:commandcode", CancellationToken.None)).Should().NotBeNull();
+        (await _pauses.LoadAsync("opencode:cheap", CancellationToken.None)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task Switch_UpdatesTheLiveRunsModel_Spec061DD12()
     {
         var item = await SeedClaudeRunningAsync();
