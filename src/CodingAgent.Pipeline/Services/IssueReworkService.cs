@@ -65,7 +65,9 @@ public sealed class IssueReworkService : IIssueReworkService
 
     /// <summary>
     /// Handles a conflicted PR: extracts linked issues and swaps eligible issue labels
-    /// to <c>agent:next</c> so the pipeline dispatches a rework run.
+    /// to <c>agent:next</c> so the pipeline dispatches a rework run. The description can also name the issue's
+    /// repository (<c>owner/repo#N</c> or an issue URL), as the pipeline writes it when the tracker is not the
+    /// code repository; such a reference counts only when it points to the tracker's issue.
     /// </summary>
     private async Task TriggerReworkAsync(
         IRepositoryProvider repoProvider,
@@ -88,7 +90,12 @@ public sealed class IssueReworkService : IIssueReworkService
             return;
         }
 
-        if (linkedIssues.Count == 0)
+        var qualifiedOnly = IssueReferenceParser.ParseQualifiedClosingReferences(pr.Description)
+            .ToLookup(reference => reference.Number, StringComparer.Ordinal)
+            .Where(references => !linkedIssues.Contains(references.Key))
+            .ToList();
+
+        if (linkedIssues.Count == 0 && qualifiedOnly.Count == 0)
         {
             _logger.Information(
                 "IssueReworkService: PR #{PrNumber} is conflicted but has no linked issues — skipping rework",
@@ -98,7 +105,12 @@ public sealed class IssueReworkService : IIssueReworkService
 
         foreach (var issueIdString in linkedIssues)
         {
-            await TrySwapIssueToNextAsync(issueProvider, issueProviderId, pr.Number, issueIdString, repoTag, ct);
+            await TrySwapIssueToNextAsync(issueProvider, issueProviderId, pr.Number, issueIdString, null, repoTag, ct);
+        }
+
+        foreach (var references in qualifiedOnly)
+        {
+            await TrySwapIssueToNextAsync(issueProvider, issueProviderId, pr.Number, references.Key, references, repoTag, ct);
         }
     }
 
@@ -112,12 +124,15 @@ public sealed class IssueReworkService : IIssueReworkService
     /// targets — an open conflicted PR needs another agent run whichever of them the issue carries.
     /// <c>agent:wont-do</c> and <c>agent:cancelled</c> block re-queue, as these represent explicit
     /// human decisions to abandon the work.
+    /// With <paramref name="requiredReferences"/>, one of them must point to the fetched issue: a reference that
+    /// names its repository may mean the same number of another repository.
     /// </summary>
     private async Task TrySwapIssueToNextAsync(
         IIssueProvider issueProvider,
         string issueProviderId,
         int prNumber,
         string issueIdString,
+        IEnumerable<QualifiedIssueReference>? requiredReferences,
         KeyValuePair<string, object?> repoTag,
         CancellationToken ct)
     {
@@ -132,6 +147,14 @@ public sealed class IssueReworkService : IIssueReworkService
             _logger.Warning(ex,
                 "IssueReworkService: failed to fetch issue {IssueId} linked to PR #{PrNumber}: {Error}",
                 issueIdString, prNumber, ex.Message);
+            return;
+        }
+
+        if (requiredReferences is not null && !requiredReferences.Any(reference => reference.PointsTo(issue.Url)))
+        {
+            _logger.Debug(
+                "IssueReworkService: PR #{PrNumber} names issue {IssueId} of another repository than the tracker — skipping rework swap",
+                prNumber, issueIdString);
             return;
         }
 

@@ -21,13 +21,14 @@ public class IssueReworkServiceTests
 
     private static IssueReworkService Create() => new(Log.Logger);
 
-    private static PullRequestSummary MakePr(int number, string branch = "feature/pr-42", bool isDraft = false)
+    private static PullRequestSummary MakePr(int number, string branch = "feature/pr-42", bool isDraft = false,
+        string description = "")
         => new()
         {
             Number = number,
             Identifier = number.ToString(),
             Title = $"PR #{number}",
-            Description = string.Empty,
+            Description = description,
             Labels = Array.Empty<string>(),
             BranchName = branch,
             TargetBranch = "main",
@@ -584,5 +585,127 @@ public class IssueReworkServiceTests
         // TODO: Consider using a label string that differs in a middle character (e.g. "agent:Wont-Do")
         // rather than only the leading "A", so the test cannot pass under a comparator that happens to match
         // on the stored constant's own casing.
+    }
+
+    // ── References that name their repository (#4985) ────────────────────────
+    // The run's tracker is acme/issues, another repository than the code repository.
+
+    [Theory]
+    [InlineData("Closes acme/issues#42")]
+    [InlineData("Closes https://github.com/acme/issues/issues/42")]
+    public async Task TriggerConflictReworkAsync_QualifiedReferenceToTheTracker_SwapsToNext(string description)
+    {
+        var issues = TrackerWithDoneIssues();
+
+        await ReworkPrAsync(issues, description);
+
+        VerifySwappedToNext(issues, "42", Times.Once());
+    }
+
+    [Fact]
+    public async Task TriggerConflictReworkAsync_ForeignRepositoryReference_ChangesNoLabel()
+    {
+        var issues = TrackerWithDoneIssues();
+
+        await ReworkPrAsync(issues, "Closes other/repo#42");
+
+        issues.Verify(i => i.GetIssueAsync(new IssueIdentifier("42"), It.IsAny<CancellationToken>()), Times.Once,
+            "the tracker issue with that number is loaded and compared, not skipped");
+        VerifySwappedToNext(issues, "42", Times.Never());
+    }
+
+    [Fact]
+    public async Task TriggerConflictReworkAsync_QualifiedReferenceToAnIssueWithoutUrl_ChangesNoLabel()
+    {
+        var issues = TrackerWithDoneIssues(withUrl: false);
+
+        await ReworkPrAsync(issues, "Closes acme/issues#42");
+
+        issues.Verify(i => i.GetIssueAsync(new IssueIdentifier("42"), It.IsAny<CancellationToken>()), Times.Once);
+        VerifySwappedToNext(issues, "42", Times.Never());
+    }
+
+    [Fact]
+    public async Task TriggerConflictReworkAsync_TrackerAndForeignReferences_SwapsOnlyTheTrackerIssue()
+    {
+        var issues = TrackerWithDoneIssues();
+
+        await ReworkPrAsync(issues, "Closes other/repo#7\nCloses acme/issues#42");
+
+        VerifySwappedToNext(issues, "7", Times.Never());
+        VerifySwappedToNext(issues, "42", Times.Once());
+    }
+
+    [Theory]
+    [InlineData("Closes other/repo#42\nCloses acme/issues#42")]
+    [InlineData("Closes acme/issues#42\nFixes https://github.com/acme/issues/issues/42")]
+    public async Task TriggerConflictReworkAsync_SeveralReferencesWithOneNumber_SwapsOnce(string description)
+    {
+        var issues = TrackerWithDoneIssues();
+
+        await ReworkPrAsync(issues, description);
+
+        VerifySwappedToNext(issues, "42", Times.Once());
+    }
+
+    [Fact]
+    public async Task TriggerConflictReworkAsync_NumberFromBothSources_SwapsOnce()
+    {
+        var issues = TrackerWithDoneIssues();
+
+        await ReworkPrAsync(issues, "Closes acme/issues#42", extracted: ["42"]);
+
+        VerifySwappedToNext(issues, "42", Times.Once());
+    }
+
+    [Fact]
+    public async Task TriggerConflictReworkAsync_ExtractedNumber_IsNotComparedWithTheIssueUrl()
+    {
+        var issues = TrackerWithDoneIssues(withUrl: false);
+
+        await ReworkPrAsync(issues, "Closes other/repo#42", extracted: ["42"]);
+
+        VerifySwappedToNext(issues, "42", Times.Once());
+    }
+
+    /// <summary>A tracker whose every issue is <c>agent:done</c>, with its URL in acme/issues.</summary>
+    private static Mock<IIssueProvider> TrackerWithDoneIssues(bool withUrl = true)
+    {
+        var issues = new Mock<IIssueProvider>();
+        issues.Setup(i => i.GetIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+              .ReturnsAsync((IssueIdentifier id, CancellationToken _) => new IssueDetail
+              {
+                  IsAuthorVerified = true,
+                  Identifier = id.Value,
+                  Title = $"Issue {id}",
+                  Description = string.Empty,
+                  Labels = [AgentLabels.Done],
+                  Url = withUrl ? $"https://github.com/acme/issues/issues/{id}" : null
+              });
+        issues.Setup(i => i.AddLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+              .Returns(Task.CompletedTask);
+        issues.Setup(i => i.RemoveLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+              .Returns(Task.CompletedTask);
+        return issues;
+    }
+
+    /// <summary>Reworks one conflicted PR with this description and these already extracted issue numbers.</summary>
+    private static Task ReworkPrAsync(
+        Mock<IIssueProvider> issues, string description, IReadOnlyList<string>? extracted = null)
+    {
+        var repo = new Mock<IRepositoryProvider>();
+        repo.Setup(p => p.ExtractLinkedIssuesAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(extracted ?? []);
+
+        return InvokeAsync(Create(), [MakePr(1, description: description)], repo, issues,
+            MakeMap((1, PrMergeabilityStatus.Conflicted)));
+    }
+
+    private static void VerifySwappedToNext(Mock<IIssueProvider> issues, string issueId, Times times)
+    {
+        issues.Verify(i => i.AddLabelAsync(
+            new IssueIdentifier(issueId), AgentLabels.Next, It.IsAny<CancellationToken>()), times);
+        issues.Verify(i => i.RemoveLabelAsync(
+            new IssueIdentifier(issueId), AgentLabels.Done, It.IsAny<CancellationToken>()), times);
     }
 }

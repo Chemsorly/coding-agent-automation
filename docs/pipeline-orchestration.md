@@ -579,13 +579,26 @@ The review pipeline extracts linked issues from the PR to provide requirements c
 
 Linked issues are found at dispatch time by `FetchLinkedIssueContextsAsync` in `DispatchOrchestrationService`, which parses the PR title and description. `ExtractLinkedIssuesStep` (agent-side) parses nothing: it writes the pre-fetched issues to the workspace, or falls back to the PR title and description when there are none.
 
-#### Recognized Patterns (GitHub)
+#### Close Line of a Pipeline PR
+
+The issue tracker and the code repository of a template can be different repositories, and GitHub and GitLab resolve a bare `#N` in the repository of the PR. The pipeline therefore writes the close line from the issue's URL (`IRepositoryProvider.FormatCloseReference`):
+
+| Issue | Close line |
+|-------|------------|
+| In the code repository, or its URL is unknown | `Closes #N` |
+| GitHub code repository, issue in another repository on the same host | `Closes owner/repo#N` |
+| Anything else | `Closes <issue URL>` (on a foreign host this is only a link) |
+
+#### Recognized Patterns
 
 The patterns below apply at dispatch time, parsed by `FetchLinkedIssueContextsAsync` in `DispatchOrchestrationService`.
 
 - Closing keywords: `closes #N`, `fixes #N`, `resolves #N` (and all verb forms: `close`, `fixed`, `closed`, `resolve`, `resolved`) — recognized by `ParseAllClosingKeywords`, which also accepts `GH-N` after a closing keyword
-- `https://github.com/owner/repo/issues/N` — full GitHub issue URL (HTTP or HTTPS, optional `www.` prefix) — recognized by `ParseIssueUrls`; recognized at dispatch time by `FetchLinkedIssueContextsAsync`
-- Standalone `#N`, `owner/repo#N` and bare `GH-N` references are not recognized, to avoid false positives on markdown prose.
+- A closing keyword followed by a reference that names its repository — `owner/repo#N`, or an issue URL with `/issues/N`, `/-/issues/N` or `/-/work_items/N` — recognized by `ParseQualifiedClosingReferences`. It counts only when it points to the run's tracker: the loaded issue's URL has the same repository path and number, and for a URL the same host.
+- `https://github.com/owner/repo/issues/N` — full GitHub issue URL (HTTP or HTTPS, optional `www.` prefix) — recognized by `ParseIssueUrls`, with or without a keyword, whatever the repository
+- Standalone `#N` and bare `GH-N` references, and `owner/repo#N` without a closing keyword, are not recognized, to avoid false positives on markdown prose.
+
+Conflict rework (`IssueReworkService`) reads the same repository-naming forms from the PR description, in addition to the references the repository provider extracts.
 
 #### How Context is Provided
 
@@ -599,7 +612,7 @@ When no linked issue is found, the review proceeds normally using PR metadata (t
 
 #### Multiple Issues
 
-When multiple issue references are found, ALL are retrieved and written as separate files. The review agent infers which issue(s) are most relevant based on the PR title, description, and diff. At most 5 linked issues are fetched per dispatch (cap applied to the combined set of keyword + URL references).
+When multiple issue references are found, ALL are retrieved and written as separate files. The review agent infers which issue(s) are most relevant based on the PR title, description, and diff. At most 5 issues are linked per dispatch, from at most 15 looked-up numbers (both caps apply to the combined set of keyword, repository-naming and URL references); a number that links nothing, such as a reference to a foreign repository, does not count toward the 5. Closing references are fetched first and listed first: the first issue is the review's primary one.
 
 #### Implementation Runs
 
