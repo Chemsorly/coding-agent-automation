@@ -116,7 +116,8 @@ internal sealed class InRunFallbackHandler(
         if (fallbackProfile is null)
             _log.Warning("The fallback profile of work item {WorkItemId} is gone; its credential is kept", workItemId);
         else
-            to = AgentCredentials.ForSnapshot(fallback, fallbackProfile).FirstOrDefault();
+            // The fallback's credential stored at dispatch; the profile's settings may have changed since.
+            to = item.FallbackCredential ?? AgentCredentials.ForSnapshot(fallback, fallbackProfile).FirstOrDefault();
 
         var switched = fallback with
         {
@@ -169,13 +170,14 @@ internal sealed class InRunFallbackHandler(
     }
 
     /// <summary>
-    /// The credential of the call that was refused: the model's credential from the item's own route when that is one of
+    /// The credential of the call that was refused: for an item on OpenCode the model's credential when that is one of
     /// the route's credentials; otherwise the item's credential.
     /// </summary>
     private static string? PausedCredential(
         AgentRouteSnapshot route, AgentProfile? mainProfile, string? model, string? itemCredential)
     {
-        if (mainProfile is null || string.IsNullOrWhiteSpace(model))
+        // Only an OpenCode credential depends on the model; the profile's settings may have changed since the dispatch.
+        if (!AgentCredentials.IsOpencode(itemCredential) || mainProfile is null || string.IsNullOrWhiteSpace(model))
             return itemCredential;
 
         var derived = AgentCredentials.For(route.Tool, mainProfile.Settings, model);
