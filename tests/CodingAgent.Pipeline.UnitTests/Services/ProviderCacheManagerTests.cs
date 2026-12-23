@@ -34,18 +34,18 @@ public sealed class ProviderCacheManagerTests
         string? apiUrl = ProviderSettingKeys.DefaultApiUrl,
         string id = ProviderId,
         string providerType = ProviderTypes.GitHub) => new()
-    {
-        Id = id,
-        DisplayName = "GitHub provider",
-        Kind = ProviderKind.Issue,
-        ProviderType = providerType,
-        Settings = new Dictionary<string, string>
         {
-            [ProviderSettingKeys.ApiUrl] = apiUrl ?? string.Empty,
-            [ProviderSettingKeys.Owner] = "acme",
-            [ProviderSettingKeys.Repo] = repo,
-        },
-    };
+            Id = id,
+            DisplayName = "GitHub provider",
+            Kind = ProviderKind.Issue,
+            ProviderType = providerType,
+            Settings = new Dictionary<string, string>
+            {
+                [ProviderSettingKeys.ApiUrl] = apiUrl ?? string.Empty,
+                [ProviderSettingKeys.Owner] = "acme",
+                [ProviderSettingKeys.Repo] = repo,
+            },
+        };
 
     private static (ProviderCacheManager Manager, Mock<IProviderFactory> Factory) CreateManager()
     {
