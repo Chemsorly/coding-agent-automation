@@ -153,6 +153,12 @@ public sealed partial class PipelineRun
     /// </summary>
     public string? ReviewedTreeSha { get; set; }
 
+    /// <summary>
+    /// Quality-gate fix attempts (part of <see cref="RetryCount"/>) that the review of fixes covered. The PR body names
+    /// only the later ones. Worker-only, not stored in Redis.
+    /// </summary>
+    public int ReviewedFixAttempts { get; set; }
+
     private int _codeReviewCriticalCount;
     private int _codeReviewWarningCount;
     private int _codeReviewSuggestionCount;

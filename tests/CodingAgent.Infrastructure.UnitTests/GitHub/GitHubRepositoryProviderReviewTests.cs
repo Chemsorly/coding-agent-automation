@@ -268,17 +268,10 @@ public class GitHubRepositoryProviderReviewTests : WireMockTestBase
     }
 
     [Fact]
-    public async Task SubmitPullRequestReviewAsync_422Response_RetriesWithoutComments()
+    public async Task SubmitPullRequestReviewAsync_422Response_ThrowsWithoutASecondRequest()
     {
-        // The inline comments overload uses Connection.Post (raw API) for the first attempt.
-        // On 422, it catches ApiValidationException and retries with the body-only overload.
-        //
-        // Note: Connection.Post resolves relative URIs against the base URL.
-        // We stub ALL requests to the reviews path to return 422 first, then 200.
         var reviewPath = ApiPath($"/repos/{Owner}/{Repo}/pulls/9/reviews");
 
-        // First: stub with a simple non-scenario approach — always return 422
-        // This verifies the 422 is caught and doesn't propagate
         StubPost(reviewPath, new
         {
             message = "Validation Failed",
@@ -298,25 +291,17 @@ public class GitHubRepositoryProviderReviewTests : WireMockTestBase
 
         await using var provider = CreateProvider();
 
-        // The 422 on the first call (with comments) should be caught.
-        // The retry (body-only) will also get 422, which will propagate as ApiValidationException.
-        // We expect the method to throw on the retry since we can't differentiate calls with a single stub.
-        // Instead, let's verify the behavior by checking that the method attempts the retry.
         var ex = await Assert.ThrowsAsync<Octokit.ApiValidationException>(
             () => provider.SubmitPullRequestReviewAsync(9, submission, CancellationToken.None));
 
-        // Verify that at least 2 POST requests were made (first with comments, retry without)
         var entries = Server.LogEntries
             .Where(e => e.RequestMessage.Path?.Contains("/pulls/9/reviews") == true
                         && e.RequestMessage.Method == "POST")
             .ToList();
-        entries.Should().HaveCountGreaterThanOrEqualTo(2);
+        entries.Should().HaveCount(1);
 
         // The first request should contain inline comments
         entries[0].RequestMessage.Body.Should().Contain("bad/file.cs");
-
-        // The retry request should NOT contain the inline comment file path
-        entries[^1].RequestMessage.Body.Should().NotContain("bad/file.cs");
     }
 
     #endregion

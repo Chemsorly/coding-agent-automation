@@ -92,10 +92,11 @@ public sealed class BackplaneSystemTests(SystemContainers containers) : SystemE2
         await agent.ReportOutputAsync(id.ToString(), "line-from-replica-a");
 
         // Assert — the line must arrive on replica B via the backplane.
-        await WaitUntilAsync( // NOSONAR S2699 — WaitUntilAsync(predicate, timeout, message) is the assertion; throws on timeout
+        await WaitUntilAsync(
             () => Task.FromResult(receivedLines.Contains("line-from-replica-a")),
             TimeSpan.FromSeconds(15),
             "UI on replica B should receive output reported by agent on replica A via the Redis backplane");
+        receivedLines.Should().Contain("line-from-replica-a");
     }
 
     /// <summary>
@@ -153,10 +154,11 @@ public sealed class BackplaneSystemTests(SystemContainers containers) : SystemE2
         await ui.InvokeAsync(HubMethodNames.SubscribeToRun, id.ToString());
 
         // Assert — the backlog entry must be delivered from shared Redis.
-        await WaitUntilAsync( // NOSONAR S2699 — WaitUntilAsync(predicate, timeout, message) is the assertion; throws on timeout
+        await WaitUntilAsync(
             () => Task.FromResult(receivedLines.Contains("earlier-line")),
             TimeSpan.FromSeconds(15),
             "UI on replica B should receive the backlog from the shared Redis ring buffer");
+        receivedLines.Should().Contain("earlier-line");
     }
 
     /// <summary>

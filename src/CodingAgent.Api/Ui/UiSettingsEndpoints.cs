@@ -15,7 +15,7 @@ namespace CodingAgent.Api.Ui;
 /// Spec 051 2.1b: Settings on the UI surface, global admin only, except what a project admin edits on their project
 /// page and repository pages (#3577): those handlers check admin on the project and keep the operator's fields
 /// (<see cref="ProjectAdminEdits"/>). The handlers are the service surface's
-/// (<see cref="ConfigEndpoints"/>), so validation is identical. Projects and agent profiles go through
+/// (<see cref="ConfigEndpoints"/>), so validation is identical. Projects, templates and agent profiles go through
 /// <see cref="UiSecretMask"/> (D4). Provider configs and their operations are in <see cref="UiProviderEndpoints"/>.
 /// The config export stays unredacted (spec 051 Q1): it is the admin's backup and restore file.
 /// </summary>
@@ -52,7 +52,7 @@ internal static class UiSettingsEndpoints
         group.MapGet("/projects", GetProjects);
         group.MapDelete("/projects/{id}", ConfigEndpoints.DeleteProject);
 
-        group.MapGet("/templates", ConfigEndpoints.GetAllTemplates);
+        group.MapGet("/templates", GetTemplates);
         group.MapPost("/templates/move", ConfigEndpoints.MoveTemplateFlat);
         group.MapDelete("/projects/{projectId}/templates/{templateId}", ConfigEndpoints.DeleteTemplate);
 
@@ -233,6 +233,10 @@ internal static class UiSettingsEndpoints
     internal static async Task<IResult> GetProjects(IProjectStore store, CancellationToken ct) =>
         TypedResults.Ok((await store.LoadProjectsAsync(ct)).Select(UiSecretMask.Redact).ToList());
 
+    /// <summary>GET /api/ui/settings/templates — the templates of every project by name, secrets masked.</summary>
+    internal static async Task<IResult> GetTemplates(IProjectStore store, CancellationToken ct) =>
+        TypedResults.Ok(TemplateOrder.ByName(await store.LoadAllTemplatesAsync(ct), t => t.Name, t => t.Id).Select(UiSecretMask.Redact).ToList());
+
     /// <summary>GET /api/ui/settings/projects/{id} — the project, secrets masked, for admin on it (#3577).</summary>
     internal static async Task<IResult> GetProjectById(string id, IUserAccess access, IProjectStore store, CancellationToken ct)
     {
@@ -285,15 +289,20 @@ internal static class UiSettingsEndpoints
         CredentialPauseStore pauses, UnlistedModelLog unlistedLog, CancellationToken ct)
     {
         access.DemandAdminister(projectId);
+        var stored = (await store.LoadTemplatesForProjectAsync(projectId, ct)).FirstOrDefault(t => t.Id == template.Id);
         if (!access.IsGlobalAdmin)
         {
-            var stored = (await store.LoadTemplatesForProjectAsync(projectId, ct)).FirstOrDefault(t => t.Id == template.Id);
             if (stored is null)
                 return TypedResults.NotFound();
             template = ProjectAdminEdits.Apply(stored, template);
         }
 
-        var result = await ConfigEndpoints.SaveTemplate(projectId, template, store, profiles, jobTemplates, unlistedLog, ct);
+        // The pages send back the masked template they loaded: every **** keeps the stored value.
+        var (restored, error) = UiSecretMask.Restore(template, stored);
+        if (restored is null)
+            return TypedResults.BadRequest(error);
+
+        var result = await ConfigEndpoints.SaveTemplate(projectId, restored, store, profiles, jobTemplates, unlistedLog, ct);
         if (result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 })
             await ClearOperatorHoldsAsync(dbFactory, pauses, ct);
         return result;
