@@ -85,7 +85,8 @@ tests. A gate job named `e2e` passes only when every shard passes. A separate jo
 runs the System tier (`Category=System`) directly on the runner with Docker and
 `E2E_REQUIRE_DOCKER=true`, so a missing Docker fails instead of skipping; it fails when it discovers
 no System tests, has `timeout-minutes: 20`, and is not part of the `e2e` gate. To find a failed
-test, open the failed shard's log; the `e2e` job only reports that a shard failed.
+test, open the failed shard's log; the `e2e` job only reports that a shard failed. The log also shows how long each
+test took.
 
 Each shard job has `timeout-minutes: 30`. GitHub reports a job that hits this limit as cancelled,
 not failed, and its log ends without a test summary. The 5-minute hang timeout fails the run first
@@ -106,6 +107,18 @@ later (a drawer, a dialog, a form after its data loads), wait for its handler wi
 `tests/CodingAgent.Pipeline.UnitTests` fails when `PageObjects/` or `Tests/` call `GotoAsync`
 or `ReloadAsync` directly. The only exceptions are `Page.GotoAsync("about:blank")` and
 `AccessControlTests.cs`.
+
+## Waiting in browser tests
+
+Do not sleep for a fixed time. Wait for the condition you need with `Assertions.Expect(...)` or `WaitForSelectorAsync`.
+Before you read the page only once (a row count, a text, the absence of something), call `Page.WaitForSettledAsync()`:
+it returns when no request is open and the DOM has stopped changing. It does not see what the server still has to
+push (hub events, a timed refresh), so wait for that condition itself.
+`LayerBoundaryTests.E2E_BrowserTests_DoNotSleepForAFixedTime` fails when `PageObjects/` or `Tests/` call
+`WaitForTimeoutAsync`.
+
+In headless tests, `Fixture.JobController.WaitForFullPassAsync()` proves that the fake job controller had another chance to
+hand out a job, for assertions like "this agent gets no job".
 
 ## Infrastructure
 

@@ -139,6 +139,43 @@ public sealed class PipelineRunOutcomeMetricsTests
     }
 
     [Fact]
+    public async Task Outcome_Cancelled_WhenAQueuedItemIsTakenOutOfTheQueue()
+    {
+        var opts = CreateDbOptions();
+        var item = await SeedRunningItemAsync(opts);
+        await using (var ctx = new TestPipelineDbContext(opts))
+        {
+            var queued = await ctx.WorkItems.SingleAsync(w => w.Id == item.Id);
+            queued.Status = WorkItemStatus.Pending;
+            queued.DispatchedAt = null;
+            await ctx.SaveChangesAsync();
+        }
+        var svc = CreateService(opts);
+        var (listener, bag) = SetupOutcomesListener();
+        using var _ = listener;
+
+        (await svc.CancelQueuedAsync(item.Id, "agent:next was removed", CancellationToken.None)).Should().BeTrue();
+
+        bag.Should().Contain(("cancelled", "none", "implementation"), "it ended like any other cancelled run");
+    }
+
+    [Fact]
+    public async Task Outcome_None_WhenTheItemToTakeOutOfTheQueueAlreadyRuns()
+    {
+        var opts = CreateDbOptions();
+        var item = await SeedRunningItemAsync(opts);
+        var svc = CreateService(opts);
+        var (listener, bag) = SetupOutcomesListener();
+        using var _ = listener;
+
+        (await svc.CancelQueuedAsync(item.Id, "agent:next was removed", CancellationToken.None)).Should().BeFalse();
+
+        bag.Should().BeEmpty();
+        await using var ctx = new TestPipelineDbContext(opts);
+        (await ctx.WorkItems.SingleAsync(w => w.Id == item.Id)).Status.Should().Be(WorkItemStatus.Running);
+    }
+
+    [Fact]
     public async Task Outcome_ConflictRestart_WhenFinalStepIsConflictRestart()
     {
         var opts = CreateDbOptions();

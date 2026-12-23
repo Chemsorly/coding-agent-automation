@@ -60,6 +60,24 @@ public partial class LayerBoundaryTests
     }
 
     [Fact]
+    public void E2E_BrowserTests_DoNotSleepForAFixedTime()
+    {
+        var e2eDir = Path.Combine(RepoRoot, "tests", "CodingAgent.Web.E2ETests");
+        var offenders = new[] { "PageObjects", "Tests" }
+            .SelectMany(d => Directory.EnumerateFiles(Path.Combine(e2eDir, d), "*.cs", SearchOption.AllDirectories))
+            .SelectMany(f => File.ReadLines(f)
+                .Select((line, i) => (File: Path.GetRelativePath(RepoRoot, f), Number: i + 1, Text: line.Trim())))
+            .Where(l => l.Text.Contains(".WaitForTimeoutAsync(", StringComparison.Ordinal) && !l.Text.StartsWith("//", StringComparison.Ordinal))
+            .Select(l => $"{l.File}:{l.Number}: {l.Text}")
+            .ToList();
+
+        Assert.True(offenders.Count == 0,
+            "A fixed sleep is too short on a loaded runner and wasted time on every other one. Wait for the condition " +
+            "(Assertions.Expect, WaitForSelectorAsync), or use Page.WaitForSettledAsync() from BlazorPageExtensions " +
+            "before you read the page once:\n" + string.Join("\n", offenders));
+    }
+
+    [Fact]
     public void E2E_WaitForBlazorAsync_IsNotReintroduced()
     {
         var e2eDir = Path.Combine(RepoRoot, "tests", "CodingAgent.Web.E2ETests");

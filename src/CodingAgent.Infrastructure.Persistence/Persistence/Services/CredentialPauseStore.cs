@@ -146,6 +146,9 @@ public sealed class CredentialPauseStore
             "Credential {Credential} paused: {PauseReason} ({PauseSource}) until {PausedUntil}; {PauseDetail}",
             stored.Credential, stored.Reason, stored.Source, stored.Until?.ToString("O") ?? "resumed", stored.Detail);
         await HoldItemsAsync(db, stored, now, ct);
+        // A longer or replaced pause changes no route.
+        if (!wasActive)
+            await ResetStoredJobTemplatesAsync(db, stored.Credential, ct);
         return stored;
     }
 
@@ -185,6 +188,7 @@ public sealed class CredentialPauseStore
         PipelineTelemetry.RecordAgentCredentialResume(credential, recorded);
         PublishNotification(() => NotificationEventFactory.ForCredentialResumed(credential, recorded, _time.GetUtcNow()), credential);
         await ClearHoldsAsync(db, credential, ct);
+        await ResetStoredJobTemplatesAsync(db, credential, ct);
         _log.Information("Credential {Credential} resumed ({PauseSource}) by {User}",
             credential, recorded, LogSanitizer.SanitizeForLog(by ?? "reset"));
         return !expired || source == CredentialPauseSources.Reset;
@@ -214,6 +218,22 @@ public sealed class CredentialPauseStore
     /// </summary>
     private static Task<int> ClearHoldsAsync(PipelineDbContext db, string credential, CancellationToken ct) =>
         PendingHoldResets.ClearCredentialHoldsAsync(db, credential, ct);
+
+    /// <summary>
+    /// A pause and its end can move queued work with a fallback to the other route's job template, so those items lose
+    /// their stored one (<see cref="PendingHoldResets.ResetJobTemplatesAsync"/>). Best effort: a failure is logged.
+    /// </summary>
+    private async Task ResetStoredJobTemplatesAsync(PipelineDbContext db, string credential, CancellationToken ct)
+    {
+        try
+        {
+            await PendingHoldResets.ResetJobTemplatesAsync(db, onlyWithFallback: true, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.Warning(ex, "Credential {Credential}: the stored job templates of queued work items could not be reset", credential);
+        }
+    }
 
     /// <summary>
     /// Spec 056 req 3.5(a): the queued items whose last route used the credential wait from now on, all at once. Best
