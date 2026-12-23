@@ -608,7 +608,7 @@ These return slim views of the configuration for pages outside Settings. They ne
 | `GET /api/ui/projects` | The projects the user can read, as `{ id, name, enabled }`, by name. A global reader gets all of them; a project-scoped user gets only its own. |
 | `GET /api/ui/projects/{projectId}/templates` | The project's job templates as `{ id, name, enabled }`. `404` when the user cannot read the project or it does not exist. |
 | `GET /api/ui/pipeline-settings` | `{ maxRetries, triageRetentionDays }`: global values, without project overrides. |
-| `GET /api/ui/pipelines` | The Pipelines page: `{ projects, templates, issueProviders, repoProviders, pipelineProviders, qualityGateConfigs, reviewerConfigs, agentProfiles, routes, maxRetries }`. Only the readable projects' templates (a template without a project only for global readers); projects carry only their id, name, enabled flag and template ids; templates (their repository `secrets`), providers and agent profiles come with secret values masked as `****`, for every role. A project-scoped user gets only the providers their templates use, and empty quality gate and reviewer lists. `agentProfiles` is filled for a global `admin` only. `routes` maps each template ID to its resolved route per task type, as `{ taskType, profileName, tool, model, effort, source, jobTemplateKey, problem, credentialPausedText }`; `credentialPausedText` is the pause text when the route's credential is paused; `source` is `Repository`, `GlobalTaskRow` or `GlobalDefault`. A route that does not resolve has only `problem`, the refusal text a work item would get. |
+| `GET /api/ui/pipelines` | The Pipelines page: `{ projects, templates, issueProviders, repoProviders, pipelineProviders, qualityGateConfigs, reviewerConfigs, agentProfiles, routes, maxRetries }`. Only the readable projects' templates (a template without a project only for global readers); projects carry only their id, name, enabled flag and template ids; templates, providers and agent profiles come with secrets masked. A template of a project the user does not administer also comes without its steering and with `****` as the command of each setup step. A project-scoped user gets only the providers their templates use, and empty quality gate and reviewer lists. `agentProfiles` is filled for a global `admin` only. `routes` maps each template ID to its resolved route per task type, as `{ taskType, profileName, tool, model, effort, source, jobTemplateKey, problem, credentialPausedText }`; `credentialPausedText` is the pause text when the route's credential is paused; `source` is `Repository`, `GlobalTaskRow` or `GlobalDefault`. A route that does not resolve has only `problem`, the refusal text a work item would get. |
 
 ### Runs and work items (any role)
 
@@ -776,7 +776,7 @@ Secrets never leave the API here, not even for an admin:
 - The URL of a global notification destination is never returned, not even as ****: the page shows its name, type, host and events.
 - These values come back as `****`:
   - project secrets;
-  - repository secrets (a template's `secrets`, in `GET /templates` and in `GET /api/ui/pipelines` for every role);
+  - repository secrets of a template;
   - every notification destination URL of a project;
   - every MCP server env value and header (in projects and agent profiles);
   - provider secrets;

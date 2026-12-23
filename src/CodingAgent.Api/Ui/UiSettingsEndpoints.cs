@@ -52,7 +52,7 @@ internal static class UiSettingsEndpoints
         group.MapGet("/projects", GetProjects);
         group.MapDelete("/projects/{id}", ConfigEndpoints.DeleteProject);
 
-        group.MapGet("/templates", GetAllTemplates);
+        group.MapGet("/templates", GetTemplates);
         group.MapPost("/templates/move", ConfigEndpoints.MoveTemplateFlat);
         group.MapDelete("/projects/{projectId}/templates/{templateId}", ConfigEndpoints.DeleteTemplate);
 
@@ -233,6 +233,10 @@ internal static class UiSettingsEndpoints
     internal static async Task<IResult> GetProjects(IProjectStore store, CancellationToken ct) =>
         TypedResults.Ok((await store.LoadProjectsAsync(ct)).Select(UiSecretMask.Redact).ToList());
 
+    /// <summary>GET /api/ui/settings/templates — the templates of every project by name, secrets masked.</summary>
+    internal static async Task<IResult> GetTemplates(IProjectStore store, CancellationToken ct) =>
+        TypedResults.Ok(TemplateOrder.ByName(await store.LoadAllTemplatesAsync(ct), t => t.Name, t => t.Id).Select(UiSecretMask.Redact).ToList());
+
     /// <summary>GET /api/ui/settings/projects/{id} — the project, secrets masked, for admin on it (#3577).</summary>
     internal static async Task<IResult> GetProjectById(string id, IUserAccess access, IProjectStore store, CancellationToken ct)
     {
@@ -274,20 +278,10 @@ internal static class UiSettingsEndpoints
         return await ConfigEndpoints.SaveProject(restored, store, ct);
     }
 
-    /// <summary>GET /api/ui/settings/templates — every project's templates, repository secrets masked (D4).</summary>
-    internal static async Task<IResult> GetAllTemplates(IProjectStore store, CancellationToken ct)
-    {
-        var templates = new List<PipelineJobTemplate>();
-        foreach (var project in await store.LoadProjectsAsync(ct))
-            templates.AddRange((await store.LoadTemplatesForProjectAsync(project.Id, ct)).Select(UiSecretMask.Redact));
-        return TypedResults.Ok(templates);
-    }
-
     /// <summary>
     /// PUT /api/ui/settings/projects/{projectId}/templates — admin on the project (#3577). A project admin saves the
     /// Behaviour of a template already in that project (<see cref="ProjectAdminEdits"/>); a new template, or another
-    /// project's (saving it here would move it here), is 404. A masked repository secret keeps the value of the same key
-    /// in the same template as stored in this project; a mask with nothing behind it is 400 (D4).
+    /// project's (saving it here would move it here), is 404.
     /// </summary>
     internal static async Task<IResult> SaveTemplate( // NOSONAR S107 — minimal API handler; the parameters are bound by the framework
         string projectId, [FromBody] PipelineJobTemplate template, IUserAccess access, IProjectStore store,
@@ -303,6 +297,7 @@ internal static class UiSettingsEndpoints
             template = ProjectAdminEdits.Apply(stored, template);
         }
 
+        // The pages send back the masked template they loaded: every **** keeps the stored value.
         var (restored, error) = UiSecretMask.Restore(template, stored);
         if (restored is null)
             return TypedResults.BadRequest(error);
