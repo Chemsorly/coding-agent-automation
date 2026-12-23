@@ -476,7 +476,7 @@ curl -X POST \
 |-----------|---------|
 | No file uploaded | `"No file uploaded"` |
 | Invalid JSON | `"Invalid JSON: {details}"` |
-| Null/empty bundle | `"Empty or invalid bundle"` |
+| Not a configuration export: `providerConfigs`, `projects` or `jobTemplates` is missing (every export contains them, also when they are empty) | `"This file is not a configuration export. Nothing was changed."` |
 | Settings out of range or unreadable | `"Invalid settings: {details}"` (the whole bundle is rejected; nothing is imported) |
 | Agent routing unreadable or invalid | `"Invalid agent routing: {details}"` (the whole bundle is rejected; nothing is imported) |
 | Agent capacity invalid | `"Invalid agent capacity: {details}"` (nothing is imported) |
@@ -622,7 +622,7 @@ The run detail is checked against the run's own project. A run the user cannot r
 |---|---|
 | `GET /api/ui/runs` | Run history, newest first. The runs come without `outputTail` and `podLogTail` (the last lines of the agent output and of the pod log); `GET /api/ui/runs/{runId}` returns them. It has the same query parameters as `GET /api/pipeline-runs`: `page`, `pageSize`, `feedbackOnly`, `includeActive`, `finalStep`, `projectId`, `since`, `runType` and `outcomes`. `page` starts at 1 and `pageSize` is 1 to 1000; a value out of bounds is `400` with the reason, never a clamped page. `outcomes` may repeat (`outcomes=NeedsRefinement&outcomes=WontDo`) and returns runs whose stored outcome is one of them. Runs that finished before outcomes were stored were backfilled from their final step and their pull request, so they can only be `Succeeded`, `PrCreated`, `Failed`, `Cancelled` or `ConflictRestart`: a completed or merged run with a pull request is `PrCreated`, one without is `Succeeded`, a failed run is `Failed`, a cancelled or closed-PR run is `Cancelled`, and a conflicted run is `ConflictRestart`. The finer distinctions were never stored and cannot be recovered: a retry-exhausted draft PR, a timeout and a requeued run are all `Failed`, and a historical not-ready or won't-do run keeps the outcome of its final step (`Succeeded`) rather than `NeedsRefinement` or `WontDo`. |
 | `GET /api/ui/runs/{runId}` | `{ run, agent }`: the run, and the agent it ran with as `{ profileName, model, effort }`. A run recorded before agent routing has only its `model`. |
-| `POST /api/ui/runs/closed-issues` | From `{ runIds }` (at most 100, else `400`), the IDs of the runs whose issue is closed in its issue provider. A run that does not exist or that the user cannot read is left out, and an issue counts as open when its provider fails. |
+| `POST /api/ui/runs/closed-issues` | From `{ runIds }` (at most 100, else `400`), the IDs of the runs that need nobody any more: their issue is closed in its issue provider, or it has a queued or running work item of the same kind. A run that does not exist or that the user cannot read is left out, and an issue counts as open when its provider fails. |
 | `GET /api/ui/work-items/pending?maxResults=&projectId=&taskType=` | The queue, in dispatch order. `taskType` (for example `Consolidation`) keeps only the items of that type. |
 | `GET /api/ui/work-items/active?olderThanSeconds=&projectId=` | Dispatched and running work items. |
 
@@ -894,7 +894,7 @@ Kubernetes readiness probe. Returns 200 if ready to accept traffic, 503 during g
 | GET | `/api/ui/pipeline-settings` | User token | Global settings pages outside Settings show |
 | GET | `/api/ui/pipelines` | User token | The Pipelines page: readable projects' templates and the configuration the template table shows (secrets masked) |
 | GET | `/api/ui/runs`, `/api/ui/runs/{runId}` | User token | Run history and run detail (per project) |
-| POST | `/api/ui/runs/closed-issues` | User token | Which of the given runs have a closed issue |
+| POST | `/api/ui/runs/closed-issues` | User token | Which of the given runs have an issue that is closed or worked on again |
 | GET | `/api/ui/work-items/pending`, `/api/ui/work-items/active` | User token | Queue and in-flight work items (per project) |
 | POST, PUT | `/api/ui/work-items/{id}/cancel`, `/api/ui/work-items/{id}/priority` | User token, operator of the item's project | Cancel a run or queued item; set queue priority |
 | POST | `/api/ui/runs/{runId}/redispatch` | User token, operator of the run's project | Queue a failed run's issue again |

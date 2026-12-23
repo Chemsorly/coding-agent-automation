@@ -344,6 +344,37 @@ public sealed class ProviderFailureHandlerTests
             && e.RenderMessage().Contains("opencode:inferx", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("sonnet")]
+    [InlineData("haiku")]
+    public async Task AClaudeProfileMovedToTheApiKeyDuringTheRun_PausesTheCredentialTheRunUsed(string model)
+    {
+        _profiles.Setup(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([AgentRoutingTestData.Profile("profile-claude", "claude",
+                settings: new Dictionary<string, string> { [ProviderSettingKeys.AuthMode] = ClaudeCodeAuthModes.ApiKey })]);
+        var route = new AgentRouteSnapshot(
+            "profile-claude", "Claude", JobTemplateProviderType.Claude, "sonnet", "auto",
+            AgentRouteSource.GlobalDefault, "haiku");
+        var item = await SeedRunningAsync(configure: e =>
+        {
+            e.Credential = AgentCredentials.ClaudeSubscription;
+            PinRoute(e, route, "profile-claude");
+        });
+
+        var handled = await Handler().HandleAsync(
+            item.Id, Job, Quota() with { Model = model }, CancellationToken.None);
+
+        handled.Should().BeTrue();
+        (await _pauses.LoadAsync(AgentCredentials.ClaudeSubscription, CancellationToken.None)).Should().NotBeNull();
+        (await _pauses.LoadAsync(AgentCredentials.ClaudeApiKey, CancellationToken.None)).Should().BeNull();
+        var items = await AllAsync();
+        var old = items.Single(w => w.Id == item.Id);
+        old.ErrorMessage.Should().StartWith("Requeued: Claude subscription paused — ");
+        var requeued = items.Single(w => w.Id != item.Id);
+        requeued.HoldReason.Should().Be(HoldReasons.CredentialPaused);
+        requeued.Credential.Should().Be(AgentCredentials.ClaudeSubscription);
+    }
+
     [Fact]
     public async Task AFailureNamingAModelTheRouteDoesNotUse_PausesTheItemsCredential_Spec061Req2_4()
     {

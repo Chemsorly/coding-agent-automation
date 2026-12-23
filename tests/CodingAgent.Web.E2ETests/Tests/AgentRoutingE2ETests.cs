@@ -95,6 +95,53 @@ public sealed class AgentRoutingE2ETests : E2ETestBase
         Assert.Equal(new AgentRoute(OpenCodeProfileId, "inferx/not-defined", "auto"), stored!.ByTaskType[WorkItemTaskType.Decomposition]);
     }
 
+    // Spec 061 req 5.2: a row's fallback is set on the Routing page, stored, and shown again after a reload.
+    [Fact]
+    public async Task RoutingPage_FallbackForTriage_IsSavedAndShownAfterReload_Spec061Req5_2()
+    {
+        try
+        {
+            await SeedProfilesAsync();
+            await Fixture.SeedRoutingAsync(AgentRoutingTestData.Routing(KiroProfileId, "auto"));
+            var settingsPage = new SettingsPage(Page, BaseUrl);
+            var routing = new AgentRoutingSectionHelper(Page);
+            await settingsPage.NavigateAsync();
+            await settingsPage.SelectTreeNodeAsync("Routing");
+            await routing.WaitForTableAsync();
+
+            // Fallback routes are off: no row has a fallback sub-row until the switch is turned on.
+            await Assertions.Expect(Page.Locator("[data-testid^='route-fallback-row-']")).ToHaveCountAsync(0);
+            await Page.Locator("[data-testid='routing-fallback-switch'] + .toggle-slider").ClickAsync();
+
+            await routing.Table.SetRouteAsync("triage", KiroProfileId, "auto");
+            await Page.Locator("[data-testid='route-fallback-profile-triage']")
+                .SelectOptionAsync(new SelectOptionValue { Value = OpenCodeProfileId });
+            await routing.Table.SetModelAsync("route-fallback-model-triage", "anthropic/claude-fallback");
+            await routing.SaveAsync();
+
+            var stored = await Routing.LoadAsync(CancellationToken.None);
+            Assert.NotNull(stored);
+            Assert.True(stored.FallbackEnabled);
+            Assert.Equal(new AgentRoute(OpenCodeProfileId, "anthropic/claude-fallback", "auto"),
+                stored.ByTaskType[WorkItemTaskType.Triage].Fallback);
+
+            await settingsPage.NavigateAsync();
+            await settingsPage.SelectTreeNodeAsync("Routing");
+            await routing.WaitForTableAsync();
+            await Assertions.Expect(Page.Locator("[data-testid='routing-fallback-switch']")).ToBeCheckedAsync();
+            await routing.Table.AssertSelectValueAsync("route-fallback-profile-triage", OpenCodeProfileId);
+
+            // None removes the fallback model picker. Not saved.
+            await Page.Locator("[data-testid='route-fallback-profile-triage']")
+                .SelectOptionAsync(new SelectOptionValue { Value = "" });
+            await Assertions.Expect(Page.Locator("[data-testid='route-fallback-model-triage']")).ToHaveCountAsync(0);
+        }
+        finally
+        {
+            await Fixture.ResetAllAsync();
+        }
+    }
+
     [Fact]
     public async Task AgentProfiles_AProfileARouteNames_CannotBeDeleted()
     {
