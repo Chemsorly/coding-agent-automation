@@ -163,7 +163,7 @@ public sealed partial class AgentHub
     }
 
     /// <summary>
-    /// Lists closed issues via a specific issue provider (for cross-repo deduplication in project epic reruns).
+    /// Lists closed issues via a specific issue provider, as context for a triage.
     /// Called by the agent's <c>OrchestratorProxy.ListClosedIssuesForProviderAsync</c>.
     /// Applies the same scope check as <see cref="RequestCreateIssueForProvider"/>.
     /// </summary>
@@ -178,7 +178,8 @@ public sealed partial class AgentHub
         await using var issueProvider = _facade.CreateIssueProvider(issueConfig);
         try
         {
-            return await issueProvider.ListClosedIssuesAsync(page, pageSize, labels, since, CancellationToken.None);
+            // Context only, so an unknown author reads as unverified instead of costing a request
+            return await issueProvider.ListClosedIssuesAsync(page, pageSize, labels, since, lookUpAuthors: false, CancellationToken.None);
         }
         catch (Exception ex)
         {

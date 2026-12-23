@@ -282,7 +282,7 @@ See [Epic Decomposition — Epic Scope](epic-decomposition.md#epic-scope-repo-ep
 
 ### Triage
 
-A [triage](triage.md) always has the project's scope: the run clones every enabled repository of the project (the executor's with write access, the others read-only), gets the project's MCP servers and steering, and downloads the open issues of every enabled tracker. Its issue drafts may target any enabled repository of the project; people create them in the app, in the tracker of the chosen repository's template. A project with an epic tracker can collect bug reports there with `agent:triage`.
+A [triage](triage.md) always has the project's scope: the run clones every enabled repository of the project (the executor's with write access, the others read-only), gets the project's MCP servers and steering, and downloads the open and recently closed issues of every enabled tracker. Its issue drafts may target any enabled repository of the project; people create them in the app, in the tracker of the chosen repository's template. A project with an epic tracker can collect bug reports there with `agent:triage`.
 
 ## UI Management
 
