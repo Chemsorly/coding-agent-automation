@@ -29,7 +29,6 @@ public sealed class RunsPage
     private readonly string _baseUrl;
 
     private const int DefaultNavigationTimeout = 15_000;
-    private const int DefaultWaitMs = 2_000;
 
     public RunsPage(IPage page, string baseUrl)
     {
@@ -54,7 +53,7 @@ public sealed class RunsPage
     public async Task SelectTabAsync(string tabName)
     {
         await _page.Locator($".cockpit-segmented button:has-text('{tabName}')").ClickAsync();
-        await _page.WaitForTimeoutAsync(DefaultWaitMs);
+        await _page.WaitForSettledAsync();
     }
 
     // ── Client-side column filters ────────────────────────────────────────────
@@ -63,28 +62,20 @@ public sealed class RunsPage
     /// Selects a value in the "Filter by Type" dropdown. Pass an empty string to reset to "All".
     /// Corresponds to values "Implementation", "Review", "Decomposition", or "" (All).
     /// </summary>
-    // TODO [WARNING]: The 500ms wait after selection is a fixed sleep. This is Blazor Server, so even
-    // a "client-side" filter is a SignalR round-trip. Under CI load the re-render may not land within
-    // 500ms, causing intermittent flaky counts. Replace the fixed timeout with a condition wait on an
-    // observable DOM change (e.g. wait for the expected row count, or wait for a loading indicator to
-    // disappear) to make this resilient under load.
     public async Task SelectTypeFilterAsync(string value)
     {
         await _page.SelectOptionAsync("[aria-label='Filter by Type']", value);
-        // Client-side filter — no server round-trip; a brief yield lets Blazor rerender.
-        await _page.WaitForTimeoutAsync(500);
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>
     /// Selects a value in the "Filter by Initiated by" dropdown.
     /// Corresponds to values "loop:issue", "loop:review", "loop:decomposition", "manual", or "" (All).
     /// </summary>
-    // TODO [WARNING]: Same fixed-sleep caveat as SelectTypeFilterAsync — Blazor Server re-renders
-    // via SignalR; 500ms is usually adequate but can be insufficient under CI load. See above.
     public async Task SelectInitiatedByFilterAsync(string value)
     {
         await _page.SelectOptionAsync("[aria-label='Filter by Initiated by']", value);
-        await _page.WaitForTimeoutAsync(500);
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>
@@ -103,7 +94,7 @@ public sealed class RunsPage
         var btn = _page.Locator("button.cockpit-link-btn:has-text('Clear filters')");
         await btn.WaitForAsync(new() { Timeout = 5_000 });
         await btn.ClickAsync();
-        await _page.WaitForTimeoutAsync(500);
+        await _page.WaitForSettledAsync();
     }
 
     // ── Feedback-only checkbox ────────────────────────────────────────────────
@@ -119,7 +110,7 @@ public sealed class RunsPage
         if (isChecked != @checked)
         {
             await checkbox.ClickAsync();
-            await _page.WaitForTimeoutAsync(DefaultWaitMs);
+            await _page.WaitForSettledAsync();
         }
     }
 
@@ -130,13 +121,10 @@ public sealed class RunsPage
     /// (e.g. "Result", "Type", "Duration", "When") and waits for a re-render.
     /// Two consecutive clicks toggle the sort direction.
     /// </summary>
-    // TODO [WARNING]: The 500ms wait is a fixed sleep. Blazor Server re-renders via SignalR, so under
-    // CI load rows may not have updated within 500ms. Replace with a condition wait (e.g. detect that a
-    // sort-active indicator appears, or poll until expected first-row value changes) for CI resilience.
     public async Task ClickSortHeaderAsync(string columnName)
     {
         await _page.Locator($"button.sort-header:has-text('{columnName}')").ClickAsync();
-        await _page.WaitForTimeoutAsync(500);
+        await _page.WaitForSettledAsync();
     }
 
     // ── Row queries ───────────────────────────────────────────────────────────
@@ -307,14 +295,14 @@ public sealed class RunsPage
     public async Task GoToNextPageAsync()
     {
         await _page.Locator("button.cockpit-pager-btn:has-text('Next')").ClickAsync();
-        await _page.WaitForTimeoutAsync(DefaultWaitMs);
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>Clicks "Prev" and waits for the previous page to load.</summary>
     public async Task GoToPrevPageAsync()
     {
         await _page.Locator("button.cockpit-pager-btn:has-text('Prev')").ClickAsync();
-        await _page.WaitForTimeoutAsync(DefaultWaitMs);
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>Returns the text content of the pager info element (e.g. "Page 1 · 25 shown").</summary>

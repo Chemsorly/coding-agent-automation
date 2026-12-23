@@ -104,3 +104,57 @@ tests:
       - matchRegex:
           path: spec.groups[0].rules[?(@.alert == "WorkItemsPendingTooLong")].expr
           pattern: "workdistribution_dispatch_latency_seconds_bucket"
+
+  - it: WorkItemNoJobTemplate names the Work page and does not ask to cancel waiting work
+    set:
+      monitoring.prometheusRules.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.groups[0].rules[?(@.alert == "WorkItemNoJobTemplate")].annotations.description
+          pattern: "Waiting column on the Work page"
+      - matchRegex:
+          path: spec.groups[0].rules[?(@.alert == "WorkItemNoJobTemplate")].annotations.description
+          pattern: "Waiting work picks up the change at its next dispatch"
+      - notMatchRegex:
+          path: spec.groups[0].rules[?(@.alert == "WorkItemNoJobTemplate")].annotations.description
+          pattern: "no job template for selector|cancel the waiting items"
+
+  - it: the web alert does not blame the database
+    set:
+      monitoring.prometheusRules.enabled: true
+    asserts:
+      - equal:
+          path: spec.groups[0].rules[?(@.alert == "WebDatabaseUnreachable")].annotations.summary
+          value: "Web not ready"
+      - matchRegex:
+          path: spec.groups[0].rules[?(@.alert == "WebDatabaseUnreachable")].annotations.description
+          pattern: "does not use the database"
+
+  - it: the Job Controller alert does not claim that dispatch stopped
+    set:
+      monitoring.prometheusRules.enabled: true
+    asserts:
+      - equal:
+          path: spec.groups[0].rules[?(@.alert == "JobControllerLeaderNotAcquired")].annotations.summary
+          value: "Job Controller not ready"
+      - matchRegex:
+          path: spec.groups[0].rules[?(@.alert == "JobControllerLeaderNotAcquired")].annotations.description
+          pattern: "Dispatch goes on without it"
+
+  - it: there is no label swap alert, because the Scheduler's label recovery sweep resolves the state
+    set:
+      monitoring.prometheusRules.enabled: true
+    asserts:
+      - notExists:
+          path: spec.groups[0].rules[?(@.alert == "LabelSwapRemoveExhausted")]
+
+  - it: the API alert names Redis and no internal requirement
+    set:
+      monitoring.prometheusRules.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.groups[0].rules[?(@.alert == "PipelineApiNotReady")].annotations.description
+          pattern: "the Redis connection"
+      - notMatchRegex:
+          path: spec.groups[0].rules[?(@.alert == "PipelineApiNotReady")].annotations.description
+          pattern: "Req 9"

@@ -256,6 +256,7 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
         }
 
         AddBranchAndBaselineMetadata(run, newStep, Add);
+        AddBrainSkillsMetadata(run, Add);
         AddCodeChangeMetadata(run, newStep, Add);
         AddCodeReviewMetadata(run, newStep, Add);
         AddDecompositionMetadata(run, newStep, Add);
@@ -272,6 +273,18 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
             add("BaselineHealthPassed", run.BaselineHealthPassed.Value.ToString());
         if (StepOrder.GetOrder(newStep) > StepOrder.GetOrder(PipelineStep.AnalyzingCode) && run.AnalysisSkipped)
             add("AnalysisSkipped", "true");
+    }
+
+    // Sent with every step once known, so a run that dies without a final report keeps them.
+    private static void AddBrainSkillsMetadata(PipelineRun run, Action<string, string?> add)
+    {
+        if (run.BrainSkillsResult is null)
+            return;
+        add("BrainSkillsResult", run.BrainSkillsResult);
+        if (run.BrainSkillsBytes is { } bytes)
+            add("BrainSkillsBytes", bytes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (run.BrainSkillsCommit is not null)
+            add("BrainSkillsCommit", run.BrainSkillsCommit);
     }
 
     private static void AddCodeChangeMetadata(PipelineRun run, PipelineStep newStep, Action<string, string?> add)

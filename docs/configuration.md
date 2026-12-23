@@ -323,7 +323,6 @@ These environment variables are used by the Kubernetes deployment.
 | `Database__Password` | PostgreSQL password |
 | `Database__Name` | PostgreSQL database name (default: `coding_agent_automation`). |
 | `Database__SslMode` | Npgsql SSL mode: `Disable`, `Prefer`, `Require`, `VerifyCA`, `VerifyFull`. The application normalizes `Prefer` to `Require` in production environments when no explicit value is set. Use `Disable` for local/in-cluster Postgres without TLS. |
-| `Database__MigrateOnStartup` | Apply EF Core migrations on Pipeline API startup. The Helm default is `true` (applied automatically). With `false` the API refuses to start while migrations are pending; to apply them, upgrade once with `database.migrateOnStartup=true` (see [Deployment](deployment.md#key-valuesyaml-settings)). |
 
 ### Config Import/Export
 

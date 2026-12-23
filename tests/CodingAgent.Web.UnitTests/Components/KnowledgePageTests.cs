@@ -75,7 +75,8 @@ public class KnowledgePageTests : BunitContext
         bool completed = true,
         string? brainId = "brain-1",
         RunOutcome? outcome = null,
-        PipelineStep? finalStep = null) => new()
+        PipelineStep? finalStep = null,
+        bool unknownSkills = false) => new()
         {
             RunId = id,
             IssueIdentifier = "1",
@@ -86,6 +87,7 @@ public class KnowledgePageTests : BunitContext
             StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-10),
             BrainRepoUsed = skillsBytes > 0,
             BrainSkillsBytes = skillsBytes > 0 ? skillsBytes : null,
+            BrainSkillsResult = unknownSkills ? null : skillsBytes > 0 ? "injected" : "no_brain",
             BrainProviderConfigId = brainId,
             InitiatedBy = "manual",
         };
@@ -180,6 +182,20 @@ public class KnowledgePageTests : BunitContext
         cut.Markup.Should().Contain("success rate over the recent window");
         cut.Markup.Should().Contain("success rate on runs that got brain skills");
         cut.Markup.Should().NotContain("completed-rate");
+    }
+
+    [Fact]
+    public void BrainHelp_RunWithoutASkillsResult_IsInNeitherGroup()
+    {
+        _mockHistory.Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(PagedHistory(
+                MakeRun("r1", skillsBytes: 1024),
+                MakeRun("r2", completed: false, unknownSkills: true)));
+
+        var cut = Render<Knowledge>();
+
+        cut.Markup.Should().Contain(
+            "Needs runs both with and without skills in this window to compare (1 with · 0 without).");
     }
 
     [Fact]

@@ -14,5 +14,12 @@ internal static class TestResilienceSetup
 {
     [ModuleInitializer]
     internal static void Init()
-        => ResiliencePipelineFactory.TestRetryDelayOverride = TimeSpan.FromMilliseconds(1);
+    {
+        ResiliencePipelineFactory.TestRetryDelayOverride = TimeSpan.FromMilliseconds(1);
+
+        // The FsCheck properties and the GitLab mock block their threads on async work. The pool starts with one thread per
+        // core and adds about one a second, so on a 4-core runner every test stood still for 10 s and more.
+        ThreadPool.GetMinThreads(out var workers, out var io);
+        ThreadPool.SetMinThreads(Math.Max(workers, 64), io);
+    }
 }

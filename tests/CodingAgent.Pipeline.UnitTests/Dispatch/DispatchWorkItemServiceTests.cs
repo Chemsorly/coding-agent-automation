@@ -42,7 +42,7 @@ public sealed class DispatchWorkItemServiceTests
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static DispatchWorkItemService CreateService(IAgentStartGate? gate = null) =>
-        new(gate ?? AgentStartGateFakes.AllowAll());
+        new(gate ?? AgentStartGateFakes.AllowAll(), TestQueueLabelGuard.WithoutTrackers());
 
     /// <summary>
     /// Spec 057: the real <see cref="AgentStartGate"/> over <paramref name="locks"/>, a Job client that lists no Jobs

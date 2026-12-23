@@ -127,6 +127,7 @@ public sealed class ApiE2EWebApplicationFactory : WebApplicationFactory<ApiHostM
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         E2ETestDefaults.ApplyDatabaseEnvironment();
+        E2ETestDefaults.DisableReadinessDrain();
         Environment.SetEnvironmentVariable("AGENT_API_KEY", _apiKey);
         Environment.SetEnvironmentVariable("UserToken__SigningKey", E2ETestDefaults.UserTokenSigningKey);
 

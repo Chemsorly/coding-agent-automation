@@ -1,3 +1,4 @@
+using CodingAgent.Web.E2ETests.Infrastructure;
 using Microsoft.Playwright;
 
 namespace CodingAgent.Web.E2ETests.PageObjects;
@@ -85,11 +86,7 @@ public sealed class DataManagementSectionHelper
     public async Task SelectImportFileAsync(string filePath)
     {
         await FileInput.SetInputFilesAsync(filePath);
-        // TODO [WARNING]: Unconditional 1s sleep is brittle: too short under CI load, wastes time
-        // on fast machines. Replace with a deterministic poll on IsImportButtonVisibleAsync(),
-        // e.g. await Assertions.Expect(ImportButton).ToBeVisibleAsync(new() { Timeout = 5_000 }),
-        // which waits for the Blazor OnChange handler to render the Import button.
-        await _page.WaitForTimeoutAsync(1_000);
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>
@@ -106,12 +103,7 @@ public sealed class DataManagementSectionHelper
         await ImportButton.ClickAsync();
         // Wait for async import to complete and result message to render
         await ResultMessage.WaitForAsync(new() { Timeout = 10_000 });
-        // TODO [WARNING]: The unconditional 500ms sleep below adds latency to every scenario.
-        // WaitForAsync already guarantees the element is in the DOM. If the Blazor circuit
-        // disconnects during the async import call, div.result-message may never appear and the
-        // WaitForAsync timeout above will produce a generic Playwright error instead of a
-        // meaningful assertion failure. Consider replacing with a deterministic condition-based wait.
-        await _page.WaitForTimeoutAsync(500);
+        await _page.WaitForSettledAsync();
     }
 
     // ── Result messages ──────────────────────────────────────────────────────────

@@ -168,7 +168,7 @@ internal static class AgentStallMonitor
         {
             var bookedModel = request.AppliesLightTier && agentProvider.LightModel is { } bookedLight ? bookedLight : agentProvider.Model;
             var elapsedSeconds = (timeProvider.GetUtcNow() - startTime).TotalSeconds;
-            run.AccumulateAgentSession(phase, elapsedSeconds, providerName, bookedModel);
+            run.AccumulateAgentSession(phase, elapsedSeconds, providerName, bookedModel, result.UsageDetails?.BillingMode);
         }
 
         return result;
