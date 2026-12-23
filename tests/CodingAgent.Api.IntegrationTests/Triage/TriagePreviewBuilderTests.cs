@@ -27,7 +27,11 @@ public class TriagePreviewBuilderTests
 
     private static PipelineProject Project(string? epicTracker = "ip-epics") => new()
     {
-        Id = ShopProjectId, Name = "Shop", Enabled = true, EpicIssueProviderId = epicTracker, SteeringContent = "Be careful",
+        Id = ShopProjectId,
+        Name = "Shop",
+        Enabled = true,
+        EpicIssueProviderId = epicTracker,
+        SteeringContent = "Be careful",
         McpServers = [new McpServerConfig { Name = "grafana", Url = "https://grafana.internal" }, new McpServerConfig { Name = "confluence" }],
     };
 
