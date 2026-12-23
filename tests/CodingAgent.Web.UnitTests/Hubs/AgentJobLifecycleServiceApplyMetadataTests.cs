@@ -70,6 +70,36 @@ public class AgentJobLifecycleServiceApplyMetadataTests
             $"AnalysisSkipped value '{rawValue}' must parse to {expected}");
     }
 
+    // ── Brain skills ──────────────────────────────────────────────────────────
+
+    [Fact]
+    public void BrainSkills_AreApplied()
+    {
+        var run = MakeRun();
+
+        Apply(run, new()
+        {
+            ["BrainSkillsResult"] = "injected",
+            ["BrainSkillsBytes"] = "2048",
+            ["BrainSkillsCommit"] = "abc123"
+        });
+
+        run.BrainSkillsResult.Should().Be("injected");
+        run.BrainSkillsBytes.Should().Be(2048);
+        run.BrainSkillsCommit.Should().Be("abc123");
+    }
+
+    [Fact]
+    public void BrainSkillsBytes_NotANumber_KeepsTheValue()
+    {
+        var run = MakeRun();
+        Apply(run, new() { ["BrainSkillsBytes"] = "2048" });
+
+        Apply(run, new() { ["BrainSkillsBytes"] = "not-a-number" });
+
+        run.BrainSkillsBytes.Should().Be(2048);
+    }
+
     // ── Integer fields ────────────────────────────────────────────────────────
 
     [Theory]

@@ -52,6 +52,29 @@ public class RateLimitRelayTests
     }
 
     [Fact]
+    public async Task WhenOnlyTheObservationTimeDiffers_ShouldRelayTheReadingsOnce()
+    {
+        var recorder = new ProviderFailureRecorder();
+        var relayed = new List<IReadOnlyList<AgentRateLimitObservation>>();
+        using var relay = recorder.RelayRateLimits(relayed.Add);
+        var first = new DateTimeOffset(2026, 11, 19, 18, 33, 0, TimeSpan.Zero);
+
+        AgentUsageDetails SeenAt(DateTimeOffset observedAt, IReadOnlyList<AgentRateLimitObservation> readings) =>
+            new() { RateLimits = [.. readings.Select(r => r with { ObservedAt = observedAt })] };
+
+        await Decorated(recorder, SeenAt(first, Readings)).ExecuteAsync(Request, CancellationToken.None);
+        await Decorated(recorder, SeenAt(first.AddSeconds(5), Readings)).ExecuteAsync(Request, CancellationToken.None);
+
+        relayed.Should().ContainSingle();
+
+        // A reading that does differ still goes out.
+        IReadOnlyList<AgentRateLimitObservation> changed = [Readings[0] with { Utilization = 0.43 }, Readings[1]];
+        await Decorated(recorder, SeenAt(first.AddSeconds(10), changed)).ExecuteAsync(Request, CancellationToken.None);
+
+        relayed.Should().HaveCount(2);
+    }
+
+    [Fact]
     public void WhenTheProviderReportsWhileACallRuns_ShouldRelayEachNewReadingAtOnce()
     {
         var recorder = new ProviderFailureRecorder();

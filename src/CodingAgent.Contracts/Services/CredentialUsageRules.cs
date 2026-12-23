@@ -10,11 +10,18 @@ namespace CodingAgent.Pipeline.Services;
 public static class CredentialUsageRules
 {
     /// <summary>
+    /// How far usage must fall within one window to count as an early reset. Readings of parallel agents can differ by a
+    /// few points; those must not end an operator's resume.
+    /// </summary>
+    private const double EarlyResetDrop = 0.10;
+
+    /// <summary>
     /// <paramref name="state"/> with the readings of <paramref name="observations"/> that carry a usage, for the windows
     /// with a threshold (<see cref="CredentialUsageWindows.IsTracked"/>). Readings arrive late and out of order (several
     /// agents, calls that report when they end), so per window a reading of an earlier window is ignored and, within the
-    /// same window, the higher usage is kept: usage only grows until the window resets. Resume overrides whose window
-    /// has reset are dropped.
+    /// same window, the newest reading is kept, also when it is lower: usage can fall when the subscription is reset
+    /// early. Resume overrides whose window has reset are dropped, and so is the override of a window a reading shows to
+    /// be reset early (usage fell by at least <see cref="EarlyResetDrop"/>).
     /// </summary>
     public static CredentialUsageState Record(
         CredentialUsageState state, IEnumerable<AgentRateLimitObservation> observations, DateTimeOffset now)
@@ -23,18 +30,21 @@ public static class CredentialUsageRules
         ArgumentNullException.ThrowIfNull(observations);
 
         var windows = new Dictionary<string, CredentialUsageReading>(state.Windows, StringComparer.Ordinal);
+        var resetEarly = new HashSet<string>(StringComparer.Ordinal);
         foreach (var o in observations)
         {
             if (o.Utilization is not { } utilization || !CredentialUsageWindows.IsTracked(o.Window))
                 continue;
 
-            var incoming = new CredentialUsageReading(utilization, o.ResetsAt, o.Status, now);
-            if (!windows.TryGetValue(o.Window, out var stored) || Replaces(incoming, stored))
-                windows[o.Window] = incoming;
+            // An agent clock running ahead must not block later readings.
+            var seenAt = o.ObservedAt is { } seen && seen < now ? seen : now;
+            var incoming = new CredentialUsageReading(utilization, o.ResetsAt, o.Status, seenAt);
+            if (Keep(windows, o.Window, incoming))
+                resetEarly.Add(o.Window);
         }
 
         var resumed = state.ResumedThrough
-            .Where(r => r.Value > now)
+            .Where(r => r.Value > now && !resetEarly.Contains(r.Key))
             .ToDictionary(r => r.Key, r => r.Value, StringComparer.Ordinal);
         return new CredentialUsageState(windows, resumed);
     }
@@ -73,8 +83,23 @@ public static class CredentialUsageRules
     }
 
     /// <summary>
+    /// Stores <paramref name="incoming"/> unless the window's reading is newer. True when it replaced one and shows that
+    /// the window was reset early.
+    /// </summary>
+    private static bool Keep(
+        Dictionary<string, CredentialUsageReading> windows, string window, CredentialUsageReading incoming)
+    {
+        var stored = windows.GetValueOrDefault(window);
+        if (stored is not null && !Replaces(incoming, stored))
+            return false;
+        windows[window] = incoming;
+        return stored is not null && IsEarlyReset(incoming, stored);
+    }
+
+    /// <summary>
     /// True when <paramref name="incoming"/> is newer than <paramref name="stored"/>: a later window, or the same window
-    /// at the same or a higher usage. A reading without a reset time only replaces one without a reset time either.
+    /// seen at the same time or later, whether its usage is higher or lower (it falls when the subscription is reset
+    /// early). A reading without a reset time only replaces one without a reset time either.
     /// </summary>
     private static bool Replaces(CredentialUsageReading incoming, CredentialUsageReading stored) =>
         (incoming.ResetsAt, stored.ResetsAt) switch
@@ -82,8 +107,13 @@ public static class CredentialUsageRules
             (null, not null) => false,
             (not null, null) => true,
             ({ } i, { } s) when i != s => i > s,
-            _ => incoming.Utilization >= stored.Utilization,
+            _ => incoming.SeenAt >= stored.SeenAt,
         };
+
+    /// <summary>True when the usage of the same window fell by at least <see cref="EarlyResetDrop"/>.</summary>
+    private static bool IsEarlyReset(CredentialUsageReading incoming, CredentialUsageReading stored) =>
+        incoming.ResetsAt is not null && incoming.ResetsAt == stored.ResetsAt
+        && incoming.Utilization <= stored.Utilization - EarlyResetDrop;
 
     /// <summary>Every window whose last reading is at or over its threshold and resets after <paramref name="now"/>.</summary>
     private static IEnumerable<CredentialUsageBreach> Reached(

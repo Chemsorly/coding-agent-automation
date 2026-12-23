@@ -472,6 +472,126 @@ public sealed class DependencyCheckerCrossTrackerTests
             "provider for the matching prefix must be called exactly once");
     }
 
+    // A provider without a URL prefix (a GitLab tracker with a numeric project ID) is asked whether the URL is its own
+    [Theory]
+    [InlineData("https://gitlab.com/org/proj/-/issues/7")]
+    [InlineData("https://gitlab.com/org/proj/-/work_items/7")]
+    public async Task CheckAsync_ProviderWithoutPrefixOwnsTheUrl_IsRoutedToIt(string url)
+    {
+        var checker = new DependencyChecker(Logger);
+        var crossProvider = ProviderReturning("7", isClosed: true);
+        crossProvider.Setup(p => p.OwnsIssueUrlAsync(url, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var result = await CheckCrossTracker(
+            checker,
+            issueIdentifier: "99",
+            issueBody: $"Depends on {url}",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-default",
+            allProviders: new() { ["p-gl"] = crossProvider.Object },
+            providerUrlPrefixes: new());
+
+        result.IsReady.Should().BeTrue(because: "the owning provider reports issue #7 closed");
+        result.TotalDependencies.Should().Be(1);
+        crossProvider.Verify(p => p.IsIssueClosedAsync(
+                It.Is<IssueIdentifier>(id => id.Value == "7"), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task CheckAsync_ProviderWithoutPrefixDoesNotOwnTheUrl_IsNotReady()
+    {
+        var checker = new DependencyChecker(Logger);
+        var crossProvider = ProviderReturning("7", isClosed: true);
+
+        var result = await CheckCrossTracker(
+            checker,
+            issueIdentifier: "99",
+            issueBody: "Depends on https://gitlab.com/org/proj/-/issues/7",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-default",
+            allProviders: new() { ["p-gl"] = crossProvider.Object },
+            providerUrlPrefixes: new());
+
+        result.IsReady.Should().BeFalse(because: "no tracker owns the URL");
+        result.BlockedByUrls.Should().Equal("https://gitlab.com/org/proj/-/issues/7");
+        crossProvider.Verify(p => p.IsIssueClosedAsync(
+                It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task CheckAsync_OwnsIssueUrlThrows_AsksTheNextProvider()
+    {
+        const string url = "https://gitlab.com/org/proj/-/issues/7";
+        var checker = new DependencyChecker(Logger);
+        var failingProvider = new Mock<IIssueProvider>();
+        failingProvider.Setup(p => p.OwnsIssueUrlAsync(url, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("project not found"));
+        var owningProvider = ProviderReturning("7", isClosed: true);
+        owningProvider.Setup(p => p.OwnsIssueUrlAsync(url, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var result = await CheckCrossTracker(
+            checker,
+            issueIdentifier: "99",
+            issueBody: $"Depends on {url}",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-default",
+            allProviders: new() { ["p-1"] = failingProvider.Object, ["p-2"] = owningProvider.Object },
+            providerUrlPrefixes: new());
+
+        result.IsReady.Should().BeTrue(because: "the second provider owns the URL and reports #7 closed");
+        failingProvider.Verify(p => p.OwnsIssueUrlAsync(url, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task CheckAsync_FirstProviderDoesNotOwnTheUrl_IsRoutedToTheOwningOne()
+    {
+        const string url = "https://gitlab.com/org/proj/-/issues/7";
+        var checker = new DependencyChecker(Logger);
+        var otherProvider = ProviderReturning("7", isClosed: false);
+        var owningProvider = ProviderReturning("7", isClosed: true);
+        owningProvider.Setup(p => p.OwnsIssueUrlAsync(url, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var result = await CheckCrossTracker(
+            checker,
+            issueIdentifier: "99",
+            issueBody: $"Depends on {url}",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-default",
+            allProviders: new() { ["p-1"] = otherProvider.Object, ["p-2"] = owningProvider.Object },
+            providerUrlPrefixes: new());
+
+        result.IsReady.Should().BeTrue(because: "the second provider owns the URL and reports #7 closed");
+        otherProvider.Verify(p => p.IsIssueClosedAsync(
+                It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        owningProvider.Verify(p => p.IsIssueClosedAsync(
+                It.Is<IssueIdentifier>(id => id.Value == "7"), It.IsAny<CancellationToken>()),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task CheckAsync_OwnsIssueUrlIsCancelled_PropagatesTheCancellation()
+    {
+        const string url = "https://gitlab.com/org/proj/-/issues/7";
+        var checker = new DependencyChecker(Logger);
+        var provider = new Mock<IIssueProvider>();
+        provider.Setup(p => p.OwnsIssueUrlAsync(url, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        var act = () => CheckCrossTracker(
+            checker,
+            issueIdentifier: "99",
+            issueBody: $"Depends on {url}",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-default",
+            allProviders: new() { ["p-gl"] = provider.Object },
+            providerUrlPrefixes: new());
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     /// <summary>
     /// A prefix that is a bare path (no trailing slash) must not match a sibling repository whose
     /// name merely starts with the same characters: "acme/api" must not claim "acme/api-internal".

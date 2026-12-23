@@ -122,8 +122,8 @@ public sealed class FirstRunBannerTests : E2ETestBase
         await Page.GotoCockpitPageAsync($"{BaseUrl}/overview");
         await Page.WaitForSelectorAsync("h1", new() { Timeout = 15_000 });
 
-        // Wait a moment for Blazor circuit to establish and component to initialise
-        await Page.WaitForTimeoutAsync(2000);
+        // The banner renders only after its data has loaded
+        await Page.WaitForSettledAsync();
 
         // Assert: banner is not present (HasEnabledTemplates returns true)
         var bannerCount = await Page.Locator(".first-run-banner").CountAsync();

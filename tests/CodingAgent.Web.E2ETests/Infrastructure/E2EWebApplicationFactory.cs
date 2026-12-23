@@ -123,6 +123,7 @@ public sealed class E2EWebApplicationFactory : WebApplicationFactory<WebUiHostMa
         Environment.SetEnvironmentVariable("DataProtection__Key", E2ETestDefaults.DataProtectionKey);
 
         E2ETestDefaults.ApplyDatabaseEnvironment();
+        E2ETestDefaults.DisableReadinessDrain();
 
         // Spec 045: the monolith fast-fails at startup without a Pipeline API base URL.
         Environment.SetEnvironmentVariable(

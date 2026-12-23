@@ -275,6 +275,13 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** a snapshot at enqueue; a re-fetch on every poll.
 **Revisit when:** never for freshness; if assignment gets slow, add a short-lived server cache that keeps it.
 
+### A run's start is its dispatch, not its queueing
+<!-- 2026-12-22 -->
+**Rule:** A run starts when its agent starts: its start time is set when the queued item is dispatched, directly before the agent Job is created. An item that starts a second time counts from the second start.
+**Why:** The run exists from the moment the item is queued, so that the UI can show it. Its duration must tell how long the agent worked; items wait for hours when all agents are busy. This was lost twice by later changes, so tests cover it.
+**Not:** a second field for the queue time; the time of the agent's first message (a pod that never reports would have no start).
+**Revisit when:** someone needs the wait in the queue as a number of its own.
+
 ### Circuit breaker is an infrastructure safeguard, not a provider health check
 <!-- 2026-07-04 -->
 **Rule:** The pipeline loop's circuit breaker trips only when every enabled template is failing at once, and it resumes after a cooldown. A single failing provider is skipped and backed off per template; it never trips the breaker.
@@ -397,8 +404,8 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** webhook delivery becomes reliable, or CI moves to a provider with guaranteed events.
 
 ### MaxRetries=3 is an arbitrary but well-performing default
-<!-- 2026-07-04 -->
-**Rule:** The defaults are 3 quality-gate retries (4 attempts) and 2 analysis retries (3 attempts). Keep them until evidence says otherwise.
+<!-- 2026-07-04; no-progress stop 2026-12-21 -->
+**Rule:** The defaults are 3 quality-gate retries (4 attempts) and 2 analysis retries (3 attempts). Keep them until evidence says otherwise. The loop ends earlier when the fix agent changed neither the commit nor a file in two fix rounds in a row; that limit is a constant, not a setting.
 **Why:** They are not calibrated, but they work well in practice; each retry costs tokens, and the same errors tend to repeat.
 **Not:** formal A/B tests at this scale; retry counts by error type.
 **Revisit when:** exhausted-retry draft PRs become a measurable problem (tune from data), or token cost matters (lower to 2).

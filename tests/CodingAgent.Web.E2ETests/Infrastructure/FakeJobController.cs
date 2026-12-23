@@ -112,6 +112,7 @@ public sealed class FakeJobController : IAsyncDisposable
                 try
                 {
                     await DispatchOnceAsync(ct);
+                    Interlocked.Increment(ref _completedPasses);
                 }
                 finally
                 {
@@ -162,6 +163,26 @@ public sealed class FakeJobController : IAsyncDisposable
         finally
         {
             _passLock.Release();
+        }
+    }
+
+    private int _completedPasses;
+
+    /// <summary>
+    /// Waits until a whole pass of the poll loop has started and ended after this call. "This agent gets no job" is only
+    /// proven once a pass has looked at the queue and the agents again; a fixed sleep hopes that one did.
+    /// </summary>
+    /// <exception cref="TimeoutException">No pass completed in time.</exception>
+    public async Task WaitForFullPassAsync()
+    {
+        // The pass that runs right now may have read the queue before the caller's last change, so it does not count.
+        var target = Volatile.Read(ref _completedPasses) + 2;
+        var deadline = DateTime.UtcNow + PassTimeout;
+        while (Volatile.Read(ref _completedPasses) < target)
+        {
+            if (DateTime.UtcNow > deadline)
+                throw new TimeoutException($"The fake job controller completed no full pass within {PassTimeout.TotalSeconds:0}s.");
+            await Task.Delay(25);
         }
     }
 

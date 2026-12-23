@@ -296,6 +296,37 @@ public class ClaudeStreamJsonParserTests
     }
 
     [Fact]
+    public void ProcessLine_RealRateLimitEvent_StampsEveryWindowWithTheObservationTime()
+    {
+        var before = DateTimeOffset.UtcNow;
+
+        ClaudeStreamJsonParser.ProcessLine(RealRateLimitEvent, _state);
+
+        var after = DateTimeOffset.UtcNow;
+        _state.RateLimits.Keys.Should().BeEquivalentTo("five_hour", "seven_day", "overage");
+        var observedAt = _state.RateLimits["five_hour"].ObservedAt;
+        observedAt.Should().NotBeNull();
+        observedAt!.Value.Should().BeOnOrAfter(before).And.BeOnOrBefore(after);
+        _state.RateLimits.Values.Should().OnlyContain(r => r.ObservedAt == observedAt);
+    }
+
+    [Fact]
+    public void ProcessLine_RateLimitEventNamingOneWindow_KeepsTheObservationTimeOfTheOthers()
+    {
+        ClaudeStreamJsonParser.ProcessLine(RealRateLimitEvent, _state);
+        var first = _state.RateLimits["five_hour"].ObservedAt!.Value;
+        SpinWait.SpinUntil(() => DateTimeOffset.UtcNow > first);
+
+        ClaudeStreamJsonParser.ProcessLine(
+            """{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.91,"resetsAt":1791669600}}""",
+            _state);
+
+        _state.RateLimits["five_hour"].ObservedAt.Should().BeAfter(first);
+        _state.RateLimits["seven_day"].ObservedAt.Should().Be(first);
+        _state.RateLimits["overage"].ObservedAt.Should().Be(first);
+    }
+
+    [Fact]
     public void ProcessLine_RateLimitEventNotAllowed_LeavesTheOtherWindowsUnreported()
     {
         // Only the reported window's status is known once requests are no longer simply allowed.
