@@ -36,6 +36,8 @@ public sealed class TriagePromptAndParserTests
         prompt.Should().Contain("Was this already reported or fixed?")
             .And.Contain($"`{AgentWorkspacePaths.ClosedIssuesIndexFilePath}`")
             .And.Contain($"`{AgentWorkspacePaths.ClosedIssuesDirectory}/`")
+            .And.Contain("read the section of the affected repository")
+            .And.Contain("search the other sections")
             .And.Contain("do not read them all")
             .And.Contain("git log --all")
             .And.Contain("not every project names issues in its commits")

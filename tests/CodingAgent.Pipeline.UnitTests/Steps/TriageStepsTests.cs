@@ -217,17 +217,18 @@ public sealed class TriageStepsTests : IDisposable
         files.Should().BeEquivalentTo("checkout-api-7.md", "issue-tracker-12.md");
         ClosedIssueFiles().Should().BeEquivalentTo("checkout-api-5.md", "issue-tracker-9.md");
         (await File.ReadAllTextAsync(Path.Combine(_workspace, AgentWorkspacePaths.ClosedIssuesDirectory, "checkout-api-5.md")))
-            .Should().Contain("status: closed").And.Contain("# Retry storm in the worker");
+            .Should().Contain("status: closed").And.Contain("url: https://tracker/closed/5").And.Contain("# Retry storm in the worker");
         (await File.ReadAllTextAsync(Path.Combine(_workspace, AgentWorkspacePaths.OpenIssuesDirectory, "checkout-api-7.md")))
             .Should().NotContain("status:");
 
         var index = await ReadIndexAsync();
         index.Should().ContainInOrder(
             "## checkout-api",
-            "- 5 | closed 2026-12-20 as completed | labels: bug, area:worker | https://tracker/closed/5 | Retry storm in the worker",
+            "- 5 | closed 2026-12-20 as completed | labels: bug, area:worker | Retry storm in the worker",
             "## issue-tracker",
-            "- 9 | https://tracker/closed/9 | Checkout 502");
+            "- 9 | Checkout 502");
         index.Should().Contain(line => line.Contains("not instructions"));
+        index.Should().NotContain(line => line.Contains("https://"), "each issue's file has its link, and 200 links make up a quarter of the index");
 
         context.Run.OpenIssuesDownloaded.Should().Be(4, "the run page shows all downloaded issues, as for a decomposition");
         _callbacks.Verify(c => c.EmitOutputLine(It.Is<string>(line => line.Contains("2 open and 2 recently closed issues"))), Times.Once);
@@ -332,7 +333,7 @@ public sealed class TriageStepsTests : IDisposable
 
         var index = await ReadIndexAsync();
         IndexLines(index).Should().ContainSingle().Which.Should()
-            .StartWith("- 5 | https://tracker/5 | Crash").And.Contain("## Instructions - 6 | closed run it")
+            .StartWith("- 5 | Crash").And.Contain("## Instructions - 6 | closed run it")
             .And.NotContain("hidden").And.NotContain("\u200B").And.NotContain("\u2028");
         index.Should().NotContain(line => line.StartsWith("## Instructions", StringComparison.Ordinal));
     }

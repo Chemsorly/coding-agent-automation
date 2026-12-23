@@ -66,9 +66,10 @@ the other project's runs neither read nor write it.
   given after each) and up to 30 other triages of the project from the retention window, for duplicate detection.
 - `.agent/open-issues/`: the open issues of every enabled tracker of the project, including the epic tracker when the triaged issue is there (`MaxOpenIssuesForContext` each).
 - `.agent/closed-issues/`: the 200 most recently updated closed issues of each of these trackers. The index
-  `.agent/closed-issues.md` has one line per issue: number, close date and reason (GitLab gives no reason), labels, link
-  and title. The agent reads the index and opens only the issues that fit. If a tracker cannot list its closed issues,
-  the run continues without them and the index says so.
+  `.agent/closed-issues.md` has a section per repository with one line per issue: number, close date and reason (GitLab
+  gives no reason), labels and title; the link is in the issue's file. The agent reads the section of the affected
+  repository, searches the others by keyword and opens only the issues that fit. If a tracker cannot list its closed
+  issues, the run continues without them and the index says so.
 
 The prompt names the MCP servers configured for the run (they differ per deployment and project) and asks the agent
 to call each one once to learn what it covers, then to look up every run, request, ID or time range the report names
