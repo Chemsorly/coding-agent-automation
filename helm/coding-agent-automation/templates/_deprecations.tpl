@@ -5,6 +5,9 @@
 {{- if hasKey (.Values.database | default dict) "enabled" }}
   {{- fail "database.enabled is no longer supported. PostgreSQL is required. Set database.host and database.auth.existingSecret, then remove database.enabled from your values." }}
 {{- end }}
+{{- if eq (toString (.Values.database | default dict).migrateOnStartup) "false" }}
+  {{- fail "database.migrateOnStartup is removed. The Pipeline API always applies pending migrations when it starts. Remove database.migrateOnStartup from your values." }}
+{{- end }}
 {{- if hasKey (.Values.workDistribution | default dict) "mode" }}
   {{- fail "workDistribution.mode is removed. Only Kubernetes mode is supported. Remove workDistribution.mode from your values." }}
 {{- end }}

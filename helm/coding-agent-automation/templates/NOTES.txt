@@ -59,13 +59,7 @@ with the identity provider.
 
 Database: {{ .Values.database.host }}:{{ .Values.database.port | default 5432 }}
 Secret: {{ .Values.database.auth.existingSecret }} (keys: {{ .Values.database.auth.keys.username }}, {{ .Values.database.auth.keys.password }}, {{ .Values.database.auth.keys.database }})
-{{- if .Values.database.migrateOnStartup }}
 Migrations: the Pipeline API applies them on startup, under an advisory lock.
-{{- else }}
-Migrations: NOT applied on startup (migrateOnStartup=false).
-  The Pipeline API aborts startup while migrations are pending. To apply them,
-  upgrade once with --set database.migrateOnStartup=true.
-{{- end }}
 
 ── First-Run ─────────────────────────────────────────────────────────────────
 

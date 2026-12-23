@@ -178,6 +178,28 @@ public sealed partial class WorkItemStatusTransitionService
         return StatusTransitionOutcome.AlreadyAtTarget;
     }
 
+    /// <summary>
+    /// Takes an item out of the queue: Pending → Cancelled with <paramref name="reason"/>, its run into the history as
+    /// cancelled, the run outcome counted. Only an item that is still Pending: false, and nothing changed, when another
+    /// transition came first. Unlike a Cancelled status report it writes no label.
+    /// </summary>
+    public async Task<bool> CancelQueuedAsync(Guid id, string reason, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(reason);
+
+        var request = new WorkItemStatusRequest { Status = WorkItemStatus.Cancelled, ErrorMessage = reason };
+        if (!await _transitionService.TransitionIfAsync(
+                id, WorkItemStatus.Pending, WorkItemStatus.Cancelled, entity => ApplyStatusMutation(entity, request), ct))
+        {
+            return false;
+        }
+
+        // The item left the queue: finish without the caller's token, or its run would stay active.
+        await _runLifecycleManager.CancelQueuedRunAsync(new RunId(id.ToString()), reason, CancellationToken.None);
+        await EmitTerminalStatusTelemetryAsync(id, request, _dbFactory, CancellationToken.None);
+        return true;
+    }
+
     // ── Private helpers ───────────────────────────────────────────────────────────────────
 
     /// <summary>The handler's outcome for an agent's Failed status carrying a provider failure; null otherwise.</summary>

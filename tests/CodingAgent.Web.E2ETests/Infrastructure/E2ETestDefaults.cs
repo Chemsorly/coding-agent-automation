@@ -48,7 +48,6 @@ internal static class E2ETestDefaults
         Environment.SetEnvironmentVariable("Database__Password", "test");
         Environment.SetEnvironmentVariable("Database__Name", "test_db");
         Environment.SetEnvironmentVariable("Database__SslMode", "Disable");
-        Environment.SetEnvironmentVariable("Database__MigrateOnStartup", "false");
         Environment.SetEnvironmentVariable("Database__SkipStartupInit", "true");
     }
 
@@ -92,7 +91,7 @@ internal static class E2ETestDefaults
         foreach (var key in new[]
                  {
                      "Database__Host", "Database__Port", "Database__Username", "Database__Password",
-                     "Database__Name", "Database__SslMode", "Database__MigrateOnStartup",
+                     "Database__Name", "Database__SslMode",
                      "Database__SkipStartupInit", "AGENT_API_KEY",
                      "PipelineApi__BaseUrl", "PipelineApi__HubUrl", "PipelineLoop__ConfigCacheTtlSeconds",
                      "WorkDistribution__Namespace", "WorkDistribution__OrchestratorUrl",

@@ -1069,6 +1069,92 @@ public sealed class JobSpecBuilderTests
         tolerations[0].Key.Should().Be("agents");
     }
 
+    /// <summary>A quoted YAML value is text, also when it looks like a boolean, a number or null.</summary>
+    [Theory]
+    [InlineData("true")]
+    [InlineData("False")]
+    [InlineData("1")]
+    [InlineData("007")]
+    [InlineData("1.10")]
+    [InlineData("null")]
+    public void Build_WithAQuotedTolerationValueFromYaml_KeepsItAsText(string value)
+    {
+        var yaml = $"""
+        - labels: "dotnet,kiro"
+          image: "agent:latest"
+          providerType: kiro
+          tolerations:
+            - key: dedicated
+              operator: Equal
+              value: "{value}"
+              effect: NoSchedule
+        """;
+        var template = JobTemplateStore.LoadFromYaml(yaml).Resolve("dotnet,kiro")!;
+
+        var tolerations = JobSpecBuilder.Build(template, BaseCtx(Guid.NewGuid())).Spec.Template.Spec.Tolerations;
+
+        tolerations.Should().ContainSingle().Which.Value.Should().Be(value);
+    }
+
+    /// <summary>
+    /// Text and typed values side by side in an init container: quoted env values and arguments stay text, unquoted
+    /// booleans and numbers keep their type.
+    /// </summary>
+    [Fact]
+    public void Build_WithInitContainerFromYaml_KeepsQuotedValuesAsTextAndUnquotedOnesTyped()
+    {
+        const string yaml = """
+        - labels: "dotnet,kiro"
+          image: "agent:latest"
+          providerType: kiro
+          initContainers:
+            - name: prepare
+              image: busybox:latest
+              args: ["--port", "8080"]
+              env:
+                - name: ENABLED
+                  value: "true"
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 256Mi
+              securityContext:
+                runAsUser: 0
+                runAsGroup: 1000660000
+                readOnlyRootFilesystem: true
+        """;
+        var template = JobTemplateStore.LoadFromYaml(yaml).Resolve("dotnet,kiro")!;
+
+        var container = JobSpecBuilder.Build(template, BaseCtx(Guid.NewGuid())).Spec.Template.Spec.InitContainers.Should().ContainSingle().Subject;
+
+        container.Args.Should().Equal("--port", "8080");
+        container.Env.Should().ContainSingle().Which.Value.Should().Be("true");
+        container.Resources.Limits["cpu"].ToString().Should().Be("1");
+        container.SecurityContext.RunAsUser.Should().Be(0);
+        container.SecurityContext.RunAsGroup.Should().Be(1000660000);
+        container.SecurityContext.ReadOnlyRootFilesystem.Should().BeTrue();
+    }
+
+    /// <summary>A quoted number in an integer field is read as that number, so existing templates keep working.</summary>
+    [Fact]
+    public void Build_WithAQuotedNumberInAnIntegerFieldFromYaml_ReadsTheNumber()
+    {
+        const string yaml = """
+        - labels: "dotnet,kiro"
+          image: "agent:latest"
+          providerType: kiro
+          podSecurityContext:
+            runAsUser: "1000"
+            runAsNonRoot: true
+        """;
+        var template = JobTemplateStore.LoadFromYaml(yaml).Resolve("dotnet,kiro")!;
+
+        var securityContext = JobSpecBuilder.Build(template, BaseCtx(Guid.NewGuid())).Spec.Template.Spec.SecurityContext;
+
+        securityContext.RunAsUser.Should().Be(1000);
+        securityContext.RunAsNonRoot.Should().BeTrue();
+    }
+
     // ── InitContainers VolumeMounts Injection ───────────────────────
 
     [Fact]
@@ -1179,6 +1265,107 @@ public sealed class JobSpecBuilderTests
 
         job.Spec.Template.Metadata.Labels.Should().ContainKey(JobSpecBuilder.AgentPodLabel)
             .WhoseValue.Should().Be("true");
+    }
+
+    // ── Spreading over nodes ─────────────────────────────────────────────────
+
+    /// <summary>
+    /// Every agent pod prefers a node without another agent pod. The rule is soft: with one node, or
+    /// more agents than nodes, agents still share a node instead of staying Pending.
+    /// </summary>
+    [Theory]
+    [InlineData("kiro", true)]
+    [InlineData("kiro", false)]
+    [InlineData("opencode", true)]
+    [InlineData("opencode", false)]
+    [InlineData("claude", true)]
+    [InlineData("claude", false)]
+    public void Build_PrefersANodeWithoutAnotherAgentPod_ForEveryProviderAndJobShape(string providerType, bool isWorkItem)
+    {
+        var template = new JobTemplate { Labels = "dotnet", Image = "agent:latest", ProviderType = providerType, MaxConcurrent = 0 };
+
+        var job = JobSpecBuilder.Build(template, BaseCtx(workItemId: isWorkItem ? Guid.NewGuid() : null));
+
+        var antiAffinity = job.Spec.Template.Spec.Affinity?.PodAntiAffinity;
+        antiAffinity.Should().NotBeNull();
+        var preferred = antiAffinity!.PreferredDuringSchedulingIgnoredDuringExecution.Should().ContainSingle().Subject;
+        preferred.Weight.Should().Be(100);
+        preferred.PodAffinityTerm.TopologyKey.Should().Be("kubernetes.io/hostname");
+
+        var selector = preferred.PodAffinityTerm.LabelSelector;
+        selector.MatchExpressions.Should().BeNullOrEmpty();
+        selector.MatchLabels.Should().ContainSingle("an empty selector would match every pod in the namespace");
+        job.Spec.Template.Metadata.Labels.Should().Contain(selector.MatchLabels, "agent pods must match their own rule");
+
+        antiAffinity.RequiredDuringSchedulingIgnoredDuringExecution.Should().BeNullOrEmpty(
+            "a required rule would leave agents Pending when there are fewer nodes than agents");
+    }
+
+    /// <summary>
+    /// A job template's <c>affinity</c> replaces the default rule, here with at most one agent per node.
+    /// Label values that look like booleans or numbers ("true", "4") stay strings, as Kubernetes needs them.
+    /// </summary>
+    [Fact]
+    public void Build_WithTemplateAffinityFromYaml_ReplacesTheDefaultRule()
+    {
+        const string yaml = """
+        - labels: "dotnet,kiro"
+          image: "agent:latest"
+          providerType: kiro
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      caa/agent-pod: "true"
+            nodeAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 50
+                  preference:
+                    matchExpressions:
+                      - key: example.com/cores
+                        operator: Gt
+                        values: ["4"]
+        """;
+        var template = JobTemplateStore.LoadFromYaml(yaml).Resolve("dotnet,kiro")!;
+
+        var affinity = JobSpecBuilder.Build(template, BaseCtx(Guid.NewGuid())).Spec.Template.Spec.Affinity;
+
+        affinity.PodAntiAffinity.PreferredDuringSchedulingIgnoredDuringExecution.Should().BeNullOrEmpty();
+        var required = affinity.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution.Should().ContainSingle().Subject;
+        required.TopologyKey.Should().Be("kubernetes.io/hostname");
+        required.LabelSelector.MatchLabels.Should().Equal(new Dictionary<string, string> { ["caa/agent-pod"] = "true" });
+        affinity.NodeAffinity.Should().NotBeNull();
+        var preferred = affinity.NodeAffinity!.PreferredDuringSchedulingIgnoredDuringExecution.Should().ContainSingle().Subject;
+        preferred.Weight.Should().Be(50);
+        var expression = preferred.Preference.MatchExpressions.Should().ContainSingle().Subject;
+        expression.OperatorProperty.Should().Be("Gt");
+        expression.Values.Should().Equal("4");
+    }
+
+    /// <summary>Templates in the JSON format take <c>affinity</c> too.</summary>
+    [Fact]
+    public void Build_WithTemplateAffinityFromJson_ReplacesTheDefaultRule()
+    {
+        const string json = """
+        [{
+          "labels": "dotnet,kiro", "image": "agent:latest", "providerType": "kiro",
+          "affinity": { "podAntiAffinity": { "preferredDuringSchedulingIgnoredDuringExecution": [
+            { "weight": 10, "podAffinityTerm": {
+                "topologyKey": "topology.kubernetes.io/zone",
+                "labelSelector": { "matchLabels": { "caa/agent-pod": "true" } } } }
+          ] } }
+        }]
+        """;
+        var template = JobTemplateStore.LoadFromJson(json).Resolve("dotnet,kiro")!;
+
+        var affinity = JobSpecBuilder.Build(template, BaseCtx(Guid.NewGuid())).Spec.Template.Spec.Affinity;
+
+        var preferred = affinity.PodAntiAffinity.PreferredDuringSchedulingIgnoredDuringExecution.Should().ContainSingle().Subject;
+        preferred.Weight.Should().Be(10);
+        preferred.PodAffinityTerm.TopologyKey.Should().Be("topology.kubernetes.io/zone");
+        preferred.PodAffinityTerm.LabelSelector.MatchLabels.Should().Equal(new Dictionary<string, string> { ["caa/agent-pod"] = "true" });
     }
 
     // ── Full Job Spec Validation (K8s API compliance) ───────────────
