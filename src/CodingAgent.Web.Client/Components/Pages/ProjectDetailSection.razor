@@ -1,7 +1,6 @@
 @using CodingAgent.Pipeline.CodeReview.Models
 @using CodingAgent.Pipeline.Models
 @using CodingAgent.Contracts.Notifications
-@using System.Text.RegularExpressions
 @using CodingAgent.Web.Services
 @implements IAsyncDisposable
 @inject IUiProviderClient ProviderConfigs
@@ -134,9 +133,7 @@
     private readonly CancellationTokenSource _cts = new();
 
     // Secrets management
-    private List<SecretEntry> _secrets = new();
-    private HashSet<int> _revealedSecrets = new();
-    private static readonly Regex SecretKeyPattern = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled, matchTimeout: TimeSpan.FromSeconds(1));
+    private List<SecretRowsEditor.SecretEntry> _secrets = new();
 
     // MCP Servers management
     private List<McpServerConfig> _mcpServers = new();
@@ -232,8 +229,7 @@
         _epicIssueProviderId = _project.EpicIssueProviderId;
 
         // Populate secrets
-        _secrets = _project.Secrets?.Select(kv => new SecretEntry { Key = kv.Key, Value = kv.Value }).ToList() ?? new();
-        _revealedSecrets.Clear();
+        _secrets = _project.Secrets?.Select(kv => new SecretRowsEditor.SecretEntry { Key = kv.Key, Value = kv.Value }).ToList() ?? new();
 
         // Populate settings overrides
         _draft = _project;
@@ -432,39 +428,11 @@
     private RenderFragment RenderSecretsEditableBody() => __builder =>
     {
         <div class="secrets-section-body">
-            @for (var i = 0; i < _secrets.Count; i++)
-            {
-                @RenderSecretRow(i)
-            }
-            <button type="button" class="btn-add-inline" @onclick="AddSecret">+ Add Secret</button>
+            <SecretRowsEditor Rows="_secrets" />
         </div>
         <div class="pipeline-form-actions">
             <button class="btn-save" @onclick="SaveSecretsAsync">Save Secrets</button>
         </div>
-    };
-
-    private RenderFragment RenderSecretRow(int index) => __builder =>
-    {
-        var secret = _secrets[index];
-        var isRevealed = _revealedSecrets.Contains(index);
-        <div class="secret-row">
-            <input type="text"
-                   class="secret-key-input"
-                   value="@secret.Key"
-                   @onchange="e => UpdateSecretKey(index, e.Value?.ToString() ?? string.Empty)"
-                   placeholder="ENV_VAR_NAME" />
-            <input type="@(isRevealed ? "text" : "password")"
-                   class="secret-value-input"
-                   value="@secret.Value"
-                   @onchange="e => UpdateSecretValue(index, e.Value?.ToString() ?? string.Empty)"
-                   placeholder="secret value" />
-            <button type="button" class="btn-icon" title="@(isRevealed ? "Hide" : "Reveal")" @onclick="() => ToggleSecretVisibility(index)">@(isRevealed ? "🙈" : "👁")</button>
-            <button type="button" class="btn-icon btn-icon-danger" title="Remove" @onclick="() => RemoveSecret(index)">🗑</button>
-        </div>
-        @if (!string.IsNullOrEmpty(secret.ValidationError))
-        {
-            <div class="secret-validation-error">@secret.ValidationError</div>
-        }
     };
 
     private RenderFragment RenderSecretsReadOnlyBody() => __builder =>
@@ -1095,82 +1063,13 @@
 
     // --- Secrets management ---
 
-    private void AddSecret()
-    {
-        _secrets.Add(new SecretEntry());
-    }
-
-    private void RemoveSecret(int index)
-    {
-        if (index >= 0 && index < _secrets.Count)
-        {
-            _secrets.RemoveAt(index);
-            var newRevealed = new HashSet<int>();
-            foreach (var i in _revealedSecrets)
-            {
-                if (i < index) newRevealed.Add(i);
-                else if (i > index) newRevealed.Add(i - 1);
-            }
-            _revealedSecrets = newRevealed;
-        }
-    }
-
-    private void UpdateSecretKey(int index, string value)
-    {
-        if (index >= 0 && index < _secrets.Count)
-        {
-            _secrets[index].Key = value;
-            _secrets[index].ValidationError = null;
-        }
-    }
-
-    private void UpdateSecretValue(int index, string value)
-    {
-        if (index >= 0 && index < _secrets.Count)
-        {
-            _secrets[index].Value = value;
-        }
-    }
-
-    private void ToggleSecretVisibility(int index)
-    {
-        if (!_revealedSecrets.Remove(index))
-            _revealedSecrets.Add(index);
-    }
-
+    /// <summary>Checks the secret rows before a save. Unlike on the add-template form, a row without a key is an error.</summary>
     private bool ValidateSecrets()
     {
-        if (_secrets.Count == 0) return true;
-
-        var isValid = true;
-        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var secret in _secrets)
-        {
-            secret.ValidationError = null;
-
-            if (string.IsNullOrWhiteSpace(secret.Key))
-            {
-                secret.ValidationError = "Key is required.";
-                isValid = false;
-                continue;
-            }
-
-            if (!SecretKeyPattern.IsMatch(secret.Key))
-            {
-                secret.ValidationError = "Key must match POSIX env var pattern (letters, digits, underscores; cannot start with digit).";
-                isValid = false;
-                continue;
-            }
-
-            if (!seenKeys.Add(secret.Key))
-            {
-                secret.ValidationError = "Duplicate key.";
-                isValid = false;
-            }
-        }
-
-        return isValid;
+        SecretRowsEditor.MarkKeyErrors(_secrets);
+        foreach (var secret in _secrets.Where(s => string.IsNullOrWhiteSpace(s.Key)))
+            secret.ValidationError = "Key is required.";
+        return _secrets.All(s => s.ValidationError is null);
     }
 
     private Dictionary<string, string>? BuildSecretsDictionary()
@@ -1194,13 +1093,6 @@
     private void OverrideBlacklistedPaths()
     {
         _blacklistedPathsText = string.Join(",", _globalConfig.BlacklistedPaths);
-    }
-
-    private sealed class SecretEntry
-    {
-        public string Key { get; set; } = "";
-        public string Value { get; set; } = "";
-        public string? ValidationError { get; set; }
     }
 
     // ── MCP Servers tab ───────────────────────────────────────────────────────
