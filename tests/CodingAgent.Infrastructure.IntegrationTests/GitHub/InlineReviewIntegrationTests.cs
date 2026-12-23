@@ -211,88 +211,12 @@ public class InlineReviewIntegrationTests : IAsyncDisposable
 
     #endregion
 
-    #region 422 Response Handling and Body-Only Retry
+    #region 422 Response Handling
 
     [Fact]
-    public async Task Http422_RetriesWithBodyOnlyFallback_SecondRequestHasNoComments()
+    public async Task Http422_ThrowsApiValidationException_WithoutASecondRequest()
     {
-        // Arrange: First request returns 422, second (body-only retry) returns 200
-        var reviewPath = ApiPath($"/repos/{Owner}/{Repo}/pulls/15/reviews");
-
-        // Use WireMock scenarios to return different responses on sequential calls
-        _server.Given(Request.Create().WithPath(reviewPath).UsingPost())
-            .InScenario("422-retry")
-            .WillSetStateTo("first-call-done")
-            .RespondWith(Response.Create()
-                .WithStatusCode(422)
-                .WithHeader("Content-Type", "application/json")
-                .WithBody(JsonSerializer.Serialize(new
-                {
-                    message = "Validation Failed",
-                    errors = new[] { new { resource = "PullRequestReviewComment", code = "invalid", field = "line" } },
-                    documentation_url = "https://docs.github.com"
-                }, JsonOptions)));
-
-        _server.Given(Request.Create().WithPath(reviewPath).UsingPost())
-            .InScenario("422-retry")
-            .WhenStateIs("first-call-done")
-            .RespondWith(Response.Create()
-                .WithStatusCode(200)
-                .WithHeader("Content-Type", "application/json")
-                .WithBody(JsonSerializer.Serialize(BuildReviewResponseJson(3001), JsonOptions)));
-
-        var submission = new ReviewSubmission
-        {
-            Body = "Review body with findings",
-            Type = PullRequestReviewType.Comment,
-            Comments = new List<ReviewComment>
-            {
-                new()
-                {
-                    Path = "src/invalid-file.cs",
-                    Line = 999,
-                    Side = DiffSide.Right,
-                    Body = "This line doesn't exist in the diff"
-                },
-                new()
-                {
-                    Path = "src/another-file.cs",
-                    Line = 50,
-                    Side = DiffSide.Right,
-                    Body = "Another comment"
-                }
-            }
-        };
-
-        // Act
-        await using var provider = CreateProvider();
-        await provider.SubmitPullRequestReviewAsync(15, submission, CancellationToken.None);
-
-        // Assert: Verify two POST requests were made
-        var postEntries = _server.LogEntries
-            .Where(e => e.RequestMessage.Path?.Contains("/pulls/15/reviews") == true
-                        && e.RequestMessage.Method == "POST")
-            .ToList();
-        postEntries.Should().HaveCount(2);
-
-        // First request should contain inline comments
-        var firstBody = postEntries[0].RequestMessage.Body!;
-        firstBody.Should().Contain("src/invalid-file.cs");
-        firstBody.Should().Contain("src/another-file.cs");
-        firstBody.Should().Contain("\"line\":999");
-
-        // Second request (retry) should NOT contain inline comments
-        var secondBody = postEntries[1].RequestMessage.Body!;
-        secondBody.Should().NotContain("src/invalid-file.cs");
-        secondBody.Should().NotContain("src/another-file.cs");
-        // But should still contain the review body
-        secondBody.Should().Contain("Review body with findings");
-    }
-
-    [Fact]
-    public async Task Http422_BothAttemptsFail_ThrowsApiValidationException()
-    {
-        // Arrange: Both requests return 422 (body-only retry also fails)
+        // Arrange: Every review request returns 422
         var reviewPath = ApiPath($"/repos/{Owner}/{Repo}/pulls/16/reviews");
 
         _server.Given(Request.Create().WithPath(reviewPath).UsingPost())
@@ -315,17 +239,17 @@ public class InlineReviewIntegrationTests : IAsyncDisposable
             }
         };
 
-        // Act & Assert: Should throw because the body-only retry also gets 422
+        // Act & Assert: The 422 reaches the caller
         await using var provider = CreateProvider();
         await provider.Invoking(p => p.SubmitPullRequestReviewAsync(16, submission, CancellationToken.None))
             .Should().ThrowAsync<Octokit.ApiValidationException>();
 
-        // Verify at least 2 attempts were made
+        // Verify the provider sent exactly one request
         var postEntries = _server.LogEntries
             .Where(e => e.RequestMessage.Path?.Contains("/pulls/16/reviews") == true
                         && e.RequestMessage.Method == "POST")
             .ToList();
-        postEntries.Should().HaveCountGreaterThanOrEqualTo(2);
+        postEntries.Should().HaveCount(1);
     }
 
     #endregion

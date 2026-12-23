@@ -87,7 +87,6 @@ Recorded by the API when an agent reports a step, a quality gate result, a pipel
 | `pipeline.queue_sweep.cancelled` / `.skipped` / `.failed` | Counter | — | Scheduler | Stale WorkItems cancelled, skipped (fail-open), or unexpected sweep failures |
 | `pipeline.dispatch.linked_issues_resolved` | Counter | `source` (`closing_keyword`, `issue_url`, `parent`, `issue_body`) | Scheduler, API (dispatches from the UI) | Linked issues resolved during dispatch enrichment |
 | `pipeline.dispatch.linked_issue_fetch_failed` | Counter | — | Scheduler, API (dispatches from the UI) | Linked issue lookups that failed (non-fatal) |
-| `consolidation.dispatch.permanent_failures` | Counter | `run.type` | Scheduler | Consolidation dispatches that cannot succeed (e.g. no job template) |
 | `pipeline.housekeeping.triggered` / `.succeeded` / `.failed` | Counter | `repo_provider_id` | Scheduler | Server-side branch updates. `.triggered` also carries `pr_origin` (`pipeline` or `human`) to distinguish pipeline-created PRs from human PRs with auto-merge enabled. `.succeeded` and `.failed` do not carry this tag. |
 | `pipeline.housekeeping.skipped` | Counter | `repo_provider_id`, `skip_reason` | Scheduler | PRs skipped during candidate selection |
 | `pipeline.housekeeping.evicted` | Counter | `repo_provider_id` | Scheduler | In-flight entries removed (CI resolved, PR merged or closed, or PR still blocked after the trigger cooldown) |
@@ -182,6 +181,7 @@ Hub-completed runs (where the agent's SignalR connection reports terminal status
 | `pr_description` | `pr_description` |
 | `reflection` | `reflection` |
 | `decomposition`, `decomposition_*` | `decomposition` |
+| `{phase}_fallback` (calls of a phase paid another way after an in-run switch between the Claude subscription and the API key) | the value of `{phase}` |
 | anything else, empty, null (incl. `unknown` from older agents, `cleanup`, and the triage phases `triage`, `triage_review`, `triage_refinement`, which `run_type=triage` already separates) | `other` |
 
 #### Counting events exactly
@@ -322,7 +322,7 @@ Stall kills and process deaths are also reported to the API, which records `pipe
 | Sub-issues created/failed | `increase(pipeline_run_sub_issues_total[24h])` |
 | Brain update rates | `increase(pipeline_run_brain_updates_total[24h])` |
 
-**Removed metrics.** `workdistribution.workitems_terminated` and `workdistribution.job_execution_duration_seconds` recorded the same transition as `pipeline.run.outcomes` / `pipeline.run.duration` and were removed; use the `pipeline.run.*` pair. The agent-side `quality_gate.*` (`retries`, `duration`, `evaluations`, `process.*`, `stall.*`, `external_ci.duration`, `post_pr_ci.duration`), `agent.heartbeat.failures`, `agent.reconnections`, `agent.signalr.failures` and `brain.push.retries` instruments were removed because agent pods export no metrics, so none of them ever reached Prometheus after issue #2980; `pipeline.run.quality_gate.results`, `pipeline.run.agent_stalls` and `pipeline.run.ci.wait` are the API-side replacements.
+**Removed metrics.** `workdistribution.workitems_terminated` and `workdistribution.job_execution_duration_seconds` recorded the same transition as `pipeline.run.outcomes` / `pipeline.run.duration` and were removed; use the `pipeline.run.*` pair. The agent-side `quality_gate.*` (`retries`, `duration`, `evaluations`, `process.*`, `stall.*`, `external_ci.duration`, `post_pr_ci.duration`), `agent.heartbeat.failures`, `agent.reconnections`, `agent.signalr.failures` and `brain.push.retries` instruments were removed because agent pods export no metrics, so none of them ever reached Prometheus after issue #2980; `pipeline.run.quality_gate.results`, `pipeline.run.agent_stalls` and `pipeline.run.ci.wait` are the API-side replacements. `consolidation.dispatch.permanent_failures` was removed because the API no longer refuses work at creation (spec 056); work without a job template waits and counts as `reason="no_template"` on `workdistribution.dispatch.attempts`.
 
 ### Alerts
 
@@ -341,6 +341,10 @@ The counter has no selector label. The Work page shows the job template and the 
 **There is no pending-age alert.** A threshold on `workdistribution.pending.oldest_age_seconds` would fire on waits that are not a fault: the lowest dispatch tier can wait many hours and then dispatch. The `no_template` counter is the signal for the permanent case.
 
 **There is no routing refusal alert.** `pipeline.routing.refusals` has no alert rule; the [Routing](#routing) section shows how to find refusals.
+
+**There is no label swap alert.** A label swap that cannot remove the old `agent:*` label logs a Warning with the label and the issue, and counts in `label_swap_remove_exhausted_total` (the swap to `agent:in-progress` at dispatch is retried instead and does not count). The Scheduler's label recovery sweep (every 30 minutes by default) keeps one label on an open issue that carries `agent:in-progress`, `agent:done`, `agent:error` or `agent:needs-refinement` next to a second status label. Other pairs on an issue stay until a person removes one, as does the old label on a pull request that has its final label; the loop ignores such a pull request either way.
+
+<!-- NOTE [WARNING] The new paragraph says the swap to `agent:in-progress` at dispatch "is retried instead and does not count", which is false in the current code: agent pickup (`AgentHub.Registration.cs:48`) goes through `HubIssueOperations` to the non-strict `LabelService.SwapLabelAsync`, so an exhausted remove does increment `label_swap_remove_exhausted_total`, and the only retried, non-counting path (`LabelSwapService.SwapLabelWithRetryAsync`) has no caller under `src/`, so an operator would wrongly rule out dispatch when the counter rises; the issue dictates this sentence verbatim, so name the gap in the PR description or have the issue author correct it. -->
 
 ### Routing
 
