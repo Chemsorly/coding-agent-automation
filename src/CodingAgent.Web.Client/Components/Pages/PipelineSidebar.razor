@@ -868,6 +868,10 @@
             {
                 <div>No file changes recorded</div>
             }
+            @if (state != StepState.Active && Run.FilesChangedCount is null)
+            {
+                <div>File changes: not recorded</div>
+            }
         </div>
     };
 
