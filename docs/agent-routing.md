@@ -216,8 +216,9 @@ Global notification destinations get `credential.paused` when a credential chang
 
 After every agent call, Claude Code reports how much of the subscription's 5-hour and 7-day windows is used. The API
 keeps the last reading per window and pauses the Claude subscription as soon as a reading reaches its threshold, until
-that window resets. Unlike a used-up quota, the run that reached it carries on and finishes; only new work waits. That
-leaves room for the runs still going and for using the subscription by hand.
+that window resets. The newest reading counts, also when it is lower, so a subscription reset taken before the window
+ends shows up with the next agent call. Unlike a used-up quota, the run that reached it carries on and finishes; only
+new work waits. That leaves room for the runs still going and for using the subscription by hand.
 
 | Window | Default | Why |
 |---|---|---|
@@ -228,7 +229,9 @@ Admins set the thresholds in Settings → Agents → Credentials (0 switches one
 window closest to its threshold; hover or click shows every window and the time of the last reading. Saving applies the new thresholds to the last readings at once: a `usage_threshold` pause they no longer
 justify ends, and a window now over its threshold pauses. Claude Code reports a reading with each model request, so a
 long agent call that crosses a threshold is seen while it runs. Resuming the credential while a window is over its threshold lets that window through until it resets, so the
-resume sticks; the threshold applies again from the next window. Pipeline runs, consolidation runs and chats all
+resume sticks; the threshold applies again from the next window, or as soon as a reading shows that the window was
+reset early (usage fell by at least 10 points). An early reset does not end a pause already in place; resume the
+credential by hand. Pipeline runs, consolidation runs and chats all
 report; a reading arrives only while Claude work runs, so use of the subscription by hand in between shows up with the
 next agent call. The thresholds are part of the config export; a bundle without them leaves the defaults.
 
