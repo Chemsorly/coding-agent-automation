@@ -88,7 +88,11 @@
         <section class="about-section" data-testid="about-stats">
             <div class="cockpit-card-header"><h2>Pipeline Stats</h2></div>
             <div class="about-section-body">
-            @if (_totalRuns == 0)
+            @if (!_statsLoaded)
+            {
+                <p class="about-muted">Loading…</p>
+            }
+            else if (_totalRuns == 0)
             {
                 <p class="about-muted">No pipeline runs yet.</p>
             }
@@ -148,6 +152,7 @@
     private int _cancelledCount;
     private string _avgDuration = "";
     private string _lastRun = "";
+    private bool _statsLoaded;
 
     protected override async Task OnInitializedAsync()
     {
@@ -172,6 +177,7 @@
 
         var lastEntry = history.Count > 0 ? history[0].StartedAtOffset : default;
         _lastRun = lastEntry == default ? "—" : lastEntry.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+        _statsLoaded = true;
     }
 
     private static string FormatDuration(TimeSpan duration) =>

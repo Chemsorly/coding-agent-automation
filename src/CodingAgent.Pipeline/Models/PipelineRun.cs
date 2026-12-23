@@ -362,6 +362,9 @@ public sealed partial class PipelineRun
     /// <summary>Stack labels from the pipeline job template. Agent-only — set from the assignment.</summary>
     public IReadOnlyList<string> StackLabels { get; set; } = [];
 
+    /// <summary>Feedback category labels of the project's earlier runs. Agent-only — set from the assignment.</summary>
+    public FeedbackCategoryLabels? PreviousFeedbackCategories { get; set; }
+
     /// <summary>
     /// UTC timestamp recorded immediately after <c>UpdatePullRequestAsync(markReady: true)</c>
     /// completes successfully. Set independently of whether subsequent steps within the same

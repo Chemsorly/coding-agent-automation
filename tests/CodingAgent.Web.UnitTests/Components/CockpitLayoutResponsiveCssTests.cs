@@ -105,6 +105,49 @@ public partial class CockpitLayoutResponsiveCssTests
     }
 
     [Fact]
+    public void PhoneBlock_TheDispatchDrawer_TakesTheWholeWidth()
+    {
+        var rules = Rules(PhoneBlock().Body);
+        var drawer = FindRule(rules, ".dispatch-drawer");
+
+        drawer.Declarations.Should().Contain("width", "100vw");
+        drawer.Declarations.Should().Contain("right", "-100vw");
+        FindRule(rules, ".dispatch-drawer:not(.open)").Declarations.Should().Contain("box-shadow", "none");
+
+        // The base rules are in app.css. The phone rule has their specificity, so cockpit.css must be linked later.
+        var host = File.ReadAllText(FindSourceFile("CodingAgent.Web", "Components", "App.razor"));
+        var appLink = host.IndexOf("href=\"css/app.css\"", StringComparison.Ordinal);
+        appLink.Should().NotBe(-1);
+        host.IndexOf("href=\"css/cockpit.css\"", StringComparison.Ordinal).Should().BeGreaterThan(appLink);
+
+        var appCss = CssCommentPattern().Replace(
+            File.ReadAllText(FindSourceFile("CodingAgent.Web", "wwwroot", "css", "app.css")), "");
+        FindRule(Rules(appCss), ".dispatch-drawer.open").Declarations.Should().Contain("right", "0",
+            "the more specific rule still opens the drawer on a phone");
+    }
+
+    [Fact]
+    public void PhoneBlock_TheCredentialMenu_StaysInsideTheScreen()
+    {
+        var menu = FindRule(Rules(PhoneBlock().Body), ".credential-pill-panel");
+
+        menu.Declarations.Should().Contain("position", "fixed");
+        menu.Declarations.Should().Contain("left", "12px");
+        menu.Declarations.Should().Contain("right", "12px");
+        menu.Declarations.Should().Contain("min-width", "0");
+        menu.Declarations.Should().Contain("top", "52px",
+            "the base rule's top: calc(100% + 6px) would put a fixed menu below the screen");
+
+        var css = Css.Value;
+        var phone = MediaOpenPattern().Matches(css).Single(m =>
+            m.Groups["condition"].Value == "(max-width: 640px)" && ClosingBodyOf(css, m).Contains(".cockpit-sidebar.is-open"));
+        var baseRule = Regex.Match(css, @"\.credential-pill-panel\s*\{");
+        baseRule.Success.Should().BeTrue();
+        baseRule.Index.Should().BeLessThan(phone.Index,
+            "the phone rule has the specificity of the base rule and relies on coming after it");
+    }
+
+    [Fact]
     public void PhoneBlock_HidesTheBadgeWordsAndTheUserName_WithCssOnly()
     {
         var rule = FindRule(Rules(PhoneBlock().Body), ".cockpit-attention-label");
