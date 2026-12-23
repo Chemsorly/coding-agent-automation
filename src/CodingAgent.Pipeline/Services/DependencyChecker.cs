@@ -236,9 +236,9 @@ public sealed class DependencyChecker : IDependencyChecker
         // TODO: The comment above and this implementation both assume the URL was
         // already validated by the DependencyParser regex (which enforces the /-/ prefix
         // for GitLab). The method itself uses LastIndexOf("/issues/") without the /-/
-        // guard, so it would extract the number from a structurally similar but invalid
-        // URL too — but since callers only pass URLs that passed the parser regex, this
-        // is safe as long as the two stay in sync.
+        // guard (only "/work_items/" is selected by it), so it would extract the number
+        // from a structurally similar but invalid URL too — but since callers only pass
+        // URLs that passed the parser regex, this is safe as long as the two stay in sync.
         var marker = url.Contains("/-/work_items/", StringComparison.OrdinalIgnoreCase) ? "/work_items/" : "/issues/";
         var issuesIndex = url.LastIndexOf(marker, StringComparison.OrdinalIgnoreCase);
         if (issuesIndex < 0)
