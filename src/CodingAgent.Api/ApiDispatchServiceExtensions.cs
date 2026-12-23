@@ -218,10 +218,17 @@ public static class ApiDispatchServiceExtensions
         // ── DispatchWorkItemService (issue #2743) ─────────────────────────────────────────────
         // The dispatch of a Pending item (DispatchPendingWorkItem): the agent start gate and the lifecycle.
         // The Kiro PVC check (the pvc_unavailable hold) lives in DispatchPendingWorkItemAsync itself.
-        // Singleton — stateless.
+        // Singleton — stateless. The queue label guard remembers which trackers could not be read.
+        services.AddSingleton(sp => new CodingAgent.Api.Dispatch.QueueLabelGuard(
+            sp.GetRequiredService<IProviderConfigStore>(),
+            sp.GetRequiredService<IProviderFactory>(),
+            sp.GetRequiredService<WorkItemStatusTransitionService>(),
+            sp.GetService<TimeProvider>() ?? TimeProvider.System,
+            Log.Logger));
         services.AddSingleton<CodingAgent.Api.Dispatch.DispatchWorkItemService>(sp =>
             new CodingAgent.Api.Dispatch.DispatchWorkItemService(
-                sp.GetRequiredService<IAgentStartGate>()));
+                sp.GetRequiredService<IAgentStartGate>(),
+                sp.GetRequiredService<CodingAgent.Api.Dispatch.QueueLabelGuard>()));
 
         return services;
     }

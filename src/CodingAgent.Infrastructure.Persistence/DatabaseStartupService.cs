@@ -5,21 +5,18 @@ using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 
 namespace CodingAgent.Infrastructure;
 
 /// <summary>
 /// Handles database initialization at startup:
 /// - Connection retry with exponential backoff (2s → 30s, max 10 attempts)
-/// - Auto-migration with distributed lock when Database:MigrateOnStartup is true
-/// - Schema verification in production mode (fail if pending migrations)
+/// - Pending migrations, applied under a distributed lock
 /// </summary>
 public sealed class DatabaseStartupService
 {
     private readonly IDbContextFactory<PipelineDbContext> _dbFactory;
     private readonly IDistributedLockProvider _lockProvider;
-    private readonly IConfiguration _configuration;
     private readonly Serilog.ILogger _logger;
     private readonly IDatabaseProbe? _probe;
     private readonly TimeProvider _timeProvider;
@@ -40,14 +37,12 @@ public sealed class DatabaseStartupService
     public DatabaseStartupService(
         IDbContextFactory<PipelineDbContext> dbFactory,
         IDistributedLockProvider lockProvider,
-        IConfiguration configuration,
         Serilog.ILogger logger,
         IDatabaseProbe? probe = null,
         TimeProvider? timeProvider = null)
     {
         _dbFactory = dbFactory;
         _lockProvider = lockProvider;
-        _configuration = configuration;
         _logger = logger;
         _probe = probe;
         _timeProvider = timeProvider ?? TimeProvider.System;
@@ -99,8 +94,7 @@ public sealed class DatabaseStartupService
     }
 
     /// <summary>
-    /// When MigrateOnStartup is true (default for dev): acquires lock, applies migrations.
-    /// When false (production): verifies no pending migrations, fails if any exist.
+    /// Applies pending migrations while holding the migration lock. There is no switch for this: nothing else applies them.
     /// Non-relational providers (e.g. InMemory used in tests) are skipped — they have no migrations.
     /// </summary>
     public async Task HandleMigrationsAsync(CancellationToken ct)
@@ -113,50 +107,27 @@ public sealed class DatabaseStartupService
                 return;
         }
 
-        var migrateOnStartup = _configuration.GetValue("Database:MigrateOnStartup", true);
+        _logger.Information("Checking for pending database migrations, acquiring the migration lock"); // NOSONAR S6664 — one log per migration step
 
-        if (migrateOnStartup)
+        await using var lockHandle = await _lockProvider.AcquireAsync(MigrationLockKey, ct);
+
+        await using var db = await _dbFactory.CreateDbContextAsync(ct);
+        var pending = (await db.Database.GetPendingMigrationsAsync(ct)).ToList();
+
+        if (pending.Count == 0)
         {
-            _logger.Information("Database:MigrateOnStartup is true — acquiring migration lock"); // NOSONAR S6664 — one log per migration step
-
-            await using var lockHandle = await _lockProvider.AcquireAsync(MigrationLockKey, ct);
-
-            await using var db = await _dbFactory.CreateDbContextAsync(ct);
-            var pending = (await db.Database.GetPendingMigrationsAsync(ct)).ToList();
-
-            if (pending.Count == 0)
-            {
-                _logger.Information("Database schema is current — no pending migrations");
-                return;
-            }
-
-            await EnsureNotBehindBaselineAsync(db, pending, ct);
-
-            _logger.Information("Applying {Count} pending migration(s): {Migrations}",
-                pending.Count, string.Join(", ", pending));
-
-            await db.Database.MigrateAsync(ct);
-
-            _logger.Information("Database migrations applied successfully");
+            _logger.Information("Database schema is current — no pending migrations");
+            return;
         }
-        else
-        {
-            // Production mode: verify schema is current
-            await using var db = await _dbFactory.CreateDbContextAsync(ct);
-            var pending = (await db.Database.GetPendingMigrationsAsync(ct)).ToList();
 
-            if (pending.Count > 0)
-            {
-                await EnsureNotBehindBaselineAsync(db, pending, ct);
+        await EnsureNotBehindBaselineAsync(db, pending, ct);
 
-                var message = $"Database has {pending.Count} pending migration(s): {string.Join(", ", pending)}. " +
-                              "Apply migrations via Helm pre-upgrade hook or set Database:MigrateOnStartup=true.";
-                _logger.Error(message);
-                throw new InvalidOperationException(message);
-            }
+        _logger.Information("Applying {Count} pending migration(s): {Migrations}",
+            pending.Count, string.Join(", ", pending));
 
-            _logger.Information("Database schema verification passed — no pending migrations");
-        }
+        await db.Database.MigrateAsync(ct);
+
+        _logger.Information("Database migrations applied successfully");
     }
 
     /// <summary>
