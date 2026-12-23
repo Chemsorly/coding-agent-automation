@@ -36,6 +36,14 @@ When multiple WorkItems are pending and an agent becomes available, the Schedule
 
 Items that wait for something only an operator ends (a paused credential, a missing route, profile or job template, or a job template without a known tool; see [Agent Routing — Resolution Order](agent-routing.md#resolution-order)) sort behind all other pending items, so they never fill the dispatch window. A task type's tier is its position in the setting; it does not follow the `WorkItemTaskType` enum values (`Implementation=0, Review=1, Decomposition=2, Consolidation=3, Triage=4`). Within a tier, items with a higher `PriorityWeight` go first (manual dispatches get 100, closed-loop dispatches 0, and operators can change it on the Work page), then the oldest enqueue time.
 
+**Queue label check:** Right before the API creates the Job of an item the loop queued, when its route, the agent limits and the Kiro credential PVC allow the start, `QueueLabelGuard` reads the issue (a review: the pull request) and looks for the label that queued it: `agent:next`, `agent:epic`, `agent:epic-approved` or `agent:triage`.
+
+- Label there, or `agent:in-progress` (left over when a requeue could not swap it back): the item starts.
+- Label gone, or the pull request no longer open: the item is cancelled and its run goes to the history as cancelled with the reason. No label is written and no notification is sent. The next item can start in the same dispatch cycle.
+- Tracker not readable (error, rate limit, no answer within 5 seconds): the item stays Pending and says so on the Work page. The API asks that tracker again after a minute; until then its other items wait without a request behind the other queued work, so they never fill the dispatch window, and the work of other trackers starts. After the minute they are back in their turn. When the tracker answers that the issue does not exist, only that item waits, and it is tried again after 10 minutes.
+
+Manual and consolidation work is not checked. The queue sweep (`queueSweepEnabled`) removes such items earlier, once per loop cycle; the check also holds when the sweep is off.
+
 > **Note:** Consolidation `WorkItem` rows carry `PipelineRunType.Consolidation`. The Consolidation page lists them through `IUiRunClient.GetRunHistoryAsync` (the `/api/ui` run history) with `RunType = PipelineRunType.Consolidation`.
 
 A single ID flows end-to-end:

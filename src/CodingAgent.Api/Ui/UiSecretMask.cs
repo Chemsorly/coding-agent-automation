@@ -6,7 +6,8 @@ namespace CodingAgent.Api.Ui;
 
 /// <summary>
 /// Spec 051 D4: secret values never leave the API on the UI surface, not even for an admin. The
-/// fixed list here covers every project secret, every MCP server env value and header (headers
+/// fixed list here covers every project secret, every repository secret of a template, every MCP server env value
+/// and header (headers
 /// carry tokens for HTTP servers), every provider secret, the provider credential settings
 /// (<see cref="ProviderSecretSettings"/>) and every notification destination URL of a project. Other values are returned in clear.
 ///
@@ -54,6 +55,21 @@ internal static class UiSecretMask
     {
         Env = server.Env.ToDictionary(e => e.Key, _ => Mask),
         Headers = server.Headers.ToDictionary(h => h.Key, _ => Mask),
+    };
+
+    public static PipelineJobTemplate Redact(PipelineJobTemplate template) => template with
+    {
+        Secrets = template.Secrets?.ToDictionary(s => s.Key, _ => Mask),
+    };
+
+    /// <summary>
+    /// The template for somebody who cannot administer its project, and so cannot save it: also without the setup
+    /// commands and the steering. The step names stay, because the repository page counts the steps.
+    /// </summary>
+    public static PipelineJobTemplate RedactForReader(PipelineJobTemplate template) => Redact(template) with
+    {
+        SetupSteps = template.SetupSteps?.Select(s => s with { Command = Mask }).ToList(),
+        SteeringContent = null,
     };
 
     public static ProviderConfig Redact(ProviderConfig config) => Copy(config,
@@ -123,6 +139,17 @@ internal static class UiSecretMask
             Env = RestoreValues(incoming.Env, stored?.Env, $"env value of MCP server '{incoming.Name}'", errors),
             Headers = RestoreValues(incoming.Headers, stored?.Headers, $"header of MCP server '{incoming.Name}'", errors),
         };
+    }
+
+    /// <summary>The template to store: masked secrets replaced by the stored ones. Null with a reason when a mask has nothing behind it.</summary>
+    public static (PipelineJobTemplate? Restored, string? Error) Restore(PipelineJobTemplate incoming, PipelineJobTemplate? stored)
+    {
+        var errors = new List<string>();
+        var restored = incoming with
+        {
+            Secrets = incoming.Secrets is null ? null : RestoreValues(incoming.Secrets, stored?.Secrets, "repository secret", errors),
+        };
+        return errors.Count == 0 ? (restored, null) : (null, string.Join(" ", errors));
     }
 
     /// <summary>

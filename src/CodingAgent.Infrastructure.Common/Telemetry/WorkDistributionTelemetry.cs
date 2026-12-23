@@ -396,10 +396,13 @@ public static class WorkDistributionTelemetry
     /// Records a dispatch attempt on <see cref="DispatchAttempts"/>.
     /// Called from <c>DispatchPendingWorkItem</c> at each outcome site.
     /// </summary>
-    /// <param name="result">One of: <c>dispatched</c>, <c>deferred</c>, <c>transient</c>.</param>
+    /// <param name="result">
+    /// One of: <c>dispatched</c>, <c>deferred</c>, <c>cancelled</c> (<c>queue_label_removed</c>), <c>transient</c>.
+    /// </param>
     /// <param name="reason">
     /// One of: <c>none</c>, <c>not_pending</c>, <c>no_template</c>, <c>no_route</c> (an item stored without a selector
-    /// whose route is refused, spec 053), <c>concurrency_limit</c>, <c>pvc_unavailable</c>, <c>lock_timeout</c>, <c>k8s_error</c>.
+    /// whose route is refused, spec 053), <c>concurrency_limit</c>, <c>pvc_unavailable</c>, <c>tracker_unavailable</c>,
+    /// <c>queue_label_removed</c>, <c>lock_timeout</c>, <c>k8s_error</c>.
     /// </param>
     public static void RecordDispatchAttempt(string result, string reason)
     {
