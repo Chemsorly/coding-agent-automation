@@ -23,7 +23,9 @@ public sealed class UiSettingsEndpointTests(ApiWebApplicationFactory factory)
     // Not ProjectB: UiSurfaceTests expects that one to stay unknown.
     private const string ProjectId = "6f1c2a9e-0000-0000-0000-0000000000d1";
     private const string ProfileId = "6f1c2a9e-0000-0000-0000-0000000000d4";
+    private const string TemplateId = "6f1c2a9e-0000-0000-0000-0000000000d5";
     private const string SecretCanary = "canary-settings-secret-71aa";
+    private const string TemplateSecretCanary = "canary-settings-template-secret-a4dd";
     private const string EnvCanary = "canary-settings-env-82bb";
     private const string HeaderCanary = "canary-settings-header-93cc";
 
@@ -60,6 +62,26 @@ public sealed class UiSettingsEndpointTests(ApiWebApplicationFactory factory)
 
     private async Task<PipelineProject> StoredProjectAsync() =>
         (await factory.Services.GetRequiredService<IProjectStore>().GetProjectByIdAsync(ProjectId, CancellationToken.None))!;
+
+    private async Task SeedTemplateAsync()
+    {
+        await SeedProjectAsync();
+        await factory.Services.GetRequiredService<IProjectStore>().SaveTemplateAsync(ProjectId, new PipelineJobTemplate
+        {
+            Id = TemplateId,
+            Name = "delta-api",
+            IssueProviderId = "issue-d5",
+            RepoProviderId = "repo-d5",
+            Secrets = new Dictionary<string, string> { ["NPM_TOKEN"] = TemplateSecretCanary, ["OTHER"] = "other-template-value" },
+        }, CancellationToken.None);
+    }
+
+    private async Task<PipelineJobTemplate> StoredTemplateAsync() =>
+        (await factory.Services.GetRequiredService<IProjectStore>().LoadTemplatesForProjectAsync(ProjectId, CancellationToken.None))
+            .Single(t => t.Id == TemplateId);
+
+    private async Task<PipelineJobTemplate> MaskedTemplateAsync() =>
+        (await Admin.GetFromJsonAsync<List<PipelineJobTemplate>>("/api/ui/settings/templates", Json))!.Single(t => t.Id == TemplateId);
 
     [Theory]
     [InlineData(AccessRole.ReadOnly)]
@@ -133,6 +155,54 @@ public sealed class UiSettingsEndpointTests(ApiWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task Templates_MaskRepositorySecrets()
+    {
+        await SeedTemplateAsync();
+
+        var body = await Admin.GetStringAsync("/api/ui/settings/templates");
+
+        body.Should().NotContain(TemplateSecretCanary).And.NotContain("other-template-value");
+        (await MaskedTemplateAsync()).Secrets.Should().Equal(new Dictionary<string, string> { ["NPM_TOKEN"] = "****", ["OTHER"] = "****" });
+    }
+
+    [Fact]
+    public async Task SavingTheMaskedTemplate_KeepsStoredRepositorySecrets_AppliesChanges_AndDropsRemovedKeys()
+    {
+        await SeedTemplateAsync();
+        var masked = await MaskedTemplateAsync();
+
+        var response = await Admin.PutAsJsonAsync($"/api/ui/settings/projects/{ProjectId}/templates", masked with
+        {
+            Name = "delta-api renamed",
+            Secrets = new Dictionary<string, string> { ["NPM_TOKEN"] = "****", ["NEW_KEY"] = "new-value" },
+        }, Json);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = await StoredTemplateAsync();
+        stored.Name.Should().Be("delta-api renamed");
+        stored.Secrets.Should().Equal(new Dictionary<string, string> { ["NPM_TOKEN"] = TemplateSecretCanary, ["NEW_KEY"] = "new-value" });
+    }
+
+    [Fact]
+    public async Task AMaskForARepositorySecretWithoutAStoredValue_IsRefused_AndNothingIsStored()
+    {
+        await SeedTemplateAsync();
+        var masked = await MaskedTemplateAsync();
+
+        var response = await Admin.PutAsJsonAsync($"/api/ui/settings/projects/{ProjectId}/templates", masked with
+        {
+            Name = "delta-api renamed",
+            Secrets = new Dictionary<string, string> { ["NPM_TOKEN"] = "****", ["UNKNOWN_KEY"] = "****" },
+        }, Json);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("UNKNOWN_KEY").And.NotContain(TemplateSecretCanary);
+        var stored = await StoredTemplateAsync();
+        stored.Name.Should().Be("delta-api");
+        stored.Secrets.Should().Equal(new Dictionary<string, string> { ["NPM_TOKEN"] = TemplateSecretCanary, ["OTHER"] = "other-template-value" });
+    }
+
+    [Fact]
     public async Task AgentProfiles_MaskMcpEnv_AndSavingTheMaskKeepsIt()
     {
         var store = factory.Services.GetRequiredService<IAgentProfileStore>();
@@ -156,9 +226,9 @@ public sealed class UiSettingsEndpointTests(ApiWebApplicationFactory factory)
     public async Task Export_IsTheOnlyUnredactedRead()
     {
         // Spec 051 Q1: the admin's backup and restore file keeps live credentials.
-        await SeedProjectAsync();
+        await SeedTemplateAsync();
 
-        (await Admin.GetStringAsync("/api/ui/settings/export")).Should().Contain(SecretCanary);
+        (await Admin.GetStringAsync("/api/ui/settings/export")).Should().Contain(SecretCanary).And.Contain(TemplateSecretCanary);
     }
 
     [Fact]

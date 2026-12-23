@@ -608,7 +608,7 @@ These return slim views of the configuration for pages outside Settings. They ne
 | `GET /api/ui/projects` | The projects the user can read, as `{ id, name, enabled }`, by name. A global reader gets all of them; a project-scoped user gets only its own. |
 | `GET /api/ui/projects/{projectId}/templates` | The project's job templates as `{ id, name, enabled }`. `404` when the user cannot read the project or it does not exist. |
 | `GET /api/ui/pipeline-settings` | `{ maxRetries, triageRetentionDays }`: global values, without project overrides. |
-| `GET /api/ui/pipelines` | The Pipelines page: `{ projects, templates, issueProviders, repoProviders, pipelineProviders, qualityGateConfigs, reviewerConfigs, agentProfiles, routes, maxRetries }`. Only the readable projects' templates (a template without a project only for global readers); projects carry only their id, name, enabled flag and template ids; providers and agent profiles come with secrets masked. A project-scoped user gets only the providers their templates use, and empty quality gate and reviewer lists. `agentProfiles` is filled for a global `admin` only. `routes` maps each template ID to its resolved route per task type, as `{ taskType, profileName, tool, model, effort, source, jobTemplateKey, problem, credentialPausedText }`; `credentialPausedText` is the pause text when the route's credential is paused; `source` is `Repository`, `GlobalTaskRow` or `GlobalDefault`. A route that does not resolve has only `problem`, the refusal text a work item would get. |
+| `GET /api/ui/pipelines` | The Pipelines page: `{ projects, templates, issueProviders, repoProviders, pipelineProviders, qualityGateConfigs, reviewerConfigs, agentProfiles, routes, maxRetries }`. Only the readable projects' templates (a template without a project only for global readers); projects carry only their id, name, enabled flag and template ids; templates (their repository `secrets`), providers and agent profiles come with secret values masked as `****`, for every role. A project-scoped user gets only the providers their templates use, and empty quality gate and reviewer lists. `agentProfiles` is filled for a global `admin` only. `routes` maps each template ID to its resolved route per task type, as `{ taskType, profileName, tool, model, effort, source, jobTemplateKey, problem, credentialPausedText }`; `credentialPausedText` is the pause text when the route's credential is paused; `source` is `Repository`, `GlobalTaskRow` or `GlobalDefault`. A route that does not resolve has only `problem`, the refusal text a work item would get. |
 
 ### Runs and work items (any role)
 
@@ -776,13 +776,14 @@ Secrets never leave the API here, not even for an admin:
 - The URL of a global notification destination is never returned, not even as ****: the page shows its name, type, host and events.
 - These values come back as `****`:
   - project secrets;
+  - repository secrets (a template's `secrets`, in `GET /templates` and in `GET /api/ui/pipelines` for every role);
   - every notification destination URL of a project;
   - every MCP server env value and header (in projects and agent profiles);
   - provider secrets;
   - the provider settings `privateKeyBase64`, `token` and `accessToken`.
-- Saving `****` keeps the stored value under the same key (MCP servers are matched by name). A key that is left out is removed.
+- Saving `****` keeps the stored value under the same key (MCP servers are matched by name; a repository secret keeps the value of the same template as stored in the project it is saved into). A key that is left out is removed.
 - Saving `****` keeps the stored URL of the destination with the same id; a `****` for a new destination is refused with `Destination '<name>': the URL must be entered again.` A save without notifications keeps the stored ones.
-- A `****` with no stored value behind it is refused with `400` and the key named. This happens, for example, after renaming an MCP server or for a new provider. Enter the value again.
+- A `****` with no stored value behind it is refused with `400` and the key named. This happens, for example, after renaming an MCP server, for a new provider or for a repository secret key the template does not have. Enter the value again.
 - A stored provider credential is only used with its stored URL (`apiUrl`, `baseUrl`). A provider whose URL changed while a credential is still `****` is refused with `400`. Enter the credential again.
 - The only exception is `GET /api/ui/settings/export`: the backup file contains live credentials, so treat it as a secret.
 

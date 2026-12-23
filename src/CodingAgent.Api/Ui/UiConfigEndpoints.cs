@@ -52,7 +52,8 @@ internal static class UiConfigEndpoints
     /// configuration the template table shows. A template without a project is global, so only a global reader
     /// sees it. A project-scoped user gets only the providers their templates use and none of the global
     /// quality gates and reviewers. Agent profiles go to the global admin only (spec 053 D17); every reader gets the
-    /// resolved routes of the templates returned.
+    /// resolved routes of the templates returned. Repository secrets, provider secrets and profile MCP secrets come
+    /// back masked (<see cref="UiSecretMask"/>), whatever the role.
     /// </summary>
     internal static async Task<IResult> GetPipelinesPage(
         IUserAccess access, IProjectStore projects, IProviderConfigStore providers, IConfigurationStore config,
@@ -84,7 +85,7 @@ internal static class UiConfigEndpoints
         var admin = access.Grant.GlobalRole == AccessRole.Admin;
         return TypedResults.Ok(new UiPipelinesPage(
             readable.Select(p => new PipelineProject { Id = p.Id, Name = p.Name, Enabled = p.Enabled, TemplateIds = p.TemplateIds, EpicIssueProviderId = p.EpicIssueProviderId }).ToList(),
-            templates,
+            templates.Select(UiSecretMask.Redact).ToList(),
             await ProvidersAsync(ProviderKind.Issue),
             await ProvidersAsync(ProviderKind.Repository),
             await ProvidersAsync(ProviderKind.Pipeline),

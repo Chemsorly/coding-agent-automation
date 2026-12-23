@@ -6,14 +6,15 @@ namespace CodingAgent.Api.Ui;
 
 /// <summary>
 /// Spec 051 D4: secret values never leave the API on the UI surface, not even for an admin. The
-/// fixed list here covers every project secret, every MCP server env value and header (headers
-/// carry tokens for HTTP servers), every provider secret, the provider credential settings
-/// (<see cref="ProviderSecretSettings"/>) and every notification destination URL of a project. Other values are returned in clear.
+/// fixed list here covers every project secret, every repository secret (<see cref="PipelineJobTemplate.Secrets"/>),
+/// every MCP server env value and header (headers carry tokens for HTTP servers), every provider secret, the provider
+/// credential settings (<see cref="ProviderSecretSettings"/>) and every notification destination URL of a project.
+/// Other values are returned in clear.
 ///
 /// <para>
 /// Reading replaces each secret value with <see cref="Mask"/>. Writing <see cref="Mask"/> back keeps
-/// the stored value under the same key (of the same MCP server, matched by name), so a form can be
-/// saved unchanged. A key that is left out is removed. A <see cref="Mask"/> with no stored value
+/// the stored value under the same key (of the same MCP server, matched by name; of the same stored template), so a
+/// form can be saved unchanged. A key that is left out is removed. A <see cref="Mask"/> with no stored value
 /// behind it is refused rather than stored as a literal.
 /// </para>
 /// </summary>
@@ -48,6 +49,12 @@ internal static class UiSecretMask
     public static AgentProfile Redact(AgentProfile profile) => profile with
     {
         McpServers = profile.McpServers.Select(Redact).ToList(),
+    };
+
+    /// <summary>A template with its repository secrets masked; the keys stay, so the page can list them.</summary>
+    public static PipelineJobTemplate Redact(PipelineJobTemplate template) => template with
+    {
+        Secrets = template.Secrets?.ToDictionary(s => s.Key, _ => Mask),
     };
 
     private static McpServerConfig Redact(McpServerConfig server) => server with
@@ -111,6 +118,20 @@ internal static class UiSecretMask
         var restored = incoming with
         {
             McpServers = incoming.McpServers.Select(s => Restore(s, stored?.McpServers, errors)).ToList(),
+        };
+        return errors.Count == 0 ? (restored, null) : (null, string.Join(" ", errors));
+    }
+
+    /// <summary>
+    /// The template to store: masked repository secrets replaced by those of <paramref name="stored"/>, the same
+    /// template as stored in the project it is saved into. Null with a reason when a mask has nothing behind it.
+    /// </summary>
+    public static (PipelineJobTemplate? Restored, string? Error) Restore(PipelineJobTemplate incoming, PipelineJobTemplate? stored)
+    {
+        var errors = new List<string>();
+        var restored = incoming with
+        {
+            Secrets = incoming.Secrets is null ? null : RestoreValues(incoming.Secrets, stored?.Secrets, "repository secret", errors),
         };
         return errors.Count == 0 ? (restored, null) : (null, string.Join(" ", errors));
     }

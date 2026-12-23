@@ -26,6 +26,8 @@ public sealed class UiPipelinesEndpointTests(ApiWebApplicationFactory factory)
     private const string TemplateN = "7a000000-0000-0000-0000-0000000000ea";
     private const string RepoM = "8b000000-0000-0000-0000-0000000000e9";
     private const string RepoN = "8b000000-0000-0000-0000-0000000000ea";
+    private const string TemplateSecretM = "canary-template-secret-m-4a1f";
+    private const string TemplateSecretN = "canary-template-secret-n-5b2e";
 
     private HttpClient Http(AccessGrant grant)
     {
@@ -39,8 +41,16 @@ public sealed class UiPipelinesEndpointTests(ApiWebApplicationFactory factory)
         var projects = factory.Services.GetRequiredService<IProjectStore>();
         await projects.SaveProjectAsync(new PipelineProject { Id = ProjectM, Name = "M", Secrets = new Dictionary<string, string> { ["DB"] = "m-secret" } }, CancellationToken.None);
         await projects.SaveProjectAsync(new PipelineProject { Id = ProjectN, Name = "N" }, CancellationToken.None);
-        await projects.SaveTemplateAsync(ProjectM, new PipelineJobTemplate { Id = TemplateM, Name = "m-api", IssueProviderId = "ip-m", RepoProviderId = RepoM }, CancellationToken.None);
-        await projects.SaveTemplateAsync(ProjectN, new PipelineJobTemplate { Id = TemplateN, Name = "n-api", IssueProviderId = "ip-n", RepoProviderId = RepoN }, CancellationToken.None);
+        await projects.SaveTemplateAsync(ProjectM, new PipelineJobTemplate
+        {
+            Id = TemplateM, Name = "m-api", IssueProviderId = "ip-m", RepoProviderId = RepoM,
+            Secrets = new Dictionary<string, string> { ["NPM_TOKEN"] = TemplateSecretM },
+        }, CancellationToken.None);
+        await projects.SaveTemplateAsync(ProjectN, new PipelineJobTemplate
+        {
+            Id = TemplateN, Name = "n-api", IssueProviderId = "ip-n", RepoProviderId = RepoN,
+            Secrets = new Dictionary<string, string> { ["NPM_TOKEN"] = TemplateSecretN },
+        }, CancellationToken.None);
 
         using var scope = factory.Services.CreateScope();
         var providers = scope.ServiceProvider.GetRequiredService<IProviderConfigStore>();
@@ -59,9 +69,12 @@ public sealed class UiPipelinesEndpointTests(ApiWebApplicationFactory factory)
     {
         await SeedAsync();
 
-        var page = await Http(TestUserTokens.Global(AccessRole.ReadOnly)).GetFromJsonAsync<UiPipelinesPage>("/api/ui/pipelines", PipelineJsonOptions.Default);
+        var body = await Http(TestUserTokens.Global(AccessRole.ReadOnly)).GetStringAsync("/api/ui/pipelines");
+        var page = System.Text.Json.JsonSerializer.Deserialize<UiPipelinesPage>(body, PipelineJsonOptions.Default);
 
+        body.Should().NotContain(TemplateSecretM).And.NotContain(TemplateSecretN);
         page!.Templates.Select(t => t.Id).Should().Contain([TemplateM, TemplateN]);
+        page.Templates.Single(t => t.Id == TemplateM).Secrets.Should().Equal(new Dictionary<string, string> { ["NPM_TOKEN"] = "****" });
         page.RepoProviders.Select(p => p.Id).Should().Contain([RepoM, RepoN]);
         page.RepoProviders.SelectMany(p => p.Secrets?.Values.ToList() ?? []).Should().NotContain("ghp-secret");
         page.Projects.Single(p => p.Id == ProjectM).Secrets.Should().BeNull("projects carry only their id, name, flag and templates");
@@ -72,10 +85,13 @@ public sealed class UiPipelinesEndpointTests(ApiWebApplicationFactory factory)
     {
         await SeedAsync();
 
-        var page = await Http(TestUserTokens.Scoped(ProjectM, AccessRole.ReadOnly)).GetFromJsonAsync<UiPipelinesPage>("/api/ui/pipelines", PipelineJsonOptions.Default);
+        var body = await Http(TestUserTokens.Scoped(ProjectM, AccessRole.ReadOnly)).GetStringAsync("/api/ui/pipelines");
+        var page = System.Text.Json.JsonSerializer.Deserialize<UiPipelinesPage>(body, PipelineJsonOptions.Default);
 
+        body.Should().NotContain(TemplateSecretM).And.NotContain(TemplateSecretN);
         page!.Projects.Select(p => p.Id).Should().Equal(ProjectM);
         page.Templates.Select(t => t.Id).Should().Equal(TemplateM);
+        page.Templates.Single().Secrets.Should().Equal(new Dictionary<string, string> { ["NPM_TOKEN"] = "****" });
         page.RepoProviders.Select(p => p.Id).Should().Equal(RepoM);
         page.QualityGateConfigs.Should().BeEmpty();
         page.ReviewerConfigs.Should().BeEmpty();

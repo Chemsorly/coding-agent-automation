@@ -177,6 +177,55 @@ public sealed class UiProjectAdminEndpointTests(ApiWebApplicationFactory factory
     }
 
     [Fact]
+    public async Task ProjectAdmin_SavesTheMaskedBehaviour_AndKeepsTheStoredRepositorySecrets()
+    {
+        await SeedAsync();
+        await Store.SaveTemplateAsync(ProjectP, Template(TemplateP, "Papa repo") with
+        {
+            Secrets = new Dictionary<string, string> { ["NUGET_TOKEN"] = SecretCanary, ["OLD"] = "old-value" },
+        }, CancellationToken.None);
+        var body = await AdminOfP.GetStringAsync("/api/ui/pipelines");
+        var template = System.Text.Json.JsonSerializer.Deserialize<UiPipelinesPage>(body, Json)!.Templates.Single(t => t.Id == TemplateP);
+
+        body.Should().NotContain(SecretCanary).And.NotContain("old-value");
+        template.Secrets.Should().Equal(new Dictionary<string, string> { ["NUGET_TOKEN"] = "****", ["OLD"] = "****" });
+        var response = await AdminOfP.PutAsJsonAsync($"/api/ui/settings/projects/{ProjectP}/templates", template with
+        {
+            Name = "Papa repo renamed",
+            Secrets = new Dictionary<string, string> { ["NUGET_TOKEN"] = "****", ["NEW_KEY"] = "new-value" },
+        }, Json);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = await StoredTemplateAsync(ProjectP, TemplateP);
+        stored.Name.Should().Be("Papa repo renamed");
+        stored.Secrets.Should().Equal(new Dictionary<string, string> { ["NUGET_TOKEN"] = SecretCanary, ["NEW_KEY"] = "new-value" });
+    }
+
+    [Fact]
+    [IdorCase("PUT /api/ui/settings/projects/{projectId}/templates")]
+    public async Task ProjectAdmin_CannotTakeAMaskedValueFromAnotherRepository()
+    {
+        await SeedAsync();
+        await Store.SaveTemplateAsync(ProjectQ, Template(TemplateQ, "Quebec repo") with
+        {
+            Secrets = new Dictionary<string, string> { ["Q_TOKEN"] = SecretCanary },
+        }, CancellationToken.None);
+        var templateP = await StoredTemplateAsync(ProjectP, TemplateP);
+
+        var response = await AdminOfP.PutAsJsonAsync($"/api/ui/settings/projects/{ProjectP}/templates", templateP with
+        {
+            Name = "Papa repo renamed",
+            Secrets = new Dictionary<string, string> { ["Q_TOKEN"] = "****" },
+        }, Json);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("Q_TOKEN").And.NotContain(SecretCanary);
+        var stored = await StoredTemplateAsync(ProjectP, TemplateP);
+        stored.Name.Should().Be("Papa repo");
+        stored.Secrets.Should().BeNull();
+    }
+
+    [Fact]
     public async Task ProjectAdmin_CannotCreateAProjectOrARepository()
     {
         await SeedAsync();
