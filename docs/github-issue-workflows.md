@@ -140,7 +140,7 @@ If that lookup fails, reading the comments fails. A provider outage does not mak
 
 Pipeline markers, such as the analysis header, the gate markers, the decomposition plan and triage markers, the issue feedback marker and the PR review marker, count only on text by a verified author. Comments from an API that predates this check count as before.
 
-An issue's author is verified by the same rule. An operator's own triage counts as verified.
+An issue's author is verified by the same rule. An operator's own triage counts as verified. The closed issues that a triage gets for context take no call per author: only the association, a bot account or (on GitLab) the token's own user counts there, and every other author is unverified.
 
 ## Text From Outside the Repository
 

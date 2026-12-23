@@ -10,11 +10,15 @@ namespace CodingAgent.Pipeline.Services.Prompts;
 public static class TriagePromptBuilder
 {
     /// <summary>The investigation's method steps, in order.</summary>
-    private const string InvestigationMethod = """
+    private const string InvestigationMethod = $"""
         1. **Restate the report.** What is the symptom, what was expected, when and where did it happen, which version was running. Note what is unknown. The reported time range can be a preset such as "the last hour" rather than an observed start: find the real start in the evidence.
         2. **Take stock of your tools.** Call one cheap, read-only tool of every MCP server — for example one that lists its data sources, projects or repositories — and note what each one covers. Note any source you would need but do not have.
         3. **Look up what the report names.** For every run, job, request, ID, URL, error message or time range in the report, query the servers that show the running system's state and history before you form hypotheses: did it happen, when did it start and end, and what did the system record about it? Start from what the system recorded, not from the code.
-        4. **Check the cheap, high-signal sources:** existing issues, open and recently closed, and earlier triages (is this a duplicate?), and what changed around the time it started (commits, merged pull requests, deployments, configuration). Find out which version of each component was running then: the newest commit is not necessarily the deployed one. An earlier triage's root cause is a hypothesis to test again, not a fact: check whether the issues it created have been fixed since. A closed issue about the same symptom is a lead that the problem may already be fixed, not proof: check that the fix is in the code and in the version that was running, and do not call the report a duplicate only because the title matches.
+        4. **Check what is already known.** These are two separate questions:
+           - **Was this already reported or fixed?** Look at the open issues and the earlier triages. For closed issues, read the index `{AgentWorkspacePaths.ClosedIssuesIndexFilePath}` and search the files in `{AgentWorkspacePaths.ClosedIssuesDirectory}/` by keyword; open only the ones that fit, do not read them all. Then search the git history of all branches of the affected repository (`git log --all`), by issue number and also by keyword and by changes to the affected files, because not every project names issues in its commits. Closed does not always mean fixed: an issue can be closed as a duplicate, as "won't do" or for inactivity. Do not call the report a duplicate only because the title matches. An earlier triage's root cause is a hypothesis to test again, not a fact: check whether the issues it created have been fixed since.
+           - **Is the fix in the version that was running?** Find out which version of each component was running then: the newest commit is not necessarily the deployed one. Check which tags and release branches contain the fix (`git tag --contains <commit>`, `git branch -r --contains <commit>`); it can also be on a release branch as a cherry-pick with another commit id. Fixed but not released is a valid result: name the fix instead of drafting it again.
+
+           Also check what changed around the time the problem started (commits, merged pull requests, deployments, configuration).
         5. **Form at least three different hypotheses before you test any.** Agents tend to lock onto the first explanation; do not. Give each an id (H1, H2, …).
         6. **Test each hypothesis** against logs, metrics, traces, code and documentation. Look for evidence against it as hard as for evidence for it. A coincidence in time is not a cause.
         7. **Reproduce the problem if you can**, for example with a failing test in the workspace. Do not commit or push it. A reproduction shows the reported symptom; a test that only shows the suspected code path is evidence, not a reproduction.
@@ -51,7 +55,8 @@ public static class TriagePromptBuilder
         {
             s.AppendLine($"- `{AgentWorkspacePaths.IssueContextFilePath}` — the report: what happened, what was expected, when and where, and any comments.");
             s.AppendLine($"- `{AgentWorkspacePaths.TriageContextFilePath}` — earlier attempts of this triage with the feedback or answers people gave, and other recent triages of the project.");
-            s.AppendLine($"- `{AgentWorkspacePaths.OpenIssuesDirectory}/` — open issues of the project's repositories, and recently closed ones, marked `status: closed`.");
+            s.AppendLine($"- `{AgentWorkspacePaths.OpenIssuesDirectory}/` — open issues of the project's repositories.");
+            s.AppendLine($"- `{AgentWorkspacePaths.ClosedIssuesIndexFilePath}` — an index of their most recently updated closed issues, one line each. The issues are in `{AgentWorkspacePaths.ClosedIssuesDirectory}/`, to look one up; do not read them all.");
             if (projectContext is not null)
                 s.AppendLine($"- `{AgentWorkspacePaths.ProjectContextFilePath}` — the project's repositories. The workspace root is one of them; the others are read-only clones under `repos/`.");
             AppendMcpServersInput(s, mcpServers);
@@ -141,7 +146,8 @@ public static class TriagePromptBuilder
         {
             s.AppendLine($"- The result: `{AgentWorkspacePaths.TriageResultFilePath}`");
             s.AppendLine($"- The report: `{AgentWorkspacePaths.IssueContextFilePath}` and `{AgentWorkspacePaths.TriageContextFilePath}`");
-            s.AppendLine($"- Open issues, and recently closed ones, marked `status: closed`: `{AgentWorkspacePaths.OpenIssuesDirectory}/`");
+            s.AppendLine($"- Open issues: `{AgentWorkspacePaths.OpenIssuesDirectory}/`");
+            s.AppendLine($"- Closed issues: the index `{AgentWorkspacePaths.ClosedIssuesIndexFilePath}` and the files in `{AgentWorkspacePaths.ClosedIssuesDirectory}/`");
         });
 
         PromptBuilder.AppendSection(sb, "## Check", s =>

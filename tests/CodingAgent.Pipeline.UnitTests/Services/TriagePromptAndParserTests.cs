@@ -29,21 +29,38 @@ public sealed class TriagePromptAndParserTests
     }
 
     [Fact]
-    public void InvestigationPrompt_UsesARecentlyClosedIssueAsALead_NotAsProofOfADuplicate()
+    public void InvestigationPrompt_AsksWhetherTheProblemWasFixed_ByTheIndexAndTheGitHistory()
     {
         var prompt = TriagePromptBuilder.BuildInvestigationPrompt(reportToTracker: false, Project);
 
-        prompt.Should().Contain("recently closed ones, marked `status: closed`")
-            .And.Contain("a lead that the problem may already be fixed")
-            .And.Contain("in the code and in the version that was running")
+        prompt.Should().Contain("Was this already reported or fixed?")
+            .And.Contain($"`{AgentWorkspacePaths.ClosedIssuesIndexFilePath}`")
+            .And.Contain($"`{AgentWorkspacePaths.ClosedIssuesDirectory}/`")
+            .And.Contain("do not read them all")
+            .And.Contain("git log --all")
+            .And.Contain("not every project names issues in its commits")
+            .And.Contain("Closed does not always mean fixed")
             .And.Contain("only because the title matches");
     }
 
     [Fact]
-    public void ReviewPrompt_NamesTheRecentlyClosedIssues()
+    public void InvestigationPrompt_AsksSeparatelyWhetherTheFixWasInTheRunningVersion()
+    {
+        var prompt = TriagePromptBuilder.BuildInvestigationPrompt(reportToTracker: false, Project);
+
+        prompt.Should().Contain("Is the fix in the version that was running?")
+            .And.Contain("git tag --contains")
+            .And.Contain("git branch -r --contains")
+            .And.Contain("Fixed but not released is a valid result")
+            .And.Contain("the newest commit is not necessarily the deployed one");
+    }
+
+    [Fact]
+    public void ReviewPrompt_NamesTheClosedIssuesIndexAndFolder()
     {
         TriagePromptBuilder.BuildReviewPrompt(reportToTracker: false)
-            .Should().Contain("recently closed ones, marked `status: closed`");
+            .Should().Contain($"`{AgentWorkspacePaths.ClosedIssuesIndexFilePath}`")
+            .And.Contain($"`{AgentWorkspacePaths.ClosedIssuesDirectory}/`");
     }
 
     [Fact]

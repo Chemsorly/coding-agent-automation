@@ -478,7 +478,8 @@ public sealed class AgentHubTriageTests
         var closed = new IssueSummary { Identifier = "5", Title = "Retry storm", Labels = [] };
         var provider = new Mock<IIssueProvider>();
         provider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
-        provider.Setup(p => p.ListClosedIssuesAsync(1, 50, null, since, It.IsAny<CancellationToken>()))
+        // Without author lookups: a public tracker has hundreds of unknown authors, and each would cost a request
+        provider.Setup(p => p.ListClosedIssuesAsync(1, 50, null, since, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PagedResult<IssueSummary> { Items = [closed], Page = 1, PageSize = 50, HasMore = false });
         _facade.Setup(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>())).Returns(provider.Object);
         var hub = CreateHub(Ops());

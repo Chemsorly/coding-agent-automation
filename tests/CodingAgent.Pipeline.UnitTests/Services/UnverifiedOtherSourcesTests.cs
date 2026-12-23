@@ -592,7 +592,8 @@ public sealed class UnverifiedOtherSourcesTests : IDisposable
         var result = await new WriteTriageContextStep(null).ExecuteAsync(context, CancellationToken.None);
 
         result.Should().Be(StepResult.Continue);
-        var path = Directory.GetFiles(Path.Combine(_workspace, AgentWorkspacePaths.OpenIssuesDirectory)).Should().ContainSingle().Subject;
+        var directory = closed ? AgentWorkspacePaths.ClosedIssuesDirectory : AgentWorkspacePaths.OpenIssuesDirectory;
+        var path = Directory.GetFiles(Path.Combine(_workspace, directory)).Should().ContainSingle().Subject;
         return await File.ReadAllTextAsync(path);
     }
 }

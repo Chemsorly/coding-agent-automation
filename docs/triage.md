@@ -64,17 +64,26 @@ the other project's runs neither read nor write it.
 - `.agent/issue-context.md`: the issue with its newest 50 comments, or the operator's report (50 per kind: verified and unverified authors).
 - `.agent/triage-context.md`: the earlier attempts of this triage (verdict, summary, questions and the feedback
   given after each) and up to 30 other triages of the project from the retention window, for duplicate detection.
-- `.agent/open-issues/`: the open and recently closed issues of every enabled tracker of the project, including the epic tracker when the triaged issue is there (`MaxOpenIssuesForContext` each). Up to a quarter of them are closed issues that were updated in the last 30 days; their files say `status: closed`. If a tracker cannot list its closed issues, the run continues with the open ones.
+- `.agent/open-issues/`: the open issues of every enabled tracker of the project, including the epic tracker when the triaged issue is there (`MaxOpenIssuesForContext` each).
+- `.agent/closed-issues/`: the 200 most recently updated closed issues of each of these trackers. The index
+  `.agent/closed-issues.md` has one line per issue: number, close date and reason (GitLab gives no reason), labels, link
+  and title. The agent reads the index and opens only the issues that fit. If a tracker cannot list its closed issues,
+  the run continues without them and the index says so.
 
 The prompt names the MCP servers configured for the run (they differ per deployment and project) and asks the agent
 to call each one once to learn what it covers, then to look up every run, request, ID or time range the report names
 in the running system's records before forming hypotheses. It then asks it to check cheap, high-signal sources
 (recent changes and which version was deployed, existing issues and triages — an earlier triage's cause is a
-hypothesis, not a fact, and a closed issue is a lead that the problem may already be fixed, not proof), to form at
-least three hypotheses before testing them, to reproduce the reported symptom in the workspace without pushing, to
-cite evidence for every claim, to call a source unavailable only after a call to it failed, to prefer links and
-queries over pasted log lines, to never write to external systems, and to answer `inconclusive` with questions
-instead of guessing.
+hypothesis, not a fact), to form at least three hypotheses before testing them, to reproduce the reported symptom
+in the workspace without pushing, to cite evidence for every claim, to call a source unavailable only after a call
+to it failed, to prefer links and queries over pasted log lines, to never write to external systems, and to answer
+`inconclusive` with questions instead of guessing.
+
+Whether the problem is already known is two questions in the prompt. *Was it reported or fixed before?* The agent
+checks the issues, then the git history of all branches, by issue number, keyword and affected files, because not every
+project names issues in its commits. *Is the fix in the version that was running?* It checks which tags and release
+branches contain the commit. A fix that is not released yet is a valid result: the agent names it instead of drafting
+it again.
 
 ## The Report
 
