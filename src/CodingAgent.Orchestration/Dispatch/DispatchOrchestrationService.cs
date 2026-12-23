@@ -621,7 +621,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
         if (!result.Success)
         {
             await RevertFailedDistributionAsync(request, ct);
-            return new DispatchOutcome(false, false, result.ErrorMessage) { IsRefused = result.IsPermanentFailure };
+            return new DispatchOutcome(false, false, result.ErrorMessage);
         }
 
         if (result.Queued)
