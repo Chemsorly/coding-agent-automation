@@ -151,7 +151,7 @@ internal sealed class NotificationDeliveryService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _log.Warning(
+            _log.Warning(ex,
                 "Notification {NotificationEvent}: project {ProjectId} could not be read; only global destinations get it",
                 kind,
                 projectId);
@@ -255,7 +255,7 @@ internal sealed class NotificationDeliveryService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _log.Warning("Notification templates could not be read; the built-in templates are used");
+            _log.Warning(ex, "Notification templates could not be read; the built-in templates are used");
             return new Dictionary<string, NotificationTemplate>(StringComparer.Ordinal);
         }
     }
@@ -306,7 +306,7 @@ internal sealed class NotificationDeliveryService(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             result = new NotificationSendResult(NotificationOutcomes.Failed, null, 0, "send error");
-            _log.Warning(
+            _log.Warning( // NOSONAR S6667 — the exception text can contain the webhook URL, a secret; only its type is logged
                 "Notification {NotificationEvent} to {NotificationDestination} failed: {ErrorType}",
                 context.Kind,
                 sanitizedName,
@@ -402,7 +402,7 @@ internal sealed class NotificationDeliveryService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _log.Warning(
+            _log.Warning(ex,
                 "Last delivery of notification destination {NotificationDestination} could not be stored",
                 sanitizedDestination);
         }
