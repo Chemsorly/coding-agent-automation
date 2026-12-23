@@ -207,9 +207,9 @@ public class CompletionOutcomeResolverLabelTests
             $"'{knownLabel}' is in AgentLabels.SwapTargets and must be honoured over the outcome fallback");
     }
 
-    public static IEnumerable<object[]> UngatedSwapTargetAgentLabels()
-        => AgentLabels.SwapTargets.Where(l => !AgentLabels.DispatchGatedLabels.Contains(l)).Select(l => new object[] { l });
+    public static TheoryData<string> UngatedSwapTargetAgentLabels()
+        => new(AgentLabels.SwapTargets.Where(l => !AgentLabels.DispatchGatedLabels.Contains(l)));
 
-    public static IEnumerable<object[]> DispatchGatedAgentLabels()
-        => AgentLabels.DispatchGatedLabels.Select(l => new object[] { l });
+    public static TheoryData<string> DispatchGatedAgentLabels()
+        => new(AgentLabels.DispatchGatedLabels);
 }
