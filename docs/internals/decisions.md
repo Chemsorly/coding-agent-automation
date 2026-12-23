@@ -259,6 +259,13 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** a snapshot at enqueue; a re-fetch on every poll.
 **Revisit when:** never for freshness; if assignment gets slow, add a short-lived server cache that keeps it.
 
+### A run's start is its dispatch, not its queueing
+<!-- 2026-12-22 -->
+**Rule:** A run starts when its agent starts: its start time is set when the queued item is dispatched, directly before the agent Job is created. An item that starts a second time counts from the second start.
+**Why:** The run exists from the moment the item is queued, so that the UI can show it. Its duration must tell how long the agent worked; items wait for hours when all agents are busy. This was lost twice by later changes, so tests cover it.
+**Not:** a second field for the queue time; the time of the agent's first message (a pod that never reports would have no start).
+**Revisit when:** someone needs the wait in the queue as a number of its own.
+
 ### Circuit breaker is an infrastructure safeguard, not a provider health check
 <!-- 2026-07-04 -->
 **Rule:** The pipeline loop's circuit breaker trips only when every enabled template is failing at once, and it resumes after a cooldown. A single failing provider is skipped and backed off per template; it never trips the breaker.

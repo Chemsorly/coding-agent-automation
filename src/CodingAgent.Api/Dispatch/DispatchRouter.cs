@@ -149,6 +149,26 @@ public sealed class DispatchRouter( // NOSONAR S107 — a DI singleton; each dep
             : null;
     }
 
+    /// <summary>
+    /// Sets the run's start to now. The run exists since its item was queued, so without this its duration contains the
+    /// wait in the queue. Called directly before the agent Job is created: no agent writes to the run yet. A failure is
+    /// logged and never stops the dispatch.
+    /// </summary>
+    public void MarkRunStarted(Guid id)
+    {
+        try
+        {
+            if (runs.GetRun(new RunId(id.ToString())) is not { } run)
+                return;
+            run.ResetStartedAt(time.GetUtcNow());
+            runs.ReplaceRun(run);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Could not set the start time of run {RunId}: its duration will contain the wait in the queue", id);
+        }
+    }
+
     /// <summary>The result of resolving a request: the outcome, and the chosen route to pin when one resolved.</summary>
     /// <param name="FallbackFrom">The paused main credential when the item is routed to its fallback; null otherwise.</param>
     private sealed record Resolution(

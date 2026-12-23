@@ -357,6 +357,9 @@ internal sealed class DispatchWorkItemService
         // canonical effectiveSelector, which the Job label and the dispatch metrics carry (#2777).
         var projection = BuildProjectionFromQuickCheck(quickCheck, effectiveSelector);
 
+        // The run's duration starts here, not when the item was queued.
+        router.MarkRunStarted(id);
+
         // Gate + context construction + lifecycle execution via shared helper (issue #2890).
         // The PvcPoolExhaustions counter is emitted after the call (below) rather than inside the helper —
         // it belongs exclusively to this path and must fire only on the 503/PVC-gate result.
