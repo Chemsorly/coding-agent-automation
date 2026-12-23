@@ -182,33 +182,37 @@ public class AgentProcessHardeningTests
 
     // ── libc's own environment (Linux), which .NET's Environment API does not change ──
 
-    private static string? GetNativeVariable(string name) => Marshal.PtrToStringUTF8(NativeGetEnv(name));
+    private static string? GetNativeVariable(string name) => Marshal.PtrToStringUTF8(Libc.GetEnv(name));
 
     private static void SetNativeVariable(string name, string value) =>
-        NativeSetEnv(name, value, 1).Should().Be(0, $"setenv({name}) must succeed");
+        Libc.SetEnv(name, value, 1).Should().Be(0, $"setenv({name}) must succeed");
 
     private static void RestoreNativeVariable(string name, string? value)
     {
         if (value is null)
-            _ = NativeUnsetEnv(name);
+            _ = Libc.UnsetEnv(name);
         else
             SetNativeVariable(name, value);
     }
 
-    [SuppressMessage("Interoperability", "SYSLIB1054", Justification = "Test helper; plain strings and integers.")]
-    [DllImport("libc", EntryPoint = "getenv")]
-    private static extern IntPtr NativeGetEnv([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    private static int RunNativeShellCommand(string command) => Libc.System(command);
 
     [SuppressMessage("Interoperability", "SYSLIB1054", Justification = "Test helper; plain strings and integers.")]
-    [DllImport("libc", EntryPoint = "setenv")]
-    private static extern int NativeSetEnv(
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string value, int overwrite);
+    [SuppressMessage("Globalization", "CA2101",
+        Justification = "libc takes UTF-8, which LPUTF8Str marshals; CA2101 accepts only UTF-16, which libc cannot read.")]
+    private static class Libc
+    {
+        [DllImport("libc", EntryPoint = "getenv")]
+        internal static extern IntPtr GetEnv([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
 
-    [SuppressMessage("Interoperability", "SYSLIB1054", Justification = "Test helper; plain strings and integers.")]
-    [DllImport("libc", EntryPoint = "unsetenv")]
-    private static extern int NativeUnsetEnv([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+        [DllImport("libc", EntryPoint = "setenv")]
+        internal static extern int SetEnv(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string value, int overwrite);
 
-    [SuppressMessage("Interoperability", "SYSLIB1054", Justification = "Test helper; plain strings and integers.")]
-    [DllImport("libc", EntryPoint = "system")]
-    private static extern int RunNativeShellCommand([MarshalAs(UnmanagedType.LPUTF8Str)] string command);
+        [DllImport("libc", EntryPoint = "unsetenv")]
+        internal static extern int UnsetEnv([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+        [DllImport("libc", EntryPoint = "system")]
+        internal static extern int System([MarshalAs(UnmanagedType.LPUTF8Str)] string command);
+    }
 }

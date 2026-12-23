@@ -193,10 +193,10 @@ public class ImageResizerTests : IDisposable
         var filePath = Path.Combine(_tempDir, "issue-image.png");
         File.WriteAllBytes(filePath, header);
 
-        var savedPath = Marshal.PtrToStringUTF8(NativeGetEnv("PATH"));
+        var savedPath = Marshal.PtrToStringUTF8(Libc.GetEnv("PATH"));
         try
         {
-            NativeSetEnv("PATH", $"{programDirectory}:{savedPath}", 1).Should().Be(0);
+            Libc.SetEnv("PATH", $"{programDirectory}:{savedPath}", 1).Should().Be(0);
 
             var act = () => ImageResizer.DownscaleIfNeeded(filePath);
 
@@ -206,24 +206,27 @@ public class ImageResizerTests : IDisposable
         finally
         {
             if (savedPath is null)
-                _ = NativeUnsetEnv("PATH");
+                _ = Libc.UnsetEnv("PATH");
             else
-                _ = NativeSetEnv("PATH", savedPath, 1);
+                _ = Libc.SetEnv("PATH", savedPath, 1);
         }
     }
 
     [SuppressMessage("Interoperability", "SYSLIB1054", Justification = "Test helper; plain strings and integers.")]
-    [DllImport("libc", EntryPoint = "getenv")]
-    private static extern IntPtr NativeGetEnv([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [SuppressMessage("Globalization", "CA2101",
+        Justification = "libc takes UTF-8, which LPUTF8Str marshals; CA2101 accepts only UTF-16, which libc cannot read.")]
+    private static class Libc
+    {
+        [DllImport("libc", EntryPoint = "getenv")]
+        internal static extern IntPtr GetEnv([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
 
-    [SuppressMessage("Interoperability", "SYSLIB1054", Justification = "Test helper; plain strings and integers.")]
-    [DllImport("libc", EntryPoint = "setenv")]
-    private static extern int NativeSetEnv(
-        [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string value, int overwrite);
+        [DllImport("libc", EntryPoint = "setenv")]
+        internal static extern int SetEnv(
+            [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string value, int overwrite);
 
-    [SuppressMessage("Interoperability", "SYSLIB1054", Justification = "Test helper; plain strings and integers.")]
-    [DllImport("libc", EntryPoint = "unsetenv")]
-    private static extern int NativeUnsetEnv([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+        [DllImport("libc", EntryPoint = "unsetenv")]
+        internal static extern int UnsetEnv([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    }
 
     // ─── Helper: create test image using NetVips ────────────────────────────────
 

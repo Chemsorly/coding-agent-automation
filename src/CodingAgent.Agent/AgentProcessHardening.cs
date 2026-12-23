@@ -56,6 +56,8 @@ internal static class AgentProcessHardening
     /// <summary>Linux <c>unsetenv(3)</c>: removes the variable from libc's environment, which .NET does not change.</summary>
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Interoperability", "SYSLIB1054",
         Justification = "LibraryImport needs AllowUnsafeBlocks for the project; one UTF-8 string needs no generated marshalling.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Globalization", "CA2101",
+        Justification = "libc takes UTF-8, which LPUTF8Str marshals; CA2101 accepts only UTF-16, which libc cannot read.")]
     [DllImport("libc", EntryPoint = "unsetenv", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern int UnsetNativeEnvironmentVariable([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
