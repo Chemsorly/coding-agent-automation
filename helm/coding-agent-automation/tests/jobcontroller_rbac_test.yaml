@@ -1,0 +1,41 @@
+# helm unittest suite for the Job Controller's Kubernetes rights.
+# Run with: helm unittest helm/coding-agent-automation
+#
+# The Pipeline API creates the agent Jobs and their key Secrets. The Job Controller only lists and
+# deletes Jobs, lists pods, reads pod logs and holds its leader election Lease. The right to create
+# Jobs and Secrets amounts to every Secret in the namespace, so the Role is compared as a whole:
+# a new rule or verb has to be added here on purpose.
+
+suite: Job Controller RBAC
+
+templates:
+  - templates/jobcontroller-rbac.yaml
+
+tests:
+
+  - it: grants the Job Controller exactly these rules
+    documentIndex: 1
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: rules
+          value:
+            - apiGroups: ["batch"]
+              resources: ["jobs"]
+              verbs: ["get", "list", "delete"]
+            - apiGroups: ["coordination.k8s.io"]
+              resources: ["leases"]
+              verbs: ["create", "get", "update"]
+            - apiGroups: [""]
+              resources: ["pods"]
+              verbs: ["get", "list"]
+            - apiGroups: [""]
+              resources: ["pods/log"]
+              verbs: ["get"]
+
+  # A second Role or binding in this template would grant rights the assertion above does not see.
+  - it: renders only the ServiceAccount, the Role and its RoleBinding
+    asserts:
+      - hasDocuments:
+          count: 3
