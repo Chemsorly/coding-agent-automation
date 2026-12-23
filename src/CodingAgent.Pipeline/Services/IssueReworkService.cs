@@ -13,6 +13,18 @@ namespace CodingAgent.Pipeline.Services;
 /// </summary>
 public sealed class IssueReworkService : IIssueReworkService
 {
+    /// <summary>
+    /// The labels a finished implementation run leaves on its issue. Only an issue that carries one of them is
+    /// re-queued: an issue the pipeline never finished a run on (no agent label, or one in triage) is not the
+    /// pipeline's to start, whatever links it to the PR — the PR's text, or a mention of the PR in that issue.
+    /// </summary>
+    private static readonly IReadOnlySet<string> ReworkTargetLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        AgentLabels.Done,
+        AgentLabels.Error,
+        AgentLabels.NeedsRefinement,
+    };
+
     private readonly ILogger _logger;
 
     public IssueReworkService(ILogger logger)
@@ -94,12 +106,12 @@ public sealed class IssueReworkService : IIssueReworkService
     /// Fetches the issue linked to a conflicted PR and swaps its label to <c>agent:next</c>
     /// so it is re-queued for rework — unless the issue already carries an active label
     /// (see <see cref="AgentLabels.HousekeepingActiveLabels"/>) or an abandonment label
-    /// (see <see cref="AgentLabels.HousekeepingTerminalReworkBlockers"/>),
-    /// in which case it returns early without modifying any labels.
-    /// <c>agent:error</c>, <c>agent:needs-refinement</c>, and <c>agent:done</c> are valid rework
-    /// targets — an open conflicted PR always needs another agent run regardless of the issue's
-    /// current label. Only <c>agent:wont-do</c> and <c>agent:cancelled</c> block re-queue, as
-    /// these represent explicit human decisions to abandon the work.
+    /// (see <see cref="AgentLabels.HousekeepingTerminalReworkBlockers"/>), or carries none of
+    /// <see cref="ReworkTargetLabels"/>, in which case it returns early without modifying any labels.
+    /// <c>agent:error</c>, <c>agent:needs-refinement</c>, and <c>agent:done</c> are the rework
+    /// targets — an open conflicted PR needs another agent run whichever of them the issue carries.
+    /// <c>agent:wont-do</c> and <c>agent:cancelled</c> block re-queue, as these represent explicit
+    /// human decisions to abandon the work.
     /// </summary>
     private async Task TrySwapIssueToNextAsync(
         IIssueProvider issueProvider,
@@ -135,6 +147,14 @@ public sealed class IssueReworkService : IIssueReworkService
         {
             _logger.Debug(
                 "IssueReworkService: issue {IssueId} linked to conflicted PR #{PrNumber} has an abandonment label (agent:wont-do or agent:cancelled) — skipping rework swap",
+                issueIdString, prNumber);
+            return;
+        }
+
+        if (!issue.Labels.Any(l => ReworkTargetLabels.Contains(l)))
+        {
+            _logger.Debug(
+                "IssueReworkService: issue {IssueId} linked to conflicted PR #{PrNumber} has none of agent:done, agent:error or agent:needs-refinement — skipping rework swap",
                 issueIdString, prNumber);
             return;
         }

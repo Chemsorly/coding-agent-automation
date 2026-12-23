@@ -380,6 +380,37 @@ public class IssueReworkServiceTests
             Times.Never);
     }
 
+    // ── Issue the pipeline never finished a run on → not re-queued ───────────
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("bug")]
+    [InlineData(AgentLabels.Triage)]
+    [InlineData(AgentLabels.TriageReview)]
+    [InlineData(AgentLabels.Generated)]
+    public async Task TriggerConflictReworkAsync_ConflictedPr_IssueWithoutAFinishedRunLabel_NotRequeued(string? label)
+    {
+        // Anyone can link an issue to a PR (closing keywords, or by mentioning the PR in the issue). Only an issue
+        // a finished run left at agent:done, agent:error or agent:needs-refinement is the pipeline's to re-queue.
+        var svc = Create();
+        var repo = new Mock<IRepositoryProvider>();
+        repo.Setup(p => p.ExtractLinkedIssuesAsync(1, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<string>)["42"]);
+
+        var issues = new Mock<IIssueProvider>();
+        issues.Setup(i => i.GetIssueAsync(new IssueIdentifier("42"), It.IsAny<CancellationToken>()))
+              .ReturnsAsync(label is null ? MakeIssue("42") : MakeIssue("42", label));
+
+        await InvokeAsync(svc, [MakePr(1, "feature/auto-42-fix")], repo, issues,
+            MakeMap((1, PrMergeabilityStatus.Conflicted)));
+
+        issues.Verify(i => i.GetIssueAsync(new IssueIdentifier("42"), It.IsAny<CancellationToken>()), Times.Once);
+        issues.Verify(i => i.AddLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never, "an issue without a label a finished run leaves must not be re-queued");
+        issues.Verify(i => i.RemoveLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
     // ── Label-swap fails → swallowed, no crash ────────────────────────────────
 
     [Fact]

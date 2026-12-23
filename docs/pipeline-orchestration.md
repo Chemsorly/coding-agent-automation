@@ -277,11 +277,11 @@ The `ip → next` conflict-restart transition is automatic and does not require 
 
 ## Housekeeping
 
-`HousekeepingService` is a per-poll-cycle orchestrator that manages open agent PRs (branch `feature/auto-*`, whatever label the issue carries) and stale agent branches. It is enabled per template via `HousekeepingEnabled: true` on the `PipelineJobTemplate`. Two extracted collaborators handle the concrete work: `IssueReworkService` (conflict rework) and `StaleBranchCleaner` (stale branch deletion).
+`HousekeepingService` is a per-poll-cycle orchestrator that manages open agent PRs (branch `feature/auto-*` in the repository itself, whatever label the issue carries) and stale agent branches. A PR from a fork is never an agent PR, whatever its branch is called; one whose branch starts with `feature/auto-` gets no housekeeping at all. It is enabled per template via `HousekeepingEnabled: true` on the `PipelineJobTemplate`. Two extracted collaborators handle the concrete work: `IssueReworkService` (conflict rework) and `StaleBranchCleaner` (stale branch deletion).
 
 ### What it does each poll cycle
 
-1. **Conflict rework** — `IssueReworkService.TriggerConflictReworkAsync` handles every open agent PR that is merge-conflicted: extracts linked issues, swaps the issue's label back to `agent:next` so the pipeline dispatches a rework run. Skips issues already carrying an active label (`agent:next`, `agent:in-progress`, `agent:epic`, `agent:epic-review`, `agent:epic-approved`) or an abandonment label (`agent:wont-do`, `agent:cancelled`).
+1. **Conflict rework** — `IssueReworkService.TriggerConflictReworkAsync` handles every open agent PR that is merge-conflicted: extracts linked issues, swaps the issue's label back to `agent:next` so the pipeline dispatches a rework run. Skips issues already carrying an active label (`agent:next`, `agent:in-progress`, `agent:epic`, `agent:epic-review`, `agent:epic-approved`) or an abandonment label (`agent:wont-do`, `agent:cancelled`). Only an issue that carries `agent:done`, `agent:error` or `agent:needs-refinement`, the labels a finished run leaves, is re-queued: an issue without an agent label, or one in triage, stays as it is, even when the PR's text or a mention of the PR links it.
 
 2. **Automated branch updates** — For every open agent PR that is behind its base branch: triggers a server-side branch update (fire-and-forget). Respects the `effectiveConcurrencyLimit` (template-level `HousekeepingConcurrencyLimit` or global fallback) — at most N updates are in-flight per repository at any time. Draft PRs and branches with active runs are skipped.
 
