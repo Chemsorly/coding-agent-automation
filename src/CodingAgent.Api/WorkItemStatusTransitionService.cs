@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CodingAgent.AgentGateway;
 using CodingAgent.Infrastructure.Common;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Entities;
@@ -57,13 +58,15 @@ public sealed partial class WorkItemStatusTransitionService
     private readonly ILogger<WorkItemStatusTransitionService> _logger;
     private readonly IDbContextFactory<PipelineDbContext>? _dbFactory;
     private readonly IProviderFailureHandler? _providerFailures;
+    private readonly IActiveRunRegistry? _runs;
 
     public WorkItemStatusTransitionService(
         WorkItemTransitionService transitionService,
         IRunLifecycleManager runLifecycleManager,
         ILogger<WorkItemStatusTransitionService> logger,
         IDbContextFactory<PipelineDbContext>? dbFactory = null,
-        IProviderFailureHandler? providerFailures = null)
+        IProviderFailureHandler? providerFailures = null,
+        IActiveRunRegistry? runs = null)
     {
         ArgumentNullException.ThrowIfNull(transitionService);
         ArgumentNullException.ThrowIfNull(runLifecycleManager);
@@ -74,6 +77,7 @@ public sealed partial class WorkItemStatusTransitionService
         _logger = logger;
         _dbFactory = dbFactory;
         _providerFailures = providerFailures;
+        _runs = runs;
     }
 
     /// <summary>
@@ -247,6 +251,9 @@ public sealed partial class WorkItemStatusTransitionService
         bool awaitTelemetry,
         CancellationToken ct)
     {
+        if (request.Status is WorkItemStatus.Failed or WorkItemStatus.Cancelled)
+            ApplyReportToRun(id, request);
+
         if (request.Status == WorkItemStatus.Failed)
         {
             var failureReason = request.ErrorMessage ?? request.FailureReason ?? "Infrastructure failure";
@@ -287,6 +294,33 @@ public sealed partial class WorkItemStatusTransitionService
                 // The current implementation is safe, but reviewers should ensure any future changes
                 // to EmitTerminalStatusTelemetryAsync keep all awaits inside the try/catch.
                 _ = emitTask;
+        }
+    }
+
+    /// <summary>
+    /// Copies the agent's final report onto the active run, so the history row written next keeps the cost per phase, the
+    /// feedback and the pull request. The hub report with the same data arrives when the run is already gone.
+    /// </summary>
+    private void ApplyReportToRun(Guid id, WorkItemStatusRequest request)
+    {
+        // A report without phases (a cancelled run, or one that failed before any agent call) has nothing to keep, and its
+        // zero totals would overwrite the ones the run already has.
+        if (ResolvePayloadAndFailureReason(request).Payload is not { PhaseBreakdown.Count: > 0 } payload)
+            return;
+
+        try
+        {
+            if (_runs?.GetRun(new RunId(id.ToString())) is not { } run || run.IsConsolidation())
+                return;
+
+            // The label is decided by ResolveAllowedFinalLabelFromPayload, not by the report.
+            JobCompletionMapper.Apply(run, payload with { FinalLabel = run.FinalLabel });
+            _runs.ReplaceRun(run);
+        }
+        catch (Exception ex)
+        {
+            // The work item is already terminal, so a repeated report does not get here again: the run must end now.
+            _logger.LogWarning(ex, "Could not copy the agent's report to run {RunId}; the run ends without it", id);
         }
     }
 
