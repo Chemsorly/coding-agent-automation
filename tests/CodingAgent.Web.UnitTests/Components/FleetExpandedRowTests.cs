@@ -67,6 +67,46 @@ public class FleetExpandedRowTests : BunitContext
         ActivePullRequestUrl = "https://github.com/owner/repo/pull/3059",
     };
 
+    private static readonly string[] s_timeDetailLabels =
+        ["Registered", "Busy since", "Last job completed", "Disconnected", "Orphan restored"];
+
+    /// <summary>
+    /// Fleet shows seconds under one minute, unlike Runs and Work, at each of its six times (issue #4986).
+    /// </summary>
+    [Fact]
+    public void Fleet_TimesUnderOneMinute_ShowSeconds()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var cut = RenderFleetWithExpandedAgent(MakeAgent() with
+        {
+            LastHeartbeatAt = now.AddSeconds(-10),
+            RegisteredAt = now.AddSeconds(-20),
+            BusySince = now.AddSeconds(-20),
+            LastJobCompletedAt = now.AddSeconds(-20),
+            DisconnectedAt = now.AddSeconds(-20),
+            OrphanRestoredAt = now.AddSeconds(-20),
+        });
+
+        cut.Find(".monitoring-row-clickable td:last-child").TextContent.Should().MatchRegex(@"^\d+s ago$");
+        foreach (var label in s_timeDetailLabels)
+        {
+            cut.FindAll(".cockpit-detail-item")
+                .Single(el => el.QuerySelector(".k")?.TextContent.Trim() == label)
+                .QuerySelector(".v")!.TextContent.Should().MatchRegex(@"^\d+s ago$", "{0} is under one minute old", label);
+        }
+    }
+
+    [Fact]
+    public void Fleet_ActiveWorkCell_CutsTheIssueTitleAfter35Characters()
+    {
+        _mockAgents.Setup(c => c.GetAgentsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<AgentEntryDto> { MakeBusyAgent() with { ActiveIssueTitle = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" } });
+
+        var cut = Render<Fleet>();
+
+        cut.Find(".fleet-work-title").TextContent.Trim().Should().Be("— ABCDEFGHIJKLMNOPQRSTUVWXYZ012345678…");
+    }
+
     /// <summary>
     /// The "Active work" cell stays a table cell and holds its chips in an inner flex row, so a long issue
     /// title can't push the Run/PR chips out of the (formerly flex, overflow-hidden) cell.

@@ -2278,6 +2278,55 @@ public class RunPageComponentTests : BunitContext
         model.LatestQualityReport.Should().BeSameAs(second);
         model.QualityGateHistory.Should().Equal(first, second);
     }
+
+    // ── Issue #4986 — the texts of the shared helpers ─────────────────────────
+
+    [Fact]
+    public void Header_ShowsTheFirst12CharactersOfTheRunId()
+    {
+        var summary = MakeSummary(PipelineRunType.Implementation, PipelineStep.Completed);
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.Find(".cockpit-page-sub.mono").TextContent.Should().Be($"run {summary.RunId[..12]}…");
+    }
+
+    [Fact]
+    public void Duration_OfARunWithoutAnEndTime_IsTheTimeElapsedUntilNow()
+    {
+        var runId = Guid.NewGuid().ToString();
+        RegisterServices(MakeActiveSummary(runId)); // started 5 minutes ago
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+
+        cut.FindAll(".cockpit-detail-item")
+            .Single(el => el.QuerySelector(".k")?.TextContent.Trim() == "Duration")
+            .QuerySelector(".v")!.TextContent.Should().MatchRegex(@"^5m \d+s$");
+    }
+
+    [Fact]
+    public void Duration_OfARunThatEndedInThePast_IsTheTimeFromStartToEnd()
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(-3);
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "4986",
+            IssueTitle = "Past end time",
+            FinalStep = PipelineStep.Completed,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = start,
+            CompletedAtOffset = start.AddMinutes(65),
+        };
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.FindAll(".cockpit-detail-item")
+            .Single(el => el.QuerySelector(".k")?.TextContent.Trim() == "Duration")
+            .QuerySelector(".v")!.TextContent.Should().Be("1h 5m");
+    }
 }
 
 /// <summary>

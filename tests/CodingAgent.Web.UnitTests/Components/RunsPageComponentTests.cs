@@ -42,7 +42,8 @@ public class RunsPageComponentTests : BunitContext
         long totalTokens = 100,
         string initiatedBy = "manual",
         RunMode runMode = RunMode.New,
-        RunOutcome? outcome = null)
+        RunOutcome? outcome = null,
+        bool running = false)
     {
         var start = startedAt ?? DateTimeOffset.UtcNow.AddMinutes(-10);
         var end = completedAt ?? start.AddMinutes(5);
@@ -57,7 +58,7 @@ public class RunsPageComponentTests : BunitContext
             IssueUrl = issueUrl,
             PullRequestUrl = prUrl,
             StartedAtOffset = start,
-            CompletedAtOffset = end,
+            CompletedAtOffset = running ? null : end,
             TotalTokens = totalTokens,
             AgentId = "caa-agent-abc123",
             InitiatedBy = initiatedBy,
@@ -1124,5 +1125,49 @@ public class RunsPageComponentTests : BunitContext
             "the runs-title-cell is the Run column that carries the issue number and title");
         titleCell.HasAttribute("style").Should().BeFalse(
             "an inline max-width: 0 collapses the column on narrow screens and cannot be overridden by CSS (issue #4205)");
+    }
+
+    // ── Issue #4986 — the texts of the shared helpers ─────────────────────────
+
+    [Fact]
+    public void RunsTable_LongIssueTitle_IsCutAfter60Characters()
+    {
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1", issueTitle: new string('a', 60) + "b")));
+
+        var cut = Render<Runs>();
+
+        cut.FindAll("td.runs-title-cell span").Select(s => s.TextContent)
+            .Should().Contain(new string('a', 60) + "…");
+    }
+
+    [Fact]
+    public void RunsTable_Duration_ShowsElapsedTime_OrRunningWithoutAnEndTime()
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(-3);
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(
+                MakeSummary("r1", startedAt: start, completedAt: start.AddMinutes(65)),
+                MakeSummary("r2", startedAt: start.AddMinutes(-1), running: true)));
+
+        var cut = Render<Runs>();
+
+        // Newest first: the finished run, then the running one.
+        cut.FindAll("td.runs-title-cell + td").Select(td => td.TextContent.Trim())
+            .Should().Equal("1h 5m", "running");
+    }
+
+    [Fact]
+    public void RunsTable_When_UnderOneMinute_ShowsJustNow()
+    {
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1", startedAt: DateTimeOffset.UtcNow)));
+
+        var cut = Render<Runs>();
+
+        cut.Find(".monitoring-table tbody td[title]").TextContent.Trim().Should().Be("just now");
     }
 }

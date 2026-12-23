@@ -227,7 +227,7 @@
                                     <td class="mono">@row.Runs</td>
                                     <td class="mono">@(row.SuccessRate is { } rowSuccessRate ? $"{rowSuccessRate}%" : "—")</td>
                                     <td class="mono">@(row.RetryRate)%</td>
-                                    <td class="mono">@(row.MedianCycleSeconds is { } medianSeconds ? FormatSeconds(medianSeconds) : "—")</td>
+                                    <td class="mono">@(row.MedianCycleSeconds is { } medianSeconds ? FormatElapsed(TimeSpan.FromSeconds(medianSeconds)) : "—")</td>
                                     <td class="mono">@FormatRouteCost(row.Cost)</td>
                                     <td class="mono">@(row.LightTimeShare is { } lightShare ? $"{lightShare}% of agent time" : "—")</td>
                                 </tr>
@@ -460,7 +460,7 @@
             .Select(r => (r.CompletedAtOffset!.Value - r.StartedAtOffset).TotalSeconds)
             .Where(s => s > 0)
             .ToList();
-        return seconds.Count > 0 ? FormatSeconds(seconds.Average()) : "—";
+        return seconds.Count > 0 ? FormatElapsed(TimeSpan.FromSeconds(seconds.Average())) : "—";
     }
 
     // Per-gate failure ranking: flatten each run's gate outcomes, count runs + failures per gate.
@@ -519,14 +519,6 @@
             return "—";
         var text = cost.IsEstimate ? "≈ " + CostFormatter.FormatCost(average) : CostFormatter.FormatCost(average);
         return $"{text} · {cost.CostedRuns} of {cost.EligibleRuns} runs";
-    }
-
-    private static string FormatSeconds(double totalSeconds)
-    {
-        var d = TimeSpan.FromSeconds(totalSeconds);
-        if (d.TotalHours >= 1) return $"{(int)d.TotalHours}h {d.Minutes}m";
-        if (d.TotalMinutes >= 1) return $"{(int)d.TotalMinutes}m {d.Seconds}s";
-        return $"{(int)d.TotalSeconds}s";
     }
 
     public async ValueTask DisposeAsync()

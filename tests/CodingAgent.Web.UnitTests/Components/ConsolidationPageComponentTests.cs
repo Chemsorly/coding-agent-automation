@@ -586,6 +586,23 @@ public class ConsolidationPageComponentTests : BunitContext
         Assert.Contains("no job template matches the agent profile", message);
     }
 
+    [Fact]
+    public void TriggerFailure_NamesTheKindInTheStatusMessage()
+    {
+        RegisterServices(templates: [CreateTemplate()]);
+        // Anything but a refusal: the page words the message itself (issue #4986).
+        _mockConsolidationClient
+            .Setup(s => s.TriggerAsync(It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("boom"));
+
+        var cut = Render<Consolidation>();
+        cut.FindAll(".btn-trigger").First(b => b.TextContent.Contains("Brain Consolidation")).Click();
+
+        Assert.Equal(
+            "Brain Consolidation dispatch failed — check orchestrator logs for details.",
+            cut.Find(".consolidation-status-message").TextContent.Trim());
+    }
+
     // ═══ Refactoring Scan Pre-Flight Modal (Issue #1435) ═══
 
     [Fact]

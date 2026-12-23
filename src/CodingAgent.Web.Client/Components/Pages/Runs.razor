@@ -204,15 +204,15 @@
                                         {
                                             <span style="font-weight: 600; margin-right: 6px;">@(run.RunType == PipelineRunType.Review ? "PR " : "")#@run.IssueIdentifier</span>
                                         }
-                                        <span style="color: var(--text-muted);">@Truncate(run.IssueTitle, 60)</span>
+                                        <span style="color: var(--text-muted);">@TruncateUnicode(run.IssueTitle, 60)</span>
                                     }
                                 </td>
-                                <td>@Dur(run.StartedAtOffset, run.CompletedAtOffset)</td>
+                                <td>@(run.CompletedAtOffset is { } completedAt ? FormatElapsed(completedAt - run.StartedAtOffset) : "running")</td>
                                 @if (_anyRunHasUsage)
                                 {
                                     <td><UsageCost Usage="RunUsage.From(run)" CssClass="token-badge" /></td>
                                 }
-                                <td title="@run.StartedAtOffset.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">@Ago(run.StartedAtOffset)</td>
+                                <td title="@run.StartedAtOffset.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">@FormatTimeAgoCoarse(run.StartedAtOffset)</td>
                                 <td class="runs-links-cell" @onclick:stopPropagation="true">
                                     @if (!string.IsNullOrEmpty(run.IssueUrl))
                                     {
@@ -565,30 +565,6 @@
     // NavigationManager.NavigateTo with a bare relative path resolves against BaseUri (the app
     // root), not the current page URL — this is the correct Blazor behaviour.
     private void OpenRun(string runId) => Nav.NavigateTo($"runs/{runId}");
-
-    private static string Truncate(string? s, int n)
-    {
-        if (string.IsNullOrEmpty(s)) return "";
-        return s.Length > n ? s[..n] + "…" : s;
-    }
-
-    private static string Dur(DateTimeOffset start, DateTimeOffset? end)
-    {
-        if (end is null) return "running";
-        var d = end.Value - start;
-        if (d.TotalHours >= 1) return $"{(int)d.TotalHours}h {d.Minutes}m";
-        if (d.TotalMinutes >= 1) return $"{(int)d.TotalMinutes}m {d.Seconds}s";
-        return $"{Math.Max(0, (int)d.TotalSeconds)}s";
-    }
-
-    private static string Ago(DateTimeOffset t)
-    {
-        var d = DateTimeOffset.UtcNow - t;
-        if (d.TotalMinutes < 1) return "just now";
-        if (d.TotalMinutes < 60) return $"{(int)d.TotalMinutes}m ago";
-        if (d.TotalHours < 24) return $"{(int)d.TotalHours}h ago";
-        return $"{(int)d.TotalDays}d ago";
-    }
 
     public async ValueTask DisposeAsync()
     {

@@ -344,6 +344,19 @@ public class TriagePageComponentTests : BunitContext
     }
 
     [Fact]
+    public void EarlierAttempt_ShowsItsSummaryCutToAtMost160Characters()
+    {
+        var earlier = CauseFound() with { Summary = new string('s', 161) };
+        Returns(Detail(OperatorRecord(ShopProjectId, Attempt("wi-1", earlier), Attempt("wi-2", CauseFound()))));
+
+        var cut = RenderPage();
+
+        // The "…" counts towards the 160 characters (issue #4986).
+        cut.Find("[data-testid='triage-attempts'] .triage-text").TextContent
+            .Should().Be($"“{new string('s', 159)}…”");
+    }
+
+    [Fact]
     public void LongDraftBody_IsCollapsedUntilExpanded()
     {
         var longDraft = Draft("d1", "Fix") with { Body = new string('x', 900) };

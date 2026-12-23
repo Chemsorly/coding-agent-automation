@@ -46,13 +46,24 @@ public class InsightsPageComponentTests : BunitContext
         Feedback = feedback,
     };
 
-    private static PipelineRunSummary RouteRun(string profile, string model) => new()
+    private static PipelineRunSummary RouteRun(string profile, string model, int minutes = 5)
     {
-        RunId = Guid.NewGuid().ToString(), IssueIdentifier = "1", IssueTitle = "t",
-        FinalStep = PipelineStep.Completed, Outcome = RunOutcome.Succeeded,
-        StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5), CompletedAtOffset = DateTimeOffset.UtcNow,
-        InitiatedBy = "manual", AgentProfileName = profile, ModelName = model, AgentEffort = "auto",
-    };
+        var end = DateTimeOffset.UtcNow;
+        return new()
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "1",
+            IssueTitle = "t",
+            FinalStep = PipelineStep.Completed,
+            Outcome = RunOutcome.Succeeded,
+            StartedAtOffset = end.AddMinutes(-minutes),
+            CompletedAtOffset = end,
+            InitiatedBy = "manual",
+            AgentProfileName = profile,
+            ModelName = model,
+            AgentEffort = "auto",
+        };
+    }
 
     private static string? StatValue(IRenderedComponent<Insights> cut, string labelPrefix) =>
         cut.FindAll(".cockpit-stat")
@@ -539,5 +550,20 @@ public class InsightsPageComponentTests : BunitContext
 
         foreach (var row in rows)
             row.ClassList.Should().Contain("insights-route-low-sample", "each route has fewer than 10 runs");
+    }
+
+    [Fact]
+    public void CycleTimes_ShowTheAverageInTheTileAndTheMedianPerRoute()
+    {
+        Returns(
+            RouteRun("claude", "opus", minutes: 1),
+            RouteRun("claude", "opus", minutes: 2),
+            RouteRun("claude", "opus", minutes: 9));
+
+        var cut = Render<Insights>();
+
+        cut.Find("[data-testid='insights-avg-cycle']").TextContent.Trim().Should().Be("4m 0s");
+        // The fifth column of the Routes card is "Median cycle".
+        cut.Find("[data-testid='insights-route-row'] td:nth-child(5)").TextContent.Should().Be("2m 0s");
     }
 }

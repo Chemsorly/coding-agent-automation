@@ -1229,4 +1229,50 @@ public class WorkComponentTests : BunitContext
 
         cut.FindAll($"[data-testid='cancel-btn-{id}']").Should().BeEmpty();
     }
+
+    // ── Issue #4986 — the texts of the shared helpers ─────────────────────────
+
+    [Fact]
+    public void Times_UnderOneMinute_ShowJustNow_InBothTilesAndBothTables()
+    {
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid()) with { DispatchedAt = DateTimeOffset.UtcNow }]);
+        _mockLists
+            .Setup(l => l.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { CreatedAt = DateTimeOffset.UtcNow }]);
+
+        var cut = Render<Work>();
+
+        // The "In flight" and "Queued" tiles each end with the age of their oldest item.
+        var tiles = cut.FindAll(".cockpit-stat-strip .cockpit-stat");
+        tiles[0].TextContent.Trim().Should().EndWith(": just now");
+        tiles[1].TextContent.Trim().Should().EndWith(": just now");
+        // The sixth column is "Dispatched" in the in-flight table and "Age" in the queue table.
+        cut.FindAll(".monitoring-table tbody td:nth-child(6)").Select(td => td.TextContent.Trim())
+            .Should().Equal("just now", "just now");
+    }
+
+    [Fact]
+    public async Task IssueTitles_AreCutAfter60Characters_InAllThreeTables()
+    {
+        var inFlight = new string('a', 60);
+        var queued = new string('b', 60);
+        var backlog = new string('c', 60);
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), issueTitle: inFlight + "x")]);
+        _mockLists
+            .Setup(l => l.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { IssueTitle = queued + "x" }]);
+        SetupBacklogProvider([new IssueSummary { Identifier = "10", Title = backlog + "x", Labels = [], Description = "", Url = null }]);
+
+        var cut = Render<Work>();
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+
+        var spans = cut.FindAll(".monitoring-table tbody td span").Select(s => s.TextContent).ToList();
+        spans.Should().Contain(inFlight + "…");
+        spans.Should().Contain(queued + "…");
+        spans.Should().Contain(backlog + "…");
+    }
 }
