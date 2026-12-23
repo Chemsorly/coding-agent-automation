@@ -1,0 +1,209 @@
+# helm unittest suite for the affinity of the four control-plane Deployments.
+# Run with: helm unittest helm/coding-agent-automation
+#
+# Covers, for web, api, jobController and scheduler:
+#   1. Several replicas prefer different nodes (soft anti-affinity on the Deployment's own pods) by default.
+#   2. One replica gets no affinity.
+#   3. <component>.affinity replaces the default.
+# The agent pods' affinity (jobTemplates[].affinity) is in job_templates_test.yaml.
+
+suite: control-plane affinity
+
+templates:
+  - templates/web-deployment.yaml
+  - templates/api-deployment.yaml
+  - templates/jobcontroller-deployment.yaml
+  - templates/scheduler-deployment.yaml
+
+release:
+  name: caa
+
+set:
+  database.host: "pg-host"
+  database.auth.existingSecret: "my-secret"
+  secrets.agentApiKey: "test-key"
+  signalr.redis.connectionString: "redis:6379"
+
+tests:
+
+  # ── 1. Default with several replicas ─────────────────────────────────────
+
+  - it: web replicas prefer different nodes by default
+    template: templates/web-deployment.yaml
+    set:
+      web.replicas: 2
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity
+          value:
+            podAntiAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  podAffinityTerm:
+                    labelSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: coding-agent-automation
+                        app.kubernetes.io/instance: caa
+                        app.kubernetes.io/component: web
+                    topologyKey: kubernetes.io/hostname
+
+  - it: api replicas prefer different nodes by default
+    template: templates/api-deployment.yaml
+    set:
+      api.replicas: 2
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity
+          value:
+            podAntiAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  podAffinityTerm:
+                    labelSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: coding-agent-automation
+                        app.kubernetes.io/instance: caa
+                        app.kubernetes.io/component: api
+                    topologyKey: kubernetes.io/hostname
+
+  - it: jobController replicas prefer different nodes by default
+    template: templates/jobcontroller-deployment.yaml
+    set:
+      jobController.replicas: 2
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity
+          value:
+            podAntiAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  podAffinityTerm:
+                    labelSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: coding-agent-automation
+                        app.kubernetes.io/instance: caa
+                        app.kubernetes.io/component: jobcontroller
+                    topologyKey: kubernetes.io/hostname
+
+  - it: scheduler replicas prefer different nodes by default
+    template: templates/scheduler-deployment.yaml
+    set:
+      scheduler.replicas: 2
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity
+          value:
+            podAntiAffinity:
+              preferredDuringSchedulingIgnoredDuringExecution:
+                - weight: 100
+                  podAffinityTerm:
+                    labelSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: coding-agent-automation
+                        app.kubernetes.io/instance: caa
+                        app.kubernetes.io/component: scheduler
+                    topologyKey: kubernetes.io/hostname
+
+  # ── 2. One replica ───────────────────────────────────────────────────────
+
+  - it: a single web replica gets no affinity
+    template: templates/web-deployment.yaml
+    set:
+      web.replicas: 1
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity
+
+  - it: a single api replica gets no affinity
+    template: templates/api-deployment.yaml
+    set:
+      api.replicas: 1
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity
+
+  - it: a single jobController replica gets no affinity
+    template: templates/jobcontroller-deployment.yaml
+    set:
+      jobController.replicas: 1
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity
+
+  - it: a single scheduler replica gets no affinity
+    template: templates/scheduler-deployment.yaml
+    set:
+      scheduler.replicas: 1
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity
+
+  # ── 3. Override ──────────────────────────────────────────────────────────
+
+  - it: web.affinity replaces the default
+    template: templates/web-deployment.yaml
+    set:
+      web.replicas: 2
+      web.affinity: &zoneAffinity
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: topology.kubernetes.io/zone
+                    operator: In
+                    values: ["zone-a"]
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity
+          value: *zoneAffinity
+
+  - it: api.affinity replaces the default
+    template: templates/api-deployment.yaml
+    set:
+      api.replicas: 2
+      api.affinity: &zoneAffinity
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: topology.kubernetes.io/zone
+                    operator: In
+                    values: ["zone-a"]
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity
+          value: *zoneAffinity
+
+  - it: jobController.affinity replaces the default
+    template: templates/jobcontroller-deployment.yaml
+    set:
+      jobController.replicas: 2
+      jobController.affinity: &zoneAffinity
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: topology.kubernetes.io/zone
+                    operator: In
+                    values: ["zone-a"]
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity
+          value: *zoneAffinity
+
+  - it: scheduler.affinity replaces the default
+    template: templates/scheduler-deployment.yaml
+    set:
+      scheduler.replicas: 2
+      scheduler.affinity: &zoneAffinity
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: topology.kubernetes.io/zone
+                    operator: In
+                    values: ["zone-a"]
+    asserts:
+      - equal:
+          path: spec.template.spec.affinity
+          value: *zoneAffinity
