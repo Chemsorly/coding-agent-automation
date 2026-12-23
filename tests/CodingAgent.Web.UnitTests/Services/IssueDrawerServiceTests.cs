@@ -482,7 +482,9 @@ public class IssueDrawerServiceTests
             .ReturnsAsync(new PagedResult<IssueSummary>
             {
                 Items = issueIds.Select(id => MakeIssue(id)).ToList(),
-                HasMore = false, Page = 1, PageSize = 15
+                HasMore = false,
+                Page = 1,
+                PageSize = 15
             });
 
     private void SetupBlockedIssue(string templateId, string issueId) =>

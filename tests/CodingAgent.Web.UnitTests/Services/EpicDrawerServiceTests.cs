@@ -62,7 +62,9 @@ public class EpicDrawerServiceTests
             .ReturnsAsync(new PagedResult<IssueSummary>
             {
                 Items = new List<IssueSummary> { MakeEpic("100", "agent:epic"), MakeEpic("101", "agent:epic-approved") },
-                HasMore = true, Page = 1, PageSize = 8,
+                HasMore = true,
+                Page = 1,
+                PageSize = 8,
             });
 
         var error = await _service.LoadEpicDrawerIssuesAsync(template, 1);
@@ -229,7 +231,9 @@ public class EpicDrawerServiceTests
             .ReturnsAsync(new PagedResult<IssueSummary>
             {
                 Items = epicIds.Select(id => MakeEpic(id)).ToList(),
-                HasMore = false, Page = 1, PageSize = 8
+                HasMore = false,
+                Page = 1,
+                PageSize = 8
             });
 
     /// <summary>Makes the API return <paramref name="items"/> as the template's epics.</summary>
@@ -238,6 +242,8 @@ public class EpicDrawerServiceTests
             .ReturnsAsync(new PagedResult<IssueSummary>
             {
                 Items = (items ?? Enumerable.Empty<IssueSummary>()).ToList(),
-                HasMore = false, Page = 1, PageSize = 8
+                HasMore = false,
+                Page = 1,
+                PageSize = 8
             });
 }

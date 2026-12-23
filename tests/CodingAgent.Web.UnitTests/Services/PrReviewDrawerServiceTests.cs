@@ -241,7 +241,9 @@ public class PrReviewDrawerServiceTests
             .ReturnsAsync(new PagedResult<PullRequestSummary>
             {
                 Items = numbers.Select(n => MakePr(n)).ToList(),
-                HasMore = false, Page = 1, PageSize = 15
+                HasMore = false,
+                Page = 1,
+                PageSize = 15
             });
 
     /// <summary>Makes the API return <paramref name="items"/> as the template's pull requests.</summary>
@@ -250,6 +252,8 @@ public class PrReviewDrawerServiceTests
             .ReturnsAsync(new PagedResult<PullRequestSummary>
             {
                 Items = (items ?? Enumerable.Empty<PullRequestSummary>()).ToList(),
-                HasMore = hasMore, Page = 1, PageSize = 15
+                HasMore = hasMore,
+                Page = 1,
+                PageSize = 15
             });
 }
