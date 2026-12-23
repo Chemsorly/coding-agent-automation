@@ -199,19 +199,21 @@ public abstract class HeadlessE2ETestBase : IAsyncLifetime
     /// </summary>
     protected async Task<DistributionResult> DistributeDirectlyAsync(
         string issueIdentifier,
-        string agentSelector = "kiro,dotnet")
+        string agentSelector = "kiro,dotnet",
+        string initiatedBy = "e2e-test",
+        string issueProviderConfigId = "issue-e2e")
     {
         var distributor = Fixture.ApiServices.GetRequiredService<IWorkDistributor>();
         var request = new JobDistributionRequest
         {
             IssueIdentifier = issueIdentifier,
-            IssueProviderConfigId = "issue-e2e",
+            IssueProviderConfigId = issueProviderConfigId,
             RepoProviderConfigId = "repo-e2e",
             AgentSelector = agentSelector,
             TimeoutSeconds = 3600,
             TaskType = WorkItemTaskType.Implementation,
             ProjectId = Guid.Parse(WellKnownIds.DefaultProjectId),
-            InitiatedBy = "e2e-test"
+            InitiatedBy = initiatedBy
         };
         return await distributor.DistributeAsync(request, CancellationToken.None);
     }
