@@ -35,13 +35,6 @@ public interface IPullRequestProvider : IAsyncDisposable
             $"{GetType().Name} does not support UpdatePullRequestAsync.");
 
     /// <summary>
-    /// Fetches the current body of a pull request. Returns null if unsupported.
-    /// Used to avoid stale-state overwrites when appending to PR bodies.
-    /// </summary>
-    Task<string?> GetPullRequestBodyAsync(int prNumber, CancellationToken ct)
-        => Task.FromResult<string?>(null);
-
-    /// <summary>
     /// The files this pull request changes, read from the provider, never from a local repository.
     /// Null when unsupported. Throws when the provider call fails.
     /// </summary>

@@ -197,6 +197,11 @@ public sealed class RealWorkerFeedbackTests : HeadlessE2ETestBase
     public async Task WhenAgentGivesIssueFeedback_ShouldPostOnceCompleteOutboxAndLinkFromPullRequest()
     {
         const string issueId = "6601";
+        Fixture.RepositoryProvider.PullRequests.Add(new PullRequestSummary
+        {
+            Number = 1, Identifier = "1", Title = "T", Description = "## Summary\n\nCloses #6601", Labels = [],
+            BranchName = "feature/auto-6601-x", TargetBranch = "main", Url = "https://github.com/e2e-org/e2e-repo/pull/1", IsDraft = false
+        });
 
         var workItemId = await RunWorkerWithFeedbackAsync(issueId, "real-feedback-issue-template", FeedbackWithIssueLine);
 
@@ -223,6 +228,7 @@ public sealed class RealWorkerFeedbackTests : HeadlessE2ETestBase
         Fixture.RepositoryProvider.PullRequestBodies.Should().ContainKey(1,
             "the hub appends the feedback link to the body of the PR the run created");
         var pullRequestBody = Fixture.RepositoryProvider.PullRequestBodies[1];
+        pullRequestBody.Should().StartWith("## Summary\n\nCloses #6601", "the link is added to the description, it does not replace it");
         pullRequestBody.Should().Contain("## Agent Feedback");
         pullRequestBody.Should().Contain($"https://github.com/test/repo/issues/{issueId}#issuecomment-");
     }
