@@ -201,9 +201,9 @@ public sealed class LoopControlTests : E2ETestBase
             var nameInput = Page.Locator("div.provider-form input[type='text']").First;
             await nameInput.FillAsync("Added While Running");
 
-            // Wait 3 seconds — the page re-renders on AutoRefresh every 3s while HasLiveValues=true
-            // (loop active + form open). The typed name must survive the re-render.
-            await Page.WaitForTimeoutAsync(3_000);
+            // The page reads the loop status every 5 s and renders again. The typed name must survive that.
+            await Page.WaitForResponseAsync(r => r.Url.EndsWith("/api/ui/loop/status", StringComparison.Ordinal), new() { Timeout = 15_000 });
+            await Page.WaitForSettledAsync();
             var nameValue = await nameInput.InputValueAsync();
             Assert.Equal("Added While Running", nameValue);
 
