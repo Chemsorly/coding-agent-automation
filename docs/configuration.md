@@ -42,7 +42,7 @@ Settings are listed by their page: General to Prompts are under Settings → Pip
 
 | Setting | Default | Range | Project | Description |
 |---------|---------|-------|---------|-------------|
-| `maxRetries` | 3 | 0–10 | ✓ | Max retry attempts when quality gates fail |
+| `maxRetries` | 3 | 0–10 | ✓ | Max retry attempts when quality gates fail. The retries end earlier when the fix agent changed nothing twice in a row |
 | `agentTimeout` | 00:30:00 | 1 min–1 day | ✓ | Limit for each agent call, in every run type including decomposition. Also the job deadline: Kubernetes stops the job after this value plus 60 seconds. The minimum is the reconciliation canary minimum |
 | `maxInfrastructureRetries` | 5 | 0–10 | ✓ | Max retries for transient infrastructure failures; they don't consume the quality gate retry budget |
 | `housekeepingConcurrencyLimit` | 1 | 1–20 | | Max PRs per repository in the "update triggered, CI running" state. A template can override it (see [Housekeeping](#housekeeping)) |
