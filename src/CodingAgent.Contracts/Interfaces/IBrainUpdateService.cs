@@ -30,9 +30,33 @@ public interface IBrainUpdateService
     Task<IReadOnlyList<string>> ListTrackedFilesAsync(string brainPath, CancellationToken ct);
     string? ReadFileAtCommit(string brainPath, string commitSha, string relativePath);
     string? ReadFileAtHead(string brainPath, string relativePath);
-    IReadOnlyList<BrainPathChange> GetWorkingTreeChanges(string brainPath);
     string GetReviewPatch(string brainPath);
     IReadOnlyList<BrainCommitInfo> GetSkillCommitsSinceLastReview(string brainPath);
+
+    // ── Review base commit ───────────────────────────────────────────────────
+    // A brain consolidation records the commit its agent starts from and validates and commits against that commit, not
+    // against HEAD, the index or the branch: the agent can commit, move them and stage files in its clone.
+
+    /// <summary>Returns the commit checked out in the brain workspace. Throws when there is none.</summary>
+    string GetHeadCommitSha(string brainPath);
+
+    /// <summary>
+    /// Returns every change of the working tree against <paramref name="baseCommitSha"/>: modified, deleted and new files,
+    /// ignored files left out. Reads neither HEAD nor the index, and always the workspace directory itself. Throws when a
+    /// changed path outside <c>.agent/</c> is not a regular file, such as a symbolic link.
+    /// </summary>
+    IReadOnlyList<BrainPathChange> GetWorkingTreeChanges(string brainPath, string baseCommitSha);
+
+    /// <summary>Returns every file of the commit with its content, keyed by path (/ separators).</summary>
+    IReadOnlyDictionary<string, string?> ReadFilesAtCommit(string brainPath, string commitSha);
+
+    /// <summary>
+    /// Points <paramref name="branch"/> at <paramref name="baseCommitSha"/>, checks the branch out and resets the index to
+    /// the commit, keeping the working tree as it is. The next commit of the working tree then has that commit as its only
+    /// parent and holds the changes <see cref="GetWorkingTreeChanges(string, string)"/> returns. Throws when a working tree
+    /// other than the workspace stays configured.
+    /// </summary>
+    void ResetBranchToCommit(string brainPath, string branch, string baseCommitSha);
 
     /// <summary>Ensures a .gitignore entry exists in the given content. Pure string manipulation.</summary>
     static string EnsureGitignoreEntry(string gitignoreContent, string entry)
