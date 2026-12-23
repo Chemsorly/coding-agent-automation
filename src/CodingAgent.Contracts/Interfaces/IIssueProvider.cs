@@ -109,6 +109,14 @@ public interface IIssueProvider : IAsyncDisposable
         => Task.FromResult(false);
 
     /// <summary>
+    /// Whether <paramref name="issueUrl"/> is the web URL of an issue in this provider's tracker. Only asked for
+    /// providers whose issue URLs cannot be derived from their settings. Returns false by default so existing
+    /// implementations don't break.
+    /// </summary>
+    Task<bool> OwnsIssueUrlAsync(string issueUrl, CancellationToken ct)
+        => Task.FromResult(false);
+
+    /// <summary>
     /// Returns the issue's native parent issue (on GitHub: the issue this one is a sub-issue of), or null when
     /// the issue has no parent or the platform has no native parent for issues. The parent may live in another
     /// repository. Returns null by default so existing implementations don't break.

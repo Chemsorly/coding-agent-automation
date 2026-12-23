@@ -300,6 +300,32 @@ public class DependencyParserTests
             .Which.Url.Should().Be("https://gitlab.com/group/project/-/issues/7");
     }
 
+    [Theory]
+    [InlineData("https://gitlab.com/org/proj/-/work_items/7")]
+    [InlineData("https://gitlab.com/group/subgroup/project/-/work_items/7")]
+    public void Parse_GitLabWorkItemUrl_ReturnsUrlRef(string url)
+    {
+        // gitlab.com returns the /-/work_items/ form as an issue's web_url
+        var body = $"Depends on {url}";
+
+        var result = DependencyParser.Parse(body);
+
+        result.Should().ContainSingle()
+            .Which.Should().BeOfType<UrlRef>()
+            .Which.Url.Should().Be(url);
+    }
+
+    [Fact]
+    public void Parse_GitLabGroupWorkItemUrl_Ignored()
+    {
+        // Group-level work items (epics) belong to no project, so no tracker can own them
+        var body = "Depends on https://gitlab.com/groups/acme/-/work_items/12";
+
+        var result = DependencyParser.Parse(body);
+
+        result.Should().BeEmpty();
+    }
+
     // TODO: Add a test asserting that a single-segment GitLab URL
     // (https://gitlab.com/group/-/issues/7) returns an empty result.
     // The regex [^/\s]+(?:/[^/\s]+)+ requires at least two path segments, so a
