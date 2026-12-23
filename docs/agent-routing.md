@@ -155,11 +155,11 @@ dispatch tries again; the resolution does not fall through to the next level, an
 | The route names a profile that was deleted | "… names agent profile '…', which does not exist" |
 | The profile's job template has no tool, or is not in the Helm values | the template and the profile |
 | The route's credential is paused | "Kiro paused — quota used up, since … (until …)" |
-| An agent limit is reached | the limit and how many agents run |
+| An agent limit is reached | "All agents busy" |
 | No Kiro credential PVC is free | "No Kiro credential is free" |
 | The tracker cannot be read, so the label that queued the work is not confirmed (see [Pipeline Orchestration — Dispatch Priority](pipeline-orchestration.md#dispatch-priority)) | "The tracker cannot be read, so the queue label is not confirmed — tried again about once a minute" |
 
-The Work page shows the reason in its Waiting column and counts the waiting items per reason. The issue, PR and epic
+The Work page shows the reason in its Waiting column and counts the items that wait for an operator, per reason. The issue, PR and epic
 drawers, the run page's re-dispatch, the operator triage and the consolidation trigger queue the work and say why it
 waits when its route cannot run now. A wait for an agent limit, a Kiro credential PVC or the tracker shows only on the
 Work page.

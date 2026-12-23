@@ -435,7 +435,7 @@ internal sealed class DispatchWorkItemService
 
         // Spec 056 D15: the limit holds are recorded on the item like every other hold (inside the lock: one write per
         // held start, N13).
-        var text = AgentStartTexts.WorkItemHold(decision, JobTemplateStore.NormalizeLabels(route.TemplateKey!));
+        const string text = HoldTexts.AgentsBusy;
         await WorkItemHolds.SetAsync(db, id, decision.Reason!, text, DateTimeOffset.UtcNow, ct);
         SetHoldAttributes(decision.Reason!, text);
         return TypedResults.Ok(new DispatchPendingResponse(false, decision.Reason!, text, route.TemplateKey, route.Credential, route.FallbackCredential));
