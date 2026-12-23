@@ -86,7 +86,7 @@ public sealed class AgentMonitoringUiTests : E2ETestBase
         // Select template and dispatch
         await codingPage.SelectTemplateAsync("UI Monitor Template");
         await codingPage.ClickBrowseIssuesAsync();
-        await Page.WaitForTimeoutAsync(2000);
+        await Page.WaitForSettledAsync();
 
         // Click the first issue row to select it, then dispatch from the detail panel.
         var issueRow = Page.Locator("[data-testid^='issue-row-']").First;
@@ -97,7 +97,7 @@ public sealed class AgentMonitoringUiTests : E2ETestBase
         await Assertions.Expect(dispatchBtn).ToBeVisibleAsync(new() { Timeout = 10_000 });
 
         await dispatchBtn.ClickAsync();
-        await Page.WaitForTimeoutAsync(2000);
+        await Page.WaitForSettledAsync();
 
         // Agent receives job
         var job = await agent.JobAssigned.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -139,7 +139,7 @@ public sealed class AgentMonitoringUiTests : E2ETestBase
         await codingPage.NavigateAsync();
         await codingPage.SelectTemplateAsync("UI Monitor Template");
         await codingPage.ClickBrowseIssuesAsync();
-        await Page.WaitForTimeoutAsync(2000);
+        await Page.WaitForSettledAsync();
 
         // Click the first issue row to select it, then dispatch from the detail panel.
         var issueRow = Page.Locator("[data-testid^='issue-row-']").First;
@@ -151,7 +151,7 @@ public sealed class AgentMonitoringUiTests : E2ETestBase
         await Assertions.Expect(dispatchBtn).ToBeVisibleAsync(new() { Timeout = 10_000 });
 
         await dispatchBtn.ClickAsync();
-        await Page.WaitForTimeoutAsync(2000);
+        await Page.WaitForSettledAsync();
 
         // Agent completes the job
         var job = await agent.JobAssigned.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -165,7 +165,7 @@ public sealed class AgentMonitoringUiTests : E2ETestBase
         // Navigate to the Runs history page and confirm the completed run is listed.
         await Page.GotoCockpitPageAsync($"{BaseUrl}/runs");
         await Page.WaitForSelectorAsync("h1", new() { Timeout = 15_000 });
-        await Page.WaitForTimeoutAsync(2000);
+        await Page.WaitForSettledAsync();
 
         var bodyText = await Page.TextContentAsync("body");
         Assert.True(
@@ -189,7 +189,7 @@ public sealed class AgentMonitoringUiTests : E2ETestBase
         await codingPage.NavigateAsync();
         await codingPage.SelectTemplateAsync("UI Monitor Template");
         await codingPage.ClickBrowseIssuesAsync();
-        await Page.WaitForTimeoutAsync(2000);
+        await Page.WaitForSettledAsync();
 
         // Click the first issue row to select it, then dispatch from the detail panel.
         var issueRow = Page.Locator("[data-testid^='issue-row-']").First;

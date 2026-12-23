@@ -155,11 +155,11 @@ dispatch tries again; the resolution does not fall through to the next level, an
 | The route names a profile that was deleted | "… names agent profile '…', which does not exist" |
 | The profile's job template has no tool, or is not in the Helm values | the template and the profile |
 | The route's credential is paused | "Kiro paused — quota used up, since … (until …)" |
-| An agent limit is reached | the limit and how many agents run |
+| An agent limit is reached | "All agents busy" |
 | No Kiro credential PVC is free | "No Kiro credential is free" |
 | The tracker cannot be read, so the label that queued the work is not confirmed (see [Pipeline Orchestration — Dispatch Priority](pipeline-orchestration.md#dispatch-priority)) | "The tracker cannot be read, so the queue label is not confirmed — tried again about once a minute" |
 
-The Work page shows the reason in its Waiting column and counts the waiting items per reason. The issue, PR and epic
+The Work page shows the reason in its Waiting column and counts the items that wait for an operator, per reason. The issue, PR and epic
 drawers, the run page's re-dispatch, the operator triage and the consolidation trigger queue the work and say why it
 waits when its route cannot run now. A wait for an agent limit, a Kiro credential PVC or the tracker shows only on the
 Work page.
@@ -216,8 +216,9 @@ Global notification destinations get `credential.paused` when a credential chang
 
 After every agent call, Claude Code reports how much of the subscription's 5-hour and 7-day windows is used. The API
 keeps the last reading per window and pauses the Claude subscription as soon as a reading reaches its threshold, until
-that window resets. Unlike a used-up quota, the run that reached it carries on and finishes; only new work waits. That
-leaves room for the runs still going and for using the subscription by hand.
+that window resets. The newest reading counts, also when it is lower, so a subscription reset taken before the window
+ends shows up with the next agent call. Unlike a used-up quota, the run that reached it carries on and finishes; only
+new work waits. That leaves room for the runs still going and for using the subscription by hand.
 
 | Window | Default | Why |
 |---|---|---|
@@ -228,7 +229,9 @@ Admins set the thresholds in Settings → Agents → Credentials (0 switches one
 window closest to its threshold; hover or click shows every window and the time of the last reading. Saving applies the new thresholds to the last readings at once: a `usage_threshold` pause they no longer
 justify ends, and a window now over its threshold pauses. Claude Code reports a reading with each model request, so a
 long agent call that crosses a threshold is seen while it runs. Resuming the credential while a window is over its threshold lets that window through until it resets, so the
-resume sticks; the threshold applies again from the next window. Pipeline runs, consolidation runs and chats all
+resume sticks; the threshold applies again from the next window, or as soon as a reading shows that the window was
+reset early (usage fell by at least 10 points). An early reset does not end a pause already in place; resume the
+credential by hand. Pipeline runs, consolidation runs and chats all
 report; a reading arrives only while Claude work runs, so use of the subscription by hand in between shows up with the
 next agent call. The thresholds are part of the config export; a bundle without them leaves the defaults.
 
