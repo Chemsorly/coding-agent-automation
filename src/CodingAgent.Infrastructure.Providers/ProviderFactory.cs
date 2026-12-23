@@ -17,7 +17,7 @@ public class ProviderFactory : IProviderFactory
     private readonly Dictionary<string, Func<ProviderConfig, IIssueProvider>> _issueFactories = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Func<ProviderConfig, IRepositoryProvider>> _repoFactories = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Func<ProviderConfig, TimeSpan, IPipelineProvider>> _pipelineFactories = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, GitHubAppAuthService> _authServiceCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(string ClientId, long InstallationId, string ApiUrl, string PrivateKeyBase64), GitHubAppAuthService> _authServiceCache = new();
     private readonly IPipelineConfigStore _pipelineConfigStore;
 
     public ProviderFactory(IPipelineConfigStore pipelineConfigStore)
@@ -180,9 +180,10 @@ public class ProviderFactory : IProviderFactory
 
     /// <summary>
     /// Returns a cached <see cref="GitHubAppAuthService"/> for the given config's
-    /// clientId + installationId composite key, creating one if it doesn't exist yet.
+    /// client ID, installation ID, API URL and private key, creating one if it doesn't exist yet.
     /// This ensures multiple providers sharing the same GitHub App installation
     /// reuse a single auth service with a single token cache.
+    /// An edited connection gets a new service, so a replaced key is used at once.
     /// </summary>
     internal GitHubAppAuthService GetOrCreateAuthService(ProviderConfig config)
     {
@@ -191,7 +192,11 @@ public class ProviderFactory : IProviderFactory
                 $"Provider '{config.DisplayName}' (type: {config.ProviderType}) has invalid installationId: '{config.Settings[ProviderSettingKeys.InstallationId]}'. Expected a numeric value.",
                 nameof(config));
 
-        var cacheKey = $"{config.Settings[ProviderSettingKeys.ClientId]}:{installationId}";
+        var cacheKey = (
+            config.Settings[ProviderSettingKeys.ClientId],
+            installationId,
+            config.Settings[ProviderSettingKeys.ApiUrl],
+            config.Settings[ProviderSettingKeys.PrivateKeyBase64]);
 
         return _authServiceCache.GetOrAdd(cacheKey, _ => new GitHubAppAuthService(
             config.Settings[ProviderSettingKeys.ClientId],

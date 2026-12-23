@@ -100,7 +100,7 @@ public sealed class LocalConsolidationExecutor : IConsolidationExecutor
         using var activity = PipelineTelemetry.ActivitySource.StartActivity(
             "ExecuteConsolidation",
             ActivityKind.Consumer,
-            PipelineTelemetry.ExtractTraceContext(job.TraceContext));
+            PipelineTelemetry.ResolveRunParent(job.TraceContext));
         activity?.SetTag("pipeline.run_id", job.JobId);
         activity?.SetTag("pipeline.consolidation_type", job.Type.ToString());
 

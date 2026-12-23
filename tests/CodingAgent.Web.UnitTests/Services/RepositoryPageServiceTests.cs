@@ -446,7 +446,7 @@ public class RepositoryPageServiceTests
         var (success, _, message) = await svc.SaveRoutesAsync(rows);
 
         success.Should().BeTrue();
-        message.Should().Contain("work created from now on");
+        message.Should().Be("Agent routing saved. It applies at the next dispatch; running work keeps its route.");
         sent!.AgentRoutes.Should().BeEquivalentTo(new Dictionary<WorkItemTaskType, AgentRoute>
         {
             [WorkItemTaskType.Decomposition] = new("p-claude", "claude-opus-5-5", "auto"),
@@ -873,6 +873,28 @@ public class RepositoryPageServiceTests
         Assert.True(svc.Template.Enabled);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SaveBehaviourAsync_StoresTheTriageSwitch(bool enabled)
+    {
+        // The stored value is the opposite, so keeping it fails in both cases.
+        var template = DefaultTemplate with { TriageEnabled = !enabled };
+        SetupPage(template);
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+        _settings.Setup(s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var form = RepositoryPageService.BehaviourFormModel.FromTemplate(template);
+        form.TriageEnabled = enabled;
+
+        var (success, error, _) = await svc.SaveBehaviourAsync(form);
+
+        Assert.True(success, error);
+        Assert.Equal(enabled, svc.Template!.TriageEnabled);
+    }
+
     [Fact]
     public async Task SaveBehaviourAsync_EmptyName_ReturnsError()
     {
@@ -989,6 +1011,14 @@ public class RepositoryPageServiceTests
         Assert.Single(form.SetupSteps!);
         Assert.Single(form.Secrets!);
         Assert.Single(form.BlacklistedPaths!);
+    }
+
+    [Fact]
+    public void BehaviourFormModel_FromTemplate_CopiesTheTriageSwitch()
+    {
+        var form = RepositoryPageService.BehaviourFormModel.FromTemplate(DefaultTemplate with { TriageEnabled = true });
+
+        Assert.True(form.TriageEnabled);
     }
 
     // ── BindingFormModel.FromTemplate ─────────────────────────────────────
