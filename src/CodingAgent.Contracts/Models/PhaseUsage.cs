@@ -17,6 +17,12 @@ public sealed record PhaseUsage(
     string? Provider = null,
     string? Model = null)
 {
+    /// <summary>
+    /// Ends the breakdown key of a phase's calls that were paid another way than the phase's first calls: those after the
+    /// run switched in place between the Claude subscription and the API key (spec 061).
+    /// </summary>
+    public const string FallbackKeySuffix = "_fallback";
+
     /// <summary>Input tokens (excluding cache reads and writes) consumed in this phase.</summary>
     public long InputTokens { get; init; }
 
