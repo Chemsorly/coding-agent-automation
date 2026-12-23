@@ -1,4 +1,3 @@
-using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 
 namespace CodingAgent.Kubernetes;
