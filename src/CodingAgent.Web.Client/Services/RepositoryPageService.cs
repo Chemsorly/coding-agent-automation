@@ -297,6 +297,7 @@ public class RepositoryPageService : DrawerStateAccessorBase
             ImplementationEnabled = form.ImplementationEnabled,
             ReviewEnabled = form.ReviewEnabled,
             DecompositionEnabled = form.DecompositionEnabled,
+            TriageEnabled = form.TriageEnabled,
             HousekeepingEnabled = form.HousekeepingEnabled,
             HousekeepingConcurrencyLimit = form.HousekeepingConcurrencyLimit,
             HousekeepingBranchCleanupEnabled = form.HousekeepingBranchCleanupEnabled,
@@ -459,6 +460,7 @@ public class RepositoryPageService : DrawerStateAccessorBase
         public bool ImplementationEnabled { get; set; } = true;
         public bool ReviewEnabled { get; set; } = true;
         public bool DecompositionEnabled { get; set; }
+        public bool TriageEnabled { get; set; }
         public bool HousekeepingEnabled { get; set; }
         public int? HousekeepingConcurrencyLimit { get; set; }
         public bool HousekeepingBranchCleanupEnabled { get; set; }
@@ -473,6 +475,7 @@ public class RepositoryPageService : DrawerStateAccessorBase
             ImplementationEnabled = t.ImplementationEnabled,
             ReviewEnabled = t.ReviewEnabled,
             DecompositionEnabled = t.DecompositionEnabled,
+            TriageEnabled = t.TriageEnabled,
             HousekeepingEnabled = t.HousekeepingEnabled,
             HousekeepingConcurrencyLimit = t.HousekeepingConcurrencyLimit,
             HousekeepingBranchCleanupEnabled = t.HousekeepingBranchCleanupEnabled,
