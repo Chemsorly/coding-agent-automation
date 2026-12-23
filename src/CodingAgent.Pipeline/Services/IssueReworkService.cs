@@ -18,7 +18,7 @@ public sealed class IssueReworkService : IIssueReworkService
     /// re-queued: an issue the pipeline never finished a run on (no agent label, or one in triage) is not the
     /// pipeline's to start, whatever links it to the PR — the PR's text, or a mention of the PR in that issue.
     /// </summary>
-    private static readonly IReadOnlySet<string> ReworkTargetLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> ReworkTargetLabels = new(StringComparer.OrdinalIgnoreCase)
     {
         AgentLabels.Done,
         AgentLabels.Error,
