@@ -374,6 +374,24 @@ else
                                     </label>
                                     <span title="Dispatches epic decomposition jobs">Decomposition</span>
                                 </label>
+                                @if (Access.IsAdmin)
+                                {
+                                    <label class="feature-config-toggle">
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" @bind="_behaviourForm.TriageEnabled"
+                                                   aria-label="@($"Enable Triage for {template.Name}")" />
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                        <span title="Triages agent:triage labeled issues of this repository's tracker">Triage</span>
+                                    </label>
+                                }
+                                else
+                                {
+                                    @* The API keeps the stored value when a project admin saves (ProjectAdminEdits). *@
+                                    <span class="feature-config-toggle" data-testid="triage-readonly" title="Only a global admin can change this">
+                                        Triage <span class="feature-badge @(template.TriageEnabled ? "feature-on" : "feature-off")">@(template.TriageEnabled ? "On" : "Off")</span>
+                                    </span>
+                                }
                                 <label class="feature-config-toggle">
                                     <label class="toggle-switch">
                                         <input type="checkbox" @bind="_behaviourForm.HousekeepingEnabled"
@@ -435,6 +453,10 @@ else
                         <div class="form-group">
                             <label>Decomposition</label>
                             <span class="feature-badge @(template.DecompositionEnabled ? "feature-on" : "feature-off")">@(template.DecompositionEnabled ? "On" : "Off")</span>
+                        </div>
+                        <div class="form-group">
+                            <label>Triage</label>
+                            <span class="feature-badge @(template.TriageEnabled ? "feature-on" : "feature-off")">@(template.TriageEnabled ? "On" : "Off")</span>
                         </div>
                         <div class="form-group">
                             <label>Housekeeping</label>

@@ -157,12 +157,15 @@ dispatch tries again; the resolution does not fall through to the next level, an
 | The route's credential is paused | "Kiro paused — quota used up, since … (until …)" |
 | An agent limit is reached | the limit and how many agents run |
 | No Kiro credential PVC is free | "No Kiro credential is free" |
+| The tracker cannot be read, so the label that queued the work is not confirmed (see [Pipeline Orchestration — Dispatch Priority](pipeline-orchestration.md#dispatch-priority)) | "The tracker cannot be read, so the queue label is not confirmed — tried again about once a minute" |
 
 The Work page shows the reason in its Waiting column and counts the waiting items per reason. The issue, PR and epic
 drawers, the run page's re-dispatch, the operator triage and the consolidation trigger queue the work and say why it
-waits when its route cannot run now. A wait for an agent limit or a Kiro credential PVC shows only on the Work page.
+waits when its route cannot run now. A wait for an agent limit, a Kiro credential PVC or the tracker shows only on the
+Work page.
 A wait that only an operator ends (a paused credential, a missing route, profile or template, a template without a
-tool) moves the item behind the other queued work, so it never keeps other work from starting. Pausing a credential
+tool) moves the item behind the other queued work, so it never keeps other work from starting. A wait for the tracker
+does the same until the tracker is asked again, about a minute later. Pausing a credential
 moves all its queued work behind at once. Resuming the credential makes its work eligible again at once; saving the
 routing does so for the other waits, while work for a credential that is still paused stays behind until it is
 reached.

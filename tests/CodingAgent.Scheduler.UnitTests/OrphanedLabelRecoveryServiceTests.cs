@@ -3135,6 +3135,31 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Sweep_PullRequestLatestCancelled_GetsCancelled()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        SetupLatestOutcome("repo-1", "77", WorkItemStatus.Cancelled);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyPullRequestSwap("repo-1", "77", AgentLabels.Cancelled,
+            "a cancelled review is not an error");
+    }
+
+    [Fact]
+    public async Task Sweep_PullRequestLatestCancelledWithFinalLabel_GetsFinalLabel()
+    {
+        WireProviders(EmptyProvider().Object, EmptyProvider().Object);
+        SetupRepositoryProvider("repo-1", PullRequestPage(1, hasMore: false, BuildPullRequest("77")));
+        SetupLatestOutcome("repo-1", "77", WorkItemStatus.Cancelled, AgentLabels.Next);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        VerifyPullRequestSwap("repo-1", "77", AgentLabels.Next);
+    }
+
+    [Fact]
     public async Task Sweep_PullRequestsPaged_FiltersInProgressAndScansAllPages()
     {
         WireProviders(EmptyProvider().Object, EmptyProvider().Object);
