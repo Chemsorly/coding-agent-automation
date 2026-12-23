@@ -32,7 +32,7 @@ if (string.IsNullOrEmpty(dbConnectionString))
 }
 
 // ── Fast-fail: agent API key required ───────────────────────────────────────
-var agentApiKey = builder.Configuration.GetValue<string>("AGENT_API_KEY");
+var agentApiKey = builder.Configuration.GetValue<string>(AgentDefaults.EnvAgentApiKey);
 if (string.IsNullOrEmpty(agentApiKey))
 {
     Log.Fatal("AGENT_API_KEY is not configured. Exiting.");
