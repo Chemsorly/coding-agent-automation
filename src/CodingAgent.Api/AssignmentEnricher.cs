@@ -53,8 +53,8 @@ public class AssignmentEnricher
 
     /// <param name="jobTemplates">The Helm job templates: the tool of the routed profile's template.</param>
     /// <param name="consolidationContext">
-    /// Where consolidation assignments read their run context from (see <see cref="ConsolidationRunContextSources"/>).
-    /// When null, consolidation assignments go out without it.
+    /// Where assignments read their run-history context from (see <see cref="ConsolidationRunContextSources"/>).
+    /// When null, assignments go out without it.
     /// </param>
     /// <param name="triageStore">
     /// Where triage assignments read the operator's report and the triage context from. When null, triage
@@ -384,6 +384,7 @@ public class AssignmentEnricher
             StalenessSignal = stalenessSignal,
             AnalysisRefreshCount = refreshCount,
             TriageContextMarkdown = triageContextMarkdown,
+            PreviousFeedbackCategories = await ReadFeedbackCategoriesAsync(identity, project, ct),
         });
     }
 
@@ -609,6 +610,29 @@ public class AssignmentEnricher
     }
 
     /// <summary>
+    /// The feedback category labels of the project's newest runs, which an implementation run reuses in its own
+    /// feedback. Best effort: a failure is logged and the assignment goes out without them. A run without a project
+    /// gets none, because labels must not cross projects.
+    /// </summary>
+    private async Task<FeedbackCategoryLabels?> ReadFeedbackCategoriesAsync(
+        JobDistributionRequest identity, PipelineProject project, CancellationToken ct)
+    {
+        if (_runHistory is null || identity.TaskType != WorkItemTaskType.Implementation || identity.ProjectId is null)
+            return null;
+
+        try
+        {
+            return await FeedbackCategoryHistory.LoadAsync(_runHistory, project.Id, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.Warning(ex, "AssignmentEnricher: could not read the feedback categories of project {ProjectId}; {IssueIdentifier} is dispatched without them",
+                project.Id, identity.IssueIdentifier);
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Injects project secrets into the assignment message at delivery time.
     /// Secrets are not serialized in the payload for security; they are fetched fresh here.
     /// <para>
@@ -727,11 +751,11 @@ public class AssignmentEnricher
 }
 
 /// <summary>
-/// Where <see cref="AssignmentEnricher"/> reads a consolidation assignment's run context from.
+/// Where <see cref="AssignmentEnricher"/> reads an assignment's run-history context from.
 /// </summary>
 /// <param name="RunHistory">
-/// The run history consolidation assignments read their last successful run from. When null,
-/// consolidation assignments go out without it.
+/// The run history: consolidation assignments read their last successful run from it, implementation assignments the
+/// feedback labels of the project's earlier runs. When null, assignments go out without them.
 /// </param>
 public sealed record ConsolidationRunContextSources(
     IPipelineRunHistoryService? RunHistory = null);

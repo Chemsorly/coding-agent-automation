@@ -26,7 +26,7 @@ Each run produces a `RunFeedback` record with two sections:
 
 ### Category Reuse
 
-The feedback prompt includes previously-used category labels from the last 50 runs, encouraging the agent to reuse existing labels for clustering rather than inventing new ones each time.
+The feedback prompt of an implementation run lists the category labels of the newest 50 runs of the same project that have feedback, so the agent reuses a label instead of inventing a new one each time. The API reads the labels when an agent claims the work and sends them with the assignment. Labels of other projects are never sent, and a label that is not plain text (letters, digits, spaces and `- _ / & . , '`, up to 50 characters) is left out.
 
 ## Consolidation Loops
 
