@@ -329,6 +329,31 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
             "the project's secrets must be written to the project-secrets Secret");
     }
 
+    /// <summary>
+    /// A pause, its end or a saved routing table can empty the stored job template between the routing and the dispatch.
+    /// The dispatched item must name the job template it runs on.
+    /// </summary>
+    [Fact]
+    public async Task WhenTheStoredJobTemplateWasEmptiedAfterTheRouting_TheDispatchStoresItAgain()
+    {
+        var entity = await SeedPendingWorkItemAsync();
+        await using (var db = await _dbFactory.CreateDbContextAsync())
+        {
+            (await db.WorkItems.SingleAsync(w => w.Id == entity.Id)).AgentSelector = "";
+            await db.SaveChangesAsync();
+        }
+        var k8sMock = new Mock<IKubernetesJobClient>();
+        k8sMock.Setup(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new V1Job { Metadata = new V1ObjectMeta { Name = "caa-test", Uid = "test-uid" } });
+        using var service = CreateServiceWithApiKey(k8sMock.Object, "super-secret-master");
+
+        await RunDispatchAsync(entity, service);
+
+        var stored = await ReloadAsync(entity.Id);
+        stored.Status.Should().Be(WorkItemStatus.Dispatched);
+        stored.AgentSelector.Should().Be("kiro,dotnet");
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────────────────────────────
 
     private DispatchLifecycleService CreateServiceWithApiKey(IKubernetesJobClient k8sClient, string agentApiKeyValue)

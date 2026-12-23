@@ -147,6 +147,8 @@ internal sealed class DispatchLifecycleService : IDisposable
         // item to a specific PVC for its entire queue lifetime, causing starvation if that
         // PVC stays busy.
         workItem.K8sJobName = jobName;
+        // The stored job template may have been emptied since the routing (PendingHoldResets.ResetJobTemplatesAsync).
+        workItem.AgentSelector = item.AgentSelector;
 
         try
         {
