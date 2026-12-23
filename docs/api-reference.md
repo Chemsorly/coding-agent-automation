@@ -476,7 +476,7 @@ curl -X POST \
 |-----------|---------|
 | No file uploaded | `"No file uploaded"` |
 | Invalid JSON | `"Invalid JSON: {details}"` |
-| Null/empty bundle | `"Empty or invalid bundle"` |
+| Not a configuration export: `providerConfigs`, `projects` or `jobTemplates` is missing (every export contains them, also when they are empty) | `"This file is not a configuration export. Nothing was changed."` |
 | Settings out of range or unreadable | `"Invalid settings: {details}"` (the whole bundle is rejected; nothing is imported) |
 | Agent routing unreadable or invalid | `"Invalid agent routing: {details}"` (the whole bundle is rejected; nothing is imported) |
 | Agent capacity invalid | `"Invalid agent capacity: {details}"` (nothing is imported) |

@@ -32,21 +32,17 @@ internal static class ReviewSnapshot
 
             var addArguments =
                 $"add -A -- . \":(exclude){AgentWorkspacePaths.MetadataDirectory}\" \":(exclude){AgentWorkspacePaths.BrainDirectory}\"";
-            // NOTE [WARNING]: The `add` command sets `throwOnNonZeroExit: false` instead of the required `true`
-            // for all three snapshot commands, and the return value is discarded. If `git add` fails for any reason
-            // other than the ignored-directory warning (for example an unreadable workspace file or an index write
-            // error), `write-tree` can still succeed on the index populated only by `read-tree HEAD` and return the
-            // committed HEAD tree, so `CaptureAsync` silently returns a stale `ReviewedTreeSha` instead of logging
-            // the warning and returning null. Tolerating the specific ignored-path exit while still treating other
-            // non-zero exits as failures would preserve the contract.
-            await GitProcessRunner.RunAsync(workspacePath, addArguments, ct, throwOnNonZeroExit: false, environment: environment);
+            // git add exits with 1 when an excluded directory is also in .gitignore; the files are added all the same.
+            // Any other failure (128, for example a nested repository without a commit) adds nothing, and write-tree
+            // would return the tree of HEAD as if the workspace had no changes.
+            await GitProcessRunner.RunAsync(workspacePath, addArguments, ct, environment: environment, toleratedExitCode: 1);
 
             var output = (await GitProcessRunner.RunAsync(workspacePath, "write-tree", ct, throwOnNonZeroExit: true, environment: environment)).Trim();
             return (output.Length is 40 or 64 && output.All(Uri.IsHexDigit)) ? output : null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            logger.Warning("Pipeline review snapshot failed: {Message}", ex.Message);
+            logger.Warning(ex, "Pipeline review snapshot failed");
             return null;
         }
         finally

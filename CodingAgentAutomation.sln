@@ -13,6 +13,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodingAgent.Pipeline", "src
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodingAgent.Api.IntegrationTests", "tests\CodingAgent.Api.IntegrationTests\CodingAgent.Api.IntegrationTests.csproj", "{D2E3F4A5-B6C7-8901-ABCD-EF2345678901}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodingAgent.Pipeline.UnitTests", "tests\CodingAgent.Pipeline.UnitTests\CodingAgent.Pipeline.UnitTests.csproj", "{B084A423-D18E-4BDD-9ED0-B21D574E2828}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodingAgent.Infrastructure.UnitTests", "tests\CodingAgent.Infrastructure.UnitTests\CodingAgent.Infrastructure.UnitTests.csproj", "{E8B3AAE4-78E4-4B45-B075-E962A2B59A8F}"
@@ -46,8 +48,6 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodingAgent.Api", "src\CodingAgent.Api\CodingAgent.Api.csproj", "{F1A2B3C4-D5E6-7890-ABCD-EF0123456789}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodingAgent.Api.Client", "src\CodingAgent.Api.Client\CodingAgent.Api.Client.csproj", "{B5E67890-1234-5678-ABCD-EF9012345678}"
-EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodingAgent.Api.IntegrationTests", "tests\CodingAgent.Api.IntegrationTests\CodingAgent.Api.IntegrationTests.csproj", "{D2E3F4A5-B6C7-8901-ABCD-EF2345678901}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "CodingAgent.JobController", "src\CodingAgent.JobController\CodingAgent.JobController.csproj", "{26324162-B198-4032-8579-BDBE479D2FDC}"
 EndProject
