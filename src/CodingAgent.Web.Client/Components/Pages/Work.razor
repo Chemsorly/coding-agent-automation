@@ -70,7 +70,7 @@
                     var oldestActive = _active.Where(a => a.DispatchedAt.HasValue).MinBy(a => a.DispatchedAt);
                     @if (oldestActive?.DispatchedAt is { } dispAt)
                     {
-                        <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Longest running: @Ago(dispAt)</span>
+                        <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Oldest: @Ago(dispAt)</span>
                     }
                 }
             </div>
