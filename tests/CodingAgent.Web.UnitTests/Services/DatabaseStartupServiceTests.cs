@@ -2,7 +2,6 @@ using CodingAgent.Infrastructure;
 using CodingAgent.Infrastructure.Locking;
 using CodingAgent.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Time.Testing;
 using Moq;
 using Serilog;
@@ -17,15 +16,10 @@ public class DatabaseStartupServiceTests
 
     private DatabaseStartupService CreateService(
         IDatabaseProbe probe,
-        Dictionary<string, string?>? configValues = null,
         TimeProvider? timeProvider = null)
     {
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(configValues ?? new Dictionary<string, string?>())
-            .Build();
-
         return new DatabaseStartupService(
-            _dbFactoryMock.Object, _lockProviderMock.Object, config, _logger, probe, timeProvider);
+            _dbFactoryMock.Object, _lockProviderMock.Object, _logger, probe, timeProvider);
     }
 
     #region Connection Retry Tests

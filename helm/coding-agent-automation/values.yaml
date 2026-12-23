@@ -357,9 +357,6 @@ database:
   # Npgsql SSL mode: Disable, Prefer, Require, VerifyCA, VerifyFull.
   # Defaults to Require in production if not set. Use "Disable" for in-cluster Postgres without TLS.
   sslMode: ""
-  # Apply EF Core migrations when the Pipeline API starts (under an advisory lock).
-  # false — the API aborts startup while migrations are pending.
-  migrateOnStartup: true
 
 # ── Work Distribution ────────────────────────────────────────────────────────
 

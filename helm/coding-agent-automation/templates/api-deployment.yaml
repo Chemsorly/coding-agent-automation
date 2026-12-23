@@ -119,10 +119,6 @@ spec:
             - name: Database__SslMode
               value: {{ .Values.database.sslMode | quote }}
             {{- end }}
-            # API applies migrations when Database.migrateOnStartup is true (default).
-            # Set to false only when running migrations externally (blue/green deployments).
-            - name: Database__MigrateOnStartup
-              value: {{ .Values.database.migrateOnStartup | toString | quote }}
             {{- include "coding-agent-automation.signalrEnv" . | nindent 12 }}
             # WorkDistribution env vars — required by DispatchServiceOptionsFactory.Create(),
             # consumed by ModelFetchJobService.
