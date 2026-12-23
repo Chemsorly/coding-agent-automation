@@ -245,7 +245,7 @@ public class RepositoryPageService : DrawerStateAccessorBase
         try { await _settings.SaveTemplateAsync(Project.Id, updated, CancellationToken.None); }
         catch (Exception ex) { return (false, $"Failed to save: {ex.Message}", null); }
         Template = updated;
-        return (true, null, "Agent routing saved. It applies to work created from now on.");
+        return (true, null, "Agent routing saved. It applies at the next dispatch; running work keeps its route.");
     }
 
     /// <summary>Saves only the Behaviour fields of the template (name, switches, housekeeping, repo settings).</summary>
