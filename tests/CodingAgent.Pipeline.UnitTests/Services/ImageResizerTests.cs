@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.InteropServices;
 using AwesomeAssertions;
 using CodingAgent.Pipeline.Services;
 using NetVips;
@@ -7,8 +9,10 @@ namespace CodingAgent.Pipeline.UnitTests.Services;
 /// <summary>
 /// Unit tests for ImageResizer — validates downscaling logic for vision token optimization.
 /// Requires libvips native library to be available (installed in CI/Docker, skipped locally if missing).
+/// In the EnvironmentVariables collection: one test changes the PATH that native code searches.
 /// </summary>
 [Trait("Feature", "037-issue-image-extraction")]
+[Collection("EnvironmentVariables")]
 public class ImageResizerTests : IDisposable
 {
     private readonly string _tempDir;
@@ -138,6 +142,88 @@ public class ImageResizerTests : IDisposable
         var ratio = (double)resized.Width / resized.Height;
         ratio.Should().BeApproximately(2.0, 0.1);
     }
+
+    // ─── Untrusted loaders: the files live in the workspace, where the CLI can rewrite them ───
+
+    [Theory]
+    [InlineData(".png")]
+    [InlineData(".jpg")]
+    [InlineData(".gif")]
+    [InlineData(".webp")]
+    public void DownscaleIfNeeded_EveryImageTypeTheDownloadAccepts_StillDecodesAndResizes(string extension)
+    {
+        if (!IsVipsAvailable()) return;
+
+        var filePath = Path.Combine(_tempDir, $"issue-image{extension}");
+        using (var image = Image.Black(400, 200, bands: 3))
+            image.WriteToFile(filePath);
+
+        var result = ImageResizer.DownscaleIfNeeded(filePath, maxEdge: 100);
+
+        using var resized = Image.NewFromBuffer(result);
+        resized.Width.Should().Be(100);
+        resized.Height.Should().Be(50);
+    }
+
+    [Theory]
+    [InlineData("mpeg")]
+    [InlineData("postscript")]
+    [InlineData("pcl")]
+    public void DownscaleIfNeeded_FileOnlyImageMagickReads_IsRefusedWithoutStartingAnyProgram(string format)
+    {
+        if (!OperatingSystem.IsLinux() || !IsVipsAvailable()) return;
+
+        // Programs named like those ImageMagick starts for these formats, first on the PATH that native code searches.
+        var programDirectory = Path.Combine(_tempDir, "bin");
+        Directory.CreateDirectory(programDirectory);
+        var startedMarker = Path.Combine(_tempDir, "program-started");
+        foreach (var name in (string[])["ffmpeg", "gs", "pcl6"])
+        {
+            var program = Path.Combine(programDirectory, name);
+            File.WriteAllText(program, $"#!/bin/sh\ntouch '{startedMarker}'\nexit 1\n");
+            File.SetUnixFileMode(program, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+        // The format's header, in a file named like a downloaded issue image.
+        byte[] header = format switch
+        {
+            "mpeg" => [0x00, 0x00, 0x01, 0xB3, .. new byte[4096]],
+            "postscript" => "%!PS-Adobe-3.0\n%%BoundingBox: 0 0 10 10\nshowpage\n"u8.ToArray(),
+            _ => [0x1B, (byte)'E', 0x1B, .. "%-12345X"u8.ToArray(), .. new byte[64]],
+        };
+        var filePath = Path.Combine(_tempDir, "issue-image.png");
+        File.WriteAllBytes(filePath, header);
+
+        var savedPath = Marshal.PtrToStringUTF8(NativeGetEnv("PATH"));
+        try
+        {
+            NativeSetEnv("PATH", $"{programDirectory}:{savedPath}", 1).Should().Be(0);
+
+            var act = () => ImageResizer.DownscaleIfNeeded(filePath);
+
+            act.Should().Throw<Exception>();
+            File.Exists(startedMarker).Should().BeFalse("no image loader may start a program to decode the file");
+        }
+        finally
+        {
+            if (savedPath is null)
+                _ = NativeUnsetEnv("PATH");
+            else
+                _ = NativeSetEnv("PATH", savedPath, 1);
+        }
+    }
+
+    [SuppressMessage("Interoperability", "SYSLIB1054", Justification = "Test helper; plain strings and integers.")]
+    [DllImport("libc", EntryPoint = "getenv")]
+    private static extern IntPtr NativeGetEnv([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+    [SuppressMessage("Interoperability", "SYSLIB1054", Justification = "Test helper; plain strings and integers.")]
+    [DllImport("libc", EntryPoint = "setenv")]
+    private static extern int NativeSetEnv(
+        [MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string value, int overwrite);
+
+    [SuppressMessage("Interoperability", "SYSLIB1054", Justification = "Test helper; plain strings and integers.")]
+    [DllImport("libc", EntryPoint = "unsetenv")]
+    private static extern int NativeUnsetEnv([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
 
     // ─── Helper: create test image using NetVips ────────────────────────────────
 

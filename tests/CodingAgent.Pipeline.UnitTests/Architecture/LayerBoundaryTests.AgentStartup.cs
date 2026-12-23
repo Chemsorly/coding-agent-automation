@@ -12,15 +12,17 @@ public partial class LayerBoundaryTests
     {
         var source = File.ReadAllText(Path.Combine(RepoRoot, "src", "CodingAgent.Agent", "Program.cs"));
 
-        // All four calls must be present.
+        // All five calls must be present.
         var idxMark = source.IndexOf("AgentProcessHardening.MarkProcessNotDumpable()", StringComparison.Ordinal);
         var idxResolve = source.IndexOf("AgentStartupConfig.ResolveAsync(args)", StringComparison.Ordinal);
         var idxRemove = source.IndexOf("AgentProcessHardening.RemoveSecretsFromEnvironment()", StringComparison.Ordinal);
+        var idxBlockLoaders = source.IndexOf("ImageResizer.BlockUntrustedLoaders()", StringComparison.Ordinal);
         var idxBuilder = source.IndexOf("WebApplication.CreateBuilder(args)", StringComparison.Ordinal);
 
         idxMark.Should().BeGreaterThan(-1, "MarkProcessNotDumpable() must be present");
         idxResolve.Should().BeGreaterThan(-1, "ResolveAsync(args) must be present");
         idxRemove.Should().BeGreaterThan(-1, "RemoveSecretsFromEnvironment() must be present");
+        idxBlockLoaders.Should().BeGreaterThan(-1, "ImageResizer.BlockUntrustedLoaders() must be present");
         idxBuilder.Should().BeGreaterThan(-1, "WebApplication.CreateBuilder(args) must be present");
 
         // They must appear in the required order.
@@ -28,8 +30,10 @@ public partial class LayerBoundaryTests
             "MarkProcessNotDumpable must come before ResolveAsync");
         idxResolve.Should().BeLessThan(idxRemove,
             "ResolveAsync must come before RemoveSecretsFromEnvironment");
-        idxRemove.Should().BeLessThan(idxBuilder,
-            "RemoveSecretsFromEnvironment must come before CreateBuilder");
+        idxRemove.Should().BeLessThan(idxBlockLoaders,
+            "RemoveSecretsFromEnvironment must come before libvips loads");
+        idxBlockLoaders.Should().BeLessThan(idxBuilder,
+            "the untrusted image loaders must be blocked before the host and its services exist");
 
         // MarkProcessNotDumpable must be the first executable statement:
         // the first line that is not blank, not a using, not a // comment, and not an attribute ([...]).
