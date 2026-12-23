@@ -493,6 +493,43 @@ public class PullRequestOrchestratorTests
         }
     }
 
+    [Theory]
+    [InlineData(2, 2, 0)]
+    [InlineData(3, 2, 1)]
+    [InlineData(2, 0, 2)]
+    public async Task CreatePullRequest_PrBodyNotesOnlyFixAttemptsNoReviewCovered(int retryCount, int reviewed, int expected)
+    {
+        var run = CreateRun();
+        run.AcceptanceCriteriaReport = new AcceptanceCriteriaReport
+        {
+            Criteria = [new CriterionResult { Criterion = "Feature works", Status = CriterionStatus.Compliant, Evidence = "Tests pass" }],
+            Summary = "1 of 1 criteria addressed."
+        };
+        run.RetryCount = retryCount;
+        run.ReviewedFixAttempts = reviewed;
+
+        await _sut.CreatePullRequestAsync(
+            new PullRequestPublishRequest
+            {
+                Run = run,
+                IsDraft = false,
+                RepoProvider = _mockRepo.Object,
+                Config = CreateConfig()
+            },
+            ct: CancellationToken.None);
+
+        var body = run.PullRequestBody!;
+        body.Should().Contain("## Acceptance Criteria Compliance");
+        if (expected == 0)
+        {
+            body.Should().NotContain("before the quality-gate fixes");
+        }
+        else
+        {
+            body.Should().Contain($"before the quality-gate fixes ({expected} attempt(s))");
+        }
+    }
+
     [Fact]
     public async Task FinalizePullRequest_PrBodyContainsExpectedFields()
     {
