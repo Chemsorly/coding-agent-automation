@@ -362,6 +362,63 @@ public class RunPageComponentTests : BunitContext
         Assert.DoesNotContain("step-card-failed", cut.Find("#step-RunningQualityGates").GetAttribute("class") ?? "");
     }
 
+    /// <summary>Issue #4885: the file counts of a finished run come from its summary.</summary>
+    [Fact]
+    public void FinishedRun_ShowsTheStoredFileCounts()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "4885",
+            IssueTitle = "File counts test",
+            FinalStep = PipelineStep.Completed,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = now.AddMinutes(-10),
+            CompletedAtOffset = now,
+            FilesChangedCount = 7,
+            LinesAdded = 200,
+            LinesRemoved = 45,
+        };
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.Find("#step-GeneratingCode").TextContent.Should().Contain("Files changed: 7");
+    }
+
+    /// <summary>
+    /// The stored file counts must not hide the persisted last step: a run that changed files and failed later
+    /// is marked as failed at that later step, not at GeneratingCode.
+    /// </summary>
+    [Theory]
+    [InlineData(PipelineStep.ReviewingCode)]
+    [InlineData(PipelineStep.RunningQualityGates)]
+    public void FinishedRun_ThatFailedAfterCodeGeneration_WithFileCounts_MarksTheLaterStep(PipelineStep lastActiveStep)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "4885",
+            IssueTitle = "Failure step with file counts test",
+            FinalStep = PipelineStep.Failed,
+            LastActiveStep = lastActiveStep,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = now.AddMinutes(-10),
+            CompletedAtOffset = now,
+            FilesChangedCount = 7,
+            LinesAdded = 200,
+            LinesRemoved = 45,
+        };
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.Find($"#step-{lastActiveStep}").ClassList.Should().Contain("step-card-failed");
+        cut.Find("#step-GeneratingCode").ClassList.Should().Contain("step-card-completed");
+    }
+
     /// <summary>
     /// BuildRunModelFromSummary must seed BranchName from the summary so that the PipelineSidebar
     /// renders the feature branch name in the CreatingBranch step.
