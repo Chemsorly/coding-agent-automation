@@ -355,6 +355,31 @@ public sealed class OrphanedRunCompletionHandlerTests
             "agent:generated must never be applied as a swap target");
     }
 
+    [Theory]
+    [InlineData(AgentLabels.EpicApproved)]
+    [InlineData("AGENT:EPIC-APPROVED")]
+    public async Task HandleAsync_CompletedStep_GatedFinalLabel_ShouldApplyStepDefaultInstead(string gated)
+    {
+        // A label that marks a human approval is never taken from a completion payload.
+        _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemRunRecord
+            {
+                TaskType = WorkItemTaskType.Implementation,
+                IssueIdentifier = "issue-42",
+                IssueProviderConfigId = "ipc-1"
+            });
+
+        var sut = CreateHandler();
+        await sut.HandleAsync(new JobId("job-1"), MakePayload(PipelineStep.Completed, finalLabel: gated), CancellationToken.None);
+
+        _labelService.Verify(l => l.SwapLabelAsync(
+            "ipc-1", "issue-42", AgentLabels.Done, LabelTargetKind.Issue, It.IsAny<CancellationToken>()), Times.Once);
+        _labelService.Verify(l => l.SwapLabelAsync(
+            It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(),
+            It.Is<string>(s => string.Equals(s, AgentLabels.EpicApproved, StringComparison.OrdinalIgnoreCase)),
+            It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // ── Triage keeps its step-based default (deliberate difference from the resolver) ──
 
     [Fact]

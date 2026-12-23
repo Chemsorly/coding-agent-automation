@@ -59,7 +59,7 @@ public sealed class AgentOrphanRecoveryService(
 
         // The run-scoped [RequiresActiveJob] hub methods (token refresh, labels, comments) act on the
         // restored run's identity, so where the WorkItem store is available (the API host) the
-        // report is accepted only for a work item this agent owns, and the identity — issue,
+        // report is accepted only for a live work item this agent owns, and the identity — issue,
         // provider configs, project — is taken from the database rather than from the report.
         // Nothing about the run changes before that check: not its agent, not its labels.
         RunIdentity identity;
@@ -70,6 +70,13 @@ public sealed class AgentOrphanRecoveryService(
             {
                 _logger.Warning(
                     "Agent {AgentId} reported active job {RunId}, which could not be verified as a work item assigned to it — ignoring the claim",
+                    agentId, LogSanitizer.SanitizeForLog(activeJob.RunId));
+                return null;
+            }
+            if (!await IsLiveWorkItemAsync(agentId, activeJob.RunId, ct))
+            {
+                _logger.Warning(
+                    "Agent {AgentId} reported active job {RunId}, whose work item is finished — ignoring the claim",
                     agentId, LogSanitizer.SanitizeForLog(activeJob.RunId));
                 return null;
             }
@@ -122,6 +129,35 @@ public sealed class AgentOrphanRecoveryService(
                 $"Failed to verify run {LogSanitizer.SanitizeForLog(runId)} for agent {agentId}: the work item store is unavailable");
         }
     }
+
+    /// <summary>
+    /// Whether the work item behind a run is still live: it exists and is not Succeeded, Failed or Cancelled, the
+    /// rule <c>GET /api/work-items/{id}/assignment</c> applies. A finished work item stays owned by its Job name, and
+    /// the agent key derives from that name, so without this check a key kept from a finished run could re-activate
+    /// it and reopen the run-scoped hub methods. A requeued work item is Pending again and stays restorable. A failed
+    /// read fails registration with a retryable error, as in <see cref="ReadWorkItemRecordAsync"/>.
+    /// </summary>
+    private async Task<bool> IsLiveWorkItemAsync(AgentId agentId, string runId, CancellationToken ct)
+    {
+        WorkItemStatus? status;
+        try
+        {
+            status = await _facade.GetWorkItemStatusAsync(new JobId(runId), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.Warning(ex,
+                "Agent {AgentId}: could not read the status of work item {RunId} — failing registration so the agent retries",
+                agentId, LogSanitizer.SanitizeForLog(runId));
+            throw new HubException(
+                $"Failed to verify run {LogSanitizer.SanitizeForLog(runId)} for agent {agentId}: the work item store is unavailable");
+        }
+
+        return status is { } s && !IsFinished(s);
+    }
+
+    private static bool IsFinished(WorkItemStatus status) =>
+        status is WorkItemStatus.Succeeded or WorkItemStatus.Failed or WorkItemStatus.Cancelled;
 
     private async Task<PipelineRun?> RestoreRunFromAgentStateAsync(
         AgentId agentId, ActiveJobState activeJob, RunIdentity identity, CancellationToken ct)
@@ -426,12 +462,20 @@ public sealed class AgentOrphanRecoveryService(
             return true;
 
         // The run records this agent, but only its work item says whose work it is: as for a
-        // reported active job, re-attach it only to the work item's own agent.
+        // reported active job, re-attach it only to the work item's own agent, and only while it is live.
         var record = await ReadWorkItemRecordAsync(agentId, mostRecent.RunId, ct);
         if (record is null || !record.IsOwnedBy(agentId.Value))
         {
             _logger.Warning(
                 "Agent {AgentId}: tracked run {RunId} could not be verified as a work item assigned to it — not restoring it",
+                agentId, LogSanitizer.SanitizeForLog(mostRecent.RunId));
+            return false;
+        }
+
+        if (!await IsLiveWorkItemAsync(agentId, mostRecent.RunId, ct))
+        {
+            _logger.Warning(
+                "Agent {AgentId}: tracked run {RunId} belongs to a finished work item — not restoring it",
                 agentId, LogSanitizer.SanitizeForLog(mostRecent.RunId));
             return false;
         }
@@ -714,6 +758,15 @@ public sealed class AgentOrphanRecoveryService(
                 _facade.UpdateAgentFieldFireAndForget(agentId, AgentFieldNames.OrphanRestoredAt, DateTimeOffset.UtcNow.ToString("O"), _logger, "HandleCrashRecoveryAsync");
             }
 
+            // The registry's job may belong to a work item that finished meanwhile: clear it rather than restore it.
+            if (existingJobId is not null
+                && _facade.CanVerifyWorkItems
+                && !await IsLiveWorkItemAsync(agentId, existingJobId, ct))
+            {
+                ReleaseFinishedJob(entry, agentId, existingJobId);
+                return;
+            }
+
             if (existingJobId is not null)
             {
                 var run = _facade.GetRun(existingJobId);
@@ -760,6 +813,31 @@ public sealed class AgentOrphanRecoveryService(
                 "Agent {AgentId} registered with active job {ActiveJobId} (status={Status})",
                 agentId, entry.ActiveJobId, entry.Status);
         }
+    }
+
+    /// <summary>
+    /// Clears a job the registry kept for an agent whose work item is no longer live, so the run-scoped hub methods
+    /// stay closed for it. Leaves the entry alone when another job was assigned in the meantime.
+    /// </summary>
+    private void ReleaseFinishedJob(AgentEntry entry, AgentId agentId, string jobId)
+    {
+        bool released;
+        lock (entry.SyncRoot)
+        {
+            released = string.Equals(entry.ActiveJobId, jobId, StringComparison.Ordinal);
+            if (released)
+                entry.ActiveJobId = null;
+        }
+
+        if (!released)
+            return;
+
+        // Same order as ActivateAgentJobUnconditional: TransitionStatus outside the lock, then the Redis write.
+        _facade.TransitionStatus(agentId, AgentStatus.Idle);
+        _facade.UpdateAgentFieldFireAndForget(agentId, AgentFieldNames.ActiveJobId, null, _logger, "HandleCrashRecoveryAsync");
+        _logger.Warning(
+            "Agent {AgentId} re-registered while the registry still held job {JobId}, whose work item is finished — cleared it instead of restoring the run",
+            agentId, LogSanitizer.SanitizeForLog(jobId));
     }
 
     /// <summary>

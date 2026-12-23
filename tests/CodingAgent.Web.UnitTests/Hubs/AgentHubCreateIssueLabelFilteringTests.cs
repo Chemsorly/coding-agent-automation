@@ -53,7 +53,8 @@ public sealed class AgentHubCreateIssueLabelFilteringTests
             IssueIdentifier = "org/repo#1",
             IssueTitle = "Test",
             IssueProviderConfigId = issueProviderConfigId,
-            RepoProviderConfigId = "rp-1"
+            RepoProviderConfigId = "rp-1",
+            RunType = PipelineRunType.Decomposition
         };
 
     private (ProviderConfig Config, Mock<IIssueProvider> Provider) SetupProvider(

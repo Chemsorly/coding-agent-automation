@@ -165,11 +165,11 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** a single agent must be revoked without rotating the master key.
 
 ### Agents can't set labels that mark a human approval
-<!-- 2026-08-14 -->
-**Rule:** Agents can't set labels that mark a human approval (today only `agent:epic-approved`); the hub ignores such requests with a warning. Every new human-approval label joins this set.
+<!-- 2026-08-14; updated 2026-12-23 -->
+**Rule:** Agents can't set labels that mark a human approval (`AgentLabels.DispatchGatedLabels`, today only `agent:epic-approved`), in any casing. `RequestLabelChange` ignores such requests with a warning, and a completion that names one as its final label gets the outcome label instead (`agent:done`, `agent:error` or `agent:cancelled`), on every completion path. Every new human-approval label joins this set.
 **Why:** An agent must not escalate its own privileges by setting its own transition label.
 **Not:** per-label gating config; webhook approval gates.
-**Revisit when:** a human gate needs something other than a label. The first such gate is triage approval, an operator action in the app ([Triage](#triage-project-wide-investigation-issues-created-by-a-person-in-the-app)); agents can't reach it because the triage API is operator-tier and the hub refuses issue creation for triage runs.
+**Revisit when:** a human gate needs something other than a label. The first such gate is triage approval, an operator action in the app ([Triage](#triage-project-wide-investigation-issues-created-by-a-person-in-the-app)); agents can't reach it because the triage API is operator-tier and the hub refuses issue creation for every run but a decomposition run.
 
 ### Repository and project content runs next to the agent's credentials
 <!-- 2026-10-10; updated 2026-12-17 -->
