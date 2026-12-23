@@ -9,8 +9,8 @@ namespace CodingAgent.Pipeline.Services.Steps;
 /// Writes a triage run's context: the report (<see cref="AgentWorkspacePaths.IssueContextFilePath"/>, from the
 /// issue or the operator's form, which the assignment carries) and the triage context
 /// (<see cref="AgentWorkspacePaths.TriageContextFilePath"/>: earlier attempts and other triages, rendered by the
-/// API). Both are critical: the investigation reads them. Then it downloads the open issues of every tracker of
-/// the project into <see cref="AgentWorkspacePaths.OpenIssuesDirectory"/>, which is only enrichment.
+/// API). Both are critical: the investigation reads them. Then it downloads the open and recently closed issues of
+/// every tracker of the project into <see cref="AgentWorkspacePaths.OpenIssuesDirectory"/>, which is only enrichment.
 /// </summary>
 public sealed class WriteTriageContextStep : IPipelineStep
 {
@@ -72,18 +72,18 @@ public sealed class WriteTriageContextStep : IPipelineStep
 
         context.Callbacks.EmitOutputLine("📋 Wrote the triage report and context");
 
-        var count = await DownloadOpenIssuesAsync(context, workspace, OwnTrackerId, ct);
-        context.Run.OpenIssuesDownloaded = count;
-        context.Callbacks.EmitOutputLine($"📥 Downloaded {count} open issues of the project's trackers");
+        var (open, closed) = await DownloadIssuesAsync(context, workspace, OwnTrackerId, ct);
+        context.Run.OpenIssuesDownloaded = open + closed;
+        context.Callbacks.EmitOutputLine($"📥 Downloaded {open} open and {closed} recently closed issues of the project's trackers");
         return StepResult.Continue;
     }
 
     /// <summary>
-    /// Lists the open issues of every tracker of the project, and of the triaged issue's own tracker when no
-    /// repository uses it (the epic tracker). A tracker that fails is skipped: the open issues
-    /// only help the agent find duplicates.
+    /// Lists the open and recently closed issues of every tracker of the project, and of the triaged issue's own
+    /// tracker when no repository uses it (the epic tracker). A listing that fails is skipped: these issues only help
+    /// the agent find duplicates and problems that were already fixed.
     /// </summary>
-    private static async Task<int> DownloadOpenIssuesAsync(PipelineStepContext context, string workspace, string? ownTrackerId, CancellationToken ct)
+    private static async Task<(int Open, int Closed)> DownloadIssuesAsync(PipelineStepContext context, string workspace, string? ownTrackerId, CancellationToken ct)
     {
         var trackers = (context.ProjectContext?.Repositories ?? [])
             .Where(r => !string.IsNullOrEmpty(r.IssueProviderId))
@@ -102,49 +102,73 @@ public sealed class WriteTriageContextStep : IPipelineStep
         Directory.CreateDirectory(outputDir);
 
         var maxPerTracker = Math.Max(1, context.Config.MaxOpenIssuesForContext);
-        var written = 0;
+        var closedBudget = OpenIssueContextWriter.ClosedIssueBudget(maxPerTracker);
+        var closedSince = DateTime.UtcNow.AddDays(-OpenIssueContextWriter.ClosedIssueLookbackDays);
+        var open = 0;
+        var closed = 0;
         foreach (var (trackerId, name) in trackers)
         {
-            try
-            {
-                var issues = new List<IssueSummary>();
-                var page = 1;
-                var more = true;
-                while (more && issues.Count < maxPerTracker)
-                {
-                    var result = await context.IssueOps.ListOpenIssuesForProviderAsync(trackerId, page++, PageSize, null, ct);
-                    issues.AddRange(result.Items);
-                    more = result.HasMore && result.Items.Count > 0;
-                }
+            var written = await WriteIssuesAsync(context, outputDir, name, isClosed: false, maxPerTracker - closedBudget,
+                page => context.IssueOps.ListOpenIssuesForProviderAsync(trackerId, page, PageSize, null, ct), ct);
 
-                foreach (var issue in issues.Take(maxPerTracker))
-                {
-                    // The triaged issue itself is the report, not an existing issue
-                    if (issue.Url is not null && issue.Url == context.Issue?.Url)
-                        continue;
+            // The tracker is most likely down: a second listing would only wait through its retries again
+            if (written is null)
+                continue;
 
-                    var fileName = $"{SafeName(name)}-{SafeName(issue.Identifier)}.md";
-                    await File.WriteAllTextAsync(Path.Combine(outputDir, fileName), FormatIssue(name, issue), ct);
-                    written++;
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                context.Logger.Warning(ex, "Pipeline {RunId}: could not list the open issues of {Repository}'s tracker; continuing without them",
-                    context.Run.RunId, name);
-                context.Callbacks.EmitOutputLine($"⚠️ Could not list the open issues of {name}");
-            }
+            open += written.Value;
+            closed += await WriteIssuesAsync(context, outputDir, name, isClosed: true, closedBudget,
+                page => context.IssueOps.ListClosedIssuesForProviderAsync(trackerId, page, PageSize, null, closedSince, ct), ct) ?? 0;
         }
 
-        return written;
+        return (open, closed);
     }
 
-    private static string FormatIssue(string repository, IssueSummary issue)
+    /// <summary>Writes up to <paramref name="budget"/> issues of one listing; null when the listing failed.</summary>
+    private static async Task<int?> WriteIssuesAsync(
+        PipelineStepContext context, string outputDir, string repository, bool isClosed, int budget,
+        Func<int, Task<PagedResult<IssueSummary>>> listPageAsync, CancellationToken ct)
+    {
+        try
+        {
+            var issues = new List<IssueSummary>();
+            var page = 1;
+            var more = true;
+            while (more && issues.Count < budget)
+            {
+                var result = await listPageAsync(page++);
+                // The triaged issue itself is the report, not an existing issue
+                issues.AddRange(result.Items.Where(i => i.Url is null || i.Url != context.Issue?.Url));
+                more = result.HasMore && result.Items.Count > 0;
+            }
+
+            var written = 0;
+            foreach (var issue in issues.Take(budget))
+            {
+                var fileName = $"{SafeName(repository)}-{SafeName(issue.Identifier)}.md";
+                await File.WriteAllTextAsync(Path.Combine(outputDir, fileName), FormatIssue(repository, issue, isClosed), ct);
+                written++;
+            }
+
+            return written;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var state = isClosed ? "closed" : "open";
+            context.Logger.Warning(ex, "Pipeline {RunId}: could not list the {State} issues of {Repository}'s tracker; continuing without them",
+                context.Run.RunId, state, repository);
+            context.Callbacks.EmitOutputLine($"⚠️ Could not list the {state} issues of {repository}");
+            return null;
+        }
+    }
+
+    private static string FormatIssue(string repository, IssueSummary issue, bool isClosed)
     {
         var sb = new StringBuilder();
         sb.AppendLine("---");
         sb.AppendLine($"repository: {repository}");
         sb.AppendLine($"identifier: {issue.Identifier}");
+        if (isClosed)
+            sb.AppendLine("status: closed");
         if (issue.Url is not null)
             sb.AppendLine($"url: {issue.Url}");
         if (issue.Labels.Count > 0)

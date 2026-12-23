@@ -14,7 +14,7 @@ public static class TriagePromptBuilder
         1. **Restate the report.** What is the symptom, what was expected, when and where did it happen, which version was running. Note what is unknown. The reported time range can be a preset such as "the last hour" rather than an observed start: find the real start in the evidence.
         2. **Take stock of your tools.** Call one cheap, read-only tool of every MCP server — for example one that lists its data sources, projects or repositories — and note what each one covers. Note any source you would need but do not have.
         3. **Look up what the report names.** For every run, job, request, ID, URL, error message or time range in the report, query the servers that show the running system's state and history before you form hypotheses: did it happen, when did it start and end, and what did the system record about it? Start from what the system recorded, not from the code.
-        4. **Check the cheap, high-signal sources:** existing open issues and earlier triages (is this a duplicate?), and what changed around the time it started (commits, merged pull requests, deployments, configuration). Find out which version of each component was running then: the newest commit is not necessarily the deployed one. An earlier triage's root cause is a hypothesis to test again, not a fact: check whether the issues it created have been fixed since.
+        4. **Check the cheap, high-signal sources:** existing issues, open and recently closed, and earlier triages (is this a duplicate?), and what changed around the time it started (commits, merged pull requests, deployments, configuration). Find out which version of each component was running then: the newest commit is not necessarily the deployed one. An earlier triage's root cause is a hypothesis to test again, not a fact: check whether the issues it created have been fixed since. A closed issue about the same symptom is a lead that the problem may already be fixed, not proof: check that the fix is in the code and in the version that was running, and do not call the report a duplicate only because the title matches.
         5. **Form at least three different hypotheses before you test any.** Agents tend to lock onto the first explanation; do not. Give each an id (H1, H2, …).
         6. **Test each hypothesis** against logs, metrics, traces, code and documentation. Look for evidence against it as hard as for evidence for it. A coincidence in time is not a cause.
         7. **Reproduce the problem if you can**, for example with a failing test in the workspace. Do not commit or push it. A reproduction shows the reported symptom; a test that only shows the suspected code path is evidence, not a reproduction.
@@ -51,7 +51,7 @@ public static class TriagePromptBuilder
         {
             s.AppendLine($"- `{AgentWorkspacePaths.IssueContextFilePath}` — the report: what happened, what was expected, when and where, and any comments.");
             s.AppendLine($"- `{AgentWorkspacePaths.TriageContextFilePath}` — earlier attempts of this triage with the feedback or answers people gave, and other recent triages of the project.");
-            s.AppendLine($"- `{AgentWorkspacePaths.OpenIssuesDirectory}/` — open issues of the project's repositories.");
+            s.AppendLine($"- `{AgentWorkspacePaths.OpenIssuesDirectory}/` — open issues of the project's repositories, and recently closed ones, marked `status: closed`.");
             if (projectContext is not null)
                 s.AppendLine($"- `{AgentWorkspacePaths.ProjectContextFilePath}` — the project's repositories. The workspace root is one of them; the others are read-only clones under `repos/`.");
             AppendMcpServersInput(s, mcpServers);
@@ -141,7 +141,7 @@ public static class TriagePromptBuilder
         {
             s.AppendLine($"- The result: `{AgentWorkspacePaths.TriageResultFilePath}`");
             s.AppendLine($"- The report: `{AgentWorkspacePaths.IssueContextFilePath}` and `{AgentWorkspacePaths.TriageContextFilePath}`");
-            s.AppendLine($"- Open issues: `{AgentWorkspacePaths.OpenIssuesDirectory}/`");
+            s.AppendLine($"- Open issues, and recently closed ones, marked `status: closed`: `{AgentWorkspacePaths.OpenIssuesDirectory}/`");
         });
 
         PromptBuilder.AppendSection(sb, "## Check", s =>

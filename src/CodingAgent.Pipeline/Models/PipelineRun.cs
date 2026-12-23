@@ -533,7 +533,7 @@ public sealed partial class PipelineRun
     /// <summary>Results of individual sub-issue creation attempts during the Decomposition phase.</summary>
     public IReadOnlyList<SubIssueCreationResult> SubIssueResults { get; set; } = [];
 
-    /// <summary>Number of open issues downloaded for deduplication context during decomposition.</summary>
+    /// <summary>Number of issues, open and recently closed, downloaded as context for a decomposition or triage.</summary>
     public int OpenIssuesDownloaded { get; set; }
 
     /// <summary>Consolidation run type (brain, refactoring, harness). Null for non-consolidation runs.</summary>

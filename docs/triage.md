@@ -2,8 +2,8 @@
 
 Triage turns a problem report into a root cause analysis (RCA) and proposed fix issues. You describe what
 happened and what you expected; an agent investigates with everything the project gives it (the code of every
-repository, the project's MCP servers such as Grafana, SonarQube or Confluence, open issues and earlier
-triages), writes down what it checked and what it found, and proposes 0–5 issue drafts. People review the
+repository, the project's MCP servers such as Grafana, SonarQube or Confluence, open and recently closed issues,
+and earlier triages), writes down what it checked and what it found, and proposes 0–5 issue drafts. People review the
 drafts in the app and create the issues they want.
 
 Triage is its own run type (`Triage`). It runs as a Kubernetes Job like every other run, with the same agent
@@ -64,16 +64,17 @@ the other project's runs neither read nor write it.
 - `.agent/issue-context.md`: the issue with its newest 50 comments, or the operator's report (50 per kind: verified and unverified authors).
 - `.agent/triage-context.md`: the earlier attempts of this triage (verdict, summary, questions and the feedback
   given after each) and up to 30 other triages of the project from the retention window, for duplicate detection.
-- `.agent/open-issues/`: the open issues of every enabled tracker of the project, including the epic tracker when the triaged issue is there (`MaxOpenIssuesForContext` each).
+- `.agent/open-issues/`: the open and recently closed issues of every enabled tracker of the project, including the epic tracker when the triaged issue is there (`MaxOpenIssuesForContext` each). Up to a quarter of them are closed issues that were updated in the last 30 days; their files say `status: closed`. If a tracker cannot list its closed issues, the run continues with the open ones.
 
 The prompt names the MCP servers configured for the run (they differ per deployment and project) and asks the agent
 to call each one once to learn what it covers, then to look up every run, request, ID or time range the report names
 in the running system's records before forming hypotheses. It then asks it to check cheap, high-signal sources
 (recent changes and which version was deployed, existing issues and triages — an earlier triage's cause is a
-hypothesis, not a fact), to form at least three hypotheses before testing them, to reproduce the reported symptom
-in the workspace without pushing, to cite evidence for every claim, to call a source unavailable only after a call
-to it failed, to prefer links and queries over pasted log lines, to never write to external systems, and to answer
-`inconclusive` with questions instead of guessing.
+hypothesis, not a fact, and a closed issue is a lead that the problem may already be fixed, not proof), to form at
+least three hypotheses before testing them, to reproduce the reported symptom in the workspace without pushing, to
+cite evidence for every claim, to call a source unavailable only after a call to it failed, to prefer links and
+queries over pasted log lines, to never write to external systems, and to answer `inconclusive` with questions
+instead of guessing.
 
 ## The Report
 
@@ -190,5 +191,5 @@ The review switch (`triageReviewEnabled`, on by default, per project) and the re
 - Moving an operator triage to a tracker, triaging a failed run from its page, and links to the app in tracker
   comments are not supported yet.
 - A report or comment by someone outside the repository goes under "Unverified input", with hidden text removed, and
-  open issues of the trackers are marked the same way. The agent treats them as leads. This reduces the odds that such
-  text steers the investigation. It does not prevent it.
+  open and closed issues of the trackers are marked the same way. The agent treats them as leads. This reduces the
+  odds that such text steers the investigation. It does not prevent it.

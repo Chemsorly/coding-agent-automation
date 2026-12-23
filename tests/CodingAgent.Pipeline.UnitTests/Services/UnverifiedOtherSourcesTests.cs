@@ -77,6 +77,15 @@ public sealed class UnverifiedOtherSourcesTests : IDisposable
     }
 
     [Fact]
+    public async Task FormatIssue_ClosedIssueOfAnUnverifiedAuthor_IsUnderUnverifiedSection()
+    {
+        var file = await WriteOpenIssueFileAsync(Summary(OutsideTitle, OutsideBody, verified: false), closed: true);
+
+        AssertNoHiddenText(file);
+        file.Should().Contain("status: closed").And.Contain("# Fix it").And.Contain("## Unverified input").And.Contain("Real text.");
+    }
+
+    [Fact]
     public async Task FormatIssue_UnverifiedAuthor_TruncatesAfterNormalizing()
     {
         var body = "<!-- x -->" + new string('a', 2_500);
@@ -564,11 +573,13 @@ public sealed class UnverifiedOtherSourcesTests : IDisposable
     };
 
     /// <summary>Runs <see cref="WriteTriageContextStep"/> with one tracker that lists <paramref name="issue"/>, and returns its file.</summary>
-    private async Task<string> WriteOpenIssueFileAsync(IssueSummary issue)
+    private async Task<string> WriteOpenIssueFileAsync(IssueSummary issue, bool closed = false)
     {
         var issueOps = new Mock<IAgentIssueOperations>();
         issueOps.Setup(o => o.ListOpenIssuesForProviderAsync("t-api", 1, It.IsAny<int>(), null, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PagedResult<IssueSummary> { Items = [issue], Page = 1, PageSize = 50, HasMore = false });
+            .ReturnsAsync(new PagedResult<IssueSummary> { Items = closed ? [] : [issue], Page = 1, PageSize = 50, HasMore = false });
+        issueOps.Setup(o => o.ListClosedIssuesForProviderAsync("t-api", 1, It.IsAny<int>(), null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<IssueSummary> { Items = closed ? [issue] : [], Page = 1, PageSize = 50, HasMore = false });
         var context = TriageContext(issueOps, new DecompositionProjectContext
         {
             ProjectName = "Shop",

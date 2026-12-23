@@ -44,6 +44,8 @@ public sealed class TriageStepsTests : IDisposable
         _agent.Setup(p => p.ProviderType).Returns(AgentProviderType.KiroCli);
 
         _issueOps.Setup(o => o.ReportTriageResultAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        _issueOps.Setup(o => o.ListClosedIssuesForProviderAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<int>(), null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Page());
         _issueOps.Setup(o => o.ListCommentsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<IssueComment>());
     }
@@ -158,6 +160,8 @@ public sealed class TriageStepsTests : IDisposable
         context.Run.OpenIssuesDownloaded.Should().Be(2);
         var files = Directory.GetFiles(Path.Combine(_workspace, AgentWorkspacePaths.OpenIssuesDirectory)).Select(Path.GetFileName);
         files.Should().BeEquivalentTo("checkout-api-7.md", "payments-worker-3.md");
+        _issueOps.Verify(o => o.ListClosedIssuesForProviderAsync("t-web", It.IsAny<int>(), It.IsAny<int>(), null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()),
+            Times.Never, "a tracker that is down must not cost a second round of retries");
     }
 
     [Fact]
@@ -197,6 +201,111 @@ public sealed class TriageStepsTests : IDisposable
         result.Should().Be(StepResult.Continue);
         _issueOps.Verify(o => o.ListOpenIssuesForProviderAsync("triage", It.IsAny<int>(), It.IsAny<int>(), null, It.IsAny<CancellationToken>()), Times.Never);
         files.Should().NotContain(f => f.StartsWith("issue-tracker-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task WriteContext_ListsTheRecentlyClosedIssuesOfEveryTracker_MarkedAsClosed()
+    {
+        SetupListedIssue("t-api", Summary("7", "Retry storm", "https://tracker/7"));
+        SetupListedIssue("t-epic", Summary("12", "Checkout 502 again", "https://epic/12"));
+        SetupClosedIssues("t-api", Summary("5", "Retry storm in the worker", "https://tracker/5"));
+        SetupClosedIssues("t-epic", Summary("9", "Checkout 502", "https://epic/9"));
+
+        var (result, context, files) = await RunTriageContextAsync("t-epic");
+
+        result.Should().Be(StepResult.Continue);
+        files.Should().BeEquivalentTo("checkout-api-7.md", "checkout-api-5.md", "issue-tracker-12.md", "issue-tracker-9.md");
+        (await ReadIssueFileAsync("checkout-api-5.md")).Should().Contain("status: closed").And.Contain("# Retry storm in the worker");
+        (await ReadIssueFileAsync("issue-tracker-9.md")).Should().Contain("status: closed");
+        (await ReadIssueFileAsync("checkout-api-7.md")).Should().NotContain("status:");
+        (await ReadIssueFileAsync("issue-tracker-12.md")).Should().NotContain("status:");
+        context.Run.OpenIssuesDownloaded.Should().Be(4, "the run page shows all downloaded issues, as for a decomposition");
+        _callbacks.Verify(c => c.EmitOutputLine(It.Is<string>(line => line.Contains("2 open and 2 recently closed issues"))), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(1, 1, 0)]
+    [InlineData(2, 1, 1)]
+    [InlineData(8, 6, 2)]
+    [InlineData(50, 38, 12)]
+    public async Task WriteContext_SplitsTheCapOfATracker_UpToAQuarterForClosedIssues(int cap, int expectedOpen, int expectedClosed)
+    {
+        // Short pages: a provider drops pull requests from a page, so one page rarely fills the budget
+        const int perPage = 5;
+        PagedResult<IssueSummary> PageOf(string prefix, int page) => new()
+        {
+            Items = Enumerable.Range((page - 1) * perPage, perPage).Select(i => Summary($"{prefix}{i}", "An issue", null)).ToList(),
+            Page = page,
+            PageSize = perPage,
+            HasMore = true,
+        };
+        _issueOps.Setup(o => o.ListOpenIssuesForProviderAsync("t-api", It.IsAny<int>(), It.IsAny<int>(), null, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, int page, int _, IReadOnlyList<string>? _, CancellationToken _) => PageOf("open", page));
+        _issueOps.Setup(o => o.ListClosedIssuesForProviderAsync("t-api", It.IsAny<int>(), It.IsAny<int>(), null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, int page, int _, IReadOnlyList<string>? _, DateTime? _, CancellationToken _) => PageOf("closed", page));
+
+        var (_, context, files) = await RunTriageContextAsync("t-api", maxIssues: cap);
+
+        files.Count(f => f.StartsWith("checkout-api-open", StringComparison.Ordinal)).Should().Be(expectedOpen);
+        files.Count(f => f.StartsWith("checkout-api-closed", StringComparison.Ordinal)).Should().Be(expectedClosed);
+        context.Run.OpenIssuesDownloaded.Should().Be(cap);
+    }
+
+    [Fact]
+    public async Task WriteContext_AsksForClosedIssuesOfTheLast30Days()
+    {
+        var before = DateTime.UtcNow.AddDays(-30);
+        DateTime? since = null;
+        SetupListedIssue("t-api", Summary("7", "Retry storm", "https://tracker/7"));
+        _issueOps.Setup(o => o.ListClosedIssuesForProviderAsync("t-api", 1, It.IsAny<int>(), null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, int _, int _, IReadOnlyList<string>? _, DateTime? value, CancellationToken _) => since = value)
+            .ReturnsAsync(Page());
+
+        await RunTriageContextAsync("t-api");
+
+        since.Should().NotBeNull();
+        since!.Value.Should().BeOnOrAfter(before).And.BeOnOrBefore(DateTime.UtcNow.AddDays(-30));
+    }
+
+    [Fact]
+    public async Task WriteContext_TheTriagedIssue_IsLeftOutInEitherState_AndTakesNoSlot()
+    {
+        SetupListedIssue("t-api", Summary("431", "The report itself", "https://tracker/431"), Summary("7", "Retry storm", "https://tracker/7"));
+        SetupClosedIssues("t-api", Summary("431", "The report itself", "https://tracker/431"), Summary("5", "Refund twice", "https://tracker/5"));
+
+        var (_, _, files) = await RunTriageContextAsync("t-api", maxIssues: 2);
+
+        files.Should().BeEquivalentTo("checkout-api-7.md", "checkout-api-5.md");
+    }
+
+    [Fact]
+    public async Task WriteContext_ClosedListingFails_KeepsTheTrackersOpenIssues()
+    {
+        var events = new List<Serilog.Events.LogEvent>();
+        SetupListedIssue("t-api", Summary("7", "Retry storm", "https://tracker/7"));
+        _issueOps.Setup(o => o.ListClosedIssuesForProviderAsync("t-api", It.IsAny<int>(), It.IsAny<int>(), null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("listing refused"));
+
+        var (result, context, files) = await RunTriageContextAsync(
+            "t-api", logger: new Serilog.LoggerConfiguration().WriteTo.Sink(new ListSink(events)).CreateLogger());
+
+        result.Should().Be(StepResult.Continue);
+        files.Should().BeEquivalentTo("checkout-api-7.md");
+        context.Run.OpenIssuesDownloaded.Should().Be(1);
+        events.Should().ContainSingle(e => e.Level == Serilog.Events.LogEventLevel.Warning && e.Exception is InvalidOperationException);
+        _callbacks.Verify(c => c.EmitOutputLine(It.Is<string>(line => line.Contains("Could not list the closed issues of checkout-api"))), Times.Once);
+    }
+
+    [Fact]
+    public async Task WriteContext_CancelledWhileListingClosedIssues_IsRethrown()
+    {
+        _issueOps.Setup(o => o.ListClosedIssuesForProviderAsync("t-api", It.IsAny<int>(), It.IsAny<int>(), null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+        SetupListedIssue("t-api", Summary("7", "Retry storm", "https://tracker/7"));
+
+        var act = () => RunTriageContextAsync("t-api");
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
     }
 
     // ── TriageInvestigationStep ──────────────────────────────────────────────
@@ -731,13 +840,24 @@ public sealed class TriageStepsTests : IDisposable
         _issueOps.Setup(o => o.ListOpenIssuesForProviderAsync(trackerId, 1, It.IsAny<int>(), null, It.IsAny<CancellationToken>()))
             .ReturnsAsync(Page(issues));
 
-    private async Task<(StepResult Result, PipelineStepContext Context, string[] Files)> RunTriageContextAsync(string? ownTrackerId)
+    private void SetupClosedIssues(string trackerId, params IssueSummary[] issues) =>
+        _issueOps.Setup(o => o.ListClosedIssuesForProviderAsync(trackerId, 1, It.IsAny<int>(), null, It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Page(issues));
+
+    private Task<string> ReadIssueFileAsync(string name) =>
+        File.ReadAllTextAsync(Path.Combine(_workspace, AgentWorkspacePaths.OpenIssuesDirectory, name));
+
+    private async Task<(StepResult Result, PipelineStepContext Context, string[] Files)> RunTriageContextAsync(
+        string? ownTrackerId, int maxIssues = 50, ILogger? logger = null)
     {
-        var context = Context(project: new DecompositionProjectContext
-        {
-            ProjectName = "Shop",
-            Repositories = [Repo("checkout-api", "rp-api", "t-api")],
-        });
+        var context = Context(
+            config: Config(review: false) with { MaxOpenIssuesForContext = maxIssues },
+            project: new DecompositionProjectContext
+            {
+                ProjectName = "Shop",
+                Repositories = [Repo("checkout-api", "rp-api", "t-api")],
+            },
+            logger: logger);
         context.Issue = new IssueDetail
         {
             Identifier = "431",

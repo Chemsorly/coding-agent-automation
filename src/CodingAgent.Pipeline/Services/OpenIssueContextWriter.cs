@@ -25,6 +25,12 @@ public sealed class OpenIssueContextWriter : IOpenIssueContextWriter
     /// </summary>
     internal const int ClosedIssueLookbackDays = 30;
 
+    /// <summary>
+    /// How many of <paramref name="maxIssues"/> are for closed issues: a quarter, capped so that at least one
+    /// open issue remains.
+    /// </summary>
+    internal static int ClosedIssueBudget(int maxIssues) => Math.Min(Math.Max(1, maxIssues / 4), maxIssues - 1);
+
     public OpenIssueContextWriter(ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(logger);
@@ -67,7 +73,7 @@ public sealed class OpenIssueContextWriter : IOpenIssueContextWriter
 
         if (includeClosedSiblings)
         {
-            closedBudget = Math.Min(Math.Max(1, maxIssues / 4), maxIssues - 1); // 25% for closed, capped to guarantee openBudget >= 1
+            closedBudget = ClosedIssueBudget(maxIssues);
             openBudget = maxIssues - closedBudget;
         }
         else

@@ -91,7 +91,7 @@ Implementation runs review their changes before the pull request is opened. PR r
 | `maxDecompositionSubIssues` | 10 | 1–20 | ✓ | Max sub-issues the decomposition agent may propose per epic |
 | `maxDecompositionSubIssueFiles` | 12 | 1–30 | ✓ | Max files one sub-issue may create or modify, to keep each within one agent's capacity |
 | `maxConcurrentDecompositions` | 2 | 1–10 | | Max decomposition runs at the same time, across all projects |
-| `maxOpenIssuesForContext` | 50 | 1–200 | ✓ | Max open issues downloaded as de-duplication context |
+| `maxOpenIssuesForContext` | 50 | 1–200 | ✓ | Max issues downloaded as de-duplication context (for a triage: per tracker); decomposition and triage runs give up to a quarter to recently closed issues |
 
 ### Consolidation
 

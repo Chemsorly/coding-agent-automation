@@ -818,7 +818,7 @@ A `Triage` run investigates a problem report and reports a root cause analysis w
 
 ```
 Created → CloningRepository (executor + read-only project repositories) → RunningEnvironmentSetup → SyncingBrainRepoPreRun
-  → DownloadingOpenIssues (issue-context.md, triage-context.md, open issues of every project tracker; text by unverified authors is marked)
+  → DownloadingOpenIssues (issue-context.md, triage-context.md, open and recently closed issues of every project tracker; text by unverified authors is marked)
   → Investigating → ReviewingRca (when TriageReviewEnabled) → ReportingRca → Completed
 ```
 
@@ -838,4 +838,4 @@ Created → CloningRepository (executor + read-only project repositories) → Ru
 | Issues created in the app | `agent:done` |
 | Dismissed in the app | `agent:wont-do` |
 
-A triage run cannot create issues through the hub (`RequestCreateIssue`, `RequestCreateIssueForProvider`); it may list the open issues of every enabled tracker of its project.
+A triage run cannot create issues through the hub (`RequestCreateIssue`, `RequestCreateIssueForProvider`); it may list the open and closed issues of every enabled tracker of its project.

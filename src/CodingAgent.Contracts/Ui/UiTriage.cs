@@ -12,7 +12,7 @@ public sealed record TriagePreview
     /// <summary>The MCP servers merged into the run (agent profile, then project), by name.</summary>
     public IReadOnlyList<TriagePreviewServer> McpServers { get; init; } = [];
 
-    /// <summary>Trackers whose open issues the agent downloads.</summary>
+    /// <summary>Trackers whose open and recently closed issues the agent downloads.</summary>
     public int TrackerCount { get; init; }
 
     public int MaxOpenIssuesPerTracker { get; init; }

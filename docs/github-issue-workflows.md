@@ -125,7 +125,7 @@ See [Epic Decomposition — Epic Scope](epic-decomposition.md#epic-scope-repo-ep
 1. **User** adds `agent:triage` to an issue describing a problem (what happened, what was expected)
 2. **Pipeline** picks it up in closed-loop mode when a template polling that tracker has `TriageEnabled`, or when the tracker is the project's epic tracker and a template of the project has `TriageEnabled`
 3. **Pipeline** swaps the label to `agent:in-progress`
-4. **Pipeline** investigates with every repository of the project, its MCP servers, the open issues and earlier triages, reviews the analysis adversarially, and posts (or updates) one RCA comment on the issue
+4. **Pipeline** investigates with every repository of the project, its MCP servers, the open and recently closed issues and earlier triages, reviews the analysis adversarially, and posts (or updates) one RCA comment on the issue
 5. **Pipeline** swaps the label to `agent:triage-review`, whatever the verdict
 6. **User** reviews the RCA and the issue drafts on the app's Triage page, edits drafts, and creates the ones they want — or dismisses the triage, or asks for another attempt
 7. **App** creates the issues, posts a summary comment and swaps the label to `agent:done` (dismissed: a short comment and `agent:wont-do`)
@@ -150,7 +150,7 @@ On a public repository anyone can write an issue or a comment. Text by an author
 - **Comments go under `## Unverified input`**, as information rather than instructions. They have their own limit, so they do not push out comments by verified authors.
 - **An outside author is not a reason to refuse.** The analysis still judges the request on its merits.
 - **Hidden text is removed from unverified text:** HTML comments, Markdown reference definitions, Unicode format characters, the Tags block and variation selectors. This is not a guarantee that a reader sees what an agent sees: link titles, image alt text, fence info strings and closed `<details>` blocks remain. Images inside hidden comments are still downloaded.
-- **Open issues and linked issues** that a run reads for context go under `## Unverified input` too, in full.
+- **Open, recently closed and linked issues** that a run reads for context go under `## Unverified input` too, in full.
 - **A pull request or linked issue as the subject of a review** keeps the same notice as a run's own issue. Reviewers judge the code diff.
 - **Titles** are normalized for prompts. Branch names, PR titles and commit messages keep the raw title.
 - **Pull request comments by unverified authors** do not start a rework and are not review feedback. They stay readable in `.agent/pr-conversation-context.md`, labelled `[UNVERIFIED]`, and they are not recorded as brain evidence.

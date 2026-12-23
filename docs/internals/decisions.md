@@ -622,9 +622,9 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** real conflicts between the two confuse agents.
 
 ### Open issue context: cross-issue awareness to prevent conflicting parallel changes
-<!-- 2026-07-04; recently closed issues for decomposition since 2026-07-10 -->
-**Rule:** Decomposition and triage agents get up to 50 issues (configurable; for a triage per tracker) as files, so they know about work in flight. For a decomposition, up to a quarter of them are issues closed in the last 30 days, marked as closed. A triage gets open issues only.
-**Why:** Without knowledge of sibling work, parallel agents make conflicting changes, especially within epics; recently closed issues show what is already done; the cap prevents context overload. **Accepting:** issues closed earlier are missing, and a triage sees no closed ones.
+<!-- 2026-07-04; recently closed issues for decomposition since 2026-07-10, for triage since 2026-12-23 -->
+**Rule:** Decomposition and triage agents get up to 50 issues (configurable; for a triage per tracker) as files, so they know about work in flight and about problems that were fixed. Up to a quarter of them are recently closed issues (updated in the last 30 days), marked as closed. A triage treats a closed issue as a lead: it checks that the fix is in the code and in the version that was running.
+**Why:** Without knowledge of sibling work, parallel agents make conflicting changes, especially within epics; recently closed issues show what is already done, and let a triage see that a problem was reported and fixed before; the cap prevents context overload. **Accepting:** issues closed earlier are missing; a triage gets fewer open issues per tracker; the files give no close date.
 **Not:** no cross-issue context; closed issues without a time limit; epic siblings only.
 **Revisit when:** agents still make conflicting changes.
 

@@ -29,6 +29,24 @@ public sealed class TriagePromptAndParserTests
     }
 
     [Fact]
+    public void InvestigationPrompt_UsesARecentlyClosedIssueAsALead_NotAsProofOfADuplicate()
+    {
+        var prompt = TriagePromptBuilder.BuildInvestigationPrompt(reportToTracker: false, Project);
+
+        prompt.Should().Contain("recently closed ones, marked `status: closed`")
+            .And.Contain("a lead that the problem may already be fixed")
+            .And.Contain("in the code and in the version that was running")
+            .And.Contain("only because the title matches");
+    }
+
+    [Fact]
+    public void ReviewPrompt_NamesTheRecentlyClosedIssues()
+    {
+        TriagePromptBuilder.BuildReviewPrompt(reportToTracker: false)
+            .Should().Contain("recently closed ones, marked `status: closed`");
+    }
+
+    [Fact]
     public void InvestigationPrompt_AsksForHypothesesEvidenceAndTheInvestigatedList()
     {
         var prompt = TriagePromptBuilder.BuildInvestigationPrompt(reportToTracker: false, Project);

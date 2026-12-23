@@ -371,7 +371,8 @@ public sealed record PipelineConfiguration
     // Key(23) retired — DecompositionTimeout removed; decomposition calls use AgentTimeout. Do NOT reuse this Key index
 
     /// <summary>
-    /// Maximum open issues downloaded for deduplication context. Default: 50.
+    /// Maximum issues downloaded for deduplication context (for a triage: per tracker); decomposition and triage
+    /// runs give up to a quarter to recently closed issues. Default: 50.
     /// </summary>
     [Key(39)]
     [ProjectOverridable(Order = 21)]
