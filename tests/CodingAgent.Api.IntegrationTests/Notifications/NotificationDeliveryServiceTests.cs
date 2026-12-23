@@ -138,7 +138,7 @@ public sealed class NotificationDeliveryServiceTests
 
         h.Log.Requests.Should().ContainSingle();
         h.Statuses.Upserts.Should().ContainSingle(r => r.Key == NotificationDeliveryKeys.Global("all"));
-        h.Logs.Should().Contain(e => e.Level == LogEventLevel.Warning
+        h.Logs.Should().Contain(e => e.Level == LogEventLevel.Warning && e.Exception is InvalidOperationException
             && e.RenderMessage().Contains("could not be read; only global destinations get it", StringComparison.Ordinal));
     }
 
@@ -351,7 +351,7 @@ public sealed class NotificationDeliveryServiceTests
 
         h.Log.Requests.Should().HaveCount(2);
         h.Statuses.Upserts.Should().BeEmpty();
-        h.Logs.Should().Contain(e => e.Level == LogEventLevel.Warning
+        h.Logs.Should().Contain(e => e.Level == LogEventLevel.Warning && e.Exception is InvalidOperationException
             && e.RenderMessage().Contains("could not be stored", StringComparison.Ordinal));
     }
 
@@ -431,7 +431,7 @@ public sealed class NotificationDeliveryServiceTests
         await h.DeliverAsync(NotificationTestSupport.RunFailed());
 
         h.Templates.GetCalls.Should().Be(1);
-        h.Logs.Should().Contain(e => e.Level == LogEventLevel.Warning
+        h.Logs.Should().Contain(e => e.Level == LogEventLevel.Warning && e.Exception is InvalidOperationException
             && e.RenderMessage().Contains("Notification templates could not be read; the built-in templates are used", StringComparison.Ordinal));
         h.Log.Requests[0].Body.Should().Contain("Run failed: Add dark mode toggle");
 
@@ -540,6 +540,7 @@ public sealed class NotificationDeliveryServiceTests
             && e.RenderMessage().Contains("InvalidOperationException", StringComparison.Ordinal));
         h.Logs.Should().NotContain(e => e.RenderMessage().Contains("CANARYSIG123", StringComparison.Ordinal));
         h.Logs.Should().NotContain(e => e.RenderMessage().Contains("boom", StringComparison.Ordinal));
+        h.Logs.Should().OnlyContain(e => e.Exception == null, "the exception text can contain the webhook URL");
     }
 
     [Fact]
