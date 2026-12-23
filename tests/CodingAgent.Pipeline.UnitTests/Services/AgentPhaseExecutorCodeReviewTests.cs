@@ -2749,7 +2749,7 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
 
         result.Should().BeFalse();
         _mockLogger.Verify(
-            l => l.Warning(It.Is<string>(s => s.Contains("review of fixes failed")), It.IsAny<string>(), "boom"),
+            l => l.Warning(It.Is<InvalidOperationException>(e => e.Message == "boom"), It.Is<string>(s => s.Contains("review of fixes failed")), It.IsAny<string>()),
             Times.Once);
     }
 
@@ -2765,7 +2765,7 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
         _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Never);
         _mockCallbacks.Verify(c => c.EmitOutputLine(It.IsAny<string>()), Times.Never);
         _mockLogger.Verify(
-            l => l.Warning(It.Is<string>(s => s.Contains("review of fixes")), It.IsAny<string>(), It.IsAny<string>()),
+            l => l.Warning(It.IsAny<Exception>(), It.Is<string>(s => s.Contains("review of fixes")), It.IsAny<string>()),
             Times.Never);
     }
 
@@ -2802,7 +2802,7 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
             l => l.Warning(It.Is<string>(s => s.Contains("review of fixes")), It.IsAny<string>()),
             Times.Never);
         _mockLogger.Verify(
-            l => l.Warning(It.Is<string>(s => s.Contains("review of fixes")), It.IsAny<string>(), It.IsAny<string>()),
+            l => l.Warning(It.IsAny<Exception>(), It.Is<string>(s => s.Contains("review of fixes")), It.IsAny<string>()),
             Times.Never);
     }
 
