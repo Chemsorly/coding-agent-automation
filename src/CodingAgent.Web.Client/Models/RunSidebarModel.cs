@@ -26,9 +26,9 @@ public sealed class RunSidebarModel
     public IReadOnlyList<string> IssueLabels { get; set; } = [];
     public bool AnalysisSkipped { get; set; }
     public AnalysisGateResult? AnalysisRecommendation { get; set; }
-    public int FilesChangedCount { get; set; }
-    public int LinesAdded { get; set; }
-    public int LinesRemoved { get; set; }
+    public int? FilesChangedCount { get; set; }
+    public int? LinesAdded { get; set; }
+    public int? LinesRemoved { get; set; }
     public int CodeReviewIterationsCompleted { get; set; }
     public int CodeReviewIterationInProgress { get; set; }
     public int CodeReviewIterationsTotal { get; set; }
@@ -80,7 +80,11 @@ public sealed class RunSidebarModel
         if (HighWaterMark >= PipelineStep.PreparingForPullRequest && LatestQualityReport is not null) return PipelineStep.PreparingForPullRequest;
         if (LatestQualityReport is not null) return PipelineStep.RunningQualityGates;
         if (CodeReviewIterationsCompleted > 0) return PipelineStep.ReviewingCode;
-        if (FilesChangedCount > 0 || ChatHistory.Count > 0) return PipelineStep.GeneratingCode;
+        // A finished run has its file counts from the summary: they must not hide the later step it recorded.
+        // Terminal-like marks (PrMerged, ConflictRestart) have no order (-1) and are handled below.
+        var recordedOrder = StepOrder.GetOrder(HighWaterMark);
+        var hasNoLaterStep = recordedOrder >= 0 && recordedOrder <= StepOrder.GetOrder(PipelineStep.GeneratingCode);
+        if ((FilesChangedCount > 0 && hasNoLaterStep) || ChatHistory.Count > 0) return PipelineStep.GeneratingCode;
         if (HighWaterMark is not PipelineStep.Created
             and not PipelineStep.Failed
             and not PipelineStep.Cancelled

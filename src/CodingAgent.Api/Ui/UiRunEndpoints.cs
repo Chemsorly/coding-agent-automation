@@ -188,7 +188,8 @@ internal static class UiRunEndpoints
         CancellationToken ct, int maxResults = 50, string? projectId = null, WorkItemTaskType? taskType = null)
     {
         access.DemandList(projectId);
-        return await WorkItemQueryEndpoints.QueryPendingWorkItemsAsync(dbFactory, configStore, maxResults, projectId, taskType, holds, ct);
+        return await WorkItemQueryEndpoints.QueryPendingWorkItemsAsync(
+            dbFactory, configStore, new(maxResults, projectId, taskType), holds.QueueLabels, holds, ct);
     }
 
     /// <summary>GET /api/ui/work-items/active — dispatched and running work items.</summary>

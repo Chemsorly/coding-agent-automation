@@ -157,6 +157,24 @@
             var t = localStorage.getItem('theme') || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
             document.documentElement.setAttribute('data-theme', t);
         })();
+        // The top-bar menus are <details>: a click outside, a chosen entry and Escape close them.
+        (function () {
+            var menus = 'details.credential-pill, details.cockpit-user-menu';
+            document.addEventListener('click', function (e) {
+                document.querySelectorAll(menus).forEach(function (menu) {
+                    var inside = menu.contains(e.target);
+                    if (menu.open && (!inside || e.target.closest('a, button'))) menu.open = false;
+                });
+            });
+            document.addEventListener('keydown', function (e) {
+                if (e.key !== 'Escape') return;
+                document.querySelectorAll(menus).forEach(function (menu) {
+                    if (!menu.open) return;
+                    menu.open = false;
+                    menu.querySelector('summary').focus();
+                });
+            });
+        })();
         window.registerGlobalKeyboardHandler = function (dotNetRef) {
             window.__globalKeyHandler = function (e) {
                 var tag = document.activeElement ? document.activeElement.tagName : '';
