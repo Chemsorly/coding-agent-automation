@@ -948,6 +948,7 @@ public sealed class ConfigEndpointTests
         {
             Id = Guid.NewGuid().ToString(),
             DisplayName = "Test Gate",
+            CompilationCommand = "dotnet",
             Enabled = true
         };
 
@@ -962,6 +963,110 @@ public sealed class ConfigEndpointTests
         var delete = await _admin.DeleteAsync($"/api/ui/settings/quality-gate-configs/{config.Id}");
         delete.StatusCode.Should().Be(HttpStatusCode.OK);
     }
+
+    [Theory]
+    [InlineData("No command gate", null, null, "at least one gate")]
+    [InlineData("Blank command gate", "", "  ", "at least one gate")]
+    [InlineData("  ", "dotnet", null, "DisplayName")]
+    public async Task QualityGateConfigs_PutInvalidGate_Returns400_AndDoesNotStoreIt(
+        string displayName, string? compilationCommand, string? testCommand, string expectedReason)
+    {
+        var config = new QualityGateConfiguration
+        {
+            Id = Guid.NewGuid().ToString(),
+            DisplayName = displayName,
+            CompilationCommand = compilationCommand,
+            TestCommand = testCommand
+        };
+
+        using var response = await _admin.PutAsJsonAsync("/api/ui/settings/quality-gate-configs", config, PipelineJsonOptions.Default);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadFromJsonAsync<string>()).Should().Contain(expectedReason);
+        await using var db = _factory.CreateDbContext();
+        (await db.QualityGateConfigs.AnyAsync(q => q.Id == Guid.Parse(config.Id)))
+            .Should().BeFalse("a refused gate must not be stored");
+    }
+
+    [Fact]
+    public async Task ConfigImport_GatesWithoutCommands_Returns400NamingThem_AndKeepsTheConfiguration()
+    {
+        var seededId = Guid.NewGuid();
+        var seeded = new QualityGateConfiguration { Id = seededId.ToString(), DisplayName = "Stored before import", TestCommand = "dotnet" };
+        using var seedResponse = await _admin.PutAsJsonAsync("/api/ui/settings/quality-gate-configs", seeded, PipelineJsonOptions.Default);
+        seedResponse.StatusCode.Should().Be(HttpStatusCode.OK, "seeding the gate must succeed");
+        var validId = Guid.NewGuid();
+
+        using var response = await PostGateBundleAsync(
+            ImportedGate(Guid.NewGuid(), "No command gate"),
+            ImportedGate(validId, "Valid gate", compilationCommand: "dotnet"),
+            ImportedGate(Guid.NewGuid(), "Blank command gate", compilationCommand: "  "));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result!.Success.Should().BeFalse();
+        const string reason = "A quality gate configuration must define at least one gate (CompilationCommand or TestCommand).";
+        result.Message.Should().Be(
+            $"Invalid quality gates: Quality gate 'No command gate': {reason} Quality gate 'Blank command gate': {reason}");
+        await using var db = _factory.CreateDbContext();
+        (await db.QualityGateConfigs.AnyAsync(q => q.Id == seededId)).Should().BeTrue("a refused import must not delete the configuration");
+        (await db.QualityGateConfigs.AnyAsync(q => q.Id == validId)).Should().BeFalse("a refused import must not store any of its gates");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("{invalid}")]
+    public async Task ConfigImport_GateThatCannotBeRead_Returns400NamingIt(string? configuration)
+    {
+        using var response = await PostGateBundleAsync(
+            new NamedConfigDto { Id = Guid.NewGuid(), Name = "Unreadable gate", Configuration = configuration });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result!.Success.Should().BeFalse();
+        result.Message.Should().StartWith("Invalid quality gates: Quality gate 'Unreadable gate' cannot be read: ");
+    }
+
+    [Fact]
+    public async Task ConfigImport_GateWithBlankName_Returns400NamingItById()
+    {
+        var gateId = Guid.NewGuid();
+
+        using var response = await PostGateBundleAsync(ImportedGate(gateId, "  ", compilationCommand: "dotnet"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result!.Message.Should().Be($"Invalid quality gates: Quality gate '{gateId}': DisplayName must not be empty or whitespace.");
+    }
+
+    [Fact]
+    public async Task ConfigImport_NullGateEntry_Returns400()
+    {
+        using var response = await PostGateBundleAsync([null!]);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result!.Success.Should().BeFalse();
+        result.Message.Should().Be("Invalid quality gates: A quality gate entry cannot be read: it is null.");
+    }
+
+    /// <summary>A bundle row as an export writes it: the row name is the gate's display name.</summary>
+    private static NamedConfigDto ImportedGate(Guid id, string displayName, string? compilationCommand = null) => new()
+    {
+        Id = id,
+        Name = displayName,
+        Configuration = JsonSerializer.Serialize(
+            new QualityGateConfiguration { Id = id.ToString(), DisplayName = displayName, CompilationCommand = compilationCommand },
+            PipelineJsonOptions.Default)
+    };
+
+    private Task<HttpResponseMessage> PostGateBundleAsync(params NamedConfigDto[] gates) =>
+        PostImportFileAsync(JsonSerializer.Serialize(
+            new ConfigBundle { ProviderConfigs = [], Projects = [], JobTemplates = [], QualityGateConfigs = [.. gates] },
+            CamelCaseEnumOptions));
 
     // ── ReviewerConfigs ───────────────────────────────────────────────────────────
 
@@ -1527,6 +1632,7 @@ public sealed class ConfigEndpointTests
         {
             Id = qgcId.ToString(),
             DisplayName = "AllTypes Gate",
+            TestCommand = "dotnet",
             Enabled = true
         };
         var reviewer = new ReviewerConfiguration
