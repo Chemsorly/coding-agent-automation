@@ -18,7 +18,11 @@ public class CredentialUsageRulesTests
         DateTimeOffset? observedAt = null) =>
         new()
         {
-            Provider = "claude", Window = window, Status = status, Utilization = utilization, ResetsAt = resetsAt,
+            Provider = "claude",
+            Window = window,
+            Status = status,
+            Utilization = utilization,
+            ResetsAt = resetsAt,
             ObservedAt = observedAt,
         };
 
