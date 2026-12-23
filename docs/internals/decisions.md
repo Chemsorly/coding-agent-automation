@@ -629,10 +629,11 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** real conflicts between the two confuse agents.
 
 ### Open issue context: cross-issue awareness to prevent conflicting parallel changes
-<!-- 2026-07-04; recently closed issues for decomposition since 2026-07-10 -->
-**Rule:** Decomposition and triage agents get up to 50 issues (configurable; for a triage per tracker) as files, so they know about work in flight. For a decomposition, up to a quarter of them are issues closed in the last 30 days, marked as closed. A triage gets open issues only.
-**Why:** Without knowledge of sibling work, parallel agents make conflicting changes, especially within epics; recently closed issues show what is already done; the cap prevents context overload. **Accepting:** issues closed earlier are missing, and a triage sees no closed ones.
-**Not:** no cross-issue context; closed issues without a time limit; epic siblings only.
+<!-- 2026-07-04; recently closed issues for decomposition since 2026-07-10, closed issues for triage since 2026-12-23 -->
+**Rule:** Decomposition and triage agents get up to 50 open issues (configurable; for a triage per tracker) as files, so they know about work in flight. A decomposition gives up to a quarter of these slots to issues closed in the last 30 days, marked as closed. A triage also gets the 200 most recently updated closed issues per tracker, with an index of one line each: it reads the index and opens only what fits. A closed issue is a lead, so it checks that the fix is in the code and in the version that was running.
+**Why:** Without knowledge of sibling work, parallel agents make conflicting changes, especially within epics. Closed issues show a decomposition what is done, and a triage whether a problem was reported or fixed before, also where commits name no issues. The cap prevents context overload; the index does that for a triage.
+**Accepting:** older closed issues are missing; authors the closed listing does not show to be on the repository count as unverified there.
+**Not:** no cross-issue context; epic siblings only; for a decomposition, closed issues without a time limit.
 **Revisit when:** agents still make conflicting changes.
 
 ### Implementation runs get their linked issues as optional context
