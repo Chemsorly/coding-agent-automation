@@ -11,14 +11,6 @@ namespace CodingAgent.Pipeline.Models;
 /// immediately dispatched to an agent. Callers should NOT swap the issue label to
 /// <c>agent:in-progress</c> — the label swap happens later when the drain service assigns it.
 /// </param>
-/// <param name="IsPermanentFailure">
-/// When <c>true</c>, the dispatch failure is permanent and will not resolve by retrying (e.g. no
-/// matching job template for the agent selector). The caller should cascade the run to
-/// <c>Failed</c> rather than leaving it <c>Queued</c> for restart rehydration.
-/// When <c>false</c> (default), the failure is transient (concurrency limit, PVC unavailable)
-/// and the run should remain <c>Queued</c> for a later retry.
-/// Only meaningful when <see cref="Success"/> is <c>false</c>.
-/// </param>
 /// <param name="AlreadyExists">
 /// When <c>true</c>, the distribution was rejected because a live WorkItem already exists for
 /// this issue (HTTP 409 from <c>POST /api/work-items</c> — partial unique index conflict).
@@ -31,5 +23,4 @@ public record DistributionResult(
     string? WorkItemId,
     string? ErrorMessage,
     bool Queued = false,
-    bool IsPermanentFailure = false,
     bool AlreadyExists = false);

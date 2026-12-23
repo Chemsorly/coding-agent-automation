@@ -769,6 +769,36 @@ public sealed class RunLifecycleManagerTests
         result.CurrentStep.Should().Be(PipelineStep.Cancelled);
     }
 
+    // ── CancelQueuedRunAsync ─────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(PipelineRunType.Implementation)]
+    [InlineData(PipelineRunType.Review)]
+    public async Task CancelQueuedRunAsync_EndsTheRunAsCancelledWithTheReason_AndWritesNoLabel(PipelineRunType runType)
+    {
+        _runService.AddRun(CreateRun("run-dequeued", runType));
+
+        var result = await _sut.CancelQueuedRunAsync("run-dequeued", "agent:next was removed", CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.CurrentStep.Should().Be(PipelineStep.Cancelled);
+        result.FailureReason.Should().Be("agent:next was removed");
+        result.CompletedAtOffset.Should().NotBeNull();
+        _runService.GetRun("run-dequeued").Should().BeNull();
+        _mockHistoryService.Verify(h => h.AddRunToHistoryAsync(
+            It.Is<PipelineRun>(r => r.RunId == "run-dequeued"), It.IsAny<CancellationToken>()), Times.Once);
+        _mockLabelService.Invocations.Should().BeEmpty("a person took the queue label off on purpose");
+    }
+
+    [Fact]
+    public async Task CancelQueuedRunAsync_RunDoesNotExist_ReturnsNull()
+    {
+        var result = await _sut.CancelQueuedRunAsync("non-existent-run", "agent:next was removed", CancellationToken.None);
+
+        result.Should().BeNull();
+        _mockHistoryService.Invocations.Should().BeEmpty();
+    }
+
     // ── FailRunWithLabelAsync (Issue #3009) ─────────────────────────────
 
     [Fact]

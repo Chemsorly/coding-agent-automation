@@ -362,6 +362,63 @@ public class RunPageComponentTests : BunitContext
         Assert.DoesNotContain("step-card-failed", cut.Find("#step-RunningQualityGates").GetAttribute("class") ?? "");
     }
 
+    /// <summary>Issue #4885: the file counts of a finished run come from its summary.</summary>
+    [Fact]
+    public void FinishedRun_ShowsTheStoredFileCounts()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "4885",
+            IssueTitle = "File counts test",
+            FinalStep = PipelineStep.Completed,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = now.AddMinutes(-10),
+            CompletedAtOffset = now,
+            FilesChangedCount = 7,
+            LinesAdded = 200,
+            LinesRemoved = 45,
+        };
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.Find("#step-GeneratingCode").TextContent.Should().Contain("Files changed: 7");
+    }
+
+    /// <summary>
+    /// The stored file counts must not hide the persisted last step: a run that changed files and failed later
+    /// is marked as failed at that later step, not at GeneratingCode.
+    /// </summary>
+    [Theory]
+    [InlineData(PipelineStep.ReviewingCode)]
+    [InlineData(PipelineStep.RunningQualityGates)]
+    public void FinishedRun_ThatFailedAfterCodeGeneration_WithFileCounts_MarksTheLaterStep(PipelineStep lastActiveStep)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "4885",
+            IssueTitle = "Failure step with file counts test",
+            FinalStep = PipelineStep.Failed,
+            LastActiveStep = lastActiveStep,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = now.AddMinutes(-10),
+            CompletedAtOffset = now,
+            FilesChangedCount = 7,
+            LinesAdded = 200,
+            LinesRemoved = 45,
+        };
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.Find($"#step-{lastActiveStep}").ClassList.Should().Contain("step-card-failed");
+        cut.Find("#step-GeneratingCode").ClassList.Should().Contain("step-card-completed");
+    }
+
     /// <summary>
     /// BuildRunModelFromSummary must seed BranchName from the summary so that the PipelineSidebar
     /// renders the feature branch name in the CreatingBranch step.
@@ -2376,6 +2433,51 @@ public class RunPageReconnectTests : BunitContext
             Assert.Equal(1, countLineA);
             Assert.Equal(1, countLineB);
         }, timeout: TimeSpan.FromSeconds(5));
+    }
+
+    /// <summary>
+    /// New output keeps the log at its newest line through the followLogTail script. The log must not
+    /// get the keyboard focus: the browser scrolls a focused element into view, which moved the whole page.
+    /// </summary>
+    [Fact]
+    public async Task RunPage_NewOutput_FollowsTheLog_WithoutFocusingIt()
+    {
+        JSInterop.SetupVoid("followLogTail", _ => true).SetVoidResult();
+        var runId = Guid.NewGuid().ToString();
+        var mockHub = MakeConnectedHubMock();
+
+        Action<string, IReadOnlyList<string>>? capturedOutputHandler = null;
+        mockHub
+            .Setup(h => h.On<string, IReadOnlyList<string>>(
+                HubMethodNames.OnOutputLines, It.IsAny<Action<string, IReadOnlyList<string>>>()))
+            .Callback<string, Action<string, IReadOnlyList<string>>>((_, handler) => capturedOutputHandler = handler)
+            .Returns(Mock.Of<IDisposable>());
+
+        RegisterServices(MakeActiveSummary(runId), mockHub);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+
+        cut.WaitForAssertion(
+            () =>
+            {
+                Assert.Equal("true", cut.Find("[data-hub-subscribed]").GetAttribute("data-hub-subscribed"));
+                Assert.NotNull(capturedOutputHandler);
+            },
+            timeout: TimeSpan.FromSeconds(5));
+
+        await cut.InvokeAsync(() => capturedOutputHandler!(runId, ["line-a", "line-b"]));
+        cut.WaitForAssertion(
+            () =>
+            {
+                var text = cut.Find("pre.run-live-log").TextContent;
+                Assert.Contains("line-a", text);
+                Assert.Contains("line-b", text);
+            },
+            timeout: TimeSpan.FromSeconds(5));
+
+        Assert.Multiple(
+            () => Assert.NotEmpty(JSInterop.Invocations["followLogTail"]),
+            () => Assert.Empty(JSInterop.Invocations["Blazor._internal.domWrapper.focus"]));
     }
 
     /// <summary>

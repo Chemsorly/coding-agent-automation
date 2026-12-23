@@ -233,6 +233,32 @@ public sealed class WorkItemDispatchLoopTests : IDisposable
         poller.Dispose();
     }
 
+    // The queue label check: a removed item frees its turn, and a tracker that cannot be read says nothing about the job
+    // template. An answer with a reason this loop does not know (an API of a later release) stops nothing either.
+    [Theory]
+    [InlineData("queue_label_removed")]
+    [InlineData("tracker_unavailable")]
+    [InlineData("a_reason_of_a_later_release")]
+    public async Task WhenTheAnswerNamesNoTemplateOrCredentialToStop_ShouldStartTheNextItemOfTheSameTemplateInTheSameCycle(string reason)
+    {
+        var removed = Guid.NewGuid();
+        var next = Guid.NewGuid();
+        _mockClient
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeItem(removed, "kiro"), MakeItem(next, "kiro")]);
+        _mockClient
+            .Setup(c => c.DispatchPendingAsync(removed, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DispatchPendingOutcome(DispatchPendingResult.PermanentRejection, reason, "kiro", "kiro", null));
+        _mockClient
+            .Setup(c => c.DispatchPendingAsync(next, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(DispatchPendingResult.Dispatched);
+        using var poller = new WorkItemDispatchLoop(_mockClient.Object, null, _mockLogger.Object, rateLimitPerSecond: 100);
+
+        await poller.PollAndDispatchAsync(CancellationToken.None);
+
+        _mockClient.Verify(c => c.DispatchPendingAsync(next, It.IsAny<CancellationToken>()), Times.Once());
+    }
+
     // Spec 057 req 3.5: the all-agents limit ends the cycle — no item of any selector can start — without a warning.
     [Fact]
     public async Task WhenGlobalLimitReached_ShouldEndTheCycleWithoutAWarning()

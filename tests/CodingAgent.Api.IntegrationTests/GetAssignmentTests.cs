@@ -603,6 +603,21 @@ public sealed class GetAssignmentTests
     }
 
     [Fact]
+    public void BuildMinimalPayload_KeepsTheConsolidationTemplateName_ForTheQueueAndTheRequeue()
+    {
+        var full = MakeFullRequest() with
+        {
+            ConsolidationTemplateId = "template-1",
+            ConsolidationTemplateName = "My repository",
+        };
+
+        var minimal = WorkItemEntityBuilder.BuildMinimalPayload(full);
+
+        minimal.ConsolidationTemplateId.Should().Be("template-1");
+        minimal.ConsolidationTemplateName.Should().Be("My repository", "BuildMinimalPayload is an allow-list: a member it does not name is lost");
+    }
+
+    [Fact]
     public void BuildMinimalPayload_PreservesReviewSpecificIdentityFields()
     {
         var full = new JobDistributionRequest

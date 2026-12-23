@@ -75,6 +75,8 @@ For Kubernetes deployments, a Helm chart is provided at `helm/coding-agent-autom
 
 > **Upgrading to the release that writes changed agent credentials:** on an install without `secrets.agentApiKey` and `existingSecret`, the upgrade writes the non-empty `secrets.claudeOauthToken`, `secrets.claudeApiKey`, `secrets.opencodeConfigContent` and `secrets.otelHeaders` from your values into the agent Secret. Earlier releases ignored them after the first install. If you patched a newer value into the Secret by hand, update or empty the Helm value before you upgrade, or the old value comes back. See [Agent Secret](#agent-secret).
 
+> **Upgrading to the release without `database.migrateOnStartup`:** the Pipeline API now always applies pending migrations when it starts. If your values set it to `false`, the render fails until you remove it.
+
 > **Upgrading to the release with notifications (Spec 059):** nothing is sent until a destination exists. Global destinations are Helm values (`notifications.destinations`, each with a Secret that holds the webhook URL; see [Key values.yaml Settings](#key-valuesyaml-settings)); project admins add their own on the project page → Notifications. Set `web.publicUrl` to the cockpit's public address so messages link to the run, the triage and the credentials page; without it they link only to the issue and the pull request. With a destination set, the API pods connect out to `discord.com` or `*.api.powerplatform.com`: allow that where egress from the API pods is restricted. Config exports now carry the global template overrides (`notificationTemplates`) and the project destinations with their webhook URLs, so keep exports private; an older bundle imports with the built-in templates. While replicas roll, a change recorded by an old API replica sends nothing. No database migration: the last delivery of each destination is one row in the existing key-value store. See [Notifications](notifications.md).
 
 > **Upgrading to the release with credential pauses (Spec 056):**
@@ -159,7 +161,8 @@ The chart deploys:
 | `web.ingress.annotations` | Annotations on the web Ingress. With ingress-nginx, set `nginx.ingress.kubernetes.io/proxy-read-timeout: "300"` and `nginx.ingress.kubernetes.io/proxy-body-size: "16m"` for the UI's long calls and the config import. See [Authentication](authentication.md#exposing-the-ui). |
 | `web.ingress.httpsRedirect` | With a `tls` section on the Ingress, redirect clients that reached it over plain HTTP to HTTPS (default: `true`). Set `false` when TLS ends in front of the ingress. See [Authentication](authentication.md#exposing-the-ui). |
 | `api.replicas` | Number of Pipeline API replicas (default: `2`). Values > 1 require `signalr.redis.connectionString` to be set — the chart fails at render time otherwise, since without Redis in-memory state cannot be shared across replicas. |
-| `jobTemplates[]` | List of K8s Job templates defining pod specs per label set. Each entry controls which image, resources, securityContext, initContainers, and `maxConcurrent` to use when dispatching work-item pods. `maxConcurrent` is the infrastructure ceiling for the template's agent pods, chats included (0 or no value = no limit). See [Agent Capacity Limits](#agent-capacity-limits). |
+| `web.affinity`, `api.affinity`, `jobController.affinity`, `scheduler.affinity` | Pod affinity of each Deployment (default: `{}`). Empty means that several replicas prefer different nodes (soft anti-affinity); a value replaces that rule. |
+| `jobTemplates[]` | List of K8s Job templates defining pod specs per label set. Each entry controls which image, resources, securityContext, initContainers, `affinity`, and `maxConcurrent` to use when dispatching work-item pods. `maxConcurrent` is the infrastructure ceiling for the template's agent pods, chats included (0 or no value = no limit). See [Agent Capacity Limits](#agent-capacity-limits). |
 | `secrets.agentApiKey` | HMAC master key for agent auth |
 | `secrets.statusApiKey` | Read-only key for `GET /status/summary` (external dashboards); at least 32 characters; leave empty (default) to disable the endpoint. Needs `secrets.agentApiKey` to be set too, or the render fails; with `existingSecret`, put the key into that Secret as `status-api-key` instead. |
 | `userToken.existingSecret` | Existing Secret with `signing-key` and `data-protection-key` (default: empty — the secret-init hook creates `<release>-coding-agent-automation-web-user-token`). See [User Token Secret](#user-token-secret). |
@@ -182,7 +185,6 @@ The chart deploys:
 | `database.host` | PostgreSQL hostname (required) |
 | `database.port` | PostgreSQL port (default: `5432`) |
 | `database.auth.existingSecret` | K8s Secret containing database credentials (keys: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`) |
-| `database.migrateOnStartup` | Apply EF Core migrations on Pipeline API startup (default: `true`). With `false` the API refuses to start while migrations are pending. The API image has no migration tool, so to apply them, upgrade once with `true`. |
 | `database.sslMode` | Npgsql SSL mode: `Disable`, `Prefer`, `Require`, `VerifyCA`, `VerifyFull`. Defaults to `Require` in production if not set. Use `Disable` for in-cluster Postgres without TLS. |
 | `workDistribution.dispatch.rateLimitPerSecond` | Max dispatches per second (default: `10`) |
 | `workDistribution.dispatch.chatJobMaxDurationSeconds` | Max lifetime (seconds) of a **chat session** K8s Job pod (default: `7200`). Sets `activeDeadlineSeconds` on chat pods only. Work-item agent jobs and consolidation jobs derive their deadline from `PipelineConfiguration.AgentTimeout` (per-project overridable, default 30 min). |
@@ -234,6 +236,20 @@ jobTemplates:
         operator: Exists
         effect: NoSchedule
 ```
+
+Agent pods of all templates prefer a node without another agent pod (soft anti-affinity), and share a node when no other one fits. A template's `affinity` replaces this rule, for example to allow at most one agent per node:
+
+```yaml
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                caa/agent-pod: "true"
+```
+
+With this example, an agent that finds no free node waits as a Pending pod while its run's time limit already counts, and a chat gives up after `chatPodConnectTimeoutSeconds`. Unless a cluster autoscaler adds nodes, set `workDistribution.maxConcurrentAgents` to at most the number of nodes agents can run on, so that work waits in the queue instead.
 
 Each agent tool has one image with every tech stack (`coding-agent-kiro`, `coding-agent-opencode`, `coding-agent-claude`), so one job template per tool is enough; add another template of a tool only for different capacity or resources. Agent profiles name their job template, and the routing table names the profiles. A repository whose work should run on another template than the default route's needs its own routing rows (see [Agent Routing — Repository Rows](agent-routing.md#repository-rows)). See [Agent Routing — Agent Images](agent-routing.md#agent-images).
 

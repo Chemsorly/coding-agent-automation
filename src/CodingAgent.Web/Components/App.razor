@@ -90,6 +90,21 @@
         window.scrollElementToBottom = function (element) {
             if (element) element.scrollTop = element.scrollHeight;
         };
+        // Keeps a log at its newest line, unless the user scrolled up in it.
+        window.followLogTail = function (element) {
+            if (!element) return;
+            if (element.__followsTail === undefined) {
+                element.__followsTail = true;
+                element.__lastTop = element.scrollTop;
+                element.addEventListener('scroll', function () {
+                    var atEnd = element.scrollHeight - element.scrollTop - element.clientHeight < 40;
+                    if (atEnd) element.__followsTail = true;
+                    else if (element.scrollTop < element.__lastTop) element.__followsTail = false;
+                    element.__lastTop = element.scrollTop;
+                });
+            }
+            if (element.__followsTail) element.scrollTop = element.scrollHeight;
+        };
         window.scrollToBottom = function (elementId) {
             var element = document.getElementById(elementId);
             if (element) {
@@ -141,6 +156,24 @@
         (function() {
             var t = localStorage.getItem('theme') || (window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
             document.documentElement.setAttribute('data-theme', t);
+        })();
+        // The top-bar menus are <details>: a click outside, a chosen entry and Escape close them.
+        (function () {
+            var menus = 'details.credential-pill, details.cockpit-user-menu';
+            document.addEventListener('click', function (e) {
+                document.querySelectorAll(menus).forEach(function (menu) {
+                    var inside = menu.contains(e.target);
+                    if (menu.open && (!inside || e.target.closest('a, button'))) menu.open = false;
+                });
+            });
+            document.addEventListener('keydown', function (e) {
+                if (e.key !== 'Escape') return;
+                document.querySelectorAll(menus).forEach(function (menu) {
+                    if (!menu.open) return;
+                    menu.open = false;
+                    menu.querySelector('summary').focus();
+                });
+            });
         })();
         window.registerGlobalKeyboardHandler = function (dotNetRef) {
             window.__globalKeyHandler = function (e) {

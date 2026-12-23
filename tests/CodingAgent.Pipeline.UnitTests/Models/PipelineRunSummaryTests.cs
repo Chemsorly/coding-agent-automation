@@ -97,6 +97,29 @@ public class PipelineRunSummaryTests
     }
 
     [Fact]
+    public void ToSummary_KeepsTheFileCounts()
+    {
+        var run = new PipelineRun
+        {
+            RunId = "r1",
+            IssueIdentifier = "42",
+            IssueTitle = "Test Issue",
+            IssueProviderConfigId = "ip",
+            RepoProviderConfigId = "rp",
+            StartedAt = DateTime.UtcNow,
+            FilesChangedCount = 7,
+            LinesAdded = 200,
+            LinesRemoved = 45
+        };
+
+        var summary = run.ToSummary();
+
+        summary.FilesChangedCount.Should().Be(7);
+        summary.LinesAdded.Should().Be(200);
+        summary.LinesRemoved.Should().Be(45);
+    }
+
+    [Fact]
     public void RunMode_WhenNoLinkedPullRequest_IsNew()
     {
         var run = new PipelineRun

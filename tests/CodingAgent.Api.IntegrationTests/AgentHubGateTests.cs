@@ -895,7 +895,6 @@ public sealed class AgentHubGateKestrelFactory : WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable("Database__Password", "test");
         Environment.SetEnvironmentVariable("Database__Name", "test_db");
         Environment.SetEnvironmentVariable("Database__SslMode", "Disable");
-        Environment.SetEnvironmentVariable("Database__MigrateOnStartup", "false");
         Environment.SetEnvironmentVariable("Database__SkipStartupInit", "true");
         Environment.SetEnvironmentVariable("AGENT_API_KEY", ApiWebApplicationFactory.ApiKey);
         Environment.SetEnvironmentVariable("UserToken__SigningKey", ApiWebApplicationFactory.UserTokenSigningKey);

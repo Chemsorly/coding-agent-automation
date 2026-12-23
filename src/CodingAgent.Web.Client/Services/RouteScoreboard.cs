@@ -109,7 +109,8 @@ public static class RouteScoreboard
 
     /// <summary>
     /// The route's cost per run over the runs from <see cref="CostReliableSince"/> on that reported a
-    /// positive cost, with whether every costed run was covered by a subscription (an API-price estimate).
+    /// positive cost, with whether the costed runs whose billing mode is known were all covered by a
+    /// subscription (an API-price estimate).
     /// </summary>
     private static RouteCost BuildCost(IEnumerable<PipelineRunSummary> runs)
     {
@@ -120,8 +121,12 @@ public static class RouteScoreboard
             ? (decimal?)null
             : costed.Sum(r => r.TotalCost!.Value) / costed.Count;
 
-        var isEstimate = costed.Count > 0
-            && costed.All(r => RunUsage.ResolveBillingMode(r.PhaseBreakdown?.Values) == AgentBillingModes.Subscription);
+        // A run that ended without a phase breakdown has no known mode and does not decide.
+        var modes = costed
+            .Select(r => RunUsage.ResolveBillingMode(r.PhaseBreakdown?.Values))
+            .Where(mode => mode is not null)
+            .ToHashSet();
+        var isEstimate = modes.Count > 0 && modes.All(mode => mode == AgentBillingModes.Subscription);
 
         return new RouteCost(averagePerRun, costed.Count, eligible.Count, isEstimate);
     }

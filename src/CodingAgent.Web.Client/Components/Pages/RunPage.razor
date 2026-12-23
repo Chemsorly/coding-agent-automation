@@ -14,6 +14,7 @@
 @inject IUiConfigClient UiConfig
 @inject IUiTriageClient Triages
 @inject IUiHubConnection HubConnection
+@inject IJSRuntime JS
 @inject NavigationManager Nav
 @inject CurrentAccess Access
 @inject IAccessGuard Guard
@@ -778,7 +779,7 @@
         if (_scrollOnRender)
         {
             _scrollOnRender = false;
-            try { await _logRef.FocusAsync(); } catch (Exception) { /* element may be gone */ }
+            try { await JS.InvokeVoidAsync("followLogTail", _logRef); } catch (Exception) { /* element may be gone */ }
         }
     }
 
@@ -1125,6 +1126,9 @@
         model.ModelName = summary.ModelName;
         model.PullRequestUrl = summary.PullRequestUrl;
         model.BranchName = summary.BranchName;
+        model.FilesChangedCount = summary.FilesChangedCount;
+        model.LinesAdded = summary.LinesAdded;
+        model.LinesRemoved = summary.LinesRemoved;
         model.DecompositionSubIssuesCreated = summary.DecompositionSubIssuesCreated;
         model.DecompositionSubIssuesAttempted = summary.DecompositionSubIssuesAttempted;
         model.BrainUpdatesPushed = summary.BrainUpdatesPushed;
