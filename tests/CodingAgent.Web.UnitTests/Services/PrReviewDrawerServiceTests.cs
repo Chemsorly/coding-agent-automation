@@ -14,6 +14,10 @@ namespace CodingAgent.Web.UnitTests.Services;
 /// </summary>
 public class PrReviewDrawerServiceTests
 {
+    private static readonly string[] BugLabel = ["bug"];
+    private static readonly string[] SecondTemplatePrs = ["20"];
+    private static readonly PipelineJobTemplate[] TwoTemplates = [MakeTemplate("t-1"), MakeTemplate("t-2")];
+
     private readonly Mock<IUiBrowseClient> _mockBrowse;
     private readonly Mock<IUiDispatchClient> _mockDispatch;
     private readonly PrReviewDrawerService _service;
@@ -148,6 +152,57 @@ public class PrReviewDrawerServiceTests
         Assert.True(_service.DrawerState.IsOpen); // PR drawer stays open
     }
 
+    // ── Template change ──
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PrDrawer_ShownForAnotherTemplate_HasNothingOfTheFirstOne(bool bySwitchingTab)
+    {
+        SetupTemplatePrs("t-1", "10", "11");
+        SetupTemplatePrs("t-2", "20");
+        await OpenWithLabelAndHideAsync();
+
+        var error = bySwitchingTab
+            ? await _service.SwitchToPrDrawerAsync("t-2", TwoTemplates)
+            : await _service.OpenPrDrawerAsync("t-2", TwoTemplates);
+
+        Assert.Null(error);
+        Assert.True(_service.DrawerState.IsOpen);
+        Assert.Equal("t-2", _service.DrawerState.Template?.Id);
+        Assert.Equal(SecondTemplatePrs, _service.DrawerState.Items.Select(p => p.Identifier));
+        Assert.Empty(_service.DrawerState.SelectedLabels);
+        _mockBrowse.Verify(b => b.GetPullRequestsAsync("t-2", It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _mockBrowse.Verify(b => b.GetPullRequestsAsync("t-2", 1, null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SwitchToPrDrawerAsync_ForTheSameTemplate_ReusesThePullRequestsAndTheLabelFilter()
+    {
+        SetupTemplatePrs("t-1", "10");
+        await OpenWithLabelAndHideAsync();
+
+        var error = await _service.SwitchToPrDrawerAsync("t-1", TwoTemplates);
+
+        Assert.Null(error);
+        Assert.True(_service.DrawerState.IsOpen);
+        Assert.Single(_service.DrawerState.Items);
+        Assert.Equal(BugLabel, _service.DrawerState.SelectedLabels);
+        _mockBrowse.Verify(b => b.GetPullRequestsAsync("t-1", It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task OpenPrDrawerAsync_ForTheSameTemplate_LoadsAgainWithTheLabelFilter()
+    {
+        SetupTemplatePrs("t-1", "10");
+        await OpenWithLabelAndHideAsync();
+
+        await _service.OpenPrDrawerAsync("t-1", TwoTemplates);
+
+        _mockBrowse.Verify(b => b.GetPullRequestsAsync("t-1", 1,
+            It.Is<IReadOnlyList<string>?>(l => l != null && l.SequenceEqual(BugLabel)), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ── Hide / ClosePrDrawer ──
 
     [Fact]
@@ -171,6 +226,23 @@ public class PrReviewDrawerServiceTests
     }
 
     // ── Helpers ──
+
+    /// <summary>Opens t-1's drawer, selects a label and hides the drawer, as a switch of tabs does.</summary>
+    private async Task OpenWithLabelAndHideAsync()
+    {
+        Assert.Null(await _service.OpenPrDrawerAsync("t-1", TwoTemplates));
+        _service.DrawerState.ToggleLabel("bug");
+        _service.Hide();
+    }
+
+    /// <summary>Makes the API return pull requests with these numbers as the first page of one template.</summary>
+    private void SetupTemplatePrs(string templateId, params string[] numbers) =>
+        _mockBrowse.Setup(b => b.GetPullRequestsAsync(templateId, 1, It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<PullRequestSummary>
+            {
+                Items = numbers.Select(n => MakePr(n)).ToList(),
+                HasMore = false, Page = 1, PageSize = 15
+            });
 
     /// <summary>Makes the API return <paramref name="items"/> as the template's pull requests.</summary>
     private void SetupRepoProvider(IEnumerable<PullRequestSummary>? items = null, bool hasMore = false) =>

@@ -32,7 +32,9 @@ public sealed class IssueDrawerService : IIssueDrawerService, IDisposable
             // (false, "Use DispatchFromIssueDrawerAsync", null) instead of throwing.
             (issue, template) => throw new InvalidOperationException("Use DispatchFromIssueDrawerAsync on the coordinator"),
             closeOnDispatch: true,
-            postLoadAsync: CheckDrawerDependenciesInBackgroundAsync);
+            postLoadAsync: CheckDrawerDependenciesInBackgroundAsync,
+            // Readiness is kept by issue number, which another template's tracker uses too.
+            onTemplateChanged: () => DrawerReadiness.Clear());
     }
 
     // ── IIssueDrawerService ──
@@ -180,7 +182,6 @@ public sealed class IssueDrawerService : IIssueDrawerService, IDisposable
         Func<Task>? notifyStateChanged = null)
     {
         return _issueDrawer.SwitchAsync(templateId, notifyStateChanged,
-            () => _issueDrawer.Items.Count > 0,
             async (id, ns) =>
             {
                 var template = templates.FirstOrDefault(t => t.Id == id);
