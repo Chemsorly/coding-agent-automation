@@ -2023,6 +2023,45 @@ public class RunPageComponentTests : BunitContext
     }
 
     [Fact]
+    public void RunToolsBlock_PutsASpaceAfterTheServerName()
+    {
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "3823",
+            IssueTitle = "MCP spacing test",
+            FinalStep = PipelineStep.Completed,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = DateTimeOffset.UtcNow,
+            McpServers = ["grafana", "sonarqube"],
+            PhaseBreakdown = new Dictionary<string, PhaseUsage>
+            {
+                ["analysis"] = new PhaseUsage(0, null) with
+                {
+                    ToolCalls = new Dictionary<string, McpCallCounts>
+                    {
+                        ["sonarqube/get_issues"] = new McpCallCounts { Calls = 3 },
+                    },
+                    UnavailableMcpServers = new Dictionary<string, string>
+                    {
+                        ["sonarqube"] = "needs-auth",
+                    },
+                },
+            },
+        };
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.Find("[data-testid='run-tools-server-grafana']").TextContent
+            .Should().MatchRegex(@"grafana\s+not called");
+        // A server with calls that is also unavailable: the chip must not run into "call(s)".
+        cut.Find("[data-testid='run-tools-server-sonarqube']").TextContent
+            .Should().MatchRegex(@"sonarqube\s+3 call\(s\)\s+unavailable");
+    }
+
+    [Fact]
     public void RunToolsBlock_RendersUnavailableChip()
     {
         var summary = new PipelineRunSummary

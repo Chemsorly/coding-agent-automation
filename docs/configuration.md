@@ -102,7 +102,7 @@ Implementation runs review their changes before the pull request is opened. PR r
 | `brainConsolidationReviewEnabled` | true | | ✓ | Discriminator review of brain consolidation changes before they are committed |
 | `hotspotAnalysisLookback` | 90.00:00:00 | 7–365 days | | Window of commits counted by the hotspot analysis of refactoring scans |
 | `refactoringOutcomeLookback` | 90.00:00:00 | 7–365 days | | Window of closed refactoring issues used as feedback |
-| `autoBrainConsolidationAfterRuns` | 0 | 0–100 | | Start brain consolidation once this many runs have pushed lessons to the brain since its last consolidation. 0 = off |
+| `autoBrainConsolidationAfterRuns` | 0 | 0–100 | | Start brain consolidation once this many runs have pushed an inbox file to the brain since its last consolidation. 0 = off |
 | `autoRefactoringScanAfterClosedIssues` | 0 | 0–100 | | Start a refactoring scan of a template once this many issues it did not create were closed since its last scan. Automatic scans never add agent:next. 0 = off |
 | `brainReadOnly` | false | | ✓ | Runs read the brain but never write to it, and brain consolidation does not run. A project or template can also turn it on (see [Brain Consolidation](feedback-and-consolidation.md#brain-consolidation-per-brain)) |
 | `brainPushMaxRetries` | 3 | 0–10 | | Attempts to push brain changes, by runs and by brain consolidation |
@@ -204,7 +204,7 @@ How the limits work:
 - Chats count toward every limit, but only Helm limits refuse a chat. A UI limit only holds pipeline work.
 - A change applies at the next dispatch, without a restart. Lowering a limit does not stop running agents; new ones wait until fewer run.
 - The page lists only the deployed job templates, and saving writes their values only. An imported limit for a template that is not deployed is kept and ignored.
-- Work that waits for a limit shows it on the Work page (Waiting column: "4 of 4 agents are running for dotnet,kiro …"). A template whose credential is paused is marked on the page; its work waits for the credential whatever the limit (see [Credentials and Pauses](agent-routing.md#credentials-and-pauses)).
+- Work that waits for a limit shows it on the Work page (Waiting column: "All agents busy"). A template whose credential is paused is marked on the page; its work waits for the credential whatever the limit (see [Credentials and Pauses](agent-routing.md#credentials-and-pauses)).
 
 ## Usage Thresholds
 
@@ -609,7 +609,7 @@ SSE transport uses the same `url` and `headers` fields as `http` transport. Use 
 
 ### Project-Level MCP Servers
 
-MCP servers can be configured at the **agent profile level** (global) or at the **project level** (per-project override). Both are managed in the Settings UI.
+MCP servers can be configured at the **agent profile level** (global) or at the **project level** (per-project override). Both are managed in the Settings UI. In the server form, enter one argument per line: each line is passed to the command as one argument, spaces included.
 
 **Merge semantics**: At dispatch time, project-level MCP servers are merged with the resolved agent profile's MCP servers:
 - A project server with the same `Name` (case-insensitive) as a profile server **replaces** it

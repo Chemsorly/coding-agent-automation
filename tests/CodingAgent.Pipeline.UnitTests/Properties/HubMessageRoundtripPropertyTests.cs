@@ -431,6 +431,44 @@ public class HubMessageRoundtripPropertyTests
             because: "Key(44) RefactoringFocus must survive MessagePack roundtrip");
     }
 
+    /// <summary>
+    /// JobAssignmentMessage PreviousFeedbackCategories roundtrip — verifies Key(50) and both label lists survive
+    /// serialization.
+    /// </summary>
+    [Fact]
+    public void JobAssignmentMessage_PreviousFeedbackCategories_SurvivesRoundTrip()
+    {
+        var original = new JobAssignmentMessage
+        {
+            JobId = "job-labels-test",
+            IssueIdentifier = new IssueIdentifier("test/repo#1"),
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = new IssueIdentifier("test/repo#1"), Title = "t", Description = "d", Labels = [] },
+            ParsedIssue = new ParsedIssue { AcceptanceCriteria = [], RequirementsSection = string.Empty },
+            IssueComments = [],
+            RepoProviderConfigId = "rp-1",
+            AgentProviderConfigId = "ap-1",
+            ProviderConfigs = [],
+            PipelineConfiguration = new PipelineConfiguration(),
+            InitiatedBy = "test",
+            QualityGateConfigs = [],
+            McpServers = [],
+            ReviewerConfigs = [],
+            ProjectReviewers = [],
+            PreviousFeedbackCategories = new FeedbackCategoryLabels
+            {
+                Harness = ["missing file context", "flaky tests"],
+                Issue = ["unclear criteria"]
+            }
+        };
+
+        var deserialized = RoundTrip(original);
+
+        deserialized.PreviousFeedbackCategories.Should().NotBeNull(
+            because: "Key(50) PreviousFeedbackCategories must survive MessagePack roundtrip");
+        deserialized.PreviousFeedbackCategories!.Harness.Should().Equal("missing file context", "flaky tests");
+        deserialized.PreviousFeedbackCategories.Issue.Should().Equal("unclear criteria");
+    }
+
     [Fact]
     public void JobAssignmentMessage_RefactoringFocus_DefaultsToAll()
     {
