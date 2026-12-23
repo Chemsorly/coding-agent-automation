@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using AwesomeAssertions;
 using CodingAgent.Agent.OpenCode;
 using CodingAgent.Pipeline.Models;
+using Moq;
 using Serilog;
 using Serilog.Core;
 using Serilog.Events;
@@ -215,6 +216,60 @@ public class OpenCodeMcpToolCallTests
         sink.Events
             .Count(e => e.MessageTemplate.Text.Contains("OpenCode MCP server names unavailable"))
             .Should().Be(1, "warning must be logged exactly once per invocation");
+    }
+
+    // ── A failed status call ─────────────────────────────────────────────
+
+    private static Func<HttpRequestMessage, HttpResponseMessage?> OnMcpStatus(Func<HttpResponseMessage> answer) =>
+        request => request.RequestUri!.AbsolutePath == "/api/mcp" ? answer() : null;
+
+    [Fact]
+    public async Task McpStatusWithoutAServerList_CallStillSucceeds()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.Intercept = OnMcpStatus(() => FakeOpenCodeServer.Json(new { data = (object?)null }));
+
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
+
+        result.ExitCode.Should().Be(0);
+        result.OutputLines.Should().Equal("ok");
+        // Only the log tells a missing list from a failed request: both leave the call without server statuses.
+        ctx.LoggerMock.Verify(l => l.Debug("GET /api/mcp returned no server list"), Times.Once);
+        ctx.LoggerMock.Verify(l => l.Debug(It.IsAny<Exception>(), "GET /api/mcp failed"), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(false)] // the connection fails
+    [InlineData(true)]  // the request times out; the caller did not cancel
+    public async Task McpStatusRequestThrows_CallStillSucceeds(bool timesOut)
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        Exception failure = timesOut ? new TaskCanceledException() : new HttpRequestException("The connection was reset");
+        ctx.Server.Intercept = OnMcpStatus(() => throw failure);
+
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
+
+        result.ExitCode.Should().Be(0);
+        result.OutputLines.Should().Equal("ok");
+        ctx.LoggerMock.Verify(l => l.Debug(It.IsAny<Exception>(), "GET /api/mcp failed"), Times.Once);
+    }
+
+    [Fact]
+    public async Task CallerCancellationDuringTheMcpStatusCall_Propagates()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        using var cts = new CancellationTokenSource();
+        ctx.Server.Intercept = OnMcpStatus(() =>
+        {
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        });
+
+        await FluentActions
+            .Awaiting(() => ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), cts.Token))
+            .Should().ThrowAsync<OperationCanceledException>();
+
+        ctx.Server.Requests.Should().Contain(r => r.Path == "/api/mcp", "the status call itself was cancelled");
     }
 
     [Fact]
