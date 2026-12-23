@@ -946,6 +946,13 @@
     .cockpit-two-col-asymmetric { grid-template-columns: 1fr !important; }
     .cockpit-findings { grid-template-columns: 1fr; }
     .cockpit-findings.is-four { grid-template-columns: 1fr 1fr; }
+
+    /* The dispatch drawer takes the whole width; closed, it waits one screen width to the right. */
+    .dispatch-drawer { width: 100vw; right: -100vw; box-sizing: border-box; }
+    /* Its left edge now touches the screen edge, so its shadow would show; three drawers are on the Pipelines page. */
+    .dispatch-drawer:not(.open) { box-shadow: none; }
+    /* The credential menu spans the screen below the top bar instead of hanging out of it to the left. */
+    .credential-pill-panel { position: fixed; left: 12px; right: 12px; top: 52px; width: auto; min-width: 0; }
 }
 
 /* ── Auth pages and user menu (Spec 049) ─────────────────────────────────────── */

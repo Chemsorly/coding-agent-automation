@@ -98,7 +98,7 @@
 
         @if (Access.HasGlobalRead && SelectedReview is { } _review && _review.BrainConsolidationOutcome is { } _brain)
         {
-            <div class="cockpit-card cockpit-card-pad" data-testid="last-brain-review">
+            <div class="cockpit-card cockpit-card-pad" data-testid="last-brain-review" style="overflow-wrap: anywhere;">
                 <h2 style="margin: 0 0 8px; font-size: 15px; font-weight: 700;">Last brain review</h2>
                 <div data-testid="last-brain-review-brain" class="monitoring-muted">@BrainText(_selectedBrainId)</div>
                 <div style="font-size:13.5px; margin-bottom:6px;">
