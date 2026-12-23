@@ -290,7 +290,7 @@
         try
         {
             await SettingsClient.SaveAgentRoutingAsync(RouteRow.ToRouting(_rows) with { LightEnabled = _lightEnabled, FallbackEnabled = _fallbackEnabled }, _cts.Token);
-            await OnShowStatus.InvokeAsync(("Routing saved. It applies to work created from now on.", false));
+            await OnShowStatus.InvokeAsync(("Routing saved. It applies at the next dispatch; running work keeps its route.", false));
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch (Exception ex)

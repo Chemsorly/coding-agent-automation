@@ -92,7 +92,7 @@ public static class CredentialUsageWindows
 /// <param name="Utilization">Fraction of the window used (0.0–1.0).</param>
 /// <param name="ResetsAt">When the window resets; null when not reported.</param>
 /// <param name="Status">The CLI's status: <c>allowed</c>, <c>allowed_warning</c> or <c>rejected</c>.</param>
-/// <param name="SeenAt">When the API received it.</param>
+/// <param name="SeenAt">When the agent saw it (when the API received it, for an agent that does not report the time).</param>
 public sealed record CredentialUsageReading(double Utilization, DateTimeOffset? ResetsAt, string Status, DateTimeOffset SeenAt);
 
 /// <summary>

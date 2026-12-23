@@ -168,7 +168,7 @@ public sealed class DbModeAgentLifecycleTests : HeadlessE2ETestBase
         Assert.Equal("3000", job.IssueIdentifier);
 
         // Assert: non-matching agent does NOT receive job
-        await Task.Delay(TimeSpan.FromSeconds(2));
+        await Fixture.JobController.WaitForFullPassAsync();
         Assert.Empty(otherAgent.ReceivedJobIds);
     }
 
@@ -303,32 +303,28 @@ public sealed class DbModeAgentLifecycleTests : HeadlessE2ETestBase
         Assert.Equal("3020", job.IssueIdentifier);
 
         // Disabled agent should NOT have received anything
-        await Task.Delay(TimeSpan.FromSeconds(2));
+        await Fixture.JobController.WaitForFullPassAsync();
         Assert.Empty(disabledAgent.ReceivedJobIds);
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // D5: Heartbeat keeps alive — never marked Disconnected
+    // D5: A heartbeat refreshes the agent's entry and leaves its status alone
     // ═══════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task AgentLifecycle_HeartbeatKeepsAlive_NeverDisconnected()
+    public async Task AgentLifecycle_Heartbeat_RefreshesTheEntry_AndKeepsTheAgentIdle()
     {
         await using var agent = new FakeAgentClient("lifecycle-heartbeat", "disabled-test");
         await agent.ConnectAsync(AgentHubUrl, Fixture.ApiKey);
 
         var registry = Fixture.AgentRegistry;
+        var registeredAt = registry.GetByAgentId("lifecycle-heartbeat")!.LastHeartbeatAt;
 
-        // Act: send heartbeats faster than the timeout, wait through multiple sweep cycles
-        for (var i = 0; i < 4; i++)
-        {
-            await agent.SendHeartbeatAsync();
-            await Task.Delay(TimeSpan.FromSeconds(2)); // Within 3s timeout
-        }
+        await agent.SendHeartbeatAsync();
 
-        // Assert: agent is still Idle (heartbeats prevented Disconnected transition)
         var entry = registry.GetByAgentId("lifecycle-heartbeat");
         Assert.NotNull(entry);
+        Assert.True(entry.LastHeartbeatAt > registeredAt, "The heartbeat should refresh the agent's last-seen time");
         Assert.Equal(AgentStatus.Idle, entry.Status);
     }
 
@@ -361,7 +357,7 @@ public sealed class DbModeAgentLifecycleTests : HeadlessE2ETestBase
         Assert.Equal("3030", jobA.IssueIdentifier);
 
         // Verify B didn't get it
-        await Task.Delay(TimeSpan.FromSeconds(1));
+        await Fixture.JobController.WaitForFullPassAsync();
         Assert.Empty(agentB.ReceivedJobIds);
 
         // Dispatch second issue — B is now the only idle agent

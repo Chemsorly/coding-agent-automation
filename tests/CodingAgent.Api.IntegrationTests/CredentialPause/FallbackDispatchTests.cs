@@ -348,4 +348,87 @@ public sealed class FallbackDispatchTests
         (await ReadAsync(item.Id)).AgentSelector.Should().BeEmpty();
         _events.Should().NotContain(e => e.MessageTemplate.Text.StartsWith("Routed", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task AResume_EmptiesTheStoredJobTemplate_OfAnItemOnItsFallback()
+    {
+        var item = await SeedAsync(FallbackTable());
+        var pauses = Pauses();
+        await pauses.PauseAsync(KiroQuotaPause(), CancellationToken.None);
+        var router = Router();
+        await router.RouteAsync(item.Id, CancellationToken.None);
+        (await ReadAsync(item.Id)).AgentSelector.Should().Be("claude");
+
+        await pauses.ResumeAsync(AgentCredentials.Kiro, "bob", CancellationToken.None);
+
+        var resumed = await ReadAsync(item.Id);
+        resumed.AgentSelector.Should().BeEmpty();
+        resumed.Credential.Should().Be(AgentCredentials.ClaudeApiKey);
+        await router.RouteAsync(item.Id, CancellationToken.None);
+        (await ReadAsync(item.Id)).AgentSelector.Should().Be("dotnet,kiro");
+    }
+
+    [Fact]
+    public async Task APause_EmptiesTheStoredJobTemplate_OnlyOfQueuedItemsThatMayMove()
+    {
+        var moves = await SeedAsync(FallbackTable());
+        await Router().RouteAsync(moves.Id, CancellationToken.None);
+        (await ReadAsync(moves.Id)).AgentSelector.Should().Be("dotnet,kiro");
+        var noFallback = await SeedStoredOnKiroAsync();
+        var starting = await SeedStoredOnKiroAsync(e =>
+        {
+            e.FallbackCredential = AgentCredentials.ClaudeApiKey;
+            e.K8sJobName = "caa-1";
+        });
+        var running = await SeedStoredOnKiroAsync(e =>
+        {
+            e.FallbackCredential = AgentCredentials.ClaudeApiKey;
+            e.Status = WorkItemStatus.Running;
+        });
+
+        await Pauses().PauseAsync(KiroQuotaPause(), CancellationToken.None);
+
+        (await ReadAsync(moves.Id)).AgentSelector.Should().BeEmpty();
+        (await ReadAsync(noFallback.Id)).AgentSelector.Should().Be("dotnet,kiro");
+        (await ReadAsync(starting.Id)).AgentSelector.Should().Be("dotnet,kiro");
+        (await ReadAsync(running.Id)).AgentSelector.Should().Be("dotnet,kiro");
+    }
+
+    [Fact]
+    public async Task APauseThatEndsByItself_EmptiesTheStoredJobTemplate()
+    {
+        var item = await SeedAsync(FallbackTable());
+        var pauses = Pauses();
+        await pauses.PauseAsync(KiroQuotaPause() with { Until = Now.AddHours(1) }, CancellationToken.None);
+        await Router().RouteAsync(item.Id, CancellationToken.None);
+        (await ReadAsync(item.Id)).AgentSelector.Should().Be("claude");
+
+        _time.Now = Now.AddHours(2);
+        (await pauses.LoadAllAsync(CancellationToken.None)).Should().BeEmpty();
+
+        (await ReadAsync(item.Id)).AgentSelector.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AnExtendedPause_KeepsTheStoredJobTemplate()
+    {
+        var item = await SeedAsync(FallbackTable());
+        var pauses = Pauses();
+        await pauses.PauseAsync(KiroQuotaPause() with { Until = Now.AddHours(1) }, CancellationToken.None);
+        await Router().RouteAsync(item.Id, CancellationToken.None);
+
+        var extended = await pauses.PauseAsync(KiroQuotaPause() with { Until = Now.AddHours(5) }, CancellationToken.None);
+
+        extended!.Until.Should().Be(Now.AddHours(5));
+        (await ReadAsync(item.Id)).AgentSelector.Should().Be("claude");
+    }
+
+    /// <summary>A Pending item whose last route stored Kiro's job template and credential.</summary>
+    private Task<WorkItemEntity> SeedStoredOnKiroAsync(Action<WorkItemEntity>? configure = null) =>
+        WorkItemTestData.SeedRoutedPendingAsync(_db, e =>
+        {
+            e.AgentSelector = "dotnet,kiro";
+            e.Credential = AgentCredentials.Kiro;
+            configure?.Invoke(e);
+        }, FallbackTable());
 }

@@ -1,9 +1,11 @@
+using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.E2ETests.Fakes;
 using CodingAgent.Web.E2ETests.Infrastructure;
 using CodingAgent.Web.E2ETests.PageObjects;
 using CodingAgent.Web.TestUtilities;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Playwright;
 
 namespace CodingAgent.Web.E2ETests.Tests;
@@ -257,44 +259,51 @@ public sealed class AgentChatUiRoundTripTests : E2ETestBase
     /// </list>
     /// </para>
     ///
-    /// Note: this test waits for the full <c>ChatPodConnectTimeoutSeconds</c> (30 s in the
-    /// harness). This is intentional — the timeout path cannot be exercised without waiting for
-    /// it. The harness value is lower than the production default (60 s) for this reason.
+    /// The test shortens <c>ChatPodConnectTimeoutSeconds</c> for itself: no agent connects, so it can only wait it out.
+    /// The other chat tests keep the harness's 30 s, which a loaded runner may need to connect one.
     /// </summary>
     [Fact]
     public async Task AgentChat_PodNeverConnects_PageShowsErrorAndJobCleanedup()
     {
         await SeedChatProfileAsync();
+        var options = Fixture.ApiServices.GetRequiredService<DispatchServiceOptions>();
+        var harnessTimeout = options.ChatPodConnectTimeoutSeconds;
+        options.ChatPodConnectTimeoutSeconds = 5;
 
-        var chatPage = new AgentChatPage(Page, BaseUrl);
-        await chatPage.NavigateAsync();
+        try
+        {
+            var chatPage = new AgentChatPage(Page, BaseUrl);
+            await chatPage.NavigateAsync();
 
-        // ── Act: select the profile and click Launch; intercept the created job ──
-        // We subscribe to ChatJobCreated so we know which job to watch for deletion.
-        var job = await WaitForFirstChatJobAsync(
-            async () =>
-            {
-                await chatPage.SelectProfileAsync(ChatProfileId);
-                await chatPage.LaunchChatPodAsync();
-            },
-            TimeSpan.FromSeconds(35));
+            // ── Act: select the profile and click Launch; intercept the created job ──
+            // We subscribe to ChatJobCreated so we know which job to watch for deletion.
+            var job = await WaitForFirstChatJobAsync(
+                async () =>
+                {
+                    await chatPage.SelectProfileAsync(ChatProfileId);
+                    await chatPage.LaunchChatPodAsync();
+                },
+                TimeSpan.FromSeconds(35));
 
-        var jobName = GetJobName(job);
+            var jobName = GetJobName(job);
 
-        // ── Assert: page shows an error banner once the dispatcher times out ──
-        // The DI-registered ChatJobDispatcher uses ChatPodConnectTimeoutSeconds from the harness
-        // environment (ApplyDispatchEnvironment → WorkDistribution__Dispatch__ChatPodConnectTimeoutSeconds,
-        // default 30 s). No agent is connected, so the dispatcher fires ChatPodTimeoutException and
-        // the Blazor component renders the error message in .agent-detail-warning.
-        var errorText = await chatPage.WaitForLaunchErrorAsync(timeoutMs: 40_000);
-        Assert.NotNull(errorText);
-        Assert.False(string.IsNullOrWhiteSpace(errorText),
-            "Expected a non-empty error message in the page error banner");
+            // ── Assert: page shows an error banner once the dispatcher times out ──
+            // No agent is connected, so the dispatcher throws ChatPodTimeoutException and the page renders its message
+            // in .agent-detail-warning.
+            var errorText = await chatPage.WaitForLaunchErrorAsync(timeoutMs: 40_000);
+            Assert.NotNull(errorText);
+            Assert.False(string.IsNullOrWhiteSpace(errorText),
+                "Expected a non-empty error message in the page error banner");
 
-        // ── Assert: the K8s job is cleaned up by the dispatcher after the timeout ──
-        await WaitUntilAsync(
-            () => Fixture.K8sClient.DeletedJobs.Contains(jobName),
-            timeout: TimeSpan.FromSeconds(10));
+            // ── Assert: the K8s job is cleaned up by the dispatcher after the timeout ──
+            await WaitUntilAsync(
+                () => Fixture.K8sClient.DeletedJobs.Contains(jobName),
+                timeout: TimeSpan.FromSeconds(10));
+        }
+        finally
+        {
+            options.ChatPodConnectTimeoutSeconds = harnessTimeout;
+        }
     }
 
     // ── Scenario 4: Idle cleanup (navigating away) ────────────────────────────

@@ -46,38 +46,35 @@ internal sealed class NotificationSender
         ArgumentNullException.ThrowIfNull(jsonBody);
 
         var maxAttempts = singleAttempt ? 1 : MaxAttempts;
-        for (var attempt = 1; ; attempt++)
+        var attempt = 1;
+        while (true)
         {
             await WaitForGapAsync(destinationKey, type, ct);
             var attemptResult = await SendOnceAsync(postUrl, jsonBody, ct);
+            if (FinalResult(attemptResult, attempt, maxAttempts) is { } final)
+                return final;
 
-            if (attemptResult.Kind == SendKind.Success)
-                return new NotificationSendResult(NotificationOutcomes.Delivered, attemptResult.StatusCode, attempt, null);
-
-            if (attemptResult.Kind == SendKind.Rejected)
-                return new NotificationSendResult(NotificationOutcomes.Rejected, attemptResult.StatusCode, attempt, attemptResult.Error);
-
-            if (attemptResult.Kind == SendKind.RateLimited)
-            {
-                if (attemptResult.RetryAfter is { } retryAfter && retryAfter > MaxRetryAfter)
-                {
-                    var seconds = Math.Ceiling(retryAfter.TotalSeconds)
-                        .ToString("0", System.Globalization.CultureInfo.InvariantCulture);
-                    return new NotificationSendResult(
-                        NotificationOutcomes.RateLimited, 429, attempt, $"rate limited, retry after {seconds} s");
-                }
-                if (attempt >= maxAttempts)
-                    return new NotificationSendResult(NotificationOutcomes.RateLimited, 429, attempt, "rate limited");
-                var wait = attemptResult.RetryAfter ?? _randomDelay(1000, 5000);
-                await Task.Delay(wait, _time, ct);
-                continue;
-            }
-
-            if (attempt >= maxAttempts)
-                return new NotificationSendResult(NotificationOutcomes.Failed, attemptResult.StatusCode, attempt, attemptResult.Error);
-            await Task.Delay(_randomDelay(1000, 5000), _time, ct);
+            // Only a rate limit can name its own wait.
+            await Task.Delay(attemptResult.RetryAfter ?? _randomDelay(1000, 5000), _time, ct);
+            attempt++;
         }
     }
+
+    /// <summary>The result that ends the delivery after this attempt; null when another attempt follows.</summary>
+    private static NotificationSendResult? FinalResult(AttemptResult result, int attempt, int maxAttempts) =>
+        result.Kind switch
+        {
+            SendKind.Success => new NotificationSendResult(NotificationOutcomes.Delivered, result.StatusCode, attempt, null),
+            SendKind.Rejected => new NotificationSendResult(NotificationOutcomes.Rejected, result.StatusCode, attempt, result.Error),
+            SendKind.RateLimited when result.RetryAfter > MaxRetryAfter => new NotificationSendResult(
+                NotificationOutcomes.RateLimited, 429, attempt, $"rate limited, retry after {WholeSeconds(result.RetryAfter.Value)} s"),
+            _ when attempt < maxAttempts => null,
+            SendKind.RateLimited => new NotificationSendResult(NotificationOutcomes.RateLimited, 429, attempt, "rate limited"),
+            _ => new NotificationSendResult(NotificationOutcomes.Failed, result.StatusCode, attempt, result.Error),
+        };
+
+    private static string WholeSeconds(TimeSpan wait) =>
+        Math.Ceiling(wait.TotalSeconds).ToString("0", System.Globalization.CultureInfo.InvariantCulture);
 
     private async Task WaitForGapAsync(string destinationKey, string type, CancellationToken ct)
     {
@@ -119,7 +116,7 @@ internal sealed class NotificationSender
                 return AttemptResult.RateLimited(429, ParseRetryAfter(response, body));
             if (code >= 500)
                 return AttemptResult.Retryable(code, "server error");
-            return AttemptResult.Rejected(code, ErrorText(code, body));
+            return AttemptResult.Rejected(code, ErrorText(body));
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -167,7 +164,7 @@ internal sealed class NotificationSender
         return null;
     }
 
-    private static string ErrorText(int code, string body)
+    private static string ErrorText(string body)
     {
         if (!TryParseJson(body, out var root) || root.ValueKind != JsonValueKind.Object)
             return "rejected";

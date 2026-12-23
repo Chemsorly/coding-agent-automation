@@ -481,6 +481,7 @@ internal static class ClaudeStreamJsonParser
         if (!root.TryGetProperty("rate_limit_info", out var info) || info.ValueKind != JsonValueKind.Object)
             return [];
 
+        var observedAt = DateTimeOffset.UtcNow;
         var lines = new List<string>();
 
         // Spec 056 req 5.3: credits_required means the extra-usage credit is used up, not a transient limit.
@@ -507,7 +508,8 @@ internal static class ClaudeStreamJsonParser
                 Window = window,
                 Status = status,
                 Utilization = GetDouble(info, "utilization") ?? GetWindowUtilization(reported),
-                ResetsAt = GetUnixTime(info, "resetsAt", "resets_at") ?? GetWindowResetsAt(reported)
+                ResetsAt = GetUnixTime(info, "resetsAt", "resets_at") ?? GetWindowResetsAt(reported),
+                ObservedAt = observedAt
             };
             state.RateLimits[observation.Window] = observation;
             if (status != "allowed")
@@ -515,7 +517,7 @@ internal static class ClaudeStreamJsonParser
 
             // While requests are allowed no window is over its limit, so the others are allowed too.
             if (status == "allowed")
-                RecordOtherAllowedWindows(windows, window, state);
+                RecordOtherAllowedWindows(windows, window, observedAt, state);
         }
 
         var overageStatus = GetString(info, "overageStatus", "overage_status");
@@ -526,7 +528,8 @@ internal static class ClaudeStreamJsonParser
                 Provider = ProviderTag,
                 Window = ClaudeStreamState.OverageWindow,
                 Status = overageStatus,
-                ResetsAt = GetUnixTime(info, "overageResetsAt", "overage_resets_at")
+                ResetsAt = GetUnixTime(info, "overageResetsAt", "overage_resets_at"),
+                ObservedAt = observedAt
             };
         }
 
@@ -536,7 +539,7 @@ internal static class ClaudeStreamJsonParser
     }
 
     private static void RecordOtherAllowedWindows(
-        Dictionary<string, JsonElement> windows, string reportedWindow, ClaudeStreamState state)
+        Dictionary<string, JsonElement> windows, string reportedWindow, DateTimeOffset observedAt, ClaudeStreamState state)
     {
         foreach (var (name, usage) in windows)
         {
@@ -548,7 +551,8 @@ internal static class ClaudeStreamJsonParser
                 Window = name,
                 Status = "allowed",
                 Utilization = GetWindowUtilization(usage),
-                ResetsAt = GetWindowResetsAt(usage)
+                ResetsAt = GetWindowResetsAt(usage),
+                ObservedAt = observedAt
             };
         }
     }

@@ -103,7 +103,7 @@ public sealed class HoldVisibilityTests
         var derived = await PendingHoldTexts.DeriveAsync(items, new PendingHoldSources(Reader(), Pauses()), CancellationToken.None);
 
         derived[0].HoldText.Should().Be("Claude API key paused — quota used up, since 2026-11-02 06:26 UTC");
-        derived[1].HoldText.Should().Be("1 of 1 agents are running for dotnet,kiro (limit set in the Helm chart)");
+        derived[1].HoldText.Should().Be("All agents busy");
         derived[2].HoldText.Should().Be("stored text");
         derived[3].HoldText.Should().BeNull("an item never resolved has nothing to derive from");
         derived[1].HoldReason.Should().BeNull("a derived text is no stored hold");
@@ -117,7 +117,7 @@ public sealed class HoldVisibilityTests
         var derived = await PendingHoldTexts.DeriveAsync(
             [Item("claude", AgentCredentials.ClaudeApiKey)], new PendingHoldSources(Reader(helmGlobal: 1), Pauses()), CancellationToken.None);
 
-        derived[0].HoldText.Should().Be("1 of 1 agents are running (limit set in the Helm chart)");
+        derived[0].HoldText.Should().Be("All agents busy");
     }
 
     // req 4.6: a Capacity row shows the pause of the credentials its profiles use.

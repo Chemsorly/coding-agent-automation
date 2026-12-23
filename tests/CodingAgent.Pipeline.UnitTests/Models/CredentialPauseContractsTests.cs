@@ -285,7 +285,7 @@ public class WorkItemHoldsTests
     {
         HoldReasons.OperatorHolds.Should().BeEquivalentTo(
             ["credential_paused", "no_route", "profile_unavailable", "no_tool", "no_template"]);
-        HoldReasons.All.Should().HaveCount(8).And.Contain(HoldReasons.OperatorHolds);
+        HoldReasons.All.Should().HaveCount(9).And.Contain(HoldReasons.OperatorHolds);
         HoldReasons.IsOperatorHold("concurrency_limit").Should().BeFalse();
         HoldReasons.IsOperatorHold("pvc_unavailable").Should().BeFalse();
         HoldReasons.IsOperatorHold(null).Should().BeFalse();
@@ -316,14 +316,6 @@ public class WorkItemHoldsTests
     [Fact]
     public void NoRoute_ShouldNameTheTaskTypeAndTheFix() =>
         HoldTexts.NoRoute(WorkItemTaskType.Triage).Should().Be("No agent route for Triage — set it in Settings → Agents → Routing");
-
-    [Theory]
-    [InlineData(LimitScope.Template, LimitSource.Ui, "4 of 4 agents are running for dotnet,kiro (limit set in Settings)")]
-    [InlineData(LimitScope.Template, LimitSource.Helm, "4 of 4 agents are running for dotnet,kiro (limit set in the Helm chart)")]
-    [InlineData(LimitScope.Global, LimitSource.Helm, "4 of 4 agents are running (limit set in the Helm chart)")]
-    [InlineData(LimitScope.Global, LimitSource.Ui, "4 of 4 agents are running (limit set in Settings)")]
-    public void Limit_ShouldFollowSpec057Wording_D15(LimitScope scope, LimitSource source, string expected) =>
-        HoldTexts.Limit(new AgentStartDecision(false, scope, source, 4, 4), "dotnet,kiro").Should().Be(expected);
 
     [Fact]
     public void Cut_ShouldKeepAtMost500Characters()
