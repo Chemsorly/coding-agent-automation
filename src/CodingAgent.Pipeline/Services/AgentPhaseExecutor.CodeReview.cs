@@ -239,7 +239,7 @@ public partial class AgentPhaseExecutor
         }
         catch (Exception ex)
         {
-            _logger.Warning("Pipeline {RunId} review of fixes failed: {Message}", context?.Run?.RunId, ex.Message);
+            _logger.Warning(ex, "Pipeline {RunId} review of fixes failed", context.Run.RunId);
             return false;
         }
     }
