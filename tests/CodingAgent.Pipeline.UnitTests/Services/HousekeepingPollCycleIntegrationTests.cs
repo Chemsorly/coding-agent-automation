@@ -257,21 +257,22 @@ public class HousekeepingPollCycleIntegrationTests
             "cleanup rather than treating the empty list as a complete authoritative set");
     }
 
-    public static TheoryData<Exception> IssuePollFailures => new()
-    {
-        new HttpRequestException("No server is currently available to service your request."),
-        new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized),
-        new RateLimitExceededException(DateTimeOffset.UtcNow.AddMinutes(30)),
-    };
-
     /// <summary>
     /// The issue poll runs before the pull request poll. When it fails, the open pull requests are unknown,
     /// so a branch whose pull request is still open must survive the cleanup of the same cycle.
     /// </summary>
     [Theory]
-    [MemberData(nameof(IssuePollFailures))]
-    public async Task WhenTheIssuePollFails_ShouldNotDeleteTheBranchOfAnOpenPullRequest(Exception failure)
+    [InlineData("server error")]
+    [InlineData("sign-in error")]
+    [InlineData("rate limit")]
+    public async Task WhenTheIssuePollFails_ShouldNotDeleteTheBranchOfAnOpenPullRequest(string kind)
     {
+        Exception failure = kind switch
+        {
+            "sign-in error" => new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized),
+            "rate limit" => new RateLimitExceededException(DateTimeOffset.UtcNow.AddMinutes(30)),
+            _ => new HttpRequestException("No server is currently available to service your request.")
+        };
         const string branch = PipelineConstants.BranchPrefix + "42-fix-something";
         var issueProviderMock = new Mock<IIssueProvider>();
         issueProviderMock.Setup(i => i.ListOpenIssuesAsync(
