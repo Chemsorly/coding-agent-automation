@@ -257,9 +257,7 @@ public sealed class DispatchWorkItemServiceTests
         var ok = result as Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>;
         ok.Should().NotBeNull();
         // Spec 056 D15, DD9: the answer names the hold text, the template and the credential the item resolved to.
-        var text = scope == LimitScope.Global
-            ? "3 of 3 agents are running (limit set in Settings)"
-            : "3 of 3 agents are running for dotnet,kiro (limit set in Settings)";
+        const string text = "All agents busy";
         ok!.Value.Should().Be(new DispatchPendingResponse(false, reason, text, "dotnet,kiro", AgentCredentials.Kiro));
         kube.Verify(k => k.CreateJobAsync(It.IsAny<k8s.Models.V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never());
         await using var db = await dbFactory.CreateDbContextAsync();
@@ -399,7 +397,7 @@ public sealed class DispatchWorkItemServiceTests
         answer.Reason.Should().Be("concurrency_limit");
         answer.TemplateKey.Should().Be("claude");
         answer.Credential.Should().Be(AgentCredentials.ClaudeApiKey);
-        answer.HoldText.Should().Contain("for claude");
+        answer.HoldText.Should().Be("All agents busy");
         kube.Verify(k => k.CreateJobAsync(It.IsAny<k8s.Models.V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never(), "the fallback template's limit holds the item before any K8s Job is created");
     }

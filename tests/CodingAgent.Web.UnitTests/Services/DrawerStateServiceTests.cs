@@ -389,6 +389,18 @@ public class DrawerStateServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task OpenAsync_IsLoadingWhenTheDrawerIsFirstShown()
+    {
+        bool? loadingWhenShown = null;
+
+        // The loaders of _sut never write Loading, so only OpenAsync sets and resets it here.
+        await _sut.OpenAsync(MakeTemplate(), () => { loadingWhenShown = _sut.Loading; return Task.CompletedTask; });
+
+        loadingWhenShown.Should().BeTrue();
+        _sut.Loading.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task OpenAsync_ReturnsError_WhenLoadItemsFails()
     {
         var template = MakeTemplate();

@@ -310,6 +310,10 @@ public sealed record JobAssignmentMessage
     /// <summary>Spec 061 DD6: the credential of <see cref="FallbackAgentConfig"/>; null when there is none. Wire-compat: additive; an older API never sends it, an older agent ignores it.</summary>
     [Key(49)]
     public string? FallbackCredential { get; init; }
+
+    /// <summary>For implementation runs: feedback category labels of the project's earlier runs. Wire-compat: additive; an older API never sends it, an older agent ignores it.</summary>
+    [Key(50)]
+    public FeedbackCategoryLabels? PreviousFeedbackCategories { get; init; }
 }
 
 /// <summary>
