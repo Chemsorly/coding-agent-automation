@@ -1225,6 +1225,29 @@ public sealed class PostgresPipelineRunHistoryServiceTests : IDisposable
             .WithMessage("*wasn't handled by provider code*");
     }
 
+    // ── GetRunHistoryAsync with runTypes filter ───────────────────────────
+
+    [Fact]
+    public async Task GetRunHistoryAsync_RunTypesFilter_ReturnsOnlyMatchingRuns()
+    {
+        var decompositionId = Guid.NewGuid();
+        var analysisId = Guid.NewGuid();
+        using (var db = new InMemoryPipelineDbContext(_dbOptions))
+        {
+            db.PipelineRuns.Add(CreateRunEntityWithRunType(decompositionId, "repo#140", PipelineRunType.Decomposition));
+            db.PipelineRuns.Add(CreateRunEntityWithRunType(analysisId, "repo#141", PipelineRunType.DecompositionAnalysis));
+            db.PipelineRuns.Add(CreateRunEntityWithRunType(Guid.NewGuid(), "repo#142", PipelineRunType.Implementation));
+            db.PipelineRuns.Add(CreateRunEntityWithRunType(Guid.NewGuid(), "repo#143", PipelineRunType.Consolidation));
+            db.SaveChanges();
+        }
+
+        // No other filter is set, so this also proves the runTypes filter does not take the no-filter fast path.
+        var result = await _sut.GetRunHistoryAsync(new RunHistoryQuery(
+            RunTypes: [PipelineRunType.Decomposition, PipelineRunType.DecompositionAnalysis]));
+
+        result.Items.Select(s => s.RunId).Should().BeEquivalentTo([decompositionId.ToString(), analysisId.ToString()]);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private static PipelineRun CreateCompletedRun(

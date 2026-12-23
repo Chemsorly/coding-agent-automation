@@ -58,7 +58,7 @@
         {
             <div class="cockpit-empty">@_error</div>
         }
-        else if (_result is null || _result.Items.Count == 0)
+        else if ((_result is null || _result.Items.Count == 0) && _typeFilter.Length == 0)
         {
             <div class="cockpit-empty">No @(_outcome == OutcomeFilter.All ? "" : _outcome.ToString().ToLowerInvariant() + " ")runs@(_feedbackOnly ? " with feedback" : "") yet.</div>
         }
@@ -326,6 +326,16 @@
         _ => null,
     };
 
+    private PipelineRunType[]? RunTypesFilter => _typeFilter switch
+    {
+        "Implementation" => [PipelineRunType.Implementation],
+        "Review" => [PipelineRunType.Review],
+        "Decomposition" => [PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition],
+        "Triage" => [PipelineRunType.Triage],
+        "Consolidation" => [PipelineRunType.Consolidation],
+        _ => null,
+    };
+
     protected override void OnInitialized()
     {
         State.OnProjectChanged += HandleProjectChanged;
@@ -380,7 +390,7 @@
         {
             _result = await RunHistory.GetRunHistoryAsync(
                 new RunHistoryQuery(Page: _page, PageSize: PageSize, FeedbackOnly: _feedbackOnly, IncludeActive: true,
-                    Outcomes: OutcomesFilter, ProjectId: State.SelectedProjectId),
+                    Outcomes: OutcomesFilter, ProjectId: State.SelectedProjectId, RunTypes: RunTypesFilter),
                 _cts.Token);
             _anyRunHasUsage = _result?.Items.Any(r => r.TotalTokens > 0 || r.TotalCost is > 0m) ?? false;
         }
@@ -407,9 +417,15 @@
     {
         try
         {
+            // NOTE [WARNING] A quiet refresh already in flight can overwrite the newly filtered page: it starts with
+            // `RunTypes: null` (timer or Refresh button), the user picks "Consolidation", `LoadAsync` returns first,
+            // then the old response replaces `_result`. The local filter can then show "No runs match the current
+            // filters" although such runs exist, until the next refresh (or indefinitely with auto-refresh off).
+            // Outcome tabs and paging already had this race; the type filter is newly exposed to it, and a fix
+            // (dropping stale responses) goes beyond the issue's listed changes.
             _result = await RunHistory.GetRunHistoryAsync(
                 new RunHistoryQuery(Page: _page, PageSize: PageSize, FeedbackOnly: _feedbackOnly, IncludeActive: true,
-                    Outcomes: OutcomesFilter, ProjectId: State.SelectedProjectId),
+                    Outcomes: OutcomesFilter, ProjectId: State.SelectedProjectId, RunTypes: RunTypesFilter),
                 _cts.Token);
             _anyRunHasUsage = _result?.Items.Any(r => r.TotalTokens > 0 || r.TotalCost is > 0m) ?? false;
             _error = null;
@@ -451,10 +467,11 @@
     // ever called from an async path (after an await), Blazor will not automatically re-render
     // and the UI will silently show stale data. Should that happen, call StateHasChanged() after
     // computing _filteredRuns. ToggleSort has the same pattern for the same reason.
-    private void SetTypeFilter(string value)
+    private async Task SetTypeFilter(string value)
     {
         _typeFilter = value;
-        _filteredRuns = FilteredSortedRuns().ToList();
+        _page = 1;
+        await LoadAsync();
     }
 
     private void SetInitiatedByFilter(string value)
@@ -463,11 +480,12 @@
         _filteredRuns = FilteredSortedRuns().ToList();
     }
 
-    private void ResetClientFilters()
+    private async Task ResetClientFilters()
     {
         _typeFilter = "";
         _initiatedByFilter = "";
-        _filteredRuns = FilteredSortedRuns().ToList();
+        _page = 1;
+        await LoadAsync();
     }
 
     // ── Sort ─────────────────────────────────────────────────────────────────
@@ -503,6 +521,7 @@
         IEnumerable<PipelineRunSummary> items = _result.Items;
 
         // ── Client-side column filters ────────────────────────────────────────
+        // The API filters by type too (RunTypes); this line covers an older API during a rolling update.
         if (!string.IsNullOrEmpty(_typeFilter))
             items = items.Where(r => RunTypeLabel(r) == _typeFilter);
 

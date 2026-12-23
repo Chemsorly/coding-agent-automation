@@ -1068,6 +1068,121 @@ public class RunsPageComponentTests : BunitContext
     }
 
     /// <summary>
+    /// The Type filter is applied on the server: it asks for both decomposition run types from the first
+    /// page, and the quiet refresh keeps them.
+    /// </summary>
+    [Fact]
+    public async Task RunsTable_TypeFilter_AsksTheApiForTheType_FromTheFirstPage()
+    {
+        var queries = new List<RunHistoryQuery>();
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .Callback<RunHistoryQuery, CancellationToken>((q, _) => queries.Add(q))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary>
+            {
+                Items = [MakeSummary("r1")],
+                HasMore = true,
+                Page = 1,
+                PageSize = 25,
+            });
+
+        var cut = Render<Runs>();
+
+        var nextBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Next"));
+        await cut.InvokeAsync(() => nextBtn.Click());
+        queries[^1].Page.Should().Be(2, "the type is chosen on the second page");
+
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        await cut.InvokeAsync(() => typeFilter.Change("Decomposition"));
+
+        queries[^1].Page.Should().Be(1, "a new filter starts at the first page");
+        queries[^1].RunTypes.Should().Equal(PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition);
+
+        var queriesBeforeRefresh = queries.Count;
+        var refreshBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Refresh"));
+        await cut.InvokeAsync(() => refreshBtn.Click());
+
+        queries.Should().HaveCount(queriesBeforeRefresh + 1);
+        queries[^1].RunTypes.Should().Equal(PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition);
+    }
+
+    /// <summary>A type that no run has returns an empty page; the page then still offers to clear the filter.</summary>
+    [Fact]
+    public async Task RunsTable_TypeFilter_NoSuchRun_OffersToClearTheFilter()
+    {
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RunHistoryQuery q, CancellationToken _) =>
+                q.RunTypes is null ? OnePage(MakeSummary("r1")) : OnePage());
+
+        var cut = Render<Runs>();
+
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        await cut.InvokeAsync(() => typeFilter.Change("Triage"));
+
+        cut.Markup.Should().Contain("No runs match the current filters");
+
+        var clearBtn = cut.FindAll("button").First(b => b.TextContent.Trim() == "Clear filters");
+        await cut.InvokeAsync(() => clearBtn.Click());
+
+        cut.FindAll(".monitoring-table tbody tr").Should().HaveCount(1, "the run is back once the filter is cleared");
+    }
+
+    [Theory]
+    [InlineData("Implementation", new[] { PipelineRunType.Implementation })]
+    [InlineData("Review", new[] { PipelineRunType.Review })]
+    [InlineData("Decomposition", new[] { PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition })]
+    [InlineData("Triage", new[] { PipelineRunType.Triage })]
+    [InlineData("Consolidation", new[] { PipelineRunType.Consolidation })]
+    public async Task RunsTable_TypeFilter_EachOption_RequestsItsRunTypes(string option, PipelineRunType[] expected)
+    {
+        var queries = new List<RunHistoryQuery>();
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .Callback<RunHistoryQuery, CancellationToken>((q, _) => queries.Add(q))
+            .ReturnsAsync(OnePage(MakeSummary("r1")));
+
+        var cut = Render<Runs>();
+
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        await cut.InvokeAsync(() => typeFilter.Change(option));
+
+        queries[^1].RunTypes.Should().Equal(expected);
+    }
+
+    [Fact]
+    public async Task RunsTable_ClearFilters_AsksForAllTypes_FromTheFirstPage()
+    {
+        var queries = new List<RunHistoryQuery>();
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .Callback<RunHistoryQuery, CancellationToken>((q, _) => queries.Add(q))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary>
+            {
+                Items = [MakeSummary("r1")],
+                HasMore = true,
+                Page = 1,
+                PageSize = 25,
+            });
+
+        var cut = Render<Runs>();
+
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        await cut.InvokeAsync(() => typeFilter.Change("Implementation"));
+        var nextBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Next"));
+        await cut.InvokeAsync(() => nextBtn.Click());
+        queries[^1].Page.Should().Be(2, "the filters are cleared on the second page");
+
+        var initiatedByFilter = cut.Find("select.column-filter[aria-label='Filter by Initiated by']");
+        await cut.InvokeAsync(() => initiatedByFilter.Change("nobody"));
+        var clearBtn = cut.FindAll("button").First(b => b.TextContent.Trim() == "Clear filters");
+        await cut.InvokeAsync(() => clearBtn.Click());
+
+        queries[^1].Page.Should().Be(1, "clearing the filters starts at the first page");
+        queries[^1].RunTypes.Should().BeNull();
+    }
+
+    /// <summary>
     /// A run the analysis gate returned as needs-refinement shows the gate verdict, not "Failed",
     /// and carries the amber step-rejected badge class.
     /// </summary>
