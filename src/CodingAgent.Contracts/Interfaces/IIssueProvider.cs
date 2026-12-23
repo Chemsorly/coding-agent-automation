@@ -134,7 +134,7 @@ public interface IIssueProvider : IAsyncDisposable
         => Task.FromResult(false);
 
     /// <summary>
-    /// Lists closed issues with optional label filtering and date cutoff.
+    /// Lists closed issues with optional label filtering and date cutoff, the most recently updated first.
     /// The <paramref name="since"/> parameter filters by last-updated date (Octokit semantics),
     /// not close date. Returns empty results by default so existing implementations don't break.
     /// </summary>
@@ -147,6 +147,16 @@ public interface IIssueProvider : IAsyncDisposable
             PageSize = pageSize,
             HasMore = false
         });
+
+    /// <summary>
+    /// Like <see cref="ListClosedIssuesAsync(int, int, IReadOnlyList{string}?, DateTime?, CancellationToken)"/>. With
+    /// <paramref name="lookUpAuthors"/> false, an author the listing itself does not show to be on the repository reads
+    /// as unverified, instead of costing one request per author. Do not use that where
+    /// <see cref="IssueSummary.IsAuthorVerified"/> decides something.
+    /// </summary>
+    Task<PagedResult<IssueSummary>> ListClosedIssuesAsync(
+        int page, int pageSize, IReadOnlyList<string>? labels, DateTime? since, bool lookUpAuthors, CancellationToken ct)
+        => ListClosedIssuesAsync(page, pageSize, labels, since, ct);
 
     /// <summary>
     /// Creates a new issue with the given title, body, and optional labels.

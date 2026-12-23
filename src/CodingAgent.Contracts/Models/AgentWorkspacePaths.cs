@@ -183,6 +183,15 @@ public static class AgentWorkspacePaths
     public const string OpenIssuesDirectory = ".agent/open-issues";
 
     /// <summary>
+    /// The directory (relative to workspace) where a triage run gets the most recently updated closed issues, one
+    /// file each. <see cref="ClosedIssuesIndexFilePath"/> lists them.
+    /// </summary>
+    public const string ClosedIssuesDirectory = ".agent/closed-issues";
+
+    /// <summary>The file path (relative to workspace) of the index of <see cref="ClosedIssuesDirectory"/>, one line per issue.</summary>
+    public const string ClosedIssuesIndexFilePath = ".agent/closed-issues.md";
+
+    /// <summary>
     /// The file path (relative to workspace) where the decomposition plan is written.
     /// </summary>
     public const string DecompositionPlanFilePath = ".agent/decomposition-plan.md";
