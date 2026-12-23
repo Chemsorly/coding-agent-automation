@@ -268,6 +268,18 @@ public sealed class PipelineRunSummary
     public BrainConsolidationOutcome? BrainConsolidationOutcome { get; set; }
 
     /// <summary>
+    /// Files the run changed, or null for runs stored before this field existed.
+    /// Stored in the JSONB SummaryJson column; no DB migration needed.
+    /// </summary>
+    public int? FilesChangedCount { get; init; }
+
+    /// <summary>Lines the run added; null like <see cref="FilesChangedCount"/>.</summary>
+    public int? LinesAdded { get; init; }
+
+    /// <summary>Lines the run removed; null like <see cref="FilesChangedCount"/>.</summary>
+    public int? LinesRemoved { get; init; }
+
+    /// <summary>
     /// Work item ID associated with this run, or null for runs that were created before this field
     /// was introduced or that have no backing WorkItem (e.g. backfilled ConsolidationRun rows with
     /// null WorkItemId).
