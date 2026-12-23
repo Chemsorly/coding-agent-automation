@@ -61,7 +61,6 @@ public sealed class SystemApiFactory : WebApplicationFactory<ApiHostMarker>
         Environment.SetEnvironmentVariable("Database__Password", SystemContainers.PostgresPassword);
         Environment.SetEnvironmentVariable("Database__Name", SystemContainers.PostgresDatabase);
         Environment.SetEnvironmentVariable("Database__SslMode", "Disable");
-        Environment.SetEnvironmentVariable("Database__MigrateOnStartup", "true");
         Environment.SetEnvironmentVariable("Database__SkipStartupInit", "false");
 
         // ── Real Redis backplane ──────────────────────────────────────────────────

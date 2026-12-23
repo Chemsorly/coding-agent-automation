@@ -55,7 +55,6 @@ public sealed class DbModeWebApplicationFactory : WebApplicationFactory<Program>
             Environment.SetEnvironmentVariable("Database__Password", null);
             Environment.SetEnvironmentVariable("Database__Name", null);
             Environment.SetEnvironmentVariable("Database__SslMode", null);
-            Environment.SetEnvironmentVariable("Database__MigrateOnStartup", null);
             Environment.SetEnvironmentVariable("Database__SkipStartupInit", null);
             Environment.SetEnvironmentVariable("AGENT_API_KEY", null);
             CodingAgent.Web.IntegrationTests.Helpers.AuthTestEnvironment.Clear();
@@ -75,7 +74,6 @@ public sealed class DbModeWebApplicationFactory : WebApplicationFactory<Program>
         Environment.SetEnvironmentVariable("Database__Password", "test");
         Environment.SetEnvironmentVariable("Database__Name", "test_db");
         Environment.SetEnvironmentVariable("Database__SslMode", "Disable");
-        Environment.SetEnvironmentVariable("Database__MigrateOnStartup", "false");
         Environment.SetEnvironmentVariable("Database__SkipStartupInit", "true");
         Environment.SetEnvironmentVariable("AGENT_API_KEY", "test-api-key");
         CodingAgent.Web.IntegrationTests.Helpers.AuthTestEnvironment.Apply();

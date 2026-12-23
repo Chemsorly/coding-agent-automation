@@ -30,11 +30,6 @@ namespace CodingAgent.Orchestration.Dispatch;
 /// stale snapshot.
 /// </para>
 /// <para>
-/// 422 from <c>CreateAsync</c> (<see cref="WorkItemRefusedException"/>) means the API refused the run: no agent
-/// route resolves, or the route cannot run (spec 053 DD2). That cannot be fixed by retrying, so it is returned as a
-/// failure with <see cref="DistributionResult.IsPermanentFailure"/> set and the API's reason as the message.
-/// </para>
-/// <para>
 /// Cancel, status-query, and dedup operations route through the same API client.
 /// This class no longer inherits <c>DbWorkDistributorBase</c> — all DB coupling is removed.
 /// </para>
@@ -94,19 +89,6 @@ public sealed class KubernetesWorkDistributor : IWorkDistributor
                     "CreateAsync returned 409 for issue {IssueIdentifier} — live WorkItem already exists; treating as already-queued",
                     request.IssueIdentifier);
             return new DistributionResult(true, null, null, Queued: true, AlreadyExists: true);
-        }
-        catch (WorkItemRefusedException ex)
-        {
-            // 422 = POST /api/work-items refused the run (spec 053 DD2): no agent route, or a route that cannot run.
-            // A configuration error, so retrying gives the same answer. IsPermanentFailure tells the caller to report
-            // it with the API's reason, not as a transient failure.
-            if (_logger.IsEnabled(LogLevel.Information))
-            {
-                _logger.LogInformation(ex,
-                    "CreateAsync refused the work item for issue {IssueIdentifier}: {RefusalText} (permanent failure)",
-                    request.IssueIdentifier, ex.Message);
-            }
-            return new DistributionResult(false, null, ex.Message, IsPermanentFailure: true);
         }
         catch (HttpRequestException ex)
         {

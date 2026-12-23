@@ -1,7 +1,11 @@
+using System.Globalization;
+using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Infrastructure.GitHub;
 using CodingAgent.Pipeline.Models;
 using Octokit;
+using WireMock.RequestBuilders;
+using WireMock.ResponseBuilders;
 using Xunit;
 
 namespace CodingAgent.Infrastructure.UnitTests;
@@ -634,7 +638,95 @@ public class GitHubRepositoryProviderPullRequestMethodsTests : WireMockTestBase
         result[0].FilePath.Should().Be("src/MyFile.cs");
     }
 
+    [Fact]
+    public async Task ListPullRequestCommentsAsync_InlineComment_HasTheCurrentLineAndResolvedState()
+    {
+        StubInlineComment(66, commentId: 4431314831);
+        StubReviewThread(commentId: 4431314831, line: 144, isResolved: true);
+
+        await using var provider = CreateProvider();
+        var result = await provider.ListPullRequestCommentsAsync(66, "nobody", CancellationToken.None);
+
+        var comment = result.Should().ContainSingle().Subject;
+        comment.Line.Should().Be(144, "original_position (5) is an offset into the diff hunk, not a line of the file");
+        comment.IsResolved.Should().BeTrue();
+        GetRequestBody("/graphql").Should().Contain(
+            """{"owner":"test-owner","repo":"test-repo","number":66,"cursor":null}""");
+    }
+
+    [Fact]
+    public async Task ListPullRequestCommentsAsync_OutdatedThread_HasNoLine()
+    {
+        StubInlineComment(67, commentId: 10);
+        StubReviewThread(commentId: 10, line: null, isResolved: true);
+
+        await using var provider = CreateProvider();
+        var result = await provider.ListPullRequestCommentsAsync(67, "nobody", CancellationToken.None);
+
+        var comment = result.Should().ContainSingle().Subject;
+        comment.Line.Should().BeNull("the commented code changed since");
+        comment.IsResolved.Should().BeTrue("the thread was read, only its line is unknown");
+    }
+
+    [Fact]
+    public async Task ListPullRequestCommentsAsync_CommentOnRemovedLine_HasNoLine()
+    {
+        StubInlineComment(68, commentId: 11);
+        StubReviewThread(commentId: 11, line: 12, isResolved: true, diffSide: "LEFT");
+
+        await using var provider = CreateProvider();
+        var result = await provider.ListPullRequestCommentsAsync(68, "nobody", CancellationToken.None);
+
+        var comment = result.Should().ContainSingle().Subject;
+        comment.Line.Should().BeNull("line 12 is a line of the old file, which the branch no longer has");
+        comment.IsResolved.Should().BeTrue("the thread was read, only its line is left out");
+    }
+
+    [Fact]
+    public async Task ListPullRequestCommentsAsync_ReviewThreadQueryFails_ListsCommentsWithoutLine()
+    {
+        StubInlineComment(69, commentId: 12);
+        StubGraphQl(new { data = (object?)null, errors = new[] { new { message = "Something went wrong" } } });
+
+        await using var provider = CreateProvider();
+        var result = await provider.ListPullRequestCommentsAsync(69, "nobody", CancellationToken.None);
+
+        var comment = result.Should().ContainSingle("a failed query must not fail the listing").Subject;
+        comment.Body.Should().Be("Look here");
+        comment.Line.Should().BeNull("a wrong line is worse than none");
+        comment.IsResolved.Should().BeNull();
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    /// <summary>Stubs a pull request whose only comment is one inline comment with <c>original_position</c> 5.</summary>
+    private void StubInlineComment(int prNumber, long commentId)
+    {
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/issues/{prNumber}/comments"), Array.Empty<object>());
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls/{prNumber}/comments"),
+            new[] { BuildReviewComment(commentId, "Look here", "reviewer", "src/MyFile.cs") });
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls/{prNumber}/reviews"), Array.Empty<object>());
+    }
+
+    /// <summary>Stubs the GraphQL answer for a pull request with one review thread that holds one comment.</summary>
+    private void StubReviewThread(long commentId, int? line, bool isResolved, string diffSide = "RIGHT")
+    {
+        var comments = new { nodes = new[] { new { fullDatabaseId = commentId.ToString(CultureInfo.InvariantCulture) } } };
+        var reviewThreads = new
+        {
+            pageInfo = new { hasNextPage = false, endCursor = (string?)null },
+            nodes = new[] { new { isResolved, line, diffSide, comments } }
+        };
+        StubGraphQl(new { data = new { repository = new { pullRequest = new { reviewThreads } } } });
+    }
+
+    /// <summary>Not <c>StubPost</c>: it writes snake_case names, and GraphQL answers in camelCase.</summary>
+    private void StubGraphQl(object responseBody) =>
+        Server.Given(Request.Create().WithPath("/graphql").UsingPost())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "application/json")
+                .WithBody(JsonSerializer.Serialize(responseBody)));
 
     /// <summary>
     /// Builds a timeline event JSON object representing a <c>crossreferenced</c> event.

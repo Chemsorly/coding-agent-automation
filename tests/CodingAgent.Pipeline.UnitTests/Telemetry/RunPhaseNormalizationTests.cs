@@ -58,6 +58,15 @@ public class RunPhaseNormalizationTests
     }
 
     [Theory]
+    [InlineData("quality_gate_fallback", "quality_gate")]
+    [InlineData("codegen_fallback", "codegen")]
+    [InlineData("review_Security_fallback", "review")]
+    public void NormalizeRunPhase_FallbackKey_ReturnsThePhase(string raw, string expected)
+    {
+        PipelineTelemetry.NormalizeRunPhase(raw).Should().Be(expected);
+    }
+
+    [Theory]
     [InlineData("unknown_phase")]
     [InlineData("unknown")]
     [InlineData("warmup")]
