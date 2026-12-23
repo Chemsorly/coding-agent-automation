@@ -482,6 +482,7 @@ curl -X POST \
 | Agent capacity invalid | `"Invalid agent capacity: {details}"` (nothing is imported) |
 | Usage thresholds unreadable or invalid | `"Invalid usage thresholds: {details}"` (nothing is imported) |
 | Notification templates unreadable or invalid | `"Invalid notification templates: {details}"` (nothing is imported) |
+| A quality gate is unreadable, has a blank name, or has neither a compilation nor a test command | `"Invalid quality gates: {details}"` (names each gate; nothing is imported) |
 
 ---
 
