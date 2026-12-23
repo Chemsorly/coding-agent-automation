@@ -776,8 +776,8 @@ internal sealed class TemplatePoller
     }
 
     /// <summary>
-    /// Clears all four queue dictionaries for a given template. Used in error catch blocks
-    /// to ensure a failed template doesn't leave stale partial data in queues.
+    /// Clears all four queue dictionaries for a given template and marks its pull request list as incomplete.
+    /// Used in error catch blocks to ensure a failed template doesn't leave stale partial data in queues.
     /// </summary>
     internal static void ClearQueuesForTemplate(
         TemplateId templateId,
@@ -791,7 +791,9 @@ internal sealed class TemplatePoller
         prQueues[templateId.Value] = new List<PullRequestSummary>();
         decompositionQueues[templateId.Value] = new List<EpicCandidate>();
         agentDonePrQueues[templateId.Value] = new List<PullRequestSummary>();
-        agentDonePrTruncated[templateId.Value] = false;
+        // The open pull requests are unknown after a failed poll. An empty list marked as complete would let
+        // StaleBranchCleaner delete the branches of open pull requests.
+        agentDonePrTruncated[templateId.Value] = true;
     }
 
     /// <summary>

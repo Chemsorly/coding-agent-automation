@@ -82,13 +82,6 @@ public class TemplatePolllerStaticMethodTests
 
     // ── ClearQueuesForTemplate ────────────────────────────────────────────
 
-    // TODO [WARNING]: These tests pass an empty agentDonePrTruncated dictionary but never assert
-    // that ClearQueuesForTemplate wrote a false entry into it. If the production line
-    // `agentDonePrTruncated[templateId.Value] = false` were accidentally removed, these tests
-    // would still pass, leaving a stale true entry from a prior poll cycle and silently
-    // suppressing branch cleanup every subsequent cycle for that template.
-    // Consider adding: agentDonePrTruncated[templateId.Value].Should().BeFalse().
-
     [Fact]
     public void ClearQueuesForTemplate_SetsEmptyListsForTemplate()
     {
@@ -118,6 +111,7 @@ public class TemplatePolllerStaticMethodTests
         prQueues[templateId.Value].Should().BeEmpty();
         decompQueues[templateId.Value].Should().BeEmpty();
         agentDonePrQueues[templateId.Value].Should().BeEmpty("ClearQueuesForTemplate must also clear agentDonePrQueues");
+        agentDonePrTruncated[templateId.Value].Should().BeTrue("after a failed poll the open pull requests are unknown");
     }
 
     [Fact]

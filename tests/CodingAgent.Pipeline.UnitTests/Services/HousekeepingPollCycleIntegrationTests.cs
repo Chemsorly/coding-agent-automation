@@ -257,6 +257,66 @@ public class HousekeepingPollCycleIntegrationTests
             "cleanup rather than treating the empty list as a complete authoritative set");
     }
 
+    public static TheoryData<Exception> IssuePollFailures => new()
+    {
+        new HttpRequestException("No server is currently available to service your request."),
+        new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized),
+        new RateLimitExceededException(DateTimeOffset.UtcNow.AddMinutes(30)),
+    };
+
+    /// <summary>
+    /// The issue poll runs before the pull request poll. When it fails, the open pull requests are unknown,
+    /// so a branch whose pull request is still open must survive the cleanup of the same cycle.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(IssuePollFailures))]
+    public async Task WhenTheIssuePollFails_ShouldNotDeleteTheBranchOfAnOpenPullRequest(Exception failure)
+    {
+        const string branch = PipelineConstants.BranchPrefix + "42-fix-something";
+        var issueProviderMock = new Mock<IIssueProvider>();
+        issueProviderMock.Setup(i => i.ListOpenIssuesAsync(
+                It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(failure);
+        issueProviderMock.Setup(i => i.GetIssueAsync(new IssueIdentifier("42"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new IssueDetail
+            {
+                IsAuthorVerified = true,
+                Identifier = "42",
+                Title = "Issue 42",
+                Description = string.Empty,
+                Labels = [AgentLabels.Error]
+            });
+        var repoProviderMock = new Mock<IRepositoryProvider>();
+        repoProviderMock.Setup(r => r.SupportsServerSideBranchUpdate).Returns(true);
+        repoProviderMock.Setup(r => r.ListAgentBranchesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([branch]);
+
+        var logger = Mock.Of<Serilog.ILogger>();
+        var cacheManager = new ProviderCacheManager(Mock.Of<IProviderFactory>(), logger);
+        cacheManager.RepoProviders[RepoProviderId] = repoProviderMock.Object;
+        cacheManager.IssueProviders["ip-1"] = issueProviderMock.Object;
+        var template = MakeTemplate(housekeepingEnabled: true);
+        var (statuses, reportIdx, reportStatus, notifyChange) = MakeCallbacks();
+
+        var (_, _, _, agentDonePrQueues, agentDonePrTruncated, _) = await new TemplatePoller(cacheManager, logger)
+            .PollTemplateQueuesAsync([template], 3, statuses, reportIdx, reportStatus, notifyChange, CancellationToken.None);
+        await new StaleBranchCleaner(logger).RunIfDueAsync(
+            new StaleBranchCleanupRequest
+            {
+                RepoProvider = repoProviderMock.Object,
+                IssueProvider = issueProviderMock.Object,
+                AgentDonePrs = agentDonePrQueues[template.Id],
+                WasInputTruncated = agentDonePrTruncated[template.Id],
+                RepoProviderId = RepoProviderId,
+                RepoTag = new KeyValuePair<string, object?>("repo_provider_id", RepoProviderId),
+                Enabled = true,
+                CleanupIntervalMinutes = 0
+            },
+            CancellationToken.None);
+
+        repoProviderMock.Verify(r => r.DeleteBranchAsync(It.IsAny<BranchName>(), It.IsAny<CancellationToken>()), Times.Never,
+            "the pull requests were never listed, so no branch is known to be stale");
+    }
+
     // ── Human auto-merge PRs — poller filtering ───────────────────────────────
 
     [Fact]
