@@ -7,7 +7,6 @@ using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Extensions.Configuration;
 using Serilog;
 using Serilog.Core;
 using Serilog.Events;
@@ -217,11 +216,8 @@ public class ClaimOrphanedTemplatesTests : IDisposable
 
     private DatabaseStartupService CreateService(Serilog.ILogger? logger = null)
     {
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>())
-            .Build();
         return new DatabaseStartupService(
-            _dbFactory, _lockProvider, config,
+            _dbFactory, _lockProvider,
             logger ?? new LoggerConfiguration().CreateLogger(),
             new NoOpProbe());
     }

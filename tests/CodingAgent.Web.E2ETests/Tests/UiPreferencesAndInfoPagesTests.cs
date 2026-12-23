@@ -52,6 +52,7 @@ public sealed class UiPreferencesAndInfoPagesTests : E2ETestBase
             BrainKnowledgeFileCount = brainKnowledgeFileCount,
             BrainUpdatesPushed = brainUpdatesPushed,
             BrainSkillsBytes = brainSkillsBytes,
+            BrainSkillsResult = brainSkillsBytes > 0 ? "injected" : "no_brain",
             BrainInboxFile = brainInboxFile,
             BrainProviderConfigId = brainProviderConfigId,
         };
