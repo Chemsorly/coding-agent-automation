@@ -92,6 +92,15 @@ public interface IRunLifecycleManager
     Task<PipelineRun?> CancelRunAsync(RunId runId, string? failureReason = null, CancellationToken ct = default);
 
     /// <summary>
+    /// Ends a run that never started, after the caller moved its work item from Pending to Cancelled: removes it from
+    /// the active runs and writes the history row as cancelled with <paramref name="reason"/>. Unlike
+    /// <see cref="CancelRunAsync"/> it writes no label: a person took the queue label off on purpose, and
+    /// <c>agent:cancelled</c> would keep conflict rework away from the issue. There is no agent and no Job to clean up.
+    /// Returns the removed run, or null when it is not known.
+    /// </summary>
+    Task<PipelineRun?> CancelQueuedRunAsync(RunId runId, string reason, CancellationToken ct);
+
+    /// <summary>
     /// Signals that an agent has accepted a run. Performs in order:
     /// 1. Sets AgentId on the in-memory PipelineRun
     /// 2. Sets ActiveJobId on the agent registry entry and transitions to Busy

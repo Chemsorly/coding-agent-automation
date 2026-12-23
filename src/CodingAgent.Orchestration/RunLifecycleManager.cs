@@ -349,6 +349,29 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
     }
 
     /// <inheritdoc />
+    public async Task<PipelineRun?> CancelQueuedRunAsync(RunId runId, string reason, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(runId.Value);
+
+        var run = _runService.RemoveRun(runId);
+        if (run is null)
+        {
+            _logger.Debug("CancelQueuedRunAsync: run {RunId} not found (already processed)", runId);
+            return null;
+        }
+
+        run.FailureReason = reason;
+        run.MarkCompleted();
+        run.CurrentStep = PipelineStep.Cancelled;
+        await RunTerminalCleanupAsync(run, targetLabel: null, ct);
+
+        _logger.Information(
+            "RunLifecycleManager.CancelQueuedRunAsync: run {RunId} left the queue (issue={IssueIdentifier}, reason={Reason})",
+            runId, run.IssueIdentifier, LogSanitizer.SanitizeForLog(reason));
+        return run;
+    }
+
+    /// <inheritdoc />
     public async Task AgentAcceptedRunAsync(RunId runId, AgentId agentId, IssueIdentifier issueIdentifier,
         ProviderConfigId issueProviderConfigId, ProviderConfigId repoProviderConfigId,
         PipelineRunType runType, CancellationToken ct)
@@ -427,7 +450,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
     /// <c>CompleteRunAsync</c> (issue #2795).
     /// </summary>
     /// <param name="run">The terminal run.</param>
-    /// <param name="targetLabel">Label to swap to, or <c>null</c> to skip the swap (consolidation runs, unrecognised status).</param>
+    /// <param name="targetLabel">Label to swap to, or <c>null</c> to skip the swap (consolidation runs, unrecognised status, a run that left the queue).</param>
     /// <param name="ct">Cancellation token.</param>
     private async Task RunTerminalCleanupAsync(PipelineRun run, string? targetLabel, CancellationToken ct)
     {

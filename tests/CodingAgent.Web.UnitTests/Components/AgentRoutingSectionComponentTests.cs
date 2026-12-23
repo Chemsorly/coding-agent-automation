@@ -9,8 +9,8 @@ using Moq;
 namespace CodingAgent.Web.UnitTests.Components;
 
 /// <summary>
-/// Spec 053 req 2.1–2.8: the Routing page edits the global routing table, says that a change applies to work created
-/// after the save and shows the API's refusal line by line. Spec 058 req 2.1, 4.2, DD8: the Model lists card updates
+/// Spec 053 req 2.1–2.8: the Routing page edits the global routing table, says that a change applies at the next
+/// dispatch and shows the API's refusal line by line. Spec 058 req 2.1, 4.2, DD8: the Model lists card updates
 /// each tool's list (one cancellation per tool), and a save with models not on their tool's list asks first.
 /// </summary>
 public class AgentRoutingSectionComponentTests : BunitContext
@@ -81,6 +81,16 @@ public class AgentRoutingSectionComponentTests : BunitContext
         _statuses.Should().ContainSingle(s => !s.IsError);
         _settings.Verify(s => s.UpdatePipelineConfigAsync(It.IsAny<Func<PipelineConfiguration, PipelineConfiguration>>(), It.IsAny<CancellationToken>()),
             Times.Never, "the timeout did not change");
+    }
+
+    [Fact]
+    public void Save_SaysThatItAppliesAtTheNextDispatch()
+    {
+        var cut = RenderSection();
+
+        cut.Find("[data-testid='routing-save']").Click();
+
+        _statuses.Should().Equal(("Routing saved. It applies at the next dispatch; running work keeps its route.", false));
     }
 
     [Fact]

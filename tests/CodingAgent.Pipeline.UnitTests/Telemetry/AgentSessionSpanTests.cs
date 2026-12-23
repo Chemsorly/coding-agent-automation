@@ -357,6 +357,34 @@ public class AgentSessionSpanTests : IDisposable
         SpanFor(uniquePhase).GetTagItem("gen_ai.request.model").Should().Be("main-model");
     }
 
+    [Fact]
+    public async Task ExecuteWithMonitoringAsync_ACallPaidAnotherWayThanThePhase_BooksTheSessionOnTheFallbackKey()
+    {
+        var uniquePhase = $"quality_gate_{_testRunTag}";
+        var apiResult = new AgentResult
+        {
+            ExitCode = 0,
+            OutputLines = [],
+            UsageDetails = new AgentUsageDetails { BillingMode = AgentBillingModes.Api }
+        };
+        var provider = CreateMockProvider(AgentProviderType.ClaudeCode, model: "claude-sonnet-5-5", result: apiResult);
+        var run = CreateRun();
+        run.AccumulateTokenUsage(new AgentResult
+        {
+            ExitCode = 0,
+            OutputLines = [],
+            Usage = new TokenUsage { InputTokens = 1, OutputTokens = 2 },
+            UsageDetails = new AgentUsageDetails { BillingMode = AgentBillingModes.Subscription }
+        }, uniquePhase);
+
+        await AgentStallMonitor.ExecuteWithMonitoringAsync(
+            new AgentMonitorContext(provider.Object, run, CreateConfig(), "Switched call", null, Serilog.Log.Logger),
+            CreateRequest(), phase: uniquePhase, ct: CancellationToken.None);
+
+        run.Metrics.PhaseBreakdown[uniquePhase].SessionCount.Should().Be(0);
+        run.Metrics.PhaseBreakdown[$"{uniquePhase}_fallback"].SessionCount.Should().Be(1);
+    }
+
     // ── Static helpers ─────────────────────────────────────────────────────────────────────────
 
     private Activity SpanFor(string phaseKey) =>
