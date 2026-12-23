@@ -313,6 +313,9 @@ public class OpenCodeSseEventTests
 
         cts.Cancel();
         await sse;
+
+        ctx.Server.Requests.Where(r => r.Path == "/api/event").Should().HaveCount(2, "the stream is opened again once");
+        ctx.Server.Requests.Should().ContainSingle(r => r.Path == $"/api/session/{Session}/permission/per_1/reply");
     }
 
     [Fact]
@@ -366,6 +369,9 @@ public class OpenCodeSseEventTests
 
         cts.Cancel();
         await sse;
+
+        ctx.Server.Requests.Where(r => r.Path == "/api/event").Should().HaveCount(2, "the stream is opened again once");
+        ctx.Server.Requests.Should().ContainSingle(r => r.Path == $"/api/session/{Session}/permission/per_1/reply");
     }
 
     [Fact]
