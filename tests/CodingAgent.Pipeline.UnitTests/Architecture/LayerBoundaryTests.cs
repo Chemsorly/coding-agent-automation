@@ -1161,6 +1161,33 @@ public partial class LayerBoundaryTests
             $"files still reference it: {string.Join(", ", offenders)}. " +
             "Rename to the CodingAgent.* scheme — the prefix must not come back.");
     }
+
+    [Fact]
+    public void EveryProcessStart_StripsTelemetryFromTheChildEnvironment()
+    {
+        var offenders = new List<string>();
+        var totalStarts = 0;
+
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(RepoRoot, "src"), "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}"))
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}")))
+        {
+            var code = File.ReadAllLines(file)
+                .Where(l => !l.Trim().StartsWith("//", StringComparison.Ordinal))
+                .ToList();
+            var starts = code.Count(l => l.Contains("new ProcessStartInfo", StringComparison.Ordinal)
+                || l.Contains("new System.Diagnostics.ProcessStartInfo", StringComparison.Ordinal));
+            var calls = code.Count(l => l.Contains("ChildProcessEnvironment.StripTelemetry(", StringComparison.Ordinal));
+
+            totalStarts += starts;
+            if (calls < starts)
+                offenders.Add(Path.GetRelativePath(RepoRoot, file));
+        }
+
+        Assert.True(totalStarts > 0, "The scan found no process start under src/, so it checks nothing.");
+        Assert.True(offenders.Count == 0,
+            $"These files start a process without ChildProcessEnvironment.StripTelemetry, so the child inherits the OTLP write token: {string.Join(", ", offenders)}");
+    }
 }
 
 // Source-generated regexes (SYSLIB1045) — must be in a partial class

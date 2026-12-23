@@ -7,6 +7,7 @@ using AwesomeAssertions;
 using CodingAgent.Api.IntegrationTests.Security;
 using CodingAgent.Contracts.Auth;
 using CodingAgent.Contracts.Ui;
+using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline;
@@ -14,6 +15,7 @@ using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using CodingAgent.Web.TestUtilities;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
@@ -206,6 +208,22 @@ public sealed class AgentRoutingSettingsEndpointTests : IClassFixture<AgentRouti
         (await Admin.PutAsJsonAsync(RoutingUrl, routing, Json)).StatusCode.Should().Be(HttpStatusCode.OK);
 
         (await Routing.LoadAsync(Ct)).Should().BeEquivalentTo(routing);
+    }
+
+    [Fact]
+    public async Task PutRouting_EmptiesTheStoredJobTemplateOfQueuedWork()
+    {
+        var dbFactory = _factory.Services.GetRequiredService<IDbContextFactory<PipelineDbContext>>();
+        // Seeds a routing table of its own, so it runs before SeedAsync.
+        var item = await WorkItemTestData.SeedRoutedPendingAsync(
+            dbFactory, e => e.AgentSelector = AgentRoutingSettingsFactory.KiroTemplate, ct: Ct);
+        await SeedAsync();
+
+        (await Admin.PutAsJsonAsync(RoutingUrl, AgentRoutingTestData.Routing(ClaudeProfileId, "claude-opus-5-5"), Json))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await using var db = await dbFactory.CreateDbContextAsync(Ct);
+        (await db.WorkItems.AsNoTracking().SingleAsync(w => w.Id == item.Id)).AgentSelector.Should().BeEmpty();
     }
 
     [Fact]

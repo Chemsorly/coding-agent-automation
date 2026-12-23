@@ -228,20 +228,8 @@ public sealed class WorkItemTransitionService : IWorkItemQueryService, IWorkItem
                 return false;
             }
 
-            // Not idempotent — fail if already at target
-            if (item.Status == target) return false;
-
-            // CAS guard — fail if the row does not match
-            if (!matches(item)) return false;
-
-            // Standard transition validation
-            if (!IsValidTransition(item.Status, target))
-            {
-                _logger.LogWarning(
-                    "Invalid transition for WorkItem {WorkItemId}: {Current} → {Target} (TransitionIfAsync)",
-                    workItemId, item.Status, target);
+            if (!CanTransitionIf(item, matches, target))
                 return false;
-            }
 
             item.Status = target;
             mutate?.Invoke(item);
@@ -274,6 +262,24 @@ public sealed class WorkItemTransitionService : IWorkItemQueryService, IWorkItem
         _logger.LogWarning(
             "WorkItem {WorkItemId} TransitionIfAsync to {Target} failed after exhausting all retries",
             workItemId, target);
+        return false;
+    }
+
+    /// <summary>The compare step of <see cref="TransitionIfCoreAsync"/>: whether the row, as just read, may move to <paramref name="target"/>.</summary>
+    private bool CanTransitionIf(WorkItemEntity item, Func<WorkItemEntity, bool> matches, WorkItemStatus target)
+    {
+        // Not idempotent — fail if already at target
+        if (item.Status == target) return false;
+
+        // CAS guard — fail if the row does not match
+        if (!matches(item)) return false;
+
+        // Standard transition validation
+        if (IsValidTransition(item.Status, target)) return true;
+
+        _logger.LogWarning(
+            "Invalid transition for WorkItem {WorkItemId}: {Current} → {Target} (TransitionIfAsync)",
+            item.Id, item.Status, target);
         return false;
     }
 
@@ -489,14 +495,11 @@ public sealed class WorkItemTransitionService : IWorkItemQueryService, IWorkItem
             catch (DbUpdateConcurrencyException ex)
             {
                 lastConcurrencyEx = ex;
-                if (attempt < maxRetries)
-                {
-                    if (_logger.IsEnabled(LogLevel.Information))
-                        _logger.LogInformation(
-                            ex,
-                            "Concurrency conflict on WorkItem {WorkItemId} PriorityWeight update, retry {Attempt}/{MaxRetries}",
-                            workItemId, attempt + 1, maxRetries);
-                }
+                if (attempt < maxRetries && _logger.IsEnabled(LogLevel.Information))
+                    _logger.LogInformation(
+                        ex,
+                        "Concurrency conflict on WorkItem {WorkItemId} PriorityWeight update, retry {Attempt}/{MaxRetries}",
+                        workItemId, attempt + 1, maxRetries);
             }
         }
 

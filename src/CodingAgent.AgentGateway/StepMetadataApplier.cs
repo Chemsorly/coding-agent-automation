@@ -32,6 +32,15 @@ internal static class StepMetadataApplier
                 case "AnalysisSkipped":
                     run.AnalysisSkipped = TryParseBool(value) == true;
                     break;
+                case "BrainSkillsResult":
+                    run.BrainSkillsResult = value;
+                    break;
+                case "BrainSkillsBytes":
+                    run.BrainSkillsBytes = TryParseInt(value) ?? run.BrainSkillsBytes;
+                    break;
+                case "BrainSkillsCommit":
+                    run.BrainSkillsCommit = value;
+                    break;
                 case "FilesChangedCount":
                     run.FilesChangedCount = TryParseInt(value) ?? run.FilesChangedCount;
                     break;

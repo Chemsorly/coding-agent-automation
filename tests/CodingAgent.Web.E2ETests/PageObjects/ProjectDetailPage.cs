@@ -40,10 +40,9 @@ public sealed class ProjectDetailPage
         // Wait for the async data load (LoadDataAsync) to complete and the component to
         // reach its stable, loaded state before callers fill form fields. Without this,
         // the re-render triggered by LoadDataAsync will overwrite values that were filled
-        // immediately after navigation. 500ms is well above the observed in-process HTTP
-        // round-trip (typically < 50ms on a loopback connection).
+        // immediately after navigation.
         await _page.WaitForInteractiveAsync("[data-testid='project-description-input']", 10_000);
-        await _page.WaitForTimeoutAsync(500);
+        await _page.WaitForSettledAsync();
     }
 
     // ── Tab navigation ───────────────────────────────────────────────────
@@ -64,38 +63,37 @@ public sealed class ProjectDetailPage
     // ── Overview tab actions ─────────────────────────────────────────────
 
     /// <summary>
-    /// Sets the Name field value and waits briefly for Blazor Server to process the
-    /// <c>@bind</c> event propagation via SignalR before the save button is clicked.
+    /// Sets the Name field value and waits until the page has
+    /// processed the change, before the save button is clicked.
     /// Pattern from <c>RepositoryPageObject.SetSteeringContentAsync</c>.
     /// </summary>
     public async Task FillNameAsync(string name)
     {
         await _page.FillAsync("[data-testid='project-name-input']", name);
-        await _page.WaitForTimeoutAsync(300); // allow Blazor event propagation
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>
-    /// Sets the Description field value and waits briefly for Blazor Server to process the
-    /// <c>@bind</c> event propagation via SignalR before the save button is clicked.
+    /// Sets the Description field value and waits until the page has
+    /// processed the change, before the save button is clicked.
     /// Pattern from <c>RepositoryPageObject.SetSteeringContentAsync</c>.
     /// </summary>
     public async Task FillDescriptionAsync(string description)
     {
         await _page.FillAsync("[data-testid='project-description-input']", description);
-        await _page.WaitForTimeoutAsync(300); // allow Blazor event propagation
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>
     /// Selects the epic issue provider by its config ID (matches the <c>value</c> attribute
-    /// of the option, which is <c>provider.Id</c>) and waits briefly for Blazor Server to
-    /// process the <c>@onchange</c> event via SignalR before <c>SaveOverviewAsync</c> is called.
+    /// of the option, which is <c>provider.Id</c>) and waits until the
+    /// page has processed the change, before <c>SaveOverviewAsync</c> is called.
     /// Pattern from <c>ProjectSwitcher.SelectByValueAsync</c>.
     /// </summary>
     public async Task SelectEpicIssueProviderAsync(string providerId)
     {
         await _page.SelectOptionAsync("[data-testid='project-epic-provider-select']", providerId);
-        // Brief wait for Blazor to process the @onchange event and update _epicIssueProviderId.
-        await _page.WaitForTimeoutAsync(500);
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>
@@ -152,7 +150,7 @@ public sealed class ProjectDetailPage
         await _page.WaitForSelectorAsync("[data-testid='project-destination-form']", new() { Timeout = 10_000 });
         await _page.FillAsync("[data-testid='project-destination-name']", name);
         await _page.FillAsync("[data-testid='project-destination-url']", url);
-        await _page.WaitForTimeoutAsync(300); // allow Blazor event propagation
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>Clicks Send test in the destination form.</summary>
