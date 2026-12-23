@@ -42,7 +42,7 @@ internal sealed class NotificationQueue(NotificationDeliveryService delivery, Se
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
-                    _log.Warning(
+                    _log.Warning( // NOSONAR S6667 — the exception text can contain the webhook URL, a secret; only its type is logged
                         "Notification {NotificationEvent} could not be delivered: {ErrorType}",
                         notification.Kind,
                         ex.GetType().Name);

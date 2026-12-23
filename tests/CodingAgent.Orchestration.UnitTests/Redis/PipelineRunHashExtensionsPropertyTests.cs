@@ -654,6 +654,7 @@ public class PipelineRunHashExtensionsPropertyTests
         ["CodeReviewSkipReason"] = "set only in the agent process",
         ["CodeReviewAllAgentsFailed"] = "set only in the agent process",
         ["ReviewedTreeSha"] = "set only in the agent process",
+        ["ReviewedFixAttempts"] = "set only in the agent process",
         ["DroppedIdentifiersByFile"] = "set only in the agent process",
         ["NotReappliedIdentifiersByFile"] = "set only in the agent process",
         ["LinkedIssueContexts"] = "set only in the agent process",

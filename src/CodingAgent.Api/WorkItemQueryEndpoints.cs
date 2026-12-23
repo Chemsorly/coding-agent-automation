@@ -65,23 +65,28 @@ public static class WorkItemQueryEndpoints
         IPipelineConfigStore configStore,
         int maxResults = 50,
         string? projectId = null,
+        QueueLabelGuard? queueLabels = null,
         CancellationToken ct = default) =>
-        QueryPendingWorkItemsAsync(dbFactory, configStore, maxResults, projectId, taskType: null, derive: null, ct);
+        QueryPendingWorkItemsAsync(dbFactory, configStore, new PendingQuery(maxResults, projectId), queueLabels, derive: null, ct);
+
+    /// <summary>Which Pending items to return: at most <paramref name="MaxResults"/>, of one project or task type if given.</summary>
+    internal sealed record PendingQuery(int MaxResults, string? ProjectId = null, WorkItemTaskType? TaskType = null);
 
     /// <summary>
     /// The pending query of <see cref="GetPendingWorkItems"/>. With <paramref name="derive"/> (the Work page), an item
     /// without a stored hold gets a derived hold text (spec 056 DD7): its credential is paused, the limit for all agents
-    /// is reached, or its job template is at its limit. A stored hold wins.
+    /// is reached, or its job template is at its limit. A stored hold wins. <paramref name="queueLabels"/> knows the
+    /// trackers that cannot be read right now, whose held items come after the others.
     /// </summary>
     internal static async Task<IResult> QueryPendingWorkItemsAsync(
         IDbContextFactory<PipelineDbContext> dbFactory,
         IPipelineConfigStore configStore,
-        int maxResults,
-        string? projectId,
-        WorkItemTaskType? taskType,
+        PendingQuery query,
+        QueueLabelGuard? queueLabels,
         PendingHoldSources? derive,
         CancellationToken ct)
     {
+        var (maxResults, projectId, taskType) = query;
         // PostgreSQL refuses a negative LIMIT (500); EF InMemory hides it, so T9 cannot see it.
         if (maxResults < 1)
             return TypedResults.BadRequest($"maxResults must be 1 or more, not {maxResults}.");
@@ -110,7 +115,7 @@ public static class WorkItemQueryEndpoints
             pending = pending.Where(w => w.TaskType == taskType.Value);
 
         var raw = await pending
-            .ApplyDispatchOrder(dispatchOrder)
+            .ApplyDispatchOrder(dispatchOrder, queueLabels?.Paused())
             .Take(maxResults)
             .Select(w => new
             {

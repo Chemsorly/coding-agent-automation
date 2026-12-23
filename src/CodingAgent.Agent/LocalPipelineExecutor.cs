@@ -95,7 +95,7 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
         using var instrumentation = PipelineRunInstrumentation.Start(
             job.JobId, job.IssueIdentifier, job.RunType, job.ProjectId, job.ProjectName,
             ActivityKind.Consumer,
-            PipelineTelemetry.ExtractTraceContext(job.TraceContext));
+            PipelineTelemetry.ResolveRunParent(job.TraceContext));
         instrumentation.Activity?.SetTag("pipeline.agent_id", _agentId.Value);
 
         var config = job.PipelineConfiguration;
