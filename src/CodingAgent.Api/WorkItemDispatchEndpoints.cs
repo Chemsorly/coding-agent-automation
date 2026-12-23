@@ -100,7 +100,8 @@ public static class WorkItemDispatchEndpoints
     ///   <item>200 <c>{ "dispatched": false, "reason", "holdText", "templateKey", "credential" }</c> — the item is held
     ///     (spec 056) and stays Pending with the hold recorded; the Scheduler stops the template
     ///     (<c>concurrency_limit</c>, <c>pvc_unavailable</c>) or the credential (<c>credential_paused</c>) for the cycle,
-    ///     or ends the cycle (<c>global_concurrency_limit</c>); <c>not_pending</c> when the item moved on</item>
+    ///     or ends the cycle (<c>global_concurrency_limit</c>); <c>not_pending</c> when the item moved on;
+    ///     <c>queue_label_removed</c> when its queue label is gone and the item was cancelled</item>
     ///   <item>404 Not Found — no WorkItem with this ID</item>
     ///   <item>503 Service Unavailable — lock timeout, running agents not countable, or K8s Job creation failed</item>
     /// </list>

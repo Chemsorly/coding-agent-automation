@@ -327,7 +327,7 @@ Each pipeline job template has its own repository page at `/pipelines/{templateI
 
 **Behaviour card** — how the pipeline works on the repository. Editable by `admin` on the template's project (or a global admin). Contains:
 - Template name (must be unique within its project)
-- Workflow switches: Implementation, PR Review, Decomposition, Housekeeping
+- Workflow switches: Implementation, PR Review, Decomposition, Housekeeping, and Triage (only a global admin can change it; a project admin sees its state)
 - Housekeeping concurrency limit and stale-branch cleanup (shown only when Housekeeping is on)
 - Steering instructions, setup steps, secrets (write-only — stored values are never displayed), and commit blacklist
 

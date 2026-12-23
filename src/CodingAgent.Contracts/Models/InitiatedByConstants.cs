@@ -64,6 +64,14 @@ public static class InitiatedByConstants
         initiatedBy.StartsWith("manual", StringComparison.Ordinal);
 
     /// <summary>
+    /// Returns <see langword="true"/> when the polling loop queued the work because of its queue label
+    /// (i.e. starts with <see cref="LoopPrefix"/>).
+    /// </summary>
+    public static bool IsLoop(string? initiatedBy) =>
+        initiatedBy is not null &&
+        initiatedBy.StartsWith(LoopPrefix, StringComparison.Ordinal);
+
+    /// <summary>
     /// Returns a composite display string combining <paramref name="initiatedBy"/> and
     /// <paramref name="runMode"/> for UI surfaces.
     /// <para>
