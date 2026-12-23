@@ -158,6 +158,44 @@ public class PipelineSidebarComponentTests : BunitContext
         Assert.Contains("step-card-completed", cut.Find("#step-FinalizingPullRequest").GetAttribute("class"));
     }
 
+    // --- GeneratingCode file counts of a finished run (#4885) ---
+
+    [Fact]
+    public void GeneratingCode_FinishedRunWithCounts_ShowsThem()
+    {
+        var step = RenderFinishedGeneratingCodeStep(filesChanged: 7, linesAdded: 200, linesRemoved: 45);
+
+        step.Should().Contain("Files changed: 7").And.Contain("+200 -45");
+    }
+
+    [Fact]
+    public void GeneratingCode_FinishedRunWithoutCounts_SaysNotRecorded()
+    {
+        var step = RenderFinishedGeneratingCodeStep(filesChanged: null, linesAdded: null, linesRemoved: null);
+
+        step.Should().Contain("File changes: not recorded").And.NotContain("No file changes recorded");
+    }
+
+    [Fact]
+    public void GeneratingCode_FinishedRunThatChangedNothing_SaysSo()
+    {
+        var step = RenderFinishedGeneratingCodeStep(filesChanged: 0, linesAdded: 0, linesRemoved: 0);
+
+        step.Should().Contain("No file changes recorded").And.NotContain("File changes: not recorded");
+    }
+
+    private string RenderFinishedGeneratingCodeStep(int? filesChanged, int? linesAdded, int? linesRemoved)
+    {
+        var run = CreateRun(PipelineStep.Completed, PipelineStep.Completed);
+        run.FilesChangedCount = filesChanged;
+        run.LinesAdded = linesAdded;
+        run.LinesRemoved = linesRemoved;
+
+        var cut = Render<PipelineSidebar>(p => p.Add(s => s.Run, run).Add(s => s.IsRunning, false));
+
+        return cut.Find("#step-GeneratingCode").TextContent;
+    }
+
     // --- PreparingForPullRequest step ---
 
     [Fact]
