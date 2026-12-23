@@ -37,6 +37,19 @@ public class IssueDetailVerificationWireTests
         IsAuthorVerified = isAuthorVerified
     };
 
+    [Fact]
+    public void IssueSummary_MessagePackRoundTrip_KeepsTheCloseDateAndReason()
+    {
+        var closedAt = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
+        var issue = new IssueSummary { Identifier = "5", Title = "t", Labels = [], ClosedAt = closedAt, CloseReason = "not_planned" };
+
+        var bytes = MessagePackSerializer.Serialize(issue, AgentHubMessagePack.SerializerOptions);
+        var deserialized = MessagePackSerializer.Deserialize<IssueSummary>(bytes, AgentHubMessagePack.SerializerOptions);
+
+        deserialized.ClosedAt.Should().Be(closedAt);
+        deserialized.CloseReason.Should().Be("not_planned");
+    }
+
     // ─── IssueDetail: MessagePack ──────────────────────────────────────────────
 
     [Theory]

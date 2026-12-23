@@ -32,7 +32,7 @@
                 <span class="form-hint-icon" aria-hidden="true" title="Maximum number of PRs allowed in the 'update triggered, CI running' state per repository at once. Prevents CI runner starvation. Default: 1">?</span>
             </div>
             <input type="number" @bind="_housekeepingConcurrencyLimit" min="@SettingLimits.Min(nameof(PipelineConfiguration.HousekeepingConcurrencyLimit))" max="@SettingLimits.Max(nameof(PipelineConfiguration.HousekeepingConcurrencyLimit))" />
-            <span class="form-hint">Per-repository limit for automatic branch updates (spec 040). Can be overridden per template.</span>
+            <span class="form-hint">Per-repository limit for automatic branch updates. Can be overridden per template.</span>
         </div>
         <div class="form-group" data-setting="@nameof(PipelineConfiguration.HousekeepingBranchCleanupIntervalMinutes)">
             <div class="label-with-hint">

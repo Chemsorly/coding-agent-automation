@@ -51,7 +51,7 @@ The rules a plausible change could break. Details are in the linked entries.
 - Runs write only their own inbox file in the brain; only the brain review changes the skills; read-only brains are never written. ([Brain](#brain-runs-propose-with-evidence-a-review-admits-by-recurrence-every-run-gets-the-skills))
 - Prompt structure (scope fences, calibration, verification) is not configurable. ([Prompts](#prompt-architecture-layered-composition-with-non-overridable-structural-guardrails))
 - No setting or gate tunes itself: feedback is collected and shown, and the operator decides. Only the brain review feeds results back into runs. ([Feedback](#feedback-loop-data-collection-only-automated-calibration-explicitly-deferred))
-- Conflicted PRs are reworked unless the issue is `agent:wont-do` or `agent:cancelled`; missing active-run data skips all rework that cycle. ([Conflict rework](#conflict-rework-re-queues-issues-regardless-of-current-label--only-abandonment-labels-block), [Fail-closed rework](#conflict-rework-is-skipped-when-the-active-runs-cant-be-read))
+- Conflicted pipeline PRs (never PRs from forks) are reworked when their issue carries `agent:done`, `agent:error` or `agent:needs-refinement`; missing active-run data skips all rework that cycle. ([Conflict rework](#conflict-rework-re-queues-only-issues-a-finished-run-left), [Fail-closed rework](#conflict-rework-is-skipped-when-the-active-runs-cant-be-read))
 - Every pipeline progress line is also a structured log entry with the run ID. ([Telemetry](#telemetry-philosophy-instrument-every-decision-point-for-full-run-traceability))
 
 ## Deployment and topology
@@ -522,11 +522,12 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** one tier with a longer inner budget; no outer tier.
 **Revisit when:** GitHub becomes measurably more reliable, or the outer tier hides failures that should surface.
 
-### Conflict rework re-queues issues regardless of current label — only abandonment labels block
-<!-- 2026-09-21 -->
-**Rule:** When an agent PR conflicts with main, its issue goes back to `agent:next` from any label, including `agent:done`, `agent:error` and `agent:needs-refinement`. Only `agent:wont-do` and `agent:cancelled` block it.
-**Why:** An open conflicted PR always needs rework, whatever the issue label says; only an explicit human decision to abandon the issue stops it.
-**Not:** blocking `agent:done`; blocking all non-terminal labels.
+### Conflict rework re-queues only issues a finished run left
+<!-- 2026-09-21, revised 2026-12-23 -->
+**Rule:** When a pipeline PR (branch `feature/auto-*` in the repository itself; a PR from a fork never counts) conflicts with main, each issue linked to it goes back to `agent:next` if it carries `agent:done`, `agent:error` or `agent:needs-refinement`. An issue with an active label, `agent:wont-do`, `agent:cancelled`, a triage label or no agent label stays as it is.
+**Why:** An open conflicted PR needs rework whichever way its run ended, so all three labels a finished run leaves qualify. The links come from text anyone can write: the PR's title and body, and any issue that mentions the PR. `agent:next` is the human acceptance signal, so only issues the pipeline already ran on are re-queued; only an explicit human decision to abandon the issue stops their rework.
+**Accepting:** an issue a person relabelled by hand (agent labels removed, or moved to triage) is no longer re-queued by conflict rework; to rework its PR, set `agent:next` by hand.
+**Not:** re-queueing from any label except the abandonment ones (the rule until 2026-12-23); blocking `agent:done`; recognising the pipeline's PRs by branch name alone.
 **Revisit when:** an `agent:done` issue is re-dispatched although its PR was already merged or closed; then also check the PR state.
 
 ### Stale-branch cleanup spares only branches with queued or running work
@@ -629,10 +630,11 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** real conflicts between the two confuse agents.
 
 ### Open issue context: cross-issue awareness to prevent conflicting parallel changes
-<!-- 2026-07-04; recently closed issues for decomposition since 2026-07-10 -->
-**Rule:** Decomposition and triage agents get up to 50 issues (configurable; for a triage per tracker) as files, so they know about work in flight. For a decomposition, up to a quarter of them are issues closed in the last 30 days, marked as closed. A triage gets open issues only.
-**Why:** Without knowledge of sibling work, parallel agents make conflicting changes, especially within epics; recently closed issues show what is already done; the cap prevents context overload. **Accepting:** issues closed earlier are missing, and a triage sees no closed ones.
-**Not:** no cross-issue context; closed issues without a time limit; epic siblings only.
+<!-- 2026-07-04; recently closed issues for decomposition since 2026-07-10, closed issues for triage since 2026-12-23 -->
+**Rule:** Decomposition and triage agents get up to 50 open issues (configurable; for a triage per tracker) as files, so they know about work in flight. A decomposition gives up to a quarter of these slots to issues closed in the last 30 days, marked as closed. A triage also gets the 200 most recently updated closed issues per tracker, with an index of one line each: it reads the index and opens only what fits. A closed issue is a lead, so it checks that the fix is in the code and in the version that was running.
+**Why:** Without knowledge of sibling work, parallel agents make conflicting changes, especially within epics. Closed issues show a decomposition what is done, and a triage whether a problem was reported or fixed before, also where commits name no issues. The cap prevents context overload; the index does that for a triage.
+**Accepting:** older closed issues are missing; authors the closed listing does not show to be on the repository count as unverified there.
+**Not:** no cross-issue context; epic siblings only; for a decomposition, closed issues without a time limit.
 **Revisit when:** agents still make conflicting changes.
 
 ### Implementation runs get their linked issues as optional context
