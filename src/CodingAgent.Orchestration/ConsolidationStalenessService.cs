@@ -84,6 +84,7 @@ public class ConsolidationStalenessService
 
             count += result.Items.Count(r =>
                 r.RunType != PipelineRunType.Consolidation &&
+                r.BrainUpdatesPushed &&
                 !string.IsNullOrEmpty(r.BrainInboxFile) &&
                 r.BrainProviderConfigId == brainProviderId);
 
