@@ -81,8 +81,13 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
         => ListOpenIssuesAsync(page, pageSize, labels: null, ct);
 
     /// <inheritdoc />
-    public async Task<PagedResult<IssueSummary>> ListClosedIssuesAsync(
+    public Task<PagedResult<IssueSummary>> ListClosedIssuesAsync(
         int page, int pageSize, IReadOnlyList<string>? labels, DateTime? since, CancellationToken ct)
+        => ListClosedIssuesAsync(page, pageSize, labels, since, lookUpAuthors: true, ct);
+
+    /// <inheritdoc />
+    public async Task<PagedResult<IssueSummary>> ListClosedIssuesAsync(
+        int page, int pageSize, IReadOnlyList<string>? labels, DateTime? since, bool lookUpAuthors, CancellationToken ct)
     {
         SharedPrOperations.ValidatePaginationArgs(page, pageSize);
 
@@ -92,10 +97,12 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
             State = IssueState.closed,
             PerPage = pageSize,
             Labels = labels is { Count: > 0 } ? string.Join(",", labels) : null,
-            UpdatedAfter = since?.ToUniversalTime()
+            UpdatedAfter = since?.ToUniversalTime(),
+            OrderBy = "updated_at",
+            Sort = "desc"
         };
 
-        return await EnumerateIssuesAsync(client, query, page, pageSize, ct);
+        return await EnumerateIssuesAsync(client, query, page, pageSize, ct, lookUpAuthors);
     }
 
     /// <inheritdoc />
@@ -333,6 +340,23 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
     }
 
     /// <inheritdoc />
+    public async Task<bool> OwnsIssueUrlAsync(string issueUrl, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(issueUrl);
+
+        // A URL on another host is never this tracker's, so no API call is made for it.
+        var instance = ApiUrl.Trim().TrimEnd('/') + "/";
+        if (!issueUrl.StartsWith(instance, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        // The connection holds only the numeric project ID; ValidateAsync loads and keeps the namespace path.
+        if (PathWithNamespace is null)
+            await ValidateAsync(ct);
+
+        return issueUrl.StartsWith($"{instance}{PathWithNamespace}/-/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<string>> ListRepositoryLabelsAsync(CancellationToken ct)
     {
         var projectLabels = await ExecuteWithResilienceAsync(
@@ -388,7 +412,7 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
     /// to determine HasMore without relying on page metadata (which NGitLab doesn't expose).
     /// </summary>
     private async Task<PagedResult<IssueSummary>> EnumerateIssuesAsync(
-        IGitLabClient client, IssueQuery query, int page, int pageSize, CancellationToken ct)
+        IGitLabClient client, IssueQuery query, int page, int pageSize, CancellationToken ct, bool lookUpAuthors = true)
     {
         var allItems = new List<Issue>();
         var skipCount = (page - 1) * pageSize;
@@ -407,7 +431,7 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
         }
 
         var hasMore = allItems.Count > pageSize;
-        var verifier = new AuthorVerifier(this);
+        var verifier = new AuthorVerifier(this, lookUpAuthors);
         var items = new List<IssueSummary>();
         foreach (var issue in allItems.Take(pageSize))
             items.Add(MapToIssueSummary(issue, await verifier.VerifyAsync(issue.Author?.Id, ct)));
@@ -474,6 +498,8 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
             Labels = issue.Labels?.ToList().AsReadOnly()
                 ?? (IReadOnlyList<string>)Array.Empty<string>(),
             CreatedAt = issue.CreatedAt.ToUniversalTime(),
+            // NGitLab's ClosedAt is not nullable: an answer without the field reads as the default. It has no close reason.
+            ClosedAt = issue.ClosedAt == default ? null : issue.ClosedAt.ToUniversalTime(),
             Url = issue.WebUrl,
             IsAuthorVerified = isAuthorVerified
         };

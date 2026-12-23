@@ -47,6 +47,34 @@ public class IssueDependencyRoutingTests
     }
 
     [Fact]
+    public async Task Create_GitLabTrackerWithNumericProjectId_MakesAProviderWithoutPrefix()
+    {
+        var gl = new ProviderConfig
+        {
+            Id = "gl",
+            Kind = ProviderKind.Issue,
+            ProviderType = "GitLab",
+            DisplayName = "gl",
+            Settings = new()
+            {
+                [ProviderSettingKeys.ApiUrl] = ProviderSettingKeys.DefaultGitLabApiUrl,
+                [ProviderSettingKeys.AccessToken] = "token",
+                [ProviderSettingKeys.ProjectId] = "42",
+            },
+        };
+        var provider = new Mock<IIssueProvider>();
+        var factory = new Mock<IProviderFactory>();
+        factory.Setup(f => f.CreateIssueProvider(gl)).Returns(provider.Object);
+
+        await using var routing = IssueDependencyRouting.Create([gl], factory.Object);
+        var context = routing.For(new Mock<IIssueProvider>().Object, "x");
+
+        context.AllProviders.Keys.Should().Equal("gl");
+        context.AllProviders["gl"].Should().BeSameAs(provider.Object);
+        context.ProviderUrlPrefixes.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Create_WhenAProviderCannotBeCreated_SkipsIt()
     {
         var gh = GitHubConfig("gh");

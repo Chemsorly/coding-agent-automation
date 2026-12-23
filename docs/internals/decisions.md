@@ -38,6 +38,7 @@ The rules a plausible change could break. Details are in the linked entries.
 - Durable agent output gets an adversarial review step with its own switch. ([Adversarial review](#adversarial-review-is-a-default-pattern-for-all-durable-agent-outputs))
 - Only CRITICAL findings trigger another review round; non-compliant acceptance criteria count as CRITICAL. ([Review iteration](#code-review-iteration-critical-only-triggers-re-review-warnings-get-one-fix-pass), [Acceptance criteria](#noncompliant-acceptance-criteria-as-critical-hard-contract-retry-budget-bounds-cost))
 - Dispatch follows one global order of task types, by default Triage, Review, Decomposition, Implementation, Consolidation; no urgency crosses a type. ([Dispatch priority](#dispatch-priority-one-configurable-order-by-task-type))
+- Work the loop queued never starts once its queue label is gone, whether or not the queue sweep runs. ([Queue label](#queued-work-starts-only-while-its-queue-label-is-there))
 - A work item stores identity and its pinned route; all other config is resolved at assignment, and a failed enrichment returns 503. ([Configuration](#configuration-is-resolved-when-an-agent-claims-the-work-not-when-it-is-queued))
 - `AgentTimeout` is the only agent time limit; chat pods have their own. ([Timeouts](#agenttimeout-is-the-only-agent-time-limit))
 - An agent pod exits 0 exactly when its run's outcome is recorded and never reports SIGTERM; pod retries belong to the Kubernetes Job. ([Agent Jobs](#agent-jobs-kubernetes-retries-pods-the-agent-records-outcomes))
@@ -98,6 +99,13 @@ The rules a plausible change could break. Details are in the linked entries.
 **Why:** The 23 original migrations (~11,800 lines) were squashed. With the reused ID, a database that applied every original migration and a build from before the squash both see the history they expect, so nothing rewrites `__EFMigrationsHistory` and rolling back stays safe.
 **Not:** a new baseline ID plus a startup step that rewrites the migration history (an older build would then re-run its first migration).
 **Revisit when:** squashing again: reuse the newest migration's ID the same way.
+
+### The API applies pending migrations when it starts
+<!-- 2026-12-22 -->
+**Rule:** The Pipeline API applies pending database migrations when it starts, before it serves requests. No setting turns this off.
+**Why:** No operator changes Helm values to run a migration. The former switch only made the API refuse to start, and nothing else could apply the migrations.
+**Not:** a setting that turns it off.
+**Revisit when:** migrations need a step of their own; a Kubernetes Job would then run them.
 
 ### Dispatch loop belongs in a leader-elected controller, not the stateless API
 <!-- 2026-09-12; includes the 2026-08-14 leader-gating decisions -->
@@ -252,12 +260,27 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** retry-after headers; dead-lettering after repeated 503s; an alert on the first 503.
 **Revisit when:** items wait several cycles during sustained cluster trouble; then shorten the interval or add backoff.
 
+### Queued work starts only while its queue label is there
+<!-- 2026-12-22 -->
+**Rule:** Right before work that the loop queued starts, the system checks that the label that queued it is still on the issue or pull request. If a person took it off, or the pull request is closed, the work leaves the queue: the run is recorded as cancelled, and no label is written. If the tracker can't be read, the work waits; it never starts unconfirmed and is never dropped on a guess. A broken tracker holds only its own work. Manual work is not checked, because it never needed the label.
+**Why:** Removing the label is how a person withdraws queued work. The queue sweep alone leaves a gap until its next cycle and can be switched off: 19 withdrawn items stayed queued that way, four of them for merged issues. The owner wants the check at the moment of the start, so nothing races with the sweep. `agent:cancelled` would keep conflict rework away from an issue the person only took off the queue.
+**Accepting:** one tracker request per start; a tracker outage holds its queued work until about a minute after it recovers; an issue that was closed with its label still on is left to the sweep.
+**Not:** starting unchecked when the tracker fails; checking every waiting item each cycle; relying on the sweep.
+**Revisit when:** trackers push label changes to the system.
+
 ### Configuration is resolved when an agent claims the work, not when it is queued
 <!-- 2026-08-29; 2026-08-31 -->
 **Rule:** A work item stores identity (issue, provider IDs, run, timeout and trace context) and its route, which is pinned at dispatch ([Agents are routed per task type](#agents-are-routed-per-task-type-stack-labels-pick-quality-gates-and-reviewers)). Steering, provider configs with fresh tokens, quality-gate and reviewer configs, MCP servers and pipeline settings are resolved when the agent fetches its assignment. If that enrichment fails, the API returns 503 and the agent retries; it never gets an assignment without configs.
 **Why:** Config can change between enqueue and start, and a snapshot silently ignores the change (seen in production: a steering update missed a run queued an hour earlier). An assignment without configs would run without quality gates or steering.
 **Not:** a snapshot at enqueue; a re-fetch on every poll.
 **Revisit when:** never for freshness; if assignment gets slow, add a short-lived server cache that keeps it.
+
+### A run's start is its dispatch, not its queueing
+<!-- 2026-12-22 -->
+**Rule:** A run starts when its agent starts: its start time is set when the queued item is dispatched, directly before the agent Job is created. An item that starts a second time counts from the second start.
+**Why:** The run exists from the moment the item is queued, so that the UI can show it. Its duration must tell how long the agent worked; items wait for hours when all agents are busy. This was lost twice by later changes, so tests cover it.
+**Not:** a second field for the queue time; the time of the agent's first message (a pod that never reports would have no start).
+**Revisit when:** someone needs the wait in the queue as a number of its own.
 
 ### Circuit breaker is an infrastructure safeguard, not a provider health check
 <!-- 2026-07-04 -->
@@ -381,8 +404,8 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** webhook delivery becomes reliable, or CI moves to a provider with guaranteed events.
 
 ### MaxRetries=3 is an arbitrary but well-performing default
-<!-- 2026-07-04 -->
-**Rule:** The defaults are 3 quality-gate retries (4 attempts) and 2 analysis retries (3 attempts). Keep them until evidence says otherwise.
+<!-- 2026-07-04; no-progress stop 2026-12-21 -->
+**Rule:** The defaults are 3 quality-gate retries (4 attempts) and 2 analysis retries (3 attempts). Keep them until evidence says otherwise. The loop ends earlier when the fix agent changed neither the commit nor a file in two fix rounds in a row; that limit is a constant, not a setting.
 **Why:** They are not calibrated, but they work well in practice; each retry costs tokens, and the same errors tend to repeat.
 **Not:** formal A/B tests at this scale; retry counts by error type.
 **Revisit when:** exhausted-retry draft PRs become a measurable problem (tune from data), or token cost matters (lower to 2).
@@ -607,10 +630,11 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** real conflicts between the two confuse agents.
 
 ### Open issue context: cross-issue awareness to prevent conflicting parallel changes
-<!-- 2026-07-04; recently closed issues for decomposition since 2026-07-10 -->
-**Rule:** Decomposition and triage agents get up to 50 issues (configurable; for a triage per tracker) as files, so they know about work in flight. For a decomposition, up to a quarter of them are issues closed in the last 30 days, marked as closed. A triage gets open issues only.
-**Why:** Without knowledge of sibling work, parallel agents make conflicting changes, especially within epics; recently closed issues show what is already done; the cap prevents context overload. **Accepting:** issues closed earlier are missing, and a triage sees no closed ones.
-**Not:** no cross-issue context; closed issues without a time limit; epic siblings only.
+<!-- 2026-07-04; recently closed issues for decomposition since 2026-07-10, closed issues for triage since 2026-12-23 -->
+**Rule:** Decomposition and triage agents get up to 50 open issues (configurable; for a triage per tracker) as files, so they know about work in flight. A decomposition gives up to a quarter of these slots to issues closed in the last 30 days, marked as closed. A triage also gets the 200 most recently updated closed issues per tracker, with an index of one line each: it reads the index and opens only what fits. A closed issue is a lead, so it checks that the fix is in the code and in the version that was running.
+**Why:** Without knowledge of sibling work, parallel agents make conflicting changes, especially within epics. Closed issues show a decomposition what is done, and a triage whether a problem was reported or fixed before, also where commits name no issues. The cap prevents context overload; the index does that for a triage.
+**Accepting:** older closed issues are missing; authors the closed listing does not show to be on the repository count as unverified there.
+**Not:** no cross-issue context; epic siblings only; for a decomposition, closed issues without a time limit.
 **Revisit when:** agents still make conflicting changes.
 
 ### Implementation runs get their linked issues as optional context

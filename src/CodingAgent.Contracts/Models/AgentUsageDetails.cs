@@ -113,4 +113,8 @@ public sealed record AgentRateLimitObservation
     /// <summary>When the window resets, when reported.</summary>
     [Key(4)]
     public DateTimeOffset? ResetsAt { get; init; }
+
+    /// <summary>When the agent read it from the stream; null from an agent image without this field.</summary>
+    [Key(5)]
+    public DateTimeOffset? ObservedAt { get; init; }
 }

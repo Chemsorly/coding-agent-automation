@@ -544,9 +544,9 @@ public partial class GitLabRepositoryProvider
                     //           author.Contains("bot", StringComparison.OrdinalIgnoreCase)
                     IsBot = SharedPrOperations.IsBotAuthor(author),
                     IsAuthor = SharedPrOperations.IsCommentAuthor(author, prAuthor),
-                    FilePath = null,
-                    Line = null,
-                    IsResolved = null,
+                    FilePath = note.Position?.NewPath ?? note.Position?.OldPath,
+                    Line = note.Position?.NewLine,
+                    IsResolved = note.Resolvable ? note.Resolved : null,
                     IsVerified = await verifier.IsVerifiedAsync(note.Author?.Id, ct)
                 });
             }

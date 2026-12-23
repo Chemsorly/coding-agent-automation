@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text.Json;
 using Octokit;
 using CodingAgent.Infrastructure.Git;
@@ -316,9 +317,8 @@ public partial class GitHubRepositoryProvider
                         var client = await GetClientAsync(ct);
                         // TODO: This GraphQL mutation is issued directly via client.Connection.Post, bypassing
                         // ExecuteWithResilienceAsync. Consequently: (1) github.api.requests is not emitted for
-                        // this call, and (2) github.rate_limit.remaining{resource=graphql} is never updated here
-                        // (isGraphQL=true is never passed anywhere in production). To fix, wrap GraphQL mutations
-                        // in ExecuteWithResilienceAsync with isGraphQL:true.
+                        // this call, and (2) github.rate_limit.remaining{resource=graphql} is never updated here.
+                        // To fix, wrap GraphQL mutations in ExecuteWithResilienceAsync with isGraphQL:true.
                         var graphqlBody = JsonSerializer.Serialize(new
                         {
                             query = "mutation($pullRequestId: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $pullRequestId}) { pullRequest { isDraft } } }",
@@ -356,9 +356,8 @@ public partial class GitHubRepositoryProvider
                         var client = await GetClientAsync(ct);
                         // TODO: This GraphQL mutation is issued directly via client.Connection.Post, bypassing
                         // ExecuteWithResilienceAsync. Consequently: (1) github.api.requests is not emitted for
-                        // this call, and (2) github.rate_limit.remaining{resource=graphql} is never updated here
-                        // (isGraphQL=true is never passed anywhere in production). To fix, wrap GraphQL mutations
-                        // in ExecuteWithResilienceAsync with isGraphQL:true.
+                        // this call, and (2) github.rate_limit.remaining{resource=graphql} is never updated here.
+                        // To fix, wrap GraphQL mutations in ExecuteWithResilienceAsync with isGraphQL:true.
                         var graphqlBody = JsonSerializer.Serialize(new
                         {
                             query = "mutation($pullRequestId: ID!) { convertPullRequestToDraft(input: {pullRequestId: $pullRequestId}) { pullRequest { isDraft } } }",
@@ -757,9 +756,14 @@ public partial class GitHubRepositoryProvider
                 new ApiOptions { PageSize = PipelineConstants.DefaultPageSize, PageCount = PipelineConstants.MaxPrCommentPages }),
             "ListPrComments.ReviewComments", ct);
 
+        var threads = reviewComments.Count > 0
+            ? await GetReviewThreadStatesAsync(prNumber, ct)
+            : new Dictionary<long, (int? Line, bool IsResolved)>();
+
         foreach (var c in reviewComments)
         {
             var author = c.User?.Login ?? "";
+            var known = threads.TryGetValue(c.Id, out var thread);
             results.Add(new Pipeline.Models.PrConversationComment
             {
                 Author = author,
@@ -768,8 +772,8 @@ public partial class GitHubRepositoryProvider
                 IsBot = c.User?.Type == AccountType.Bot || SharedPrOperations.IsBotAuthor(author),
                 IsAuthor = SharedPrOperations.IsCommentAuthor(author, prAuthor),
                 FilePath = c.Path,
-                Line = c.OriginalPosition,
-                IsResolved = null, // GitHub review comments don't have individual resolution status via Octokit
+                Line = known ? thread.Line : null,
+                IsResolved = known ? thread.IsResolved : null,
                 IsVerified = await IsVerifiedAuthorAsync(
                     c.AuthorAssociation.StringValue, c.User?.Type == AccountType.Bot, c.User?.Login, ct)
             });
@@ -802,6 +806,70 @@ public partial class GitHubRepositoryProvider
         }
 
         return SharedPrOperations.FinalizeConversationComments(results);
+    }
+
+    private const int MaxReviewThreadPages = 10;
+
+    private const string ReviewThreadsQuery =
+        "query($owner: String!, $repo: String!, $number: Int!, $cursor: String) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { reviewThreads(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } nodes { isResolved line diffSide comments(first: 100) { nodes { fullDatabaseId } } } } } } }";
+
+    /// <summary>
+    /// The current line and the resolved state of each inline review comment, by comment id. REST does not report the
+    /// resolved state, and Octokit does not expose the line. The line is null when the commented code changed since
+    /// or when the comment is on a removed line, which the branch no longer has. Empty when the query fails: a comment without a line is better than one with a wrong line.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<long, (int? Line, bool IsResolved)>> GetReviewThreadStatesAsync(int prNumber, CancellationToken ct)
+    {
+        try
+        {
+            var states = new Dictionary<long, (int? Line, bool IsResolved)>();
+            string? cursor = null;
+            var hasNextPage = true;
+            for (var page = 0; hasNextPage && page < MaxReviewThreadPages; page++)
+            {
+                var graphqlBody = JsonSerializer.Serialize(new
+                {
+                    query = ReviewThreadsQuery,
+                    variables = new { owner = Owner, repo = Repo, number = prNumber, cursor }
+                });
+                var response = await ExecuteWithResilienceAsync(
+                    client => client.Connection.Post<object>(
+                        DeriveGraphQlUri(), graphqlBody, "application/json", "application/json",
+                        cancellationToken: ct),
+                    "ListPrComments.ReviewThreads", ct, isGraphQL: true);
+                ThrowIfGraphQlErrors(response.HttpResponse.Body, "reviewThreads");
+                (hasNextPage, cursor) = AddReviewThreadPage((string)response.HttpResponse.Body, states);
+            }
+
+            return states;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            Log.Warning(ex, "Could not read the review threads of PR #{PrNumber}; inline comments are listed without line and resolved state", prNumber);
+            return new Dictionary<long, (int? Line, bool IsResolved)>();
+        }
+    }
+
+    /// <summary>Adds the comments of one answer to <paramref name="states"/> and returns where the next page starts.</summary>
+    private static (bool HasNextPage, string? EndCursor) AddReviewThreadPage(
+        string body, Dictionary<long, (int? Line, bool IsResolved)> states)
+    {
+        using var document = JsonDocument.Parse(body);
+        var reviewThreads = document.RootElement.GetProperty("data").GetProperty("repository")
+            .GetProperty("pullRequest").GetProperty("reviewThreads");
+
+        foreach (var thread in reviewThreads.GetProperty("nodes").EnumerateArray())
+        {
+            var line = thread.GetProperty("line");
+            var hasLine = line.ValueKind == JsonValueKind.Number && thread.GetProperty("diffSide").GetString() != "LEFT";
+            var state = (hasLine ? line.GetInt32() : (int?)null, thread.GetProperty("isResolved").GetBoolean());
+
+            foreach (var comment in thread.GetProperty("comments").GetProperty("nodes").EnumerateArray())
+                states[long.Parse(comment.GetProperty("fullDatabaseId").GetString()!, CultureInfo.InvariantCulture)] = state;
+        }
+
+        var pageInfo = reviewThreads.GetProperty("pageInfo");
+        return (pageInfo.GetProperty("hasNextPage").GetBoolean(), pageInfo.GetProperty("endCursor").GetString());
     }
 
     /// <inheritdoc />

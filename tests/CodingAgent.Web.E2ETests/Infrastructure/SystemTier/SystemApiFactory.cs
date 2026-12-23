@@ -61,14 +61,13 @@ public sealed class SystemApiFactory : WebApplicationFactory<ApiHostMarker>
         Environment.SetEnvironmentVariable("Database__Password", SystemContainers.PostgresPassword);
         Environment.SetEnvironmentVariable("Database__Name", SystemContainers.PostgresDatabase);
         Environment.SetEnvironmentVariable("Database__SslMode", "Disable");
-        Environment.SetEnvironmentVariable("Database__MigrateOnStartup", "true");
         Environment.SetEnvironmentVariable("Database__SkipStartupInit", "false");
 
         // ── Real Redis backplane ──────────────────────────────────────────────────
         Environment.SetEnvironmentVariable("SignalR__Redis__ConnectionString", _containers.RedisConnectionString);
 
         // ── Startup and auth ──────────────────────────────────────────────────────
-        Environment.SetEnvironmentVariable("READINESS_DRAIN_DELAY_SECONDS", "0");
+        E2ETestDefaults.DisableReadinessDrain();
         Environment.SetEnvironmentVariable("AGENT_API_KEY", E2EWebApplicationFactory.TestApiKey);
         Environment.SetEnvironmentVariable("UserToken__SigningKey", E2ETestDefaults.UserTokenSigningKey);
 
@@ -123,7 +122,6 @@ public sealed class SystemApiFactory : WebApplicationFactory<ApiHostMarker>
             // Clear all database and dispatch env vars so they don't bleed into the next host.
             E2ETestDefaults.ClearDatabaseEnvironment();
             Environment.SetEnvironmentVariable("SignalR__Redis__ConnectionString", null);
-            Environment.SetEnvironmentVariable("READINESS_DRAIN_DELAY_SECONDS", null);
         }
         base.Dispose(disposing);
     }
