@@ -13,9 +13,9 @@ namespace CodingAgent.Infrastructure.IntegrationTests.Migrations;
 /// tests cannot detect:
 ///
 /// 1. <b>PendingModelChangesWarning</b> — the compiled EF model diverges from the migration
-///    snapshot. This caused a production startup crash: the API runs with
-///    <c>MigrateOnStartup=false</c>, which calls <c>GetPendingMigrationsAsync</c> and
-///    additionally validates that the model and snapshot are in sync. Any divergence throws
+///    snapshot. This caused a production startup crash: the API calls
+///    <c>GetPendingMigrationsAsync</c> at startup and additionally validates that the model
+///    and snapshot are in sync. Any divergence throws
 ///    <c>InvalidOperationException: PendingModelChangesWarning</c> before the app serves
 ///    traffic. The EF InMemory provider bypasses migrations entirely, so this class of error
 ///    is invisible in the in-process E2E harness.

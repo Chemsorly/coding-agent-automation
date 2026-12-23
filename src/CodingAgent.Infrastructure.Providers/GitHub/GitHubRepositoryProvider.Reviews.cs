@@ -64,28 +64,14 @@ public partial class GitHubRepositoryProvider
             payload["commit_id"] = submission.CommitId;
         }
 
-        try
-        {
-            await ExecuteWithResilienceAsync(
-                async client =>
-                {
-                    var url = new Uri($"repos/{Owner}/{Repo}/pulls/{prNumber}/reviews", UriKind.Relative);
-                    await client.Connection.Post<object>(url, payload, "application/json", null); // NOSONAR S8949 — Octokit IConnection.Post has no CancellationToken overload
-                    return true;
-                },
-                "SubmitPullRequestReviewWithComments", ct);
-        }
-        catch (ApiValidationException ex)
-        {
-            // On HTTP 422, retry once without any comments (body-only fallback).
-            // GitHub's 422 response doesn't reliably identify which comment failed.
-            Log.Warning(ex,
-                "GitHub returned 422 when submitting review with {CommentCount} inline comments on PR #{PrNumber}. " +
-                "Retrying with body-only fallback.",
-                submission.Comments.Count, prNumber);
-
-            await SubmitPullRequestReviewAsync(prNumber, submission.Body, submission.Type, ct);
-        }
+        await ExecuteWithResilienceAsync(
+            async client =>
+            {
+                var url = new Uri($"repos/{Owner}/{Repo}/pulls/{prNumber}/reviews", UriKind.Relative);
+                await client.Connection.Post<object>(url, payload, "application/json", null); // NOSONAR S8949 — Octokit IConnection.Post has no CancellationToken overload
+                return true;
+            },
+            "SubmitPullRequestReviewWithComments", ct);
     }
 
     /// <inheritdoc />
