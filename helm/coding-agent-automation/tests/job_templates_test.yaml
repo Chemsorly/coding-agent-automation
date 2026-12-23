@@ -2,7 +2,7 @@
 # Run with: helm unittest helm/coding-agent-automation
 #
 # Covers:
-#   1. The job-templates ConfigMap renders maxConcurrent (0 when not set).
+#   1. The job-templates ConfigMap renders maxConcurrent (0 when not set) and a template's affinity.
 #   2. WorkDistribution__MaxConcurrentAgents reaches the API container ("0" by default).
 #   3. The API and Job Controller pod templates carry checksum/job-templates, which changes with the job templates,
 #      so a change to maxConcurrent restarts the pods (the store is read once at startup).
@@ -51,6 +51,41 @@ tests:
       - matchRegex:
           path: data["job-templates.yaml"]
           pattern: "maxConcurrent: 4"
+
+  - it: renders no affinity for a template without one, so the agent pods keep their default rule
+    template: templates/web-job-templates-configmap.yaml
+    set:
+      jobTemplates:
+        - labels: "kiro,dotnet"
+          image: "agent:test"
+          providerType: "kiro"
+          affinity: {}
+    asserts:
+      - notMatchRegex:
+          path: data["job-templates.yaml"]
+          pattern: "affinity"
+
+  - it: renders the template's affinity and keeps label values quoted
+    template: templates/web-job-templates-configmap.yaml
+    set:
+      jobTemplates:
+        - labels: "kiro,dotnet"
+          image: "agent:test"
+          providerType: "kiro"
+          affinity:
+            podAntiAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      caa/agent-pod: "true"
+    asserts:
+      - matchRegex:
+          path: data["job-templates.yaml"]
+          pattern: "(?m)^  affinity:\n    podAntiAffinity:\n      requiredDuringSchedulingIgnoredDuringExecution:\n"
+      - matchRegex:
+          path: data["job-templates.yaml"]
+          pattern: "caa/agent-pod: \"true\""
 
   # ── 2. Helm global agent limit ───────────────────────────────────────────
 
