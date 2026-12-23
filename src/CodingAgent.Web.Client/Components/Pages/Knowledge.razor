@@ -98,7 +98,7 @@
 
         @if (Access.HasGlobalRead && SelectedReview is { } _review && _review.BrainConsolidationOutcome is { } _brain)
         {
-            <div class="cockpit-card cockpit-card-pad" data-testid="last-brain-review">
+            <div class="cockpit-card cockpit-card-pad" data-testid="last-brain-review" style="overflow-wrap: anywhere;">
                 <h2 style="margin: 0 0 8px; font-size: 15px; font-weight: 700;">Last brain review</h2>
                 <div data-testid="last-brain-review-brain" class="monitoring-muted">@BrainText(_selectedBrainId)</div>
                 <div style="font-size:13.5px; margin-bottom:6px;">
@@ -274,9 +274,10 @@
         _inboxPushed = selected.Count(r => r.BrainUpdatesPushed && !string.IsNullOrEmpty(r.BrainInboxFile));
         _inboxFailed = selected.Count(r => r.BrainPushFailed == true);
 
-        // "Does the brain help?": with skills = BrainSkillsBytes > 0.
+        // "Does the brain help?": with skills = BrainSkillsBytes > 0. A run without a skills result (it died before the
+        // brain was loaded, or it is older than the field) says nothing about the brain and is in neither group.
         var withSkills = selected.Where(r => r.BrainSkillsBytes > 0).ToList();
-        var withoutSkills = selected.Where(r => !(r.BrainSkillsBytes > 0)).ToList();
+        var withoutSkills = selected.Where(r => r.BrainSkillsResult is not null && !(r.BrainSkillsBytes > 0)).ToList();
         _withSkillsRuns = withSkills.Count;
         _withoutSkillsRuns = withoutSkills.Count;
         _withSkillsSuccess = RunOutcomeDisplay.SuccessRate(withSkills) ?? 0;

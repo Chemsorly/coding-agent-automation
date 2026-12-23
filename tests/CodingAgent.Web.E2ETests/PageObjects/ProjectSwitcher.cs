@@ -97,8 +97,8 @@ public sealed class ProjectSwitcher
         await Select.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = DefaultTimeout });
         await _page.WaitForInteractiveAsync("select[aria-label='Project scope']", DefaultTimeout);
         await Select.SelectOptionAsync(new SelectOptionValue { Value = projectId });
-        // Brief wait for Blazor to process the @onchange event and trigger OnProjectChanged.
-        await _page.WaitForTimeoutAsync(500);
+        // The change re-queries the page's data for the new scope.
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>
@@ -109,7 +109,7 @@ public sealed class ProjectSwitcher
         await Select.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = DefaultTimeout });
         await _page.WaitForInteractiveAsync("select[aria-label='Project scope']", DefaultTimeout);
         await Select.SelectOptionAsync(new SelectOptionValue { Label = projectName });
-        await _page.WaitForTimeoutAsync(500);
+        await _page.WaitForSettledAsync();
     }
 
     // ── localStorage helpers ──────────────────────────────────────────────

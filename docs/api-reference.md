@@ -134,7 +134,7 @@ Start a `Pending` work item on a Kubernetes Job. The Scheduler's dispatch loop c
 
 | Status | Description |
 |--------|-------------|
-| 200 | `{ "dispatched": true, "reason": "none" }`, or `{ "dispatched": false, "reason", "holdText", "templateKey", "credential" }`: the item waits (stays `Pending`) and carries the reason as its hold, shown on the Work page. The API first resolves the item's route and pins it. Reasons: `no_route` (no row resolves, or the stored request cannot be read), `profile_unavailable`, `no_tool`, `no_template` (the profile's job template is not in the Helm values), `credential_paused` (the route's credential is paused), `concurrency_limit` (the job template is at its limit), `global_concurrency_limit` (the limit for all agents is reached; the Scheduler ends its cycle), `pvc_unavailable` (no Kiro credential PVC is free) and `not_pending`. `templateKey` and `credential` are what the item resolved to: the Scheduler skips the rest of the cycle's items of that template (`concurrency_limit`, `pvc_unavailable`) or credential (`credential_paused`); the routing waits stop nothing else. A wait that only an operator ends (`credential_paused`, `no_route`, `profile_unavailable`, `no_tool`, `no_template`) puts the item behind the other queued work |
+| 200 | `{ "dispatched": true, "reason": "none" }`, or `{ "dispatched": false, "reason", "holdText", "templateKey", "credential" }`: the item waits (stays `Pending`) and carries the reason as its hold, shown on the Work page. The API first resolves the item's route and pins it. Reasons: `no_route` (no row resolves, or the stored request cannot be read), `profile_unavailable`, `no_tool`, `no_template` (the profile's job template is not in the Helm values), `credential_paused` (the route's credential is paused), `concurrency_limit` (the job template is at its limit), `global_concurrency_limit` (the limit for all agents is reached; the Scheduler ends its cycle), `pvc_unavailable` (no Kiro credential PVC is free), `tracker_unavailable` (the tracker cannot be read, so the label that queued the item is not confirmed) and `not_pending`. `queue_label_removed` is not a wait: the label that queued the item is gone, or its pull request is closed, so the item was cancelled and left the queue. `templateKey` and `credential` are what the item resolved to: the Scheduler skips the rest of the cycle's items of that template (`concurrency_limit`, `pvc_unavailable`) or credential (`credential_paused`); the routing waits, `tracker_unavailable` and `queue_label_removed` stop nothing else. A wait that only an operator ends (`credential_paused`, `no_route`, `profile_unavailable`, `no_tool`, `no_template`) puts the item behind the other queued work; `tracker_unavailable` does too until the tracker may be asked again (a minute after the failed read) |
 | 404 | Work item not found |
 | 503 | Advisory lock timeout, running agents could not be counted (the Kubernetes Jobs could not be listed; dispatch attempt reason `agent_count_unavailable`), or Kubernetes Job creation failed. The item stays `Pending` and is retried next cycle |
 
@@ -194,7 +194,7 @@ Report a status transition for a work item. Agents call this to indicate progres
 | `AgentError` | Agent reported an error during execution |
 | `TokenRefreshFailure` | Token refresh failed, lost API access |
 | `ExitCodeFailure` | Agent process exited with non-zero code |
-| `QualityGateExhausted` | All quality gate retries exhausted — run finalized as a draft PR |
+| `QualityGateExhausted` | Quality gates still failed when the retries ended (all used, or the fix agent changed nothing twice in a row) — run finalized as a draft PR |
 | `GateRejected` | The analysis gate rejected the issue (needs refinement or won't do). Not an agent error |
 | `ProviderUnavailable` | The agent's credential could not be used (quota used up or login rejected). The work is queued again as a new work item. Not an issue failure |
 
@@ -476,7 +476,7 @@ curl -X POST \
 |-----------|---------|
 | No file uploaded | `"No file uploaded"` |
 | Invalid JSON | `"Invalid JSON: {details}"` |
-| Null/empty bundle | `"Empty or invalid bundle"` |
+| Not a configuration export: `providerConfigs`, `projects` or `jobTemplates` is missing (every export contains them, also when they are empty) | `"This file is not a configuration export. Nothing was changed."` |
 | Settings out of range or unreadable | `"Invalid settings: {details}"` (the whole bundle is rejected; nothing is imported) |
 | Agent routing unreadable or invalid | `"Invalid agent routing: {details}"` (the whole bundle is rejected; nothing is imported) |
 | Agent capacity invalid | `"Invalid agent capacity: {details}"` (nothing is imported) |
@@ -608,7 +608,7 @@ These return slim views of the configuration for pages outside Settings. They ne
 | `GET /api/ui/projects` | The projects the user can read, as `{ id, name, enabled }`, by name. A global reader gets all of them; a project-scoped user gets only its own. |
 | `GET /api/ui/projects/{projectId}/templates` | The project's job templates as `{ id, name, enabled }`. `404` when the user cannot read the project or it does not exist. |
 | `GET /api/ui/pipeline-settings` | `{ maxRetries, triageRetentionDays }`: global values, without project overrides. |
-| `GET /api/ui/pipelines` | The Pipelines page: `{ projects, templates, issueProviders, repoProviders, pipelineProviders, qualityGateConfigs, reviewerConfigs, agentProfiles, routes, maxRetries }`. Only the readable projects' templates (a template without a project only for global readers); projects carry only their id, name, enabled flag and template ids; providers and agent profiles come with secrets masked. A project-scoped user gets only the providers their templates use, and empty quality gate and reviewer lists. `agentProfiles` is filled for a global `admin` only. `routes` maps each template ID to its resolved route per task type, as `{ taskType, profileName, tool, model, effort, source, jobTemplateKey, problem, credentialPausedText }`; `credentialPausedText` is the pause text when the route's credential is paused; `source` is `Repository`, `GlobalTaskRow` or `GlobalDefault`. A route that does not resolve has only `problem`, the refusal text a work item would get. |
+| `GET /api/ui/pipelines` | The Pipelines page: `{ projects, templates, issueProviders, repoProviders, pipelineProviders, qualityGateConfigs, reviewerConfigs, agentProfiles, routes, maxRetries }`. Only the readable projects' templates (a template without a project only for global readers); projects carry only their id, name, enabled flag and template ids; templates, providers and agent profiles come with secrets masked. A template of a project the user does not administer also comes without its steering and with `****` as the command of each setup step. A project-scoped user gets only the providers their templates use, and empty quality gate and reviewer lists. `agentProfiles` is filled for a global `admin` only. `routes` maps each template ID to its resolved route per task type, as `{ taskType, profileName, tool, model, effort, source, jobTemplateKey, problem, credentialPausedText }`; `credentialPausedText` is the pause text when the route's credential is paused; `source` is `Repository`, `GlobalTaskRow` or `GlobalDefault`. A route that does not resolve has only `problem`, the refusal text a work item would get. |
 
 ### Runs and work items (any role)
 
@@ -622,7 +622,7 @@ The run detail is checked against the run's own project. A run the user cannot r
 |---|---|
 | `GET /api/ui/runs` | Run history, newest first. The runs come without `outputTail` and `podLogTail` (the last lines of the agent output and of the pod log); `GET /api/ui/runs/{runId}` returns them. It has the same query parameters as `GET /api/pipeline-runs`: `page`, `pageSize`, `feedbackOnly`, `includeActive`, `finalStep`, `projectId`, `since`, `runType` and `outcomes`. `page` starts at 1 and `pageSize` is 1 to 1000; a value out of bounds is `400` with the reason, never a clamped page. `outcomes` may repeat (`outcomes=NeedsRefinement&outcomes=WontDo`) and returns runs whose stored outcome is one of them. Runs that finished before outcomes were stored were backfilled from their final step and their pull request, so they can only be `Succeeded`, `PrCreated`, `Failed`, `Cancelled` or `ConflictRestart`: a completed or merged run with a pull request is `PrCreated`, one without is `Succeeded`, a failed run is `Failed`, a cancelled or closed-PR run is `Cancelled`, and a conflicted run is `ConflictRestart`. The finer distinctions were never stored and cannot be recovered: a retry-exhausted draft PR, a timeout and a requeued run are all `Failed`, and a historical not-ready or won't-do run keeps the outcome of its final step (`Succeeded`) rather than `NeedsRefinement` or `WontDo`. |
 | `GET /api/ui/runs/{runId}` | `{ run, agent }`: the run, and the agent it ran with as `{ profileName, model, effort }`. A run recorded before agent routing has only its `model`. |
-| `POST /api/ui/runs/closed-issues` | From `{ runIds }` (at most 100, else `400`), the IDs of the runs whose issue is closed in its issue provider. A run that does not exist or that the user cannot read is left out, and an issue counts as open when its provider fails. |
+| `POST /api/ui/runs/closed-issues` | From `{ runIds }` (at most 100, else `400`), the IDs of the runs that need nobody any more: their issue is closed in its issue provider, or it has a queued or running work item of the same kind. A run that does not exist or that the user cannot read is left out, and an issue counts as open when its provider fails. |
 | `GET /api/ui/work-items/pending?maxResults=&projectId=&taskType=` | The queue, in dispatch order. `taskType` (for example `Consolidation`) keeps only the items of that type. |
 | `GET /api/ui/work-items/active?olderThanSeconds=&projectId=` | Dispatched and running work items. |
 
@@ -776,6 +776,7 @@ Secrets never leave the API here, not even for an admin:
 - The URL of a global notification destination is never returned, not even as ****: the page shows its name, type, host and events.
 - These values come back as `****`:
   - project secrets;
+  - repository secrets of a template;
   - every notification destination URL of a project;
   - every MCP server env value and header (in projects and agent profiles);
   - provider secrets;
@@ -893,7 +894,7 @@ Kubernetes readiness probe. Returns 200 if ready to accept traffic, 503 during g
 | GET | `/api/ui/pipeline-settings` | User token | Global settings pages outside Settings show |
 | GET | `/api/ui/pipelines` | User token | The Pipelines page: readable projects' templates and the configuration the template table shows (secrets masked) |
 | GET | `/api/ui/runs`, `/api/ui/runs/{runId}` | User token | Run history and run detail (per project) |
-| POST | `/api/ui/runs/closed-issues` | User token | Which of the given runs have a closed issue |
+| POST | `/api/ui/runs/closed-issues` | User token | Which of the given runs have an issue that is closed or worked on again |
 | GET | `/api/ui/work-items/pending`, `/api/ui/work-items/active` | User token | Queue and in-flight work items (per project) |
 | POST, PUT | `/api/ui/work-items/{id}/cancel`, `/api/ui/work-items/{id}/priority` | User token, operator of the item's project | Cancel a run or queued item; set queue priority |
 | POST | `/api/ui/runs/{runId}/redispatch` | User token, operator of the run's project | Queue a failed run's issue again |

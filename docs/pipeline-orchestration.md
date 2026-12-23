@@ -36,6 +36,14 @@ When multiple WorkItems are pending and an agent becomes available, the Schedule
 
 Items that wait for something only an operator ends (a paused credential, a missing route, profile or job template, or a job template without a known tool; see [Agent Routing — Resolution Order](agent-routing.md#resolution-order)) sort behind all other pending items, so they never fill the dispatch window. A task type's tier is its position in the setting; it does not follow the `WorkItemTaskType` enum values (`Implementation=0, Review=1, Decomposition=2, Consolidation=3, Triage=4`). Within a tier, items with a higher `PriorityWeight` go first (manual dispatches get 100, closed-loop dispatches 0, and operators can change it on the Work page), then the oldest enqueue time.
 
+**Queue label check:** Right before the API creates the Job of an item the loop queued, when its route, the agent limits and the Kiro credential PVC allow the start, `QueueLabelGuard` reads the issue (a review: the pull request) and looks for the label that queued it: `agent:next`, `agent:epic`, `agent:epic-approved` or `agent:triage`.
+
+- Label there, or `agent:in-progress` (left over when a requeue could not swap it back): the item starts.
+- Label gone, or the pull request no longer open: the item is cancelled and its run goes to the history as cancelled with the reason. No label is written and no notification is sent. The next item can start in the same dispatch cycle.
+- Tracker not readable (error, rate limit, no answer within 5 seconds): the item stays Pending and says so on the Work page. The API asks that tracker again after a minute; until then its other items wait without a request behind the other queued work, so they never fill the dispatch window, and the work of other trackers starts. After the minute they are back in their turn. When the tracker answers that the issue does not exist, only that item waits, and it is tried again after 10 minutes.
+
+Manual and consolidation work is not checked. The queue sweep (`queueSweepEnabled`) removes such items earlier, once per loop cycle; the check also holds when the sweep is off.
+
 > **Note:** Consolidation `WorkItem` rows carry `PipelineRunType.Consolidation`. The Consolidation page lists them through `IUiRunClient.GetRunHistoryAsync` (the `/api/ui` run history) with `RunType = PipelineRunType.Consolidation`.
 
 A single ID flows end-to-end:
@@ -160,7 +168,7 @@ The workspace baseline's build and tests run next to the analysis (`AnalyzingCod
 | **GeneratingCode** | Agent implements the changes. Also used during quality gate retries |
 | **CheckingDroppedIdentifiers** | Post-codegen verification that identifiers present in force-resolved conflict files were re-applied during code generation. Non-blocking — always continues regardless of outcome. |
 | **ReviewingCode** | Multi-agent code review: each review agent writes findings, then a fix agent addresses `[CRITICAL]` items. The acceptance criteria check runs next to the review agents when the provider supports parallel runs, and after them otherwise. After all review iterations complete, an AI-generated change summary and verdict (approve/request-changes) is produced. PR review runs post it with their findings; implementation runs keep it on the run only, and their PR body shows the acceptance-criteria table. If the last iteration's fix was for a non-compliant acceptance criterion, the check runs once more after it. After the quality gates passed, one more iteration reviews only the changes that the gate fixes and the cleanup made (see PreparingForPullRequest). |
-| **RunningQualityGates** | Build, tests, and external CI checks run. Fixes made here are reviewed once before the PR, together with the cleanup's changes (see PreparingForPullRequest). Fixes made after that review, or after failed post-PR CI, are not reviewed again. When a fix round ran, the PR body says so under the acceptance-criteria table. |
+| **RunningQualityGates** | Build, tests, and external CI checks run. Fixes made here are reviewed once before the PR, together with the cleanup's changes (see PreparingForPullRequest). Fixes made after that review, or after failed post-PR CI, are not reviewed again. When the PR body is written, a note under the acceptance-criteria table names how many fix attempts no review covered. |
 | **PreparingForPullRequest** | Agent cleans up the working directory (removes debug artifacts, unused code, formatting). Quality gates run one final time if the cleanup changed the commit or the working tree, or if that cannot be determined. Otherwise the earlier passing result stands. Then, if the code changed since the code review, one review iteration with the same reviewers covers only those changes, and its acceptance criteria check replaces the earlier one; if it changes code, the quality gates run once more. |
 | **FinalizingPullRequest** | PR created (normal or draft). Blacklisted file detection happens here. For a normal PR the agent then writes a structured PR description (non-fatal on failure) and the PR is marked ready for review last |
 | **ReflectingOnRun** | Agent proposes lessons from the run: at most 5 lines in `.agent/brain-candidates.md` (if a brain repo is configured and not read-only). It does not edit `.brain/`. After reflection and the brain sync, every non-draft run collects feedback in a separate agent call (standalone feedback prompt, `FeedbackTimeoutSeconds`, default 60 s), with or without a brain repo |
@@ -231,13 +239,15 @@ External CI is only evaluated after local gates (compilation, tests) pass. If an
 
 Before a fix round starts for a completed but failed External CI run (local gates passed and a pipeline provider is configured), the pipeline re-runs CI once on the unchanged code using the same empty-commit re-push. A retry loop allows at most 2 such CI re-runs. If the re-run passes, no fix round runs and the retry budget is not consumed. If it fails again, the fix agent runs with a prompt that starts with `CI failed again on a re-run of unchanged code, so the failure is real.` CI timeouts, status-read errors, refused workflow pushes, and infrastructure failures are not re-run this way.
 
+**No-progress stop:** The pipeline compares the commit and the changed files before and after every fix-agent call. After a round that changed nothing the gates still run again, because that also re-runs a flaky check. When a second round in a row changes nothing, the retries stop before the gates run again, and the run ends as if all retries were used: draft PR, failure feedback, `FailureCategory = QualityGateExhausted`. A round that only waited for the model provider or got an empty answer, and a CI re-run on unchanged code, neither count nor reset the count. Each retry loop (before the PR, final gates, post-PR CI) counts on its own.
+
 **Post-PR CI:** When external CI is configured, the pipeline waits after `FinalizingPullRequest` for CI on the PR's head commit: runs that already ran on that commit count, and after a short grace period (`ExternalCiPollInterval`) runs that marking the PR ready triggers are waited for too. A result from an older commit never counts. If they fail, the retry loop runs again: a passing retry ends the run Completed; when the retries run out, the PR is finalized as a draft and the run ends Failed with `FailureCategory = QualityGateExhausted`.
 
 **Conflict-restart short-circuit:** Before each empty-commit re-trigger push (and before the final exhaustion failure), `PollCiWithNotStartedRetryAsync` checks the PR's mergeability via `IsPullRequestBehindBaseAsync`. If the PR branch is `Conflicted` (dirty) with main, GitHub holds all required CI checks in "Expected — Waiting for status to be reported" state and will not schedule them regardless of how many commits are pushed. When a conflict is detected, the pipeline returns `ConflictRestart` status immediately without pushing any empty commit, without entering the retry loop, and without creating a draft PR. `run.FinalLabel = agent:next` is set, causing the issue to be automatically re-labelled `agent:next` and re-dispatched. When the conflict is found after the PR was marked ready, the re-dispatched run enters `RunMode.Rework`, rebases (main wins), and re-enters the full pipeline. When it is found by the CI poll before that, the PR is still the early draft: the re-dispatched run closes it and starts again on a fresh branch from the base branch. This avoids exhausting the 15-attempt retry budget (150+ minutes) on a branch that GitHub will never build.
 
 The retry prompt includes the full gate failure details and points the agent to diagnostic output files. Each retry attempt is a `--resume` call, so the agent has full conversation history.
 
-If all retries are exhausted, a **draft PR** is created with the failing code and the issue label is set to `agent:error`. The pipeline completes with `FailureCategory = QualityGateExhausted`. When external CI failed for an infrastructure reason, it completes with `FailureCategory = InfrastructureFailure` instead. The same applies when the fix agent's model provider is misconfigured, answers 10 consecutive rate-limit/overload responses, or returns 3 empty answers in a row (exit code 0, no tokens, no output); none of these costs a retry. A used-up quota or rejected credentials end the run Failed (`InfrastructureFailure`) without failure feedback and without a draft PR: the API pauses the credential and queues the work again (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). The same applies when any other agent call of the run (code review, acceptance-criteria check, cleanup) hits a used-up quota or rejected credentials before the PR is marked ready. A run that has already marked its PR ready finishes normally, with one exception: when CI on the ready PR fails and the fix agent then hits the limit, the PR goes back to a draft and the run ends Failed (`InfrastructureFailure`). `agent:error` is applied both when retries are exhausted (draft PR path) and when an unexpected exception escapes the pipeline's error boundary (e.g., unhandled infrastructure failure) — in both cases the issue requires human attention before the next run.
+If all retries are exhausted, or the fix agent changed nothing twice in a row, a **draft PR** is created with the failing code and the issue label is set to `agent:error`. The pipeline completes with `FailureCategory = QualityGateExhausted`. When external CI failed for an infrastructure reason, it completes with `FailureCategory = InfrastructureFailure` instead. The same applies when the fix agent's model provider is misconfigured, answers 10 consecutive rate-limit/overload responses, or returns 3 empty answers in a row (exit code 0, no tokens, no output); none of these costs a retry. A used-up quota or rejected credentials end the run Failed (`InfrastructureFailure`) without failure feedback and without a draft PR: the API pauses the credential and queues the work again (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). The same applies when any other agent call of the run (code review, acceptance-criteria check, cleanup) hits a used-up quota or rejected credentials before the PR is marked ready. A run that has already marked its PR ready finishes normally, with one exception: when CI on the ready PR fails and the fix agent then hits the limit, the PR goes back to a draft and the run ends Failed (`InfrastructureFailure`). `agent:error` is applied both when retries are exhausted (draft PR path) and when an unexpected exception escapes the pipeline's error boundary (e.g., unhandled infrastructure failure) — in both cases the issue requires human attention before the next run.
 
 ## Label Transitions
 
@@ -569,13 +579,26 @@ The review pipeline extracts linked issues from the PR to provide requirements c
 
 Linked issues are found at dispatch time by `FetchLinkedIssueContextsAsync` in `DispatchOrchestrationService`, which parses the PR title and description. `ExtractLinkedIssuesStep` (agent-side) parses nothing: it writes the pre-fetched issues to the workspace, or falls back to the PR title and description when there are none.
 
-#### Recognized Patterns (GitHub)
+#### Close Line of a Pipeline PR
+
+The issue tracker and the code repository of a template can be different repositories, and GitHub and GitLab resolve a bare `#N` in the repository of the PR. The pipeline therefore writes the close line from the issue's URL (`IRepositoryProvider.FormatCloseReference`):
+
+| Issue | Close line |
+|-------|------------|
+| In the code repository, or its URL is unknown | `Closes #N` |
+| GitHub code repository, issue in another repository on the same host | `Closes owner/repo#N` |
+| Anything else | `Closes <issue URL>` (on a foreign host this is only a link) |
+
+#### Recognized Patterns
 
 The patterns below apply at dispatch time, parsed by `FetchLinkedIssueContextsAsync` in `DispatchOrchestrationService`.
 
 - Closing keywords: `closes #N`, `fixes #N`, `resolves #N` (and all verb forms: `close`, `fixed`, `closed`, `resolve`, `resolved`) — recognized by `ParseAllClosingKeywords`, which also accepts `GH-N` after a closing keyword
-- `https://github.com/owner/repo/issues/N` — full GitHub issue URL (HTTP or HTTPS, optional `www.` prefix) — recognized by `ParseIssueUrls`; recognized at dispatch time by `FetchLinkedIssueContextsAsync`
-- Standalone `#N`, `owner/repo#N` and bare `GH-N` references are not recognized, to avoid false positives on markdown prose.
+- A closing keyword followed by a reference that names its repository — `owner/repo#N`, or an issue URL with `/issues/N`, `/-/issues/N` or `/-/work_items/N` — recognized by `ParseQualifiedClosingReferences`. It counts only when it points to the run's tracker: the loaded issue's URL has the same repository path and number, and for a URL the same host.
+- `https://github.com/owner/repo/issues/N` — full GitHub issue URL (HTTP or HTTPS, optional `www.` prefix) — recognized by `ParseIssueUrls`, with or without a keyword, whatever the repository
+- Standalone `#N` and bare `GH-N` references, and `owner/repo#N` without a closing keyword, are not recognized, to avoid false positives on markdown prose.
+
+Conflict rework (`IssueReworkService`) reads the same repository-naming forms from the PR description, in addition to the references the repository provider extracts.
 
 #### How Context is Provided
 
@@ -589,7 +612,7 @@ When no linked issue is found, the review proceeds normally using PR metadata (t
 
 #### Multiple Issues
 
-When multiple issue references are found, ALL are retrieved and written as separate files. The review agent infers which issue(s) are most relevant based on the PR title, description, and diff. At most 5 linked issues are fetched per dispatch (cap applied to the combined set of keyword + URL references).
+When multiple issue references are found, ALL are retrieved and written as separate files. The review agent infers which issue(s) are most relevant based on the PR title, description, and diff. At most 5 issues are linked per dispatch, from at most 15 looked-up numbers (both caps apply to the combined set of keyword, repository-naming and URL references); a number that links nothing, such as a reference to a foreign repository, does not count toward the 5. Closing references are fetched first and listed first: the first issue is the review's primary one.
 
 #### Implementation Runs
 
@@ -810,7 +833,7 @@ A `Triage` run investigates a problem report and reports a root cause analysis w
 
 ```
 Created → CloningRepository (executor + read-only project repositories) → RunningEnvironmentSetup → SyncingBrainRepoPreRun
-  → DownloadingOpenIssues (issue-context.md, triage-context.md, open issues of every project tracker; text by unverified authors is marked)
+  → DownloadingOpenIssues (issue-context.md, triage-context.md, open and recently closed issues of every project tracker; text by unverified authors is marked)
   → Investigating → ReviewingRca (when TriageReviewEnabled) → ReportingRca → Completed
 ```
 
@@ -830,4 +853,4 @@ Created → CloningRepository (executor + read-only project repositories) → Ru
 | Issues created in the app | `agent:done` |
 | Dismissed in the app | `agent:wont-do` |
 
-A triage run cannot create issues through the hub (`RequestCreateIssue`, `RequestCreateIssueForProvider`); it may list the open issues of every enabled tracker of its project.
+A triage run cannot create issues through the hub (`RequestCreateIssue`, `RequestCreateIssueForProvider`); it may list the open and closed issues of every enabled tracker of its project.

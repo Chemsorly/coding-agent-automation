@@ -191,7 +191,7 @@ public sealed class DispatchPendingWorkItemEndpointTests
     /// </summary>
     private DispatchWorkItemService CreateDispatchService(
         JobTemplateStore templateStore, IDistributedLockProvider? lockProvider = null) =>
-        new(CreateGate(lockProvider ?? CreateNoOpLockProvider(), templateStore));
+        new(CreateGate(lockProvider ?? CreateNoOpLockProvider(), templateStore), TestQueueLabelGuard.WithoutTrackers());
 
     private AgentStartGate CreateGate(IDistributedLockProvider lockProvider, JobTemplateStore? templateStore = null) =>
         new(lockProvider,
@@ -302,6 +302,92 @@ public sealed class DispatchPendingWorkItemEndpointTests
         // K8s Job created exactly once
         k8sMock.Verify(k => k.CreateJobAsync(It.IsAny<k8s.Models.V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+    // ── A run's start is its dispatch, not its queueing (issue #4883) ────────
+
+    /// <summary>A run service that holds the run of <paramref name="id"/>, queued 15 hours ago, and records the start of every stored copy.</summary>
+    private static (Mock<IOrchestratorRunService> Runs, List<DateTimeOffset> StoredStarts, DateTimeOffset QueuedAt) QueuedRun(Guid id)
+    {
+        var queuedAt = DateTimeOffset.UtcNow.AddHours(-15);
+        var run = PipelineRun.CreateImplementation(new PipelineRunCreationParams
+        {
+            RunId = id.ToString(),
+            IssueIdentifier = new IssueIdentifier("42"),
+            IssueTitle = "Queued",
+            IssueProviderConfigId = "prov-1",
+            RepoProviderConfigId = "repo-1",
+            InitiatedBy = "test",
+            RunType = PipelineRunType.Implementation,
+            StartedAt = queuedAt,
+        });
+        var stored = new List<DateTimeOffset>();
+        var runs = new Mock<IOrchestratorRunService>();
+        runs.Setup(r => r.GetRun(new RunId(id.ToString()))).Returns(run);
+        runs.Setup(r => r.ReplaceRun(It.IsAny<PipelineRun>())).Callback<PipelineRun>(r => stored.Add(r.StartedAtOffset));
+        return (runs, stored, queuedAt);
+    }
+
+    /// <summary>Dispatches item <paramref name="id"/> with one free PVC and a router that uses <paramref name="runs"/>.</summary>
+    private async Task<IResult> DispatchWithRunsAsync(
+        IDbContextFactory<PipelineDbContext> dbFactory, Guid id, JobTemplateStore templateStore, IOrchestratorRunService runs)
+    {
+        await AgentRoutingTestData.SeedRoutingAsync(dbFactory);
+        var router = TestDispatchRouter.Create(dbFactory, templateStore, runs: runs);
+        return await CreateDispatchService(templateStore).DispatchPendingWorkItemAsync(
+            id, dbFactory, CreateLifecycleService(pvcPool: ["pvc-0"]), router, CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task DispatchPendingWorkItem_ItemStarts_RunStartsNow_NotWhenItWasQueued()
+    {
+        var dbFactory = CreateDbFactory();
+        var entity = await SeedPendingItemAsync(dbFactory);
+        var (runs, storedStarts, _) = QueuedRun(entity.Id);
+
+        var result = await DispatchWithRunsAsync(dbFactory, entity.Id, CreateTemplateStore(), runs.Object);
+
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>>()
+            .Which.Value!.Dispatched.Should().BeTrue();
+        // Pinning the route stores the run too, still with the queued start: the last stored copy counts.
+        storedStarts.Should().NotBeEmpty();
+        storedStarts[^1].Should().BeCloseTo(DateTimeOffset.UtcNow, TimeSpan.FromMinutes(1));
+    }
+
+    [Fact]
+    public async Task DispatchPendingWorkItem_HeldByTheLimit_KeepsTheRunsStart()
+    {
+        var dbFactory = CreateDbFactory();
+        await SeedActiveItemAsync(dbFactory);
+        await SeedActiveItemAsync(dbFactory);
+        var entity = await SeedPendingItemAsync(dbFactory);
+        var (runs, storedStarts, queuedAt) = QueuedRun(entity.Id);
+
+        var result = await DispatchWithRunsAsync(dbFactory, entity.Id, CreateTemplateStore(maxConcurrent: 2), runs.Object);
+
+        // The item must have reached the limit check, not an earlier hold.
+        var response = result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>>().Which.Value!;
+        response.Dispatched.Should().BeFalse();
+        response.Reason.Should().Be("concurrency_limit");
+        storedStarts.Where(start => start != queuedAt).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DispatchPendingWorkItem_RunServiceFails_StillDispatches()
+    {
+        var dbFactory = CreateDbFactory();
+        var entity = await SeedPendingItemAsync(dbFactory);
+        var runs = new Mock<IOrchestratorRunService>();
+        // The first read is the route pinning's, the second is the one that sets the start.
+        runs.SetupSequence(r => r.GetRun(It.IsAny<RunId>()))
+            .Returns((PipelineRun?)null)
+            .Throws(new InvalidOperationException("Redis is down"));
+
+        var result = await DispatchWithRunsAsync(dbFactory, entity.Id, CreateTemplateStore(), runs.Object);
+
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<DispatchPendingResponse>>()
+            .Which.Value!.Dispatched.Should().BeTrue();
+        runs.Verify(r => r.GetRun(It.IsAny<RunId>()), Times.Exactly(2), "the failing read must have happened");
     }
 
     // ── Test 2: Item not found → 404 ─────────────────────────────────────────

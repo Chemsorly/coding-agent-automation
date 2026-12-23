@@ -70,6 +70,25 @@ public class AboutPageComponentTests : BunitContext
     }
 
     [Fact]
+    public void Stats_WhileTheHistoryLoads_SayLoading()
+    {
+        var history = new TaskCompletionSource<PagedResult<PipelineRunSummary>>();
+        var mockHistory = new Mock<IUiRunClient>();
+        mockHistory.Setup(h => h.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .Returns(history.Task);
+        Services.AddSingleton(mockHistory.Object);
+        Services.AddSingleton(new BuildInfo());
+
+        var cut = Render<About>();
+
+        Assert.Equal("Loading…", cut.Find(".about-muted").TextContent);
+
+        history.SetResult(new PagedResult<PipelineRunSummary> { Items = [], Page = 1, PageSize = 1000, HasMore = false });
+
+        cut.WaitForAssertion(() => Assert.Equal("No pipeline runs yet.", cut.Find(".about-muted").TextContent));
+    }
+
+    [Fact]
     public void Renders_Links()
     {
         RegisterDefaults();

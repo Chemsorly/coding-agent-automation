@@ -41,7 +41,7 @@ public sealed record UiAgentCredential(
 /// <param name="Label">How the window reads, e.g. "5-hour window".</param>
 /// <param name="Utilization">Fraction used (0.0–1.0).</param>
 /// <param name="ResetsAt">When the window resets; null when not reported.</param>
-/// <param name="SeenAt">When the reading arrived.</param>
+/// <param name="SeenAt">When the agent saw it (when the API received it, for an agent that does not report the time).</param>
 /// <param name="ThresholdPercent">The window's threshold; 0 = off.</param>
 public sealed record UiCredentialUsage(
     string Window,
