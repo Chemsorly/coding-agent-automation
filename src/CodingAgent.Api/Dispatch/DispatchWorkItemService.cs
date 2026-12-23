@@ -36,7 +36,7 @@ namespace CodingAgent.Api.Dispatch;
 ///
 /// <para>
 /// Registered in DI as <c>AddSingleton</c>. The service is stateless and depends only on
-/// <see cref="IAgentStartGate"/> (a singleton).
+/// <see cref="IAgentStartGate"/> and <see cref="QueueLabelGuard"/> (singletons).
 /// </para>
 /// </summary>
 internal sealed class DispatchWorkItemService
@@ -44,13 +44,23 @@ internal sealed class DispatchWorkItemService
     private const string DeferredResult = "deferred";
     private const string TransientResult = "transient";
     private const string NotPendingReason = "not_pending";
+    private const string CancelledResult = "cancelled";
+
+    /// <summary>
+    /// The item left the queue because its queue label is gone. Not a hold reason: the Scheduler stops nothing for a
+    /// reason it does not know, so the next item can start in the same cycle.
+    /// </summary>
+    internal const string QueueLabelRemovedReason = "queue_label_removed";
 
     private readonly IAgentStartGate _gate;
+    private readonly QueueLabelGuard _queueLabels;
 
-    public DispatchWorkItemService(IAgentStartGate gate)
+    public DispatchWorkItemService(IAgentStartGate gate, QueueLabelGuard queueLabels)
     {
         ArgumentNullException.ThrowIfNull(gate);
+        ArgumentNullException.ThrowIfNull(queueLabels);
         _gate = gate;
+        _queueLabels = queueLabels;
     }
 
     // ── Projection factories ─────────────────────────────────────────────────
@@ -251,8 +261,10 @@ internal sealed class DispatchWorkItemService
     ///   <item>200 <c>DispatchPendingResponse(true,"none")</c> — dispatch succeeded.</item>
     ///   <item>200 <c>DispatchPendingResponse(false, reason, holdText, templateKey, credential)</c> — the item is held
     ///     (spec 056: <c>no_route</c>, <c>profile_unavailable</c>, <c>no_tool</c>, <c>no_template</c>,
-    ///     <c>credential_paused</c>, <c>concurrency_limit</c>, <c>global_concurrency_limit</c>, <c>pvc_unavailable</c>)
-    ///     or <c>not_pending</c>. The hold is recorded on the item.</item>
+    ///     <c>credential_paused</c>, <c>concurrency_limit</c>, <c>global_concurrency_limit</c>, <c>pvc_unavailable</c>,
+    ///     <c>tracker_unavailable</c>) or <c>not_pending</c>. The hold is recorded on the item.</item>
+    ///   <item>200 <c>DispatchPendingResponse(false,"queue_label_removed")</c> — the item's queue label is gone; the item
+    ///     was cancelled.</item>
     ///   <item>404 Not Found — no WorkItem with this ID.</item>
     ///   <item>503 Service Unavailable — lock timeout, running agents not countable, or K8s failure.</item>
     /// </list>
@@ -326,6 +338,10 @@ internal sealed class DispatchWorkItemService
                     false, route.HoldReason!, route.HoldText, route.TemplateKey, route.Credential, route.FallbackCredential));
         }
 
+        // The item's tracker could not be read a moment ago: it waits without the start lock and without a request.
+        if (_queueLabels.WaitText(id, route.Request!) is { } waitText)
+            return await HoldForTrackerAsync(db, id, waitText, route, ct);
+
         // The job template the route resolved to (normalized); the limit check and the Job label key on it. Sanitized
         // for logs: the key comes from stored configuration.
         var template = route.Template!;
@@ -352,6 +368,12 @@ internal sealed class DispatchWorkItemService
         // the Scheduler's cycle.
         if (JobTemplateProviderType.IsKiro(template.ProviderType) && pvcResult.AvailablePvcs.Count == 0)
             return await HoldForPvcAsync(db, id, route, sanitizedEffectiveSelector, ct);
+
+        // Nothing else holds the item: is its queue label still there? Checked last, so an actual start costs one
+        // tracker request and a held item none.
+        var queueLabel = await _queueLabels.CheckAsync(id, route.Request!, ct);
+        if (queueLabel.Verdict != QueueLabelVerdict.Start)
+            return await AnswerQueueLabelAsync(db, id, queueLabel, route, ct);
 
         // Build the projection for the shared dispatch helper (issue #2988). Its AgentSelector is the
         // canonical effectiveSelector, which the Job label and the dispatch metrics carry (#2777).
@@ -433,6 +455,34 @@ internal sealed class DispatchWorkItemService
         SetHoldAttributes(HoldReasons.PvcUnavailable, HoldTexts.PvcUnavailable);
         return TypedResults.Ok(new DispatchPendingResponse(
             false, HoldReasons.PvcUnavailable, HoldTexts.PvcUnavailable, route.TemplateKey, route.Credential, route.FallbackCredential));
+    }
+
+    /// <summary>The answer for an item the queue label check did not let start.</summary>
+    private static async Task<IResult> AnswerQueueLabelAsync(
+        PipelineDbContext db, Guid id, QueueLabelResult queueLabel, DispatchRouteOutcome route, CancellationToken ct)
+    {
+        if (queueLabel.Verdict == QueueLabelVerdict.Wait)
+            return await HoldForTrackerAsync(db, id, queueLabel.HoldText!, route, ct);
+
+        var (result, reason) = queueLabel.Verdict == QueueLabelVerdict.Removed
+            ? (CancelledResult, QueueLabelRemovedReason)
+            : (DeferredResult, NotPendingReason);
+        WorkDistributionTelemetry.RecordDispatchAttempt(result, reason);
+        return TypedResults.Ok(new DispatchPendingResponse(false, reason));
+    }
+
+    /// <summary>
+    /// The answer for an item whose queue label cannot be confirmed because its tracker cannot be read. It stays Pending
+    /// with the hold; the Scheduler stops nothing for it, so the work of other trackers goes on.
+    /// </summary>
+    private static async Task<IResult> HoldForTrackerAsync(
+        PipelineDbContext db, Guid id, string text, DispatchRouteOutcome route, CancellationToken ct)
+    {
+        WorkDistributionTelemetry.RecordDispatchAttempt(DeferredResult, HoldReasons.TrackerUnavailable);
+        await WorkItemHolds.SetAsync(db, id, HoldReasons.TrackerUnavailable, text, DateTimeOffset.UtcNow, ct);
+        SetHoldAttributes(HoldReasons.TrackerUnavailable, text);
+        return TypedResults.Ok(new DispatchPendingResponse(
+            false, HoldReasons.TrackerUnavailable, text, route.TemplateKey, route.Credential, route.FallbackCredential));
     }
 
     private static void SetHoldAttributes(string reason, string text)

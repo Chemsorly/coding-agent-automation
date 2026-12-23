@@ -6,7 +6,8 @@ namespace CodingAgent.Api;
 /// </summary>
 /// <param name="Dispatched">
 /// <see langword="true"/> when the item was successfully dispatched (K8s Job created, WorkItem=Dispatched).
-/// <see langword="false"/> when the item was not dispatched for an expected reason: it stays Pending with the hold.
+/// <see langword="false"/> when the item was not dispatched for an expected reason: it stays Pending with the hold
+/// (except on <c>queue_label_removed</c> and <c>not_pending</c>).
 /// </param>
 /// <param name="Reason">
 /// Closed set of strings indicating why the item was not dispatched when <see cref="Dispatched"/> is
@@ -17,6 +18,8 @@ namespace CodingAgent.Api;
 ///   <item><c>pvc_unavailable</c> — no Kiro credential PVC is free.</item>
 ///   <item><c>credential_paused</c> — the route's credential is paused.</item>
 ///   <item><c>no_route</c>, <c>profile_unavailable</c>, <c>no_tool</c>, <c>no_template</c> — the route cannot run.</item>
+///   <item><c>tracker_unavailable</c> — the tracker cannot be read, so the item's queue label is not confirmed.</item>
+///   <item><c>queue_label_removed</c> — the item's queue label is gone; the item was cancelled, not held.</item>
 ///   <item><c>not_pending</c> — the item is no longer in Pending state.</item>
 /// </list>
 /// <c>none</c> when <see cref="Dispatched"/> is <see langword="true"/>.
