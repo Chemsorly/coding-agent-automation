@@ -204,7 +204,7 @@ How the limits work:
 - Chats count toward every limit, but only Helm limits refuse a chat. A UI limit only holds pipeline work.
 - A change applies at the next dispatch, without a restart. Lowering a limit does not stop running agents; new ones wait until fewer run.
 - The page lists only the deployed job templates, and saving writes their values only. An imported limit for a template that is not deployed is kept and ignored.
-- Work that waits for a limit shows it on the Work page (Waiting column: "4 of 4 agents are running for dotnet,kiro …"). A template whose credential is paused is marked on the page; its work waits for the credential whatever the limit (see [Credentials and Pauses](agent-routing.md#credentials-and-pauses)).
+- Work that waits for a limit shows it on the Work page (Waiting column: "All agents busy"). A template whose credential is paused is marked on the page; its work waits for the credential whatever the limit (see [Credentials and Pauses](agent-routing.md#credentials-and-pauses)).
 
 ## Usage Thresholds
 
