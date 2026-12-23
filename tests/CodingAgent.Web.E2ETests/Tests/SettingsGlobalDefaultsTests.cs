@@ -40,7 +40,7 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
         // Click save
         var saveBtn = Page.Locator("button:has-text('Save General')");
         await saveBtn.ClickAsync();
-        await Page.WaitForTimeoutAsync(1500);
+        await Page.WaitForSettledAsync();
 
         // Verify success status
         var status = await Page.Locator("div.inline-status, div.settings-status").First.TextContentAsync();
@@ -67,7 +67,7 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
 
         var saveBtn = Page.Locator("button:has-text('Save Pipeline Loop')");
         await saveBtn.ClickAsync();
-        await Page.WaitForTimeoutAsync(1500);
+        await Page.WaitForSettledAsync();
 
         var status = await Page.Locator("div.inline-status, div.settings-status").First.TextContentAsync();
         Assert.Contains("saved", status, StringComparison.OrdinalIgnoreCase);
@@ -94,7 +94,7 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
 
         var saveBtn = Page.Locator("button:has-text('Save Prompt')");
         await saveBtn.ClickAsync();
-        await Page.WaitForTimeoutAsync(1500);
+        await Page.WaitForSettledAsync();
 
         var status = await Page.Locator("div.inline-status, div.settings-status").First.TextContentAsync();
         Assert.Contains("saved", status, StringComparison.OrdinalIgnoreCase);
@@ -116,7 +116,7 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
 
         var saveBtn = Page.Locator("button:has-text('Save Decomposition')");
         await saveBtn.ClickAsync();
-        await Page.WaitForTimeoutAsync(1500);
+        await Page.WaitForSettledAsync();
 
         var status = await Page.Locator("div.inline-status, div.settings-status").First.TextContentAsync();
         Assert.Contains("saved", status, StringComparison.OrdinalIgnoreCase);
@@ -140,7 +140,7 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
 
         var saveBtn = Page.Locator("button:has-text('Save External CI')");
         await saveBtn.ClickAsync();
-        await Page.WaitForTimeoutAsync(1500);
+        await Page.WaitForSettledAsync();
 
         var status = await Page.Locator("div.inline-status, div.settings-status").First.TextContentAsync();
         Assert.Contains("saved", status, StringComparison.OrdinalIgnoreCase);
@@ -167,7 +167,7 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
 
         var saveBtn = Page.Locator("button:has-text('Save Code Review')");
         await saveBtn.ClickAsync();
-        await Page.WaitForTimeoutAsync(1500);
+        await Page.WaitForSettledAsync();
 
         var status = await Page.Locator("div.inline-status, div.settings-status").First.TextContentAsync();
         Assert.Contains("saved", status, StringComparison.OrdinalIgnoreCase);
@@ -191,7 +191,7 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
 
         var saveBtn = Page.Locator("button:has-text('Save Consolidation')");
         await saveBtn.ClickAsync();
-        await Page.WaitForTimeoutAsync(1500);
+        await Page.WaitForSettledAsync();
 
         var status = await Page.Locator("div.inline-status, div.settings-status").First.TextContentAsync();
         Assert.Contains("saved", status, StringComparison.OrdinalIgnoreCase);
@@ -207,7 +207,7 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
         await settingsPage.SelectTreeNodeAsync("Issue images");
         await Page.WaitForSelectorAsync("[data-setting='MaxIssueImages']", new() { Timeout = 5_000 });
         await Page.Locator("button:has-text('Save Issue Image')").ClickAsync();
-        await Page.WaitForTimeoutAsync(1500);
+        await Page.WaitForSettledAsync();
         var status = await Page.Locator("div.inline-status, div.settings-status").First.TextContentAsync();
         Assert.Contains("saved", status, StringComparison.OrdinalIgnoreCase);
 
@@ -237,7 +237,7 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
         // Save
         var saveBtn = Page.Locator("button:has-text('Save General')");
         await saveBtn.ClickAsync();
-        await Page.WaitForTimeoutAsync(1500);
+        await Page.WaitForSettledAsync();
 
         // Verify persisted in store
         var configStore = Fixture.Factory.ConfigStore;
@@ -257,7 +257,7 @@ public sealed class SettingsGlobalDefaultsTests : E2ETestBase
         await retriesInput.FillAsync("6");
 
         await Page.Locator("button:has-text('Save Consolidation')").ClickAsync();
-        await Page.WaitForTimeoutAsync(1500);
+        await Page.WaitForSettledAsync();
 
         var configStore = Fixture.Factory.ConfigStore;
         var config = await configStore.LoadPipelineConfigAsync(CancellationToken.None);
