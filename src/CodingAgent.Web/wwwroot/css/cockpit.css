@@ -981,7 +981,7 @@
 .cockpit-user-menu-panel a:hover, .cockpit-user-menu-panel button:hover { background: var(--bg-hover); }
 .cockpit-user-menu-panel form { margin: 0; }
 .credential-usage { position: relative; display: inline-block; }
-.credential-usage-pill { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-alt); border: 1px solid var(--ctl-border); color: var(--text); }
+.credential-usage-pill { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-alt); border: 1px solid var(--ctl-border); color: var(--text); white-space: nowrap; }
 .credential-usage-pill::-webkit-details-marker { display: none; }
 .credential-usage-bar { display: inline-block; width: 34px; height: 5px; border-radius: 3px; background: var(--ctl-border); overflow: hidden; }
 .credential-usage-fill { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
@@ -1132,6 +1132,9 @@ textarea.triage-input.is-md { font-family: var(--font-mono); font-size: 12.5px; 
    it and read as two unrelated controls. Both 28px, 6px apart, right-aligned in the row or banner. */
 .cockpit .credential-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
 .cockpit .credential-actions .btn-save { min-height: 28px; padding: 4px 12px; font-size: 0.8rem; }
+/* Credentials table: the pause reason is a sentence. On one line it pushed Pause and Resume out of the card. */
+.cockpit .credentials-table td:not(:last-child) { white-space: normal; overflow-wrap: break-word; }
+.cockpit .credentials-table td:nth-child(2) { min-width: 180px; }
 /* Usage thresholds: a part of the credentials card under a rule, not a second card nested in it (that one sat
    flush against the table with its own border). Fields use the form-group input style. */
 .cockpit .credential-thresholds { padding: 16px 18px 18px; border-top: 1px solid var(--border); }

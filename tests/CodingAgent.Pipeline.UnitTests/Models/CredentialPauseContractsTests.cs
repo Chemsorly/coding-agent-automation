@@ -285,7 +285,7 @@ public class WorkItemHoldsTests
     {
         HoldReasons.OperatorHolds.Should().BeEquivalentTo(
             ["credential_paused", "no_route", "profile_unavailable", "no_tool", "no_template"]);
-        HoldReasons.All.Should().HaveCount(8).And.Contain(HoldReasons.OperatorHolds);
+        HoldReasons.All.Should().HaveCount(9).And.Contain(HoldReasons.OperatorHolds);
         HoldReasons.IsOperatorHold("concurrency_limit").Should().BeFalse();
         HoldReasons.IsOperatorHold("pvc_unavailable").Should().BeFalse();
         HoldReasons.IsOperatorHold(null).Should().BeFalse();
