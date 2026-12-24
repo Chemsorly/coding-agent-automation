@@ -31,6 +31,10 @@ public class BrainConsolidationExecutorTests
                 await provider.PushBranchAsync(path, provider.BaseBranch, ct);
                 return 1;
             });
+        // Validation reads the files of the commit the agent started from; an empty brain unless a test says otherwise.
+        _mockBrainUpdateService
+            .Setup(x => x.ReadFilesAtCommit(It.IsAny<string>(), It.IsAny<string>()))
+            .Returns(new Dictionary<string, string?>());
     }
 
     private BrainConsolidationExecutor CreateExecutor() => new(_mockLogger.Object, _mockBrainUpdateService.Object);
@@ -40,7 +44,7 @@ public class BrainConsolidationExecutorTests
         var summaryFilePath = Path.Combine(Path.GetTempPath(), job.JobId, ".agent", "brain-review-summary.json");
         Directory.CreateDirectory(Path.GetDirectoryName(summaryFilePath)!);
         await File.WriteAllTextAsync(summaryFilePath, "{}");
-        _mockBrainUpdateService.Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>())).Returns(new List<BrainPathChange>());
+        _mockBrainUpdateService.Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>())).Returns(new List<BrainPathChange>());
         _mockBrainUpdateService.Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<string>().AsReadOnly());
     }
@@ -553,7 +557,7 @@ public class BrainConsolidationExecutorTests
         // Prevent NullReferenceException in the review validation step (step 6) that would emit
         // an unrelated Warning and interfere with the warning-count assertions below.
         _mockBrainUpdateService
-            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new List<BrainPathChange>());
 
         _mockAgentProvider
@@ -561,7 +565,7 @@ public class BrainConsolidationExecutorTests
             .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
 
         // Write a valid brain review summary so the validator passes. Without this, after the fix the
-        // run returns Success = false (SummaryMissing) because GetWorkingTreeChanges + ListTrackedFilesAsync
+        // run returns Success = false (SummaryMissing) because GetWorkingTreeChanges + ReadFilesAtCommit
         // are both set up (making validation run) but no summary file exists on disk.
         var workspacePath = Path.Combine(Path.GetTempPath(), job.JobId);
         var summaryFilePath = Path.Combine(workspacePath, ".agent", "brain-review-summary.json");
@@ -613,7 +617,7 @@ public class BrainConsolidationExecutorTests
         // Set up both mocks so validation actually runs (not skipped via NullReferenceException).
         // With an empty changes list and no summary file on disk, CheckSummary returns SummaryMissing.
         _mockBrainUpdateService
-            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new List<BrainPathChange>());
         _mockBrainUpdateService
             .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -662,7 +666,7 @@ public class BrainConsolidationExecutorTests
 
         // Set up both mocks so validation runs. Empty changes + valid summary → validator passes.
         _mockBrainUpdateService
-            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new List<BrainPathChange>());
         _mockBrainUpdateService
             .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -746,7 +750,7 @@ public class BrainConsolidationExecutorTests
             .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
 
         _mockBrainUpdateService
-            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new List<BrainPathChange>());
         _mockBrainUpdateService
             .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -809,7 +813,7 @@ public class BrainConsolidationExecutorTests
 
         // No summary file on disk with empty changes: the validator refuses with SummaryMissing.
         _mockBrainUpdateService
-            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new List<BrainPathChange>());
         _mockBrainUpdateService
             .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -873,7 +877,7 @@ public class BrainConsolidationExecutorTests
         // GetWorkingTreeChanges is only called by the validation block, so throwing here leaves
         // reviewValidated false without breaking the archive step or the input writer.
         _mockBrainUpdateService
-            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Throws(new IOException("working tree unreadable"));
         _mockBrainUpdateService
             .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -1019,7 +1023,7 @@ public class BrainConsolidationExecutorTests
         var (job, workspacePath, prompts) = await ArrangeSkillFileReviewAsync();
         // The first validation reads the changes; the validation after the repair throws.
         _mockBrainUpdateService
-            .SetupSequence(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .SetupSequence(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new List<BrainPathChange> { new("general/SKILL.md", BrainPathChangeKind.Modified) })
             .Throws(new IOException("git failed"));
         SetupAgentRecordingPrompts(prompts, _ =>
@@ -1053,7 +1057,7 @@ public class BrainConsolidationExecutorTests
 
         // No summary file on disk with empty changes: the validator refuses with SummaryMissing.
         _mockBrainUpdateService
-            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new List<BrainPathChange>());
         _mockBrainUpdateService
             .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -1083,7 +1087,7 @@ public class BrainConsolidationExecutorTests
         SetupAgentRecordingPrompts(prompts);
 
         _mockBrainUpdateService
-            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new List<BrainPathChange> { new("notes/x.md", BrainPathChangeKind.Added) });
         _mockBrainUpdateService
             .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -1202,7 +1206,7 @@ public class BrainConsolidationExecutorTests
             .Returns(Task.CompletedTask);
 
         _mockBrainUpdateService
-            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new List<BrainPathChange> { new("general/SKILL.md", BrainPathChangeKind.Modified) });
         _mockBrainUpdateService
             .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -1233,7 +1237,7 @@ public class BrainConsolidationExecutorTests
         var arranged = await ArrangeSkillFileReviewAsync(reviewedInbox);
         WritePendingFile(arranged.workspacePath, firstLine, entries);
         _mockBrainUpdateService
-            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new List<BrainPathChange> { new(BrainLayout.PendingPath, BrainPathChangeKind.Modified) });
         return arranged;
     }
