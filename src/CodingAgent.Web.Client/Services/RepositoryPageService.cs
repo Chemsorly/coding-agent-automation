@@ -339,69 +339,160 @@ public class RepositoryPageService : DrawerStateAccessorBase
             new TemplateId(Template.Id), AllTemplates, notifyStateChanged);
     }
 
-    public Task<string?> OpenPrDrawerAsync(Func<Task> notifyStateChanged)
+    public async Task<string?> OpenPrDrawerAsync(Func<Task> notifyStateChanged)
     {
-        if (Template is null) return Task.FromResult<string?>(TemplateNotFoundMessage);
-        return _prReviewDrawerService.OpenPrDrawerAsync(
-            new TemplateId(Template.Id), AllTemplates, notifyStateChanged);
+        if (Template is null) return TemplateNotFoundMessage;
+        var templateId = new TemplateId(Template.Id);
+        await TryRefreshActiveIssuesAsync(templateId);
+        return await _prReviewDrawerService.OpenPrDrawerAsync(templateId, AllTemplates, notifyStateChanged);
     }
 
-    public Task<string?> OpenEpicDrawerAsync(Func<Task> notifyStateChanged)
+    public async Task<string?> OpenEpicDrawerAsync(Func<Task> notifyStateChanged)
     {
-        if (Template is null) return Task.FromResult<string?>(TemplateNotFoundMessage);
-        return _epicDrawerService.OpenEpicDrawerAsync(
-            new TemplateId(Template.Id), AllTemplates, notifyStateChanged);
+        if (Template is null) return TemplateNotFoundMessage;
+        var templateId = new TemplateId(Template.Id);
+        await TryRefreshActiveIssuesAsync(templateId);
+        return await _epicDrawerService.OpenEpicDrawerAsync(templateId, AllTemplates, notifyStateChanged);
     }
 
     public void CloseIssueDrawer() => _issueDrawerService.CloseIssueDrawer();
     public void ClosePrDrawer() => _prReviewDrawerService.ClosePrDrawer();
     public void CloseEpicDrawer() => _epicDrawerService.CloseEpicDrawer();
 
-    public Task<string?> DrawerNextPageAsync() =>
-        Template is null
-            ? Task.FromResult<string?>(null)
-            : _issueDrawerService.LoadDrawerIssuesPageAsync(Template, DrawerPage + 1);
+    public Task<string?> DrawerNextPageAsync() => LoadIssuePageAsync(DrawerPage + 1);
 
-    public Task<string?> DrawerPrevPageAsync() =>
-        Template is null
-            ? Task.FromResult<string?>(null)
-            : _issueDrawerService.LoadDrawerIssuesPageAsync(Template, Math.Max(1, DrawerPage - 1));
+    public Task<string?> DrawerPrevPageAsync() => LoadIssuePageAsync(Math.Max(1, DrawerPage - 1));
 
     public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromIssueDrawerAsync(IssueSummary issue)
         => _issueDrawerService.DispatchFromIssueDrawerAsync(issue);
 
-    public Task<string?> PrDrawerNextPageAsync() =>
-        Template is null
-            ? Task.FromResult<string?>(null)
-            : _prReviewDrawerService.LoadPrDrawerPageAsync(Template, PrDrawerPage + 1);
+    public Task<string?> PrDrawerNextPageAsync() => LoadPrPageAsync(PrDrawerPage + 1);
 
-    public Task<string?> PrDrawerPrevPageAsync() =>
-        Template is null
-            ? Task.FromResult<string?>(null)
-            : _prReviewDrawerService.LoadPrDrawerPageAsync(Template, Math.Max(1, PrDrawerPage - 1));
+    public Task<string?> PrDrawerPrevPageAsync() => LoadPrPageAsync(Math.Max(1, PrDrawerPage - 1));
 
     public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromPrDrawerAsync(PullRequestSummary pr)
         => _prReviewDrawerService.DispatchFromPrDrawerAsync(pr);
 
-    public Task<string?> EpicDrawerNextPageAsync() =>
-        Template is null
-            ? Task.FromResult<string?>(null)
-            : _epicDrawerService.LoadEpicDrawerIssuesAsync(Template, EpicDrawerPage + 1);
+    public Task<string?> EpicDrawerNextPageAsync() => LoadEpicPageAsync(EpicDrawerPage + 1);
 
-    public Task<string?> EpicDrawerPrevPageAsync() =>
-        Template is null
-            ? Task.FromResult<string?>(null)
-            : _epicDrawerService.LoadEpicDrawerIssuesAsync(Template, Math.Max(1, EpicDrawerPage - 1));
+    public Task<string?> EpicDrawerPrevPageAsync() => LoadEpicPageAsync(Math.Max(1, EpicDrawerPage - 1));
 
     public Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromEpicDrawerAsync(IssueSummary issue)
         => _epicDrawerService.DispatchFromEpicDrawerAsync(issue);
 
-    public void DrawerToggleLabel(string label) => _issueDrawerService.DrawerState.ToggleLabel(label);
-    public void DrawerClearLabels() => _issueDrawerService.DrawerState.ClearLabelFilter();
-    public void PrDrawerToggleLabel(string label) => _prReviewDrawerService.DrawerState.ToggleLabel(label);
-    public void PrDrawerClearLabels() => _prReviewDrawerService.DrawerState.ClearLabelFilter();
-    public void EpicDrawerToggleLabel(string label) => _epicDrawerService.DrawerState.ToggleLabel(label);
-    public void EpicDrawerClearLabels() => _epicDrawerService.DrawerState.ClearLabelFilter();
+    // ── Drawer label filter: the API applies it when it loads a page, so a change loads page 1 ──
+
+    public Task<string?> DrawerToggleLabelAsync(string label)
+    {
+        ArgumentNullException.ThrowIfNull(label);
+        _issueDrawerService.DrawerState.ToggleLabel(label);
+        return LoadIssuePageAsync(1);
+    }
+
+    public Task<string?> DrawerClearLabelsAsync()
+    {
+        _issueDrawerService.DrawerState.ClearLabelFilter();
+        return LoadIssuePageAsync(1);
+    }
+
+    public Task<string?> PrDrawerToggleLabelAsync(string label)
+    {
+        ArgumentNullException.ThrowIfNull(label);
+        _prReviewDrawerService.DrawerState.ToggleLabel(label);
+        return LoadPrPageAsync(1);
+    }
+
+    public Task<string?> PrDrawerClearLabelsAsync()
+    {
+        _prReviewDrawerService.DrawerState.ClearLabelFilter();
+        return LoadPrPageAsync(1);
+    }
+
+    public Task<string?> EpicDrawerToggleLabelAsync(string label)
+    {
+        ArgumentNullException.ThrowIfNull(label);
+        _epicDrawerService.DrawerState.ToggleLabel(label);
+        return LoadEpicPageAsync(1);
+    }
+
+    public Task<string?> EpicDrawerClearLabelsAsync()
+    {
+        _epicDrawerService.DrawerState.ClearLabelFilter();
+        return LoadEpicPageAsync(1);
+    }
+
+    private Task<string?> LoadIssuePageAsync(int page) =>
+        Template is null
+            ? Task.FromResult<string?>(null)
+            : _issueDrawerService.LoadDrawerIssuesPageAsync(Template, page);
+
+    private Task<string?> LoadPrPageAsync(int page) =>
+        Template is null
+            ? Task.FromResult<string?>(null)
+            : _prReviewDrawerService.LoadPrDrawerPageAsync(Template, page);
+
+    private Task<string?> LoadEpicPageAsync(int page) =>
+        Template is null
+            ? Task.FromResult<string?>(null)
+            : _epicDrawerService.LoadEpicDrawerIssuesAsync(Template, page);
+
+    // ── Issue drawer dependency check ──
+
+    /// <summary>
+    /// Checks the dependencies of the issue drawer's page, with the drawer's token. A drawer that was
+    /// closed while its page loaded has no template any more, and there is nothing to check.
+    /// </summary>
+    public async Task CheckDrawerDependenciesAsync(Action onProgress)
+    {
+        ArgumentNullException.ThrowIfNull(onProgress);
+        var drawer = _issueDrawerService.DrawerState;
+        if (drawer.Template is not { } template) return;
+
+        try
+        {
+            await _issueDrawerService.CheckDrawerDependenciesAsync(template, onProgress, drawer.CancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // Expected: the drawer was closed while the check ran.
+        }
+    }
+
+    // ── Running and Queued badges of the drawers ──
+
+    public WorkItemStatus? GetIssueProcessingStatus(string identifier) =>
+        GetProcessingStatus(identifier, IssueDrawerTemplate?.IssueProviderId);
+
+    public WorkItemStatus? GetPrProcessingStatus(string identifier) =>
+        GetProcessingStatus(identifier, PrDrawerTemplate?.RepoProviderId);
+
+    /// <summary>The epics come from the project's epic tracker, otherwise from the template's own, as the API lists them.</summary>
+    public WorkItemStatus? GetEpicProcessingStatus(string identifier) =>
+        GetProcessingStatus(identifier, string.IsNullOrEmpty(Project?.EpicIssueProviderId)
+            ? EpicDrawerTemplate?.IssueProviderId
+            : Project.EpicIssueProviderId);
+
+    private WorkItemStatus? GetProcessingStatus(string identifier, string? providerId)
+    {
+        ArgumentNullException.ThrowIfNull(identifier);
+        return string.IsNullOrEmpty(providerId)
+            ? null
+            : _issueDrawerService.GetIssueWorkItemStatus(identifier, providerId);
+    }
+
+    /// <summary>The badges are an aid: a drawer also opens when the active items can't be read.</summary>
+    private async Task TryRefreshActiveIssuesAsync(TemplateId templateId)
+    {
+        try
+        {
+            // Not the drawer's token, as in IssueDrawerService: it is renewed only when the drawer opens.
+            await _issueDrawerService.RefreshActiveIssuesAsync(templateId, CancellationToken.None);
+        }
+        catch (Exception)
+        {
+            // Ignored: the drawer opens with the badges it already has.
+        }
+    }
 
     // ── Helpers ──
 
