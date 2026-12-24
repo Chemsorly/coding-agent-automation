@@ -73,6 +73,15 @@ For Kubernetes deployments, a Helm chart is provided at `helm/coding-agent-autom
 
 ### Install
 
+> **Upgrading to the release with fallback routes (Spec 061):**
+> - **Switches.** Settings → Agents → Routing has two switches. **Light models** starts on when any global or repository row has a light model or light effort, else off; **Fallback routes** starts off. No work runs on a fallback until an admin gives a row a fallback and switches Fallback routes on.
+> - **OpenCode credentials per backend.** OpenCode now has one credential per backend, `opencode:<backend>`, the part of the route's model before the first `/`, shown as "OpenCode · \<backend>". A stored `opencode` pause applies only to OpenCode routes with a blank or `auto` model, or one without a backend prefix, so if OpenCode was paused before the upgrade, pause the backends in use by hand or resume it.
+> - **Model lists per credential.** Model lists are now stored per credential, not per tool: the Claude Code list becomes the Claude subscription's; press **Update models** for the Claude API key, whose list is empty until then. The endpoint is now `POST /api/ui/settings/models/{credential}/update`.
+> - **From v0.4.16:** that release already has the database migration, the stored switches, the dispatch to the fallback, the switch inside a run, the OpenCode credentials per backend, the model lists per credential and `POST /api/ui/settings/models/{credential}/update`. The switches on the Routing page, the API key's own list and the Run page line are new. v0.4.16 used light models whatever its stored switch said: if you use them, check that **Light models** is on.
+> - **While replicas roll:** an old agent ignores the fallback and ends a refused run as before, which is queued again; a new agent with an old API gets no fallback; open browser tabs must reload.
+>
+> No chart change is needed; the migration `AddWorkItemFallbackCredential` adds one nullable column to `WorkItems`.
+
 > **Upgrading to the release that writes changed agent credentials:** on an install without `secrets.agentApiKey` and `existingSecret`, the upgrade writes the non-empty `secrets.claudeOauthToken`, `secrets.claudeApiKey`, `secrets.opencodeConfigContent` and `secrets.otelHeaders` from your values into the agent Secret. Earlier releases ignored them after the first install. If you patched a newer value into the Secret by hand, update or empty the Helm value before you upgrade, or the old value comes back. See [Agent Secret](#agent-secret).
 
 > **Upgrading to the release without `database.migrateOnStartup`:** the Pipeline API now always applies pending migrations when it starts. If your values set it to `false`, the render fails until you remove it.
