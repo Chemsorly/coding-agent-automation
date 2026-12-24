@@ -140,6 +140,81 @@ public class WorkComponentTests : BunitContext
         cut.Markup.Should().NotContain("refused", "texts say waiting, never refused");
     }
 
+    /// <summary>A consolidation run has no issue: its identifier is an internal key, so the queue shows its title.</summary>
+    [Fact]
+    public void WorkQueueTable_ConsolidationItem_ShowsItsTitle_NotItsInternalKey()
+    {
+        var consolidation = MakePendingItem(Guid.NewGuid()) with
+        {
+            TaskType = WorkItemTaskType.Consolidation,
+            IssueIdentifier = "RefactoringDetection:t1",
+            ConsolidationType = ConsolidationRunType.RefactoringDetection,
+            ConsolidationTemplateId = "t1",
+            ConsolidationTemplateName = "My repository"
+        };
+        var implementation = MakePendingItem(Guid.NewGuid()) with { IssueTitle = "Add a retry" };
+        _mockLists
+            .Setup(l => l.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([consolidation, implementation]);
+
+        var cut = Render<Work>();
+
+        var issueCells = cut.FindAll(".work-queue-table tbody tr td:first-child");
+        issueCells.Should().HaveCount(2);
+        issueCells[0].TextContent.Trim().Should().Be("Refactoring scan · My repository");
+        issueCells[1].TextContent.Should().Contain("#42").And.Contain("Add a retry");
+    }
+
+    [Fact]
+    public void WorkQueueTable_UsesTheShortTypeNames()
+    {
+        WorkItemTaskType[] types =
+        [
+            WorkItemTaskType.Decomposition,
+            WorkItemTaskType.Review,
+            WorkItemTaskType.Consolidation,
+            WorkItemTaskType.Triage,
+            WorkItemTaskType.Implementation
+        ];
+        _mockLists
+            .Setup(l => l.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(types.Select(t => MakePendingItem(Guid.NewGuid()) with { TaskType = t }).ToList());
+
+        var cut = Render<Work>();
+
+        var chips = cut.FindAll(".work-queue-table tbody tr td:nth-child(2) .cockpit-chip");
+        chips.Select(c => c.TextContent).Should().Equal("Decomp", "Review", "Consol", "Triage", "Impl");
+        chips.Select(c => c.GetAttribute("title")).Should()
+            .Equal("Decomposition", "Review", "Consolidation", "Triage", "Implementation");
+        // The "Queued" tile above the table names the types the same way.
+        cut.FindAll(".cockpit-stat .cockpit-chip").Select(c => c.TextContent.Trim()).Should()
+            .Equal("Decomp 1", "Review 1", "Consol 1", "Triage 1", "Impl 1");
+    }
+
+    /// <summary>The cell cuts the waiting text after two lines, so its tooltip carries the whole text.</summary>
+    [Fact]
+    public void WorkQueueTable_WaitingText_HasTheFullTextAsTooltip()
+    {
+        const string longText = "Claude subscription paused — quota used up, since 2026-11-02 05:00 UTC, "
+            + "resets 2026-11-02 10:00 UTC; an operator can resume it on the Work page";
+        var heldAt = new DateTimeOffset(2026, 11, 2, 5, 0, 0, TimeSpan.Zero);
+        var held = MakePendingItem(Guid.NewGuid()) with { HoldReason = HoldReasons.CredentialPaused, HoldText = longText, HeldAt = heldAt };
+        var derived = MakePendingItem(Guid.NewGuid()) with { HoldText = HoldTexts.AgentsBusy };
+        var free = MakePendingItem(Guid.NewGuid());
+        _mockLists
+            .Setup(l => l.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([held, derived, free]);
+
+        var cut = Render<Work>();
+
+        var cell = cut.Find($"[data-testid='waiting-{held.Id}']");
+        cell.GetAttribute("title").Should().Be($"Waiting since {heldAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}: {longText}");
+        cell.QuerySelector("span.work-waiting-text")!.TextContent.Should().Be(longText);
+        // A derived text has no start time and is its own tooltip; an item that waits for nothing has none.
+        cut.Find($"[data-testid='waiting-{derived.Id}']").GetAttribute("title").Should().Be(HoldTexts.AgentsBusy);
+        cut.Find($"[data-testid='waiting-{free.Id}']").HasAttribute("title").Should().BeFalse();
+    }
+
     /// <summary>Only some items that wait for a free agent carry a stored hold, so a count of them would be too low.</summary>
     [Fact]
     public void WorkQueueTable_CountsOnlyWaitsAnOperatorEnds()
@@ -1097,8 +1172,10 @@ public class WorkComponentTests : BunitContext
         var chip = FindBacklogChip(cut);
         chip.TextContent.Trim().Should().Be("Running",
             "an active work item must override the label chip and show 'Running'");
-        chip.GetAttribute("style").Should().Contain("var(--accent)",
-            "the Running chip for an active work item must use accent colour, not the error label colour");
+        chip.GetAttribute("style").Should().Contain("var(--accent-fill)",
+            "the Running chip for an active work item must use the accent badge, not the error label colour");
+        chip.GetAttribute("style").Should().Contain("color: #fff",
+            "text in the accent colour on the accent background cannot be read");
         chip.GetAttribute("style").Should().NotContain("var(--error)",
             "the Running chip must not use the error colour even when the issue has agent:error label");
         // TODO: [WARNING] The absence of var(--success) is not asserted. If a regression caused
@@ -1268,5 +1345,54 @@ public class WorkComponentTests : BunitContext
         var cut = Render<Work>();
 
         cut.FindAll($"[data-testid='cancel-btn-{id}']").Should().BeEmpty();
+    }
+
+    // ── Issue #4986: one assertion per call site of the shared text helpers ────
+
+    [Fact]
+    public void WorkPage_ItemsUnderAMinuteOld_SayJustNow_InBothTilesAndBothTables()
+    {
+        var recent = DateTimeOffset.UtcNow.AddSeconds(-30);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { CreatedAt = recent }]);
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid()) with { DispatchedAt = recent }]);
+
+        var cut = Render<Work>();
+
+        var tiles = cut.FindAll(".cockpit-stat-strip .cockpit-stat");
+        tiles[0].TextContent.Trim().Should().EndWith(": just now", "this is the in-flight tile");
+        tiles[1].TextContent.Trim().Should().EndWith(": just now", "this is the queued tile");
+
+        var tables = cut.FindAll("table.work-table");
+        tables[0].QuerySelectorAll("tbody tr td")[5].TextContent.Trim().Should().Be("just now", "this is the Dispatched cell");
+        tables[1].QuerySelectorAll("tbody tr td")[5].TextContent.Trim().Should().Be("just now", "this is the Age cell");
+    }
+
+    [Fact]
+    public async Task WorkPage_LongTitles_AreCutAfter60CharactersWithEllipsis_InEveryTable()
+    {
+        const string digits = "012345678901234567890123456789012345678901234567890123456789";
+        const string inFlightTitle = "A" + digits;
+        const string queuedTitle = "B" + digits;
+        const string backlogTitle = "C" + digits;
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { IssueTitle = queuedTitle }]);
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), issueTitle: inFlightTitle)]);
+        SetupBacklogProvider([new IssueSummary { Identifier = "10", Title = backlogTitle, Labels = Array.Empty<string>(), Description = "", Url = null }]);
+
+        var cut = Render<Work>();
+        await cut.WaitForStateAsync(() => cut.FindAll("table.monitoring-table").Count == 3, TimeSpan.FromSeconds(5));
+
+        const string titleSpan = "tbody tr td span[style='color: var(--text-muted);']";
+        var tables = cut.FindAll("table.monitoring-table");
+        tables[0].QuerySelector(titleSpan)!.TextContent.Should().Be(inFlightTitle[..60] + "…");
+        tables[1].QuerySelector(titleSpan)!.TextContent.Should().Be(queuedTitle[..60] + "…");
+        tables[2].QuerySelector(titleSpan)!.TextContent.Should().Be(backlogTitle[..60] + "…");
     }
 }

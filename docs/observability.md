@@ -258,7 +258,7 @@ Agent pods emit two Warning log lines (Kiro only the first, because it reports n
 | Failed MCP call | `MCP call failed: {McpServer}/{McpTool} ({McpFailureCategory}): {McpError}` | `McpServer`, `McpTool`, `McpFailureCategory`, `McpError` |
 | Unavailable server | `MCP server unavailable: {McpServer} ({McpServerStatus})` | `McpServer`, `McpServerStatus` |
 
-`McpError` is masked (secrets replaced with `***`) and cut to 200 characters before logging.
+`McpError` is masked (project and repository secrets and the MCP servers' credentials replaced with `***`) and cut to 200 characters before logging.
 
 **Kiro** populates `ToolCalls` from kiro-cli's stderr `[tool]` lines. Limitations: the CLI reports no failure reason (all failures count as `FailedUnknown`); status lines carry no call ID, so a failure is only attributed to a key when exactly one call was outstanding at the time (parallel calls are counted but not attributed); `UnavailableMcpServers` is always null for Kiro.
 
@@ -594,7 +594,7 @@ The Scheduler emits spans only when actual work occurs — idle ticks produce no
 | `Hub.ReportJobCompleted` | `job_id`, `success` | `AgentJobLifecycleService.HandleJobCompletedAsync` — the agent's completion report |
 | `TokenVending.GenerateToken` | — | `TokenVendingService` — GitHub App installation token minted for an agent |
 | `Chat.Dispatch` | `agent_selector`, `dispatch_id`, `job_name`, `model`, `effort`, `provider_type`; the agent limit attributes below when refused | `ChatJobDispatcher.DispatchChatPodAsync` — chat pod start. Status Error `Agent limit reached` or `Agent count unavailable` when the launch is refused |
-| `Chat.Terminate` | `agent_id` | `ChatJobDispatcher.TerminateChatSessionAsync` — chat pod stop |
+| `Chat.Terminate` | `agent_id`, `job_name`, `outcome` | `ChatJobDispatcher.TerminateChatSessionAsync` — chat pod stop on request; `ChatJobDispatcher.CloseIdleChatSessionAsync` — chat pod stop after the idle timeout. `outcome` is `clean` (the job ended within the grace period) or `force_delete` (it was deleted), from either method; `not_found_direct_delete` (no watcher for the session; no `job_name`), from the first only; `cancelled` (the wait was cancelled), from the second only |
 | `Notification.Deliver` | `notification.event`, `notification.target`, `notification.scope`, `notification.destination`, `notification.outcome`, `notification.attempts`, `http.response.status_code`, `pipeline.project_name` (project events) | `NotificationDeliveryService` — one delivery of one event to one destination, retries included; parented to the trace that recorded the change. Status Error unless delivered |
 
 The API has no span of its own around dispatch. When a work item is held by an agent limit, the ASP.NET Core server span of `POST /api/work-items/{id}/dispatch` gets these attributes; `Chat.Dispatch` gets them when a chat is refused by a Helm limit:

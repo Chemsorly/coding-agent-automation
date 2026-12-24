@@ -312,6 +312,14 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** waiting only for the parent session; reading the session tree from the event stream alone; a config path in the home directory; migrating the operator's Secret to the OpenCode 2 format.
 **Revisit when:** OpenCode adds a subagent's usage to its parent session (it would then count twice), or the experimental routes become stable.
 
+### Linked issues in other repositories: a connection first, public repositories without one
+<!-- 2026-12-22 -->
+**Rule:** Whether an issue that is linked by URL is closed is read through the connection of its repository. Without a connection it is read anonymously from github.com or gitlab.com. Only a private repository needs a connection; without one the waiting issue is not dispatched.
+**Why:** Teams wait for issues in public repositories that they do not own and cannot connect. An anonymous read cannot reveal a private repository and sends no token to a repository nobody connected.
+**Accepting:** anonymous requests are limited, so an answer can be 15 minutes old.
+**Not:** a connection's token for repositories it was not set up for; the public read when the connection that owns the URL fails to answer (a connection that cannot even tell that a URL is its own counts as none).
+**Revisit when:** the limit of 60 requests per hour holds up real work.
+
 ## Pipeline behavior
 
 ### A gate verdict ends the run as completed, not failed
@@ -397,8 +405,8 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** GitHub adds atomic label updates, or two-label states confuse operators.
 
 ### External CI re-push: workaround for GitHub Actions webhook unreliability
-<!-- 2026-07-04; merge before a force push 2026-12-21 -->
-**Rule:** When CI doesn't start for a pushed commit, the pipeline checks again and then pushes an empty commit to trigger it. Force-pushing agent feature branches is allowed. The same empty-commit re-push is also used to re-run a failed CI once on unchanged code before a fix round. When the branch moved on the remote since the run last checked it out or pushed it, a force push first merges that change (the difference to the commit the run last saw), so commits a person pushed during the run, or GitHub's "Update branch", are kept. When it conflicts with the run's changes, the push is refused and no fix agent is started.
+<!-- 2026-07-04; merge before a force push 2026-12-21; refused after a history rewrite 2026-12-24 -->
+**Rule:** When CI doesn't start for a pushed commit, the pipeline checks again and then pushes an empty commit to trigger it. Force-pushing agent feature branches is allowed. The same empty-commit re-push is also used to re-run a failed CI once on unchanged code before a fix round. When the branch moved on the remote since the run last checked it out or pushed it, a force push first merges that change (the difference to the commit the run last saw), so commits a person pushed during the run, or GitHub's "Update branch" with a merge commit, are kept. When it conflicts with the run's changes, or the branch history was rewritten during the run (an amend, a reset or a rebase, where a merge would bring back what was removed), the push is refused and no fix agent is started.
 **Why:** GitHub Actions drops webhooks, and a dropped one never recovers, so waiting doesn't help. An empty commit works with any CI that triggers on push. **Accepting:** empty commits in agent branches; after such a merge only external CI checks the combined code, the local gates do not run again.
 **Not:** longer timeouts; GitHub's workflow_dispatch API (not provider-agnostic); manual retry only.
 **Revisit when:** webhook delivery becomes reliable, or CI moves to a provider with guaranteed events.

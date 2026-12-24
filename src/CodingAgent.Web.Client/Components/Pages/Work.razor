@@ -70,7 +70,7 @@
                     var oldestActive = _active.Where(a => a.DispatchedAt.HasValue).MinBy(a => a.DispatchedAt);
                     @if (oldestActive?.DispatchedAt is { } dispAt)
                     {
-                        <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Oldest: @Ago(dispAt)</span>
+                        <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Oldest: @FormatTimeAgoCoarse(dispAt)</span>
                     }
                 }
             </div>
@@ -87,7 +87,7 @@
                     </div>
                     @if (_pending.MinBy(p => p.CreatedAt) is { } oldest)
                     {
-                        <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Oldest: @Ago(oldest.CreatedAt)</span>
+                        <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Oldest: @FormatTimeAgoCoarse(oldest.CreatedAt)</span>
                     }
                 }
             </div>
@@ -127,7 +127,7 @@
                                         @if (!string.IsNullOrEmpty(a.IssueTitle))
                                         {
                                             @(" ")<!-- space between number and title, matching Queue/ProviderBacklog pattern -->
-                                            <span style="color: var(--text-muted);">@Truncate(a.IssueTitle, 60)</span>
+                                            <span style="color: var(--text-muted);">@TruncateUnicode(a.IssueTitle, 60)</span>
                                         }
                                     </td>
                                     <td><span class="cockpit-chip" style="color: @StatusColor(a.Status);">@a.Status</span></td>
@@ -154,7 +154,7 @@
                                             <text>—</text>
                                         }
                                     </td>
-                                    <td>@(a.DispatchedAt is null ? "—" : Ago(a.DispatchedAt.Value))</td>
+                                    <td>@(a.DispatchedAt is null ? "—" : FormatTimeAgoCoarse(a.DispatchedAt.Value))</td>
                                     <td style="text-align: right;" @onclick:stopPropagation="true">
                                         @if (Access.CanOperate(a.ProjectId))
                                         {
@@ -214,17 +214,24 @@
                     <div style="color: var(--error); padding: 8px 16px; font-size: 13px;">@_priorityError</div>
                 }
                 <div class="monitoring-table-wrap">
-                    <table class="monitoring-table work-table">
+                    <table class="monitoring-table work-table work-queue-table">
                         <thead><tr><th>Issue</th><th>Type</th><th>Project</th><th>Initiated by</th><th>Retries</th><th>Age</th><th>Waiting</th><th>Priority</th><th></th></tr></thead>
                         <tbody>
                             @foreach (var p in _pending)
                             {
                                 <tr>
                                     <td>
-                                        <span class="monitoring-mono" style="font-weight: 600;">#@p.IssueIdentifier</span>
-                                        <span style="color: var(--text-muted);">@Truncate(p.IssueTitle, 60)</span>
+                                        @if (p.TaskType == WorkItemTaskType.Consolidation)
+                                        {
+                                            <span style="font-weight: 600;">@FormatConsolidationTitle(p.ConsolidationType, p.ConsolidationTemplateName, p.ConsolidationTemplateId)</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="monitoring-mono" style="font-weight: 600;">#@p.IssueIdentifier</span>
+                                            <span style="color: var(--text-muted);">@TruncateUnicode(p.IssueTitle, 60)</span>
+                                        }
                                     </td>
-                                    <td><span class="cockpit-chip">@p.TaskType</span></td>
+                                    <td><span class="cockpit-chip" title="@p.TaskType">@TypeLabel(p.TaskType)</span></td>
                                     <td>@(string.IsNullOrEmpty(p.ProjectName) ? "—" : p.ProjectName)</td>
                                     <td>
                                         @if (!string.IsNullOrEmpty(p.InitiatedBy))
@@ -237,8 +244,8 @@
                                         }
                                     </td>
                                     <td>@(p.RetryCount > 0 ? p.RetryCount.ToString() : "—")</td>
-                                    <td title="@p.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">@Ago(p.CreatedAt)</td>
-                                    <td class="work-waiting" data-testid="waiting-@p.Id" title="@(p.HeldAt is { } heldAt ? $"Waiting since {heldAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}" : null)">@(string.IsNullOrEmpty(p.HoldText) ? "—" : p.HoldText)</td>
+                                    <td title="@p.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">@FormatTimeAgoCoarse(p.CreatedAt)</td>
+                                    <td class="work-waiting" data-testid="waiting-@p.Id" title="@WaitingTitle(p)"><span class="work-waiting-text">@(string.IsNullOrEmpty(p.HoldText) ? "—" : p.HoldText)</span></td>
                                     @if (Access.CanOperate(p.ProjectId))
                                     {
                                         <td>
@@ -302,7 +309,7 @@
                                 <tr>
                                     <td>
                                         <span class="monitoring-mono" style="font-weight: 600;">#@b.Identifier</span>
-                                        <span style="color: var(--text-muted);">@Truncate(b.Title, 60)</span>
+                                        <span style="color: var(--text-muted);">@TruncateUnicode(b.Title, 60)</span>
                                     </td>
                                     <td>
                                         @if (b.Labels is { Count: > 0 })
@@ -335,7 +342,7 @@
                                             {
                                                 "error" => "color: var(--error); background: var(--bg-error);",
                                                 "warning" => "color: var(--warning); background: var(--warning-bg);",
-                                                "accent" => "color: var(--accent); background: var(--accent-fill);",
+                                                "accent" => "color: #fff; background: var(--accent-fill);",
                                                 _ => "color: var(--text-muted); background: var(--bg-hover);"
                                             };
                                             <span class="cockpit-chip" style="@chipStyle">@finalText</span>
@@ -631,21 +638,6 @@
     // broken at time of filing, the root cause was not identified here and may still be present.
     private void OpenRun(Guid id) => Nav.NavigateTo($"runs/{id}");
 
-    private static string Truncate(string? s, int n)
-    {
-        if (string.IsNullOrEmpty(s)) return "";
-        return s.Length > n ? s[..n] + "…" : s;
-    }
-
-    private static string Ago(DateTimeOffset t)
-    {
-        var d = DateTimeOffset.UtcNow - t;
-        if (d.TotalMinutes < 1) return "just now";
-        if (d.TotalMinutes < 60) return $"{(int)d.TotalMinutes}m ago";
-        if (d.TotalHours < 24) return $"{(int)d.TotalHours}h ago";
-        return $"{(int)d.TotalDays}d ago";
-    }
-
     /// <summary>
     /// Sorts in-flight items so the longest-running (oldest DispatchedAt) comes first.
     /// Items with null DispatchedAt sort to the end; Id provides a stable tie-break.
@@ -667,18 +659,24 @@
             .Select(g => (HoldReasons.Label(g.Key), g.Count()))
             .ToList();
 
+    /// <summary>The tooltip of the waiting cell: since when, and the text that the cell may cut after two lines.</summary>
+    private static string? WaitingTitle(PendingWorkItemDto p) =>
+        p.HeldAt is { } heldAt ? $"Waiting since {heldAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}: {p.HoldText}" : p.HoldText;
+
     private static IEnumerable<(string Label, int Count)> GetTypeBreakdown(IEnumerable<WorkItemTaskType> types)
         => types
             .GroupBy(t => t)
             .OrderByDescending(g => g.Count())
-            .Select(g => (Label: g.Key switch
-            {
-                WorkItemTaskType.Review => "Review",
-                WorkItemTaskType.Decomposition => "Decomp",
-                WorkItemTaskType.Consolidation => "Consol",
-                WorkItemTaskType.Triage => "Triage",
-                _ => "Impl"
-            }, Count: g.Count()));
+            .Select(g => (Label: TypeLabel(g.Key), Count: g.Count()));
+
+    private static string TypeLabel(WorkItemTaskType type) => type switch
+    {
+        WorkItemTaskType.Review => "Review",
+        WorkItemTaskType.Decomposition => "Decomp",
+        WorkItemTaskType.Consolidation => "Consol",
+        WorkItemTaskType.Triage => "Triage",
+        _ => "Impl"
+    };
 
     /// <summary>
     /// Returns an inline style string for a label chip using the provider hex colour when available,

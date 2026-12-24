@@ -230,7 +230,7 @@ internal sealed class ConsolidationProviderResolver
         IProviderFactory factory = _providerFactoryOverride
             ?? new AgentProviderFactory(
                 _orchestrator, _httpClientFactory, job.PipelineConfiguration, orchestratorProxy, _failureRecorder,
-                inRunFallback: InRunFallbackSetup.For(job));
+                inRunFallback: InRunFallbackSetup.For(job), mcpServers: job.McpServers);
         var disposables = new List<IAsyncDisposable>();
         try
         {

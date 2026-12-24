@@ -285,6 +285,7 @@ Four optional limits cap how many agents run at once:
 - The Helm values say what the infrastructure can carry, for example 4 Kiro credential PVCs → at most 4 Kiro pods. The UI values say how much of that the agents may use now.
 - The lowest limit that is set applies. A UI value above the Helm value is saved, but Helm applies; the page shows "capped by the Helm chart at N". 0 or no value means no limit, in Helm and in the UI.
 - Running agents are counted from the agent Jobs in the namespace (label `app.kubernetes.io/component=agent-job`) that have not ended: pipeline runs, consolidation, triage and chats. Model-fetch Jobs (`app.kubernetes.io/component=model-fetch`) are not counted and skip the limits, but the credential PVC a Kiro model-fetch Job mounts counts as held for every start.
+- A run that succeeded keeps its slot until its pod has exited, usually a few seconds after the run ends, so the next agent finds that node free. The Job Controller deletes the Job of a pod that still runs 2 minutes later. A failed or cancelled run frees its slot at once, because its Job is deleted.
 - Chats count toward every limit. A Helm limit refuses a new chat; a UI limit never does, it only holds pipeline work.
 - Lowering a limit never stops a running agent; new agents wait until fewer run than the limit.
 - When the all-agents limit is reached, the Scheduler ends its dispatch cycle; when a template limit is reached, it stops that template for the cycle. Held work stays Pending on the Work page.
@@ -430,7 +431,7 @@ The Pipeline API has no leader election, so it does not need a `coordination.k8s
 rules:
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["create", "get", "list", "watch", "delete"]
+    verbs: ["get", "list", "delete"]
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["create", "get", "update"]
@@ -440,9 +441,6 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]                 # per-Job: pod log tail of failed agent pods, kept on the run summary
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["create", "delete"]   # per-Job derived-key Secrets (GC'd via ownerReference)
 ```
 
 **Scheduler** (`CodingAgent.Scheduler`) ServiceAccount:
