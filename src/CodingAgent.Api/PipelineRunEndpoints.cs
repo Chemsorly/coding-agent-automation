@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Pipeline;
@@ -218,44 +219,62 @@ public static class PipelineRunEndpoints
 
     // ── GET /api/export/runs.json — operator-authenticated download ───
 
+    /// <summary>Runs that the export without paging reads, and so holds in memory, at a time.</summary>
+    private const int ExportPageSize = 200;
+
     /// <summary>
     /// GET /api/export/runs.json
     /// Operator-authenticated file download of run history as JSON. The monolith served this
     /// behind its own login wall; the split API is separately reachable, so the export is gated on
     /// <see cref="ApiAuthPolicies.Operator"/> (see the mapping) rather than left anonymous.
-    /// Faithful port of src/CodingAgent.Web/EndpointRegistration.cs:30.
-    /// feedbackOnly filter applied in-memory AFTER paging (matches monolith behaviour).
-    /// TODO(Spec 046): reconcile with GET /api/pipeline-runs which filters feedbackOnly DB-side.
+    /// Without paging it holds every stored run. feedbackOnly is applied after paging: a page then holds the runs
+    /// with feedback among its rows, an export without paging all runs with feedback.
     /// </summary>
     internal static async Task<IResult> ExportRunsJson(
         IPipelineRunHistoryService history,
         bool? feedbackOnly,
         int? page,
-        int? pageSize)
+        int? pageSize,
+        CancellationToken ct = default)
     {
-        IEnumerable<PipelineRunSummary> runs;
+        IAsyncEnumerable<PipelineRunSummary> runs;
         if (page.HasValue || pageSize.HasValue)
         {
             var p = page ?? 1;
             var ps = pageSize ?? 50;
             if (PagingLimits.Validate(p, ps, RunHistoryQuery.MaxPageSize) is { } invalid)
                 return invalid;
-            var pagedResult = await history.GetRunHistoryAsync(p, ps);
-            runs = pagedResult.Items;
+            var pagedResult = await history.GetRunHistoryAsync(p, ps, ct);
+            runs = pagedResult.Items.ToAsyncEnumerable();
         }
         else
         {
-            runs = await history.GetRunHistoryAsync();
+            // A run that ends during the download moves older runs to the next page, where they are read again
+            runs = AllRunsAsync(history, ct).DistinctBy(r => r.RunId);
         }
 
-        // feedbackOnly filter is applied IN-MEMORY after paging — faithful port of monolith behaviour.
-        // This may drop rows (feedbackOnly=true with a partial page). See design.md divergence note.
         if (feedbackOnly == true)
             runs = runs.Where(r => r.Feedback is not null);
 
-        var json = System.Text.Json.JsonSerializer.Serialize(runs.ToList(), PipelineJsonOptions.Default);
-        var bytes = System.Text.Encoding.UTF8.GetBytes(json);
+        // Written while it is read: a long history in memory could end the API process
         var fileName = $"pipeline-runs-{DateTime.UtcNow:yyyy-MM-dd}.json";
-        return Results.File(bytes, "application/json", fileName);
+        return Results.Stream(
+            stream => System.Text.Json.JsonSerializer.SerializeAsync(stream, runs, PipelineJsonOptions.Default, ct),
+            "application/json", fileName);
+    }
+
+    /// <summary>The whole history, newest first, read page by page.</summary>
+    private static async IAsyncEnumerable<PipelineRunSummary> AllRunsAsync(
+        IPipelineRunHistoryService history, [EnumeratorCancellation] CancellationToken ct)
+    {
+        var page = 1;
+        PagedResult<PipelineRunSummary> result;
+        do
+        {
+            result = await history.GetRunHistoryAsync(page, ExportPageSize, ct);
+            foreach (var run in result.Items)
+                yield return run;
+            page++;
+        } while (result.HasMore);
     }
 }
