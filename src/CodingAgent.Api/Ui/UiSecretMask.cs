@@ -133,7 +133,22 @@ internal static class UiSecretMask
 
     private static McpServerConfig Restore(McpServerConfig incoming, IReadOnlyList<McpServerConfig>? storedServers, List<string> errors)
     {
-        var stored = storedServers?.FirstOrDefault(s => string.Equals(s.Name, incoming.Name, StringComparison.OrdinalIgnoreCase));
+        // NOTE [WARNING] A project can still get two same-named MCP servers with env or headers (the first save passes
+        // because only one is stored), after which every save that sends the masks back gets `400`, including the
+        // enable/disable toggle on the projects list (ProjectsListSection.razor:125) and the general project save
+        // (ProjectDetailSection.razor:1000); typing the values in works for that one save only, and the message does not
+        // say to remove or rename one (before, those saves passed but silently gave the second server the first one's
+        // secret). The issue mandates this code and keeps project duplicates allowed, so keep the code and name this
+        // effect in the PR description.
+        var sameName = (storedServers ?? []).Where(s => string.Equals(s.Name, incoming.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (sameName.Count > 1 && incoming.Env.Values.Concat(incoming.Headers.Values).Contains(Mask))
+        {
+            // The mask does not say which of them it stands for, and a guess could give one server the key of the other.
+            errors.Add($"Two stored MCP servers are named '{incoming.Name}': enter the env values and headers of this server again.");
+            return incoming;
+        }
+
+        var stored = sameName.FirstOrDefault();
         return incoming with
         {
             Env = RestoreValues(incoming.Env, stored?.Env, $"env value of MCP server '{incoming.Name}'", errors),
