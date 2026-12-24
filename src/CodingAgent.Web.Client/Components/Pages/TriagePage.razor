@@ -322,7 +322,7 @@
                                 </span>
                                 @if (attempt.Result is { } summaryResult && attempt != resultAttempt)
                                 {
-                                    <span class="triage-text" style="font-size: 13px;">“@Short(summaryResult.Summary, 160)”</span>
+                                    <span class="triage-text" style="font-size: 13px;">“@TruncateToFit(summaryResult.Summary, 160)”</span>
                                 }
                                 @if (attempt.Feedback is { } feedback)
                                 {
@@ -811,8 +811,6 @@
             parts.Add(feedback.Text);
         return string.Join("\n", parts);
     }
-
-    private static string Short(string text, int max) => text.Length <= max ? text : text[..(max - 1)] + "…";
 
     public async ValueTask DisposeAsync()
     {
