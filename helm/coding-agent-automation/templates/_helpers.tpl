@@ -112,10 +112,10 @@ Secret name — either existing or chart-managed
 {{/*
 URL that agent pods use to reach the Pipeline API (injected as ORCHESTRATOR_URL).
 
-Every process that builds an agent Job spec must resolve this identically:
-  - the Job Controller (work-item pods, via DispatchLoop)
-  - the Pipeline API (consolidation and model-fetch pods, via DispatchLifecycleService)
-  - the web service (chat pods, via ChatJobDispatcher)
+Only the Pipeline API builds agent Job specs:
+  - work-item and consolidation pods, via DispatchLifecycleService
+  - model-fetch pods, via ModelFetchJobService
+  - chat pods, via ChatJobDispatcher
 
 The API is the sole host of /hubs/agent and /api/work-items/* from Spec 044 onward, so this
 must never resolve to the web Service — agent pods pointed there fail to connect to
