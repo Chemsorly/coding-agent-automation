@@ -31,6 +31,8 @@ internal sealed class PipelineApiRunHistoryClient : IPipelineApiRunHistoryClient
             url += $"&runType={rt}";
         if (query.Outcomes is { Length: > 0 } outcomes)
             url += "&outcomes=" + string.Join("&outcomes=", outcomes);
+        if (query.RunTypes is { Length: > 0 } runTypes)
+            url += "&runTypes=" + string.Join("&runTypes=", runTypes);
 
         var result = await _http.GetFromJsonAsync<PagedResult<PipelineRunSummary>>(
             url,
