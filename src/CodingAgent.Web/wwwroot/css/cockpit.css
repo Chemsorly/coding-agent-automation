@@ -605,6 +605,12 @@
     .cockpit .runs-title-cell { width: auto; max-width: none; min-width: 240px; white-space: normal; }
 }
 
+/* Work queue: nine columns. The issue column keeps a real width and wraps; the project name and the waiting text may
+   wrap too, the latter to two lines (the cell's tooltip has the full text). */
+.cockpit .work-queue-table td:first-child { max-width: none; min-width: 240px; white-space: normal; overflow-wrap: anywhere; }
+.cockpit .work-queue-table td:nth-child(3) { white-space: normal; min-width: 120px; }
+.cockpit .work-waiting-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; }
+
 /* A destructive action is quiet until hovered: a full column of red read as an error state. */
 .cockpit .work-table .btn-cancel-small { border-color: var(--ctl-border); color: var(--text-muted); }
 .cockpit .work-table .btn-cancel-small:hover { border-color: var(--error); background: var(--error); color: #fff; }
@@ -1154,7 +1160,7 @@ textarea.triage-input.is-md { font-family: var(--font-mono); font-size: 12.5px; 
 .cockpit .credential-threshold-fields input { width: 140px; }
 .cockpit .credential-thresholds .form-buttons { margin-top: 14px; }
 .cockpit .work-waiting-counts { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 16px 10px; }
-.cockpit .work-waiting { color: var(--text-muted); font-size: 12px; max-width: 320px; }
+.cockpit .work-waiting { color: var(--text-muted); font-size: 12px; min-width: 160px; max-width: 190px; }
 /* Capacity: the per-row limit fields sit in table cells, not a .form-group, so they took no field style and
    rendered as bare browser inputs. Same look as the form-group fields, sized to a table row. */
 .cockpit .settings-section .capacity-limit-input {

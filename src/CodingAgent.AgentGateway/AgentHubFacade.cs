@@ -417,6 +417,16 @@ public sealed class AgentHubFacade : IAgentHubFacade
     }
 
     /// <inheritdoc />
+    public Task<WorkItemStatus?> GetWorkItemStatusAsync(JobId jobId, CancellationToken ct)
+    {
+        if (_workItemFallbackTransition is null || !Guid.TryParse(jobId.Value, out var id))
+            return Task.FromResult<WorkItemStatus?>(null);
+
+        // No catch: a failed read must not look like "no such work item" to orphan recovery.
+        return _workItemFallbackTransition.GetCurrentStatusAsync(id, ct);
+    }
+
+    /// <inheritdoc />
     public async Task<ConsolidationRunType?> GetConsolidationRunTypeAsync(JobId jobId, CancellationToken ct)
     {
         if (_runService.GetRun(jobId.Value)?.ConsolidationType is { } inMemory)
