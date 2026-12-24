@@ -54,8 +54,8 @@
   scenario: "An issue and its comments come from authors outside the repository"
   assertion: >
     The description stays at "## Description" under a notice, normalized, and its criteria are parsed from the
-    normalized body. Unverified comments go under "## Unverified input", normalized, with their own cap. Text by
-    verified authors gives byte-identical output. AnalysisBodyHash is always computed over the raw body.
+    normalized body. Unverified comments go under "## Unverified input", normalized and quoted, with their own cap.
+    Text by verified authors gives byte-identical output. AnalysisBodyHash is always computed over the raw body.
   observable_signals:
     - log_level: Information
       message_pattern: "Pipeline {RunId} issue context: {UnverifiedComments} unverified of {TotalComments} comments, author verified: {AuthorVerified}"
@@ -67,7 +67,7 @@
   scenario: "A pull request has comments by authors outside the repository"
   assertion: >
     They are dropped before the cap of 50, so they do not start a rework or count as review feedback. The PR
-    conversation file shows them normalized under [UNVERIFIED], checked before [HUMAN/AUTHOR]. They are not brain
+    conversation file shows them normalized and quoted under [UNVERIFIED], checked before [HUMAN/AUTHOR]. They are not brain
     evidence. In the PR body they are marked and normalized, with their mentions guarded. A verified-only
     conversation gives byte-identical output.
   observable_signals:

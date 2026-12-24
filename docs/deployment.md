@@ -420,7 +420,7 @@ The Pipeline API has no leader election, so it does not need a `coordination.k8s
 rules:
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["create", "get", "list", "watch", "delete"]
+    verbs: ["get", "list", "delete"]
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["create", "get", "update"]
@@ -430,9 +430,6 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]                 # per-Job: pod log tail of failed agent pods, kept on the run summary
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["create", "delete"]   # per-Job derived-key Secrets (GC'd via ownerReference)
 ```
 
 **Scheduler** (`CodingAgent.Scheduler`) ServiceAccount:
