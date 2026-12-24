@@ -167,11 +167,18 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Edits only a note of this issue that the token's own user wrote: the note is read through the issue first, so
+    /// a note of another issue is not found, and a note of another author is refused. A maintainer's note keeps its
+    /// author when edited, so editing it would make the new text read as that person's.
+    /// </remarks>
     public async Task UpdateCommentAsync(IssueIdentifier issueIdentifier, long commentId, string body, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(issueIdentifier.Value);
         ArgumentNullException.ThrowIfNull(body);
         var iid = ParseIdentifier(issueIdentifier);
+
+        await EnsureOwnNoteOnIssueAsync(iid, commentId, issueIdentifier, ct);
 
         try
         {
@@ -191,6 +198,43 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
                 : $"Issue with identifier '{issueIdentifier}' was not found in project {ProjectId}.";
             Log.Error(ex, "Failed to update comment on issue '{Identifier}' in project {ProjectId}: {Message}", issueIdentifier, ProjectId, message);
             throw new InvalidOperationException(message, ex);
+        }
+    }
+
+    /// <summary>
+    /// Throws unless note <paramref name="noteId"/> belongs to issue <paramref name="iid"/> and was written by the
+    /// token's own user.
+    /// </summary>
+    private async Task EnsureOwnNoteOnIssueAsync(long iid, long noteId, IssueIdentifier issueIdentifier, CancellationToken ct)
+    {
+        ProjectIssueNote? note;
+        try
+        {
+            // GET /projects/:id/issues/:iid/notes/:note_id: a note of another issue answers 404.
+            note = await ExecuteWithResilienceAsync(
+                client =>
+                {
+                    var noteClient = client.GetProjectIssueNoteClient(ProjectId);
+                    return Task.Run(() => noteClient.Get(iid, noteId), ct);
+                },
+                "GetComment", ct);
+        }
+        catch (GitLabException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            throw new InvalidOperationException(
+                $"Comment '{noteId}' was not found on issue '{issueIdentifier}' in project {ProjectId}.", ex);
+        }
+
+        if (note is null)
+            throw new InvalidOperationException($"Comment '{noteId}' was not found on issue '{issueIdentifier}' in project {ProjectId}.");
+
+        var ownUser = await ExecuteWithResilienceAsync(client => client.Users.GetCurrentUserAsync(ct), "GetCurrentUser", ct);
+        if (note.Author is null || note.Author.Id != ownUser.Id)
+        {
+            Log.Warning("Refused to update comment {CommentId} on issue '{Identifier}' in project {ProjectId}: another account wrote it",
+                noteId, issueIdentifier, ProjectId);
+            throw new InvalidOperationException(
+                $"Comment '{noteId}' on issue '{issueIdentifier}' was not written by this pipeline's account; only its own comments may be updated.");
         }
     }
 

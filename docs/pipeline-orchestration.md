@@ -247,7 +247,7 @@ Before a fix round starts for a completed but failed External CI run (local gate
 
 The retry prompt includes the full gate failure details and points the agent to diagnostic output files. Each retry attempt is a `--resume` call, so the agent has full conversation history.
 
-If all retries are exhausted, or the fix agent changed nothing twice in a row, a **draft PR** is created with the failing code and the issue label is set to `agent:error`. The pipeline completes with `FailureCategory = QualityGateExhausted`. When external CI failed for an infrastructure reason, it completes with `FailureCategory = InfrastructureFailure` instead. The same applies when the fix agent's model provider is misconfigured, answers 10 consecutive rate-limit/overload responses, or returns 3 empty answers in a row (exit code 0, no tokens, no output); none of these costs a retry. A used-up quota or rejected credentials end the run Failed (`InfrastructureFailure`) without failure feedback and without a draft PR: the API pauses the credential and queues the work again (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). The same applies when any other agent call of the run (code review, acceptance-criteria check, cleanup) hits a used-up quota or rejected credentials before the PR is marked ready. A run that has already marked its PR ready finishes normally, with one exception: when CI on the ready PR fails and the fix agent then hits the limit, the PR goes back to a draft and the run ends Failed (`InfrastructureFailure`). `agent:error` is applied both when retries are exhausted (draft PR path) and when an unexpected exception escapes the pipeline's error boundary (e.g., unhandled infrastructure failure) — in both cases the issue requires human attention before the next run.
+If all retries are exhausted, or the fix agent changed nothing twice in a row, a **draft PR** is created with the failing code and the issue label is set to `agent:error`. The pipeline completes with `FailureCategory = QualityGateExhausted`. When external CI failed for an infrastructure reason, it completes with `FailureCategory = InfrastructureFailure` instead. The same applies when the fix agent's model provider is misconfigured, answers 10 consecutive rate-limit/overload responses, or returns 3 empty answers in a row (exit code 0, no tokens, no output); none of these costs a retry. A used-up quota or rejected credentials end the run Failed (`InfrastructureFailure`) without failure feedback and without a draft PR: the API pauses the credential and queues the work again, unless the route's fallback runs on the same job template (Claude Code, or OpenCode with the same Base URL): then the run continues on the fallback in its pod (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). The same applies when any other agent call of the run (code review, acceptance-criteria check, cleanup) hits a used-up quota or rejected credentials before the PR is marked ready. A run that has already marked its PR ready finishes normally, with one exception: when CI on the ready PR fails and the fix agent then hits the limit, the PR goes back to a draft and the run ends Failed (`InfrastructureFailure`). `agent:error` is applied both when retries are exhausted (draft PR path) and when an unexpected exception escapes the pipeline's error boundary (e.g., unhandled infrastructure failure) — in both cases the issue requires human attention before the next run.
 
 ## Label Transitions
 
@@ -271,7 +271,7 @@ stateDiagram-v2
     ip --> err : error / timeout
     ip --> cancel : user cancels
     ip --> next : conflict restart (automatic)
-    ip --> next : credential paused (automatic requeue)
+    ip --> next : credential paused, no same-image fallback (automatic requeue)
     ip --> done : PR merged during run
     ip --> cancel : PR closed without merge
     done --> next : user requests rework
@@ -283,7 +283,7 @@ stateDiagram-v2
 
 To re-queue an issue in closed-loop mode, add `agent:next`. The loop skips an issue that still carries `agent:error` or `agent:needs-refinement`, so remove that label as well; a leftover `agent:wont-do` or `agent:cancelled` does not stop it. A manual dispatch from the issue drawer works from any of these labels and replaces the old label with `agent:next` first; a re-dispatch from the run page leaves the label until the run starts.
 
-The `ip → next` conflict-restart transition is automatic and does not require human action. It fires when `PollCiWithNotStartedRetryAsync` detects a conflicted PR branch during CI polling. The re-dispatched run reworks a PR that was already marked ready (`RunMode.Rework`, rebased onto the base branch); a PR that is still the early draft is closed, and the run starts on a fresh branch. A run whose agent credential hit its quota or was rejected also returns to `agent:next` automatically; its work waits in the queue until the credential is resumed.
+The `ip → next` conflict-restart transition is automatic and does not require human action. It fires when `PollCiWithNotStartedRetryAsync` detects a conflicted PR branch during CI polling. The re-dispatched run reworks a PR that was already marked ready (`RunMode.Rework`, rebased onto the base branch); a PR that is still the early draft is closed, and the run starts on a fresh branch. A run whose agent credential hit its quota or was rejected also returns to `agent:next` automatically, unless it continues on a fallback on the same job template; its work waits in the queue until the credential is resumed, or runs on its row's fallback (see [Agent Routing — Fallback Routes](agent-routing.md#fallback-routes)).
 
 ## Housekeeping
 
@@ -484,7 +484,7 @@ stateDiagram-v2
     ip --> done : review succeeds
     ip --> err : review fails
     ip --> cancel : user cancels
-    ip --> next : quota used up or login rejected (automatic requeue)
+    ip --> next : quota used up or login rejected, no same-image fallback (automatic requeue)
     done --> next : user requests re-review
     err --> next : user re-queues
 ```
@@ -493,7 +493,7 @@ stateDiagram-v2
 - **Success**: `agent:in-progress` → `agent:done`
 - **Failure**: `agent:in-progress` → `agent:error`
 - **Cancellation**: `agent:in-progress` → `agent:cancelled`
-- **Quota used up or login rejected**: `agent:in-progress` → `agent:next`; the credential is paused and the review is queued again (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses))
+- **Quota used up or login rejected**: `agent:in-progress` → `agent:next`; the credential is paused and the review is queued again, where it waits for the credential or runs on the row's fallback; with a fallback on the same job template (Claude Code, or OpenCode with the same Base URL) the review continues instead (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses))
 
 Re-review is always explicitly triggered by the user (remove `agent:done`, re-add `agent:next`). New commits alone do NOT trigger re-review.
 
@@ -742,8 +742,8 @@ stateDiagram-v2
     AgentInProgress --> AgentEpicReview : Phase 1 success
     AgentInProgress --> AgentError : Phase 1 failure
     AgentInProgress --> AgentCancelled : User cancels the run
-    AgentInProgress --> AgentEpic : credential paused (Phase 1, automatic requeue)
-    AgentInProgress --> AgentEpicApproved : credential paused (Phase 2, automatic requeue)
+    AgentInProgress --> AgentEpic : credential paused, no same-image fallback (Phase 1, automatic requeue)
+    AgentInProgress --> AgentEpicApproved : credential paused, no same-image fallback (Phase 2, automatic requeue)
     AgentEpicReview --> AgentEpic : User requests re-analysis
     AgentEpicReview --> AgentEpicApproved : User approves plan
     AgentEpicApproved --> AgentInProgress : Phase 2 dispatched
@@ -849,7 +849,7 @@ Created → CloningRepository (executor + read-only project repositories) → Ru
 | Run failed | `agent:error` — re-run by setting `agent:triage`, or from the app |
 | Run cancelled | `agent:cancelled` — re-run by setting `agent:triage`, or from the app |
 | Dispatch failed | back to `agent:triage` (never `agent:next`) |
-| Credential paused (quota used up or login rejected) | back to `agent:triage`; the attempt is queued again and waits for the credential |
+| Credential paused (quota used up or login rejected) | back to `agent:triage`; the attempt is queued again and waits for the credential or runs on the row's fallback; with a fallback on the same job template (Claude Code, or OpenCode with the same Base URL) the run continues instead |
 | Issues created in the app | `agent:done` |
 | Dismissed in the app | `agent:wont-do` |
 
