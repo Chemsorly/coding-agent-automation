@@ -1,4 +1,6 @@
 using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.RegularExpressions;
 using CodingAgent.Web.Auth;
 using CodingAgent.Web.IntegrationTests.Smoke;
@@ -42,16 +44,22 @@ public sealed class KeycloakFixture : IAsyncLifetime
 
     public OidcWebApplicationFactory Factory { get; private set; } = null!;
 
+    /// <summary>A second web host against the same realm, with the MCP server on (#4982).</summary>
+    public McpKeycloakWebApplicationFactory McpFactory { get; private set; } = null!;
+
     public async Task InitializeAsync()
     {
+        // The realm issues MCP access tokens for one URL, so the port of the MCP host is chosen before either starts.
+        var mcpPort = FreePort();
+        var realm = (await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Auth", "Keycloak", $"{Realm}-realm.json")))
+            .Replace("__MCP_URL__", McpKeycloakWebApplicationFactory.UrlOn(mcpPort), StringComparison.Ordinal);
+
         KeycloakContainer container;
         try
         {
             container = new KeycloakBuilder()
                 .WithImage(KeycloakImage)
-                .WithResourceMapping(
-                    new FileInfo(Path.Combine(AppContext.BaseDirectory, "Auth", "Keycloak", $"{Realm}-realm.json")),
-                    "/opt/keycloak/data/import/")
+                .WithResourceMapping(Encoding.UTF8.GetBytes(realm), $"/opt/keycloak/data/import/{Realm}-realm.json")
                 .WithCommand("--import-realm")
                 .Build();
         }
@@ -65,14 +73,24 @@ public sealed class KeycloakFixture : IAsyncLifetime
         await _keycloak.StartAsync();
         Issuer = new Uri(new Uri(_keycloak.GetBaseAddress()), $"realms/{Realm}").ToString();
         Factory = new OidcWebApplicationFactory(Issuer);
+        McpFactory = new McpKeycloakWebApplicationFactory(Issuer, mcpPort);
     }
 
     public async Task DisposeAsync()
     {
         if (Factory is not null)
             await Factory.DisposeAsync();
+        if (McpFactory is not null)
+            await McpFactory.DisposeAsync();
         if (_keycloak is not null)
             await _keycloak.DisposeAsync();
+    }
+
+    private static int FreePort()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        return ((IPEndPoint)listener.LocalEndpoint).Port;
     }
 }
 
@@ -81,7 +99,7 @@ public sealed class KeycloakFixture : IAsyncLifetime
 /// groups (one bound to <see cref="KeycloakFixture.PaymentsProjectId"/>), and a test-only
 /// <c>/test/whoami</c> endpoint that reports the session claims and the evaluated grant.
 /// </summary>
-public sealed class OidcWebApplicationFactory(string issuer) : CustomWebApplicationFactory
+public class OidcWebApplicationFactory(string issuer) : CustomWebApplicationFactory
 {
     private static readonly string[] AuthVariables =
     [
@@ -187,13 +205,23 @@ public sealed partial class OidcFlowDriver : IDisposable
             throw new InvalidOperationException($"Expected a challenge redirect, got {(int)challenge.StatusCode}");
         AuthorizeUrl = challenge.Headers.Location!;
 
-        var loginPage = await SendToKeycloakAsync(new HttpRequestMessage(HttpMethod.Get, AuthorizeUrl));
+        var submit = await SubmitLoginFormAsync(AuthorizeUrl, username, password);
+        if (submit.StatusCode != HttpStatusCode.Found && submit.StatusCode != HttpStatusCode.Redirect)
+            return submit; // Keycloak re-rendered the form (wrong password)
+
+        return await App.GetAsync(submit.Headers.Location!);
+    }
+
+    /// <summary>Opens a Keycloak authorize URL and submits its login form; on success the answer redirects to the client's callback.</summary>
+    public async Task<HttpResponseMessage> SubmitLoginFormAsync(Uri authorizeUrl, string username, string password)
+    {
+        var loginPage = await SendToKeycloakAsync(new HttpRequestMessage(HttpMethod.Get, authorizeUrl));
         var html = await loginPage.Content.ReadAsStringAsync();
         var action = LoginFormAction().Match(html);
         if (!action.Success)
             throw new InvalidOperationException($"No Keycloak login form ({(int)loginPage.StatusCode}): {html[..Math.Min(html.Length, 500)]}");
 
-        var submit = await SendToKeycloakAsync(new HttpRequestMessage(HttpMethod.Post, WebUtility.HtmlDecode(action.Groups["action"].Value))
+        return await SendToKeycloakAsync(new HttpRequestMessage(HttpMethod.Post, WebUtility.HtmlDecode(action.Groups["action"].Value))
         {
             Content = new FormUrlEncodedContent(new Dictionary<string, string>
             {
@@ -202,10 +230,6 @@ public sealed partial class OidcFlowDriver : IDisposable
                 ["credentialId"] = "",
             }),
         });
-        if (submit.StatusCode != HttpStatusCode.Found && submit.StatusCode != HttpStatusCode.Redirect)
-            return submit; // Keycloak re-rendered the form (wrong password)
-
-        return await App.GetAsync(submit.Headers.Location!);
     }
 
     public async Task<OidcWebApplicationFactory.WhoAmI?> WhoAmIAsync()

@@ -121,7 +121,8 @@ web:
     basePath: "./"
   # Spec 059: public address of the cockpit, with its base path if it has one, e.g. https://caa.example.com.
   # Notifications use it for the "Open run", "Open triage" and "Open credentials" links. Empty (default): messages
-  # link only to the issue and the pull request. Passed to the Pipeline API pods only, as WebUI__PublicUrl.
+  # link only to the issue and the pull request. Passed to the Pipeline API pods, as WebUI__PublicUrl.
+  # The MCP server (auth.mcp) needs it too: its address is <publicUrl>/mcp.
   publicUrl: ""
 
 # ── Secrets ──────────────────────────────────────────────────────────────────
@@ -230,6 +231,13 @@ auth:
     # Keycloak: "groups" (Group Membership mapper, "Add to ID token" on).
     # Entra ID: "groups" (group object IDs) or "roles" (app roles).
     groupsClaim: groups
+
+  # Read-only MCP server at <web.publicUrl>/mcp (#4982): people's own coding agents (Claude Code, VS Code, OpenCode, ...) ask
+  # about runs, the queue and the status. Each person signs in through the OIDC provider above and sees what their role
+  # bindings allow, always read-only. Needs auth.oidc and web.publicUrl, and a public client at the identity provider that
+  # issues access tokens for that URL: see "MCP server" in docs/authentication.md.
+  mcp:
+    enabled: false
 
   rbac:
     # Role of every signed-in user without a matching binding: "" (no access), readonly or operator.

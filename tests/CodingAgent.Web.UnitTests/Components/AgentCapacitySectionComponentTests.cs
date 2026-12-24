@@ -78,6 +78,15 @@ public class AgentCapacitySectionComponentTests : BunitContext
         cut.Find("[data-testid='capacity-row-'] [data-testid='capacity-applies']").TextContent.Trim().Should().Be("none");
     }
 
+    [Fact]
+    public void OnlyTheAllAgentsRow_IsMarkedAsTheTotalRow()
+    {
+        var cut = RenderSection();
+
+        cut.FindAll("tr.capacity-total-row").Should().ContainSingle()
+            .Which.GetAttribute("data-testid").Should().Be("capacity-row-all", "the overall limit stands apart from the limits per job template");
+    }
+
     // req 1.6
     [Fact]
     public void UiAboveHelm_IsShownAsCapped()

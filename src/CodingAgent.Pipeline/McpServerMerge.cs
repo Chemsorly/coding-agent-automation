@@ -6,6 +6,7 @@ namespace CodingAgent.Pipeline;
 /// Stateless utility for merging profile-level and project-level MCP server configurations.
 /// Project servers override profile servers with the same Name (case-insensitive);
 /// new project server names are appended. Null or empty project servers = passthrough.
+/// When one list has two servers with the same name, the last one wins.
 /// </summary>
 public static class McpServerMerge
 {
@@ -28,15 +29,13 @@ public static class McpServerMerge
         IReadOnlyList<McpServerConfig> profileServers,
         IReadOnlyList<McpServerConfig>? projectServers)
     {
-        // TODO: profileServers is not null-guarded. Passing null reaches profileServers.ToDictionary(...)
-        // and throws NullReferenceException. Add ArgumentNullException.ThrowIfNull(profileServers) or
-        // a null-coalescing fallback (profileServers ?? []) to make the public contract explicit.
         if (projectServers is null or { Count: 0 })
             return profileServers;
 
-        var merged = profileServers.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);
-        foreach (var ps in projectServers)
-            merged[ps.Name] = ps;
+        // Not ToDictionary: it throws on two servers with the same name, and then no run of the project can start.
+        var merged = new Dictionary<string, McpServerConfig>(StringComparer.OrdinalIgnoreCase);
+        foreach (var server in profileServers.Concat(projectServers))
+            merged[server.Name] = server;
 
         return merged.Values.ToList();
     }

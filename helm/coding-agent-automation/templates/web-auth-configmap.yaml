@@ -8,6 +8,11 @@ The .NET configuration binder is case-insensitive, so the Helm value names bind 
 {{- $admin := omit ($auth.admin | default dict) "existingSecret" "existingSecretKey" -}}
 {{- $oidc := omit ($auth.oidc | default dict) "clientSecret" -}}
 {{- $rbac := $auth.rbac | default dict -}}
+{{- /* #4982: the endpoint's public URL, empty while the MCP server is off. validateAuth has checked web.publicUrl. */ -}}
+{{- $mcpUrl := "" -}}
+{{- if ($auth.mcp | default dict).enabled -}}
+{{- $mcpUrl = printf "%s/mcp" (trimSuffix "/" .Values.web.publicUrl) -}}
+{{- end -}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -22,5 +27,6 @@ data:
           "loginRateLimitPerMinute" ($auth.loginRateLimitPerMinute | default 5)
           "admin" $admin
           "oidc" $oidc
+          "mcp" (dict "url" $mcpUrl)
           "rbac" (dict "defaultRole" ($rbac.defaultRole | default "") "bindings" ($rbac.bindings | default list))
         ) | toPrettyJson | nindent 4 }}
