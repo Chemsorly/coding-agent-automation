@@ -43,6 +43,8 @@ public sealed class UiRunClient(HttpClient http, IUiAccessTokenSource tokens) : 
             url += $"&runType={runType}";
         if (query.Outcomes is { Length: > 0 } outcomes)
             url += "&outcomes=" + string.Join("&outcomes=", outcomes);
+        if (query.RunTypes is { Length: > 0 } runTypes)
+            url += "&runTypes=" + string.Join("&runTypes=", runTypes);
         return GetAsync(url, UiJsonContext.Default.PagedResultPipelineRunSummary, ct);
     }
 

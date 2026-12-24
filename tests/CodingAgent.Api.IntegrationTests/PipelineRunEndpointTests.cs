@@ -412,6 +412,44 @@ public sealed class PipelineRunEndpointTests
         }
     }
 
+    [Fact]
+    public async Task GetRunHistory_RunTypesFilter_WithIncludeActive_MergesOnlyActiveRunsOfTheseTypes()
+    {
+        var runService = _factory.Services.GetRequiredService<IOrchestratorRunService>();
+        PipelineRun ActiveRun(PipelineRunType runType) => new()
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = $"run-types-active-{Guid.NewGuid():N}",
+            IssueTitle = "Active run",
+            IssueProviderConfigId = "prov-1",
+            RepoProviderConfigId = "repo-1",
+            CurrentStep = PipelineStep.Created,
+            InitiatedBy = "test",
+            RunType = runType
+        };
+        var matching = ActiveRun(PipelineRunType.Consolidation);
+        var other = ActiveRun(PipelineRunType.Implementation);
+        runService.AddRun(matching);
+        runService.AddRun(other);
+
+        try
+        {
+            var response = await _client.GetAsync("/api/pipeline-runs?includeActive=true&runTypes=Consolidation&pageSize=500");
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+            var body = await response.Content.ReadFromJsonAsync<PagedResult<PipelineRunSummary>>(PipelineJsonOptions.Default);
+            body.Should().NotBeNull();
+            body!.Items.Should().Contain(r => r.RunId == matching.RunId);
+            body.Items.Should().NotContain(r => r.RunId == other.RunId,
+                "the includeActive merge must honor the runTypes filter");
+        }
+        finally
+        {
+            runService.RemoveRun((RunId)matching.RunId);
+            runService.RemoveRun((RunId)other.RunId);
+        }
+    }
+
     // ── GET /api/pipeline-runs?includeActive=true — Pending run exclusion (issue #2528) ──────
 
     /// <summary>

@@ -98,6 +98,19 @@ public sealed class PipelineApiRemainingClientsTests
     }
 
     [Fact]
+    public async Task RunHistoryClient_GetRunHistoryAsync_PassesRunTypes()
+    {
+        var (client, handler) = Create(h => new PipelineApiRunHistoryClient(h));
+        handler.Respond = _ => JsonResponse(MakeEmptyPage());
+
+        await client.GetRunHistoryAsync(new RunHistoryQuery(
+            RunTypes: [PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition]));
+
+        handler.LastRequest!.RequestUri!.PathAndQuery.Should()
+            .Contain("runTypes=DecompositionAnalysis&runTypes=Decomposition");
+    }
+
+    [Fact]
     public async Task RunHistoryClient_AddRunToHistoryAsync_SendsPost()
     {
         var (client, handler) = Create(h => new PipelineApiRunHistoryClient(h));
