@@ -28,6 +28,9 @@ internal static class McpSignIn
     /// </summary>
     private static readonly TimeSpan ClockSkew = TimeSpan.FromSeconds(30);
 
+    /// <summary>How the metadata says an access token is sent: in the <c>Authorization</c> header only.</summary>
+    private static readonly string[] BearerMethods = ["header"];
+
     /// <summary>Whether the deployment turned the MCP server on; read at registration, before the options are validated.</summary>
     public static bool IsEnabled(IConfiguration configuration) =>
         !string.IsNullOrWhiteSpace(configuration[$"{AuthOptions.SectionName}:{nameof(AuthOptions.Mcp)}:{nameof(McpOptions.Url)}"]);
@@ -80,7 +83,8 @@ internal static class McpSignIn
             OnAuthenticationFailed = context =>
             {
                 // The type says what was wrong (expired, audience, issuer, signature); the message can quote the token.
-                logger.LogInformation("MCP access token refused: {Reason}", context.Exception.GetType().Name);
+                if (logger.IsEnabled(LogLevel.Information))
+                    logger.LogInformation("MCP access token refused: {Reason}", context.Exception.GetType().Name);
                 return Task.CompletedTask;
             },
         };
@@ -96,7 +100,7 @@ internal static class McpSignIn
         {
             ["resource"] = auth.Value.Mcp.Url,
             ["authorization_servers"] = new[] { auth.Value.Oidc.Issuer! },
-            ["bearer_methods_supported"] = new[] { "header" },
+            ["bearer_methods_supported"] = BearerMethods,
             ["resource_name"] = "Coding agent pipeline (read-only)",
         })).AllowAnonymous();
         return app;

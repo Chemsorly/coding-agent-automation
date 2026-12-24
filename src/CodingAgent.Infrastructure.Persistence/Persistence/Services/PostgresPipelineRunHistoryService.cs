@@ -350,35 +350,7 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
         return await ScanPagedAsync(db, page, pageSize,
             fetchBatch: async (db, offset, batchSize, innerCt) =>
             {
-                // Outcome (FinalStep), project (ProjectId), since (StartedAt), and runType (RunType)
-                // filters run DB-side, before the page offset — so paging is correct across history.
-                IQueryable<PipelineRunEntity> q = db.PipelineRuns.AsNoTracking();
-                if (filters.FinalStep is { } step)
-                    q = q.Where(r => r.FinalStep == step);
-                if (!string.IsNullOrEmpty(filters.ProjectId))
-                    q = q.Where(r => r.ProjectId == filters.ProjectId);
-                if (filters.Since is { } sinceValue)
-                    q = q.Where(r => r.StartedAt >= sinceValue);
-                if (filters.RunType is { } rt)
-                    q = q.Where(r => r.RunType == rt);
-                if (filters.Outcomes is { Length: > 0 } outcomes)
-                {
-                    var wanted = outcomes.Select(o => (RunOutcome?)o).ToList();
-                    q = q.Where(r => wanted.Contains(r.Outcome));
-                }
-                if (filters.RunTypes is { Length: > 0 } runTypes)
-                {
-                    var wantedTypes = runTypes.ToList();
-                    q = q.Where(r => wantedTypes.Contains(r.RunType));
-                }
-                if (!string.IsNullOrEmpty(filters.Number))
-                {
-                    // The same rule as RunHistoryQuery.MatchesNumber, which filters the in-flight runs.
-                    var number = filters.Number;
-                    var urlEnd = "/" + number;
-                    q = q.Where(r => r.IssueIdentifier == number || (r.PullRequestUrl != null && r.PullRequestUrl.EndsWith(urlEnd)));
-                }
-                return await q
+                return await ApplyFilters(db.PipelineRuns.AsNoTracking(), filters)
                     .OrderByDescending(r => r.StartedAt)
                     .Skip(offset)
                     .Take(batchSize)
@@ -387,6 +359,39 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
             },
             include: null,
             ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The filters as conditions of the query, so they run DB-side before the page offset and paging is correct across history.
+    /// </summary>
+    private static IQueryable<PipelineRunEntity> ApplyFilters(IQueryable<PipelineRunEntity> q, RunHistoryFilters filters)
+    {
+        if (filters.FinalStep is { } step)
+            q = q.Where(r => r.FinalStep == step);
+        if (!string.IsNullOrEmpty(filters.ProjectId))
+            q = q.Where(r => r.ProjectId == filters.ProjectId);
+        if (filters.Since is { } sinceValue)
+            q = q.Where(r => r.StartedAt >= sinceValue);
+        if (filters.RunType is { } rt)
+            q = q.Where(r => r.RunType == rt);
+        if (filters.Outcomes is { Length: > 0 } outcomes)
+        {
+            var wanted = outcomes.Select(o => (RunOutcome?)o).ToList();
+            q = q.Where(r => wanted.Contains(r.Outcome));
+        }
+        if (filters.RunTypes is { Length: > 0 } runTypes)
+        {
+            var wantedTypes = runTypes.ToList();
+            q = q.Where(r => wantedTypes.Contains(r.RunType));
+        }
+        if (!string.IsNullOrEmpty(filters.Number))
+        {
+            // The same rule as RunHistoryQuery.MatchesNumber, which filters the in-flight runs.
+            var number = filters.Number;
+            var urlEnd = "/" + number;
+            q = q.Where(r => r.IssueIdentifier == number || (r.PullRequestUrl != null && r.PullRequestUrl.EndsWith(urlEnd)));
+        }
+        return q;
     }
 
     private async Task AddRunToHistoryInternalAsync(PipelineRunSummary summary, CancellationToken ct)

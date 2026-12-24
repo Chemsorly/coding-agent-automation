@@ -11,6 +11,8 @@ namespace CodingAgent.Api.Mcp;
 /// </summary>
 internal static class McpArguments
 {
+    private const string IntegerType = "integer";
+
     /// <summary>
     /// Refuses a call that leaves out a required argument or sends one of a JSON type the tool's
     /// <paramref name="schema"/> does not list, for example the issue number 123 instead of "123".
@@ -49,7 +51,7 @@ internal static class McpArguments
     private static bool IsType(JsonElement value, string? type) => value.ValueKind switch
     {
         JsonValueKind.String => type == "string",
-        JsonValueKind.Number => type == "number" || (type == "integer" && value.TryGetInt32(out _)),
+        JsonValueKind.Number => type == "number" || (type == IntegerType && value.TryGetInt32(out _)),
         JsonValueKind.True or JsonValueKind.False => type == "boolean",
         JsonValueKind.Array => type == "array",
         JsonValueKind.Object => type == "object",
@@ -63,11 +65,11 @@ internal static class McpArguments
         var type = schema.GetProperty("type");
         var names = type.ValueKind == JsonValueKind.Array ? type.EnumerateArray().Select(t => t.GetString()!).ToList() : [type.GetString()!];
         // An integer argument also takes digits in quotes; "null" is the same as leaving the argument out.
-        var name = names.Contains("integer") ? "integer" : names.First(n => n != "null");
+        var name = names.Contains(IntegerType) ? IntegerType : names.First(n => n != "null");
         return name switch
         {
             "array" => "an array of strings",
-            "integer" => "an integer",
+            IntegerType => "an integer",
             _ => "a " + name,
         };
     }
