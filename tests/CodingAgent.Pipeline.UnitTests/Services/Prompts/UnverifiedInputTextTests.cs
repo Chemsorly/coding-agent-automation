@@ -42,6 +42,16 @@ public class UnverifiedInputTextTests
         result.Should().Be(expected);
     }
 
+    // The normalizer removes the invisible character first, which leaves one CRLF. Converting the line ends before
+    // the call would see a single CR and an LF, and quote an empty line between them.
+    [Fact]
+    public void QuoteComment_InvisibleCharacterBetweenCrAndLf_IsOneLineBreak()
+    {
+        var result = UnverifiedInputText.QuoteComment("a\r\u200B\nb").ReplaceLineEndings("\n");
+
+        result.Should().Be("> a\n> b");
+    }
+
     [Fact]
     public void AppendCommentSectionStart_NullBuilder_ThrowsArgumentNullException()
     {

@@ -92,12 +92,8 @@ internal static class UnverifiedInputText
     /// The body of an unverified comment for a context file: normalized, with every line quoted, so that no line of
     /// it starts a heading or the line that names a comment's author.
     /// </summary>
-    public static string QuoteComment(string? body)
-    {
-        // The normalizer splits lines at "\n" only, but a single CR ends a line on the rendered page too.
-        var lines = body?.Replace("\r\n", "\n").Replace('\r', '\n');
-        return "> " + AgentTextNormalizer.Normalize(lines).ReplaceLineEndings(Environment.NewLine + "> ");
-    }
+    public static string QuoteComment(string? body) =>
+        "> " + AgentTextNormalizer.Normalize(body).ReplaceLineEndings(Environment.NewLine + "> ");
 
     /// <summary>Appends the description notice, followed by a blank line.</summary>
     public static void AppendDescriptionNotice(StringBuilder sb)
