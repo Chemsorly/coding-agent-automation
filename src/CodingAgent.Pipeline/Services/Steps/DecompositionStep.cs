@@ -72,7 +72,14 @@ public sealed class DecompositionStep : IPipelineStep
         UnverifiedInputTelemetry.RecordIssueContext(activity, logger, run.RunId, context.Issue, comments);
 
         // 3. Query existing agent-generated sub-issues for deduplication context
-        var existingTitles = await QueryExistingSubIssueTitlesAsync(context.IssueOps, context.ProjectContext, logger, run.RunId, ct);
+        // Without the list of the own tracker, a rerun would create the existing sub-issues a second time.
+        IReadOnlyList<string> existingTitles = [];
+        var listed = await context.TryCriticalAsync(
+            async () => existingTitles = await QueryExistingSubIssueTitlesAsync(context.IssueOps, context.ProjectContext, logger, run.RunId, ct),
+            "Listing the existing sub-issues", ct);
+        if (listed == StepResult.Stop)
+            return StepResult.Stop;
+
         if (existingTitles.Count > 0)
         {
             // Append existing sub-issue titles to the issue context file for deduplication
@@ -197,6 +204,8 @@ public sealed class DecompositionStep : IPipelineStep
     /// For repo epics (<paramref name="projectContext"/> is null), reads only from the run's own tracker.
     /// For project epics, also reads from each enabled template tracker so that a rerun does not
     /// recreate sub-issues that were already created in a previous partial run.
+    /// Throws when the own tracker cannot be listed. A template tracker that fails is skipped with a warning,
+    /// so that one broken tracker does not block the sub-issues of the others.
     /// Returns a deduplicated list of titles (case-sensitive).
     /// </summary>
     private static async Task<IReadOnlyList<string>> QueryExistingSubIssueTitlesAsync(
@@ -212,7 +221,7 @@ public sealed class DecompositionStep : IPipelineStep
         // Always read from the run's own (epic) tracker via the unscoped path.
         await CollectTitlesFromTrackerAsync(
             (page, pageSize, labels, token) => issueOps.ListOpenIssuesAsync(page, pageSize, labels, token),
-            generatedLabels, titles, logger, runId, ct);
+            generatedLabels, titles, ct);
 
         // For project epics, also read from each enabled template tracker.
         if (projectContext is not null)
@@ -222,14 +231,17 @@ public sealed class DecompositionStep : IPipelineStep
                 if (!repo.DecompositionEnabled || string.IsNullOrEmpty(repo.IssueProviderId))
                     continue;
 
-                // TODO: Skip repo.IssueProviderId when it equals the run's own IssueProviderConfigId to avoid
-                // a redundant network round-trip. The HashSet deduplicates titles so correctness is unaffected,
-                // but the extra call is unnecessary when the epic tracker and a template tracker are the same.
-                // See review finding: DecompositionStep — duplicate call for same-tracker template.
                 var providerId = repo.IssueProviderId;
-                await CollectTitlesFromTrackerAsync(
-                    (page, pageSize, labels, token) => issueOps.ListOpenIssuesForProviderAsync(providerId, page, pageSize, labels, token),
-                    generatedLabels, titles, logger, runId, ct);
+                try
+                {
+                    await CollectTitlesFromTrackerAsync(
+                        (page, pageSize, labels, token) => issueOps.ListOpenIssuesForProviderAsync(providerId, page, pageSize, labels, token),
+                        generatedLabels, titles, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.Warning(ex, "Pipeline {RunId} failed to query existing sub-issues for deduplication", runId);
+                }
             }
         }
 
@@ -238,14 +250,8 @@ public sealed class DecompositionStep : IPipelineStep
 
     /// <summary>
     /// Paginates through issues returned by <paramref name="listAsync"/> and adds their titles
-    /// to <paramref name="titles"/>. Swallows non-cancellation exceptions (matching the existing
-    /// fault-tolerance behaviour) so that a single failing tracker does not abort the whole query.
+    /// to <paramref name="titles"/>.
     /// </summary>
-    // TODO: The fault-tolerance policy here also swallows failures on the own tracker (unscoped
-    // ListOpenIssuesAsync call). A transient own-tracker failure silently returns an empty set,
-    // indistinguishable from "no existing sub-issues", which could lead to duplicate creation on
-    // a rerun. Consider distinguishing own-tracker failures (re-throw or surface as pipeline error)
-    // from template-tracker failures (swallow). See review finding: CollectTitlesFromTrackerAsync — own-tracker failure masking.
     // TODO: WriteOpenIssueContextStep is not updated to read from template trackers for project epics.
     // The issue description (Suggested Fix §2) lists both OpenIssueContextWriter and DecompositionStep
     // as consumers needing cross-repo merging; only DecompositionStep (agent:generated deduplication)
@@ -255,32 +261,23 @@ public sealed class DecompositionStep : IPipelineStep
         Func<int, int, IReadOnlyList<string>?, CancellationToken, Task<PagedResult<IssueSummary>>> listAsync,
         IReadOnlyList<string> labels,
         HashSet<string> titles,
-        Serilog.ILogger logger,
-        string runId,
         CancellationToken ct)
     {
-        try
-        {
-            var page = 1;
-            const int pageSize = 50;
-            bool hasMore;
+        var page = 1;
+        const int pageSize = 50;
+        bool hasMore;
 
-            do
+        do
+        {
+            var result = await listAsync(page, pageSize, labels, ct);
+            foreach (var issue in result.Items)
             {
-                var result = await listAsync(page, pageSize, labels, ct);
-                foreach (var issue in result.Items)
-                {
-                    titles.Add(issue.Title);
-                }
+                titles.Add(issue.Title);
+            }
 
-                hasMore = result.HasMore;
-                page++;
-            } while (hasMore);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.Warning(ex, "Pipeline {RunId} failed to query existing sub-issues for deduplication", runId);
-        }
+            hasMore = result.HasMore;
+            page++;
+        } while (hasMore);
     }
 
     /// <summary>

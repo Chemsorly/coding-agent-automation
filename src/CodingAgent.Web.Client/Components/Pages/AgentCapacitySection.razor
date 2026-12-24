@@ -52,7 +52,7 @@
                     @foreach (var row in Rows())
                     {
                         var key = row.TemplateKey;
-                        <tr data-testid="@(key is null ? "capacity-row-all" : $"capacity-row-{key}")">
+                        <tr class="@(key is null ? "capacity-total-row" : null)" data-testid="@(key is null ? "capacity-row-all" : $"capacity-row-{key}")">
                             <td>
                                 @if (key is null)
                                 {
