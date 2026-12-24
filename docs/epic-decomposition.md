@@ -57,8 +57,8 @@ See [Projects — Multi-Repo](projects.md#use-case-multi-repo-cross-repo-decompo
 | `agent:in-progress` | Phase 1 success | `agent:epic-review` |
 | `agent:in-progress` | Phase 1/2 failure | `agent:error` |
 | `agent:in-progress` | User cancels the run | `agent:cancelled` |
-| `agent:in-progress` | Phase 1 ended by a paused credential | `agent:epic` (queued again) |
-| `agent:in-progress` | Phase 2 ended by a paused credential | `agent:epic-approved` (queued again) |
+| `agent:in-progress` | Phase 1 ended by a paused credential (no same-image fallback) | `agent:epic` (queued again) |
+| `agent:in-progress` | Phase 2 ended by a paused credential (no same-image fallback) | `agent:epic-approved` (queued again) |
 | `agent:epic-review` | User approves | `agent:epic-approved` |
 | `agent:epic-review` | User requests re-analysis | `agent:epic` |
 | `agent:epic-approved` | Phase 2 dispatched | `agent:in-progress` |
