@@ -274,6 +274,9 @@ public static class ConfigEndpoints
         IQualityGateConfigStore store,
         CancellationToken ct)
     {
+        if (QualityGateConfigValidator.Validate(config) is { IsValid: false } invalid)
+            return TypedResults.BadRequest(invalid.ErrorMessage);
+
         return await SaveAsync(() => store.SaveQualityGateConfigAsync(config, ct));
     }
 
@@ -740,6 +743,10 @@ public static class ConfigEndpoints
         if (notificationTemplateErrors.Count > 0)
             return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid notification templates: {string.Join(" ", notificationTemplateErrors)}" }));
 
+        var qualityGateErrors = ValidateImportedQualityGates(bundle);
+        if (qualityGateErrors.Count > 0)
+            return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid quality gates: {string.Join(" ", qualityGateErrors)}" }));
+
         return (bundle, null);
     }
 
@@ -786,6 +793,40 @@ public static class ConfigEndpoints
         {
             return [$"The agent capacity limits cannot be read: {ex.Message}"];
         }
+    }
+
+    /// <summary>
+    /// The bundle's quality gates that cannot be read or that a save would refuse, each named. The gate is read with the
+    /// options the store loads it with.
+    /// </summary>
+    private static List<string> ValidateImportedQualityGates(ConfigBundle bundle)
+    {
+        var errors = new List<string>();
+        foreach (var dto in bundle.QualityGateConfigs ?? [])
+        {
+            if (dto is null)
+            {
+                errors.Add("A quality gate entry cannot be read: it is null.");
+                continue;
+            }
+
+            var name = string.IsNullOrWhiteSpace(dto.Name) ? dto.Id.ToString() : dto.Name;
+            try
+            {
+                var gate = string.IsNullOrWhiteSpace(dto.Configuration)
+                    ? null
+                    : JsonSerializer.Deserialize<QualityGateConfiguration>(dto.Configuration, PipelineJsonOptions.Lenient);
+                if (gate is null)
+                    errors.Add($"Quality gate '{name}' cannot be read: it has no configuration.");
+                else if (QualityGateConfigValidator.Validate(gate) is { IsValid: false } invalid)
+                    errors.Add($"Quality gate '{name}': {invalid.ErrorMessage}");
+            }
+            catch (JsonException ex)
+            {
+                errors.Add($"Quality gate '{name}' cannot be read: {ex.Message}");
+            }
+        }
+        return errors;
     }
 
     /// <summary>
