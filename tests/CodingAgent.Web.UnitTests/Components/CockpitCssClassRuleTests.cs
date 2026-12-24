@@ -13,6 +13,7 @@ public class CockpitCssClassRuleTests
     [InlineData("cockpit-link-btn")]
     [InlineData("notification-template-row")]
     [InlineData("notification-preview")]
+    [InlineData("capacity-total-row")]
     public void Stylesheets_DefineARuleForTheClass(string className)
     {
         var (fileName, selector, declarations) = className switch
@@ -25,6 +26,7 @@ public class CockpitCssClassRuleTests
             "cockpit-link-btn" => ("cockpit.css", ".cockpit-link-btn", "background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer"),
             "notification-template-row" => ("app.css", ".notification-template-row", "display: flex; flex-direction: column; border-top: 1px solid var(--border)"),
             "notification-preview" => ("app.css", ".notification-preview", "white-space: pre-wrap; font-family: inherit"),
+            "capacity-total-row" => ("cockpit.css", ".cockpit .capacity-table tr.capacity-total-row td", "background: var(--surface-alt); border-bottom: 2px solid var(--ctl-border); font-weight: 600"),
             _ => throw new ArgumentOutOfRangeException(nameof(className)),
         };
 
