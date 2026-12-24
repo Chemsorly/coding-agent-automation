@@ -252,35 +252,24 @@ public sealed class AgentIssueOpsHubTests : HeadlessE2ETestBase
     // ── Scenario 5: Create issue ──────────────────────────────────────────────────
 
     /// <summary>
-    /// Scenario 5: RequestCreateIssue creates a sub-issue and returns its identifier and URL.
+    /// Scenario 5: an implementation run may not create issues: only a decomposition run creates the sub-issues of
+    /// an approved plan (the decomposition E2E tests cover that path). The hub refuses and the tracker gets nothing.
     /// </summary>
     [Fact]
-    public async Task Scenario5_CreateIssue_ReturnsIdentifierAndUrl()
+    public async Task Scenario5_CreateIssue_FromAnImplementationRun_IsRefused()
     {
         var (jobId, fakeAgent) = await SetupActiveJobAsync("agent-sc5");
         await using (fakeAgent)
         {
-            // Act
-            var result = await fakeAgent.RequestCreateIssueAsync(
+            var act = () => fakeAgent.RequestCreateIssueAsync(
                 jobId,
                 "Sub-issue: implement component A",
                 "## Requirements\nImplement component A.",
                 new[] { AgentLabels.Next });
 
-            // Assert: returned result has identifier and URL
-            Assert.NotNull(result.Identifier);
-            Assert.False(string.IsNullOrEmpty(result.Identifier), "CreatedIssueResult.Identifier must not be empty");
-            Assert.NotNull(result.Url);
-            Assert.False(string.IsNullOrEmpty(result.Url), "CreatedIssueResult.Url must not be empty");
-
-            // Assert: the issue was recorded in the provider.
-            // CreatedIssues is a List<(string Title, string Body, IReadOnlyList<string>? Labels)> (value tuple).
-            // TODO: [WARNING] InMemoryIssueProvider.Reset() does not clear CreatedIssues. If a prior
-            // test in this class or another run caused a CreatedIssues entry with the same title to
-            // exist, Assert.Single throws "more than one element". The predicate filter prevents a
-            // false-positive from unrelated entries but not a same-title duplicate. Fix by adding
-            // CreatedIssues.Clear() to InMemoryIssueProvider.Reset().
-            Assert.Single(Fixture.IssueProvider.CreatedIssues,
+            var ex = await Assert.ThrowsAsync<HubException>(act);
+            Assert.Contains("only a decomposition run may create issues", ex.Message);
+            Assert.DoesNotContain(Fixture.IssueProvider.CreatedIssues,
                 c => c.Title == "Sub-issue: implement component A");
         }
     }
