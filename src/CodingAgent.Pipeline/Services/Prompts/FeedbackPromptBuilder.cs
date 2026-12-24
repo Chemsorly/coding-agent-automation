@@ -307,7 +307,7 @@ public static class FeedbackPromptBuilder
         sb.AppendLine();
         foreach (var (path, ids) in run.NotReappliedIdentifiersByFile)
         {
-            var idList = string.Join(", ", ids.Select(id => $"`{id}`"));
+            var idList = ids.Count == 0 ? "the whole file is missing" : string.Join(", ", ids.Select(id => $"`{id}`"));
             sb.AppendLine($"- `{path}`: {idList}");
         }
         sb.AppendLine();

@@ -845,7 +845,7 @@ public sealed class PullRequestFinalizationService
         section.AppendLine();
         foreach (var (path, ids) in run.NotReappliedIdentifiersByFile)
         {
-            var idList = string.Join(", ", ids.Select(id => $"`{id}`"));
+            var idList = ids.Count == 0 ? "the whole file is missing" : string.Join(", ", ids.Select(id => $"`{id}`"));
             section.AppendLine($"- `{path}`: {idList}");
         }
         section.AppendLine();

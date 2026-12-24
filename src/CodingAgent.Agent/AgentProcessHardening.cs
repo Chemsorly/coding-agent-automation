@@ -32,12 +32,18 @@ internal static class AgentProcessHardening
 
     /// <summary>
     /// Removes the agent key and the diagnostics setting from this process's environment, so child processes do
-    /// not inherit them and <c>IConfiguration</c> never sees the key.
+    /// not inherit them and <c>IConfiguration</c> never sees the key. On Linux .NET keeps its own copy of the
+    /// environment, which <see cref="Environment.SetEnvironmentVariable(string, string?)"/> changes, while native
+    /// code reads libc's, and a program that native code starts inherits libc's: both copies lose the variables.
     /// </summary>
     internal static void RemoveSecretsFromEnvironment()
     {
-        Environment.SetEnvironmentVariable(AgentDefaults.EnvAgentApiKey, null);
-        Environment.SetEnvironmentVariable(EnvDotnetEnableDiagnostics, null);
+        foreach (var name in (string[])[AgentDefaults.EnvAgentApiKey, EnvDotnetEnableDiagnostics])
+        {
+            Environment.SetEnvironmentVariable(name, null);
+            if (OperatingSystem.IsLinux())
+                _ = UnsetNativeEnvironmentVariable(name); // fails only for a malformed name
+        }
     }
 
     /// <summary>Linux <c>prctl(2)</c>; .NET has no managed equivalent.</summary>
@@ -46,4 +52,13 @@ internal static class AgentProcessHardening
     [DllImport("libc", EntryPoint = "prctl", SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static extern int SetProcessControl(int option, nuint arg2, nuint arg3, nuint arg4, nuint arg5);
+
+    /// <summary>Linux <c>unsetenv(3)</c>: removes the variable from libc's environment, which .NET does not change.</summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Interoperability", "SYSLIB1054",
+        Justification = "LibraryImport needs AllowUnsafeBlocks for the project; one UTF-8 string needs no generated marshalling.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("Globalization", "CA2101",
+        Justification = "libc takes UTF-8, which LPUTF8Str marshals; CA2101 accepts only UTF-16, which libc cannot read.")]
+    [DllImport("libc", EntryPoint = "unsetenv", SetLastError = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+    private static extern int UnsetNativeEnvironmentVariable([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
 }

@@ -58,6 +58,13 @@ public class AgentTextNormalizerTests
         { "Mongolian variation selector", "a\u180Bb", "ab" },
         { "format character inside a comment opener", "<\u200B!-- x -->y", "y" },
         { "format characters are removed in fences too", "```\na\u200Bb\n```", "```\nab\n```" },
+        { "reference definition after a single CR", "Hi\r\r[//]: # (hidden instruction)", "Hi\n\n" },
+        { "reference definition ended by a single CR", "[x]: /u\rvisible", "visible" },
+        { "unterminated comment after a single CR", "Hi\r<!-- hidden payload", "Hi\n" },
+        { "closed fence before a comment, single CR line ends", "~~~\r~~~\r<!-- drop -->", "~~~\n~~~\n" },
+        { "single CR before a CRLF and at the end", "a\r\r\nb\r", "a\n\r\nb\n" },
+        { "CRLF text stays unchanged", "a\r\n\r\nb\r\n", "a\r\n\r\nb\r\n" },
+        { "invisible character between CR and LF leaves one CRLF", "a\r\u200B\nb", "a\r\nb" },
     };
 
     [Theory]
@@ -129,6 +136,14 @@ public class AgentTextNormalizerTests
             .Should().BeEmpty();
     }
 
+    [Property(MaxTest = 20, Arbitrary = new[] { typeof(InvisibleCharacterArbitraries) })]
+    public void Normalize_NeverLeavesASingleCarriageReturn(string input)
+    {
+        var output = AgentTextNormalizer.Normalize(input);
+
+        output.Replace("\r\n", string.Empty).Should().NotContain("\r");
+    }
+
     [Fact]
     public void InvisibleCharacterArbitraries_ReachTheCharactersTheNormalizerRemoves()
     {
@@ -148,7 +163,7 @@ public static class InvisibleCharacterArbitraries
 {
     private static readonly string[] Pieces =
     [
-        "a", "Z", " ", "\n", "\r\n", "<!--", "-->", "```", "[x]: /u\n", "\U0001F680",
+        "a", "Z", " ", "\n", "\r", "\r\n", "<!--", "-->", "```", "[x]: /u\n", "\U0001F680",
         "\u00AD", "\u200B", "\u200D", "\u2060", "\u202E", "\uFEFF",
         "\U000E0041", "\U000E007F", "\uFE0F", "\U000E0100", "\u180B"
     ];
