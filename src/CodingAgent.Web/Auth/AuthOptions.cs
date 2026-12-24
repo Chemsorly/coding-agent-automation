@@ -32,6 +32,8 @@ public sealed class AuthOptions
 
     public RbacOptions Rbac { get; set; } = new();
 
+    public McpOptions Mcp { get; set; } = new();
+
     /// <summary>The parsed <see cref="SessionDuration"/>. Only valid after validation succeeded.</summary>
     public TimeSpan GetSessionDuration() =>
         SessionDurationParser.TryParse(SessionDuration, out var duration)
@@ -79,6 +81,24 @@ public sealed class OidcProviderOptions
     public string GroupsClaim { get; set; } = "groups";
 
     public IReadOnlyList<string> EffectiveScopes => Scopes.Length > 0 ? Scopes : DefaultScopes;
+}
+
+/// <summary>
+/// The read-only MCP server (#4982): people's own coding agents ask about runs, the queue and the status, signed in as that
+/// person through <see cref="AuthOptions.Oidc"/>.
+/// </summary>
+public sealed class McpOptions
+{
+    /// <summary>
+    /// The public URL of the endpoint, <c>https://&lt;web host&gt;/mcp</c>. Empty turns the server off. It is also the OAuth
+    /// resource: an access token must name it as its audience.
+    /// </summary>
+    public string Url { get; set; } = "";
+
+    public bool Enabled => !string.IsNullOrWhiteSpace(Url);
+
+    /// <summary>Scheme, host and port of <see cref="Url"/>, as a browser sends them in <c>Origin</c>.</summary>
+    public string Origin => new Uri(Url).GetLeftPart(UriPartial.Authority);
 }
 
 /// <summary>Role bindings, ArgoCD style: a group or user gets a role, globally or for one project.</summary>

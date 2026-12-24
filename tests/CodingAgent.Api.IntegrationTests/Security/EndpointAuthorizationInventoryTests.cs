@@ -61,14 +61,15 @@ public sealed class EndpointAuthorizationInventoryTests(ApiWebApplicationFactory
     public void TheUiSurface_AndOnlyTheUiSurface_AcceptsTheUserToken()
     {
         static bool OnUiSurface(EndpointAuth e) =>
-            e.Route.StartsWith(UiEndpoints.Prefix + "/", StringComparison.Ordinal) || e.Route.StartsWith("/hubs/ui", StringComparison.Ordinal);
+            e.Route.StartsWith(UiEndpoints.Prefix + "/", StringComparison.Ordinal) || e.Route.StartsWith("/hubs/ui", StringComparison.Ordinal)
+            || e.Route.StartsWith(CodingAgent.Pipeline.McpRoutes.Endpoint, StringComparison.Ordinal);
 
         Endpoints.Where(e => OnUiSurface(e) && e.Class != EndpointClass.Ui)
             .Select(e => e.Describe())
-            .Should().BeEmpty("nothing under /api/ui or /hubs/ui may accept an API key");
+            .Should().BeEmpty("nothing under /api/ui, /hubs/ui or /mcp may accept an API key");
         Endpoints.Where(e => !OnUiSurface(e) && e.Class == EndpointClass.Ui)
             .Select(e => e.Describe())
-            .Should().BeEmpty("a user token is only accepted under /api/ui and /hubs/ui");
+            .Should().BeEmpty("a user token is only accepted under /api/ui, /hubs/ui and /mcp");
     }
 
     /// <summary>

@@ -35,6 +35,13 @@ internal static class TestUserTokens
         return UserTokens.Create(new UserTokenSubject("oidc:tester", "tester", "oidc"), grant, now, now.AddHours(1), Key, UserTokenClaimTypes.HubUse);
     }
 
+    /// <summary>A token for the MCP server (#4982): marked <c>use=mcp</c>.</summary>
+    public static string Mcp(AccessGrant grant)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return UserTokens.Create(new UserTokenSubject("oidc:tester", "tester", "oidc"), grant, now, now + UserTokens.HttpLifetime, Key, UserTokenClaimTypes.McpUse);
+    }
+
     public static string ValidUntil(AccessGrant grant, DateTimeOffset expires, string subject = "oidc:tester", string? username = "tester") =>
         UserTokens.Create(new UserTokenSubject(subject, username, "oidc"), grant, DateTimeOffset.UtcNow, expires, Key);
 

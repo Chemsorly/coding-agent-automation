@@ -617,6 +617,7 @@ MCP servers can be configured at the **agent profile level** (global) or at the 
 - A project server with the same `Name` (case-insensitive) as a profile server **replaces** it
 - Project servers with new names are **appended** to the profile list
 - `null` project servers = inherit profile list unchanged
+- An agent profile with two servers of the same `Name` cannot be saved; in a profile stored before this check, the last one is used
 
 This allows projects to selectively override or augment the profile's MCP configuration without having to redefine the entire list.
 

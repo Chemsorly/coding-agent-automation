@@ -21,6 +21,9 @@ public sealed class AuthOptionsValidator : IValidateOptions<AuthOptions>
         if (options.Oidc.Enabled)
             ValidateOidc(options.Oidc, errors);
 
+        if (options.Mcp.Enabled)
+            ValidateMcp(options, errors);
+
         if (!SessionDurationParser.TryParse(options.SessionDuration, out _))
             errors.Add($"Auth:SessionDuration '{options.SessionDuration}' is not a positive duration. Use '<n>h', '<n>m' or a TimeSpan such as '1.00:00:00'.");
 
@@ -46,6 +49,21 @@ public sealed class AuthOptionsValidator : IValidateOptions<AuthOptions>
             errors.Add("Auth:Oidc:UsernameClaim must not be empty.");
         if (string.IsNullOrWhiteSpace(oidc.GroupsClaim))
             errors.Add("Auth:Oidc:GroupsClaim must not be empty.");
+    }
+
+    private static void ValidateMcp(AuthOptions options, List<string> errors)
+    {
+        if (!options.Oidc.Enabled)
+            errors.Add("Auth:Mcp:Url is set but OIDC is disabled. The MCP server signs people in through the OIDC provider; the local admin cannot use it.");
+
+        // Clients and the identity provider compare this URL as text, so it must be exactly the endpoint. Plain http only on
+        // the own machine: the bearer token would travel unencrypted.
+        if (!Uri.TryCreate(options.Mcp.Url, UriKind.Absolute, out var url)
+            || !(url.Scheme == Uri.UriSchemeHttps || (url.Scheme == Uri.UriSchemeHttp && url.IsLoopback))
+            || options.Mcp.Url != url.GetLeftPart(UriPartial.Authority) + CodingAgent.Pipeline.McpRoutes.Endpoint)
+        {
+            errors.Add($"Auth:Mcp:Url must be https://<web host>{CodingAgent.Pipeline.McpRoutes.Endpoint}, in lower case and without a trailing slash.");
+        }
     }
 
     private static void ValidateRbac(RbacOptions rbac, List<string> errors)

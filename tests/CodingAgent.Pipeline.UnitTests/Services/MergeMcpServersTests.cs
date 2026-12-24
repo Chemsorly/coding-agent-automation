@@ -117,4 +117,17 @@ public sealed class MergeMcpServersTests
         result.Should().HaveCount(3);
         result.Select(s => s.Name).Should().Contain("m1").And.Contain("m2").And.Contain("m3");
     }
+
+    // ── Two servers with the same name in one list ────────────────────────
+
+    [Fact]
+    public void Merge_TwoProfileServersWithTheSameName_KeepsTheLastOne()
+    {
+        var profile = new[] { S("m1", "old"), S("m2"), S("M1", "new") };
+        var project = new[] { S("project-mcp") };
+
+        var result = McpServerMerge.Merge(profile, project);
+
+        result.Select(s => (s.Name, s.Command)).Should().Equal(("M1", "new"), ("m2", "cmd"), ("project-mcp", "cmd"));
+    }
 }

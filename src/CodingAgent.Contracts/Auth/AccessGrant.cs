@@ -35,6 +35,14 @@ public sealed record AccessGrant(
     /// <summary>No global role, but at least one project role: sees one project at a time.</summary>
     public bool IsScoped => GlobalRole == AccessRole.None && ProjectRoles.Count > 0;
 
+    /// <summary>The same scope with every role lowered to at most <paramref name="role"/>, without the matched bindings.</summary>
+    public AccessGrant CappedAt(AccessRole role) => new(
+        Lower(GlobalRole, role),
+        ProjectRoles.ToDictionary(p => p.Key, p => Lower(p.Value, role), StringComparer.Ordinal),
+        []);
+
+    private static AccessRole Lower(AccessRole a, AccessRole b) => a < b ? a : b;
+
     public bool HasAnyAccess => GlobalRole > AccessRole.None || ProjectRoles.Count > 0;
 
     public bool HasAnyOperator =>
