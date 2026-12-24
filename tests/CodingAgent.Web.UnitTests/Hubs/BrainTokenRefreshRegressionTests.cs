@@ -94,8 +94,8 @@ public class BrainTokenRefreshRegressionTests
 
         ProviderConfig? capturedConfig = null;
         _mockTokenVending
-            .Setup(t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
-            .Callback<ProviderConfig, CancellationToken, bool>((config, _, _) => capturedConfig = config)
+            .Setup(t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>()))
+            .Callback<ProviderConfig, RepositoryTokenScope, CancellationToken>((config, _, _) => capturedConfig = config)
             .ReturnsAsync(("ghs_brain_token", DateTimeOffset.UtcNow.AddHours(1)));
 
         var service = CreateService();
@@ -151,8 +151,8 @@ public class BrainTokenRefreshRegressionTests
 
         ProviderConfig? capturedConfig = null;
         _mockTokenVending
-            .Setup(t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()))
-            .Callback<ProviderConfig, CancellationToken, bool>((config, _, _) => capturedConfig = config)
+            .Setup(t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>()))
+            .Callback<ProviderConfig, RepositoryTokenScope, CancellationToken>((config, _, _) => capturedConfig = config)
             .ReturnsAsync(("ghs_work_token", DateTimeOffset.UtcNow.AddHours(1)));
 
         var service = CreateService();
@@ -254,10 +254,10 @@ public class BrainTokenRefreshRegressionTests
 
     /// <summary>
     /// When BrainReadOnly is true for the job, the token refresh for ProviderKind.Brain
-    /// must call PrepareAgentConfigsAsync with the brain config ID in readOnlyConfigIds.
+    /// must vend a read-only (contents: read) token for the brain config.
     /// </summary>
     [Fact]
-    public async Task RefreshToken_BrainKind_BrainReadOnly_True_UsesPrepareAgentConfigsWithReadOnlySet()
+    public async Task RefreshToken_BrainKind_BrainReadOnly_True_VendsAReadToken()
     {
         var brainConfig = CreateBrainConfigWithPrivateKey();
         var run = CreateRunWithBrain();
@@ -268,48 +268,25 @@ public class BrainTokenRefreshRegressionTests
         // ResolveBrainReadOnlyAsync returns true → read-only token must be vended
         _mockFacade.Setup(f => f.ResolveBrainReadOnlyAsync(It.IsAny<JobId>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
-
-        IReadOnlySet<string>? capturedReadOnlyIds = null;
         _mockTokenVending
-            .Setup(t => t.PrepareAgentConfigsAsync(
-                It.IsAny<IReadOnlyList<ProviderConfig>>(),
-                It.IsAny<string>(),
-                It.IsAny<CancellationToken>(),
-                It.IsAny<bool>(),
-                It.IsAny<IReadOnlySet<string>?>()))
-            .Callback<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
-                (_, _, _, _, readOnlyIds) => capturedReadOnlyIds = readOnlyIds)
-            .ReturnsAsync(new List<ProviderConfig>
-            {
-                new()
-                {
-                    Id = "brain-repo-1",
-                    Kind = ProviderKind.Repository,
-                    ProviderType = "GitHub",
-                    DisplayName = "Brain Repo",
-                    Settings = new Dictionary<string, string>
-                    {
-                        [ProviderSettingKeys.Token] = "ghs_read_token",
-                        [ProviderSettingKeys.TokenExpiresAt] = "2026-12-01T00:00:00Z"
-                    }
-                }
-            });
+            .Setup(t => t.GenerateAgentTokenAsync(brainConfig, RepositoryTokenScope.Read, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(("ghs_read_token", DateTimeOffset.UtcNow.AddHours(1)));
 
         var service = CreateService();
         var response = await service.RefreshTokenAsync("job-1", ProviderKind.Brain, CancellationToken.None);
 
-        capturedReadOnlyIds.Should().NotBeNull("readOnlyConfigIds must be set when BrainReadOnly is true");
-        capturedReadOnlyIds!.Should().Contain("brain-repo-1",
-            "brain config ID must be in readOnlyConfigIds for read-only brain token refresh");
         response.Token.Should().Be("ghs_read_token");
+        _mockTokenVending.Verify(
+            t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), It.Is<RepositoryTokenScope>(s => s != RepositoryTokenScope.Read), It.IsAny<CancellationToken>()),
+            Times.Never,
+            "a read-only brain must never get a write token");
     }
 
     /// <summary>
-    /// When BrainReadOnly is false for the job, the token refresh uses GenerateAgentTokenAsync
-    /// (the standard write-token path), not PrepareAgentConfigsAsync.
+    /// When BrainReadOnly is false for the job, the brain keeps its write token: a run's brain writes are by design.
     /// </summary>
     [Fact]
-    public async Task RefreshToken_BrainKind_BrainReadOnly_False_UsesGenerateAgentTokenAsync()
+    public async Task RefreshToken_BrainKind_BrainReadOnly_False_VendsTheBrainsWriteToken()
     {
         var brainConfig = CreateBrainConfigWithPrivateKey();
         var run = CreateRunWithBrain();
@@ -322,7 +299,7 @@ public class BrainTokenRefreshRegressionTests
             .ReturnsAsync(false);
 
         _mockTokenVending
-            .Setup(t => t.GenerateAgentTokenAsync(brainConfig, It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .Setup(t => t.GenerateAgentTokenAsync(brainConfig, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()))
             .ReturnsAsync(("ghs_write_token", DateTimeOffset.UtcNow.AddHours(1)));
 
         var service = CreateService();
@@ -330,9 +307,9 @@ public class BrainTokenRefreshRegressionTests
 
         response.Token.Should().Be("ghs_write_token");
         _mockTokenVending.Verify(
-            t => t.GenerateAgentTokenAsync(brainConfig, It.IsAny<CancellationToken>(), It.IsAny<bool>()),
+            t => t.GenerateAgentTokenAsync(brainConfig, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()),
             Times.Once,
-            "writable brain must use GenerateAgentTokenAsync (write-token path)");
+            "writable brain must get the write token");
     }
 
     /// <summary>
@@ -362,14 +339,14 @@ public class BrainTokenRefreshRegressionTests
 
         // Write token must NOT have been issued
         _mockTokenVending.Verify(
-            t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()),
+            t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>()),
             Times.Never,
             "a failed ResolveBrainReadOnlyAsync must not silently fall back to a write token");
     }
 
     /// <summary>
-    /// Repository kind refreshes are unchanged by BrainReadOnly — they must still use
-    /// GenerateAgentTokenAsync and must NOT call ResolveBrainReadOnlyAsync.
+    /// Repository kind refreshes are unchanged by BrainReadOnly — they get the run type's scope
+    /// and must NOT call ResolveBrainReadOnlyAsync.
     /// </summary>
     [Fact]
     public async Task RefreshToken_RepositoryKind_BrainReadOnly_True_UnchangedPath()
@@ -396,7 +373,7 @@ public class BrainTokenRefreshRegressionTests
             .ReturnsAsync(workConfig);
 
         _mockTokenVending
-            .Setup(t => t.GenerateAgentTokenAsync(workConfig, It.IsAny<CancellationToken>(), It.IsAny<bool>()))
+            .Setup(t => t.GenerateAgentTokenAsync(workConfig, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()))
             .ReturnsAsync(("ghs_work_token", DateTimeOffset.UtcNow.AddHours(1)));
 
         var service = CreateService();
@@ -411,14 +388,11 @@ public class BrainTokenRefreshRegressionTests
     }
 
     /// <summary>
-    /// When BrainReadOnly is true but PrepareAgentConfigsAsync returns a config without a
-    /// Token key (graceful degradation), the service falls back to GenerateAgentTokenAsync
-    /// Regression (Req 12.3): when PrepareAgentConfigsAsync returns a config with no Token key,
-    /// VendTokenAsync must throw HubException ("read-only brain token unavailable") and must NOT
-    /// fall back to GenerateAgentTokenAsync (which would yield a write-capable token).
+    /// Regression (Req 12.3): when minting the read-only brain token fails, the refresh fails
+    /// and never falls back to a write-capable token.
     /// </summary>
     [Fact]
-    public async Task RefreshToken_BrainKind_BrainReadOnly_PrepareReturnsNoToken_ThrowsAndVendsNoWriteToken()
+    public async Task RefreshToken_BrainKind_BrainReadOnly_WhenMintingFails_ThrowsAndVendsNoWriteToken()
     {
         var brainConfig = CreateBrainConfigWithPrivateKey();
         var run = CreateRunWithBrain();
@@ -428,71 +402,17 @@ public class BrainTokenRefreshRegressionTests
             .ReturnsAsync(brainConfig);
         _mockFacade.Setup(f => f.ResolveBrainReadOnlyAsync(It.IsAny<JobId>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true);
-
-        // PrepareAgentConfigsAsync returns a config with NO Token key (simulates graceful degradation)
         _mockTokenVending
-            .Setup(t => t.PrepareAgentConfigsAsync(
-                It.IsAny<IReadOnlyList<ProviderConfig>>(),
-                It.IsAny<string>(),
-                It.IsAny<CancellationToken>(),
-                It.IsAny<bool>(),
-                It.IsAny<IReadOnlySet<string>?>()))
-            .ReturnsAsync(new List<ProviderConfig>
-            {
-                new()
-                {
-                    Id = "brain-repo-1",
-                    Kind = ProviderKind.Repository,
-                    ProviderType = "GitHub",
-                    DisplayName = "Brain Repo",
-                    Settings = new Dictionary<string, string>() // No Token key
-                }
-            });
+            .Setup(t => t.GenerateAgentTokenAsync(brainConfig, RepositoryTokenScope.Read, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("GitHub token exchange failed (HTTP 502)"));
 
         var service = CreateService();
         var act = () => service.RefreshTokenAsync("job-1", ProviderKind.Brain, CancellationToken.None);
 
-        // Must throw, not fall back to a write token (Req 12.3)
-        await act.Should().ThrowAsync<HubException>()
-            .WithMessage("*read-only brain token unavailable*");
+        await act.Should().ThrowAsync<HttpRequestException>();
         _mockTokenVending.Verify(
-            t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()),
+            t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), RepositoryTokenScope.Push, It.IsAny<CancellationToken>()),
             Times.Never,
             "must never fall back to a write token for a read-only brain");
-    }
-
-    /// <summary>
-    /// Regression (Req 12.3): when PrepareAgentConfigsAsync returns an empty list,
-    /// VendTokenAsync must throw HubException ("read-only brain token unavailable") rather than
-    /// throwing ArgumentOutOfRangeException from prepared[0].
-    /// </summary>
-    [Fact]
-    public async Task RefreshToken_BrainKind_BrainReadOnly_PrepareReturnsEmptyList_ThrowsHubException()
-    {
-        // Req 12.3
-        var brainConfig = CreateBrainConfigWithPrivateKey();
-        var run = CreateRunWithBrain();
-
-        _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
-        _mockFacade.Setup(f => f.GetProviderConfigByIdAsync("brain-repo-1", ProviderKind.Repository, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(brainConfig);
-        _mockFacade.Setup(f => f.ResolveBrainReadOnlyAsync(It.IsAny<JobId>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
-
-        // PrepareAgentConfigsAsync returns [] (empty list — graceful degradation strips every config)
-        _mockTokenVending
-            .Setup(t => t.PrepareAgentConfigsAsync(
-                It.IsAny<IReadOnlyList<ProviderConfig>>(),
-                It.IsAny<string>(),
-                It.IsAny<CancellationToken>(),
-                It.IsAny<bool>(),
-                It.IsAny<IReadOnlySet<string>?>()))
-            .ReturnsAsync(new List<ProviderConfig>());
-
-        var service = CreateService();
-        var act = () => service.RefreshTokenAsync("job-1", ProviderKind.Brain, CancellationToken.None);
-
-        await act.Should().ThrowAsync<HubException>()
-            .WithMessage("*read-only brain token unavailable*");
     }
 }
