@@ -3,6 +3,7 @@ using CodingAgent.Agent.OpenCode;
 using CodingAgent.Infrastructure;
 using CodingAgent.Infrastructure.Telemetry;
 using CodingAgent.Pipeline;
+using CodingAgent.Pipeline.Services;
 using Serilog;
 
 // ── Process hardening: first, before anything can read this process's environment ──
@@ -14,6 +15,8 @@ var startupConfig = await AgentStartupConfig.ResolveAsync(args);
 // The key now travels in startupConfig only. This stays before CreateBuilder, so IConfiguration never holds it.
 AgentProcessHardening.RemoveSecretsFromEnvironment();
 OpenCodeServerProcess.EnsureServerPassword();
+// The worker decodes image files that the CLI can rewrite: only libvips' own, trusted loaders may read them.
+var untrustedImageLoadersBlocked = ImageResizer.BlockUntrustedLoaders();
 
 // ── Configure Serilog ──
 Log.Logger = AgentSerilogConfiguration.CreateAgentLogger(startupConfig.AgentId);
@@ -24,6 +27,8 @@ try
         startupConfig.AgentId, startupConfig.OrchestratorUrl, startupConfig.IsWorkItemMode ? "WorkItem" : "Chat");
     if (!markedNotDumpable)
         Log.Warning("Could not mark the agent process as not dumpable; other processes of this user can read its memory");
+    if (!untrustedImageLoadersBlocked)
+        Log.Warning("libvips is missing or cannot block its untrusted loaders; issue images are sent without resizing");
 
     var builder = WebApplication.CreateBuilder(args);
 
