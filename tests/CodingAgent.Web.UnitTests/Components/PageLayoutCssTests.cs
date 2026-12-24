@@ -1,7 +1,6 @@
 using System.Text.RegularExpressions;
 using AwesomeAssertions;
 using Bunit;
-using CodingAgent.Api.Client;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.Components.Pages;
 using CodingAgent.Web.Services;
@@ -88,10 +87,17 @@ public partial class PageLayoutCssTests
     {
         var run = new PipelineRunSummary
         {
-            RunId = "run-1", IssueIdentifier = "1", IssueTitle = "t",
-            FinalStep = PipelineStep.Completed, Outcome = RunOutcome.Succeeded,
-            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5), CompletedAtOffset = DateTimeOffset.UtcNow,
-            InitiatedBy = "manual", AgentProfileName = "claude", ModelName = "opus", AgentEffort = "auto",
+            RunId = "run-1",
+            IssueIdentifier = "1",
+            IssueTitle = "t",
+            FinalStep = PipelineStep.Completed,
+            Outcome = RunOutcome.Succeeded,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = DateTimeOffset.UtcNow,
+            InitiatedBy = "manual",
+            AgentProfileName = "claude",
+            ModelName = "opus",
+            AgentEffort = "auto",
         };
         var history = new Mock<IUiRunClient>();
         history.Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
