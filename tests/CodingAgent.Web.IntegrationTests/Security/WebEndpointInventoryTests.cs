@@ -30,9 +30,11 @@ public sealed partial class WebEndpointInventoryTests : IClassFixture<Production
         "POST /auth/login", "GET /auth/oidc", "POST /auth/logout",
         "GET /healthz", "HEAD /healthz", "GET /readyz", "HEAD /readyz",
         "GET /status/summary",
+        // #4982: how an MCP client finds the identity provider before it has a token (only with the MCP server on).
+        "GET " + CodingAgent.Pipeline.McpRoutes.ResourceMetadata,
     };
 
-    /// <summary>The two forwarders, the only endpoints under /api and /hubs.</summary>
+    /// <summary>The two forwarders of the UI, the only endpoints under /api and /hubs.</summary>
     private static readonly string[] ForwarderRoutes = ["/api/ui/{**rest}", "/hubs/ui"];
 
     // The fingerprint Blazor puts into the resource-collection file name, e.g. resource-collection.yI4pu.js or
@@ -149,7 +151,7 @@ public sealed partial class WebEndpointInventoryTests : IClassFixture<Production
         /// <summary>A build or wwwroot file (MapStaticAssets), anonymous.</summary>
         StaticAsset,
 
-        /// <summary>A BFF forwarder (<see cref="AccessPolicies.AnyAccess"/>).</summary>
+        /// <summary>A BFF forwarder (<see cref="AccessPolicies.AnyAccess"/>, or <see cref="McpSignIn.Policy"/> on the MCP endpoint).</summary>
         Forwarder,
 
         /// <summary>A routable page: the cookie fallback plus its page policy.</summary>
@@ -173,6 +175,8 @@ public sealed partial class WebEndpointInventoryTests : IClassFixture<Production
                     return WebEndpointClass.Anonymous;
                 if (ForwarderRoutes.Contains(Route))
                     return Policies.SequenceEqual([AccessPolicies.AnyAccess]) ? WebEndpointClass.Forwarder : WebEndpointClass.Unclassified;
+                if (Route == CodingAgent.Pipeline.McpRoutes.Endpoint)
+                    return Policies.SequenceEqual([McpSignIn.Policy]) ? WebEndpointClass.Forwarder : WebEndpointClass.Unclassified;
                 if (IsPage)
                     return Policies.Contains("(default)") ? WebEndpointClass.Page : WebEndpointClass.Unclassified;
                 return Policies.Count == 0 ? WebEndpointClass.CookieFallback : WebEndpointClass.Unclassified;

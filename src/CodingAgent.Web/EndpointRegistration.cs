@@ -1,3 +1,4 @@
+using CodingAgent.Pipeline;
 using CodingAgent.Web.Bff;
 using CodingAgent.Web.Auth;
 using CodingAgent.Web.Components;
@@ -47,6 +48,8 @@ internal static class EndpointRegistration
         // HTTP/2) for the guard; YARP still proxies the upgrade itself.
         app.UseWebSockets();
         app.UseWhen(context => BffRequestGuard.AppliesTo(context.Request.Path), guarded => guarded.Use(BffRequestGuard.InvokeAsync));
+        if (McpSignIn.IsEnabled(app.Configuration))
+            app.UseWhen(context => context.Request.Path.StartsWithSegments(McpRoutes.Endpoint), mcp => mcp.Use(McpSignIn.RefuseForeignOrigins));
 
         // Spec 049: every other endpoint requires a signed-in user (fallback policy). Order:
         // rate limiter (login), authentication, authorization, then antiforgery for form posts.

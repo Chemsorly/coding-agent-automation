@@ -33,4 +33,20 @@ public sealed record RunHistoryQuery(
 {
     /// <summary>The largest page the run-history store serves; the endpoints refuse a larger one with 400.</summary>
     public const int MaxPageSize = 1000;
+
+    /// <summary>
+    /// Optional issue or pull request number: only runs for that issue or pull request, and runs that opened it. Applied
+    /// DB-side so pagination stays correct. Set in code only (the MCP server's <c>find_runs</c>); the endpoints bind the
+    /// constructor parameters and never this.
+    /// </summary>
+    public string? Number { get; init; }
+
+    /// <summary>
+    /// Whether a run on <paramref name="issueIdentifier"/> with <paramref name="pullRequestUrl"/> matches
+    /// <see cref="Number"/>. Both GitHub (<c>/pull/12</c>) and GitLab (<c>/-/merge_requests/12</c>) end the URL with it.
+    /// </summary>
+    public bool MatchesNumber(string issueIdentifier, string? pullRequestUrl) =>
+        string.IsNullOrEmpty(Number)
+        || issueIdentifier == Number
+        || pullRequestUrl?.EndsWith("/" + Number, StringComparison.Ordinal) == true;
 }

@@ -46,6 +46,40 @@ public class AuthOptionsValidatorTests
         Validator.Validate(null, options).Succeeded.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("https://pipeline.example.com/mcp")]
+    [InlineData("https://pipeline.example.com:8443/mcp")]
+    [InlineData("http://localhost:8080/mcp")]
+    [InlineData("")]
+    public void McpUrl_ThatIsTheEndpoint_OrEmpty_Succeeds(string url)
+    {
+        var options = Valid();
+        options.Mcp.Url = url;
+        Errors(options).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("http://pipeline.example.com/mcp")]
+    [InlineData("https://pipeline.example.com")]
+    [InlineData("https://pipeline.example.com/mcp/")]
+    [InlineData("https://pipeline.example.com/ui/mcp")]
+    [InlineData("https://Pipeline.example.com/mcp")]
+    [InlineData("https://pipeline.example.com/mcp?x=1")]
+    [InlineData("/mcp")]
+    public void McpUrl_ThatIsNotTheEndpoint_Fails(string url)
+    {
+        var options = Valid();
+        options.Mcp.Url = url;
+        Errors(options).Should().ContainSingle(e => e.Contains("Auth:Mcp:Url must be"));
+    }
+
+    [Fact]
+    public void McpUrl_WithoutOidc_Fails()
+    {
+        var options = new AuthOptions { Admin = { Password = "x" }, Mcp = { Url = "https://pipeline.example.com/mcp" } };
+        Errors(options).Should().ContainSingle(e => e.Contains("OIDC is disabled"));
+    }
+
     [Fact]
     public void NeitherLoginMethod_Fails()
     {

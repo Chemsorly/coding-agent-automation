@@ -19,12 +19,18 @@ public static class UserTokenClaimTypes
 
     /// <summary>
     /// What the token may be used for: <see cref="HubUse"/> marks the session-long UI hub token (spec 051 D7),
-    /// which the HTTP UI surface refuses. HTTP tokens carry none.
+    /// which the HTTP UI surface refuses, and <see cref="McpUse"/> the MCP server's. HTTP tokens carry none.
     /// </summary>
     public const string Use = "use";
 
     /// <summary>The <see cref="Use"/> value of a UI hub connect token.</summary>
     public const string HubUse = "hub";
+
+    /// <summary>
+    /// The <see cref="Use"/> value of a token for the MCP server (#4982). Only the MCP endpoint accepts it, and that endpoint
+    /// accepts no other.
+    /// </summary>
+    public const string McpUse = "mcp";
 }
 
 /// <summary>
