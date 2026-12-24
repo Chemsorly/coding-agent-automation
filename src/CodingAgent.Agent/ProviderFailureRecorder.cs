@@ -74,7 +74,8 @@ public sealed class ProviderFailureRecorder
             var changed = false;
             foreach (var reading in readings)
             {
-                if (_lastRelayed.TryGetValue(reading.Window, out var last) && last == reading)
+                if (_lastRelayed.TryGetValue(reading.Window, out var last)
+                    && (last with { ObservedAt = null }) == (reading with { ObservedAt = null }))
                     continue;
                 _lastRelayed[reading.Window] = reading;
                 changed = true;

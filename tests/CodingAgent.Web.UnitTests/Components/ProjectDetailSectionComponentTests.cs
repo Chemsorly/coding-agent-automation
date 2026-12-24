@@ -1,3 +1,4 @@
+using AwesomeAssertions;
 using CodingAgent.Web.Ui;
 using Bunit;
 using Microsoft.AspNetCore.Components;
@@ -1367,6 +1368,69 @@ public class ProjectDetailSectionMcpTabTests : BunitContext
         // upstream, this assertion would still pass. Consider asserting that the rendered
         // MCP row contains no "key=value" text for env vars (e.g. check an env vars cell is empty).
         Assert.Contains("env-null-server", cut.Markup);
+    }
+
+    [Fact]
+    public void McpTab_SaveWithoutOpeningAServer_SendsTheServersUnchanged()
+    {
+        McpServerConfig[] servers =
+        [
+            new McpServerConfig
+            {
+                Name = "remote",
+                Command = "npx",
+                Args = ["-y", "mcp-remote", "--header", "Authorization: Bearer x"],
+                Env = new Dictionary<string, string> { ["TOKEN"] = "****" },
+                AutoApprove = ["search"],
+                Disabled = true,
+            },
+            new McpServerConfig
+            {
+                Name = "events",
+                Type = "sse",
+                Url = "https://mcp.example.test/sse",
+                Headers = new Dictionary<string, string> { ["Authorization"] = "****" },
+            },
+        ];
+        PipelineProject? saved = null;
+        var cut = RenderProject(new PipelineProject { Id = "p1", Name = "Test", McpServers = [.. servers] }, p => saved = p);
+
+        OpenTab(cut, "MCP Servers");
+        ClickButton(cut, "Save MCP Servers");
+
+        saved!.McpServers.Should().BeEquivalentTo(servers, o => o.WithStrictOrdering());
+    }
+
+    [Theory]
+    [InlineData("a", new[] { "b-edited", "c" })]
+    [InlineData("b", new[] { "a", "c" })]
+    [InlineData("c", new[] { "a", "b-edited" })]
+    public void McpTab_RemoveWhileAServerFormIsOpen_SavesTheFormOnlyToTheServerItWasOpenedFor(
+        string removed, string[] expected)
+    {
+        McpServerConfig[] servers =
+        [
+            new McpServerConfig { Name = "a", Command = "uvx" },
+            new McpServerConfig { Name = "b", Command = "uvx", AutoApprove = ["b-tool"] },
+            new McpServerConfig { Name = "c", Command = "uvx", AutoApprove = ["c-tool"] },
+        ];
+        PipelineProject? saved = null;
+        var cut = RenderProject(new PipelineProject { Id = "p1", Name = "Test", McpServers = [.. servers] }, p => saved = p);
+        OpenTab(cut, "MCP Servers");
+        AngleSharp.Dom.IElement ServerButton(string name, string selector) => cut.FindAll("tbody tr")
+            .Single(r => r.QuerySelector("td")!.TextContent == name)
+            .QuerySelector(selector)!;
+
+        ServerButton("b", ".btn-edit").Click();
+        cut.Find("input[placeholder='e.g. context7']").Change("b-edited");
+        ServerButton(removed, ".btn-delete").Click();
+        var saveServer = cut.FindAll("button").Where(b => b.TextContent.Contains("Save Server")).ToList();
+        saveServer.Should().HaveCount(removed == "b" ? 0 : 1);
+        saveServer.ForEach(b => b.Click());
+        ClickButton(cut, "Save MCP Servers");
+
+        saved!.McpServers!.Select(s => s.Name).Should().Equal(expected);
+        saved.McpServers.Should().OnlyContain(s => s.Name == "a" || s.AutoApprove.Single() == $"{s.Name[0]}-tool");
     }
 
     // ── Project review ────────────────────────────────────────────────────────

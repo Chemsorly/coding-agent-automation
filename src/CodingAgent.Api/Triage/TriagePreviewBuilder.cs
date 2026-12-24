@@ -56,7 +56,6 @@ public static class TriagePreviewBuilder
             .ToList();
 
         var trackers = enabled.Select(t => t.IssueProviderId)
-            .Append(project.EpicIssueProviderId)
             .Where(id => !string.IsNullOrEmpty(id))
             .Distinct(StringComparer.Ordinal)
             .Count();

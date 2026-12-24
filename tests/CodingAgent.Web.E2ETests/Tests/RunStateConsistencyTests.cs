@@ -295,7 +295,7 @@ public sealed class RunStateConsistencyTests : E2ETestBase
 
         await Page.GotoCockpitPageAsync($"{BaseUrl}/insights");
         await Page.WaitForSelectorAsync("h1", new() { Timeout = 15_000 });
-        await Page.WaitForTimeoutAsync(2000);
+        await Page.WaitForSettledAsync();
 
         // Page subtitle shows total count.
         var subtitleText = await Page.Locator(".cockpit-page-sub").InnerTextAsync();

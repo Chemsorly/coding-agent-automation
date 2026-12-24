@@ -681,6 +681,31 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Build_CopiesThePreviousFeedbackCategoriesToTheRun()
+    {
+        SetupReporterFactory();
+        var builder = CreateBuilder();
+
+        var mockRepo = new Mock<IRepositoryProvider>();
+        mockRepo.Setup(r => r.RepositoryFullName).Returns("test/repo");
+        var mockAgent = new Mock<IAgentProvider>();
+        mockAgent.Setup(a => a.PipelineInjectedPaths).Returns(Array.Empty<string>());
+
+        var labels = new FeedbackCategoryLabels { Harness = ["missing file context"], Issue = ["unclear criteria"] };
+        var job = CreateTestJob() with { PreviousFeedbackCategories = labels };
+        var config = new PipelineConfiguration { MaxRetries = 3 };
+        var proxy = new OrchestratorProxy(_connection, "job-123");
+
+        var buildResult = await builder.Build(
+            job, config, mockRepo.Object, mockAgent.Object, null, null,
+            proxy, _connection, _batcher, null, CancellationToken.None);
+
+        buildResult.Run.PreviousFeedbackCategories.Should().BeSameAs(labels);
+
+        await buildResult.DisposeAsync();
+    }
+
+    [Fact]
     public async Task CreateStepContext_PropagatesStalenessFields()
     {
         SetupReporterFactory();
@@ -1216,7 +1241,7 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
             .Callback<PullRequestInfo, CancellationToken>((info, _) => createdPr = info)
             .ReturnsAsync("https://github.com/org/repo/pull/99");
         repository.Setup(r => r.BaseBranch).Returns("main");
-        repository.Setup(r => r.FormatCloseReference(It.IsAny<IssueIdentifier>())).Returns("Closes #42");
+        repository.Setup(r => r.FormatCloseReference(It.IsAny<IssueIdentifier>(), It.IsAny<string?>())).Returns("Closes #42");
 
         var sutBuilder = CreateBuilder();
         var prJob = CreateTestJob() with

@@ -93,6 +93,7 @@ internal sealed class PipelineExecutionContextBuilder
         run.ProjectId = job.ProjectId;
         run.ProjectName = job.ProjectName;
         run.StackLabels = job.StackLabels;
+        run.PreviousFeedbackCategories = job.PreviousFeedbackCategories;
 
         run.IssueLabels = job.IssueDetail.Labels;
         run.IsSubjectAuthorVerified = job.IssueDetail.IsAuthorVerified;

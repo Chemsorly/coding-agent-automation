@@ -348,7 +348,7 @@ public class ClaudeCodeAgentProviderTests : IDisposable
                 Window = "five_hour",
                 Status = "allowed",
                 Utilization = 0.3
-            });
+            }, options => options.Excluding(r => r.ObservedAt));
     }
 
     [Fact]

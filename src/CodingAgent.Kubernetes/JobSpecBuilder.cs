@@ -242,7 +242,7 @@ public static class JobSpecBuilder
     {
         var envVars = new List<V1EnvVar>
         {
-            new() { Name = "ORCHESTRATOR_URL", Value = ctx.OrchestratorUrl },
+            new() { Name = AgentDefaults.EnvOrchestratorUrl, Value = ctx.OrchestratorUrl },
         };
 
         // Spec 043 Req 8a: every agent Job gets only its own key, HMAC-SHA256(master key, job name),
@@ -266,7 +266,7 @@ public static class JobSpecBuilder
             // Set AGENT_ID to the Job name (not the pod name, which has a random suffix).
             // Key derivation uses the job name: HMAC(masterKey, jobName).
             // Using metadata.name (pod name) would give caa-xxx-<random> which won't match.
-            Name = "AGENT_ID",
+            Name = AgentDefaults.EnvAgentId,
             Value = ctx.JobName
         });
 
