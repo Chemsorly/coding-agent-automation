@@ -152,7 +152,7 @@ On a public repository anyone can write an issue or a comment. Text by an author
 - **Hidden text is removed from unverified text:** HTML comments, Markdown reference definitions, Unicode format characters, the Tags block and variation selectors. This is not a guarantee that a reader sees what an agent sees: link titles, image alt text, fence info strings and closed `<details>` blocks remain. Images inside hidden comments are still downloaded.
 - **Open, recently closed and linked issues** that a run reads for context go under `## Unverified input` too, in full.
 - **A pull request or linked issue as the subject of a review** keeps the same notice as a run's own issue. Reviewers judge the code diff.
-- **Titles** are normalized for prompts. Branch names, PR titles and commit messages keep the raw title.
+- **Titles** are plain text, so a person sees any comment marker or reference definition in them, and prompts keep it. Only the invisible characters are removed, and line breaks become spaces. Branch names, PR titles and commit messages keep the raw title.
 - **Pull request comments by unverified authors** do not start a rework and are not review feedback. They stay readable in `.agent/pr-conversation-context.md`, labelled `[UNVERIFIED]`, and they are not recorded as brain evidence.
 - **Issue comments copied to the PR body** are marked there, with hidden text removed and line breaks turned into spaces, and their mentions do not notify anyone.
 
