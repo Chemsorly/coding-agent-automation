@@ -29,6 +29,7 @@ public sealed class AgentProviderFactory : IProviderFactory
     private readonly OrchestratorProxy? _orchestratorProxy;
     private readonly ProviderFailureRecorder? _failureRecorder;
     private readonly InRunFallbackSetup? _inRunFallback;
+    private readonly IReadOnlyDictionary<string, string> _mcpSecrets;
 
     public AgentProviderFactory(
         IKiroCliOrchestrator orchestrator,
@@ -36,7 +37,8 @@ public sealed class AgentProviderFactory : IProviderFactory
         PipelineConfiguration pipelineConfig,
         OrchestratorProxy? orchestratorProxy = null,
         ProviderFailureRecorder? failureRecorder = null,
-        InRunFallbackSetup? inRunFallback = null)
+        InRunFallbackSetup? inRunFallback = null,
+        IReadOnlyList<McpServerConfig>? mcpServers = null)
     {
         ArgumentNullException.ThrowIfNull(orchestrator);
         ArgumentNullException.ThrowIfNull(httpClientFactory);
@@ -48,6 +50,7 @@ public sealed class AgentProviderFactory : IProviderFactory
         _orchestratorProxy = orchestratorProxy;
         _failureRecorder = failureRecorder;
         _inRunFallback = inRunFallback;
+        _mcpSecrets = TriageSecretMasking.McpSecrets(mcpServers);
     }
 
     /// <summary>
@@ -190,7 +193,7 @@ public sealed class AgentProviderFactory : IProviderFactory
     /// Builds a <see cref="ClaudeCodeAgentProvider"/>. The executable path comes from
     /// <c>CLAUDE_CLI_PATH</c> when set, otherwise the image default. Credentials come from the pod environment.
     /// </summary>
-    internal static ClaudeCodeAgentProvider CreateClaudeCodeAgentProvider(ProviderConfig config)
+    private ClaudeCodeAgentProvider CreateClaudeCodeAgentProvider(ProviderConfig config)
     {
         var executablePath = ResolveCliPath(AgentDefaults.EnvClaudeCliPath, AgentDefaults.ClaudeCliPath);
 
@@ -202,7 +205,10 @@ public sealed class AgentProviderFactory : IProviderFactory
             config.Settings.GetValueOrDefault(ProviderSettingKeys.AuthMode),
             config.Settings.GetValueOrDefault(ProviderSettingKeys.McpConfigPath),
             ProviderConfigRoute.LightModelOf(config),
-            ProviderConfigRoute.LightEffortOf(config));
+            ProviderConfigRoute.LightEffortOf(config))
+        {
+            McpSecrets = _mcpSecrets
+        };
     }
 
     /// <summary>
@@ -245,7 +251,10 @@ public sealed class AgentProviderFactory : IProviderFactory
         // The effort is the model's variant name, passed as-is (not an AgentEffortLevel: OpenCode names its own).
         return new OpenCodeAgentProvider(_httpClientFactory, Serilog.Log.Logger, model, configuredBaseUrl, ProviderConfigRoute.LightModelOf(config),
             config.Settings.GetValueOrDefault(ProviderSettingKeys.Effort),
-            config.Settings.GetValueOrDefault(ProviderSettingKeys.LightEffort));
+            config.Settings.GetValueOrDefault(ProviderSettingKeys.LightEffort))
+        {
+            McpSecrets = _mcpSecrets
+        };
     }
 
     private GitHubActionsPipelineProvider CreateGitHubPipelineProvider(ProviderConfig config)

@@ -481,7 +481,7 @@ An excerpt of a template's `configuration` in the [config export](api-reference.
 - Steps execute in order; if any step returns a non-zero exit code, the run aborts with `Failed`
 - Secrets are merged: project-level secrets as base, repo-level secrets overlay (repo wins on key collision)
 - Secret values ≥ 4 characters are automatically masked in all subsequent pipeline output
-- Secret values are masked in tracker comments and issues a run writes, in the pull request body and its agent-written description, in the brain inbox file (together with the MCP servers' credentials), and in run output.
+- Secret values are masked in tracker comments and issues a run writes, in the pull request body and its agent-written description, in the brain inbox file and in run output. In the inbox file, in run output and in the logged error text of a failed MCP call, the MCP servers' credentials are masked too: every header value, and the values of environment variables whose name looks like a secret (`TOKEN`, `PASSWORD`, `API_KEY`, ...).
 - The step runs in the cloned workspace directory
 - The pipeline step `RunningEnvironmentSetup` appears in the UI during execution
 
