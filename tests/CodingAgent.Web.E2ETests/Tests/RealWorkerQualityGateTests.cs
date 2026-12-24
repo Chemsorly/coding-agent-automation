@@ -282,8 +282,11 @@ public sealed class RealWorkerQualityGateTests : HeadlessE2ETestBase
         // The initial fail plus one pass after each of the 3 fixes.
         Fixture.QualityGateValidator.AttemptCount.Should().Be(4);
 
-        // On the Failed path the API writes the history row before the hub report arrives, so the draft and retry fields
-        // are read from the WorkItem's Result.
+        // The history row carries the report: what each phase cost and the draft pull request.
+        var row = await WaitForHistoryAsync(r => r.RunId == workItemId.ToString());
+        row.PhaseBreakdown.Should().NotBeNullOrEmpty();
+        row.PullRequestUrl.Should().NotBeNull();
+        row.Outcome.Should().Be(RunOutcome.DraftPr);
         var payload = ReadPayload(entity.Result);
         payload.FinalStep.Should().Be(PipelineStep.Failed);
         payload.FinalLabel.Should().Be(AgentLabels.Error);

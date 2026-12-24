@@ -443,6 +443,115 @@ public sealed class WorkItemStatusTransitionServiceTests
             "a valid named FailureReason must be persisted correctly");
     }
 
+    // ── The agent's report on the run (HTTP path) ──────────────────────────────
+
+    /// <summary>What the run held at the moment the lifecycle manager ended it.</summary>
+    private sealed class RunAtEnd
+    {
+        public bool Ended;
+        public IReadOnlyList<string> Phases = [];
+        public string? PullRequestUrl;
+        public long TotalTokens;
+        public string? FinalLabel;
+    }
+
+    private static async Task<RunAtEnd> EndRunWithReportAsync(WorkItemStatus status, JobCompletionPayload payload)
+    {
+        var opts = CreateDbOptions();
+        var item = await SeedWorkItemAsync(opts, WorkItemStatus.Running);
+        var run = new PipelineRun
+        {
+            RunId = item.Id.ToString(),
+            IssueIdentifier = item.IssueIdentifier,
+            IssueTitle = "Title",
+            IssueProviderConfigId = "ip-1",
+            RepoProviderConfigId = "rp-1",
+            TotalTokens = 8000,
+        };
+        var atEnd = new RunAtEnd();
+        void Record()
+        {
+            atEnd.Ended = true;
+            atEnd.Phases = run.Metrics.PhaseBreakdown.Keys.ToList();
+            atEnd.PullRequestUrl = run.PullRequestUrl;
+            atEnd.TotalTokens = run.TotalTokens;
+            atEnd.FinalLabel = run.FinalLabel;
+        }
+
+        var registry = new Mock<IActiveRunRegistry>();
+        registry.Setup(r => r.GetRun(It.IsAny<RunId>())).Returns(run);
+        var lifecycleManager = new Mock<IRunLifecycleManager>();
+        lifecycleManager
+            .Setup(m => m.FailRunWithLabelAsync(It.IsAny<RunId>(), It.IsAny<string>(), It.IsAny<string?>(),
+                It.IsAny<FailureReason?>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .Callback(Record)
+            .ReturnsAsync(run);
+        lifecycleManager
+            .Setup(m => m.CancelRunAsync(It.IsAny<RunId>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback(Record)
+            .ReturnsAsync(run);
+
+        var svc = new WorkItemStatusTransitionService(
+            CreateTransitionService(opts), lifecycleManager.Object, NullLogger<WorkItemStatusTransitionService>.Instance,
+            CreateDbFactory(opts), providerFailures: null, registry.Object);
+
+        await svc.TransitionAsync(item.Id, new WorkItemStatusRequest
+        {
+            Status = status,
+            Result = JsonSerializer.Serialize(payload, CodingAgent.Pipeline.PipelineJsonOptions.Default),
+        }, CancellationToken.None, awaitTelemetry: true);
+
+        atEnd.Ended.Should().BeTrue();
+        return atEnd;
+    }
+
+    [Theory]
+    [InlineData(WorkItemStatus.Failed, PipelineStep.Failed)]
+    [InlineData(WorkItemStatus.Cancelled, PipelineStep.PrClosed)]
+    public async Task TransitionAsync_ReportWithPhases_IsOnTheRunBeforeTheRunEnds(WorkItemStatus status, PipelineStep finalStep)
+    {
+        var atEnd = await EndRunWithReportAsync(status, new JobCompletionPayload
+        {
+            FinalStep = finalStep,
+            CompletedAt = DateTimeOffset.UtcNow,
+            PullRequestUrl = "https://example.test/pr/1",
+            IsDraftPr = true,
+            TotalTokens = 9000,
+            FinalLabel = AgentLabels.Done,
+            PhaseBreakdown = new Dictionary<string, PhaseUsagePayload> { ["codegen"] = new() { Tokens = 9000 } },
+        });
+
+        atEnd.Phases.Should().Equal("codegen");
+        atEnd.PullRequestUrl.Should().Be("https://example.test/pr/1");
+        atEnd.TotalTokens.Should().Be(9000);
+        atEnd.FinalLabel.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(WorkItemStatus.Failed, PipelineStep.Failed)]
+    [InlineData(WorkItemStatus.Cancelled, PipelineStep.Cancelled)]
+    public async Task TransitionAsync_ReportWithoutPhases_KeepsWhatTheRunHas(WorkItemStatus status, PipelineStep finalStep)
+    {
+        var atEnd = await EndRunWithReportAsync(status,
+            new JobCompletionPayload { FinalStep = finalStep, CompletedAt = DateTimeOffset.UtcNow });
+
+        atEnd.TotalTokens.Should().Be(8000);
+    }
+
+    [Fact]
+    public async Task TransitionAsync_ReportThatCannotBeCopied_StillEndsTheRunAndLeavesNoLabel()
+    {
+        var atEnd = await EndRunWithReportAsync(WorkItemStatus.Failed, new JobCompletionPayload
+        {
+            FinalStep = PipelineStep.Failed,
+            CompletedAt = DateTimeOffset.UtcNow,
+            FinalLabel = AgentLabels.Done,
+            PhaseBreakdown = new Dictionary<string, PhaseUsagePayload> { ["codegen"] = null! },
+        });
+
+        atEnd.FinalLabel.Should().BeNull();
+    }
+
     // ── FinalLabel resolution from request.Result (Issue #3009) ──────────────
 
     /// <summary>
