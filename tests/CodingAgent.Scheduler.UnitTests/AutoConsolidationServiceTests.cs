@@ -228,12 +228,55 @@ public sealed class AutoConsolidationServiceTests
             Times.Never,
             "a paused scope must not trigger");
 
-        // TODO: this test does not assert that count methods (CountBrainRunsSinceLastConsolidationAsync,
-        // CountClosedIssuesSinceLastScanAsync) are
-        // Times.Never when paused, because the current implementation fetches counts BEFORE calling
-        // IsPausedAsync (inside TryTriggerIfThresholdReachedAsync). Adding Times.Never assertions for
-        // count methods would fail until the ordering is fixed (see TODO in TryTriggerBrainScopeAsync
-        // and TryTriggerRefactoringDetectionScopeAsync).
+        // Nothing is counted for a paused scope: the counts read the tracker and the run history.
+        _staleness.Verify(
+            s => s.CountBrainRunsSinceLastConsolidationAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _staleness.Verify(
+            s => s.CountOpenScanIssuesAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.Never);
+        _staleness.Verify(
+            s => s.CountClosedIssuesSinceLastScanAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>
+    /// The pause is stored under <see cref="ConsolidationService.ScopeKey"/>, so both scopes must ask for exactly that key.
+    /// The refactoring scope of <c>TemplateBp1</c> is not paused and shows that the sweep still counts and triggers.
+    /// </summary>
+    [Fact]
+    public async Task RunOnce_PausedScopeKeys_SkipOnlyThoseScopes()
+    {
+        var brainKey = ConsolidationService.ScopeKey(
+            ConsolidationRunType.BrainConsolidation, TemplateBp1.BrainProviderId, null);
+        var refactoringKey = ConsolidationService.ScopeKey(
+            ConsolidationRunType.RefactoringDetection, null, TemplateRefactoring.Id);
+        _staleness.Setup(s => s.IsPausedAsync(brainKey, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _staleness.Setup(s => s.IsPausedAsync(refactoringKey, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _staleness.Setup(s => s.CountClosedIssuesSinceLastScanAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(3);
+        _configClient.Setup(c => c.GetAllTemplatesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([TemplateBp1, TemplateRefactoring]);
+
+        await CreateSut().RunOnceAsync(CancellationToken.None);
+
+        _staleness.Verify(
+            s => s.CountBrainRunsSinceLastConsolidationAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _staleness.Verify(
+            s => s.CountOpenScanIssuesAsync(
+                It.Is<PipelineJobTemplate>(t => t.Id == TemplateRefactoring.Id), It.IsAny<CancellationToken>()), Times.Never);
+        _staleness.Verify(
+            s => s.CountClosedIssuesSinceLastScanAsync(
+                It.Is<PipelineJobTemplate>(t => t.Id == TemplateRefactoring.Id), It.IsAny<CancellationToken>()), Times.Never);
+        _staleness.Verify(
+            s => s.CountOpenScanIssuesAsync(
+                It.Is<PipelineJobTemplate>(t => t.Id == TemplateBp1.Id), It.IsAny<CancellationToken>()), Times.Once);
+        _consolidation.Verify(
+            c => c.TriggerAutomaticAsync(
+                ConsolidationRunType.RefactoringDetection,
+                It.Is<TemplateId?>(t => t.HasValue && t.Value.Value == TemplateBp1.Id),
+                It.IsAny<CancellationToken>()),
+            Times.Once);
+        _consolidation.Verify(
+            c => c.TriggerAutomaticAsync(It.IsAny<ConsolidationRunType>(), It.IsAny<TemplateId?>(), It.IsAny<CancellationToken>()),
+            Times.Once);
     }
 
     // ── Refactoring scan ───────────────────────────────────────────────────
@@ -333,9 +376,6 @@ public sealed class AutoConsolidationServiceTests
 
         // Should not throw despite the first template erroring
         await sut.RunOnceAsync(CancellationToken.None);
-
-        // TODO: also assert that IsPausedAsync is not called after count throws (ordering issue:
-        // counts are currently fetched before IsPausedAsync in TryTriggerIfThresholdReachedAsync).
 
         _consolidation.Verify(
             c => c.TriggerAutomaticAsync(

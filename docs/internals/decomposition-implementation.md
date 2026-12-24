@@ -60,7 +60,7 @@ Adversarial review validates: no overlap with open issues, each sub-issue is rig
 
 1. Validates plan comment exists (marker detection, verified authors only); fails the run if the epic has no such comment
 2. Writes the epic body and all comments (including plan comment) to `.agent/issue-context.md`. Text by unverified authors is marked: the body under a notice, comments under "## Unverified input"
-3. Queries existing `agent:generated` sub-issues for deduplication context
+3. Queries existing `agent:generated` sub-issues for deduplication context; fails the run if the epic's own tracker can't be listed
 4. Builds decomposition prompt with `MaxDecompositionSubIssues` cap
 5. Executes agent — expects `.agent/sub-issues/*.json` output
 
