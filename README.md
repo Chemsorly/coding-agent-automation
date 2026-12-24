@@ -178,7 +178,7 @@ The [Bootstrap](docs/bootstrap.md) guide covers moving configuration from an exi
 Detailed documentation lives in the [`docs/`](docs/) folder:
 
 1. [Deployment](docs/deployment.md) — Architecture, Helm chart, agent pod templates, capacity limits, network policy, local development
-    - [Authentication](docs/authentication.md) — Sign-in (OIDC, local admin) and role bindings
+    - [Authentication](docs/authentication.md) — Sign-in (OIDC, local admin), role bindings and the read-only MCP server
     - [Notifications](docs/notifications.md) — Teams and Discord messages, their destinations and templates
     - [Concurrency Model](docs/architecture/concurrency-model.md) — Locking strategy of the orchestration layer
 2. [Configuration](docs/configuration.md) — Pipeline settings, pipeline job templates, provider setup, MCP servers

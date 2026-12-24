@@ -21,6 +21,8 @@ The API has two surfaces, and each accepts one kind of credential:
 - **Service surface** — every path except `/api/ui/**`: the agent API keys below (`AgentApiKey`, `OperatorApiKey`).
 - **UI surface** — `/api/ui/**`: a user token (`Authorization: Bearer <token>`) signed by the web host for the signed-in user. The browser never calls the API itself: the web host forwards its `/api/ui/**` and `/hubs/ui` requests and adds the token ([The web host and the browser client](authentication.md#the-web-host-and-the-browser-client)). API keys get `401` there, and user tokens get `401` on the service surface.
 
+`/mcp` accepts only a user token marked `use=mcp`; see [MCP server](#mcp-server-mcp).
+
 An endpoint without a declared policy is denied (`401` without credentials, `403` with an API key). Only `/healthz` and `/readyz` are anonymous.
 
 `GET /api/status/summary` takes no bearer token: it accepts only the read-only status key in the `X-Status-Key` header (Helm `secrets.statusApiKey`; see [Observability](observability.md#status-summary-for-external-dashboards)).
@@ -740,6 +742,19 @@ The SignalR hub of the signed-in UI: live output of runs and replies of chats. I
 
 A refused subscription fails with a `HubException` that reads the same whether the run or chat does not exist or belongs to someone else. `/hubs/agent` is for agent pods only: a connection without an `agentId` is closed, and user tokens are refused.
 
+### MCP server (`/mcp`)
+
+A read-only [MCP](https://modelcontextprotocol.io) server over Streamable HTTP, stateless, so any API replica answers. It takes a user token marked `use=mcp` (any role). The web host mints that token for a caller who signed in at the identity provider ([MCP server](authentication.md#mcp-server)); it opens no other endpoint, and every other credential gets `401` or `403` here. Only `POST` is served.
+
+| Tool | Arguments (all optional unless stated) | Answers |
+|---|---|---|
+| `find_runs` | `project`, `number` (issue or pull request), `outcomes`, `types`, `since`, `limit` (1–50, default 20) | Runs, newest first, running ones included |
+| `get_run` | `runId` (required), `outputLines` (0–200, default 50) | One run: outcome, failure reason, the run page's diagnosis with its next step, quality gates, agent, tokens and cost, changes, review counts, last output lines |
+| `get_queue` | `project` | What runs now, and up to 50 waiting items in dispatch order with the reason each one waits |
+| `get_status` | none | The pipeline loop, paused agent credentials, and the projects the caller can read |
+
+`project` takes a name or an ID. A caller with a global role may leave it out for all projects, a caller with one project for that project; a caller with several projects must name one. A project or run the caller cannot read is answered like one that does not exist. Settings, secrets, steering, chats and brain review detail are never part of an answer. Issue titles, failure reasons and output lines can hold text by people outside the repository; the server's instructions tell the client to treat them as information.
+
 ### Settings (admin)
 
 `/api/ui/settings/**` is the Settings page's API and requires the global `admin` role, except for six routes the project page and the repository page's Behaviour card use: `GET /pipeline`, `GET /projects/{id}`, `PUT /projects`, `PUT /projects/{projectId}/templates`, `GET /projects/{projectId}/notifications/status` and `POST /projects/{projectId}/notifications/test`. These need `admin` on the project. For a project admin, `PUT /projects` keeps the stored enabled flag, epic tracker and brain switches, and `PUT /projects/{projectId}/templates` takes only the Behaviour fields of a template already in that project; a new project or template, or another project's, is `404` (see [Projects](projects.md#project-page)). The settings API covers the pipeline configuration, agent profiles, routing and capacity, quality gate configs, reviewer configs, projects, provider configs, templates (`PUT /projects/{projectId}/templates`, `DELETE /projects/{projectId}/templates/{templateId}`, `POST /templates/move`), config import and export, and the first-run banner (`GET /first-run`, `POST /first-run/dismiss`). These writes are not on the service surface: `/api/config/**` keeps only the configuration reads and export and import. Import validation is the same on both. Agent profiles are read only here: `/api/config/**` has no profile read, and its `GET /provider-configs?kind=Agent` is refused with `400`.
@@ -749,7 +764,7 @@ Agent profiles, routing and capacity:
 | Path | Does |
 |---|---|
 | `GET /agent-profiles` | `{ profiles, jobTemplates }`: the profiles with MCP server secrets masked, and the job templates of the Helm values as `{ key, tool }`. |
-| `PUT /agent-profiles` | Saves a profile. It needs a display name no other profile has, a job template the Helm values define with a tool, and tool settings; a body without tool settings comes from a page of an older release and is refused with `This page is out of date; reload`. A Claude Code profile needs `authMode` `subscription` or `apiKey` (`Auth mode must be subscription or apiKey.`). A profile has no enabled flag (spec 056; an `enabled` field in the body is ignored). Refusals are `400` with the reason; a refusal because of routes names each row. |
+| `PUT /agent-profiles` | Saves a profile. It needs a display name no other profile has, a job template the Helm values define with a tool, tool settings, and MCP servers with different names; a body without tool settings comes from a page of an older release and is refused with `This page is out of date; reload`. A Claude Code profile needs `authMode` `subscription` or `apiKey` (`Auth mode must be subscription or apiKey.`). A profile has no enabled flag (spec 056; an `enabled` field in the body is ignored). Refusals are `400` with the reason; a refusal because of routes names each row. |
 | `DELETE /agent-profiles/{id}` | Deletes a profile. A profile that routes name is refused with `400`, naming each row. |
 | `GET /agent-routing` | `{ routing, profiles, jobTemplates, modelLists, pausedCredentials }`: the global table as `{ default, byTaskType, lightEnabled, fallbackEnabled }`, each route `{ profileId, model, effort, lightModel?, lightEffort?, fallback? }` (the optional light tier; blank means the route's own model or effort; `fallback` is a route of the same shape without its own `fallback`); the profiles a route can name as `{ id, name, tool, jobTemplateKey, baseCredential }` (`baseCredential`: the profile's credential without a model); and the job templates. `modelLists` holds the stored model list of each credential list that has one, as `{ credential, tool, entries: [{ name, label, efforts }], updatedAt, jobName, lastError, lastErrorAt }` (`credential`: the list key, `kiro`, `claude-subscription`, `claude-api-key` or `opencode`). `efforts` are the efforts the list's source names for the model (OpenCode's variants, or the levels Anthropic's models endpoint reports for the API key), otherwise null. `pausedCredentials` maps every paused credential to its pause text. Repository rows are on the templates (`agentRoutes`). |
 | `PUT /agent-routing` | Replaces the global table. Every row is checked: the default row is required once a profile exists, the profile must exist on a job template with a tool, the model must be set (`auto` lets the tool choose) and the effort one the tool accepts. A light model or light effort, when set, is checked like the route's own. A row's fallback is checked like the route under the label `<Row> (fallback)`, whatever the switches say, with two extra refusals: `<Row> (fallback): a fallback cannot have its own fallback.` and `<Row> (fallback): uses the same credential as the route (<name>), so it would be paused at the same time.` The switches are saved with the table; a switch missing from the body is saved as off. An invalid table is refused with `400` and one line per invalid row. A body that names a task type twice is refused with `400`. |
@@ -921,6 +936,7 @@ Kubernetes readiness probe. Returns 200 if ready to accept traffic, 503 during g
 | PUT | `/api/scheduler/loop-status` | OperatorApiKey | The Scheduler leader pushes the loop status |
 | POST | `/api/scheduler/maintenance/retention-sweep` | OperatorApiKey | Run the database retention sweep (Scheduler hourly trigger, leader-gated) |
 | GET | `/api/status/summary` | Status key (X-Status-Key) | Aggregate queued, in-flight and 24-hour succeeded/failed work item counts (external dashboards; only exists when a status key is configured) |
+| POST | `/mcp` | User token marked `use=mcp` | The read-only MCP server: runs, queue and status |
 | GET/PUT/POST/DELETE | `/api/ui/settings/**` | User token, admin (six routes: admin on the project) | Settings, including notifications (secrets masked; export unredacted) |
 | GET | `/healthz` | Anonymous | Liveness probe |
 | GET | `/readyz` | Anonymous | Readiness probe |

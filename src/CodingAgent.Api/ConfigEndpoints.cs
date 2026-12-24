@@ -236,6 +236,11 @@ public static class ConfigEndpoints
             return $"Another agent profile is named '{duplicate.DisplayName}'.";
         if (string.IsNullOrWhiteSpace(profile.JobTemplate))
             return "A job template is required.";
+        var duplicateServer = profile.McpServers
+            .GroupBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault(g => g.Count() > 1);
+        if (duplicateServer is not null)
+            return $"Two MCP servers are named '{duplicateServer.Key}'. Give each server its own name.";
         if (toolsByKey.Count == 0)
             return null;
 

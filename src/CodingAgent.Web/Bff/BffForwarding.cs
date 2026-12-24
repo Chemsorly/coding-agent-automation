@@ -8,7 +8,8 @@ using Yarp.ReverseProxy.Transforms.Builder;
 namespace CodingAgent.Web.Bff;
 
 /// <summary>
-/// Spec 052 DD5: the web host forwards exactly <c>/api/ui/{**}</c> and <c>/hubs/ui</c> to the one
+/// Spec 052 DD5: the web host forwards <c>/api/ui/{**}</c> and <c>/hubs/ui</c>, plus <c>/status/summary</c> and, when it is on,
+/// the MCP server (#4982), to the one
 /// fixed destination <c>PipelineApi:BaseUrl</c>, with YARP direct forwarding (Req 2.1). The browser's
 /// only credential is the session cookie; the forwarder swaps it for a user token minted per request
 /// (Req 2.2), so no token ever reaches the browser (Req 2.3). Statuses and bodies pass through; YARP
@@ -41,9 +42,9 @@ internal static class BffForwarding
             ActivityTimeout = app.Configuration.GetValue<TimeSpan?>(ActivityTimeoutKey) ?? ActivityTimeout,
         };
 
-        app.MapForwarder(ApiPattern, apiBaseUrl, config, b => b.AddBffTransforms(hub: false))
+        app.MapForwarder(ApiPattern, apiBaseUrl, config, b => b.AddUserTokenTransforms(use: null))
             .RequireAuthorization(AccessPolicies.AnyAccess);
-        app.MapForwarder(HubRoutes.Ui, apiBaseUrl, config, b => b.AddBffTransforms(hub: true))
+        app.MapForwarder(HubRoutes.Ui, apiBaseUrl, config, b => b.AddUserTokenTransforms(UserTokenClaimTypes.HubUse))
             .RequireAuthorization(AccessPolicies.AnyAccess);
 
         // Status summary: anonymous at the web level (the API authenticates via X-Status-Key).
@@ -52,12 +53,21 @@ internal static class BffForwarding
             .AllowAnonymous()
             .WithMetadata(new Microsoft.AspNetCore.Routing.HttpMethodMetadata(["GET"]));
 
+        // #4982: the read-only MCP server, signed in with an access token instead of the cookie.
+        if (McpSignIn.IsEnabled(app.Configuration))
+        {
+            app.MapMcpResourceMetadata();
+            app.MapForwarder(McpRoutes.Endpoint, apiBaseUrl, config, b => b.AddUserTokenTransforms(UserTokenClaimTypes.McpUse))
+                .RequireAuthorization(McpSignIn.Policy);
+        }
+
         return app;
     }
 
-    private static void AddBffTransforms(this TransformBuilderContext builder, bool hub)
+    private static void AddUserTokenTransforms(this TransformBuilderContext builder, string? use)
     {
-        // The browser's credentials and the CSRF marker stay here; the API gets only the user token.
+        // The caller's own credentials (session cookie or access token) and the CSRF marker stay here; the API gets only
+        // the user token.
         builder.AddRequestHeaderRemove(HeaderNames.Authorization);
         builder.AddRequestHeaderRemove("X-Api-Key");
         builder.AddRequestHeaderRemove(HeaderNames.Cookie);
@@ -65,10 +75,10 @@ internal static class BffForwarding
         builder.AddRequestTransform(async context =>
         {
             var minter = context.HttpContext.RequestServices.GetRequiredService<UserTokenMinter>();
-            var token = await minter.MintAsync(context.HttpContext.User, hub, context.CancellationToken);
+            var token = await minter.MintAsync(context.HttpContext.User, use, context.CancellationToken);
             if (token is null)
             {
-                // Cannot happen after the AnyAccess policy; refuse rather than forward without a token.
+                // Cannot happen after the endpoint's policy; refuse rather than forward without a token.
                 // Setting the status makes YARP answer instead of forwarding.
                 context.HttpContext.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;

@@ -419,6 +419,14 @@ Spec 049: render-time validation of the auth values (the web host validates them
   {{- if not $oidc.clientId }}{{ fail "auth.oidc.enabled is true but auth.oidc.clientId is empty." }}{{ end }}
   {{- if not (($oidc.clientSecret | default dict).existingSecret) }}{{ fail "auth.oidc.enabled is true but auth.oidc.clientSecret.existingSecret is empty. Create a Secret with the client secret and reference it." }}{{ end }}
 {{- end }}
+{{- if ($auth.mcp | default dict).enabled }}
+  {{- if not $oidc.enabled }}{{ fail "auth.mcp.enabled is true but auth.oidc.enabled is false. The MCP server signs people in through the OIDC provider; the local admin cannot use it." }}{{ end }}
+  {{- $publicUrl := toString ((.Values.web | default dict).publicUrl | default "") }}
+  {{- /* The web host compares the address as text and refuses an explicit default port (https :443, http :80) at startup. */}}
+  {{- if or (not (regexMatch "^(https://[a-z0-9.-]+|http://(localhost|127\\.0\\.0\\.1))(:[0-9]+)?/?$" $publicUrl)) (regexMatch "^(https://.*:443|http://.*:80)/?$" $publicUrl) }}
+    {{- fail (printf "auth.mcp.enabled is true but web.publicUrl is '%s'. Set it to the https address of the web UI in lower case, without a path and without the default port, for example https://caa.example.com. MCP clients and the identity provider need the exact address." $publicUrl) }}
+  {{- end }}
+{{- end }}
 {{- range $i, $b := ($rbac.bindings | default list) }}
   {{- if $b.project }}
     {{- fail (printf "auth.rbac.bindings[%d] uses 'project', which is no longer supported. Bind the project by its ID with 'projectId'; the ID is shown on Settings → Projects → (project) → Overview." $i) }}

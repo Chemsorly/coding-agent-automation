@@ -206,3 +206,25 @@ tests:
           path: rules[0].resourceNames
           content: RELEASE-NAME-coding-agent-automation
         documentIndex: 1
+
+  # #4982: the read-only MCP server
+  - it: keeps the MCP server off by default
+    template: templates/web-auth-configmap.yaml
+    asserts:
+      - matchRegex:
+          path: data["auth.json"]
+          pattern: '"mcp": \{\s*"url": ""'
+
+  - it: derives the address of the MCP server from the public address
+    template: templates/web-auth-configmap.yaml
+    set:
+      auth.mcp.enabled: true
+      auth.oidc.enabled: true
+      auth.oidc.issuer: https://kc.example.com/realms/acme
+      auth.oidc.clientId: coding-agent
+      auth.oidc.clientSecret.existingSecret: oidc-secret
+      web.publicUrl: https://caa.example.com/
+    asserts:
+      - matchRegex:
+          path: data["auth.json"]
+          pattern: '"url": "https://caa.example.com/mcp"'

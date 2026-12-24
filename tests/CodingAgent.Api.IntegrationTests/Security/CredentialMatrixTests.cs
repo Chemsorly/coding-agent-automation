@@ -57,7 +57,7 @@ public sealed class CredentialMatrixTests(AuthOnlyApiFactory factory)
 {
     private const string MatrixAgentId = "matrix-agent";
 
-    private enum Kind { Anonymous, InvalidCredential, MasterKey, AgentKey, User }
+    private enum Kind { Anonymous, InvalidCredential, MasterKey, AgentKey, User, Mcp }
 
     private sealed record Principal(string Name, Kind Kind, string? Bearer, AccessGrant? Grant = null);
 
@@ -83,6 +83,8 @@ public sealed class CredentialMatrixTests(AuthOnlyApiFactory factory)
             User("operator on A", TestUserTokens.Scoped(TestUserTokens.ProjectA, AccessRole.Operator)),
             User("admin on A", TestUserTokens.Scoped(TestUserTokens.ProjectA, AccessRole.Admin)),
             new("local admin", Kind.User, TestUserTokens.LocalAdmin(), admin),
+            new("MCP token", Kind.Mcp, TestUserTokens.Mcp(admin), admin),
+            new("MCP token without roles", Kind.Mcp, TestUserTokens.Mcp(AccessGrant.None), AccessGrant.None),
         ];
     }
 
@@ -132,8 +134,10 @@ public sealed class CredentialMatrixTests(AuthOnlyApiFactory factory)
             Kind.AgentKey => endpoint.Policies.Contains(ApiAuthPolicies.Operator) ? 403 : AuthOnlyResultHandler.Passed,
             _ => 401,
         },
-        EndpointClass.Ui => principal.Kind == Kind.User
-            ? endpoint.Policies.All(p => AccessPolicyRules.IsSatisfied(principal.Grant!, UiPolicies.All[p])) ? AuthOnlyResultHandler.Passed : 403
+        // A token works only where its use is accepted: the MCP token on /mcp, the plain user token everywhere else.
+        EndpointClass.Ui => principal.Kind is Kind.User or Kind.Mcp
+            ? (principal.Kind == Kind.Mcp) == endpoint.Policies.Contains(UiPolicies.Mcp)
+              && endpoint.Policies.All(p => AccessPolicyRules.IsSatisfied(principal.Grant!, UiPolicies.All[p])) ? AuthOnlyResultHandler.Passed : 403
             : 401,
         // Undeclared and Mixed fail EndpointAuthorizationInventoryTests; expect the deny fallback here.
         _ => principal.Kind is Kind.MasterKey or Kind.AgentKey ? 403 : 401,
