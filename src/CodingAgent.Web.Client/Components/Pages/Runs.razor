@@ -288,6 +288,7 @@
     private bool _loading = true;
     private string? _error;
     private bool _anyRunHasUsage;
+    private int _loadVersion;   // bumped by each LoadAsync; answers to requests sent before it are dropped
 
     // ── Column sort state ────────────────────────────────────────────────────
 
@@ -376,6 +377,7 @@
 
     private async Task LoadAsync()
     {
+        var version = ++_loadVersion;
         _loading = true;
         _error = null;
         // NOTE: [WARNING] Resetting _anyRunHasUsage = false here causes a transient render where the Cost
@@ -388,20 +390,24 @@
         _anyRunHasUsage = false;
         try
         {
-            _result = await RunHistory.GetRunHistoryAsync(
+            var result = await RunHistory.GetRunHistoryAsync(
                 new RunHistoryQuery(Page: _page, PageSize: PageSize, FeedbackOnly: _feedbackOnly, IncludeActive: true,
                     Outcomes: OutcomesFilter, ProjectId: State.SelectedProjectId, RunTypes: RunTypesFilter),
                 _cts.Token);
+            if (version != _loadVersion) return;
+            _result = result;
             _anyRunHasUsage = _result?.Items.Any(r => r.TotalTokens > 0 || r.TotalCost is > 0m) ?? false;
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch (Exception ex)
         {
-            _error = $"Failed to load runs: {ex.Message}";
+            if (version == _loadVersion)
+                _error = $"Failed to load runs: {ex.Message}";
         }
         finally
         {
-            _loading = false;
+            // A superseded load leaves the spinner to the newer one.
+            if (version == _loadVersion) _loading = false;
             // TODO: If GetRunHistoryAsync throws (non-cancellation), _result retains its previous
             // value. On the first load _result is null and _filteredRuns correctly becomes [].
             // On subsequent failed refreshes, _filteredRuns is recomputed from the stale _result,
@@ -417,16 +423,13 @@
     {
         try
         {
-            // NOTE [WARNING] A quiet refresh already in flight can overwrite the newly filtered page: it starts with
-            // `RunTypes: null` (timer or Refresh button), the user picks "Consolidation", `LoadAsync` returns first,
-            // then the old response replaces `_result`. The local filter can then show "No runs match the current
-            // filters" although such runs exist, until the next refresh (or indefinitely with auto-refresh off).
-            // Outcome tabs and paging already had this race; the type filter is newly exposed to it, and a fix
-            // (dropping stale responses) goes beyond the issue's listed changes.
-            _result = await RunHistory.GetRunHistoryAsync(
+            var version = _loadVersion;
+            var result = await RunHistory.GetRunHistoryAsync(
                 new RunHistoryQuery(Page: _page, PageSize: PageSize, FeedbackOnly: _feedbackOnly, IncludeActive: true,
                     Outcomes: OutcomesFilter, ProjectId: State.SelectedProjectId, RunTypes: RunTypesFilter),
                 _cts.Token);
+            if (version != _loadVersion) return;
+            _result = result;
             _anyRunHasUsage = _result?.Items.Any(r => r.TotalTokens > 0 || r.TotalCost is > 0m) ?? false;
             _error = null;
         }
