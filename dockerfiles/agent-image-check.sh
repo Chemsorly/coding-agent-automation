@@ -104,5 +104,9 @@ case "${TARGET}" in
     ;;
 esac
 
+# Every image: the worker decodes issue images only with libvips' trusted loaders. It logs this warning right after
+# "Agent Worker starting" when the image's libvips is missing or cannot block the others.
+"${ENGINE}" logs "${NAME}" 2>&1 | grep -c 'cannot block its untrusted loaders' >/dev/null && fail "libvips cannot block its untrusted image loaders"
+
 if [[ "${FAILED}" = "0" ]]; then echo "${TARGET}: image check passed"; fi
 exit "${FAILED}"
