@@ -42,6 +42,12 @@ public sealed record ChatJobExecutorDependencies(
     /// </summary>
     public AgentProviderType? ProviderType { get; init; }
 
+    /// <summary>
+    /// The chat pod's own session ID (AGENT_CHAT_SESSION_ID). The orchestrator names it in CancelChat to stop the pod.
+    /// Null or empty matches no CancelChat.
+    /// </summary>
+    public string? ChatSessionId { get; init; }
+
     /// <summary>Model for Claude Code chat (AGENT_CHAT_MODEL); null or "auto" uses the CLI default.</summary>
     public string? ChatModel { get; init; }
 

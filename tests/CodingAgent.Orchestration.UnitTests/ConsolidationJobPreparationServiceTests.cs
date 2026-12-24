@@ -49,8 +49,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         // Default: token vending returns input configs as-is
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .ReturnsAsync((IReadOnlyList<ProviderConfig> configs, string _, CancellationToken _, bool _, IReadOnlySet<string>? _) =>
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .ReturnsAsync((IReadOnlyList<ProviderConfig> configs, string _, RepositoryTokenScope _, CancellationToken _, IReadOnlySet<string>? _) =>
                 configs.ToList().AsReadOnly());
     }
 
@@ -107,66 +107,61 @@ public sealed class ConsolidationJobPreparationServiceTests
 
     #endregion
 
-    #region Permission flag per run type
+    #region Token scope per run type
 
     [Fact]
-    public async Task PrepareAsync_RefactoringDetection_IncludesIssuePermission()
+    public async Task PrepareAsync_RefactoringDetection_WhenVendingTokens_ShouldAskForReadAndIssueWriteOnly()
     {
         SetupTemplateWithAllProviders();
         SetupRepoConfigs();
         SetupIssueConfig();
-
-        // TODO: Token vending mock returns empty list, so result.ProviderConfigs is always empty.
-        // This test only verifies the callback captured includeIssue=true but doesn't verify the
-        // result contains configs. If PrepareAsync skipped token vending, this would still pass.
-        bool capturedIncludeIssue = false;
+        RepositoryTokenScope? captured = null;
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .Callback<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
-                (_, _, _, includeIssue, _) => capturedIncludeIssue = includeIssue)
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Callback<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
+                (_, _, scope, _, _) => captured = scope)
             .ReturnsAsync(new List<ProviderConfig>());
 
-        var svc = CreateService();
-        await svc.PrepareAsync(ConsolidationRunType.RefactoringDetection, "t1", null, CancellationToken.None);
+        await CreateService().PrepareAsync(ConsolidationRunType.RefactoringDetection, "t1", null, CancellationToken.None);
 
-        capturedIncludeIssue.Should().BeTrue();
+        // A refactoring scan clones the code repository and creates issues with its token; it never pushes.
+        captured.Should().Be(RepositoryTokenScope.ReadAndIssues);
     }
 
     [Fact]
-    public async Task PrepareAsync_BrainConsolidation_ExcludesIssuePermission()
+    public async Task PrepareAsync_BrainConsolidation_WhenVendingTokens_ShouldGiveTheCodeRepositoryAReadToken()
     {
-
-        bool capturedIncludeIssue = true; // Start true, expect false
+        SetupTemplateWithAllProviders();
+        SetupRepoConfigs();
+        RepositoryTokenScope? captured = null;
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .Callback<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
-                (_, _, _, includeIssue, _) => capturedIncludeIssue = includeIssue)
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Callback<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
+                (_, _, scope, _, _) => captured = scope)
             .ReturnsAsync(new List<ProviderConfig>());
 
-        var svc = CreateService();
-        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, null, AgentConfig("agent-cfg"), CancellationToken.None);
+        await CreateService().PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", AgentConfig("agent-cfg"), CancellationToken.None);
 
-        capturedIncludeIssue.Should().BeFalse();
+        // A brain consolidation works on the brain only; the brain's own token is decided per config by the vending service.
+        captured.Should().Be(RepositoryTokenScope.Read);
     }
 
     [Fact]
-    public async Task PrepareAsync_NullTemplate_ExcludesIssuePermission()
+    public async Task PrepareAsync_NullTemplate_WhenVendingTokens_ShouldAskForReadOnly()
     {
-
-        bool capturedIncludeIssue = true;
+        RepositoryTokenScope? captured = null;
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .Callback<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
-                (_, _, _, includeIssue, _) => capturedIncludeIssue = includeIssue)
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Callback<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
+                (_, _, scope, _, _) => captured = scope)
             .ReturnsAsync(new List<ProviderConfig>());
 
-        var svc = CreateService();
-        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, null, AgentConfig("agent-cfg"), CancellationToken.None);
+        await CreateService().PrepareAsync(ConsolidationRunType.BrainConsolidation, null, AgentConfig("agent-cfg"), CancellationToken.None);
 
-        capturedIncludeIssue.Should().BeFalse();
+        captured.Should().Be(RepositoryTokenScope.Read);
     }
 
     #endregion
@@ -183,8 +178,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         IReadOnlyList<ProviderConfig>? capturedConfigs = null;
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .Callback<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Callback<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
                 (configs, _, _, _, _) => capturedConfigs = configs)
             .ReturnsAsync(new List<ProviderConfig>());
 
@@ -213,8 +208,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         IReadOnlyList<ProviderConfig>? capturedConfigs = null;
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .Callback<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Callback<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
                 (configs, _, _, _, _) => capturedConfigs = configs)
             .ReturnsAsync(new List<ProviderConfig>());
 
@@ -250,8 +245,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         IReadOnlyList<ProviderConfig>? capturedConfigs = null;
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .Callback<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Callback<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
                 (configs, _, _, _, _) => capturedConfigs = configs)
             .ReturnsAsync(new List<ProviderConfig>());
 
@@ -288,8 +283,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         IReadOnlyList<ProviderConfig>? capturedConfigs = null;
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .Callback<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Callback<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
                 (configs, _, _, _, _) => capturedConfigs = configs)
             .ReturnsAsync(new List<ProviderConfig>());
 
@@ -309,8 +304,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         IReadOnlyList<ProviderConfig>? capturedConfigs = null;
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .Callback<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Callback<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
                 (configs, _, _, _, _) => capturedConfigs = configs)
             .ReturnsAsync(new List<ProviderConfig>());
 
@@ -337,8 +332,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         IReadOnlyList<ProviderConfig>? capturedConfigs = null;
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .Callback<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Callback<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
                 (configs, _, _, _, _) => capturedConfigs = configs)
             .ReturnsAsync(new List<ProviderConfig>());
 
@@ -375,8 +370,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         string? capturedRepoId = null;
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .Callback<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Callback<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
                 (_, repoId, _, _, _) => capturedRepoId = repoId)
             .ReturnsAsync(new List<ProviderConfig>());
 
@@ -398,7 +393,7 @@ public sealed class ConsolidationJobPreparationServiceTests
 
         _mockTokenVending.Verify(
             t => t.PrepareAgentConfigsAsync(It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()),
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()),
             Times.Never);
         result.ProviderConfigs.Should().BeEmpty();
     }
@@ -640,8 +635,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         // Spec 053 DD5: the enricher builds the config from the profile and its route; no kind-Agent config is loaded.
         var agentConfig = AgentConfig("kiro-profile");
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
-            It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .ReturnsAsync((IReadOnlyList<ProviderConfig> configs, string _, CancellationToken _, bool _, IReadOnlySet<string>? _) => configs);
+            It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(), It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .ReturnsAsync((IReadOnlyList<ProviderConfig> configs, string _, RepositoryTokenScope _, CancellationToken _, IReadOnlySet<string>? _) => configs);
 
         var result = await CreateService().PrepareAsync(
             ConsolidationRunType.BrainConsolidation,
@@ -906,8 +901,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         _mockConfigStore.Setup(s => s.LoadProviderConfigsAsync(It.IsAny<ProviderKind>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Array.Empty<ProviderConfig>() as IReadOnlyList<ProviderConfig>);
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
-            It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .ReturnsAsync((IReadOnlyList<ProviderConfig> configs, string _, CancellationToken _, bool _, IReadOnlySet<string>? _) => configs);
+            It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(), It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .ReturnsAsync((IReadOnlyList<ProviderConfig> configs, string _, RepositoryTokenScope _, CancellationToken _, IReadOnlySet<string>? _) => configs);
     }
 
     #region BrainReadOnly token narrowing
@@ -937,8 +932,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         IReadOnlySet<string>? capturedReadOnlyIds = null;
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .Callback<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Callback<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
                 (_, _, _, _, readOnlyIds) => capturedReadOnlyIds = readOnlyIds)
             .ReturnsAsync(new List<ProviderConfig>());
 
@@ -975,8 +970,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         IReadOnlySet<string>? capturedReadOnlyIds = new HashSet<string> { "sentinel" }; // start non-null
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
-                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .Callback<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
+                It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Callback<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
                 (_, _, _, _, readOnlyIds) => capturedReadOnlyIds = readOnlyIds)
             .ReturnsAsync(new List<ProviderConfig>());
 

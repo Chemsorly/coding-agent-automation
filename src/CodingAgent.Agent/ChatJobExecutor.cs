@@ -48,6 +48,7 @@ public sealed class ChatJobExecutor : IAsyncDisposable
     private IAgentProvider? _chatProvider;
     private IReadOnlyDictionary<string, string>? _chatSecrets;
     private readonly bool _isChatMode;
+    private readonly string? _chatSessionId;
     private readonly TimeSpan _chatTaskCompletionGracePeriod;
     private readonly Serilog.ILogger _logger;
     private readonly IAgentModelLister _modelLister;
@@ -92,6 +93,7 @@ public sealed class ChatJobExecutor : IAsyncDisposable
         _claudeRulesDirectory = deps.ClaudeRulesDirectory;
         _openCodeSteeringDirectory = deps.OpenCodeSteeringDirectory;
         _isChatMode = deps.IsChatMode;
+        _chatSessionId = deps.ChatSessionId;
         _chatTaskCompletionGracePeriod = deps.ChatTaskCompletionGracePeriod;
         _logger = deps.Logger;
         _modelLister = deps.ModelLister ?? new KiroModelLister(deps.ProcessStarter);
@@ -478,7 +480,11 @@ public sealed class ChatJobExecutor : IAsyncDisposable
     {
         var (activeSessionId, chatTask) = _slotManager.GetChatSlotSnapshot();
 
-        if (activeSessionId != sessionId)
+        // The orchestrator stops a chat pod by the session ID it started the pod with. The chat slot never holds that
+        // one: it holds the ID of the running prompt, which the UI makes anew for each prompt.
+        var stopsThisPod = _isChatMode && !string.IsNullOrEmpty(_chatSessionId) && sessionId == _chatSessionId;
+
+        if (!stopsThisPod && activeSessionId != sessionId)
         {
             _logger.Warning("Received CancelChat for {SessionId} but active session is {ActiveSessionId}",
                 sessionId, activeSessionId);
@@ -486,7 +492,10 @@ public sealed class ChatJobExecutor : IAsyncDisposable
         }
 
         _logger.Information("Cancelling chat session {SessionId}", sessionId);
-        _slotManager.CancelChatIfSession(sessionId);
+        if (stopsThisPod)
+            _slotManager.CancelCurrentChat();
+        else
+            _slotManager.CancelChatIfSession(sessionId);
 
         if (chatTask is not null)
         {

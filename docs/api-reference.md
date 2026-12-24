@@ -483,6 +483,7 @@ curl -X POST \
 | Usage thresholds unreadable or invalid | `"Invalid usage thresholds: {details}"` (nothing is imported) |
 | Notification templates unreadable or invalid | `"Invalid notification templates: {details}"` (nothing is imported) |
 | A quality gate is unreadable, has a blank name, or has neither a compilation nor a test command | `"Invalid quality gates: {details}"` (names each gate; nothing is imported) |
+| A project or template has a secret name that is not letters, digits and underscores starting with a letter or underscore, or a template has a setup step without a name or a command | `"Invalid secrets or setup steps: {details}"` (names each project and template; nothing is imported) |
 
 ---
 
@@ -769,7 +770,7 @@ Project notifications (spec 059):
 |---|---|
 | `GET /projects/{projectId}/notifications/status` | The last delivery of each stored destination that has a record, in the destinations' order, as `[ { destinationId, destinationName, attemptedAt, outcome, statusCode, error, lastDeliveredAt } ]`; never the URL. Admin on the project. A missing project or a non-Guid id is `404`. |
 | `POST /projects/{projectId}/notifications/test` | Body: a destination `{ id?, name, type, url, host?, events?, enabled? }`. A masked `****` URL resolves only from this project's stored destination with the same id; an unknown masked URL is `400` with `Destination '<name>': the URL must be entered again.`. Sends the fixed test message with one attempt and returns `{ success, statusCode, message }` (`200` even when delivery fails). A refusal is `400` naming the destination, never the URL; admin on the project; a missing project or non-Guid id is `404`. |
-| `PUT /projects` | Saves the project including its notifications: destinations are checked on every save (at most 10, unique names, type `discord` or `teams`, the URL rules, at least one event), the server sets `id` and `host`, and refusals are `400` naming the destination, never the URL. |
+| `PUT /projects` | Saves the project including its notifications: destinations are checked on every save (at most 10, unique names, type `discord` or `teams`, the URL rules, at least one event), the server sets `id` and `host`, and refusals are `400` naming the destination, never the URL. A secret name that is not letters, digits and underscores starting with a letter or underscore is refused with `400` naming it, as on a template save. |
 
 A template save checks its `agentRoutes` the same way. A save without `agentRoutes` keeps the stored rows; an empty object removes them. A project admin's template save keeps the stored rows whatever it sends.
 

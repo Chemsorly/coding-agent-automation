@@ -21,10 +21,10 @@ public sealed record StaleBranchCleanupRequest
     public required IReadOnlyList<PullRequestSummary> AgentDonePrs { get; init; }
 
     /// <summary>
-    /// True when <see cref="AgentDonePrs"/> was capped by <c>ClosedLoopMaxPagesToFetch</c>
-    /// and may be missing PRs beyond the pagination limit. When true, the cleanup cycle is
+    /// True when <see cref="AgentDonePrs"/> may be missing open PRs: it was capped by
+    /// <c>ClosedLoopMaxPagesToFetch</c>, or the poll failed. When true, the cleanup cycle is
     /// skipped with a Warning rather than risking deletion of a branch that has an open PR
-    /// not present in the truncated list.
+    /// not present in the list.
     /// </summary>
     public required bool WasInputTruncated { get; init; }
 

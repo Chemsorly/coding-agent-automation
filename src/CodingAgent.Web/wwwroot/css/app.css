@@ -521,7 +521,7 @@ select option { background: var(--surface); color: var(--text); }
 .monitoring-status-busy { color: var(--warning); }
 .monitoring-status-disconnected { color: var(--error); }
 
-.monitoring-step { padding: 2px 8px; border-radius: 10px; font-size: 0.75rem; font-weight: 500; }
+.monitoring-step { padding: 2px 8px; border-radius: 10px; font-size: 0.75rem; font-weight: 500; background: var(--surface-alt); color: var(--text-muted); }
 .monitoring-step-created, .monitoring-step-cloningrepository, .monitoring-step-creatingbranch { background: var(--bg-info); color: var(--accent-light); }
 .monitoring-step-analyzingcode, .monitoring-step-generatingcode, .monitoring-step-reviewingcode { background: var(--success-bg); color: var(--success); }
 .monitoring-step-runningqualitygates { background: var(--warning-bg); color: var(--warning); }

@@ -138,16 +138,40 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
         _run.FinalLabel.Should().Be(AgentLabels.NeedsRefinement);
     }
 
-    [Fact]
-    public async Task HandleNotReadyGate_BlockingIssuesWithReady_RecordsNotReady()
+    [Theory]
+    [InlineData("ready")]
+    [InlineData("wont_do")]
+    public async Task HandleNotReadyGate_BlockingIssues_StopsForRefinementAndRecordsNotReady(string recommendation)
     {
-        // Blocking issues force the not-ready path even though the recommendation is "ready".
-        SetupAgentWithValidAnalysis("ready", blockingIssues: new[] { "Depends on #123" });
+        // Blocking issues force the not-ready path whatever the recommendation.
+        SetupAgentWithValidAnalysis(recommendation, blockingIssues: new[] { "Depends on #123" });
+        // The run holds the verdict from the start of the gate path, not only after a later correction.
+        AnalysisGateResult? verdictWhenPosting = null;
+        _mockCallbacks.Setup(c => c.TransitionTo(PipelineStep.PostingAnalysis))
+            .Callback(() => verdictWhenPosting = _run.AnalysisRecommendation);
 
         var result = await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
 
         result.Should().BeFalse();
+        verdictWhenPosting.Should().Be(AnalysisGateResult.NotReady);
         _run.AnalysisRecommendation.Should().Be(AnalysisGateResult.NotReady);
+        _run.FinalLabel.Should().Be(AgentLabels.NeedsRefinement);
+        _mockIssueOps.Verify(o => o.SwapLabelAsync("42", AgentLabels.NeedsRefinement, It.IsAny<CancellationToken>()), Times.Once);
+        _mockIssueOps.Verify(o => o.SwapLabelAsync("42", AgentLabels.WontDo, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Analysis_ExplicitNullConcernsAndBlockingIssues_ProceedsWithEmptyLists()
+    {
+        // An explicit JSON null overrides the property initializers of AnalysisAssessment.
+        SetupAgentWritingAssessment("""{"recommendation":"ready","concerns":null,"blockingIssues":null}""");
+
+        var result = await _executor.ExecuteAnalysisPhaseAsync(BuildContext(), Array.Empty<IssueComment>(), false, CancellationToken.None);
+
+        result.Should().BeTrue();
+        _run.AnalysisRecommendation.Should().Be(AnalysisGateResult.Ready);
+        _run.AnalysisConcerns.Should().NotBeNull().And.BeEmpty();
+        _run.AnalysisBlockingIssues.Should().NotBeNull().And.BeEmpty();
     }
 
     [Fact]
@@ -1170,6 +1194,17 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
             "the adopted content must be the refined text, not the pre-refinement analysis");
     }
 
+    /// <summary>The gate acts on the assessment the refinement rewrote, not on the one read before it.</summary>
+    [Fact]
+    public async Task Analysis_RefinementRewritesAssessment_GateFollowsTheRefinedAssessment()
+    {
+        var (result, _, _) = await RunAnalysisThroughRefinementAsync(() => WriteValidAnalysisFiles("wont_do"));
+
+        result.Should().BeFalse("the analysis said ready, but the refinement changed it to wont_do");
+        _run.AnalysisRecommendation.Should().Be(AnalysisGateResult.WontDo);
+        _mockIssueOps.Verify(o => o.SwapLabelAsync("42", AgentLabels.WontDo, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     /// <summary>
     /// A refinement that writes malformed analysis-assessment.json must not fail the phase: the gate
     /// decision follows the assessment read before refinement.
@@ -1589,47 +1624,39 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
     }
 
     private void SetupAgentWithValidAnalysis(string recommendation, int exitCode = 0, string[]? blockingIssues = null)
+        => SetupAgentWritingAssessment(AssessmentJson(recommendation, blockingIssues), exitCode);
+
+    /// <summary>Makes the agent write a valid analysis.md and the given analysis-assessment.json.</summary>
+    private void SetupAgentWritingAssessment(string assessmentJson, int exitCode = 0)
     {
         _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
-            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) =>
-            {
-                var agentDir = Path.Combine(_workspacePath, ".agent");
-                Directory.CreateDirectory(agentDir);
-                File.WriteAllText(
-                    Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisFilePath),
-                    new string('x', PipelineConstants.MinAnalysisLength + 100));
-                var assessment = new
-                {
-                    recommendation,
-                    reason = "test",
-                    concerns = Array.Empty<string>(),
-                    blockingIssues = blockingIssues ?? Array.Empty<string>()
-                };
-                File.WriteAllText(
-                    Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisAssessmentFilePath),
-                    JsonSerializer.Serialize(assessment));
-            })
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, ct, _) => WriteAnalysisFiles(assessmentJson))
             .ReturnsAsync(new AgentResult { ExitCode = exitCode, OutputLines = Array.Empty<string>() });
     }
 
     /// <summary>Writes minimal valid analysis files so the executor can complete successfully.</summary>
     private void WriteValidAnalysisFiles(string recommendation = "ready")
+        => WriteAnalysisFiles(AssessmentJson(recommendation));
+
+    private static string AssessmentJson(string recommendation, string[]? blockingIssues = null)
+        => JsonSerializer.Serialize(new
+        {
+            recommendation,
+            reason = "test",
+            concerns = Array.Empty<string>(),
+            blockingIssues = blockingIssues ?? Array.Empty<string>()
+        });
+
+    private void WriteAnalysisFiles(string assessmentJson)
     {
         var agentDir = Path.Combine(_workspacePath, ".agent");
         Directory.CreateDirectory(agentDir);
         File.WriteAllText(
             Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisFilePath),
             new string('x', PipelineConstants.MinAnalysisLength + 100));
-        var assessment = new
-        {
-            recommendation,
-            reason = "test",
-            concerns = Array.Empty<string>(),
-            blockingIssues = Array.Empty<string>()
-        };
         File.WriteAllText(
             Path.Combine(_workspacePath, AgentWorkspacePaths.AnalysisAssessmentFilePath),
-            JsonSerializer.Serialize(assessment));
+            assessmentJson);
     }
 
     private const string ReviewFindingThatTriggersRefinement = "[CRITICAL] The plan misses the migration";

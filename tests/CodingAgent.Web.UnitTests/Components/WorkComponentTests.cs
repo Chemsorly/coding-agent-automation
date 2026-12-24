@@ -1172,8 +1172,10 @@ public class WorkComponentTests : BunitContext
         var chip = FindBacklogChip(cut);
         chip.TextContent.Trim().Should().Be("Running",
             "an active work item must override the label chip and show 'Running'");
-        chip.GetAttribute("style").Should().Contain("var(--accent)",
-            "the Running chip for an active work item must use accent colour, not the error label colour");
+        chip.GetAttribute("style").Should().Contain("var(--accent-fill)",
+            "the Running chip for an active work item must use the accent badge, not the error label colour");
+        chip.GetAttribute("style").Should().Contain("color: #fff",
+            "text in the accent colour on the accent background cannot be read");
         chip.GetAttribute("style").Should().NotContain("var(--error)",
             "the Running chip must not use the error colour even when the issue has agent:error label");
         // TODO: [WARNING] The absence of var(--success) is not asserted. If a regression caused

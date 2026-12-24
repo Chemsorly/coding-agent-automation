@@ -58,7 +58,7 @@ public class GitLabTokenVendingTests
         var configs = new List<ProviderConfig> { config }.AsReadOnly();
 
         // Act
-        var result = service.PrepareAgentConfigsAsync(configs, "repo-config-id", CancellationToken.None)
+        var result = service.PrepareAgentConfigsAsync(configs, "repo-config-id", RepositoryTokenScope.Push, CancellationToken.None)
             .GetAwaiter().GetResult();
 
         // Assert
@@ -104,7 +104,7 @@ public class GitLabTokenVendingTests
         var configs = new List<ProviderConfig> { config }.AsReadOnly();
 
         // Act
-        var result = service.PrepareAgentConfigsAsync(configs, "repo-config-id", CancellationToken.None)
+        var result = service.PrepareAgentConfigsAsync(configs, "repo-config-id", RepositoryTokenScope.Push, CancellationToken.None)
             .GetAwaiter().GetResult();
 
         // Assert
@@ -146,7 +146,7 @@ public class GitLabTokenVendingTests
         var configs = new List<ProviderConfig> { config }.AsReadOnly();
 
         // Act
-        var result = service.PrepareAgentConfigsAsync(configs, "repo-config-id", CancellationToken.None)
+        var result = service.PrepareAgentConfigsAsync(configs, "repo-config-id", RepositoryTokenScope.Push, CancellationToken.None)
             .GetAwaiter().GetResult();
 
         // Assert — no privateKeyBase64 in output (confirms no JWT path taken)
