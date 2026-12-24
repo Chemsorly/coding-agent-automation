@@ -1344,4 +1344,52 @@ public class WorkComponentTests : BunitContext
 
         cut.FindAll($"[data-testid='cancel-btn-{id}']").Should().BeEmpty();
     }
+    // ── Issue #4986: one assertion per call site of the shared text helpers ────
+
+    [Fact]
+    public void WorkPage_ItemsUnderAMinuteOld_SayJustNow_InBothTilesAndBothTables()
+    {
+        var recent = DateTimeOffset.UtcNow.AddSeconds(-30);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { CreatedAt = recent }]);
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid()) with { DispatchedAt = recent }]);
+
+        var cut = Render<Work>();
+
+        var tiles = cut.FindAll(".cockpit-stat-strip .cockpit-stat");
+        tiles[0].TextContent.Trim().Should().EndWith(": just now", "this is the in-flight tile");
+        tiles[1].TextContent.Trim().Should().EndWith(": just now", "this is the queued tile");
+
+        var tables = cut.FindAll("table.work-table");
+        tables[0].QuerySelectorAll("tbody tr td")[5].TextContent.Trim().Should().Be("just now", "this is the Dispatched cell");
+        tables[1].QuerySelectorAll("tbody tr td")[5].TextContent.Trim().Should().Be("just now", "this is the Age cell");
+    }
+
+    [Fact]
+    public async Task WorkPage_LongTitles_AreCutAfter60CharactersWithEllipsis_InEveryTable()
+    {
+        const string digits = "012345678901234567890123456789012345678901234567890123456789";
+        const string inFlightTitle = "A" + digits;
+        const string queuedTitle = "B" + digits;
+        const string backlogTitle = "C" + digits;
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { IssueTitle = queuedTitle }]);
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), issueTitle: inFlightTitle)]);
+        SetupBacklogProvider([new IssueSummary { Identifier = "10", Title = backlogTitle, Labels = Array.Empty<string>(), Description = "", Url = null }]);
+
+        var cut = Render<Work>();
+        await cut.WaitForStateAsync(() => cut.FindAll("table.monitoring-table").Count == 3, TimeSpan.FromSeconds(5));
+
+        const string titleSpan = "tbody tr td span[style='color: var(--text-muted);']";
+        var tables = cut.FindAll("table.monitoring-table");
+        tables[0].QuerySelector(titleSpan)!.TextContent.Should().Be(inFlightTitle[..60] + "…");
+        tables[1].QuerySelector(titleSpan)!.TextContent.Should().Be(queuedTitle[..60] + "…");
+        tables[2].QuerySelector(titleSpan)!.TextContent.Should().Be(backlogTitle[..60] + "…");
+    }
 }

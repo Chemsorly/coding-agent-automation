@@ -503,7 +503,7 @@ public class RunPageComponentTests : BunitContext
     }
 
     /// <summary>
-    /// For a completed run, both the Duration detail item and the elapsed display (via Dur helper)
+    /// For a completed run, both the Duration detail item and the elapsed display
     /// must reflect the real StartedAt→CompletedAt span, not a live DateTimeOffset.UtcNow-based value.
     /// </summary>
     [Fact]
@@ -1032,6 +1032,32 @@ public class RunPageComponentTests : BunitContext
     }
 
     /// <summary>A logger that keeps each entry's level, rendered message and RunId value.</summary>
+    // ── Issue #4986: one assertion per call site of the shared text helpers ────
+
+    [Fact]
+    public void RunHeader_ShowsTheFirst12CharactersOfTheRunIdWithEllipsis()
+    {
+        var summary = MakeSummary(PipelineRunType.Implementation, PipelineStep.Completed);
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.Find(".cockpit-page-sub.mono").TextContent.Should().Be($"run {summary.RunId[..12]}…");
+    }
+
+    [Fact]
+    public void Duration_OfALiveRun_CountsUpToNow()
+    {
+        var runId = Guid.NewGuid().ToString();
+        RegisterServices(MakeActiveSummary(runId));
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+
+        cut.FindAll(".cockpit-detail-item")
+            .Single(el => el.QuerySelector(".k")?.TextContent.Trim() == "Duration")
+            .QuerySelector(".v")!.TextContent.Should().MatchRegex(@"^5m \d+s$");
+    }
+
     private sealed class CapturingLogger<T> : ILogger<T>
     {
         public System.Collections.Concurrent.ConcurrentQueue<(LogLevel Level, string Message, string? RunId)> Entries { get; } = new();

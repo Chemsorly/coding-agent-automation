@@ -151,4 +151,21 @@ public class TriageReportInlineTextTests : BunitContext
         cut.Find(".triage-cause").InnerHtml.Should().Be("Logins are slow in the morning.\nNo single cause was found.");
         cut.FindAll("code.inline-code").Should().BeEmpty();
     }
+    // ── Issue #4986: a hypothesis chip is cut to 60 characters, "…" included ──
+
+    [Fact]
+    public void LongHypothesis_IsCutTo60CharactersIncludingTheEllipsis_AndKeptInTheTooltip()
+    {
+        const string text = "0123456789012345678901234567890123456789012345678901234567890";
+        var result = Result() with
+        {
+            Hypotheses = [new TriageHypothesis { Id = "H1", Text = text, State = TriageHypothesisState.Confirmed }],
+        };
+
+        var cut = RenderReport(result);
+
+        var chip = cut.Find(".triage-hypo");
+        chip.TextContent.Should().Contain(text[..59] + "…").And.NotContain(text[..60]);
+        chip.GetAttribute("title").Should().Be(text);
+    }
 }

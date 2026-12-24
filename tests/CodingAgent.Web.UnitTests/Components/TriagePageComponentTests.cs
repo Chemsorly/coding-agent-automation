@@ -517,4 +517,19 @@ public class TriagePageComponentTests : BunitContext
         section.TextContent.Should().Contain("grafana");
         cut.FindAll("[data-testid='triage-source-no-calls']").Should().BeEmpty();
     }
+    // ── Issue #4986: an older attempt's summary is cut to 160 characters, "…" included ──
+
+    [Fact]
+    public void OlderAttempt_LongSummaryIsCutTo160CharactersIncludingTheEllipsis()
+    {
+        var summary = string.Concat(Enumerable.Repeat("0123456789", 16)) + "X";
+        Returns(Detail(OperatorRecord(ShopProjectId,
+            Attempt("wi-1", CauseFound() with { Summary = summary }),
+            Attempt("wi-2", CauseFound()))));
+
+        var cut = RenderPage();
+
+        cut.Find("[data-testid='triage-attempts'] .triage-text").TextContent
+            .Should().Be("“" + summary[..159] + "…”");
+    }
 }
