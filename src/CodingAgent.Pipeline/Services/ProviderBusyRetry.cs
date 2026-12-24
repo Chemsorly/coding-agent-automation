@@ -137,17 +137,17 @@ public static class ProviderBusyRetry
 
     private static AgentResult Copy(
         AgentResult source, IReadOnlyList<string> outputLines, IReadOnlyList<AgentResult> discardedAttempts) => new()
-    {
-        ExitCode = source.ExitCode,
-        OutputLines = outputLines,
-        Usage = source.Usage,
-        Cost = source.Cost,
-        ReportedModel = source.ReportedModel,
-        UsageDetails = source.UsageDetails,
-        ErrorCategory = source.ErrorCategory,
-        ProviderFailure = source.ProviderFailure,
-        ToolCalls = source.ToolCalls,
-        UnavailableMcpServers = source.UnavailableMcpServers,
-        DiscardedAttempts = discardedAttempts
-    };
+        {
+            ExitCode = source.ExitCode,
+            OutputLines = outputLines,
+            Usage = source.Usage,
+            Cost = source.Cost,
+            ReportedModel = source.ReportedModel,
+            UsageDetails = source.UsageDetails,
+            ErrorCategory = source.ErrorCategory,
+            ProviderFailure = source.ProviderFailure,
+            ToolCalls = source.ToolCalls,
+            UnavailableMcpServers = source.UnavailableMcpServers,
+            DiscardedAttempts = discardedAttempts
+        };
 }
