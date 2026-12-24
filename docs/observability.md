@@ -75,6 +75,7 @@ Recorded by the API when an agent reports a step, a quality gate result, a pipel
 | `pipeline.agent_credential.pauses` | Counter | `{pause}` | `credential`, `reason`, `source` | API | A credential changed from available to paused (spec 056). `reason`: `quota_exhausted`, `auth_failed`, `usage_threshold`, `manual`; `source`: `auto` (an agent's report), `manual`. A pause that only extends a paused credential is not counted |
 | `pipeline.agent_credential.resumes` | Counter | `{resume}` | `credential`, `source` | API | A paused credential became available. `source`: `manual` (a resume), `reset` (the end time passed) |
 | `pipeline.agent_credential.paused` | ObservableGauge | `{credential}` | `credential` | Scheduler leader | 1 while the credential is paused, 0 otherwise, for every credential in use (profiles' and routes', OpenCode per backend, e.g. `opencode:commandcode`; those of light models and fallbacks only while their switch is on) and any paused one; from `GET /api/agents/credentials` every 10 s. Emits nothing before the first successful poll and on non-leaders |
+| `pipeline.mcp.tool_calls` | Counter | `{call}` | `tool`, `outcome` | API | Tool calls the read-only MCP server answered. `tool`: `find_runs`, `get_run`, `get_queue`, `get_status`, or `unknown` for a name that does not exist; `outcome`: `ok`, `refused` (a bad argument, nothing found, or no access), `error`, `cancelled` (the caller went away) |
 
 ### Scheduler loop, housekeeping and GitHub
 
@@ -903,6 +904,16 @@ In environments without outbound internet access, the CDN bundles fail to load s
 
 
 ---
+
+## MCP server
+
+What the read-only MCP server ([Authentication](authentication.md#mcp-server)) leaves behind. Names in backticks are the structured log properties.
+
+| Event | Where to look |
+|---|---|
+| A tool call | `pipeline.mcp.tool_calls`; the API log line `MCP tool {McpTool} called by subject {Subject}: {McpOutcome}` (the identity provider's opaque user ID, no arguments); the attribute `mcp.tool.name` on the API's server span of `POST /mcp` |
+| A refused access token | The web log line `MCP access token refused: {Reason}` with the kind of error, for example `SecurityTokenExpiredException` (normal, the client renews it) or `SecurityTokenInvalidAudienceException` (the identity provider does not issue tokens for this endpoint) |
+| Refused requests in total | `http.server.request.duration` of the web host on the route `/mcp`: `401` without a valid token, `403` for a user without a role |
 
 ## Status summary for external dashboards
 

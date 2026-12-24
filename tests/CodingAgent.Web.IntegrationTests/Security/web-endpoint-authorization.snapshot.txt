@@ -1,4 +1,5 @@
 GET / -> Anonymous
+GET /.well-known/oauth-protected-resource/mcp -> Anonymous
 GET /_framework/opaque-redirect -> Cookie (fallback)
 * /_framework/resource-collection{.fingerprint}.js -> Cookie (fallback)
 GET /about -> Page: (default), Access.Any
@@ -39,6 +40,7 @@ POST /knowledge -> Page: (default), Access.Any
 GET /login -> Anonymous: (default)
 HEAD /login -> Anonymous: (default)
 POST /login -> Anonymous: (default)
+* /mcp -> Forwarder: Mcp.AnyAccess
 GET /overview -> Page: (default), Access.Any
 HEAD /overview -> Page: (default), Access.Any
 POST /overview -> Page: (default), Access.Any

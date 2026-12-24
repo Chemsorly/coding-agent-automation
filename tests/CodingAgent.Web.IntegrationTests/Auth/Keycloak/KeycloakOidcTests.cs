@@ -18,7 +18,7 @@ namespace CodingAgent.Web.IntegrationTests.Auth.Keycloak;
 [Trait("Category", "Integration")]
 [Trait("Feature", "IAM")]
 [Collection("SmokeTests")]
-public class KeycloakOidcTests : IClassFixture<KeycloakFixture>
+public partial class KeycloakOidcTests : IClassFixture<KeycloakFixture>
 {
     private readonly KeycloakFixture _fixture;
 

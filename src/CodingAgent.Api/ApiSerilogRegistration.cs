@@ -37,6 +37,9 @@ internal static class ApiSerilogRegistration
             // failures are logged directly via the injected Serilog.ILogger and are NOT affected by this override.
             // Was: LogEventLevel.Warning — probes emit at Warning so that level didn't suppress them.
             .MinimumLevel.Override("Microsoft.AspNetCore.Authentication", LogEventLevel.Error)
+            // #4982: the MCP SDK logs several lines per request; McpToolCallFilter logs the one that says who called what.
+            // A tool that throws still logs its error.
+            .MinimumLevel.Override("ModelContextProtocol", LogEventLevel.Warning)
             .WriteToHostConsole()
             .WriteToOtlpIfConfigured("coding-agent-api", ctx.HostingEnvironment.EnvironmentName));
 

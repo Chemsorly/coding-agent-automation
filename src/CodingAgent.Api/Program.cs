@@ -1,3 +1,4 @@
+using CodingAgent.Api.Mcp;
 using CodingAgent.Api;
 using CodingAgent.Api.Triage;
 using CodingAgent.Api.Ui;
@@ -87,6 +88,9 @@ builder.Services.AddApiSignalR(builder.Configuration, builder.Environment);
 // ── Authentication + authorization: API keys (service surface), user token (UI surface) ──
 builder.Services.AddApiAuthentication(agentApiKey, userTokenSigningKey, Log.Logger, statusApiKey);
 
+// ── Read-only MCP server (#4982): the tools behind /mcp ──────────────────────
+builder.Services.AddPipelineMcpServer();
+
 // ── Readiness drain on SIGTERM ────────────────────────────────────────────────
 // Registered LAST so its StoppingAsync fires FIRST (IHostedLifecycleService fires in reverse order).
 // Marks /readyz as 503 and waits READINESS_DRAIN_DELAY_SECONDS (default 15s) before allowing
@@ -174,6 +178,7 @@ app.MapFeedbackCommentOutboxEndpoints();
 app.MapAgentEndpoints();
 app.MapApiSchedulerEndpoints();
 app.MapUiEndpoints();
+app.MapPipelineMcpServer();
 
 if (!string.IsNullOrEmpty(statusApiKey))
     app.MapStatusSummaryEndpoints();

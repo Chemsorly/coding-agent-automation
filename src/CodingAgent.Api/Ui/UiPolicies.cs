@@ -26,6 +26,12 @@ public static class UiPolicies
     /// </summary>
     public const string Hub = "Ui.Hub";
 
+    /// <summary>
+    /// The read-only MCP server (#4982): any role, with a token marked <c>use=mcp</c> only. No other UI policy accepts that
+    /// token, so whoever holds one reads what the tools answer and nothing else.
+    /// </summary>
+    public const string Mcp = "Ui.Mcp";
+
     /// <summary>Every UI policy with the requirement it checks.</summary>
     public static IReadOnlyDictionary<string, AccessPolicyKind> All { get; } = new Dictionary<string, AccessPolicyKind>
     {
@@ -36,13 +42,22 @@ public static class UiPolicies
         [Admin] = AccessPolicyKind.Admin,
         [AnyAdmin] = AccessPolicyKind.AnyAdmin,
         [Hub] = AccessPolicyKind.AnyAccess,
+        [Mcp] = AccessPolicyKind.AnyAccess,
     };
 
     internal static void Register(AuthorizationBuilder builder)
     {
         foreach (var (name, kind) in All)
-            Add(builder, name, new UiAccessRequirement(kind, AcceptsHubToken: name == Hub));
+            Add(builder, name, new UiAccessRequirement(kind, AcceptedUses(name)));
     }
+
+    /// <summary>The token uses a policy accepts; null is an HTTP token, which carries none.</summary>
+    private static string?[] AcceptedUses(string policy) => policy switch
+    {
+        Hub => [null, UserTokenClaimTypes.HubUse],
+        Mcp => [UserTokenClaimTypes.McpUse],
+        _ => [null],
+    };
 
     private static void Add(AuthorizationBuilder builder, string name, UiAccessRequirement requirement)
     {
@@ -53,16 +68,19 @@ public static class UiPolicies
     }
 }
 
-/// <param name="AcceptsHubToken">Whether a token marked <c>use=hub</c> satisfies it: only on the UI hub.</param>
-public sealed record UiAccessRequirement(AccessPolicyKind Kind, bool AcceptsHubToken = false) : IAuthorizationRequirement;
+/// <param name="AcceptedUses">
+/// The token uses (<c>use</c> claim) that satisfy it; null stands for an HTTP token, which carries none. A token with any
+/// other use is refused, also one this version does not know.
+/// </param>
+public sealed record UiAccessRequirement(AccessPolicyKind Kind, IReadOnlyList<string?> AcceptedUses) : IAuthorizationRequirement;
 
 /// <summary>Checks a <see cref="UiAccessRequirement"/> against the grant in the user token.</summary>
 public sealed class UiAccessAuthorizationHandler : AuthorizationHandler<UiAccessRequirement>
 {
     protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, UiAccessRequirement requirement)
     {
-        var isHubToken = context.User.HasClaim(UserTokenClaimTypes.Use, UserTokenClaimTypes.HubUse);
-        if ((!isHubToken || requirement.AcceptsHubToken)
+        var use = context.User.FindFirst(UserTokenClaimTypes.Use)?.Value;
+        if (requirement.AcceptedUses.Contains(use)
             && AccessPolicyRules.IsSatisfied(AccessGrantClaims.FromClaims(context.User.Claims), requirement.Kind))
             context.Succeed(requirement);
         return Task.CompletedTask;

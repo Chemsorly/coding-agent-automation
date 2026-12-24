@@ -107,3 +107,55 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
+
+  # #4982: the read-only MCP server
+  - it: fails when the MCP server is on without OIDC
+    set:
+      auth.mcp.enabled: true
+      web.publicUrl: https://caa.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: "auth.mcp.enabled is true but auth.oidc.enabled is false"
+
+  - it: fails when the MCP server is on without the public address
+    set: &mcpWithOidc
+      auth.mcp.enabled: true
+      auth.oidc.enabled: true
+      auth.oidc.issuer: https://kc.example.com/realms/acme
+      auth.oidc.clientId: coding-agent
+      auth.oidc.clientSecret.existingSecret: oidc-secret
+    asserts:
+      - failedTemplate:
+          errorPattern: "web.publicUrl is ''"
+
+  - it: fails when the public address of the MCP server is plain http
+    set:
+      <<: *mcpWithOidc
+      web.publicUrl: http://caa.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: "Set it to the https address"
+
+  - it: fails when the public address of the MCP server has a path
+    set:
+      <<: *mcpWithOidc
+      web.publicUrl: https://caa.example.com/ui
+    asserts:
+      - failedTemplate:
+          errorPattern: "without a path"
+
+  - it: fails when the public address of the MCP server names the default port
+    set:
+      <<: *mcpWithOidc
+      web.publicUrl: https://caa.example.com:443
+    asserts:
+      - failedTemplate:
+          errorPattern: "without the default port"
+
+  - it: accepts a public address with another port
+    set:
+      <<: *mcpWithOidc
+      web.publicUrl: https://caa.example.com:8443
+    asserts:
+      - hasDocuments:
+          count: 1
