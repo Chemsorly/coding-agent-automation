@@ -934,7 +934,7 @@ curl -H "X-Status-Key: $KEY" https://<web-host>/status/summary
 
 ### Helm configuration
 
-Set `secrets.statusApiKey` in `values.yaml` (at least 32 characters, never the same value as `secrets.agentApiKey`). The chart needs `secrets.agentApiKey` to be set too; with `existingSecret`, put the key into that Secret as `status-api-key` instead (see [Deployment](deployment.md#key-valuesyaml-settings)):
+Set `secrets.statusApiKey` in `values.yaml` (at least 32 characters, never the same value as `secrets.agentApiKey`). The chart needs `secrets.agentApiKey` to be set too; with `existingSecret`, put the key into that Secret as `status-api-key` instead (see [Deployment](deployment.md#key-valuesyaml-settings)). On an install with a generated key, see [Agent Secret](deployment.md#agent-secret) for how to set `secrets.agentApiKey`. The API reads the status key when it starts: restart it if the upgrade did not. The values:
 
 ```yaml
 secrets:
