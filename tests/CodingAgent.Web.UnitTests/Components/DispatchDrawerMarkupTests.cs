@@ -14,10 +14,7 @@ public class DispatchDrawerMarkupTests : BunitContext
 {
     private static readonly PipelineJobTemplate Template = new()
     {
-        Id = "t",
-        Name = "T",
-        IssueProviderId = "i",
-        RepoProviderId = "r"
+        Id = "t", Name = "T", IssueProviderId = "i", RepoProviderId = "r"
     };
 
     [Fact]
@@ -25,10 +22,7 @@ public class DispatchDrawerMarkupTests : BunitContext
     {
         IssueSummary Issue(string id) => new()
         {
-            Identifier = id,
-            Title = $"Epic {id}",
-            Labels = [],
-            Description = ""
+            Identifier = id, Title = $"Epic {id}", Labels = [], Description = ""
         };
         var cut = Render<EpicDispatchDrawer>(p => p
             .Add(c => c.IsOpen, true)
@@ -84,10 +78,7 @@ public class DispatchDrawerMarkupTests : BunitContext
     {
         IssueSummary Issue(string id) => new()
         {
-            Identifier = id,
-            Title = $"Issue {id}",
-            Labels = [],
-            Description = ""
+            Identifier = id, Title = $"Issue {id}", Labels = [], Description = ""
         };
         var cut = Render<IssueDispatchDrawer>(p => p
             .Add(c => c.IsOpen, true)
@@ -143,15 +134,9 @@ public class DispatchDrawerMarkupTests : BunitContext
     {
         PullRequestSummary Pr(string id) => new()
         {
-            Number = int.Parse(id),
-            Identifier = id,
-            Title = $"PR {id}",
-            Description = "",
-            Labels = [],
-            BranchName = $"feat/{id}",
-            TargetBranch = "main",
-            Url = $"https://example.test/pull/{id}",
-            IsDraft = false
+            Number = int.Parse(id), Identifier = id, Title = $"PR {id}", Description = "",
+            Labels = [], BranchName = $"feat/{id}", TargetBranch = "main",
+            Url = $"https://example.test/pull/{id}", IsDraft = false
         };
         var cut = Render<PrDispatchDrawer>(p => p
             .Add(c => c.IsOpen, true)
@@ -275,15 +260,9 @@ public class DispatchDrawerMarkupTests : BunitContext
     {
         PullRequestSummary Pr(string id) => new()
         {
-            Number = int.Parse(id),
-            Identifier = id,
-            Title = $"PR {id}",
-            Description = "",
-            Labels = [],
-            BranchName = $"feat/{id}",
-            TargetBranch = "main",
-            Url = $"https://example.test/pull/{id}",
-            IsDraft = false
+            Number = int.Parse(id), Identifier = id, Title = $"PR {id}", Description = "",
+            Labels = [], BranchName = $"feat/{id}", TargetBranch = "main",
+            Url = $"https://example.test/pull/{id}", IsDraft = false
         };
         var cut = Render<PrDispatchDrawer>(p => p
             .Add(c => c.IsOpen, true)
