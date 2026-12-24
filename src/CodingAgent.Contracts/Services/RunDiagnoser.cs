@@ -16,6 +16,16 @@ public static class RunDiagnoser
     private const int RepoGateMinOtherRuns = 2;
 
     /// <summary>
+    /// The runs to load as context for <see cref="Diagnose"/>: the failed runs since 24 hours before
+    /// <paramref name="run"/> started. A global reader sees every project (a platform incident crosses projects); anyone
+    /// else asks for the run's own project, because the API refuses an unscoped list to a user without global read.
+    /// </summary>
+    public static RunHistoryQuery RecentFailuresQuery(PipelineRunSummary run, bool hasGlobalRead) =>
+        new(Page: 1, PageSize: 100, FinalStep: PipelineStep.Failed,
+            ProjectId: hasGlobalRead ? null : run.ProjectId,
+            Since: run.StartedAtOffset.AddHours(-24));
+
+    /// <summary>
     /// Diagnoses a failed run according to the fixed rule set.
     /// Returns <see langword="null"/> when the run has not failed or was rejected by the analysis gate.
     /// </summary>

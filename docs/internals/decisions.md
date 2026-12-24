@@ -22,6 +22,7 @@ The rules a plausible change could break. Details are in the linked entries.
 - The browser holds only the session cookie: user tokens stay on the web host, which holds no Kubernetes rights, and every UI HTTP request carries `X-CSRF: 1`. ([BFF](#web-ui-runs-as-webassembly-behind-a-bff), [Separate BFF](#the-bff-stays-a-separate-process-merging-it-into-the-api-was-rejected), [CSRF](#csrf-a-custom-header-on-every-ui-request-whatever-the-method))
 - Agents can't set human-approval labels such as `agent:epic-approved`. ([Gated labels](#agents-cant-set-labels-that-mark-a-human-approval))
 - The web UI requires a signed-in user. A project admin never changes connections, agent labels, the brain or another project, and the Default project takes no project bindings. ([Sign-in](#web-ui-sign-in-one-oidc-provider-roles-in-helm-values-no-user-database), [Project scope](#project-admins-edit-their-projects-behaviour-the-operator-owns-bindings-and-shared-resources))
+- The MCP server only reads, and its credential opens no other endpoint. ([MCP server](#the-mcp-server-is-read-only-and-people-sign-in-to-it-as-themselves))
 - Clones of a project's other repositories are read-only and never reach the diff or a commit. ([Project review](#project-review-one-project-reviewer-per-project-with-read-only-clones-of-the-projects-other-repositories))
 - Only the API reads or writes PostgreSQL. ([Services](#only-the-api-owns-the-database-each-service-has-one-job))
 - Every background loop runs on one elected leader; the API runs no loops. ([Loops](#dispatch-loop-belongs-in-a-leader-elected-controller-not-the-stateless-api))
@@ -206,6 +207,13 @@ The rules a plausible change could break. Details are in the linked entries.
 **Why:** The UI controls agents that hold repository credentials. The identity provider owns users and groups and the chart owns who may do what, as in ArgoCD. **Accepting:** binding changes need a web pod restart; there is no record of who dispatched or cancelled what; logging out does not end the identity provider's session.
 **Not:** an own user database; custom roles or policy lines; several identity providers at once; a switch that disables sign-in.
 **Revisit when:** a team needs a permission between the three roles, or an audit trail becomes a requirement.
+
+### The MCP server is read-only, and people sign in to it as themselves
+<!-- 2026-12-24 -->
+**Rule:** People's own coding agents can ask about runs, the queue and the status through an MCP server, which is off by default. Each person signs in at the same identity provider as for the web UI, with the same role bindings, and sees at most what they see there. Every caller is read-only, global admins too. The credential for it opens nothing else.
+**Why:** The bindings already say who may see which project, and access ends when the identity provider ends it. A shared key would be a second permission system, would survive the people who used it, and would not say who asked. Labels already start work, so the server needs no actions. **Accepting:** each deployment registers a client at its identity provider; a deployment with only the local admin has no MCP access; a script without a person cannot use it.
+**Not:** static keys in the first version; registering clients automatically at the identity provider; actions such as dispatch, cancel or approve; settings, secrets or chats in an answer; an authorization server of our own.
+**Revisit when:** someone names a caller that cannot sign in, or an identity provider in use cannot issue tokens for the endpoint.
 
 ### Project admins edit their project's behaviour; the operator owns bindings and shared resources
 <!-- 2026-10-04; replaced 2026-10-10 -->

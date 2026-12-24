@@ -348,6 +348,11 @@ public static partial class PipelineTelemetry
             "pipeline.agent_credential.resumes", "{resume}",
             "Paused agent credentials that became available, by credential and source (manual or reset)");
 
+        // ── MCP server (#4982) ───────────────────────────────────────────────────
+        McpToolCalls = Meter.CreateCounter<long>(
+            "pipeline.mcp.tool_calls", "{call}",
+            "Tool calls the read-only MCP server answered, by tool and outcome");
+
         // ── Model lists (spec 058) ───────────────────────────────────────────────
         ModelListUpdates = Meter.CreateCounter<long>(
             "pipeline.model_list.updates", UnitUpdate, "Model list updates per tool and outcome");
