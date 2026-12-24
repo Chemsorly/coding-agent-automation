@@ -69,6 +69,23 @@ public class AgentTextNormalizerTests
     public void Normalize_LoneSurrogate_BecomesReplacementCharacter() =>
         AgentTextNormalizer.Normalize("a\uD83Db").Should().Be("a�b");
 
+    public static TheoryData<string, string?, string> TitleRows => new()
+    {
+        { "null", null, "" },
+        { "empty", "", "" },
+        { "reference definition form stays", "[x]: /u", "[x]: /u" },
+        { "complete comment stays", "Fix <!-- a --> it", "Fix <!-- a --> it" },
+        { "format, Tags and variation selector characters are removed", "a\u200Bb\U000E0041c\uFE0Fd", "abcd" },
+        { "CRLF is one line break", "a\r\nb", "a b" },
+        { "LF, CR and the Unicode separators", "a\nb\rc\u2028d\u2029e", "a b c d e" },
+        { "CR and LF around an invisible character are one line break", "a\r\u200B\nb", "a b" },
+    };
+
+    [Theory]
+    [MemberData(nameof(TitleRows), DisableDiscoveryEnumeration = true)]
+    public void NormalizeTitle_KeepsWhatAPersonSeesOnOneLine(string name, string? title, string expected) =>
+        AgentTextNormalizer.NormalizeTitle(title).Should().Be(expected, name);
+
     [Fact]
     public void Normalize_ManyUnterminatedOpeners_StaysLinear()
     {

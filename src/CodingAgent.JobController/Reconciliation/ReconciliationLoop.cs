@@ -95,9 +95,22 @@ public sealed class ReconciliationLoop
     /// </summary>
     private const int TimeoutCanaryMinAgeSeconds = PipelineConstants.TimeoutCanaryMinAgeSeconds;
 
+    /// <summary>
+    /// How long the pod of a run that has ended may keep running before the orphan cleanup deletes its Job. The agent
+    /// reports the end of its run first and exits seconds later (telemetry flush, host shutdown).
+    /// </summary>
+    internal static readonly TimeSpan PodExitGrace = TimeSpan.FromMinutes(2);
+
     private readonly IPipelineApiWorkItemClient _workItemClient;
     private readonly IKubernetesJobClient _k8sClient;
     private readonly DispatchServiceOptions _options;
+    private readonly TimeProvider _timeProvider;
+
+    /// <summary>
+    /// Names of the Jobs whose pod still ran at the last orphan cleanup although their work item had ended, with the
+    /// time of the first cleanup that saw them so. Only <see cref="CleanupOrphansAsync"/> uses it, once per poll cycle.
+    /// </summary>
+    private Dictionary<string, DateTimeOffset> _podExitWaits = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Tracks WorkItem IDs that have been successfully transitioned to a terminal state in the
@@ -134,9 +147,14 @@ public sealed class ReconciliationLoop
     /// <summary>
     /// Called by <see cref="ReconciliationService"/> when this instance becomes the leader.
     /// Clears the in-process deduplication cache so that any completed K8s Jobs still present
-    /// in the retention window are reconciled at least once by the new leadership term.
+    /// in the retention window are reconciled at least once by the new leadership term, and
+    /// restarts <see cref="PodExitGrace"/>: another leader may have seen the Jobs in between.
     /// </summary>
-    public void OnLeadershipAcquired() => _reconciledTerminalIds.Clear();
+    public void OnLeadershipAcquired()
+    {
+        _reconciledTerminalIds.Clear();
+        _podExitWaits.Clear();
+    }
 
     public ReconciliationLoop(
         IPipelineApiWorkItemClient workItemClient,
@@ -144,7 +162,8 @@ public sealed class ReconciliationLoop
         DispatchServiceOptions options,
         IMeterFactory? pipelineMeterFactory = null,
         IMeterFactory? workDistMeterFactory = null,
-        Serilog.ILogger? logger = null)
+        Serilog.ILogger? logger = null,
+        TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(workItemClient);
         ArgumentNullException.ThrowIfNull(k8sClient);
@@ -153,6 +172,7 @@ public sealed class ReconciliationLoop
         _k8sClient = k8sClient;
         _options = options;
         _log = (logger ?? Serilog.Log.Logger).ForContext<ReconciliationLoop>();
+        _timeProvider = timeProvider ?? TimeProvider.System;
 
         if (workDistMeterFactory is not null)
         {
@@ -344,6 +364,8 @@ public sealed class ReconciliationLoop
     /// Orphan cleanup: deletes K8s Jobs that have no matching active WorkItem.
     /// This handles stale terminal jobs and any other orphaned jobs.
     /// Does NOT post a status update (work item is already in terminal state or never existed).
+    /// A Job whose pod still runs after its run ended is kept for <see cref="PodExitGrace"/>, so the pod can exit by
+    /// itself: deleting the Job frees the run's slot at once, while its pod still occupies the node.
     /// The job list is fetched once per poll cycle by <see cref="ReconciliationService"/> and
     /// shared across this method, <see cref="ReconcileOnceAsync"/>, and
     /// <see cref="EnforceDispatchedTimeoutAsync"/> to avoid redundant Kubernetes API calls.
@@ -367,6 +389,7 @@ public sealed class ReconciliationLoop
         }
 
         var activeIds = activeItems.Select(i => i.Id).ToHashSet();
+        var podExitWaits = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
 
         foreach (var job in jobs.Items ?? [])
         {
@@ -384,10 +407,12 @@ public sealed class ReconciliationLoop
             var jobName = job.Metadata?.Name;
             if (string.IsNullOrEmpty(jobName)) continue;
 
-            if (IsWithinOrphanRetentionWindow(job, jobName)) continue;
+            if (IsWaitingForPodExit(job, jobName, workItemId, podExitWaits) || IsWithinOrphanRetentionWindow(job, jobName)) continue;
 
             await DeleteOrphanJobAsync(jobName, workItemId, ct);
         }
+
+        _podExitWaits = podExitWaits;
     }
 
     // ─── Private helpers ──────────────────────────────────────────────────────
@@ -446,6 +471,27 @@ public sealed class ReconciliationLoop
         {
             _log.Error(ex, "Failed to process timeout for WorkItem {Id}", item.Id);
         }
+    }
+
+    /// <summary>
+    /// Whether the Job of a run (<paramref name="workItemId"/> is set) that is not active any more still has a pod within
+    /// <see cref="PodExitGrace"/>. Records the wait in <paramref name="podExitWaits"/>, also once it is over, so a
+    /// failed delete is retried at the next cycle.
+    /// </summary>
+    private bool IsWaitingForPodExit(V1Job job, string jobName, Guid? workItemId, Dictionary<string, DateTimeOffset> podExitWaits)
+    {
+        if (workItemId is null || job.Status?.Active is not > 0) return false;
+
+        var now = _timeProvider.GetUtcNow();
+        var since = _podExitWaits.GetValueOrDefault(jobName, now);
+        podExitWaits[jobName] = since;
+
+        var waited = now - since;
+        if (waited >= PodExitGrace) return false;
+
+        _log.Debug("Keeping K8s Job {JobName} without an active work item: its pod still runs (waited {Waited}s of {Grace}s)",
+            jobName, (int)waited.TotalSeconds, (int)PodExitGrace.TotalSeconds);
+        return true;
     }
 
     private bool IsWithinOrphanRetentionWindow(V1Job job, string jobName)

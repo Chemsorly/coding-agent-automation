@@ -15,6 +15,7 @@ public class SecretRowsEditorTests
     [InlineData(new[] { "API_KEY", "api_key" }, new string?[] { null, null })]
     [InlineData(new[] { "_ok9", "9digit", "has space", "has-dash" }, new[] { null, Invalid, Invalid, Invalid })]
     [InlineData(new[] { "1BAD", "1BAD" }, new[] { Invalid, Invalid })]
+    [InlineData(new[] { "TOKEN\n" }, new[] { Invalid })]
     [InlineData(new[] { "", "" }, new string?[] { null, null })]
     [InlineData(new[] { "  " }, new[] { Invalid })]
     public void CheckKeys_ReportsTheErrorOfEachKey(string[] keys, string?[] expected)

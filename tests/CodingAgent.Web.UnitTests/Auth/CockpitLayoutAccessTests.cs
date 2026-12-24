@@ -162,6 +162,26 @@ public class CockpitLayoutAccessTests : BunitContext
     }
 
     [Fact]
+    public void ScopedUser_ProjectRequestFails_RendersNoPage_AndKeepsSavedProject()
+    {
+        // #5016: the user is bound to the saved project, so only the failed request leaves them without one.
+        _uiConfig.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("config API restarting"));
+
+        var cut = RenderLayout(TestAccess.Scoped((PaymentsId, AccessRole.ReadOnly)), storedProjectId: PaymentsId);
+
+        cut.WaitForAssertion(() =>
+            cut.Find("[data-testid=no-readable-project] h1").TextContent.Should().Be("No project available"));
+        cut.FindComponents<ProjectProbe>().Should().BeEmpty();
+        _attentionQueries.Should().BeEmpty();
+        _uiConfig.Verify(c => c.GetProjectsAsync(It.IsAny<CancellationToken>()), Times.Once);
+        _js.Verify(
+            j => j.InvokeAsync<Microsoft.JSInterop.Infrastructure.IJSVoidResult>(
+                "localStorageSet", It.IsAny<object[]?>()),
+            Times.Never);
+    }
+
+    [Fact]
     public void NoAccessUser_SeesNoAccessPanel_NoNavigation_NoQueries()
     {
         var cut = RenderLayout(AccessGrant.None);
