@@ -53,7 +53,7 @@ public abstract class ConsolidationExecutorBase
     /// Sends an agent request and, when the model provider answers with a rate limit or an overload, sends it again
     /// after <paramref name="retryDelay"/> (see <see cref="ProviderBusyRetry"/>), as a pipeline run does. A consolidation
     /// has no pipeline run, so unlike there nothing monitors the call for silence. Each retry is logged as a warning and
-    /// shown as a "Model provider busy" output line. When the retries are used up, the last result is returned as it is.
+    /// shown as a "Model provider busy" output line. When the retries are used up, the last result is returned.
     /// </summary>
     protected Task<AgentResult> ExecuteWithProviderRetryAsync(
         IAgentProvider agentProvider,

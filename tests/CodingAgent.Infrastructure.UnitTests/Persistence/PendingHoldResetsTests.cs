@@ -109,17 +109,36 @@ public class PendingHoldResetsTests
         (await ReadSelectorAsync(options, id)).Should().BeEmpty();
     }
 
+    // Issue #5014: the queries that find held items by their stored credential need both after a reset.
+    [Fact]
+    public async Task ResetJobTemplates_KeepsTheStoredCredentialAndFallbackCredential()
+    {
+        var options = CreateInMemoryDbOptions();
+        var id = await SeedItemOnClaudeAsync(options, AgentCredentials.ClaudeApiKey, AgentCredentials.Kiro);
+        await using var db = new InMemoryPipelineDbContext(options);
+
+        (await PendingHoldResets.ResetJobTemplatesAsync(db, onlyWithFallback: false, CancellationToken.None))
+            .Should().Be(1);
+
+        await using var read = new InMemoryPipelineDbContext(options);
+        var item = await read.WorkItems.AsNoTracking().SingleAsync(w => w.Id == id);
+        item.AgentSelector.Should().BeEmpty();
+        item.Credential.Should().Be(AgentCredentials.Kiro);
+        item.FallbackCredential.Should().Be(AgentCredentials.ClaudeApiKey);
+    }
+
     // ── Test Infrastructure ─────────────────────────────────────────────
 
     /// <summary>Stores a Pending item on the <c>claude</c> job template.</summary>
     private static async Task<Guid> SeedItemOnClaudeAsync(
-        DbContextOptions<PipelineDbContext> options, string? fallbackCredential = null)
+        DbContextOptions<PipelineDbContext> options, string? fallbackCredential = null, string? credential = null)
     {
         var item = new WorkItemEntity
         {
             Id = Guid.NewGuid(),
             Status = WorkItemStatus.Pending,
             AgentSelector = "claude",
+            Credential = credential,
             FallbackCredential = fallbackCredential,
             IssueIdentifier = "owner/repo#1",
             IssueProviderConfigId = "ip-1",

@@ -208,6 +208,32 @@ public class DispatchDrawerMarkupTests : BunitContext
         Assert.Equal("Template: T", h4.TextContent.Trim());
     }
 
+    [Theory]
+    [InlineData(AgentLabels.Cancelled, "Cancelled")]
+    [InlineData(AgentLabels.WontDo, "Won't do")]
+    [InlineData("Agent:Cancelled", "Cancelled")]
+    [InlineData("Agent:Wont-Do", "Won't do")]
+    public void IssueDispatchDrawer_CancelledAndWontDoIssues_ShowDifferentBadges(string label, string expected)
+    {
+        var issue = new IssueSummary { Identifier = "1", Title = "Issue 1", Labels = [label], Description = "" };
+        var cut = Render<IssueDispatchDrawer>(p => p
+            .Add(c => c.IsOpen, true)
+            .Add(c => c.Template, Template)
+            .Add(c => c.Issues, new[] { issue })
+            .Add(c => c.IsLoading, false)
+            .Add(c => c.IsDispatching, false)
+            .Add(c => c.HasMore, false)
+            .Add(c => c.Page, 1)
+            .Add(c => c.AvailableLabels, Array.Empty<string>())
+            .Add(c => c.SelectedLabels, Array.Empty<string>())
+            .Add(c => c.GetProcessingStatus, _ => null)
+            .Add(c => c.Readiness, new Dictionary<string, DependencyCheckResult> { ["1"] = DependencyCheckResult.NoDependencies }));
+
+        var badge = cut.Find("[data-testid='issue-row-1'] .drawer-issue-header .badge-default");
+        Assert.Equal(expected, badge.TextContent.Trim());
+        Assert.Equal("background: var(--bg-hover); color: var(--text-muted);", badge.GetAttribute("style"));
+    }
+
     [Fact]
     public void EpicDispatchDrawer_TemplateHeading_HasDispatchTemplateNameClass()
     {

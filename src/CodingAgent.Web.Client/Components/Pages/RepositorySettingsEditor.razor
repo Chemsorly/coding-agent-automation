@@ -1,4 +1,3 @@
-@using System.Text.RegularExpressions
 @using CodingAgent.Pipeline.Models
 @using static CodingAgent.Web.Components.Pages.TemplateTableSection
 
@@ -27,7 +26,7 @@
 
     <Collapsible CssClass="secrets-section" HeaderClass="secrets-section-header" BodyClass="secrets-section-body"
                  IsExpanded="_secretsExpanded" IsExpandedChanged="v => _secretsExpanded = v">
-        <Header><Icon Name="lock" Size="14" /> Secrets (@_secrets.Count)</Header>
+        <Header><Icon Name="lock" Size="14" /> Secrets (@SecretCount)</Header>
         <ChildContent>
             @if (SecretsWriteOnly)
             {
@@ -79,31 +78,7 @@
             }
             else
             {
-                @for (var i = 0; i < _secrets.Count; i++)
-                {
-                    var index = i;
-                    var secret = _secrets[index];
-                    var isRevealed = _revealedSecrets.Contains(index);
-                    <div class="secret-row">
-                        <input type="text"
-                               class="secret-key-input"
-                               value="@secret.Key"
-                               @onchange="e => UpdateSecretKey(index, e.Value?.ToString() ?? string.Empty)"
-                               placeholder="ENV_VAR_NAME" />
-                        <input type="@(isRevealed ? "text" : "password")"
-                               class="secret-value-input"
-                               value="@secret.Value"
-                               @onchange="e => UpdateSecretValue(index, e.Value?.ToString() ?? string.Empty)"
-                               placeholder="secret value" />
-                        <button type="button" class="btn-icon" title="@(isRevealed ? "Hide" : "Reveal")" @onclick="() => ToggleSecretVisibility(index)">@(isRevealed ? "🙈" : "👁")</button>
-                        <button type="button" class="btn-icon btn-icon-danger" title="Remove" @onclick="() => RemoveSecret(index)">🗑</button>
-                    </div>
-                    @if (!string.IsNullOrEmpty(secret.ValidationError))
-                    {
-                        <div class="secret-validation-error">@secret.ValidationError</div>
-                    }
-                }
-                <button type="button" class="btn-add-inline" @onclick="AddSecret">+ Add Secret</button>
+                <SecretRowsEditor Rows="_secretRows" OnChanged="OnSecretRowsChangedAsync" />
             }
         </ChildContent>
     </Collapsible>
@@ -161,8 +136,6 @@
         "- Database migrations live in src/main/resources/db/migration/\n\n" +
         "## Build Commands\n- Build: ./gradlew build\n- Test: ./gradlew test\n- Lint: ./gradlew spotlessCheck";
 
-    private static readonly Regex SecretKeyPattern = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled, matchTimeout: TimeSpan.FromSeconds(1));
-
     [Parameter, EditorRequired] public TemplateFormModel Form { get; set; } = default!;
 
     /// <summary>
@@ -178,6 +151,9 @@
     /// </summary>
     [Parameter] public bool SecretsWriteOnly { get; set; }
 
+    /// <summary>Raised after a secret row was added, removed or edited. Not raised in write-only mode.</summary>
+    [Parameter] public EventCallback OnSecretsChanged { get; set; }
+
     /// <summary>Override the steering hint text shown above the textarea.</summary>
     [Parameter] public string? SteeringHintOverride { get; set; }
 
@@ -187,9 +163,11 @@
     private string _labelsText = "";
     private string _blacklistedPathsText = "";
     private string? _steeringContent;
-    private List<SecretEntry> _secrets = new();
+    // The secret rows of the write-only mode and those of the plain mode; only one of the lists is used.
+    private List<WriteOnlySecretRow> _secrets = new();
+    private List<SecretRowsEditor.SecretEntry> _secretRows = new();
+    private int SecretCount => SecretsWriteOnly ? _secrets.Count : _secretRows.Count;
     private List<SetupStepEntry> _setupSteps = new();
-    private readonly HashSet<int> _revealedSecrets = new();
     // Write-only mode: the secrets as loaded (real values or ****). Never rendered; a row without a new value keeps its own.
     private Dictionary<string, string> _storedSecrets = new();
     private bool _secretsExpanded;
@@ -211,11 +189,11 @@
         {
             // In write-only mode, populate key names only; never populate values from Form.
             _storedSecrets = Form.Secrets is null ? new() : new Dictionary<string, string>(Form.Secrets);
-            _secrets = _storedSecrets.Keys.Select(key => new SecretEntry { Key = key }).ToList();
+            _secrets = _storedSecrets.Keys.Select(key => new WriteOnlySecretRow { Key = key }).ToList();
         }
         else
         {
-            _secrets = Form.Secrets?.Select(kv => new SecretEntry { Key = kv.Key, Value = kv.Value }).ToList() ?? new();
+            _secretRows = Form.Secrets?.Select(kv => new SecretRowsEditor.SecretEntry { Key = kv.Key, Value = kv.Value }).ToList() ?? new();
         }
         _setupSteps = Form.SetupSteps?.Select(s => new SetupStepEntry { Name = s.Name, Command = s.Command, ValidationError = ValidateSetupStep(s.Command) }).ToList() ?? new();
     }
@@ -240,16 +218,48 @@
 
     // ── Secrets ────────────────────────────────────────────────────────────
 
+    private Task OnSecretRowsChangedAsync()
+    {
+        // All rows, not only the edited one: removing or renaming one of two duplicates clears the other's error too.
+        SecretRowsEditor.MarkKeyErrors(_secretRows);
+        Form.Secrets = BuildSecrets();
+        return OnSecretsChanged.InvokeAsync();
+    }
+
+    /// <summary>Plain mode: every row with a key. A repeated key keeps its first value; the rows show the error.</summary>
+    private Dictionary<string, string>? BuildSecrets()
+    {
+        var secrets = new Dictionary<string, string>();
+        foreach (var row in _secretRows.Where(r => !string.IsNullOrEmpty(r.Key)))
+            secrets.TryAdd(row.Key, row.Value);
+        return secrets.Count > 0 ? secrets : null;
+    }
+
+    /// <summary>
+    /// Plain mode, called by the add-template form before it saves: false when a row has an invalid or repeated key.
+    /// The reason is shown below the row.
+    /// </summary>
+    public bool ValidateSecrets()
+    {
+        if (SecretRowsEditor.MarkKeyErrors(_secretRows))
+            return true;
+
+        _secretsExpanded = true;
+        StateHasChanged();
+        return false;
+    }
+
+    // ── Write-only secrets ─────────────────────────────────────────────────
+
     private void AddSecret()
     {
-        _secrets.Add(new SecretEntry { IsNew = true });
+        _secrets.Add(new WriteOnlySecretRow { IsNew = true });
         UpdateFormSecrets();
     }
 
     private void RemoveSecret(int index)
     {
         _secrets.RemoveAt(index);
-        _revealedSecrets.Remove(index);
         UpdateFormSecrets();
     }
 
@@ -263,12 +273,6 @@
     {
         _secrets[index] = _secrets[index] with { Value = value, ValidationError = ValidateSecretKey(_secrets[index].Key) };
         UpdateFormSecrets();
-    }
-
-    private void ToggleSecretVisibility(int index)
-    {
-        if (!_revealedSecrets.Remove(index))
-            _revealedSecrets.Add(index);
     }
 
     // ── Write-only secret replace helpers ─────────────────────────────────
@@ -287,30 +291,15 @@
         UpdateFormSecrets();
     }
 
-    private static string? ValidateSecretKey(string key) =>
-        !string.IsNullOrEmpty(key) && !SecretKeyPattern.IsMatch(key)
-            ? "Key must start with a letter or underscore and contain only letters, digits and underscores."
-            : null;
+    // The check of one key: it has no other key to repeat, so only an invalid name is reported.
+    private static string? ValidateSecretKey(string key) => SecretRowsEditor.CheckKeys([key])[0];
 
     private static string? ValidateSetupStep(string command) =>
         string.IsNullOrWhiteSpace(command)
             ? "Command is required."
             : null;
 
-    private void UpdateFormSecrets()
-    {
-        if (SecretsWriteOnly)
-        {
-            Form.Secrets = BuildWriteOnlySecrets();
-        }
-        else
-        {
-            var valid = _secrets.Where(s => !string.IsNullOrEmpty(s.Key)).ToList();
-            Form.Secrets = valid.Count > 0
-                ? valid.ToDictionary(s => s.Key, s => s.Value)
-                : null;
-        }
-    }
+    private void UpdateFormSecrets() => Form.Secrets = BuildWriteOnlySecrets();
 
     /// <summary>
     /// Write-only mode: every stored secret with its typed replacement, or else its loaded value, plus the complete new
@@ -353,10 +342,8 @@
         var secret = _secrets[index];
         if (string.IsNullOrEmpty(secret.Key))
             return "Key is required.";
-        if (ValidateSecretKey(secret.Key) is { } invalidKey)
-            return invalidKey;
-        if (_secrets.Where((other, i) => i != index && other.Key == secret.Key).Any())
-            return "Duplicate key.";
+        if (SecretRowsEditor.CheckKeys(_secrets.Select(s => s.Key).ToList())[index] is { } keyError)
+            return keyError;
         return string.IsNullOrEmpty(secret.Value) ? "Value is required." : null;
     }
 
@@ -421,7 +408,7 @@
 
     // ── Internal DTOs (same pattern as RepoProviderSection) ───────────────
 
-    private sealed record SecretEntry
+    private sealed record WriteOnlySecretRow
     {
         public string Key { get; init; } = "";
         public string Value { get; init; } = "";
