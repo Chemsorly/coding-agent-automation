@@ -123,7 +123,7 @@
                                                     <Icon Name="message-square" Size="13" /> #@a.ActiveIssueIdentifier
                                                     @if (!string.IsNullOrEmpty(a.ActiveIssueTitle))
                                                     {
-                                                        <span class="monitoring-muted fleet-work-title"> — @Truncate(a.ActiveIssueTitle, 35)</span>
+                                                        <span class="monitoring-muted fleet-work-title"> — @TruncateUnicode(a.ActiveIssueTitle, 35)</span>
                                                     }
                                                 </a>
                                             }
@@ -145,17 +145,17 @@
                                             }
                                         </div>
                                     </td>
-                                    <td title="@Abs(a.LastHeartbeatAt)">@Ago(a.LastHeartbeatAt)</td>
+                                    <td title="@Abs(a.LastHeartbeatAt)">@FormatTimeAgo(a.LastHeartbeatAt)</td>
                                 </tr>
                                 @if (isOpen)
                                 {
                                     <tr class="fleet-detail-row">
                                         <td colspan="5">
                                             <div class="cockpit-detail-grid">
-                                                <div class="cockpit-detail-item"><div class="k">Registered</div><div class="v" title="@Abs(a.RegisteredAt)">@Ago(a.RegisteredAt)</div></div>
+                                                <div class="cockpit-detail-item"><div class="k">Registered</div><div class="v" title="@Abs(a.RegisteredAt)">@FormatTimeAgo(a.RegisteredAt)</div></div>
                                                 @if (a.BusySince is not null)
                                                 {
-                                                    <div class="cockpit-detail-item"><div class="k">Busy since</div><div class="v" title="@Abs(a.BusySince.Value)">@Ago(a.BusySince.Value)</div></div>
+                                                    <div class="cockpit-detail-item"><div class="k">Busy since</div><div class="v" title="@Abs(a.BusySince.Value)">@FormatTimeAgo(a.BusySince.Value)</div></div>
                                                 }
                                                 @if (!string.IsNullOrEmpty(a.ActiveIssueIdentifier))
                                                 {
@@ -199,15 +199,15 @@
                                                 }
                                                 @if (a.LastJobCompletedAt is not null)
                                                 {
-                                                    <div class="cockpit-detail-item"><div class="k">Last job completed</div><div class="v" title="@Abs(a.LastJobCompletedAt.Value)">@Ago(a.LastJobCompletedAt.Value)</div></div>
+                                                    <div class="cockpit-detail-item"><div class="k">Last job completed</div><div class="v" title="@Abs(a.LastJobCompletedAt.Value)">@FormatTimeAgo(a.LastJobCompletedAt.Value)</div></div>
                                                 }
                                                 @if (a.DisconnectedAt is not null)
                                                 {
-                                                    <div class="cockpit-detail-item"><div class="k">Disconnected</div><div class="v" title="@Abs(a.DisconnectedAt.Value)">@Ago(a.DisconnectedAt.Value)</div></div>
+                                                    <div class="cockpit-detail-item"><div class="k">Disconnected</div><div class="v" title="@Abs(a.DisconnectedAt.Value)">@FormatTimeAgo(a.DisconnectedAt.Value)</div></div>
                                                 }
                                                 @if (a.OrphanRestoredAt is not null)
                                                 {
-                                                    <div class="cockpit-detail-item"><div class="k">Orphan restored</div><div class="v" title="@Abs(a.OrphanRestoredAt.Value)">@Ago(a.OrphanRestoredAt.Value)</div></div>
+                                                    <div class="cockpit-detail-item"><div class="k">Orphan restored</div><div class="v" title="@Abs(a.OrphanRestoredAt.Value)">@FormatTimeAgo(a.OrphanRestoredAt.Value)</div></div>
                                                 }
                                             </div>
                                         </td>
@@ -288,22 +288,7 @@
         await CredentialsChangedAsync();
     }
 
-    private static string Ago(DateTimeOffset t)
-    {
-        var d = DateTimeOffset.UtcNow - t;
-        if (d.TotalSeconds < 60) return $"{Math.Max(0, (int)d.TotalSeconds)}s ago";
-        if (d.TotalMinutes < 60) return $"{(int)d.TotalMinutes}m ago";
-        if (d.TotalHours < 24) return $"{(int)d.TotalHours}h ago";
-        return $"{(int)d.TotalDays}d ago";
-    }
-
     private static string Abs(DateTimeOffset t) => t.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss");
-
-    private static string Truncate(string? s, int max)
-    {
-        if (string.IsNullOrEmpty(s)) return "";
-        return s.Length <= max ? s : s[..max] + "…";
-    }
 
     public async ValueTask DisposeAsync()
     {
