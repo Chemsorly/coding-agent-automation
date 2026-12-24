@@ -258,7 +258,7 @@ Agent pods emit two Warning log lines (Kiro only the first, because it reports n
 | Failed MCP call | `MCP call failed: {McpServer}/{McpTool} ({McpFailureCategory}): {McpError}` | `McpServer`, `McpTool`, `McpFailureCategory`, `McpError` |
 | Unavailable server | `MCP server unavailable: {McpServer} ({McpServerStatus})` | `McpServer`, `McpServerStatus` |
 
-`McpError` is masked (secrets replaced with `***`) and cut to 200 characters before logging.
+`McpError` is masked (project and repository secrets and the MCP servers' credentials replaced with `***`) and cut to 200 characters before logging.
 
 **Kiro** populates `ToolCalls` from kiro-cli's stderr `[tool]` lines. Limitations: the CLI reports no failure reason (all failures count as `FailedUnknown`); status lines carry no call ID, so a failure is only attributed to a key when exactly one call was outstanding at the time (parallel calls are counted but not attributed); `UnavailableMcpServers` is always null for Kiro.
 

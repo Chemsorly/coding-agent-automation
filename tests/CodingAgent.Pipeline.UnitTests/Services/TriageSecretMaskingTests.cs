@@ -42,6 +42,22 @@ public sealed class TriageSecretMaskingTests
     }
 
     [Fact]
+    public void McpSecrets_TwoServersWithTheSameName_KeepsTheCredentialsOfBoth()
+    {
+        McpServerConfig Server(string header, string env) => new()
+        {
+            Name = "grafana",
+            Headers = new Dictionary<string, string> { ["Authorization"] = $"Bearer {header}" },
+            Env = new Dictionary<string, string> { ["API_KEY"] = env },
+        };
+
+        var secrets = TriageSecretMasking.McpSecrets([Server("header-1", "env-1"), Server("header-2", "env-2")]);
+
+        secrets.Values.Should().BeEquivalentTo(
+            "Bearer header-1", "header-1", "env-1", "Bearer header-2", "header-2", "env-2");
+    }
+
+    [Fact]
     public void McpSecrets_NoServers_IsEmpty()
     {
         TriageSecretMasking.McpSecrets(null).Should().BeEmpty();
