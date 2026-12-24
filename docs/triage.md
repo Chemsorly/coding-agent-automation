@@ -35,8 +35,8 @@ marked), the MCP servers merged into the run (the routed agent profile and the p
 time limit. When the executor's Triage route does not resolve, the panel shows the reason; the triage still starts, its attempt
 waits in the queue with that reason, and the triage page says so (for example "The attempt is queued and waits: No
 agent route for Triage — set it in Settings → Agents → Routing"). The same applies while the route's credential is
-paused. It also lists triages of the same project from the last 30 days whose titles share words with
-yours, so you can open one instead of starting a duplicate.
+paused, unless the Triage row has an available fallback, which then runs it. It also lists triages of the same project
+from the last 30 days whose titles share words with yours, so you can open one instead of starting a duplicate.
 
 The job runs on the "start looking in" repository's template when you pick one, otherwise on the project's first
 enabled template by name ([Template Ordering](projects.md#template-ordering)). Nothing is posted to a tracker until
@@ -157,7 +157,8 @@ issue write access.
 (dismissed), or back to `agent:triage` for another attempt. A failed run sets `agent:error`, a cancelled one
 `agent:cancelled`. A failed dispatch, or a run that ended because its agent credential was paused (quota used up or
 login rejected; see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)), returns the
-issue to `agent:triage`, never to `agent:next`.
+issue to `agent:triage`, never to `agent:next`. A run whose fallback is on the same job template (Claude Code, or
+OpenCode with the same Base URL) continues instead.
 
 ## The Triage Page and History
 
