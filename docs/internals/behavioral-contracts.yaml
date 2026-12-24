@@ -75,3 +75,33 @@
       message_pattern: "Wrote PR conversation context ({CommentCount} comments, {UnverifiedComments} unverified) to {FilePath} for PR #{PrNumber}"
     - span_attribute: "pipeline.comments.unverified"
   last_verified: "2026-11-24"
+
+- component: "DispatchRouter"
+  scenario: "A credential of a work item's route is paused and its row names a fallback whose credentials are available (fallback routes on)"
+  assertion: >
+    The item is routed to the fallback: Credential is the fallback's, FallbackCredential is the main route's (the other
+    route's credential), and the payload route has IsFallback true with the pause reason. When both are paused the item
+    waits with credential_paused and a text naming both. When the main credential is available again, the next dispatch
+    uses the main route. See docs/agent-routing.md — "Fallback Routes".
+  observable_signals:
+    - metric: "pipeline.routing.fallbacks"
+      increment: 1
+    - log_level: Information
+      message_pattern: "Routed {TaskType} work item {WorkItemId} to fallback {AgentProfile} · {Model} · {Effort}: {FallbackFrom} paused ({FallbackReason}), {FallbackTo} available"
+  last_verified: "2026-12-23"
+
+- component: "FallbackSwitchingAgentProvider"
+  scenario: "An agent call of a run whose route has a same-image fallback ends with a used-up quota or a rejected login"
+  assertion: >
+    One switch, and the failed call is repeated once on the fallback. The API pauses the failed call's credential and
+    moves the item's credential without ending the run. A refusal on the fallback ends the run as without a fallback.
+    See docs/agent-routing.md — "Fallback Routes".
+  observable_signals:
+    - span_event: "agent.fallback_switch"
+    - metric: "pipeline.routing.fallbacks"
+      increment: 1
+    - log_level: Information
+      message_pattern: "Work item {WorkItemId} switched from {FallbackFrom} to {FallbackTo} at {Step}: {FallbackReason}"
+    - log_level: Information
+      message_pattern: "Switched to the fallback route with {Model} at {Step}: {FallbackReason}"
+  last_verified: "2026-12-23"
