@@ -100,6 +100,43 @@ public class QualityGateConfigValidatorTests
         result.ErrorMessage.Should().Contain("at least one gate");
     }
 
+    [Theory]
+    [InlineData("", null)]
+    [InlineData(null, "")]
+    [InlineData("", "")]
+    [InlineData("  ", "\t")]
+    public void Validate_BlankCommands_ReturnsFailure(string? compilationCommand, string? testCommand)
+    {
+        var config = new QualityGateConfiguration
+        {
+            DisplayName = "Blank QGC",
+            CompilationCommand = compilationCommand,
+            TestCommand = testCommand
+        };
+
+        var result = QualityGateConfigValidator.Validate(config);
+
+        result.IsValid.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("at least one gate");
+    }
+
+    [Theory]
+    [InlineData("dotnet", "  ")]
+    [InlineData("  ", "dotnet")]
+    public void Validate_OneNonBlankCommand_ReturnsSuccess(string compilationCommand, string testCommand)
+    {
+        var config = new QualityGateConfiguration
+        {
+            DisplayName = "One command QGC",
+            CompilationCommand = compilationCommand,
+            TestCommand = testCommand
+        };
+
+        var result = QualityGateConfigValidator.Validate(config);
+
+        result.IsValid.Should().BeTrue();
+    }
+
     [Fact]
     public void Validate_NullConfig_ThrowsArgumentNullException()
     {

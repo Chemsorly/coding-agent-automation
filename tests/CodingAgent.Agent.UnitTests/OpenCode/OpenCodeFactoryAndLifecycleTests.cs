@@ -81,7 +81,7 @@ public class OpenCodeFactoryAndLifecycleTests
     }
 
     /// <summary>
-    /// ValidateAsync throws InvalidOperationException on timeout (simulated via network error).
+    /// ValidateAsync throws InvalidOperationException when the server is unreachable.
     /// **Validates: Requirements 6.5**
     /// </summary>
     [Fact]
@@ -98,6 +98,42 @@ public class OpenCodeFactoryAndLifecycleTests
             () => provider.ValidateAsync(CancellationToken.None));
 
         Assert.Contains("unreachable", ex.Message);
+    }
+
+    /// <summary>
+    /// ValidateAsync reports a server that does not answer as a timeout. The limit is a fixed 10 seconds, so the
+    /// request throws what an expired limit would.
+    /// **Validates: Requirements 6.5**
+    /// </summary>
+    [Fact]
+    public async Task ValidateAsync_ServerDoesNotAnswer_ThrowsTheTimeoutError()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.Intercept = _ => throw new TaskCanceledException();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => ctx.Provider.ValidateAsync(CancellationToken.None));
+
+        // The message tells it apart from the general "health check failed", which has the same exception type.
+        Assert.Contains("did not respond within 10 seconds (timeout)", ex.Message);
+    }
+
+    /// <summary>
+    /// The caller's cancellation stays a cancellation and is not reported as a timeout.
+    /// </summary>
+    [Fact]
+    public async Task ValidateAsync_CallerCancels_ThrowsOperationCanceledException()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        using var cts = new CancellationTokenSource();
+        ctx.Server.Intercept = _ =>
+        {
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        };
+
+        // Any: HttpClient may rethrow the handler's exception as a TaskCanceledException.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ctx.Provider.ValidateAsync(cts.Token));
     }
 
     // ── KillAsync Tests ─────────────────────────────────────────────────

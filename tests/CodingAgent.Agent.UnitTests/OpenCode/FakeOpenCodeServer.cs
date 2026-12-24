@@ -261,7 +261,8 @@ public sealed class FakeOpenCodeServer : HttpMessageHandler, IHttpClientFactory
                 Content = new StringContent($"{{\"_tag\":\"SessionNotFoundError\",\"sessionID\":\"{id}\",\"message\":\"Session not found: {id}\"}}")
             };
 
-    private static HttpResponseMessage Json(object value) =>
+    /// <summary>A 200 answer with <paramref name="value"/> as its JSON body; also for <see cref="Intercept"/>.</summary>
+    internal static HttpResponseMessage Json(object value) =>
         new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8, "application/json") };
 
     private static HttpResponseMessage NoContent() => new(HttpStatusCode.NoContent);
@@ -420,14 +421,15 @@ public sealed class FakeOpenCodeServer : HttpMessageHandler, IHttpClientFactory
             };
             if (run.Error is { } assistantError)
                 assistant["error"] = JsonSerializer.SerializeToNode(assistantError);
-            if (!interrupted)
+            if (!interrupted && !run.OmitAssistantMessage)
                 Messages.Add(assistant);
 
             var outcome = interrupted ? "interrupted" : run.Error is null ? "succeeded" : "failed";
             var idle = new JsonObject { ["id"] = $"msg_i{server.Tick()}", ["type"] = "idle", ["time"] = new JsonObject { ["created"] = server.Tick() }, ["outcome"] = outcome };
             if (run.Error is { } idleError)
                 idle["error"] = JsonSerializer.SerializeToNode(idleError);
-            Messages.Add(idle);
+            if (!run.OmitIdleMessage)
+                Messages.Add(idle);
 
             lock (_gate)
             {
@@ -535,6 +537,12 @@ public sealed record FakeRun
 
     /// <summary>The run's error (on the assistant and the idle message); sets the outcome to <c>failed</c>.</summary>
     public object? Error { get; init; }
+
+    /// <summary>When true, the run writes no assistant message: the session's newest one stays an earlier run's.</summary>
+    public bool OmitAssistantMessage { get; init; }
+
+    /// <summary>When true, the run writes no idle message: the session's newest one stays an earlier run's.</summary>
+    public bool OmitIdleMessage { get; init; }
 
     /// <summary>Tokens the run adds to the session's totals.</summary>
     public (long Input, long Output, long Reasoning, long CacheRead, long CacheWrite) Tokens { get; init; }

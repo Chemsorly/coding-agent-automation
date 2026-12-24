@@ -181,7 +181,7 @@ public sealed class UiClientContractTests(ApiWebApplicationFactory factory)
     {
         var settings = Settings();
         var gateId = Guid.NewGuid().ToString();
-        await settings.SaveQualityGateConfigAsync(new QualityGateConfiguration { Id = gateId, DisplayName = "contract gate", MatchLabels = ["contract"] });
+        await settings.SaveQualityGateConfigAsync(new QualityGateConfiguration { Id = gateId, DisplayName = "contract gate", MatchLabels = ["contract"], CompilationCommand = "dotnet" });
         (await settings.GetQualityGateConfigsAsync()).Should().Contain(g => g.Id == gateId);
         await settings.DeleteQualityGateConfigAsync(gateId);
         (await settings.GetQualityGateConfigsAsync()).Should().NotContain(g => g.Id == gateId);
