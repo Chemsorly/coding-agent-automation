@@ -50,7 +50,8 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
     }
 
     private async Task<PipelineRunSummary> SeedRunAsync(
-        string? projectId, string? agentProfileName = null, string? modelName = null, string? agentEffort = null)
+        string? projectId, string? agentProfileName = null, string? modelName = null, string? agentEffort = null,
+        PipelineRunType runType = PipelineRunType.Implementation)
     {
         var run = new PipelineRunSummary
         {
@@ -64,6 +65,7 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
             AgentProfileName = agentProfileName,
             ModelName = modelName,
             AgentEffort = agentEffort,
+            RunType = runType,
         };
         using var scope = factory.Services.CreateScope();
         await scope.ServiceProvider.GetRequiredService<IPipelineRunHistoryService>().AddRunSummaryAsync(run, CancellationToken.None);
@@ -220,6 +222,33 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
         runs.Items.Single(r => r.RunId == runOfR.RunId).IssueIdentifier.Value.Should().Be(runOfR.IssueIdentifier.Value);
         pending.Select(w => w.Id).Should().Contain(pendingOfR).And.NotContain(pendingOfS);
         active.Select(w => w.Id).Should().Contain(runningOfR).And.NotContain(runningOfS);
+    }
+
+    [Fact]
+    public async Task GetRuns_RunTypes_AreBoundFromTheQuery()
+    {
+        var implementation = await SeedRunAsync(ProjectR);
+        var consolidation = await SeedRunAsync(ProjectR, runType: PipelineRunType.Consolidation);
+
+        var runs = await Runs(GlobalReader).GetRunHistoryAsync(
+            new RunHistoryQuery(PageSize: 100, ProjectId: ProjectR, RunTypes: [PipelineRunType.Consolidation]));
+
+        runs.Items.Select(r => r.RunId).Should().Contain(consolidation.RunId).And.NotContain(implementation.RunId);
+    }
+
+    [Fact]
+    public async Task GetRuns_SeveralRunTypes_AreAllBoundFromTheQuery()
+    {
+        var analysis = await SeedRunAsync(ProjectR, runType: PipelineRunType.DecompositionAnalysis);
+        var decomposition = await SeedRunAsync(ProjectR, runType: PipelineRunType.Decomposition);
+        var implementation = await SeedRunAsync(ProjectR);
+
+        var runs = await Runs(GlobalReader).GetRunHistoryAsync(new RunHistoryQuery(
+            PageSize: 100, ProjectId: ProjectR,
+            RunTypes: [PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition]));
+
+        runs.Items.Select(r => r.RunId).Should()
+            .Contain(analysis.RunId).And.Contain(decomposition.RunId).And.NotContain(implementation.RunId);
     }
 
     [Fact]
