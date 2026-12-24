@@ -118,18 +118,11 @@ public sealed class AgentRoutingSettingsEndpointTests : IClassFixture<AgentRouti
         await Projects.SaveProjectAsync(new PipelineProject { Id = OtherProjectId, Name = "Other" }, Ct);
         await Projects.SaveTemplateAsync(ProjectId, new PipelineJobTemplate
         {
-            Id = TemplateId,
-            Name = "routing-api",
-            IssueProviderId = "issues-531",
-            RepoProviderId = "repo-531",
-            AgentRoutes = templateRows,
+            Id = TemplateId, Name = "routing-api", IssueProviderId = "issues-531", RepoProviderId = "repo-531", AgentRoutes = templateRows,
         }, Ct);
         await Projects.SaveTemplateAsync(OtherProjectId, new PipelineJobTemplate
         {
-            Id = OtherTemplateId,
-            Name = "other-api",
-            IssueProviderId = "issues-532",
-            RepoProviderId = "repo-532",
+            Id = OtherTemplateId, Name = "other-api", IssueProviderId = "issues-532", RepoProviderId = "repo-532",
         }, Ct);
         await Routing.SaveAsync(routing ?? AgentRoutingTestData.Routing(KiroProfileId), Ct);
     }
@@ -600,10 +593,7 @@ public sealed class AgentRoutingSettingsEndpointTests : IClassFixture<AgentRouti
     {
         var config = new ProviderConfig
         {
-            Id = Guid.NewGuid().ToString(),
-            Kind = ProviderKind.Agent,
-            ProviderType = ProviderTypes.KiroCli,
-            DisplayName = "Old agent config",
+            Id = Guid.NewGuid().ToString(), Kind = ProviderKind.Agent, ProviderType = ProviderTypes.KiroCli, DisplayName = "Old agent config",
         };
 
         var response = await Admin.PutAsJsonAsync("/api/ui/settings/provider-configs", config, Json);
