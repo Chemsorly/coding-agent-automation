@@ -1,6 +1,7 @@
 using Bunit;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.Components.Pages;
+using CodingAgent.Web.UnitTests.TestUtilities;
 
 namespace CodingAgent.Web.UnitTests.Components;
 
@@ -12,11 +13,12 @@ namespace CodingAgent.Web.UnitTests.Components;
 public class RepositorySettingsEditorValidationTests : BunitContext
 {
     private IRenderedComponent<RepositorySettingsEditor> RenderEditor(
-        TemplateTableSection.TemplateFormModel? form = null)
+        TemplateTableSection.TemplateFormModel? form = null, bool secretsWriteOnly = false)
     {
         form ??= new TemplateTableSection.TemplateFormModel();
         return Render<RepositorySettingsEditor>(p => p
-            .Add(s => s.Form, form));
+            .Add(s => s.Form, form)
+            .Add(s => s.SecretsWriteOnly, secretsWriteOnly));
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────
@@ -151,5 +153,82 @@ public class RepositorySettingsEditorValidationTests : BunitContext
         cut.Find("input.secret-key-input").Change("NEW_VALID_KEY");
 
         Assert.Empty(cut.FindAll(".secret-validation-error"));
+    }
+
+    // ── Repeated keys and the row count (issue #4991) ────────────────────
+
+    private IRenderedComponent<RepositorySettingsEditor> OpenSecrets(bool secretsWriteOnly, params string[] keys)
+    {
+        var form = new TemplateTableSection.TemplateFormModel { Secrets = keys.ToDictionary(k => k, _ => "****") };
+        var cut = RenderEditor(form, secretsWriteOnly);
+        ExpandSecrets(cut);
+        return cut;
+    }
+
+    [Fact]
+    public void RenamingOneOfTwoRepeatedKeys_ClearsBothErrors()
+    {
+        var cut = OpenSecrets(secretsWriteOnly: false, "A", "B");
+        cut.FindAll("input.secret-key-input")[1].Change("A");
+        Assert.Equal(["Duplicate key.", "Duplicate key."], cut.SecretRowErrors());
+
+        cut.FindAll("input.secret-key-input")[1].Change("B2");
+
+        Assert.Equal(["", ""], cut.SecretRowErrors());
+    }
+
+    [Fact]
+    public void AValueChange_KeepsTheRepeatedKeyErrors()
+    {
+        var cut = OpenSecrets(secretsWriteOnly: false, "A", "B");
+        cut.FindAll("input.secret-key-input")[1].Change("A");
+
+        cut.FindAll("input.secret-value-input")[1].Change("other");
+
+        Assert.Equal(["Duplicate key.", "Duplicate key."], cut.SecretRowErrors());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SecretsHeader_CountsTheRows(bool secretsWriteOnly)
+    {
+        var cut = OpenSecrets(secretsWriteOnly, "A", "B");
+        string Header() => cut.Find(".secrets-section-header").TextContent.Trim();
+        Assert.Equal("Secrets (2)", Header());
+
+        cut.Find(".secrets-section-body button.btn-add-inline").Click();
+        Assert.Equal("Secrets (3)", Header());
+
+        cut.FindAll(".secrets-section-body button[title='Remove']")[0].Click();
+        cut.FindAll(".secrets-section-body button[title='Remove']")[0].Click();
+        Assert.Equal("Secrets (1)", Header());
+    }
+
+    [Fact]
+    public void WriteOnly_AWrongKeyOnANewRow_IsReportedAtOnce_ARepeatedKeyOnlyByTheSaveCheck()
+    {
+        var cut = OpenSecrets(secretsWriteOnly: true, "STORED");
+        cut.Find(".secrets-section-body button.btn-add-inline").Click();
+
+        cut.Find("input.secret-key-input").Change("1BAD");
+        Assert.Equal(["", SecretRowQueries.InvalidKeyMessage], cut.SecretRowErrors());
+
+        cut.Find("input.secret-key-input").Change("STORED");
+        cut.Find("input.secret-value-input").Change("v");
+        Assert.Equal(["", ""], cut.SecretRowErrors());
+    }
+
+    [Fact]
+    public async Task WriteOnly_ANewRowRepeatingAStoredKey_MarksOnlyTheNewRow()
+    {
+        var cut = OpenSecrets(secretsWriteOnly: true, "STORED");
+        cut.Find(".secrets-section-body button.btn-add-inline").Click();
+        cut.Find("input.secret-key-input").Change("STORED");
+        cut.Find("input.secret-value-input").Change("v");
+
+        await cut.InvokeAsync(() => Assert.False(cut.Instance.ValidateNewSecrets()));
+
+        Assert.Equal(["", "Duplicate key."], cut.SecretRowErrors());
     }
 }

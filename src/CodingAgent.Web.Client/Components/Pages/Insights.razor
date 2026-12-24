@@ -223,7 +223,7 @@
                             @foreach (var row in group.Rows)
                             {
                                 <tr data-testid="insights-route-row" class="@(row.LowSample ? "insights-route-low-sample" : null)" title="@(row.LowSample ? "Fewer than 10 runs — too few to compare" : null)">
-                                    <td>@row.Profile · @row.Model · @row.Effort</td>
+                                    <td style="white-space: normal;">@row.Profile · @row.Model · @row.Effort</td>
                                     <td class="mono">@row.Runs</td>
                                     <td class="mono">@(row.SuccessRate is { } rowSuccessRate ? $"{rowSuccessRate}%" : "—")</td>
                                     <td class="mono">@(row.RetryRate)%</td>

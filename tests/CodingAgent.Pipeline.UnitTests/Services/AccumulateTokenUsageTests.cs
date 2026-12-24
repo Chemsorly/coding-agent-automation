@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 
 namespace CodingAgent.Pipeline.UnitTests;
 
@@ -19,6 +20,49 @@ public class AccumulateTokenUsageTests
         RepoProviderConfigId = "rp",
         StartedAt = DateTime.UtcNow
     };
+
+    [Fact]
+    public async Task AccumulateTokenUsage_AfterARetriedBusyAttempt_AddsTheUsageOfBothAttempts()
+    {
+        var run = CreateRun();
+        var busy = new AgentResult
+        {
+            ExitCode = 1,
+            OutputLines = ["provider is busy"],
+            ErrorCategory = AgentErrorCategory.ProviderOverload,
+            Usage = new TokenUsage
+            {
+                InputTokens = 1000,
+                OutputTokens = 40_000,
+                ReasoningTokens = 300,
+                CacheReadTokens = 7000,
+                CacheWriteTokens = 600
+            },
+            Cost = 0.90m
+        };
+        var success = new AgentResult
+        {
+            ExitCode = 0,
+            OutputLines = ["done"],
+            Usage = new TokenUsage
+            {
+                InputTokens = 200,
+                OutputTokens = 5000,
+                ReasoningTokens = 40,
+                CacheReadTokens = 500,
+                CacheWriteTokens = 30
+            },
+            Cost = 0.12m
+        };
+
+        var result = await RetriedCallAsync(busy, success);
+        run.AccumulateTokenUsage(result, "codegen");
+
+        run.TotalTokens.Should().Be(46_540);
+        run.CacheReadTokens.Should().Be(7500);
+        run.CacheWriteTokens.Should().Be(630);
+        run.TotalCost.Should().Be(1.02m);
+    }
 
     [Fact]
     public void AccumulateTokenUsage_WithCacheTokens_AccumulatesCacheReadAndWriteOnRun()
@@ -422,5 +466,122 @@ public class AccumulateTokenUsageTests
         run.Metrics.PhaseBreakdown.Should().ContainKey("analysis");
         run.Metrics.PhaseBreakdown["analysis"].ToolCalls.Should().NotBeNull();
         run.Metrics.PhaseBreakdown["analysis"].ToolCalls!["github/list_issues"].Calls.Should().Be(4);
+    }
+
+    // ── Discarded attempts of a retried call ──────────────────────────────
+
+    [Fact]
+    public async Task AccumulateTokenUsage_DiscardedSubscriptionAttemptAndApiResult_BooksEachCostUnderItsOwnBillingMode()
+    {
+        var run = CreateRun();
+        AgentResult Paid(string billingMode, int exitCode, decimal cost, long outputTokens) => new()
+        {
+            ExitCode = exitCode,
+            OutputLines = [],
+            ErrorCategory = exitCode == 0 ? AgentErrorCategory.None : AgentErrorCategory.ProviderRateLimit,
+            Usage = new TokenUsage { OutputTokens = outputTokens },
+            Cost = cost,
+            UsageDetails = new AgentUsageDetails { BillingMode = billingMode }
+        };
+
+        var result = await RetriedCallAsync(
+            Paid(AgentBillingModes.Subscription, exitCode: 1, cost: 0.75m, outputTokens: 400),
+            Paid(AgentBillingModes.Api, exitCode: 0, cost: 0.20m, outputTokens: 50));
+        run.AccumulateTokenUsage(result, "codegen");
+
+        run.Metrics.PhaseBreakdown["codegen"].Cost.Should().Be(0.75m);
+        run.Metrics.PhaseBreakdown["codegen"].BillingMode.Should().Be(AgentBillingModes.Subscription);
+        run.Metrics.PhaseBreakdown["codegen"].OutputTokens.Should().Be(400);
+        run.Metrics.PhaseBreakdown["codegen_fallback"].Cost.Should().Be(0.20m);
+        run.Metrics.PhaseBreakdown["codegen_fallback"].BillingMode.Should().Be(AgentBillingModes.Api);
+        run.Metrics.PhaseBreakdown["codegen_fallback"].OutputTokens.Should().Be(50);
+        run.TotalCost.Should().Be(0.95m);
+    }
+
+    [Fact]
+    public void AccumulateTokenUsage_DiscardedAttemptWithoutTokenUsage_DoesNotStopTheOnesAfterIt()
+    {
+        var run = CreateRun();
+        AgentResult ToolCallsOnly(params AgentResult[] discarded) => new()
+        {
+            ExitCode = 0,
+            OutputLines = [],
+            ToolCalls = new Dictionary<string, McpCallCounts> { ["github/list_prs"] = new() { Calls = 1 } },
+            DiscardedAttempts = discarded
+        };
+        var withUsage = new AgentResult
+        {
+            ExitCode = 1,
+            OutputLines = [],
+            Usage = new TokenUsage { InputTokens = 100 },
+            Cost = 0.5m,
+            ToolCalls = new Dictionary<string, McpCallCounts> { ["github/list_prs"] = new() { Calls = 2 } }
+        };
+
+        // Neither the first discarded attempt nor the result has token usage (Kiro, or a capture that failed).
+        run.AccumulateTokenUsage(ToolCallsOnly(ToolCallsOnly(), withUsage), "codegen");
+
+        run.TotalTokens.Should().Be(100);
+        run.TotalCost.Should().Be(0.5m);
+        run.Metrics.PhaseBreakdown["codegen"].Tokens.Should().Be(100);
+        run.Metrics.PhaseBreakdown["codegen"].ToolCalls!["github/list_prs"].Calls.Should().Be(4);
+    }
+
+    [Fact]
+    public void AccumulateTokenUsage_DiscardedAttempts_AreBookedInOrderBeforeTheResult()
+    {
+        var run = CreateRun();
+        AgentResult Seen(params (string Window, string Status)[] limits) => new()
+        {
+            ExitCode = 0,
+            OutputLines = [],
+            UsageDetails = new AgentUsageDetails
+            {
+                RateLimits = [.. limits.Select(l => new AgentRateLimitObservation { Window = l.Window, Status = l.Status })]
+            }
+        };
+        var result = new AgentResult
+        {
+            ExitCode = 0,
+            OutputLines = [],
+            UsageDetails = Seen(("five_hour", "allowed")).UsageDetails,
+            DiscardedAttempts =
+            [
+                Seen(("five_hour", "rejected"), ("seven_day", "allowed")),
+                Seen(("seven_day", "allowed_warning"))
+            ]
+        };
+
+        run.AccumulateTokenUsage(result, "codegen");
+
+        run.Metrics.RateLimits["five_hour"].Status.Should().Be("allowed", "the result was read after the discarded attempts");
+        run.Metrics.RateLimits["seven_day"].Status.Should().Be("allowed_warning", "the discarded attempts are booked in order");
+    }
+
+    [Fact]
+    public void AccumulateTokenUsage_WithoutAPhase_AddsTheDiscardedAttemptsToTheTotalsOnly()
+    {
+        var run = CreateRun();
+        AgentResult Used(long tokens, params AgentResult[] discarded) => new()
+        {
+            ExitCode = 0,
+            OutputLines = [],
+            Usage = new TokenUsage { InputTokens = tokens },
+            DiscardedAttempts = discarded
+        };
+
+        run.AccumulateTokenUsage(Used(1, Used(10), Used(100)));
+
+        run.TotalTokens.Should().Be(111);
+        run.Metrics.PhaseBreakdown.Should().BeEmpty();
+    }
+
+    private static Task<AgentResult> RetriedCallAsync(params AgentResult[] attempts)
+    {
+        var results = new Queue<AgentResult>(attempts);
+        return ProviderBusyRetry.ExecuteAsync(
+            (_, _, _) => Task.FromResult(results.Dequeue()),
+            new AgentRequest { Prompt = "implement the feature", WorkspacePath = "/ws" },
+            TimeSpan.Zero, beforeRetry: null, CancellationToken.None);
     }
 }

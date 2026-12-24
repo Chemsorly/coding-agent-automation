@@ -107,7 +107,8 @@ public class WorkItemEntity
 
     /// <summary>
     /// Spec 056 DD7: the credential (<c>AgentCredentials</c>) of the item's last route resolution; null before it. The
-    /// Scheduler's loop skips items of a credential it stopped for the cycle.
+    /// Scheduler's loop skips items of a credential it stopped for the cycle, except items with an empty
+    /// <see cref="AgentSelector"/>: their route may have changed.
     /// </summary>
     public string? Credential { get; set; }
 

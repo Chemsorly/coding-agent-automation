@@ -89,7 +89,8 @@ internal sealed class OrphanedRunCompletionHandler
         // CompletionOutcomeResolver.IsApplicableFinalLabel uses AgentLabels.SwapTargets (All minus
         // agent:generated). agent:generated is a provenance/kind label that must not be used as a
         // pipeline status — accepting it would corrupt the label state machine by stripping every
-        // real status label and writing the provenance label instead.
+        // real status label and writing the provenance label instead. It also refuses AgentLabels.DispatchGatedLabels
+        // (agent:epic-approved): a person sets those, never a completion.
         var finalLabel = CompletionOutcomeResolver.IsApplicableFinalLabel(payload.FinalLabel)
             ? payload.FinalLabel
             : null;

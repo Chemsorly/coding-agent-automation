@@ -15,6 +15,7 @@ namespace CodingAgent.Infrastructure.UnitTests.Git;
 public sealed class RepositoryGitOperationsForcePushLeaseTests : IDisposable
 {
     private const string FeatureBranch = "feature/auto-1-test";
+    private const string ConflictRefusal = "*someone pushed to the branch during this run*their changes conflict with the run's*";
 
     private readonly BrainRepoFixture _fixture =
         BrainRepoFixture.Create(new Dictionary<string, string> { ["README.md"] = "seed\n" });
@@ -248,7 +249,7 @@ public sealed class RepositoryGitOperationsForcePushLeaseTests : IDisposable
 
         var act = () => PushAsync(_workPath, forcePush: true);
 
-        await act.Should().ThrowAsync<BranchPushRefusedException>();
+        await act.Should().ThrowAsync<BranchPushRefusedException>().WithMessage(ConflictRefusal);
         using var repo = new Repository(_workPath);
         repo.Head.Tip.Sha.Should().Be(runSha);
         File.ReadAllText(Path.Combine(_workPath, "first.txt")).Should().Be("run\n");
@@ -273,7 +274,7 @@ public sealed class RepositoryGitOperationsForcePushLeaseTests : IDisposable
 
         var act = () => RepositoryGitOperations.Push(request, CancellationToken.None);
 
-        await act.Should().ThrowAsync<BranchPushRefusedException>();
+        await act.Should().ThrowAsync<BranchPushRefusedException>().WithMessage(ConflictRefusal);
         tokenCalls.Should().Be(1);
         using var repo = new Repository(_workPath);
         repo.Head.Tip.Sha.Should().Be(runSha);
@@ -306,7 +307,7 @@ public sealed class RepositoryGitOperationsForcePushLeaseTests : IDisposable
 
         var act = () => PushAsync(_workPath, forcePush: true);
 
-        await act.Should().ThrowAsync<BranchPushRefusedException>();
+        await act.Should().ThrowAsync<BranchPushRefusedException>().WithMessage(ConflictRefusal);
         RemoteTipSha().Should().Be(personSha);
     }
 
@@ -322,7 +323,7 @@ public sealed class RepositoryGitOperationsForcePushLeaseTests : IDisposable
 
         var act = () => PushAsync(_workPath, forcePush: true);
 
-        await act.Should().ThrowAsync<BranchPushRefusedException>();
+        await act.Should().ThrowAsync<BranchPushRefusedException>().WithMessage(ConflictRefusal);
         File.ReadAllText(Path.Combine(_workPath, "agent.local")).Should().Be("injected\n");
         RemoteTipSha().Should().Be(personSha);
     }
@@ -339,7 +340,7 @@ public sealed class RepositoryGitOperationsForcePushLeaseTests : IDisposable
 
         var act = () => PushAsync(_workPath, forcePush: true);
 
-        await act.Should().ThrowAsync<BranchPushRefusedException>();
+        await act.Should().ThrowAsync<BranchPushRefusedException>().WithMessage(ConflictRefusal);
         File.ReadAllText(note).Should().Be("injected\n");
         RemoteTipSha().Should().Be(personSha);
     }
@@ -375,6 +376,360 @@ public sealed class RepositoryGitOperationsForcePushLeaseTests : IDisposable
         repo.Head.Tip.Tree["second.txt"].Should().NotBeNull();
     }
 
+    [Fact]
+    public async Task ForcePush_AfterSomeoneAmendedTheRunsCommit_IsRefusedAndKeepsTheirs()
+    {
+        var person = await StartWithPersonCloneAsync();
+        var amendedSha = CommitFile(person, "first.txt", "amended\n", amend: true);
+        await PushAsync(person, forcePush: true);
+        // Another file than the amended one: a merge would not conflict, so only the rewrite can refuse the push.
+        CommitFile(_workPath, "second.txt", "second\n");
+
+        await AssertPushRefusedForRewrittenHistoryAsync(amendedSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterSomeoneResetTheBranchBehindTheLease_IsRefused()
+    {
+        var firstSha = CommitFile(_workPath, "first.txt", "first\n");
+        await PushAsync(_workPath, forcePush: false);
+        CommitFile(_workPath, "second.txt", "second\n");
+        await PushAsync(_workPath, forcePush: false);
+        var person = _fixture.Clone("person");
+        RepositoryGitOperations.CheckoutRemoteBranch(person, FeatureBranch);
+        ResetToParent(person);
+        await PushAsync(person, forcePush: true);
+
+        await AssertPushRefusedForRewrittenHistoryAsync(firstSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterSomeoneRebasedTheBranch_IsRefused()
+    {
+        var person = await StartWithPersonCloneAsync(
+            beforeClone: () => _fixture.WriteFileOnRemote("main.txt", "main\n", "main moves on"));
+        var leaseSha = RemoteTipSha();
+        await RepositoryGitOperations.MergeFromBase(
+            person, _fixture.RemotePath, "main", "user", "token", ResiliencePipeline.Empty, CancellationToken.None);
+        await PushAsync(person, forcePush: true);
+        var rebasedSha = RemoteTipSha();
+        rebasedSha.Should().NotBe(leaseSha, "the person rebased the branch onto the newer base commit");
+        CommitFile(_workPath, "second.txt", "second\n");
+
+        await AssertPushRefusedForRewrittenHistoryAsync(rebasedSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterSomeoneRevertedACommitOfAnUnpushedMerge_DoesNotBringItBack()
+    {
+        var person = await StartWithPersonCloneAsync();
+        var leaseSha = RemoteTipSha();
+        var personSha = CommitFile(person, "README.md", "person\n");
+        await PushAsync(person, forcePush: false);
+        CommitFile(_workPath, "second.txt", "second\n");
+        // The run merges their commit, but its push does not succeed: HEAD holds their change, the lease stays old.
+        using (var repo = new Repository(_workPath))
+            RepositoryGitOperations.EnsureForcePushLease(repo, FeatureBranch, personSha);
+        File.ReadAllText(Path.Combine(_workPath, "README.md")).Should().Be("person\n");
+        LeaseSha(_workPath).Should().Be(leaseSha);
+        var revertSha = CommitFile(person, "README.md", "seed\n");
+        await PushAsync(person, forcePush: false);
+
+        await PushAsync(_workPath, forcePush: true);
+
+        using var remote = new Repository(_fixture.RemotePath);
+        var tip = remote.Branches[FeatureBranch].Tip;
+        ((Blob)tip["README.md"].Target).GetContentText().Should().Be("seed\n", "they reverted their change");
+        tip["second.txt"].Should().NotBeNull();
+        tip.Parents.Select(p => p.Sha).Should().Contain(revertSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterTheReplyOfARewrittenPushWasLost_Succeeds()
+    {
+        var firstSha = CommitFile(_workPath, "first.txt", "first\n");
+        await PushAsync(_workPath, forcePush: false);
+        ResetToParent(_workPath);
+        CommitFile(_workPath, "second.txt", "second\n");
+        await PushAsync(_workPath, forcePush: true);
+        // The server took that push, but its reply was lost: the lease still names the old commit.
+        using (var repo = new Repository(_workPath))
+            repo.Refs.Add(RepositoryGitOperations.LeaseRefName(FeatureBranch), new ObjectId(firstSha), allowOverwrite: true);
+        var thirdSha = CommitFile(_workPath, "third.txt", "third\n");
+
+        await PushAsync(_workPath, forcePush: true);
+
+        RemoteTipSha().Should().Be(thirdSha);
+        LeaseSha(_workPath).Should().Be(thirdSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_WhileHeadIsOffTheBranch_KeepsTheLeaseOnThePushedCommit()
+    {
+        var pushedSha = CommitFile(_workPath, "first.txt", "first\n");
+        await PushAsync(_workPath, forcePush: false);
+        using (var repo = new Repository(_workPath))
+            Commands.Checkout(repo, repo.Head.Tip);
+        CommitFile(_workPath, "detached.txt", "detached\n");
+
+        await PushAsync(_workPath, forcePush: true);
+
+        LeaseSha(_workPath).Should().Be(pushedSha, "the push sends the branch, not the detached HEAD");
+        using (var repo = new Repository(_workPath))
+            Commands.Checkout(repo, repo.Branches[FeatureBranch]);
+        var nextSha = CommitFile(_workPath, "second.txt", "second\n");
+        await PushAsync(_workPath, forcePush: true);
+        RemoteTipSha().Should().Be(nextSha);
+    }
+
+    [Theory]
+    [InlineData(2)] // back to the lease
+    [InlineData(1)] // back to their older commit, which is still newer than the lease
+    public async Task ForcePush_AfterSomeoneResetAwayAMergedButUnpushedCommit_IsRefused(int commitsRemoved)
+    {
+        var person = await StartWithPersonCloneAsync();
+        CommitFile(person, "kept.txt", "kept\n");
+        var secretSha = CommitFile(person, "secret.txt", "secret\n");
+        await PushAsync(person, forcePush: false);
+        CommitFile(_workPath, "second.txt", "second\n");
+        MergeWithoutPushing(secretSha);
+        for (var i = 0; i < commitsRemoved; i++)
+            ResetToParent(person);
+        await PushAsync(person, forcePush: true);
+
+        await AssertPushRefusedForRewrittenHistoryAsync(RemoteTipSha());
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterSomeoneAmendedAMergedButUnpushedCommit_IsRefused()
+    {
+        var (person, _) = await MergeTheirSecretWithoutPushingAsync();
+        using (var repo = new Repository(person))
+            Commands.Remove(repo, "secret.txt");
+        var amendedSha = CommitFile(person, "other.txt", "other\n", amend: true);
+        await PushAsync(person, forcePush: true);
+
+        await AssertPushRefusedForRewrittenHistoryAsync(amendedSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterSomeoneRemovedAMergedCommitWhoseFileTheRunDeleted_IsRefused()
+    {
+        var (person, _) = await MergeTheirSecretWithoutPushingAsync();
+        CommitRemoval(_workPath, "secret.txt"); // the file is gone here, their commit is still in HEAD's history
+        ResetToParent(person);
+        await PushAsync(person, forcePush: true);
+
+        await AssertPushRefusedForRewrittenHistoryAsync(RemoteTipSha());
+    }
+
+    // NOTE [WARNING] This test and the revert one below leave the person's file untouched, which hides that the guard stops
+    // working once the run changes it: after the rebase the run edits secret.txt, HoldsChange returns false and the push
+    // goes through. After a reset by the person the remote history holds "secret" again (the same if the run deleted the
+    // file); after a revert the pushed tip still has secret.txt with the run's edit, with no refusal and no conflict. Not a
+    // regression, but no test covers it. See the NOTE in RepositoryGitOperations.HoldsChange.
+    [Fact]
+    public async Task ForcePush_AfterSomeoneRemovedAMergedCommitTheRunThenRebased_IsRefused()
+    {
+        var (person, _) = await MergeTheirSecretWithoutPushingAsync();
+        await RebaseRunOntoMovedMainAsync();
+        ResetToParent(person);
+        await PushAsync(person, forcePush: true);
+
+        await AssertPushRefusedForRewrittenHistoryAsync(RemoteTipSha());
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterARevertOfAMergedCommitTheRunThenRebased_DoesNotBringItBack()
+    {
+        var (person, _) = await MergeTheirSecretWithoutPushingAsync();
+        await RebaseRunOntoMovedMainAsync();
+        CommitRemoval(person, "secret.txt");
+        await PushAsync(person, forcePush: false);
+
+        await PushAsync(_workPath, forcePush: true);
+
+        using var remote = new Repository(_fixture.RemotePath);
+        var tip = remote.Branches[FeatureBranch].Tip;
+        tip["secret.txt"].Should().BeNull("they reverted their change");
+        tip["second.txt"].Should().NotBeNull();
+        tip["main.txt"].Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task ForcePush_WhenTheRunEditedAMergedFileAfterARebase_IsRefusedAsAConflict()
+    {
+        var (person, _) = await MergeTheirSecretWithoutPushingAsync();
+        await RebaseRunOntoMovedMainAsync();
+        var runSha = CommitFile(_workPath, "secret.txt", "edited\n"); // their change no longer applies to HEAD
+        var moreSha = CommitFile(person, "more.txt", "more\n");
+        await PushAsync(person, forcePush: false);
+
+        var act = () => PushAsync(_workPath, forcePush: true);
+
+        await act.Should().ThrowAsync<BranchPushRefusedException>().WithMessage(ConflictRefusal);
+        RemoteTipSha().Should().Be(moreSha);
+        using var work = new Repository(_workPath);
+        work.Head.Tip.Sha.Should().Be(runSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterAPushThatFailed_StillRefusesARemovedCommit()
+    {
+        var person = await StartWithPersonCloneAsync();
+        CommitFile(person, "secret.txt", "secret\n");
+        await PushAsync(person, forcePush: false);
+        CommitFile(_workPath, "second.txt", "second\n");
+        // The server cannot lock the branch, so the push itself fails, after the merge.
+        var refLock = Path.Combine([_fixture.RemotePath, "refs", "heads", .. $"{FeatureBranch}.lock".Split('/')]);
+        File.WriteAllText(refLock, "");
+        var failedPush = () => PushAsync(_workPath, forcePush: true);
+        await failedPush.Should().ThrowAsync<LibGit2SharpException>();
+        File.Exists(Path.Combine(_workPath, "secret.txt")).Should().BeTrue("their commit was merged before the push");
+        File.Delete(refLock);
+        ResetToParent(person);
+        await PushAsync(person, forcePush: true);
+
+        await AssertPushRefusedForRewrittenHistoryAsync(RemoteTipSha());
+    }
+
+    [Fact]
+    public async Task ForcePush_WhileHeadIsOffTheBranch_DoesNotBringBackARemovedCommit()
+    {
+        var (person, runSha) = await MergeTheirSecretWithoutPushingAsync();
+        // HEAD no longer has their commit, but the branch that the push sends still does.
+        using (var repo = new Repository(_workPath))
+            Commands.Checkout(repo, repo.Lookup<Commit>(runSha));
+        ResetToParent(person);
+        await PushAsync(person, forcePush: true);
+
+        await AssertPushRefusedForRewrittenHistoryAsync(RemoteTipSha());
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterTheRunDroppedItsMerge_AppliesTheirChangeAgain()
+    {
+        var (person, runSha) = await MergeTheirSecretWithoutPushingAsync();
+        ResetTo(_workPath, runSha);
+        CommitFile(person, "more.txt", "more\n");
+        await PushAsync(person, forcePush: false);
+
+        await PushAsync(_workPath, forcePush: true);
+
+        using var remote = new Repository(_fixture.RemotePath);
+        var tip = remote.Branches[FeatureBranch].Tip;
+        tip["secret.txt"].Should().NotBeNull("they did not remove it");
+        tip["more.txt"].Should().NotBeNull();
+        tip["second.txt"].Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterBothSidesDroppedAMergedCommit_Succeeds()
+    {
+        var (person, runSha) = await MergeTheirSecretWithoutPushingAsync();
+        ResetTo(_workPath, runSha);
+        ResetToParent(person);
+        await PushAsync(person, forcePush: true);
+
+        await PushAsync(_workPath, forcePush: true);
+
+        RemoteTipSha().Should().Be(runSha);
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterTheReplyOfAPushedMergeWasLost_KeepsWhatTheRunRemovedSince()
+    {
+        await MergeTheirSecretWithoutPushingAsync();
+        // The server takes the merge, but its reply is lost: the run records no push.
+        using (var repo = new Repository(_workPath))
+            repo.Network.Push(repo.Network.Remotes["origin"], $"refs/heads/{FeatureBranch}");
+        var later = _fixture.Clone("later");
+        RepositoryGitOperations.CheckoutRemoteBranch(later, FeatureBranch);
+        CommitFile(later, "more.txt", "more\n");
+        await PushAsync(later, forcePush: false);
+        CommitRemoval(_workPath, "second.txt");
+
+        await PushAsync(_workPath, forcePush: true);
+
+        using var remote = new Repository(_fixture.RemotePath);
+        var tip = remote.Branches[FeatureBranch].Tip;
+        tip["second.txt"].Should().BeNull("the run removed it after the server had its merge");
+        tip["more.txt"].Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task ForcePush_AfterAMergeWasPushed_AllowsALaterRewriteByTheRun()
+    {
+        await PersonPushesAsync("person.txt", "person\n");
+        var firstSha = LeaseSha(_workPath);
+        CommitFile(_workPath, "second.txt", "second\n");
+        await PushAsync(_workPath, forcePush: true); // merges their commit and sends it
+        // The run rewrites its history: their commit is gone, commits of its own end with the same content.
+        // Two commits, because one made in the same second could be their commit again, SHA and all.
+        ResetTo(_workPath, firstSha);
+        CommitFile(_workPath, "person.txt", "draft\n");
+        CommitFile(_workPath, "person.txt", "person\n");
+        await PushAsync(_workPath, forcePush: true);
+        var nextSha = CommitFile(_workPath, "third.txt", "third\n");
+
+        await PushAsync(_workPath, forcePush: true);
+
+        RemoteTipSha().Should().Be(nextSha);
+    }
+
+    /// <summary>
+    /// The person pushes a commit that adds <c>secret.txt</c> and the run merges it, but the run's push does not succeed:
+    /// HEAD holds their commit and the lease stays old. Returns the person's clone and the run's commit before the merge.
+    /// </summary>
+    private async Task<(string Person, string RunSha)> MergeTheirSecretWithoutPushingAsync()
+    {
+        var person = await StartWithPersonCloneAsync();
+        var secretSha = CommitFile(person, "secret.txt", "secret\n");
+        await PushAsync(person, forcePush: false);
+        var runSha = CommitFile(_workPath, "second.txt", "second\n");
+        MergeWithoutPushing(secretSha);
+        return (person, runSha);
+    }
+
+    /// <summary>What a force push does before it sends: a push that then fails leaves the workspace like this.</summary>
+    private void MergeWithoutPushing(string remoteTipSha)
+    {
+        using var repo = new Repository(_workPath);
+        RepositoryGitOperations.EnsureForcePushLease(repo, FeatureBranch, remoteTipSha);
+    }
+
+    /// <summary>The run rebases onto a newer base commit, which replays their change as a new commit.</summary>
+    private async Task RebaseRunOntoMovedMainAsync()
+    {
+        _fixture.WriteFileOnRemote("main.txt", "main\n", "main moves on");
+        await RepositoryGitOperations.MergeFromBase(
+            _workPath, _fixture.RemotePath, "main", "user", "token", ResiliencePipeline.Empty, CancellationToken.None);
+        using var repo = new Repository(_workPath);
+        repo.Head.Commits.Should().NotContain(c => c.Parents.Count() > 1, "the rebase drops the merge");
+        repo.Head.Tip["secret.txt"].Should().NotBeNull("the rebase keeps their change");
+    }
+
+    /// <summary>
+    /// The run's force push is refused because the branch history was rewritten: the message claims no conflict, the
+    /// remote keeps what the person pushed and the workspace stays as it was.
+    /// </summary>
+    private async Task AssertPushRefusedForRewrittenHistoryAsync(string remoteSha)
+    {
+        string headSha;
+        using (var repo = new Repository(_workPath))
+            headSha = repo.Head.Tip.Sha;
+
+        var act = () => PushAsync(_workPath, forcePush: true);
+
+        (await act.Should().ThrowAsync<BranchPushRefusedException>()
+                .WithMessage("*someone pushed to the branch during this run*history was rewritten*"))
+            .Which.Message.Should().NotContainEquivalentOf("conflict");
+        RemoteTipSha().Should().Be(remoteSha);
+        using var work = new Repository(_workPath);
+        work.Head.Tip.Sha.Should().Be(headSha);
+        work.RetrieveStatus().IsDirty.Should().BeFalse();
+    }
+
     /// <summary>The work clone pushes one commit to the branch, then a second clone ("person") checks it out.</summary>
     private async Task<string> StartWithPersonCloneAsync(Action? beforeClone = null)
     {
@@ -402,13 +757,34 @@ public sealed class RepositoryGitOperationsForcePushLeaseTests : IDisposable
                 "user", _ => Task.FromResult("token"), ResiliencePipeline.Empty), CancellationToken.None);
 
     /// <summary>Writes, stages and commits one file on the checked-out branch. Returns the new HEAD SHA.</summary>
-    private static string CommitFile(string repoPath, string name, string content)
+    private static string CommitFile(string repoPath, string name, string content, bool amend = false)
     {
         using var repo = new Repository(repoPath);
         File.WriteAllText(Path.Combine(repoPath, name), content);
         Commands.Stage(repo, name);
         var signature = new Signature("test", "test@example.com", DateTimeOffset.UtcNow);
-        return repo.Commit($"add {name}", signature, signature).Sha;
+        return repo.Commit($"add {name}", signature, signature, new CommitOptions { AmendPreviousCommit = amend }).Sha;
+    }
+
+    private static void ResetToParent(string repoPath)
+    {
+        using var repo = new Repository(repoPath);
+        repo.Reset(ResetMode.Hard, repo.Head.Tip.Parents.Single());
+    }
+
+    private static void ResetTo(string repoPath, string sha)
+    {
+        using var repo = new Repository(repoPath);
+        repo.Reset(ResetMode.Hard, repo.Lookup<Commit>(sha));
+    }
+
+    /// <summary>Deletes one file and commits the removal on the checked-out branch.</summary>
+    private static void CommitRemoval(string repoPath, string name)
+    {
+        using var repo = new Repository(repoPath);
+        Commands.Remove(repo, name);
+        var signature = new Signature("test", "test@example.com", DateTimeOffset.UtcNow);
+        repo.Commit($"remove {name}", signature, signature);
     }
 
     private string RemoteTipSha()

@@ -592,6 +592,29 @@ public sealed class AgentJobLifecycleServiceTests
     }
 
     [Fact]
+    public async Task HandleJobCompletedAsync_GatedFinalLabel_ShouldSwapToDoneNotTheGatedLabel()
+    {
+        // agent:epic-approved marks a person's approval of a plan; a completion payload may not set it.
+        var agent = MakeAgent();
+        var jobId = new JobId("job-1");
+        var run = MakeRun("job-1");
+
+        _facade.Setup(f => f.GetRun(jobId)).Returns(run);
+        _facade.Setup(f => f.ReplaceRun(It.IsAny<PipelineRun>()));
+        _lifecycle.Setup(l => l.CompleteRunAsync(
+            "job-1", WorkItemStatus.Succeeded, It.IsAny<string?>(), It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>())).ReturnsAsync(run);
+        _issueOps.Setup(o => o.SwapLabelAsync(run, It.IsAny<string>(), It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        _issueOps.Setup(o => o.PostIssueFeedbackCommentAsync(run, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        await _sut.HandleJobCompletedAsync(jobId, agent, MakePayload(finalLabel: "Agent:Epic-Approved"), CancellationToken.None);
+
+        _issueOps.Verify(o => o.SwapLabelAsync(run, AgentLabels.Done, It.IsAny<CancellationToken>()), Times.Once);
+        _issueOps.Verify(o => o.SwapLabelAsync(run,
+            It.Is<string>(l => string.Equals(l, AgentLabels.EpicApproved, StringComparison.OrdinalIgnoreCase)),
+            It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
     public async Task HandleJobCompletedAsync_Failed_WithValidFinalLabel_HonorsFinalLabel()
     {
         // Characterization test (issue #3261): FinalLabel override must work for the Failed step,
