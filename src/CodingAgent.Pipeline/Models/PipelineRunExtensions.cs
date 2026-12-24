@@ -72,9 +72,20 @@ public static class PipelineRunExtensions
         }.CostText();
 
     /// <summary>
-    /// Accumulates token usage and cost from an agent result into the pipeline run totals.
+    /// Accumulates token usage and cost from an agent result into the pipeline run totals. The attempts discarded
+    /// before it (<see cref="AgentResult.DiscardedAttempts"/>) are booked first, in order, each like a call of its own.
     /// </summary>
     public static void AccumulateTokenUsage(this PipelineRun run, AgentResult? result, string? phase = null)
+    {
+        if (result is null) return;
+
+        foreach (var discarded in result.DiscardedAttempts)
+            BookAttempt(run, discarded, phase);
+        BookAttempt(run, result, phase);
+    }
+
+    /// <summary>Adds what one attempt used to the run totals and to its phase.</summary>
+    private static void BookAttempt(PipelineRun run, AgentResult result, string? phase)
     {
         if (phase is not null && result is { ToolCalls.Count: > 0 } or { UnavailableMcpServers.Count: > 0 })
         {
@@ -83,16 +94,16 @@ public static class PipelineRunExtensions
                 (_, existing) => AddToolCalls(existing, result));
         }
 
-        if (result?.UsageDetails is { RateLimits.Count: > 0 } details)
+        if (result.UsageDetails is { RateLimits.Count: > 0 } details)
         {
             foreach (var observation in details.RateLimits)
                 run.Metrics.RateLimits[observation.Window] = observation;
         }
 
-        if (result?.Usage is null)
+        if (result.Usage is null)
         {
             // A provider without token counts (Kiro) can still report how full its context got.
-            if (phase is not null && result?.UsageDetails is { } contextOnly
+            if (phase is not null && result.UsageDetails is { } contextOnly
                 && (contextOnly.PeakContextTokens is not null || contextOnly.ContextWindowTokens is not null))
             {
                 run.Metrics.PhaseBreakdown.AddOrUpdate(phase,
