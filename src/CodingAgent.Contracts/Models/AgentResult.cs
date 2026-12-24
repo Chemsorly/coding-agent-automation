@@ -81,4 +81,11 @@ public sealed class AgentResult
     /// Null when there were none or the provider cannot tell.
     /// </summary>
     public IReadOnlyDictionary<string, string>? UnavailableMcpServers { get; init; }
+
+    /// <summary>
+    /// The busy attempts of the same call that <c>ProviderBusyRetry</c> sent again and that reported usage, usage
+    /// details, tool calls or unavailable MCP servers: oldest first, without their output lines. Every other property
+    /// describes the last attempt only; <c>AccumulateTokenUsage</c> books these before it. Empty when there were none.
+    /// </summary>
+    public IReadOnlyList<AgentResult> DiscardedAttempts { get; init; } = [];
 }
