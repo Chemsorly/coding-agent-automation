@@ -9,13 +9,18 @@ using ILogger = Serilog.ILogger;
 namespace CodingAgent.Web.UnitTests.Hubs;
 
 /// <summary>
-/// Tests for <see cref="HubIssueOperations"/> — the null-body fallback path in
-/// <c>AppendFeedbackLinkToPrBodyAsync</c> where <c>GetPullRequestBodyAsync</c> returns
-/// <c>null</c> and the method falls back to <c>run.PullRequestBody ?? ""</c>.
+/// Tests for <see cref="HubIssueOperations"/>: the feedback link is added to the description the pull request has now, and
+/// the description stays untouched when it cannot be read or the pull request is not open.
 /// Also verifies that <c>run.PullRequestBody</c> is mutated after a successful append.
 /// </summary>
 public sealed class HubIssueOperationsNullBodyTests
 {
+    private static PullRequestSummary OpenPullRequest(int number, string description) => new()
+    {
+        Number = number, Identifier = number.ToString(), Title = "T", Description = description, Labels = [],
+        BranchName = "feature/x", TargetBranch = "main", Url = "https://example.com/pull", IsDraft = false
+    };
+
     private readonly Mock<IAgentHubFacade> _facade = new();
     private readonly Mock<ILabelService> _labelService = new();
     private readonly Mock<ILogger> _logger = new();
@@ -47,10 +52,10 @@ public sealed class HubIssueOperationsNullBodyTests
         _facade.Setup(f => f.CreateIssueProvider(issueConfig)).Returns(mockProvider.Object);
     }
 
-    // ── GetPullRequestBodyAsync returns null → falls back to run.PullRequestBody ──
+    // ── The description cannot be read ──
 
     [Fact]
-    public async Task AppendFeedback_GetPullRequestBodyReturnsNull_FallsBackToRunPullRequestBody()
+    public async Task AppendFeedback_PullRequestIsNotOpen_LeavesTheDescriptionAlone()
     {
         // Arrange: run has a local PullRequestBody; remote returns null
         var run = new PipelineRun
@@ -72,9 +77,8 @@ public sealed class HubIssueOperationsNullBodyTests
             .ReturnsAsync(repoConfig);
 
         var mockRepo = new Mock<IRepositoryProvider>();
-        // Remote body returns null — must fall back to run.PullRequestBody
-        mockRepo.Setup(r => r.GetPullRequestBodyAsync(42, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string?)null);
+        mockRepo.Setup(r => r.GetOpenPullRequestAsync(42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PullRequestSummary?)null);
         mockRepo.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
         _facade.Setup(f => f.CreateRepositoryProvider(repoConfig)).Returns(mockRepo.Object);
 
@@ -83,21 +87,13 @@ public sealed class HubIssueOperationsNullBodyTests
         // Act
         await ops.PostIssueFeedbackCommentAsync(run);
 
-        // Assert: UpdatePullRequestAsync is called with the local PullRequestBody as the base
-        mockRepo.Verify(r => r.UpdatePullRequestAsync(
-            42,
-            It.Is<string>(body =>
-                body.Contains("Local PR body without feedback section") &&
-                body.Contains("## Agent Feedback")),
-            (bool?)null,
-            It.IsAny<CancellationToken>()),
-            Times.Once);
+        mockRepo.Verify(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task AppendFeedback_GetPullRequestBodyReturnsNull_AndRunBodyIsNull_UsesEmptyString()
+    public async Task AppendFeedback_ReadingThePullRequestFails_LeavesTheDescriptionAlone()
     {
-        // Both remote and local are null — must fall back to "" (not throw)
+        // The read fails: nothing may be written, and the failure must not reach the caller
         var run = new PipelineRun
         {
             RunId = "run-2",
@@ -106,7 +102,7 @@ public sealed class HubIssueOperationsNullBodyTests
             IssueProviderConfigId = "ic-1",
             RepoProviderConfigId = "rc-1",
             PullRequestNumber = "99",
-            PullRequestBody = null  // local also null
+            PullRequestBody = null
         };
         run.Feedback = WithIssueFeedback();
 
@@ -117,24 +113,17 @@ public sealed class HubIssueOperationsNullBodyTests
             .ReturnsAsync(repoConfig);
 
         var mockRepo = new Mock<IRepositoryProvider>();
-        mockRepo.Setup(r => r.GetPullRequestBodyAsync(99, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string?)null);
+        mockRepo.Setup(r => r.GetOpenPullRequestAsync(99, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("api down"));
         mockRepo.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
         _facade.Setup(f => f.CreateRepositoryProvider(repoConfig)).Returns(mockRepo.Object);
 
         var ops = CreateOps();
 
-        // Must not throw — null ?? "" gives empty string as the base body
         var act = async () => await ops.PostIssueFeedbackCommentAsync(run);
-        await act.Should().NotThrowAsync("null remote and null local body must produce a valid empty-base append, not a crash");
+        await act.Should().NotThrowAsync();
 
-        // The PR update should still happen with just the feedback section
-        mockRepo.Verify(r => r.UpdatePullRequestAsync(
-            99,
-            It.Is<string>(body => body.Contains("## Agent Feedback")),
-            (bool?)null,
-            It.IsAny<CancellationToken>()),
-            Times.Once);
+        mockRepo.Verify(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ── run.PullRequestBody is mutated after successful append ────────────
@@ -161,8 +150,8 @@ public sealed class HubIssueOperationsNullBodyTests
             .ReturnsAsync(repoConfig);
 
         var mockRepo = new Mock<IRepositoryProvider>();
-        mockRepo.Setup(r => r.GetPullRequestBodyAsync(77, It.IsAny<CancellationToken>()))
-            .ReturnsAsync("Original body");  // remote matches local
+        mockRepo.Setup(r => r.GetOpenPullRequestAsync(77, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OpenPullRequest(77, "Original body"));  // remote matches local
         mockRepo.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
         _facade.Setup(f => f.CreateRepositoryProvider(repoConfig)).Returns(mockRepo.Object);
 

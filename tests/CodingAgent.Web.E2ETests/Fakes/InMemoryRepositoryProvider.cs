@@ -229,9 +229,6 @@ public sealed class InMemoryRepositoryProvider : IRepositoryProvider
     public Task UpdatePullRequestAsync(int prNumber, string body, bool markReady, CancellationToken ct) =>
         Task.CompletedTask;
 
-    public Task<string?> GetPullRequestBodyAsync(int prNumber, CancellationToken ct) =>
-        Task.FromResult(PullRequestBodies.TryGetValue(prNumber, out var body) ? body : null);
-
     public Task UpdatePullRequestAsync(int prNumber, string? body, bool? markReady, CancellationToken ct)
     {
         if (body is not null) PullRequestBodies[prNumber] = body;

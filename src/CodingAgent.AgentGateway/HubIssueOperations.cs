@@ -144,10 +144,15 @@ public sealed class HubIssueOperations : IHubIssueOperations
 
             await using var repoProvider = _facade.CreateRepositoryProvider(repoConfig);
 
-            // Fetch current body from provider to avoid overwriting external edits
-            var currentBody = await repoProvider.GetPullRequestBodyAsync(prNumber, ct)
-                              ?? run.PullRequestBody
-                              ?? "";
+            // The update below replaces the whole description, so it needs the text the pull request has now. A failed
+            // read throws, and a closed pull request answers null: in both cases nothing is written.
+            var pullRequest = await repoProvider.GetOpenPullRequestAsync(prNumber, ct);
+            if (pullRequest is null)
+            {
+                _logger.Information("PR #{PrNumber} is not open, no feedback link added for run {RunId}", run.PullRequestNumber, run.RunId);
+                return;
+            }
+            var currentBody = pullRequest.Description;
 
             // Double-check idempotency against remote body (may have been appended by a prior attempt)
             if (currentBody.Contains("## Agent Feedback"))
