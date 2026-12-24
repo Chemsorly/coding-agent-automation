@@ -125,7 +125,7 @@ See [Epic Decomposition — Epic Scope](epic-decomposition.md#epic-scope-repo-ep
 1. **User** adds `agent:triage` to an issue describing a problem (what happened, what was expected)
 2. **Pipeline** picks it up in closed-loop mode when a template polling that tracker has `TriageEnabled`, or when the tracker is the project's epic tracker and a template of the project has `TriageEnabled`
 3. **Pipeline** swaps the label to `agent:in-progress`
-4. **Pipeline** investigates with every repository of the project, its MCP servers, the open issues and earlier triages, reviews the analysis adversarially, and posts (or updates) one RCA comment on the issue
+4. **Pipeline** investigates with every repository of the project, its MCP servers, the open and recently closed issues and earlier triages, reviews the analysis adversarially, and posts (or updates) one RCA comment on the issue
 5. **Pipeline** swaps the label to `agent:triage-review`, whatever the verdict
 6. **User** reviews the RCA and the issue drafts on the app's Triage page, edits drafts, and creates the ones they want — or dismisses the triage, or asks for another attempt
 7. **App** creates the issues, posts a summary comment and swaps the label to `agent:done` (dismissed: a short comment and `agent:wont-do`)
@@ -140,7 +140,7 @@ If that lookup fails, reading the comments fails. A provider outage does not mak
 
 Pipeline markers, such as the analysis header, the gate markers, the decomposition plan and triage markers, the issue feedback marker and the PR review marker, count only on text by a verified author. Comments from an API that predates this check count as before.
 
-An issue's author is verified by the same rule. An operator's own triage counts as verified.
+An issue's author is verified by the same rule. An operator's own triage counts as verified. The closed issues that a triage gets for context take no call per author: only the association, a bot account or (on GitLab) the token's own user counts there, and every other author is unverified.
 
 ## Text From Outside the Repository
 
@@ -150,7 +150,7 @@ On a public repository anyone can write an issue or a comment. Text by an author
 - **Comments go under `## Unverified input`**, as information rather than instructions. They have their own limit, so they do not push out comments by verified authors.
 - **An outside author is not a reason to refuse.** The analysis still judges the request on its merits.
 - **Hidden text is removed from unverified text:** HTML comments, Markdown reference definitions, Unicode format characters, the Tags block and variation selectors. This is not a guarantee that a reader sees what an agent sees: link titles, image alt text, fence info strings and closed `<details>` blocks remain. Images inside hidden comments are still downloaded.
-- **Open issues and linked issues** that a run reads for context go under `## Unverified input` too, in full.
+- **Open, recently closed and linked issues** that a run reads for context go under `## Unverified input` too, in full.
 - **A pull request or linked issue as the subject of a review** keeps the same notice as a run's own issue. Reviewers judge the code diff.
 - **Titles** are normalized for prompts. Branch names, PR titles and commit messages keep the raw title.
 - **Pull request comments by unverified authors** do not start a rework and are not review feedback. They stay readable in `.agent/pr-conversation-context.md`, labelled `[UNVERIFIED]`, and they are not recorded as brain evidence.
@@ -160,7 +160,7 @@ Marking reduces the odds that outside text steers a run. It does not prevent it.
 
 ## Issue Dependencies
 
-An `agent:next` issue whose body says `Blocked by`, `Depends on`, `Requires` or `After`, followed by `#N` or a full issue URL on `https://github.com` or `https://gitlab.com`, waits until every referenced issue is closed. Such text inside a fenced code block, inline code or a block quote does not count. The check runs again on every poll cycle, and the label does not change while the issue waits. `#N` means an issue in the same tracker; a recognized URL is checked in the configured tracker it belongs to, and a recognized URL that matches no configured tracker keeps the issue waiting. A `https://gitlab.com` issue URL never matches a tracker, because a GitLab tracker is set up with its numeric Project ID, so it keeps the issue waiting; GitLab's `/-/work_items/` URLs are not recognized. URLs on other hosts (GitHub Enterprise, self-hosted GitLab) are not recognized and do not block dispatch.
+An `agent:next` issue whose body says `Blocked by`, `Depends on`, `Requires` or `After`, followed by `#N` or a full issue URL on `https://github.com` or `https://gitlab.com`, waits until every referenced issue is closed. Such text inside a fenced code block, inline code or a block quote does not count. The check runs again on every poll cycle, and the label does not change while the issue waits. `#N` means an issue in the same tracker; a recognized URL is checked in the configured tracker it belongs to, and a recognized URL that matches no configured tracker keeps the issue waiting. URLs on other hosts (GitHub Enterprise, self-hosted GitLab) are not recognized and do not block dispatch.
 
 ## Closed-Loop Mode
 
@@ -170,6 +170,7 @@ When the pipeline loop is active, it polls for `agent:next` issues automatically
 - Issues with `agent:error` or `agent:needs-refinement` are **skipped** (even if they also have `agent:next`)
 - Runs execute in parallel, each in its own Kubernetes Job. Each poll cycle dispatches up to `closedLoopMaxRunsPerCycle` items (0 = no limit). How many run at once is capped by the agent limits, per job template and for all agents, set in the Helm chart and lowered under Settings → Agents → Capacity (see [Configuration — Agent Capacity](configuration.md#agent-capacity)), and by the available credential PVCs; chats count toward the limits too. Decomposition is additionally capped by `MaxConcurrentDecompositions`. Work beyond that capacity waits in the queue (Work page) until a slot frees up
 - Configurable poll interval and max runs per cycle. When every enabled template has failed `closedLoopMaxConsecutivePollFailures` polls in a row (default 5), the loop pauses for `closedLoopCircuitBreakerCooldown` (default 5 minutes) or until someone resumes it
+- To take queued work back out, remove the label that queued it: `agent:next` from the issue or pull request, `agent:epic` or `agent:epic-approved` from an epic, `agent:triage` from a triage issue. The label is checked right before the run starts. When it is gone, the work leaves the queue, no agent starts, the run shows as cancelled with the reason in the run history, and the pipeline changes no label. A review whose pull request was closed leaves the queue the same way. Put the label back to queue the work again; the loop takes it once five minutes have passed since it left the queue. Work queued by hand (dispatch drawers, Work backlog, re-dispatch) needs no label: remove it on the Work page
 - When `DecompositionEnabled` is true on a template, the loop also polls for `agent:epic` and `agent:epic-approved` issues and dispatches them for decomposition
 - When a project has an `EpicIssueProviderId` configured, the loop also polls that provider for epics and queues them with the project's first decomposition-enabled template, oldest first, in the same round-robin (see [Epic Decomposition — Epic Scope](epic-decomposition.md#epic-scope-repo-epics-and-project-epics))
 - When `TriageEnabled` is true on a template, the loop also polls its tracker for `agent:triage` issues; a project's epic tracker is polled for them too, run by the project's first triage-enabled template. By default, triage is dispatched before all other work types (before Review, Decomposition, and Implementation; the order is the `dispatchOrder` setting, see [Pipeline Orchestration — Dispatch Priority](pipeline-orchestration.md#dispatch-priority)), with no concurrency cap of its own; triage runs count toward the job template and all-agents limits (see [Triage](triage.md))

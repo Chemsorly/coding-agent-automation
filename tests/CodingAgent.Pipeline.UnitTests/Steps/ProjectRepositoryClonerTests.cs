@@ -78,6 +78,25 @@ public class ProjectRepositoryClonerTests : IDisposable
     }
 
     [Fact]
+    public async Task SealAsync_KeepsTheRemoteBranchesAndTags()
+    {
+        // The triage prompt asks for the tags and release branches that contain a fix
+        const string commit = "-c user.name=Agent -c user.email=agent@example.com -c commit.gpgsign=false commit --allow-empty --quiet -m";
+        await GitProcessRunner.RunAsync(_workspacePath, "init --quiet -b main origin", CancellationToken.None);
+        var origin = Path.Combine(_workspacePath, "origin");
+        await GitProcessRunner.RunAsync(origin, $"{commit} first", CancellationToken.None);
+        await GitProcessRunner.RunAsync(origin, "tag v1.0", CancellationToken.None);
+        await GitProcessRunner.RunAsync(origin, "branch release/1.0", CancellationToken.None);
+        await GitProcessRunner.RunAsync(_workspacePath, "clone --quiet origin shop-api", CancellationToken.None);
+        var dir = Path.Combine(_workspacePath, "shop-api");
+
+        await ProjectRepositoryCloner.SealAsync(dir, CancellationToken.None);
+
+        (await GitProcessRunner.RunAsync(dir, "for-each-ref --format=%(refname)", CancellationToken.None))
+            .Should().Contain("refs/remotes/origin/release/1.0").And.Contain("refs/tags/v1.0");
+    }
+
+    [Fact]
     public async Task CloneAsync_ProviderClonesWithAToken_TheCloneIsSealed()
     {
         var api = new RepositoryTarget { TemplateName = "api", Description = "", RepoProviderId = "repo-api" };

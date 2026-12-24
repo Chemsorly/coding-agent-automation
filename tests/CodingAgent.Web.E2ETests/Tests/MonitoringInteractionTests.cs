@@ -209,8 +209,6 @@ public sealed class MonitoringInteractionTests : E2ETestBase
         var work = new WorkPage(Page, BaseUrl);
         await work.NavigateAsync();
 
-        // WaitForQueuedAsync is required here — NavigateAsync uses a fixed 2s sleep which is not
-        // a deterministic signal that the newly-created Pending WorkItem is visible on the page.
         await work.WaitForQueuedAsync("80", timeoutMs: 15_000);
 
         // Queued but not in flight (no agent assigned yet).

@@ -443,4 +443,42 @@ public sealed class AgentHubTriageTests
         allowed.Items.Should().BeEmpty();
         await refused.Should().ThrowAsync<HubException>();
     }
+
+    [Fact]
+    public async Task RequestListClosedIssuesForProvider_ATriageMayListItsProjectsTrackersAndItsOwn_ButNoOthers()
+    {
+        // The triaged issue lives in the epic tracker, which no template uses
+        _facade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(Run(PipelineRunType.Triage, tracker: "t-epic"));
+        _facade.Setup(f => f.LoadProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { "t-epic", "t-2", "t-disabled", "t-other" }
+                .Select(id => new ProviderConfig { Id = id, DisplayName = id, ProviderType = "GitHub", Kind = ProviderKind.Issue })
+                .ToList());
+        _facade.Setup(f => f.LoadTemplatesForProjectAsync(It.IsAny<ProjectId>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<PipelineJobTemplate>
+            {
+                new() { Id = "tpl-1", Name = "api", IssueProviderId = "t-2", RepoProviderId = "rp-2", Enabled = true },
+                new() { Id = "tpl-2", Name = "old", IssueProviderId = "t-disabled", RepoProviderId = "rp-3", Enabled = false },
+            });
+        var since = new DateTime(2026, 11, 23, 0, 0, 0, DateTimeKind.Utc);
+        var closed = new IssueSummary { Identifier = "5", Title = "Retry storm", Labels = [] };
+        var provider = new Mock<IIssueProvider>();
+        provider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        // Without author lookups: a public tracker has hundreds of unknown authors, and each would cost a request
+        provider.Setup(p => p.ListClosedIssuesAsync(1, 50, null, since, false, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<IssueSummary> { Items = [closed], Page = 1, PageSize = 50, HasMore = false });
+        _facade.Setup(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>())).Returns(provider.Object);
+        var hub = CreateHub(Ops());
+
+        foreach (var tracker in new[] { "t-2", "t-epic" })
+        {
+            var page = await hub.RequestListClosedIssuesForProvider(new JobId("job-1"), tracker, 1, 50, null, since);
+            page.Items.Should().ContainSingle().Which.Identifier.Should().Be("5");
+        }
+
+        foreach (var tracker in new[] { "t-disabled", "t-other" })
+        {
+            var refused = () => hub.RequestListClosedIssuesForProvider(new JobId("job-1"), tracker, 1, 50, null, since);
+            await refused.Should().ThrowAsync<HubException>().WithMessage($"*{tracker}*not in the scope*");
+        }
+    }
 }

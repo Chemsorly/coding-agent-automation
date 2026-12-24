@@ -56,4 +56,26 @@ public sealed class RunHistoryFeedbackFilterTests : IClassFixture<WorkItemPostgr
         all.Items.Select(r => r.RunId).Should().Contain([with.RunId, otherProject.RunId]).And.NotContain(without.RunId);
         filtered.Items.Select(r => r.RunId).Should().Equal(with.RunId);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RunTypes_ReturnsOnlyRunsOfTheseTypes(bool feedbackOnly)
+    {
+        if (_fixture.IsDockerUnavailable) return;
+        _fixture.InitializationException.Should().BeNull("the container must start and all migrations must apply");
+        var service = new PostgresPipelineRunHistoryService(_fixture.CreateReplica().Factory, Serilog.Core.Logger.None);
+        var project = Guid.NewGuid().ToString();
+        var analysis = Run(project, PipelineRunType.DecompositionAnalysis, withFeedback: true);
+        var decomposition = Run(project, PipelineRunType.Decomposition, withFeedback: true);
+        var implementation = Run(project, PipelineRunType.Implementation, withFeedback: true);
+        foreach (var run in new[] { analysis, decomposition, implementation })
+            await service.AddRunSummaryAsync(run, CancellationToken.None);
+
+        var result = await service.GetRunHistoryAsync(new RunHistoryQuery(
+            FeedbackOnly: feedbackOnly, ProjectId: project, Outcomes: [RunOutcome.Succeeded],
+            RunTypes: [PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition]));
+
+        result.Items.Select(r => r.RunId).Should().BeEquivalentTo([analysis.RunId, decomposition.RunId]);
+    }
 }

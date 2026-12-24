@@ -80,7 +80,7 @@ public sealed class TemplateTableSectionHelper
     public async Task ToggleLabelPreviewAsync(string templateName)
     {
         await LabelPreviewButton(templateName).ClickAsync();
-        await _page.WaitForTimeoutAsync(500);
+        await _page.WaitForSettledAsync();
     }
 
     /// <summary>

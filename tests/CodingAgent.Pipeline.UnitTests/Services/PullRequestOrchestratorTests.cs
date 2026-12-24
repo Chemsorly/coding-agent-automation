@@ -1,4 +1,5 @@
 using AwesomeAssertions;
+using CodingAgent.Infrastructure.GitHub;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
@@ -30,7 +31,7 @@ public class PullRequestOrchestratorTests
         _mockRepo.Setup(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync("https://github.com/org/repo/pull/99");
         _mockRepo.Setup(r => r.BaseBranch).Returns("main");
-        _mockRepo.Setup(r => r.FormatCloseReference(It.IsAny<IssueIdentifier>())).Returns("Closes #42");
+        _mockRepo.Setup(r => r.FormatCloseReference(It.IsAny<IssueIdentifier>(), It.IsAny<string?>())).Returns("Closes #42");
     }
 
     // ── No commits ahead → early return ──
@@ -493,6 +494,43 @@ public class PullRequestOrchestratorTests
         }
     }
 
+    [Theory]
+    [InlineData(2, 2, 0)]
+    [InlineData(3, 2, 1)]
+    [InlineData(2, 0, 2)]
+    public async Task CreatePullRequest_PrBodyNotesOnlyFixAttemptsNoReviewCovered(int retryCount, int reviewed, int expected)
+    {
+        var run = CreateRun();
+        run.AcceptanceCriteriaReport = new AcceptanceCriteriaReport
+        {
+            Criteria = [new CriterionResult { Criterion = "Feature works", Status = CriterionStatus.Compliant, Evidence = "Tests pass" }],
+            Summary = "1 of 1 criteria addressed."
+        };
+        run.RetryCount = retryCount;
+        run.ReviewedFixAttempts = reviewed;
+
+        await _sut.CreatePullRequestAsync(
+            new PullRequestPublishRequest
+            {
+                Run = run,
+                IsDraft = false,
+                RepoProvider = _mockRepo.Object,
+                Config = CreateConfig()
+            },
+            ct: CancellationToken.None);
+
+        var body = run.PullRequestBody!;
+        body.Should().Contain("## Acceptance Criteria Compliance");
+        if (expected == 0)
+        {
+            body.Should().NotContain("before the quality-gate fixes");
+        }
+        else
+        {
+            body.Should().Contain($"before the quality-gate fixes ({expected} attempt(s))");
+        }
+    }
+
     [Fact]
     public async Task FinalizePullRequest_PrBodyContainsExpectedFields()
     {
@@ -642,12 +680,68 @@ public class PullRequestOrchestratorTests
         _mockRepo.Verify(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // ── Issue in another repository than the code repository (#4985) ──
+
+    [Fact]
+    public async Task CreatePullRequest_IssueInAnotherRepository_BodyHasNoBareClosingReference()
+    {
+        // A real GitHub provider for acme/app formats the close line; the tracker is acme/issues.
+        await using var github = new GitHubRepositoryProvider(
+            new GitHubConnectionInfo("https://api.github.com", "acme", "app"), "token", "main");
+        IRepositoryProvider provider = github;
+        _mockRepo.Setup(r => r.FormatCloseReference(It.IsAny<IssueIdentifier>(), It.IsAny<string?>()))
+            .Returns((IssueIdentifier id, string? url) => provider.FormatCloseReference(id, url));
+        var run = CreateRun("12");
+        run.IssueUrl = "https://github.com/acme/issues/issues/12";
+
+        await _sut.CreatePullRequestAsync(
+            new PullRequestPublishRequest
+            {
+                Run = run,
+                IsDraft = false,
+                RepoProvider = _mockRepo.Object,
+                Config = CreateConfig()
+            },
+            ct: CancellationToken.None);
+
+        var bareReferences = new HashSet<string>(StringComparer.Ordinal);
+        IssueReferenceParser.ParseAllClosingKeywords(run.PullRequestBody, bareReferences);
+        bareReferences.Should().BeEmpty("a bare number closes an issue of the code repository");
+        run.PullRequestBody.Should().Contain("Closes acme/issues#12");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PublishPullRequest_EachCallSite_PassesIdentifierAndIssueUrlToCloseReference(bool finalize)
+    {
+        var run = CreateRun("12");
+        run.IssueUrl = "https://github.com/acme/issues/issues/12";
+        run.PullRequestNumber = finalize ? "99" : null;
+        _mockRepo.Setup(r => r.FormatCloseReference("12", run.IssueUrl)).Returns("Closes acme/issues#12");
+        var request = new PullRequestPublishRequest
+        {
+            Run = run,
+            IsDraft = false,
+            RepoProvider = _mockRepo.Object,
+            Config = CreateConfig()
+        };
+
+        if (finalize)
+            await _sut.FinalizePullRequestAsync(request, CancellationToken.None);
+        else
+            await _sut.CreatePullRequestAsync(request, ct: CancellationToken.None);
+
+        _mockRepo.Verify(r => r.FormatCloseReference("12", run.IssueUrl), Times.Once);
+        run.PullRequestBody.Should().Contain("Closes acme/issues#12");
+    }
+
     // ── Helpers ──
 
-    private static PipelineRun CreateRun() => new()
+    private static PipelineRun CreateRun(string issueIdentifier = "42") => new()
     {
         RunId = "test-run-pr",
-        IssueIdentifier = "42",
+        IssueIdentifier = issueIdentifier,
         IssueTitle = "Test Issue",
         IssueProviderConfigId = "ip-1",
         RepoProviderConfigId = "rp-1",

@@ -99,21 +99,27 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
     public Task<PagedResult<IssueSummary>> ListOpenIssuesAsync(int page, int pageSize, CancellationToken ct)
         => ListOpenIssuesAsync(page, pageSize, labels: null, ct);
 
-    public async Task<PagedResult<IssueSummary>> ListClosedIssuesAsync(int page, int pageSize,
+    public Task<PagedResult<IssueSummary>> ListClosedIssuesAsync(int page, int pageSize,
         IReadOnlyList<string>? labels, DateTime? since, CancellationToken ct)
+        => ListClosedIssuesAsync(page, pageSize, labels, since, lookUpAuthors: true, ct);
+
+    public async Task<PagedResult<IssueSummary>> ListClosedIssuesAsync(int page, int pageSize,
+        IReadOnlyList<string>? labels, DateTime? since, bool lookUpAuthors, CancellationToken ct)
     {
         SharedPrOperations.ValidatePaginationArgs(page, pageSize);
 
         var request = new RepositoryIssueRequest
         {
             State = ItemStateFilter.Closed,
-            Since = since?.ToUniversalTime()
+            Since = since?.ToUniversalTime(),
+            SortProperty = IssueSort.Updated,
+            SortDirection = SortDirection.Descending
         };
         if (labels is { Count: > 0 })
             foreach (var label in labels)
                 request.Labels.Add(label);
 
-        return await EnumerateIssuesAsync(request, page, pageSize, "ListClosedIssues", ct);
+        return await EnumerateIssuesAsync(request, page, pageSize, "ListClosedIssues", ct, lookUpAuthors);
     }
 
     private static IssueDetail MapToIssueDetail(GitHubIssueDto issue, bool isAuthorVerified)
@@ -525,7 +531,8 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
     /// Issues API lists pull requests too.
     /// </remarks>
     private async Task<PagedResult<IssueSummary>> EnumerateIssuesAsync(
-        RepositoryIssueRequest request, int page, int pageSize, string resilienceLabel, CancellationToken ct)
+        RepositoryIssueRequest request, int page, int pageSize, string resilienceLabel, CancellationToken ct,
+        bool lookUpAuthors = true)
     {
         var parameters = request.ToParametersDictionary();
         parameters["per_page"] = pageSize.ToString();
@@ -542,7 +549,9 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
 
         var items = new List<IssueSummary>();
         foreach (var issue in issues.Where(i => i.PullRequest == null))
-            items.Add(MapToIssueSummary(issue, await IsAuthorVerifiedAsync(issue, ct)));
+            items.Add(MapToIssueSummary(issue, lookUpAuthors
+                ? await IsAuthorVerifiedAsync(issue, ct)
+                : IsVerifiedByListing(issue.AuthorAssociation, IsBotAuthor(issue))));
 
         return new PagedResult<IssueSummary>
         {
@@ -569,16 +578,18 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
                 : null,
             CreatedAt = issue.CreatedAt.UtcDateTime,
             Url = issue.HtmlUrl,
+            ClosedAt = issue.ClosedAt?.UtcDateTime,
+            // An open issue can carry the reason "reopened"
+            CloseReason = issue.ClosedAt is null ? null : issue.StateReason,
             IsAuthorVerified = isAuthorVerified
         };
     }
 
     private Task<bool> IsAuthorVerifiedAsync(GitHubIssueDto issue, CancellationToken ct) =>
-        IsVerifiedAuthorAsync(
-            issue.AuthorAssociation,
-            string.Equals(issue.User?.Type, "Bot", StringComparison.OrdinalIgnoreCase),
-            issue.User?.Login,
-            ct);
+        IsVerifiedAuthorAsync(issue.AuthorAssociation, IsBotAuthor(issue), issue.User?.Login, ct);
+
+    private static bool IsBotAuthor(GitHubIssueDto issue) =>
+        string.Equals(issue.User?.Type, "Bot", StringComparison.OrdinalIgnoreCase);
 
     #endregion
 
@@ -592,6 +603,8 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
         public string? Body { get; set; }
         public string? HtmlUrl { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
+        public DateTimeOffset? ClosedAt { get; set; }
+        public string? StateReason { get; set; }
         public string? AuthorAssociation { get; set; }
         /// <summary>Non-null when the Issues API returned a pull request.</summary>
         public object? PullRequest { get; set; }

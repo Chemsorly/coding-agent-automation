@@ -14,8 +14,17 @@ public class CredentialUsageRulesTests
     private static readonly CredentialUsageThresholds Thresholds = CredentialUsageThresholds.Default;
 
     private static AgentRateLimitObservation Reading(
-        string window, double? utilization, DateTimeOffset? resetsAt, string status = "allowed") =>
-        new() { Provider = "claude", Window = window, Status = status, Utilization = utilization, ResetsAt = resetsAt };
+        string window, double? utilization, DateTimeOffset? resetsAt, string status = "allowed",
+        DateTimeOffset? observedAt = null) =>
+        new()
+        {
+            Provider = "claude",
+            Window = window,
+            Status = status,
+            Utilization = utilization,
+            ResetsAt = resetsAt,
+            ObservedAt = observedAt,
+        };
 
     private static CredentialUsageState Recorded(params AgentRateLimitObservation[] observations) =>
         CredentialUsageRules.Record(CredentialUsageState.Empty, observations, Now);
@@ -39,13 +48,133 @@ public class CredentialUsageRulesTests
     }
 
     [Fact]
-    public void Record_WhenALateReadingOfTheSameWindowIsLower_ShouldKeepTheHigherOne()
+    public void Record_WhenAReadingOfTheSameWindowWasSeenEarlier_ShouldKeepTheStoredOne()
     {
         var state = CredentialUsageRules.Record(
             Recorded(Reading(CredentialUsageWindows.FiveHour, 0.80, FiveHourReset)),
-            [Reading(CredentialUsageWindows.FiveHour, 0.70, FiveHourReset)], Now.AddMinutes(5));
+            [Reading(CredentialUsageWindows.FiveHour, 0.70, FiveHourReset, observedAt: Now.AddMinutes(-1))],
+            Now.AddMinutes(5));
 
         state.Windows[CredentialUsageWindows.FiveHour].Utilization.Should().Be(0.80);
+    }
+
+    [Fact]
+    public void Record_WhenALateReadingFromBeforeAnEarlyResetIsHigher_ShouldKeepTheStoredOne()
+    {
+        var state = CredentialUsageRules.Record(
+            Recorded(Reading(CredentialUsageWindows.SevenDay, 0.02, SevenDayReset)),
+            [Reading(CredentialUsageWindows.SevenDay, 0.98, SevenDayReset, observedAt: Now.AddMinutes(-1))],
+            Now.AddMinutes(5));
+
+        state.Windows[CredentialUsageWindows.SevenDay].Utilization.Should().Be(0.02);
+        CredentialUsageRules.Breach(state, Thresholds, Now.AddMinutes(5)).Should().BeNull();
+    }
+
+    [Fact]
+    public void Record_WhenANewerReadingOfTheSameWindowIsLower_ShouldKeepTheNewerOne()
+    {
+        var later = Now.AddMinutes(5);
+
+        var state = CredentialUsageRules.Record(
+            Recorded(Reading(CredentialUsageWindows.SevenDay, 0.98, SevenDayReset)),
+            [Reading(CredentialUsageWindows.SevenDay, 0.02, SevenDayReset, observedAt: later)], later);
+
+        state.Windows[CredentialUsageWindows.SevenDay].Should().Be(
+            new CredentialUsageReading(0.02, SevenDayReset, "allowed", later));
+    }
+
+    [Fact]
+    public void Record_WhenTheAgentClockRunsAhead_ShouldUseTheArrivalTime()
+    {
+        var state = Recorded(Reading(CredentialUsageWindows.FiveHour, 0.42, FiveHourReset, observedAt: Now.AddHours(1)));
+
+        state.Windows[CredentialUsageWindows.FiveHour].SeenAt.Should().Be(Now);
+    }
+
+    [Fact]
+    public void Record_WhenTheWindowWasResetEarly_ShouldEndItsResumeOverride()
+    {
+        var resumed = CredentialUsageRules.Resume(
+            Recorded(Reading(CredentialUsageWindows.SevenDay, 0.98, SevenDayReset)), Thresholds, Now);
+        resumed.ResumedThrough.Keys.Should().BeEquivalentTo([CredentialUsageWindows.SevenDay]);
+
+        var reset = CredentialUsageRules.Record(
+            resumed, [Reading(CredentialUsageWindows.SevenDay, 0.02, SevenDayReset)], Now.AddMinutes(5));
+
+        reset.ResumedThrough.Should().BeEmpty();
+        var climbed = CredentialUsageRules.Record(
+            reset, [Reading(CredentialUsageWindows.SevenDay, 0.95, SevenDayReset)], Now.AddMinutes(10));
+        CredentialUsageRules.Breach(climbed, Thresholds, Now.AddMinutes(10))!.Window.Should().Be(CredentialUsageWindows.SevenDay);
+    }
+
+    [Fact]
+    public void Record_WhenUsageFallsByLessThanAnEarlyReset_ShouldKeepTheResumeOverride()
+    {
+        var resumed = CredentialUsageRules.Resume(
+            Recorded(Reading(CredentialUsageWindows.SevenDay, 0.92, SevenDayReset)), Thresholds, Now);
+
+        var state = CredentialUsageRules.Record(
+            resumed, [Reading(CredentialUsageWindows.SevenDay, 0.90, SevenDayReset)], Now.AddMinutes(5));
+
+        state.Windows[CredentialUsageWindows.SevenDay].Utilization.Should().Be(0.90);
+        state.ResumedThrough[CredentialUsageWindows.SevenDay].Should().Be(SevenDayReset);
+        CredentialUsageRules.Breach(state, Thresholds, Now.AddMinutes(5)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(0.82, false)]
+    [InlineData(0.83, true)]
+    public void Record_ShouldCountAFallOfTenPointsAsAnEarlyReset(double utilization, bool overrideKept)
+    {
+        var resumed = CredentialUsageRules.Resume(
+            Recorded(Reading(CredentialUsageWindows.SevenDay, 0.92, SevenDayReset)), Thresholds, Now);
+
+        var state = CredentialUsageRules.Record(
+            resumed, [Reading(CredentialUsageWindows.SevenDay, utilization, SevenDayReset)], Now.AddMinutes(5));
+
+        state.Windows[CredentialUsageWindows.SevenDay].Utilization.Should().Be(utilization);
+        state.ResumedThrough.ContainsKey(CredentialUsageWindows.SevenDay).Should().Be(overrideKept);
+    }
+
+    [Fact]
+    public void Record_WhenALateReadingFarBelowTheStoredOneIsIgnored_ShouldKeepTheResumeOverride()
+    {
+        var resumed = CredentialUsageRules.Resume(
+            Recorded(Reading(CredentialUsageWindows.FiveHour, 0.80, FiveHourReset)), Thresholds, Now);
+
+        var state = CredentialUsageRules.Record(
+            resumed, [Reading(CredentialUsageWindows.FiveHour, 0.60, FiveHourReset, observedAt: Now.AddMinutes(-1))],
+            Now.AddMinutes(5));
+
+        state.Windows[CredentialUsageWindows.FiveHour].Utilization.Should().Be(0.80);
+        state.ResumedThrough[CredentialUsageWindows.FiveHour].Should().Be(FiveHourReset);
+    }
+
+    [Fact]
+    public void Record_WhenOneWindowIsResetEarly_ShouldKeepTheOverridesOfTheOthers()
+    {
+        var resumed = CredentialUsageRules.Resume(
+            Recorded(
+                Reading(CredentialUsageWindows.FiveHour, 0.80, FiveHourReset),
+                Reading(CredentialUsageWindows.SevenDay, 0.95, SevenDayReset)),
+            Thresholds, Now);
+
+        var state = CredentialUsageRules.Record(
+            resumed, [Reading(CredentialUsageWindows.SevenDay, 0.02, SevenDayReset)], Now.AddMinutes(5));
+
+        state.ResumedThrough.Keys.Should().BeEquivalentTo([CredentialUsageWindows.FiveHour]);
+    }
+
+    [Fact]
+    public void Record_WhenALaterWindowStartsLow_ShouldNotCountAsAnEarlyReset()
+    {
+        var resumed = CredentialUsageRules.Resume(
+            Recorded(Reading(CredentialUsageWindows.FiveHour, 0.80, FiveHourReset)), Thresholds, Now);
+
+        var state = CredentialUsageRules.Record(
+            resumed, [Reading(CredentialUsageWindows.FiveHour, 0.02, FiveHourReset.AddHours(5))], Now.AddMinutes(5));
+
+        state.ResumedThrough[CredentialUsageWindows.FiveHour].Should().Be(FiveHourReset);
     }
 
     [Fact]
@@ -168,6 +297,21 @@ public class CredentialUsageRulesTests
 
         read.Kind.Should().Be(PipelineRunEventKind.RateLimitReading);
         read.RateLimits.Should().BeEquivalentTo(report.RateLimits);
+    }
+
+    [Fact]
+    public void Reading_ShouldCrossTheHubWithItsObservationTime()
+    {
+        var report = new PipelineRunEventReport
+        {
+            Kind = PipelineRunEventKind.RateLimitReading,
+            RateLimits = [Reading(CredentialUsageWindows.FiveHour, 0.76, FiveHourReset, observedAt: Now.AddSeconds(-30))],
+        };
+
+        var bytes = MessagePack.MessagePackSerializer.Serialize(report, AgentHubMessagePack.SerializerOptions);
+        var read = MessagePack.MessagePackSerializer.Deserialize<PipelineRunEventReport>(bytes, AgentHubMessagePack.SerializerOptions);
+
+        read.RateLimits.Should().ContainSingle().Which.ObservedAt.Should().Be(Now.AddSeconds(-30));
     }
 
     [Theory]

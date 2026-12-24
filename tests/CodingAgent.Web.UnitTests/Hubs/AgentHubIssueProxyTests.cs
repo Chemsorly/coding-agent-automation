@@ -1309,7 +1309,7 @@ public sealed class AgentHubIssueProxyTests
         var result = await hub.RequestListClosedIssuesForProvider(new JobId("job-1"), "ip-allowed", 1, 50, null, since: null);
 
         result.Should().NotBeNull();
-        mockProvider.Verify(p => p.ListClosedIssuesAsync(1, 50, null, null, It.IsAny<CancellationToken>()), Times.Once);
+        mockProvider.Verify(p => p.ListClosedIssuesAsync(1, 50, null, null, false, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -1348,7 +1348,7 @@ public sealed class AgentHubIssueProxyTests
         var providerConfig = MakeProviderConfig("ip-1");
         var mockProvider = new Mock<IIssueProvider>();
         mockProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
-        mockProvider.Setup(p => p.ListClosedIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+        mockProvider.Setup(p => p.ListClosedIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<DateTime?>(), false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PagedResult<IssueSummary> { Items = [], HasMore = false, Page = 1, PageSize = 50 });
 
         _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(run);
@@ -1361,7 +1361,7 @@ public sealed class AgentHubIssueProxyTests
         var result = await hub.RequestListClosedIssuesForProvider(new JobId("job-1"), "ip-1", 1, 50, null, since: null);
 
         result.Should().NotBeNull();
-        mockProvider.Verify(p => p.ListClosedIssuesAsync(1, 50, null, null, It.IsAny<CancellationToken>()), Times.Once);
+        mockProvider.Verify(p => p.ListClosedIssuesAsync(1, 50, null, null, false, It.IsAny<CancellationToken>()), Times.Once);
         _mockFacade.Verify(f => f.GetProjectByIdAsync(It.IsAny<ProjectId>(), It.IsAny<CancellationToken>()), Times.Never,
             "own-tracker access must bypass scope check without loading project data");
     }
@@ -1393,7 +1393,7 @@ public sealed class AgentHubIssueProxyTests
             .Setup(p => p.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PagedResult<IssueSummary> { Items = [], HasMore = false, Page = 1, PageSize = 50 });
         mockProvider
-            .Setup(p => p.ListClosedIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .Setup(p => p.ListClosedIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<DateTime?>(), false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PagedResult<IssueSummary> { Items = [], HasMore = false, Page = 1, PageSize = 50 });
 
         _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(run);

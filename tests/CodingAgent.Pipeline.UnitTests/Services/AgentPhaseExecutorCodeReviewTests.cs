@@ -2749,7 +2749,7 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
 
         result.Should().BeFalse();
         _mockLogger.Verify(
-            l => l.Warning(It.Is<string>(s => s.Contains("review of fixes failed")), It.IsAny<string>(), "boom"),
+            l => l.Warning(It.Is<InvalidOperationException>(e => e.Message == "boom"), It.Is<string>(s => s.Contains("review of fixes failed")), It.IsAny<string>()),
             Times.Once);
     }
 
@@ -2765,7 +2765,7 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
         _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Never);
         _mockCallbacks.Verify(c => c.EmitOutputLine(It.IsAny<string>()), Times.Never);
         _mockLogger.Verify(
-            l => l.Warning(It.Is<string>(s => s.Contains("review of fixes")), It.IsAny<string>(), It.IsAny<string>()),
+            l => l.Warning(It.IsAny<Exception>(), It.Is<string>(s => s.Contains("review of fixes")), It.IsAny<string>()),
             Times.Never);
     }
 
@@ -2802,7 +2802,7 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
             l => l.Warning(It.Is<string>(s => s.Contains("review of fixes")), It.IsAny<string>()),
             Times.Never);
         _mockLogger.Verify(
-            l => l.Warning(It.Is<string>(s => s.Contains("review of fixes")), It.IsAny<string>(), It.IsAny<string>()),
+            l => l.Warning(It.IsAny<Exception>(), It.Is<string>(s => s.Contains("review of fixes")), It.IsAny<string>()),
             Times.Never);
     }
 
@@ -2885,6 +2885,98 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
             c => c.EmitOutputLine(It.Is<string>(s => s.Contains("Starting code review iteration") && s.Contains("parallel"))),
             Times.Never);
     }
+
+    [Fact]
+    public async Task ReviewOfFixes_CountsFixAttemptsAsReviewed_WhenTheReportIsReplaced()
+    {
+        await ArrangeReviewAfterTwoFixAttemptsAsync();
+        var earlierReport = SetEarlierReport();
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+        SetupAgentForReviewOfFixes(onAcceptanceCheck: () => WriteAcceptanceCriteriaJson(CompliantReportJson));
+
+        await ReviewFixesWithAcceptanceCheckAsync();
+
+        _run.AcceptanceCriteriaReport.Should().NotBeNull().And.NotBeSameAs(earlierReport);
+        _run.ReviewedFixAttempts.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_CountsFixAttemptsAsReviewed_WhenNothingChanged()
+    {
+        await ArrangeReviewAfterTwoFixAttemptsAsync();
+
+        await ReviewFixesWithAcceptanceCheckAsync();
+
+        _run.ReviewedFixAttempts.Should().Be(2);
+        _mockAgent.Verify(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_LeavesFixAttemptsUnreviewed_WhenEveryReviewerFails()
+    {
+        await ArrangeReviewAfterTwoFixAttemptsAsync();
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+        SetupAgentForReviewOfFixes(exitCode: 1);
+
+        await ReviewFixesWithAcceptanceCheckAsync();
+
+        _run.CodeReviewAllAgentsFailed.Should().BeTrue();
+        _run.ReviewedFixAttempts.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ReviewOfFixes_LeavesFixAttemptsUnreviewed_WhenTheCheckWritesNoReport()
+    {
+        await ArrangeReviewAfterTwoFixAttemptsAsync();
+        WriteAcceptanceCriteriaJson(CompliantReportJson);
+        var earlierReport = SetEarlierReport();
+        File.WriteAllText(Path.Combine(_workspacePath, "changed.txt"), "changed\n");
+        var requests = SetupAgentForReviewOfFixes();
+
+        await ReviewFixesWithAcceptanceCheckAsync();
+
+        requests.Should().ContainSingle(r => r.Prompt.Contains(AgentWorkspacePaths.AcceptanceCriteriaFilePath));
+        _run.AcceptanceCriteriaReport.Should().BeSameAs(earlierReport);
+        _run.ReviewedFixAttempts.Should().Be(0);
+    }
+
+    private const string CompliantReportJson =
+        """{"criteria":[{"criterion":"AC1","status":"compliant","evidence":"Tests pass"}],"summary":"1 of 1 criteria addressed."}""";
+
+    /// <summary>A reviewed git workspace with two quality-gate fix attempts since the code review.</summary>
+    private async Task ArrangeReviewAfterTwoFixAttemptsAsync()
+    {
+        InitGitRepo(_workspacePath);
+        _run.ReviewedTreeSha = await ReviewSnapshot.CaptureAsync(_workspacePath, Serilog.Core.Logger.None, CancellationToken.None);
+        _run.RetryCount = 2;
+    }
+
+    /// <summary>Gives the run the report that the code review left behind.</summary>
+    private AcceptanceCriteriaReport SetEarlierReport() =>
+        _run.AcceptanceCriteriaReport = new AcceptanceCriteriaReport
+        {
+            Criteria = [new CriterionResult { Criterion = "AC1", Status = CriterionStatus.Compliant, Evidence = "Tests pass" }],
+            Summary = "1 of 1 criteria addressed."
+        };
+
+    /// <summary>Records every agent call and runs <paramref name="onAcceptanceCheck"/> for the acceptance criteria check.</summary>
+    private ConcurrentQueue<AgentRequest> SetupAgentForReviewOfFixes(Action? onAcceptanceCheck = null, int exitCode = 0)
+    {
+        var requests = new ConcurrentQueue<AgentRequest>();
+        _mockAgent.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((req, _, _) =>
+            {
+                requests.Enqueue(req);
+                if (req.Prompt.Contains(AgentWorkspacePaths.AcceptanceCriteriaFilePath))
+                    onAcceptanceCheck?.Invoke();
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = exitCode, OutputLines = Array.Empty<string>() });
+        return requests;
+    }
+
+    private Task<bool> ReviewFixesWithAcceptanceCheckAsync() =>
+        _executor.ReviewChangesSinceReviewAsync(
+            BuildContext(_config with { AcceptanceCriteriaEnabled = true }), CreateReviewers("Agent1"), CancellationToken.None);
 
     private async Task RunReviewInGitWorkspaceAsync(
         string runId,

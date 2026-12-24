@@ -18,6 +18,7 @@ namespace CodingAgent.Pipeline.Models;
 /// <param name="Since">Optional start-date filter; when set, only runs with StartedAt &gt;= this value are returned. Applied DB-side. Null means no date filter ("All" window).</param>
 /// <param name="RunType">Optional run type filter (e.g. <see cref="PipelineRunType.Consolidation"/>); null returns all types. Applied DB-side so pagination stays correct.</param>
 /// <param name="Outcomes">Optional outcome filter: only runs whose stored outcome is one of these values. Runs without a stored outcome never match. Applied DB-side so pagination stays correct.</param>
+/// <param name="RunTypes">Optional run type filter with several values (Decomposition has two types); null or empty returns all types. Applied DB-side so pagination stays correct.</param>
 public sealed record RunHistoryQuery(
     int Page = 1,
     int PageSize = 50,
@@ -27,7 +28,8 @@ public sealed record RunHistoryQuery(
     string? ProjectId = null,
     DateTimeOffset? Since = null,
     PipelineRunType? RunType = null,
-    RunOutcome[]? Outcomes = null)
+    RunOutcome[]? Outcomes = null,
+    PipelineRunType[]? RunTypes = null)
 {
     /// <summary>The largest page the run-history store serves; the endpoints refuse a larger one with 400.</summary>
     public const int MaxPageSize = 1000;

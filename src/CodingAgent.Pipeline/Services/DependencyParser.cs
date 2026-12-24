@@ -39,7 +39,7 @@ public static class DependencyParser
     private const char MaskCharacter = '\u0000';
 
     // Group 1: GitHub issue URL (https://github.com/{owner}/{repo}/issues/{number})
-    // Group 2: GitLab issue URL (https://gitlab.com/{namespace}/{subgroup...}/{project}/-/issues/{number})
+    // Group 2: GitLab issue URL (https://gitlab.com/{namespace}/{subgroup...}/{project}/-/issues/{number}, or /-/work_items/{number})
     // Group 3: #digits pattern
     // Group 4: alphanumeric identifier (e.g., PROJ-123)
     // The URL alternatives are matched before the short-form alternatives so a URL like
@@ -50,7 +50,7 @@ public static class DependencyParser
         @"(?:" +
             @"(https://github\.com/[^/\s]+/[^/\s]+/issues/\d+)" +   // Group 1: GitHub issue URL
             @"|" +
-            @"(https://gitlab\.com/[^/\s]+(?:/[^/\s]+)+/-/issues/\d+)" + // Group 2: GitLab issue URL
+            @"(https://gitlab\.com/(?!groups/)[^/\s]+(?:/[^/\s]+)+/-/(?:issues|work_items)/\d+)" + // Group 2: GitLab issue URL
             @"|" +
             @"#(\d+)" +                                               // Group 3: #digits
             @"|" +

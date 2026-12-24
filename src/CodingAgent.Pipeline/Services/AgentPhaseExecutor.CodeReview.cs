@@ -207,6 +207,7 @@ public partial class AgentPhaseExecutor
             {
                 context.Callbacks.EmitOutputLine("⏭️ Review of fixes skipped — nothing changed since the code review");
                 _logger.Information("Pipeline {RunId} review of fixes: {Outcome}", run.RunId, "skipped");
+                run.ReviewedFixAttempts = run.RetryCount;
                 return false;
             }
 
@@ -217,10 +218,15 @@ public partial class AgentPhaseExecutor
 
             var useParallel = agents.Count > 1
                               && context.AgentProvider.SupportsParallelExecution;
+            // Without the old file, only a check that wrote a new report replaces the run's report.
+            var reportBefore = run.AcceptanceCriteriaReport;
+            File.Delete(Path.Combine(workspace, AgentWorkspacePaths.AcceptanceCriteriaFilePath));
             await new CodeReviewOrchestrator(_logger).RunReviewLoopAsync(
                 context with { ReviewScope = new ReviewScope(reviewedTree) },
                 agents, maxIterations: 1, skipFixPrompt: false, useParallel, ct);
             run.CodeReviewIterationInProgress = 0;
+            if (!ReferenceEquals(run.AcceptanceCriteriaReport, reportBefore))
+                run.ReviewedFixAttempts = run.RetryCount;
 
             var after = await ReviewSnapshot.CaptureAsync(workspace, _logger, ct);
             var changed = after is null || after != current;
@@ -233,7 +239,7 @@ public partial class AgentPhaseExecutor
         }
         catch (Exception ex)
         {
-            _logger.Warning("Pipeline {RunId} review of fixes failed: {Message}", context?.Run?.RunId, ex.Message);
+            _logger.Warning(ex, "Pipeline {RunId} review of fixes failed", context.Run.RunId);
             return false;
         }
     }

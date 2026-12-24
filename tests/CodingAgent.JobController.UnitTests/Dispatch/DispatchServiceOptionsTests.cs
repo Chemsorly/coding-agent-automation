@@ -141,7 +141,8 @@ public sealed class DispatchServiceOptionsFactoryTests
             ["WorkDistribution:AgentServiceAccountName"] = "my-sa",
             ["WorkDistribution:Namespace"] = "production",
             ["WorkDistribution:OpencodeConfigSecretName"] = "oc-secret",
-            ["WorkDistribution:ClaudeAuthSecretName"] = "claude-secret"
+            ["WorkDistribution:ClaudeAuthSecretName"] = "claude-secret",
+            ["AGENT_API_KEY"] = "master-key"
         });
 
         var opts = DispatchServiceOptionsFactory.Create(config);
@@ -154,6 +155,7 @@ public sealed class DispatchServiceOptionsFactoryTests
         opts.Namespace.Should().Be("production");
         opts.OpencodeConfigSecretName.Should().Be("oc-secret");
         opts.ClaudeAuthSecretName.Should().Be("claude-secret");
+        opts.AgentApiKeyValue.Should().Be("master-key");
     }
 
     [Fact]
@@ -167,6 +169,7 @@ public sealed class DispatchServiceOptionsFactoryTests
         opts.AgentApiKeySecretName.Should().Be("");
         opts.AgentServiceAccountName.Should().Be("");
         opts.OpencodeConfigSecretName.Should().Be("");
+        opts.AgentApiKeyValue.Should().Be("");
         // Namespace falls back to "default" when neither config nor env is set
         opts.Namespace.Should().BeOneOf("default", Environment.GetEnvironmentVariable("POD_NAMESPACE") ?? "default");
     }

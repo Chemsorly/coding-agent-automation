@@ -162,11 +162,11 @@
                 @if (Access.Grant.HasAnyAccess)
                 {
                     <CredentialStatusPill Credentials="@_credentials" />
-                    <a href="attention" data-testid="topbar-attention-badge" class="cockpit-attention @(State.AttentionCount > 0 ? "" : "is-disabled")" aria-label="@(State.AttentionCount > 0 ? $"{State.AttentionCount} need attention" : "Attention")" title="Attention inbox" style="text-decoration: none;">
+                    <a href="attention" data-testid="topbar-attention-badge" class="cockpit-attention @(State.AttentionCount > 0 ? "" : "is-disabled")" aria-label="@(State.AttentionCount > 0 ? $"{State.AttentionCount} {AttentionWords}" : "Attention")" title="Attention inbox" style="text-decoration: none;">
                         <Icon Name="alert-triangle" Size="14" />
                         @if (State.AttentionCount > 0)
                         {
-                            <text>@State.AttentionCount <span class="cockpit-attention-label">need attention</span></text>
+                            <text>@State.AttentionCount <span class="cockpit-attention-label">@AttentionWords</span></text>
                         }
                         else
                         {
@@ -229,6 +229,8 @@
 
     // Tracks the last navigated path so scroll-to-top is skipped for query-string-only changes.
     private string _lastPath = "";
+
+    private string AttentionWords => State.AttentionCount == 1 ? "needs attention" : "need attention";
 
     // Global keyboard help (ported from the retired MainLayout — the '?' overlay + Escape).
     private DotNetObjectReference<CockpitLayout>? _dotNetRef;

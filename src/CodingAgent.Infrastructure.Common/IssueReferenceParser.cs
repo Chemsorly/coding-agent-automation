@@ -1,15 +1,17 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 
 namespace CodingAgent.Pipeline.Services;
 
 /// <summary>
 /// Extracts issue references from PR/MR title and description text.
-/// Provides four parsing modes:
+/// Provides these parsing modes:
 /// <list type="bullet">
 ///   <item><see cref="ParseClosingKeywords"/> — base closing keywords (Closes/Fixes/Resolves #N, GitLab-compatible base forms)</item>
 ///   <item><see cref="ParseAllClosingKeywords"/> — all closing keyword forms from both GitLab and GitHub (base forms + closed/fixed/resolved/close/fix/resolve + GH-N in keyword context)</item>
 ///   <item><see cref="ParseIssueReferences"/> — all GitHub patterns (closing keywords with all verb forms, GH-N, cross-repo, simple #N)</item>
 ///   <item><see cref="ParseIssueUrls"/> — full GitHub issue URLs (https://github.com/owner/repo/issues/N)</item>
+///   <item><see cref="ParseQualifiedClosingReferences"/> — closing keywords followed by a reference that names its repository (owner/repo#N or a GitHub or GitLab issue URL)</item>
 /// </list>
 /// </summary>
 public static class IssueReferenceParser
@@ -23,6 +25,17 @@ public static class IssueReferenceParser
     // GitLab closing keywords: Closes/Fixes/Resolves + #N only (base forms)
     private static readonly Regex GitLabClosingKeywordPattern = new(
         @"(?:Closes|Fixes|Resolves)\s+#(\d+)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled,
+        matchTimeout: TimeSpan.FromSeconds(2));
+
+    // A closing keyword (all verb forms) followed by a reference that names its repository:
+    // an issue URL (GitHub /issues/N, GitLab /-/issues/N or /-/work_items/N) or owner/repo#N (GitLab subgroups too).
+    private const string ClosingKeywordPrefix = @"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+";
+    private const string IssueUrlReference = @"(?<url>https?://[^\s<>()\[\]#?]+?/(?:issues|work_items)/[0-9]+)(?![\w-])";
+    private const string PathReference = @"(?<path>[\w\-\.]+(?:/[\w\-\.]+)+)#(?<number>[0-9]+)(?!\w)";
+
+    private static readonly Regex QualifiedClosingReferencePattern = new(
+        ClosingKeywordPrefix + "(?:" + IssueUrlReference + "|" + PathReference + ")",
         RegexOptions.IgnoreCase | RegexOptions.Compiled,
         matchTimeout: TimeSpan.FromSeconds(2));
 
@@ -101,6 +114,58 @@ public static class IssueReferenceParser
                 issueNumbers.Add(match.Groups[1].Value);
         }
         catch (RegexMatchTimeoutException) { /* adversarial input — return partial results */ }
+    }
+
+    /// <summary>
+    /// Returns the references after a closing keyword that name their repository, in order of appearance:
+    /// <c>owner/repo#N</c>, and issue URLs with <c>/issues/N</c>, <c>/-/issues/N</c> or <c>/-/work_items/N</c>.
+    /// A bare <c>#N</c> is not returned; <see cref="ParseAllClosingKeywords"/> reads it. A reference says nothing
+    /// about which tracker it means until <see cref="QualifiedIssueReference.PointsTo"/> compares it with one.
+    /// </summary>
+    public static IReadOnlyList<QualifiedIssueReference> ParseQualifiedClosingReferences(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return [];
+
+        var references = new List<QualifiedIssueReference>();
+        try
+        {
+            foreach (Match match in QualifiedClosingReferencePattern.Matches(text))
+            {
+                if (match.Groups["path"].Success)
+                    references.Add(new(null, match.Groups["path"].Value, match.Groups["number"].Value));
+                else if (TryParseIssueUrl(match.Groups["url"].Value, out var issue))
+                    references.Add(issue);
+            }
+        }
+        catch (RegexMatchTimeoutException) { /* adversarial input — return partial results */ }
+
+        return references;
+    }
+
+    /// <summary>
+    /// Reads an issue web URL of GitHub (<c>/owner/repo/issues/N</c>) or GitLab
+    /// (<c>/group/project/-/issues/N</c> or <c>/-/work_items/N</c>). Returns false for anything else.
+    /// </summary>
+    public static bool TryParseIssueUrl(string? url, [NotNullWhen(true)] out QualifiedIssueReference? issue)
+    {
+        issue = null;
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+            return false;
+
+        // The repository path, GitLab's "-" separator, "issues" or "work_items", and the number.
+        var segments = uri.AbsolutePath.Trim('/').Split('/');
+        if (segments.Length < 4 || segments[^2] is not ("issues" or "work_items"))
+            return false;
+
+        var number = segments[^1];
+        var pathLength = segments[^3] == "-" ? segments.Length - 3 : segments.Length - 2;
+        if (pathLength < 2 || !number.All(char.IsAsciiDigit))
+            return false;
+
+        issue = new QualifiedIssueReference(uri.Authority, string.Join('/', segments[..pathLength]), number);
+        return true;
     }
 
     /// <summary>
