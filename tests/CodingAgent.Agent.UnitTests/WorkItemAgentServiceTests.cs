@@ -494,93 +494,6 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
             Times.Never);
     }
 
-    // ── ForceFlush Return Value Handling ─────────────────────────────────
-
-    // TODO: Add a complementary negative-case test that verifies the flush-timeout Warning is
-    // NOT emitted when MeterProvider.ForceFlush() returns true (the success path). Without this,
-    // a regression that inverts the condition (e.g. "if (metricsFlushed)" instead of
-    // "if (!metricsFlushed)") would go undetected — the existing test only asserts
-    // Times.AtLeastOnce under the failure condition and never asserts Times.Never under success.
-
-    /// <summary>
-    /// Behavioural test: WorkItemAgentService must log a Warning when MeterProvider.ForceFlush()
-    /// returns false (i.e., the flush timed out or failed).
-    ///
-    /// The test injects a real MeterProvider whose underlying reader always returns false from
-    /// OnCollect, which causes ForceFlush to return false. It then runs a complete work-item
-    /// lifecycle (terminal 410-Gone assignment so the lifecycle exits immediately) and asserts
-    /// that a Warning log was emitted. This exercises the actual runtime code path rather than
-    /// scanning source text.
-    /// </summary>
-    [Fact]
-    public async Task WorkItemAgentService_LogsWarning_WhenMeterProviderForceFlushTimesOut()
-    {
-        // Arrange: terminal assignment (410 Gone) → lifecycle exits immediately, so the
-        // finally block (which calls ForceFlush) runs quickly in the test.
-        // TODO: handler and httpClient are IDisposable but are created without 'using'. Add
-        // 'using var' to both declarations for consistency with the disposal pattern used in
-        // surrounding tests and to prevent resource leaks if the test scaffolding changes.
-        var handler = new FakeHandler(System.Net.HttpStatusCode.Gone);
-        var httpClient = new HttpClient(handler) { BaseAddress = new Uri("http://localhost") };
-        var client = new WorkItemHttpClient(httpClient, _mockLogger.Object);
-
-        // Build a real ServiceProvider that contains a MeterProvider backed by a reader that
-        // always returns false from OnCollect. MeterProvider.ForceFlush() propagates that false
-        // back to the caller, which is the condition under test.
-        var services = new ServiceCollection();
-        services.AddOpenTelemetry().WithMetrics(m => m
-            .AddMeter(CodingAgent.Pipeline.Telemetry.PipelineTelemetry.SourceName)
-            .AddReader(new AlwaysFailMetricReader()));
-        using var serviceProvider = services.BuildServiceProvider();
-
-        var stopCalled = new TaskCompletionSource<bool>();
-        _mockLifetime.Setup(l => l.StopApplication()).Callback(() => stopCalled.TrySetResult(true));
-
-        // TODO: service is declared as plain 'var' and is not disposed deterministically. Declare with
-        // 'using var service = ...' to ensure Dispose() is called before serviceProvider is disposed.
-        // Without deterministic disposal, the background task could access the already-disposed
-        // serviceProvider after the 'using var serviceProvider' scope exits, causing ObjectDisposedException.
-        var service = new WorkItemAgentService(new WorkItemAgentServiceDependencies(
-            "wi-flush-timeout",
-            client,
-            Mock.Of<IAgentConnectionManager>(),
-            CreateMinimalWorkItemExecutor(),
-            Mock.Of<IJobCompletionReporter>(),
-            new AgentId("agent-1"),
-            _mockLifetime.Object,
-            _mockLogger.Object,
-            ServiceProvider: serviceProvider));
-
-        // Act: run the full lifecycle (terminates immediately on 410 Gone)
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await service.StartAsync(cts.Token);
-        using var hangGuardCts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-        var timeoutTask = Task.Delay(-1, hangGuardCts.Token);
-        var completed = await Task.WhenAny(stopCalled.Task, timeoutTask);
-        completed.Should().Be(stopCalled.Task, "Service should call StopApplication within timeout");
-        // TODO: StopAsync is called with CancellationToken.None. If ExecuteAsync does not exit
-        // (e.g., because AlwaysFailMetricReader.OnCollect blocks for its full timeoutMilliseconds
-        // before returning false), this call will block indefinitely and hang the CI run.
-        // Pass a bounded token (e.g., cts.Token or a fresh short-timeout token) to bound the stop call.
-        await service.StopAsync(CancellationToken.None);
-
-        // Assert: a Warning was logged because ForceFlush returned false.
-        // The warning tells operators to check OTEL_EXPORTER_OTLP_ENDPOINT and the Secret.
-        // TODO: The predicate was narrowed to "flush timed out" only (removed the || msg.Contains("OTLP")
-        // fallback) to avoid false positives from the unrelated "MeterProvider not available" and
-        // "TracerProvider not available" warning paths, which also contain "OTLP" in their text.
-        // TODO: Times.AtLeastOnce does not guard against double-emission regressions (e.g., if a
-        // retry path calls ForceFlush a second time, the Warning would be logged twice and the test
-        // would still pass). Consider Times.Once to make the test sensitive to duplicate warnings.
-        _mockLogger.Verify(l => l.Warning(
-            It.Is<string>(msg => msg.Contains("flush timed out")),
-            It.IsAny<string>()),
-            Times.AtLeastOnce,
-            "WorkItemAgentService must log a Warning when MeterProvider.ForceFlush() returns false so " +
-            "that silent flush timeouts (which cause metrics like pipeline_decomposition_duration_seconds " +
-            "to be missing from Grafana) are observable in pod logs.");
-    }
-
     /// <summary>
     /// Structural test: the two-argument <c>AddOtlpExporter</c> overload in <c>Program.cs</c>
     /// must set <see cref="MetricReaderTemporalityPreference.Cumulative"/> on the reader options
@@ -929,16 +842,5 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
                 Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json")
             });
         }
-    }
-
-    /// <summary>
-    /// A <see cref="MetricReader"/> whose <see cref="OnCollect"/> always returns <c>false</c>,
-    /// simulating a flush timeout. When registered as the sole reader on a <see cref="MeterProvider"/>,
-    /// <c>meterProvider.ForceFlush()</c> will return <c>false</c>, which is the condition that
-    /// must trigger a Warning log in <see cref="WorkItemAgentService"/>.
-    /// </summary>
-    private sealed class AlwaysFailMetricReader : MetricReader
-    {
-        protected override bool OnCollect(int timeoutMilliseconds) => false;
     }
 }

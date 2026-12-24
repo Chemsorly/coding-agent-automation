@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using AwesomeAssertions;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
@@ -6,14 +7,15 @@ using Microsoft.Extensions.Hosting;
 using Moq;
 using OpenTelemetry;
 using OpenTelemetry.Metrics;
+using OpenTelemetry.Trace;
 
 namespace CodingAgent.Agent.UnitTests;
 
 /// <summary>
 /// Tests for <see cref="WorkItemAgentService"/> telemetry flush paths not covered by
 /// <see cref="WorkItemAgentServiceOtelFlushTests"/>:
-/// - MeterProvider is absent → logs Warning with "MeterProvider"
-/// - MeterProvider has been disposed → ObjectDisposedException is swallowed
+/// - TracerProvider is absent → logs Warning with "TracerProvider"
+/// - The service provider has been disposed → ObjectDisposedException is swallowed
 /// </summary>
 public sealed class WorkItemAgentServicePostStatusTests
 {
@@ -51,10 +53,10 @@ public sealed class WorkItemAgentServicePostStatusTests
         await service.StopAsync(CancellationToken.None);
     }
 
-    // ── FlushTelemetry: MeterProvider absent → logs Warning ──────────────
+    // ── FlushTelemetry: TracerProvider absent → logs Warning ──────────────
 
     [Fact]
-    public async Task FlushTelemetry_NoMeterProvider_LogsWarning()
+    public async Task FlushTelemetry_NoTracerProvider_LogsWarning()
     {
         using var sp = new ServiceCollection().BuildServiceProvider();
         var service = Build("wi-no-meter", sp);
@@ -62,9 +64,9 @@ public sealed class WorkItemAgentServicePostStatusTests
         await RunAsync(service);
 
         _mockLogger.Verify(l => l.Warning(
-            It.Is<string>(m => m.Contains("MeterProvider"))),
+            It.Is<string>(m => m.Contains("TracerProvider"))),
             Times.AtLeastOnce,
-            "Absent MeterProvider must log a Warning so operators can spot missing OTel config");
+            "Absent TracerProvider must log a Warning so operators can spot missing OTel config");
     }
 
     // ── FlushTelemetry: disposed ServiceProvider → ObjectDisposedException swallowed ──
@@ -83,6 +85,64 @@ public sealed class WorkItemAgentServicePostStatusTests
         var act = async () => await RunAsync(service);
         await act.Should().NotThrowAsync(
             "ObjectDisposedException from disposed OTel providers must be swallowed, not propagated");
+    }
+
+    // ── FlushTraces: every Warning, the catch and the 2 second budget ────
+
+    [Fact]
+    public async Task FlushTelemetry_NoServiceProvider_LogsWarning()
+    {
+        using var service = Build("wi-null-sp", null);
+
+        await RunAsync(service);
+
+        _mockLogger.Verify(l => l.Warning(
+            It.Is<string>(m => m.Contains("ServiceProvider is null — cannot flush OpenTelemetry traces"))),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task FlushTelemetry_DisposedServiceProvider_LogsWarningAndStopsHost()
+    {
+        var sp = new ServiceCollection().BuildServiceProvider();
+        await sp.DisposeAsync();
+        using var service = Build("wi-disposed-sp", sp);
+
+        await RunAsync(service);
+
+        _mockLogger.Verify(l => l.Warning(
+            It.IsAny<ObjectDisposedException>(),
+            It.Is<string>(m => m.Contains("Failed to flush OpenTelemetry traces"))),
+            Times.Once);
+        _mockLifetime.Verify(l => l.StopApplication(), Times.Once,
+            "a failed flush must not keep the pod from setting its exit code and stopping the host");
+    }
+
+    [Fact]
+    public async Task FlushTelemetry_TraceFlushDoesNotFinish_AllowsTwoSecondsAndNamesTheWorkItem()
+    {
+        var spy = new UnfinishedFlushSpy();
+        using var tracerProvider = Sdk.CreateTracerProviderBuilder().AddProcessor(spy).Build();
+        using var sp = new ServiceCollection().AddSingleton(tracerProvider).BuildServiceProvider();
+        using var service = Build("wi-budget", sp);
+
+        await RunAsync(service);
+
+        spy.FlushTimeouts.Should().Equal(2000);
+        _mockLogger.Verify(l => l.Warning(
+            It.Is<string>(m => m.StartsWith("Trace flush did not finish")), 2000, "wi-budget"),
+            Times.Once);
+    }
+
+    private sealed class UnfinishedFlushSpy : BaseProcessor<Activity>
+    {
+        public List<int> FlushTimeouts { get; } = [];
+
+        protected override bool OnForceFlush(int timeoutMilliseconds)
+        {
+            FlushTimeouts.Add(timeoutMilliseconds);
+            return false;
+        }
     }
 
     private sealed class GoneHandler : HttpMessageHandler
