@@ -986,11 +986,177 @@ public sealed class AgentOrphanRecoveryServiceTests
         entry.ActiveJobId.Should().BeNull();
     }
 
-    private void WithWorkItemStore(string runId, WorkItemRunRecord? record)
+    private void WithWorkItemStore(string runId, WorkItemRunRecord? record, WorkItemStatus? status = WorkItemStatus.Running)
     {
         _mockFacade.SetupGet(f => f.CanVerifyWorkItems).Returns(true);
         _mockFacade.Setup(f => f.GetWorkItemRunRecordAsync(It.Is<JobId>(j => j.Value == runId), It.IsAny<CancellationToken>()))
             .ReturnsAsync(record);
+        _mockFacade.Setup(f => f.GetWorkItemStatusAsync(It.Is<JobId>(j => j.Value == runId), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(record is null ? null : status);
+    }
+
+    // ── Finished work items stay closed (a work item keeps its Job name, so its old key would still match) ──
+
+    [Theory]
+    [InlineData(WorkItemStatus.Failed)]
+    [InlineData(WorkItemStatus.Cancelled)]
+    [InlineData(WorkItemStatus.Succeeded)]
+    public async Task VerifiedClaim_OwnWorkItemThatIsFinished_ShouldNotRestoreOrActivateTheRun(WorkItemStatus finished)
+    {
+        const string agentId = "caa-4444eeee";
+        const string runId = "run-finished";
+        var entry = CreateEntry(agentId);
+        WithWorkItemStore(runId, OwnedRecord(agentId), finished);
+        _mockFacade.Setup(f => f.GetByAgentIdAsync(agentId, It.IsAny<CancellationToken>())).ReturnsAsync(entry);
+        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns((PipelineRun?)null);
+        _mockFacade.Setup(f => f.GetRunSummaryAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineRunSummary
+            {
+                RunId = runId,
+                IssueIdentifier = "org/repo#7",
+                IssueTitle = "t",
+                FinalStep = PipelineStep.Failed,
+                StartedAtOffset = DateTimeOffset.UtcNow.AddHours(-1)
+            });
+        _mockFacade.Setup(f => f.GetActiveRunsByAgent(agentId)).Returns([]);
+
+        var result = await _service.RecoverOrphanedStateAsync(CreateMessage(agentId, CreateActiveJob(runId)), agentId);
+
+        result.FirstPickupRun.Should().BeNull();
+        entry.ActiveJobId.Should().BeNull("run-scoped hub methods must stay closed for a finished work item");
+        _mockFacade.Verify(f => f.AddRun(It.IsAny<PipelineRun>()), Times.Never);
+        _mockFacade.Verify(f => f.TransitionStatus(agentId, AgentStatus.Busy), Times.Never);
+    }
+
+    [Fact]
+    public async Task VerifiedClaim_OwnWorkItemThatIsFinished_ShouldNotLinkTheStaleInMemoryRun()
+    {
+        const string agentId = "caa-5555ffff";
+        const string runId = "run-finished-in-memory";
+        var entry = CreateEntry(agentId);
+        WithWorkItemStore(runId, OwnedRecord(agentId), WorkItemStatus.Cancelled);
+        _mockFacade.Setup(f => f.GetByAgentIdAsync(agentId, It.IsAny<CancellationToken>())).ReturnsAsync(entry);
+        _mockFacade.Setup(f => f.GetRun(It.Is<JobId>(j => j.Value == runId))).Returns(new PipelineRun
+        {
+            RunId = runId,
+            IssueIdentifier = "org/repo#7",
+            IssueTitle = "t",
+            IssueProviderConfigId = "ip-db",
+            RepoProviderConfigId = "rp-db",
+            AgentId = agentId
+        });
+        _mockFacade.Setup(f => f.GetActiveRunsByAgent(agentId)).Returns([]);
+
+        await _service.RecoverOrphanedStateAsync(CreateMessage(agentId, CreateActiveJob(runId)), agentId);
+
+        entry.ActiveJobId.Should().BeNull();
+        _mockFacade.Verify(f => f.TransitionStatus(agentId, AgentStatus.Busy), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(WorkItemStatus.Pending)]
+    [InlineData(WorkItemStatus.Dispatched)]
+    [InlineData(WorkItemStatus.Running)]
+    public async Task VerifiedClaim_OwnWorkItemThatIsLive_ShouldRestoreTheRun(WorkItemStatus live)
+    {
+        const string agentId = "caa-6666aaaa";
+        const string runId = "run-live";
+        var entry = CreateEntry(agentId);
+        WithWorkItemStore(runId, OwnedRecord(agentId), live);
+        _mockFacade.Setup(f => f.GetByAgentIdAsync(agentId, It.IsAny<CancellationToken>())).ReturnsAsync(entry);
+        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns((PipelineRun?)null);
+        _mockFacade.Setup(f => f.GetRunSummaryAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PipelineRunSummary?)null);
+        _mockFacade.Setup(f => f.GetActiveRunsByAgent(agentId)).Returns([]);
+
+        await _service.RecoverOrphanedStateAsync(CreateMessage(agentId, CreateActiveJob(runId)), agentId);
+
+        entry.ActiveJobId.Should().Be(runId);
+        _mockFacade.Verify(f => f.AddRun(It.Is<PipelineRun>(r => r.RunId == runId)), Times.Once);
+    }
+
+    [Fact]
+    public async Task VerifiedClaim_WorkItemStatusUnreadable_FailsRegistrationWithARetryableError()
+    {
+        const string agentId = "caa-7777bbbb";
+        const string runId = "run-status-down";
+        var entry = CreateEntry(agentId);
+        WithWorkItemStore(runId, OwnedRecord(agentId));
+        _mockFacade.Setup(f => f.GetWorkItemStatusAsync(It.IsAny<JobId>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("connection refused"));
+        _mockFacade.Setup(f => f.GetByAgentIdAsync(agentId, It.IsAny<CancellationToken>())).ReturnsAsync(entry);
+
+        var act = () => _service.RecoverOrphanedStateAsync(CreateMessage(agentId, CreateActiveJob(runId)), agentId);
+
+        (await act.Should().ThrowAsync<Microsoft.AspNetCore.SignalR.HubException>())
+            .Which.Message.Should().StartWith("Failed to ");
+        entry.ActiveJobId.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(WorkItemStatus.Failed)]
+    [InlineData(WorkItemStatus.Cancelled)]
+    public async Task VerifiedOrphanDetection_OwnWorkItemThatIsFinished_ShouldNotBeRestored(WorkItemStatus finished)
+    {
+        const string agentId = "caa-8888cccc";
+        const string runId = "run-orphan-finished";
+        var trackedRun = new PipelineRun
+        {
+            RunId = runId,
+            IssueIdentifier = "org/repo#42",
+            IssueTitle = "Test",
+            IssueProviderConfigId = "ip-1",
+            RepoProviderConfigId = "rp-1",
+            AgentId = agentId
+        };
+        var entry = CreateEntry(agentId);
+        WithWorkItemStore(runId, OwnedRecord(agentId), finished);
+        _mockFacade.Setup(f => f.GetByAgentIdAsync(agentId, It.IsAny<CancellationToken>())).ReturnsAsync(entry);
+        _mockFacade.Setup(f => f.GetActiveRunsByAgent(agentId)).Returns([trackedRun]);
+        _mockFacade.Setup(f => f.GetRunSummaryAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PipelineRunSummary?)null);
+
+        await _service.RecoverOrphanedStateAsync(CreateMessage(agentId, activeJob: null), agentId);
+
+        entry.ActiveJobId.Should().BeNull();
+        entry.OrphanRestoredAt.Should().BeNull();
+        _mockFacade.Verify(f => f.TransitionStatus(agentId, AgentStatus.Busy), Times.Never);
+    }
+
+    [Fact]
+    public async Task VerifiedCrashRecovery_RegistryKeepsAFinishedJob_ShouldClearItInsteadOfRestoringTheRun()
+    {
+        const string agentId = "caa-9999dddd";
+        const string runId = "00000000-0000-0000-0000-0000000000d1";
+        var entry = CreateEntry(agentId);
+        entry.ActiveJobId = runId;
+        WithWorkItemStore(runId, OwnedRecord(agentId), WorkItemStatus.Cancelled);
+        _mockFacade.Setup(f => f.GetByAgentIdAsync(agentId, It.IsAny<CancellationToken>())).ReturnsAsync(entry);
+        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns((PipelineRun?)null);
+
+        await _service.RecoverOrphanedStateAsync(CreateMessage(agentId, activeJob: null), agentId);
+
+        entry.ActiveJobId.Should().BeNull("a finished work item must not keep run-scoped hub methods open");
+        _mockFacade.Verify(f => f.AddRun(It.IsAny<PipelineRun>()), Times.Never);
+        _mockFacade.Verify(f => f.UpdateAgentFieldAsync(agentId, CodingAgent.Contracts.AgentFieldNames.ActiveJobId, null), Times.Once);
+        _mockFacade.Verify(f => f.TransitionStatus(agentId, AgentStatus.Idle), Times.Once);
+    }
+
+    [Fact]
+    public async Task VerifiedCrashRecovery_RegistryKeepsALiveJob_ShouldRestoreTheRunAsBefore()
+    {
+        const string agentId = "caa-aaaa1111";
+        const string runId = "00000000-0000-0000-0000-0000000000d2";
+        var entry = CreateEntry(agentId);
+        entry.ActiveJobId = runId;
+        WithWorkItemStore(runId, OwnedRecord(agentId), WorkItemStatus.Running);
+        _mockFacade.Setup(f => f.GetByAgentIdAsync(agentId, It.IsAny<CancellationToken>())).ReturnsAsync(entry);
+        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns((PipelineRun?)null);
+
+        await _service.RecoverOrphanedStateAsync(CreateMessage(agentId, activeJob: null), agentId);
+
+        entry.ActiveJobId.Should().Be(runId);
+        _mockFacade.Verify(f => f.AddRun(It.Is<PipelineRun>(r => r.RunId == runId)), Times.Once);
     }
 
     private static WorkItemRunRecord OwnedRecord(string k8sJobName, WorkItemTaskType taskType = WorkItemTaskType.Implementation) => new()

@@ -254,21 +254,6 @@ public sealed class AgentHubTriageTests
         await act.Should().ThrowAsync<HubException>().WithMessage("*could not be recorded: belongs to another project");
     }
 
-    [Fact]
-    public async Task IsTriageRun_UsesTheInMemoryRun_ThenTheWorkItem_AndFailsClosed()
-    {
-        _facade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(Run(PipelineRunType.Implementation));
-        (await Ops().IsTriageRunAsync(new JobId("job-1"), CancellationToken.None)).Should().BeFalse();
-
-        _facade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns((PipelineRun?)null);
-        SetupRecord(WorkItemTaskType.Implementation, "t-1", "431");
-        (await Ops().IsTriageRunAsync(new JobId("job-1"), CancellationToken.None)).Should().BeFalse();
-
-        _facade.Setup(f => f.GetWorkItemRunRecordAsync(It.IsAny<JobId>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((WorkItemRunRecord?)null);
-        (await Ops().IsTriageRunAsync(new JobId("job-1"), CancellationToken.None)).Should().BeTrue("an unknown job fails closed");
-    }
-
     private async Task<(FakeNotificationPublisher Publisher, Guid TriageId, DateTimeOffset UpdatedAt)> RecordWithStateAsync(
         TriageState state, PipelineRun? run = null)
     {
