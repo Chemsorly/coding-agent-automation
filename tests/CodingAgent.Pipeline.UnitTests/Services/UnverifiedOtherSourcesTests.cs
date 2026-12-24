@@ -468,13 +468,13 @@ public sealed class UnverifiedOtherSourcesTests : IDisposable
 
     private static IssueSummary Summary(
         string title, string? description, bool verified, string identifier = "7", IReadOnlyList<string>? labels = null) => new()
-    {
-        Identifier = identifier,
-        Title = title,
-        Description = description,
-        Labels = labels ?? [],
-        IsAuthorVerified = verified
-    };
+        {
+            Identifier = identifier,
+            Title = title,
+            Description = description,
+            Labels = labels ?? [],
+            IsAuthorVerified = verified
+        };
 
     private static LinkedIssueContext Linked(string title, string description, bool verified) => new()
     {
@@ -582,24 +582,24 @@ public sealed class UnverifiedOtherSourcesTests : IDisposable
 
     private PipelineStepContext StepContext(
         PipelineRun run, IAgentIssueOperations issueOps, DecompositionProjectContext? project = null) => new()
-    {
-        Run = run,
-        Config = new PipelineConfiguration { WorkspaceBaseDirectory = _workspace, MaxOpenIssuesForContext = 50 },
-        RepoProvider = Mock.Of<IRepositoryProvider>(),
-        AgentProvider = Mock.Of<IAgentProvider>(),
-        BrainProvider = null,
-        PipelineProvider = null,
-        Cts = null,
-        ConfigStore = Mock.Of<IConfigurationStore>(),
-        Callbacks = Mock.Of<IPipelineCallbacks>(),
-        IssueOps = issueOps,
-        AgentExecution = Mock.Of<IAgentPhaseExecutor>(),
-        QualityGates = Mock.Of<IQualityGateExecutor>(),
-        BrainSync = null,
-        PrOrchestrator = new PullRequestOrchestrator(Serilog.Log.Logger),
-        Logger = Serilog.Log.Logger,
-        ProjectContext = project
-    };
+        {
+            Run = run,
+            Config = new PipelineConfiguration { WorkspaceBaseDirectory = _workspace, MaxOpenIssuesForContext = 50 },
+            RepoProvider = Mock.Of<IRepositoryProvider>(),
+            AgentProvider = Mock.Of<IAgentProvider>(),
+            BrainProvider = null,
+            PipelineProvider = null,
+            Cts = null,
+            ConfigStore = Mock.Of<IConfigurationStore>(),
+            Callbacks = Mock.Of<IPipelineCallbacks>(),
+            IssueOps = issueOps,
+            AgentExecution = Mock.Of<IAgentPhaseExecutor>(),
+            QualityGates = Mock.Of<IQualityGateExecutor>(),
+            BrainSync = null,
+            PrOrchestrator = new PullRequestOrchestrator(Serilog.Log.Logger),
+            Logger = Serilog.Log.Logger,
+            ProjectContext = project
+        };
 
     /// <summary>Runs <see cref="WriteTriageContextStep"/> with one tracker that lists <paramref name="issue"/>, and returns its file.</summary>
     private async Task<string> WriteOpenIssueFileAsync(IssueSummary issue, bool closed = false)
