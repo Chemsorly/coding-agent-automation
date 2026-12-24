@@ -167,9 +167,13 @@ internal sealed class DispatchLifecycleService : IDisposable
         }
 
         // Create K8s Job via JobSpecBuilder, together with its agent key Secret
-        var (jobCreated, jobUid) = await CreateK8sJobAsync(db, new K8sJobCreationContext(item, workItem, template, jobName, claimedPvc, availablePvcs, projectSecrets, logPrefix), ct);
-        if (!jobCreated)
+        var (jobReady, jobUid, mountedPvc) = await CreateK8sJobAsync(db, new K8sJobCreationContext(item, workItem, template, jobName, claimedPvc, availablePvcs, projectSecrets, logPrefix), ct);
+        if (!jobReady)
             return;
+
+        // The Job of an earlier attempt can mount another volume than the one selected here. The selected one
+        // is then back in the pool already, so this attempt holds no volume any more.
+        var heldPvc = mountedPvc == claimedPvc ? claimedPvc : null;
 
         // The Job exists from here on and runs whether or not the caller still waits. Finish the
         // dispatch without the caller's token: a cancellation now would leave the WorkItem Pending
@@ -181,7 +185,7 @@ internal sealed class DispatchLifecycleService : IDisposable
 
         // Update to Dispatched — clear change tracker first to get fresh state
         // (avoids stale entity if another service modified the item during K8s API call)
-        var (shouldContinue, reloadedWorkItem) = await HandleOrphanedJobIfRaceDetectedAsync(ctx, jobName, claimedPvc, afterJobCt);
+        var (shouldContinue, reloadedWorkItem) = await HandleOrphanedJobIfRaceDetectedAsync(ctx, jobName, heldPvc, afterJobCt);
         if (!shouldContinue)
             return;
 
@@ -192,7 +196,7 @@ internal sealed class DispatchLifecycleService : IDisposable
         // atomically with Status=Dispatched. Must target this reloaded reference — the
         // earlier workItem reference was detached when HandleOrphanedJobIfRaceDetectedAsync
         // called db.ChangeTracker.Clear() before re-fetching from the DB.
-        workItem.ClaimedPvcName = claimedPvc;
+        workItem.ClaimedPvcName = mountedPvc;
         // Spec 056 DD7: a dispatched item is held no more; cleared in the same save as Dispatched.
         WorkItemHolds.Clear(workItem);
 
@@ -341,14 +345,19 @@ internal sealed class DispatchLifecycleService : IDisposable
 
     /// <summary>
     /// Creates a K8s Job via JobSpecBuilder, then the Job's agent key Secret
-    /// (<see cref="AgentJobKeySecret"/>). A 409 Conflict on the Job is treated as success
-    /// (idempotent). Any failure — a missing master key, a Job that cannot be created, or a key
-    /// Secret that cannot be created — releases the PVC, fails the WorkItem and returns false; a Job
-    /// whose key Secret could not be created is deleted, because its pod could never authenticate.
-    /// On success also returns the Job's UID (null when it could not be read), so the caller can
-    /// make the Job own the project-secrets Secret without reading the Job again.
+    /// (<see cref="AgentJobKeySecret"/>). A 409 Conflict means the Job name is taken: the existing Job
+    /// is reused only when it is this WorkItem's (<see cref="ReadExistingJobOfWorkItemAsync"/>).
+    /// Any failure releases the PVC and returns not ready. A missing master key, a Job that cannot be
+    /// created, a name taken by another Job, and a key Secret that cannot be created for a Job created here
+    /// also fail the WorkItem; that Job is deleted, because its pod could never authenticate.
+    /// The Job of an earlier attempt is never deleted here. When the existing Job cannot be read, or an
+    /// earlier attempt's Job cannot be given its key Secret, the WorkItem stays Pending, so that a later
+    /// attempt can finish it.
+    /// When ready, also returns the Job's UID (null when it could not be read), so the caller can
+    /// make the Job own the project-secrets Secret without reading the Job again, and the PVC the
+    /// Job mounts, which for an earlier attempt's Job need not be the one selected for this attempt.
     /// </summary>
-    private async Task<(bool Created, string? JobUid)> CreateK8sJobAsync(
+    private async Task<(bool Ready, string? JobUid, string? MountedPvc)> CreateK8sJobAsync(
         PipelineDbContext db,
         K8sJobCreationContext ctx,
         CancellationToken ct)
@@ -361,9 +370,10 @@ internal sealed class DispatchLifecycleService : IDisposable
             _log.Error("DispatchLifecycleService: AGENT_API_KEY is not configured — cannot issue an agent key for Job {JobName} ({LogPrefix}WorkItem {WorkItemId})",
                 ctx.JobName, ctx.LogPrefix, ctx.Item.Id);
             await HandleJobCreationFailureAsync(db, ctx, "AGENT_API_KEY is not configured on the API, so no agent key can be issued", ct);
-            return (false, null);
+            return (false, null, null);
         }
 
+        V1Job? existingJob = null; // set when an earlier attempt already created this WorkItem's Job
         try
         {
             var buildCtx = new JobSpecBuilder.BuildContext
@@ -387,15 +397,19 @@ internal sealed class DispatchLifecycleService : IDisposable
         }
         catch (HttpOperationException httpEx) when (httpEx.Response.StatusCode == System.Net.HttpStatusCode.Conflict)
         {
-            // 409 Conflict = Job already exists = success (idempotent)
-            _log.Information(httpEx, "DispatchLifecycleService: K8s Job {JobName} already exists (409 Conflict), treating as success", ctx.JobName);
+            _log.Information(httpEx, "DispatchLifecycleService: K8s Job {JobName} already exists (409 Conflict), reading it", ctx.JobName);
+            existingJob = await ReadExistingJobOfWorkItemAsync(db, ctx, ct);
+            if (existingJob is null)
+                return (false, null, null);
         }
         catch (Exception ex)
         {
             _log.Error(ex, "DispatchLifecycleService: failed to create K8s Job {JobName} for {LogPrefix}WorkItem {WorkItemId}", ctx.JobName, ctx.LogPrefix, ctx.Item.Id);
             await HandleJobCreationFailureAsync(db, ctx, $"K8s Job creation failed: {ex.Message}", ct);
-            return (false, null);
+            return (false, null, null);
         }
+
+        var mountedPvc = ResolveMountedPvc(ctx, existingJob);
 
         // The key Secret is created after the Job so that the Job owns it and Kubernetes deletes it
         // with the Job. A pod that starts before the Secret exists waits in CreateContainerConfigError
@@ -403,7 +417,7 @@ internal sealed class DispatchLifecycleService : IDisposable
         string? jobUid = null;
         try
         {
-            jobUid = await GetJobUidAsync(ctx.JobName, ct);
+            jobUid = existingJob is null ? await GetJobUidAsync(ctx.JobName, ct) : existingJob.Metadata.Uid;
             if (string.IsNullOrEmpty(jobUid))
                 _log.Warning("DispatchLifecycleService: creating agent key Secret for Job {JobName} without OwnerReference — secret will not be auto-GC'd",
                     ctx.JobName);
@@ -412,12 +426,20 @@ internal sealed class DispatchLifecycleService : IDisposable
         }
         catch when (ct.IsCancellationRequested)
         {
-            // Cancelled between the Job and its key Secret: the Job's pod could never authenticate,
-            // so remove it (not with ct, which is already cancelled) and let the cancellation propagate.
-            await KubernetesJobDeleteHelper.TryDeleteJobAsync(
-                _kubeClient, ctx.JobName, _options.Namespace, _log,
-                "DispatchLifecycleService: agent key Secret failure rollback", CancellationToken.None);
+            // Cancelled between the Job and its key Secret: the pod of a Job created here could never
+            // authenticate, so remove it and let the cancellation propagate. An earlier attempt's Job stays.
+            if (existingJob is null)
+                await DeleteJobWithoutKeyAsync(ctx.JobName);
             throw;
+        }
+        catch (Exception ex) when (existingJob is not null)
+        {
+            _log.Error(ex, "DispatchLifecycleService: failed to create the agent key Secret for Job {JobName} of an earlier attempt — keeping the Job, {LogPrefix}WorkItem {WorkItemId} stays Pending",
+                ctx.JobName, ctx.LogPrefix, ctx.Item.Id);
+            // A selected volume that the Job does not mount is back in the pool already.
+            if (mountedPvc == ctx.ClaimedPvc)
+                ReleaseClaimedPvc(ctx.ClaimedPvc, ctx.AvailablePvcs);
+            return (false, null, null);
         }
         catch (Exception ex)
         {
@@ -425,19 +447,81 @@ internal sealed class DispatchLifecycleService : IDisposable
             // without ct being cancelled.
             _log.Error(ex, "DispatchLifecycleService: failed to create the agent key Secret for Job {JobName} ({LogPrefix}WorkItem {WorkItemId}) — deleting the Job",
                 ctx.JobName, ctx.LogPrefix, ctx.Item.Id);
-            await KubernetesJobDeleteHelper.TryDeleteJobAsync(
-                _kubeClient, ctx.JobName, _options.Namespace, _log,
-                "DispatchLifecycleService: agent key Secret failure rollback", CancellationToken.None);
+            await DeleteJobWithoutKeyAsync(ctx.JobName);
             await HandleJobCreationFailureAsync(db, ctx, $"Agent key Secret creation failed: {ex.Message}", ct);
-            return (false, null);
+            return (false, null, null);
         }
 
-        return (true, jobUid);
+        return (true, jobUid, mountedPvc);
     }
 
     /// <summary>
-    /// Releases the claimed PVC and fails the WorkItem after the Job or its agent key Secret
-    /// could not be created.
+    /// Reads the Job that took this WorkItem's Job name, so that the dispatch of an earlier attempt can be
+    /// finished. Returns it only when its <see cref="AgentJobSnapshot.WorkItemIdLabel"/> names this WorkItem.
+    /// Otherwise returns null, releases the PVC and leaves the Job alone: a Job of another WorkItem, or without
+    /// the label, fails the WorkItem; a Job that cannot be read leaves it Pending.
+    /// </summary>
+    private async Task<V1Job?> ReadExistingJobOfWorkItemAsync(
+        PipelineDbContext db, K8sJobCreationContext ctx, CancellationToken ct)
+    {
+        V1Job? job = null;
+        Exception? readFailure = null;
+        try
+        {
+            job = await _kubeClient.ReadJobAsync(ctx.JobName, _options.Namespace, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // Includes a Kubernetes client timeout, as for the key Secret.
+            readFailure = ex;
+        }
+
+        if (job is null)
+        {
+            _log.Warning(readFailure, "DispatchLifecycleService: existing K8s Job {JobName} could not be read — {LogPrefix}WorkItem {WorkItemId} stays Pending",
+                ctx.JobName, ctx.LogPrefix, ctx.Item.Id);
+            ReleaseClaimedPvc(ctx.ClaimedPvc, ctx.AvailablePvcs);
+            return null;
+        }
+
+        string? owner = null;
+        job.Metadata?.Labels?.TryGetValue(AgentJobSnapshot.WorkItemIdLabel, out owner);
+        if (owner != ctx.Item.Id.ToString())
+        {
+            await HandleJobCreationFailureAsync(db, ctx, $"K8s Job {ctx.JobName} already exists and does not belong to this work item", ct);
+            return null;
+        }
+
+        return job;
+    }
+
+    /// <summary>
+    /// The PVC the WorkItem's Job mounts: the one selected for this attempt, or, for the Job of an earlier
+    /// attempt, the one that Job was created with. A selected PVC that it does not mount goes back to the pool.
+    /// </summary>
+    private static string? ResolveMountedPvc(K8sJobCreationContext ctx, V1Job? existingJob)
+    {
+        if (existingJob is null)
+            return ctx.ClaimedPvc;
+
+        var mountedPvc = AgentJobPvcs.MountedBy(existingJob).FirstOrDefault();
+        if (mountedPvc != ctx.ClaimedPvc)
+            ReleaseClaimedPvc(ctx.ClaimedPvc, ctx.AvailablePvcs);
+        return mountedPvc;
+    }
+
+    /// <summary>
+    /// Deletes a Job created by this attempt whose pod could never authenticate. Not with the dispatch's
+    /// token, which may be cancelled already.
+    /// </summary>
+    private async Task DeleteJobWithoutKeyAsync(string jobName)
+        => await KubernetesJobDeleteHelper.TryDeleteJobAsync(
+            _kubeClient, jobName, _options.Namespace, _log,
+            "DispatchLifecycleService: agent key Secret failure rollback", CancellationToken.None);
+
+    /// <summary>
+    /// Releases the claimed PVC and fails the WorkItem when it has no Job: the Job or its agent key
+    /// Secret could not be created, or the Job name is taken by another Job.
     /// </summary>
     private async Task HandleJobCreationFailureAsync(
         PipelineDbContext db, K8sJobCreationContext ctx, string reason, CancellationToken ct)

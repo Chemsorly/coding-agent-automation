@@ -131,6 +131,24 @@ public sealed class AgentJobSnapshotTests
         snapshot.HeldPvcs.Should().BeEquivalentTo(["pvc-0", "pvc-1"]);
     }
 
+    // Unlike the held PVCs: a dispatch that reuses a Job records its volume, also when the Job has ended.
+    [Fact]
+    public void MountedBy_ShouldNameTheVolumeOfAnEndedJobToo()
+    {
+        var job = Job("dotnet.dotnet10.kiro", run: true, pvc: "pvc-0", terminal: "Complete");
+
+        AgentJobPvcs.MountedBy(job).Should().Equal("pvc-0");
+        AgentJobPvcs.MountedBy(new V1Job()).Should().BeEmpty("a Job without a pod template mounts nothing");
+    }
+
+    [Fact]
+    public void MountedBy_ShouldRejectANullJob()
+    {
+        var act = () => AgentJobPvcs.MountedBy(null!);
+
+        act.Should().Throw<ArgumentNullException>();
+    }
+
     private static V1Job FetchJob(string pvc, string? terminal = null)
     {
         var job = Job(selectorLabel: null, run: false, pvc: pvc, terminal: terminal);
