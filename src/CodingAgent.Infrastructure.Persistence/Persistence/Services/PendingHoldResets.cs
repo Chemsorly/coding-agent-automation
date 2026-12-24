@@ -23,9 +23,8 @@ public static class PendingHoldResets
 
     /// <summary>
     /// Clears every operator hold (<see cref="HoldReasons.OperatorHolds"/>) except the <c>credential_paused</c> holds of
-    /// <paramref name="pausedCredentials"/> (still paused: clearing them would put their items back in front, where the
-    /// Scheduler skips them without holding them again, req 3.5); returns how many. An item whose fallback credential is
-    /// available loses its hold (spec 061 S10).
+    /// <paramref name="pausedCredentials"/> (still paused: clearing them would put their items back in front of work that
+    /// can run, req 3.5); returns how many. An item whose fallback credential is available loses its hold (spec 061 S10).
     /// </summary>
     public static Task<int> ClearOperatorHoldsAsync(
         PipelineDbContext db, CancellationToken ct, IReadOnlyCollection<string>? pausedCredentials = null)
@@ -86,9 +85,10 @@ public static class PendingHoldResets
     /// <summary>
     /// Empties the stored job template (<c>AgentSelector</c>) of Pending items whose route may have changed; returns how
     /// many. The Scheduler's loop skips an item while its stored job template is at its limit, so an outdated one would
-    /// keep the item waiting for a template it no longer needs. An item without one is always tried, and the dispatch
-    /// stores the right one. With <paramref name="onlyWithFallback"/> only items with a fallback credential: a pause or its
-    /// end moves no other item. An item whose Job is being created (it has a <c>K8sJobName</c>) is left alone. Throws
+    /// keep the item waiting for a template it no longer needs. An item without one is always tried, whatever its stored
+    /// credential, and the dispatch stores the right one. The stored credentials stay: queries in this class find held
+    /// items by them. With <paramref name="onlyWithFallback"/> only items with a fallback credential: a pause or its end
+    /// moves no other item. An item whose Job is being created (it has a <c>K8sJobName</c>) is left alone. Throws
     /// <see cref="DbUpdateConcurrencyException"/> when other writers win every attempt.
     /// </summary>
     public static async Task<int> ResetJobTemplatesAsync(PipelineDbContext db, bool onlyWithFallback, CancellationToken ct)
