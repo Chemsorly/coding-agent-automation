@@ -77,6 +77,12 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
         _failureRecorder = deps.ProviderFailureRecorder;
     }
 
+    /// <summary>The factory for the job's own providers.</summary>
+    internal AgentProviderFactory CreateProviderFactory(
+        JobAssignmentMessage job, PipelineConfiguration config, OrchestratorProxy issueOps) =>
+        new(_orchestrator, _httpClientFactory, config, issueOps, _failureRecorder,
+            inRunFallback: InRunFallbackSetup.For(job), mcpServers: job.McpServers);
+
     /// <summary>
     /// Executes the full pipeline for the given job assignment.
     /// Reports all progress to the orchestrator via the hub connection.
@@ -150,10 +156,7 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
         // When a ProviderFactoryOverride is injected (test seam), use it instead of constructing
         // a real AgentProviderFactory. This allows fake repository / agent providers to be
         // substituted without modifying the rest of the execution path.
-        var providerFactory = _providerFactoryOverride
-            ?? (IProviderFactory)new AgentProviderFactory(
-                _orchestrator, _httpClientFactory, config, issueOps, _failureRecorder,
-                inRunFallback: InRunFallbackSetup.For(job));
+        var providerFactory = _providerFactoryOverride ?? CreateProviderFactory(job, config, issueOps);
 
         // The project repositories a project epic clones next to its own use the token vended into
         // their own config: the proxy's token refresh covers only this job's primary repository.

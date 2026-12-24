@@ -111,6 +111,12 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider, ISwitchableA
     /// <summary>Test-only: overrides <see cref="McpConfigPath"/> to avoid reading the real config directory.</summary>
     internal string? McpConfigPathOverride { get; set; }
 
+    /// <summary>
+    /// The credentials of the MCP servers in the config (<see cref="TriageSecretMasking.McpSecrets"/>). The logged error
+    /// text of a failed MCP call is masked with them and with the request's environment secrets.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> McpSecrets { get; init; } = new Dictionary<string, string>();
+
     /// <inheritdoc />
     public bool SupportsParallelExecution => true;
 
@@ -1007,7 +1013,8 @@ public sealed partial class OpenCodeAgentProvider : IAgentProvider, ISwitchableA
         // so server.Length + 1 < key.Length is guaranteed. Guard defensively against a future
         // ToolKey variant that might return a slash-free string.
         var tool = server.Length + 1 < key.Length ? key[(server.Length + 1)..] : key;
-        McpCallLog.Failed(_logger, server, tool, category, error, request.EnvironmentVariables);
+        McpCallLog.Failed(_logger, server, tool, category, error,
+            TriageSecretMasking.RunSecrets(McpSecrets, request.EnvironmentVariables));
         return category switch
         {
             McpFailureCategory.Auth => new McpCallCounts { FailedAuth = 1 },
