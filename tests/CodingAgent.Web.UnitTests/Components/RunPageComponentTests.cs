@@ -2313,11 +2313,6 @@ public class RunPageComponentTests : BunitContext
         detailLabels.Should().NotContain("Cache tokens");
     }
 
-    // NOTE [WARNING]: The only new test calls the static ApplyQualityGateResult helper directly, so it
-    // does not exercise the actual bug fix in RunPage.razor: deleting the HubConnection.On<string,
-    // QualityGateReport> registration (line 781), the OnQualityGateResult handler wiring, or the
-    // _qualityGateSub disposal (line 1216) would leave the entire test suite green while live gate
-    // results once again stop arriving.
     [Fact]
     public void ApplyQualityGateResult_SetsLatestReportAndAppendsHistory()
     {
@@ -2346,10 +2341,11 @@ public class RunPageComponentTests : BunitContext
 }
 
 /// <summary>
-/// Tests that RunPage re-joins its run group after a hub reconnect and that
-/// the reconnect handler is removed on dispose.
+/// Tests of the live view of RunPage: it re-joins its run group after a hub reconnect, removes the
+/// reconnect handler on dispose, and applies the hub's messages of the open run only.
 /// Issue #3551: hub group membership is lost on reconnect; IUiHubConnection.Reconnected
 /// must be used to re-invoke SubscribeToRun so output lines keep arriving.
+/// Issue #5054: the handlers of the live updates.
 /// </summary>
 public class RunPageReconnectTests : BunitContext
 {
@@ -2385,12 +2381,19 @@ public class RunPageReconnectTests : BunitContext
         return mockHub;
     }
 
-    private void RegisterServices(PipelineRunSummary summary, Mock<IUiHubConnection> mockHub)
+    /// <param name="runs">A run client the caller has set up; by default every read answers with the summary.</param>
+    private void RegisterServices(
+        PipelineRunSummary summary,
+        Mock<IUiHubConnection> mockHub,
+        Mock<CodingAgent.Web.Ui.IUiRunClient>? runs = null)
     {
-        var mockRunHistory = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
-        mockRunHistory
-            .Setup(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CodingAgent.Contracts.Ui.UiRunDetail(summary, new CodingAgent.Contracts.Ui.UiRunAgent(null, null, null)));
+        var mockRunHistory = runs ?? new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        if (runs is null)
+        {
+            mockRunHistory
+                .Setup(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new CodingAgent.Contracts.Ui.UiRunDetail(summary, new CodingAgent.Contracts.Ui.UiRunAgent(null, null, null)));
+        }
 
         var mockConfigClient = new Mock<IPipelineApiConfigClient>();
         mockConfigClient
@@ -2661,7 +2664,354 @@ public class RunPageReconnectTests : BunitContext
             "SubscribeToRun must not be called after the component is disposed");
     }
 
+    // ── Issue #5054: live updates through the hub handlers ────────────────
+    // A handler updates the page before the awaited InvokeAsync returns, so the assertions follow directly:
+    // waiting would let the 1-second timer re-render the page and hide a handler that renders nothing.
+
+    [Fact]
+    public async Task StepMessage_ChangesTheCurrentStep_AndAnEarlierStepKeepsTheHighWaterMark()
+    {
+        var summary = MakeActiveSummary(Guid.NewGuid().ToString()); // at AnalyzingCode
+        var (cut, hub) = RenderLiveRun(summary);
+
+        await cut.InvokeAsync(() => hub.Step!(Guid.NewGuid().ToString(), PipelineStep.RunningQualityGates, DateTimeOffset.UtcNow));
+
+        SidebarModel(cut).CurrentStep.Should().Be(PipelineStep.AnalyzingCode);
+        SidebarModel(cut).HighWaterMark.Should().Be(PipelineStep.AnalyzingCode);
+        HeaderStep(cut).Should().Be("at Analyzing Code");
+
+        await cut.InvokeAsync(() => hub.Step!(summary.RunId, PipelineStep.GeneratingCode, DateTimeOffset.UtcNow));
+
+        SidebarModel(cut).CurrentStep.Should().Be(PipelineStep.GeneratingCode);
+        SidebarModel(cut).HighWaterMark.Should().Be(PipelineStep.GeneratingCode);
+        HeaderStep(cut).Should().Be("at Generating Code");
+        cut.Find("#step-GeneratingCode").ClassList.Should().Contain("step-card-active");
+
+        // Environment setup runs early but has a higher enum value than code generation.
+        await cut.InvokeAsync(() => hub.Step!(summary.RunId, PipelineStep.RunningEnvironmentSetup, DateTimeOffset.UtcNow));
+
+        SidebarModel(cut).CurrentStep.Should().Be(PipelineStep.RunningEnvironmentSetup);
+        SidebarModel(cut).HighWaterMark.Should().Be(PipelineStep.GeneratingCode);
+        HeaderStep(cut).Should().Be("at Environment Setup");
+        cut.Find("#step-GeneratingCode").ClassList.Should().Contain("step-card-revisited");
+    }
+
+    [Fact]
+    public async Task SnapshotMessage_FillsTheModel_AndASecondOneReplacesTheHistories()
+    {
+        var summary = MakeActiveSummary(Guid.NewGuid().ToString());
+        var (cut, hub) = RenderLiveRun(summary);
+        var snapshot = MakeSnapshot(
+            [new ChatEntry { Role = ChatRole.User, Content = "first" }, new ChatEntry { Role = ChatRole.Agent, Content = "second" }],
+            [MakeReport(passed: false), MakeReport(passed: true)]);
+
+        await cut.InvokeAsync(() => hub.Snapshot!(Guid.NewGuid().ToString(), snapshot));
+
+        var model = SidebarModel(cut);
+        model.CurrentStep.Should().Be(PipelineStep.AnalyzingCode);
+        model.HighWaterMark.Should().Be(PipelineStep.AnalyzingCode);
+        model.BranchName.Should().BeNull();
+        model.PullRequestUrl.Should().BeNull();
+        model.CodeReviewCriticalCount.Should().Be(0);
+        model.ChatHistory.Should().BeEmpty();
+        model.QualityGateHistory.Should().BeEmpty();
+        HeaderStep(cut).Should().Be("at Analyzing Code");
+
+        await cut.InvokeAsync(() => hub.Snapshot!(summary.RunId, snapshot));
+
+        model = SidebarModel(cut);
+        model.Should().BeEquivalentTo(new
+        {
+            snapshot.CurrentStep,
+            snapshot.HighWaterMark,
+            snapshot.RetryCount,
+            snapshot.BranchName,
+            snapshot.BaselineHealthPassed,
+            snapshot.BrainContextLoaded,
+            snapshot.BrainKnowledgeFileCount,
+            snapshot.IssueLabels,
+            snapshot.AnalysisSkipped,
+            snapshot.AnalysisRecommendation,
+            snapshot.FilesChangedCount,
+            snapshot.LinesAdded,
+            snapshot.LinesRemoved,
+            snapshot.CodeReviewIterationsCompleted,
+            snapshot.CodeReviewIterationInProgress,
+            snapshot.CodeReviewIterationsTotal,
+            snapshot.CodeReviewAgentsRun,
+            snapshot.CodeReviewCriticalCount,
+            snapshot.CodeReviewWarningCount,
+            snapshot.CodeReviewSuggestionCount,
+            snapshot.LatestQualityReport,
+            snapshot.PullRequestUrl,
+            snapshot.PullRequestNumber,
+            snapshot.IsDraftPr,
+            snapshot.BlacklistedFilesDetected,
+            snapshot.OpenIssuesDownloaded,
+            snapshot.BrainUpdatesPushed,
+            snapshot.BrainInboxFileUrl,
+            snapshot.BrainSkillsResult,
+            snapshot.DecompositionSubIssuesCreated,
+            snapshot.DecompositionSubIssuesAttempted,
+            snapshot.FailureReason,
+            snapshot.ModelName,
+            snapshot.RepositoryName,
+        });
+        model.ChatHistory.Should().Equal(snapshot.ChatHistory);
+        model.QualityGateHistory.Should().Equal(snapshot.QualityGateHistory);
+        model.StartedAtOffset.Should().Be(summary.StartedAtOffset, "the snapshot has no start time");
+        HeaderStep(cut).Should().Be("at Reviewing Code");
+        cut.Find("#step-RunningQualityGates").ClassList.Should().Contain("step-card-revisited");
+
+        var second = MakeSnapshot(
+            [new ChatEntry { Role = ChatRole.System, Content = "third" }],
+            [MakeReport(passed: false)]) with { StartedAtOffset = summary.StartedAtOffset.AddHours(-1) };
+
+        await cut.InvokeAsync(() => hub.Snapshot!(summary.RunId, second));
+
+        model = SidebarModel(cut);
+        model.ChatHistory.Should().Equal(second.ChatHistory);
+        model.QualityGateHistory.Should().Equal(second.QualityGateHistory);
+        model.StartedAtOffset.Should().Be(second.StartedAtOffset);
+    }
+
+    [Fact]
+    public async Task ChatMessages_AreAddedInTheOrderTheyArrive()
+    {
+        var summary = MakeActiveSummary(Guid.NewGuid().ToString());
+        var (cut, hub) = RenderLiveRun(summary);
+
+        await cut.InvokeAsync(() => hub.Chat!(Guid.NewGuid().ToString(), ChatRole.User, "of another run"));
+
+        SidebarModel(cut).ChatHistory.Should().BeEmpty();
+
+        await cut.InvokeAsync(() => hub.Chat!(summary.RunId, ChatRole.User, "first"));
+        await cut.InvokeAsync(() => hub.Chat!(summary.RunId, ChatRole.Agent, "second"));
+        await cut.InvokeAsync(() => hub.Chat!(summary.RunId, ChatRole.System, "third"));
+
+        SidebarModel(cut).ChatHistory.Select(e => (e.Role, e.Content)).Should().Equal(
+            (ChatRole.User, "first"), (ChatRole.Agent, "second"), (ChatRole.System, "third"));
+    }
+
+    [Fact]
+    public async Task QualityGateMessages_AreAddedInTheOrderTheyArrive_AndShownAtOnce()
+    {
+        var summary = MakeActiveSummary(Guid.NewGuid().ToString());
+        var (cut, hub) = RenderLiveRun(summary);
+        var failed = MakeReport(passed: false);
+        var passed = MakeReport(passed: true);
+
+        await cut.InvokeAsync(() => hub.Gate!(Guid.NewGuid().ToString(), passed));
+
+        SidebarModel(cut).LatestQualityReport.Should().BeNull();
+        SidebarModel(cut).QualityGateHistory.Should().BeEmpty();
+
+        // The gate details are shown on the card of the quality gate step.
+        await cut.InvokeAsync(() => hub.Step!(summary.RunId, PipelineStep.RunningQualityGates, DateTimeOffset.UtcNow));
+        await cut.InvokeAsync(() => hub.Gate!(summary.RunId, failed));
+
+        cut.Find("#step-RunningQualityGates .qg-header-fail").TextContent.Should().Be("Attempt 1/4");
+
+        await cut.InvokeAsync(() => hub.Gate!(summary.RunId, passed));
+
+        cut.Find("#step-RunningQualityGates .qg-header-pass").TextContent.Should().Contain("All gates passed");
+        SidebarModel(cut).LatestQualityReport.Should().BeSameAs(passed);
+        SidebarModel(cut).QualityGateHistory.Should().Equal(failed, passed);
+    }
+
+    [Fact]
+    public async Task OutputMessages_KeepTwoThousandLines_AndDropTheOldestOne()
+    {
+        JSInterop.SetupVoid("followLogTail", _ => true).SetVoidResult();
+        var summary = MakeActiveSummary(Guid.NewGuid().ToString());
+        var (cut, hub) = RenderLiveRun(summary);
+
+        await cut.InvokeAsync(() => hub.Output!(Guid.NewGuid().ToString(), ["of another run"]));
+
+        cut.Find("[data-hub-subscribed] .cockpit-empty").TextContent.Should().Be("Waiting for output…");
+
+        var lines = Enumerable.Range(1, 2000).Select(i => $"line-{i:D4}").ToList();
+        await cut.InvokeAsync(() => hub.Output!(summary.RunId, lines));
+
+        var shown = cut.Find("pre.run-live-log").TextContent.Split('\n');
+        shown.Should().HaveCount(2000);
+        shown[0].Should().Be("line-0001");
+
+        await cut.InvokeAsync(() => hub.Output!(summary.RunId, ["line-2001"]));
+
+        shown = cut.Find("pre.run-live-log").TextContent.Split('\n');
+        shown.Should().HaveCount(2000);
+        shown[0].Should().Be("line-0002");
+        shown[^1].Should().Be("line-2001");
+
+        // A batch on the full buffer drops as many lines as it adds, not just one.
+        await cut.InvokeAsync(() => hub.Output!(summary.RunId, ["line-2002", "line-2003", "line-2004"]));
+
+        shown = cut.Find("pre.run-live-log").TextContent.Split('\n');
+        shown.Should().HaveCount(2000);
+        shown[0].Should().Be("line-0005");
+        shown[^1].Should().Be("line-2004");
+    }
+
+    [Fact]
+    public async Task CompletionMessage_OfAnotherRun_KeepsTheLiveView()
+    {
+        var summary = MakeActiveSummary(Guid.NewGuid().ToString());
+        var finished = new PipelineRunSummary
+        {
+            RunId = summary.RunId,
+            IssueIdentifier = summary.IssueIdentifier,
+            IssueTitle = summary.IssueTitle,
+            FinalStep = PipelineStep.Completed,
+            StartedAtOffset = summary.StartedAtOffset,
+            CompletedAtOffset = DateTimeOffset.UtcNow,
+        };
+        var agent = new CodingAgent.Contracts.Ui.UiRunAgent(null, null, null);
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        runs.SetupSequence(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new CodingAgent.Contracts.Ui.UiRunDetail(summary, agent))
+            .ReturnsAsync(new CodingAgent.Contracts.Ui.UiRunDetail(finished, agent));
+        var (cut, hub) = RenderLiveRun(summary, runs);
+        var payload = new JobCompletionPayload { FinalStep = PipelineStep.Completed, CompletedAt = DateTimeOffset.UtcNow };
+
+        await cut.InvokeAsync(() => hub.Completed!(Guid.NewGuid().ToString(), payload));
+
+        runs.Verify(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Once,
+            "only the page load reads the run");
+        cut.FindAll("[data-hub-subscribed]").Should().ContainSingle();
+
+        await cut.InvokeAsync(() => hub.Completed!(summary.RunId, payload));
+
+        cut.FindAll("[data-hub-subscribed]").Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Dispose_ReleasesEveryHubSubscription()
+    {
+        var (_, hub) = RenderLiveRun(MakeActiveSummary(Guid.NewGuid().ToString()));
+
+        await DisposeComponentsAsync();
+
+        foreach (var (method, subscription) in hub.Subscriptions)
+            subscription.Verify(s => s.Dispose(), Times.Once, method);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The hub handlers the page registered, and the subscription each registration returned. A handler stays
+    /// null and its subscription is never disposed when the page does not register it.
+    /// </summary>
+    private sealed class HubHandlers
+    {
+        public Action<string, IReadOnlyList<string>>? Output { get; private set; }
+        public Action<string, PipelineStep, DateTimeOffset>? Step { get; private set; }
+        public Action<string, RunStateSnapshot>? Snapshot { get; private set; }
+        public Action<string, JobCompletionPayload>? Completed { get; private set; }
+        public Action<string, ChatRole, string>? Chat { get; private set; }
+        public Action<string, QualityGateReport>? Gate { get; private set; }
+        public Dictionary<string, Mock<IDisposable>> Subscriptions { get; } = [];
+
+        public static HubHandlers CaptureOn(Mock<IUiHubConnection> mockHub)
+        {
+            var handlers = new HubHandlers();
+            handlers.Capture<string, IReadOnlyList<string>>(mockHub, HubMethodNames.OnOutputLines, h => handlers.Output = h);
+            handlers.Capture<string, PipelineStep, DateTimeOffset>(mockHub, HubMethodNames.OnStepTransition, h => handlers.Step = h);
+            handlers.Capture<string, RunStateSnapshot>(mockHub, HubMethodNames.OnRunStateSnapshot, h => handlers.Snapshot = h);
+            handlers.Capture<string, JobCompletionPayload>(mockHub, HubMethodNames.OnRunCompleted, h => handlers.Completed = h);
+            handlers.Capture<string, ChatRole, string>(mockHub, HubMethodNames.OnChatEntry, h => handlers.Chat = h);
+            handlers.Capture<string, QualityGateReport>(mockHub, HubMethodNames.OnQualityGateResult, h => handlers.Gate = h);
+            return handlers;
+        }
+
+        private void Capture<T1, T2>(Mock<IUiHubConnection> mockHub, string method, Action<Action<T1, T2>> store)
+        {
+            var subscription = Subscriptions[method] = new Mock<IDisposable>();
+            mockHub.Setup(h => h.On<T1, T2>(method, It.IsAny<Action<T1, T2>>()))
+                .Callback<string, Action<T1, T2>>((_, handler) => store(handler))
+                .Returns(subscription.Object);
+        }
+
+        private void Capture<T1, T2, T3>(Mock<IUiHubConnection> mockHub, string method, Action<Action<T1, T2, T3>> store)
+        {
+            var subscription = Subscriptions[method] = new Mock<IDisposable>();
+            mockHub.Setup(h => h.On<T1, T2, T3>(method, It.IsAny<Action<T1, T2, T3>>()))
+                .Callback<string, Action<T1, T2, T3>>((_, handler) => store(handler))
+                .Returns(subscription.Object);
+        }
+    }
+
+    /// <summary>Renders the page of a live run and waits until it has subscribed to the hub.</summary>
+    private (IRenderedComponent<RunPage> Cut, HubHandlers Hub) RenderLiveRun(
+        PipelineRunSummary summary,
+        Mock<CodingAgent.Web.Ui.IUiRunClient>? runs = null)
+    {
+        var mockHub = MakeConnectedHubMock();
+        var handlers = HubHandlers.CaptureOn(mockHub);
+        RegisterServices(summary, mockHub, runs);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.WaitForAssertion(
+            () => Assert.Equal("true", cut.Find("[data-hub-subscribed]").GetAttribute("data-hub-subscribed")),
+            timeout: TimeSpan.FromSeconds(5));
+        return (cut, handlers);
+    }
+
+    private static RunSidebarModel SidebarModel(IRenderedComponent<RunPage> cut) =>
+        cut.FindComponent<PipelineSidebar>().Instance.Run;
+
+    /// <summary>The "at &lt;step&gt;" text in the page header.</summary>
+    private static string HeaderStep(IRenderedComponent<RunPage> cut) =>
+        cut.Find(".cockpit-page-header .cockpit-page-sub:not(.mono)").TextContent;
+
+    private static QualityGateReport MakeReport(bool passed) => new()
+    {
+        Compilation = new GateResult { GateName = "Compilation", Passed = passed },
+        Tests = new GateResult { GateName = "Tests", Passed = passed },
+    };
+
+    /// <summary>A snapshot without a start time. Every value differs from the others, so a mixed-up field shows.</summary>
+    private static RunStateSnapshot MakeSnapshot(
+        IReadOnlyList<ChatEntry> chat, IReadOnlyList<QualityGateReport> gates) => new()
+        {
+            CurrentStep = PipelineStep.ReviewingCode,
+            HighWaterMark = PipelineStep.RunningQualityGates,
+            RetryCount = 2,
+            BranchName = "feature/live-branch",
+            BaselineHealthPassed = true,
+            BrainContextLoaded = true,
+            BrainKnowledgeFileCount = 4,
+            IssueLabels = ["live-label"],
+            AnalysisSkipped = true,
+            AnalysisRecommendation = AnalysisGateResult.NotReady,
+            FilesChangedCount = 6,
+            LinesAdded = 120,
+            LinesRemoved = 30,
+            CodeReviewIterationsCompleted = 1,
+            CodeReviewIterationInProgress = 8,
+            CodeReviewIterationsTotal = 9,
+            CodeReviewAgentsRun = ["Correctness"],
+            CodeReviewCriticalCount = 3,
+            CodeReviewWarningCount = 5,
+            CodeReviewSuggestionCount = 7,
+            LatestQualityReport = gates[^1],
+            QualityGateHistory = gates,
+            PullRequestUrl = "https://example.test/pull/77",
+            PullRequestNumber = "77",
+            IsDraftPr = true,
+            BlacklistedFilesDetected = [".env"],
+            OpenIssuesDownloaded = 11,
+            BrainUpdatesPushed = true,
+            BrainInboxFileUrl = "https://example.test/brain/inbox.md",
+            BrainSkillsResult = "injected",
+            DecompositionSubIssuesCreated = 12,
+            DecompositionSubIssuesAttempted = 13,
+            FailureReason = "a gate failed",
+            ModelName = "snapshot-model",
+            RepositoryName = "owner/snapshot-repo",
+            ChatHistory = chat,
+        };
 
     private static PipelineRunSummary MakeActiveSummary(string runId)
         => new PipelineRunSummary
