@@ -33,6 +33,8 @@ internal static class UserAuthenticationRegistration
             .AddCookie(CookieScheme);
         if (configuration.GetValue<bool>($"{AuthOptions.SectionName}:Oidc:Enabled"))
             authentication.AddOidcLogin();
+        if (McpSignIn.IsEnabled(configuration))
+            authentication.AddMcpSignIn();
 
         // Deferred so the session duration is read from validated options, not at registration.
         services.AddOptions<CookieAuthenticationOptions>(CookieScheme)

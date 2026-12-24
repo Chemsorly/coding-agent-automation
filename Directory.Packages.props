@@ -54,6 +54,7 @@
          [Range(typeof(TimeSpan), ...)] attributes incompatible with .NET 10's RangeAttribute. -->
     <PackageVersion Include="Polly.Core" Version="8.8.0" />
     <PackageVersion Include="Yarp.ReverseProxy" Version="2.3.0" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
     <!-- EF Core and its Npgsql provider move together: the provider's major version must match EF Core's. -->
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="11.0.1" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1" />

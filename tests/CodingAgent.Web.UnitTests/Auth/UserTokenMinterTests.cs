@@ -44,7 +44,7 @@ public class UserTokenMinterTests
     [Fact]
     public async Task Token_CarriesTheUserAndExactlyTheirGrant()
     {
-        var token = await Minter().MintAsync(User(), hub: false);
+        var token = await Minter().MintAsync(User(), use: null);
 
         var identity = await ValidateAsync(token!.Value);
         identity.FindFirst(UserTokenClaimTypes.Subject)!.Value.Should().Be("sub-alice");
@@ -59,7 +59,7 @@ public class UserTokenMinterTests
     [Fact]
     public async Task Lifetime_IsTheHttpLifetime_WhenTheSessionLastsLonger()
     {
-        var token = await Minter().MintAsync(User(), hub: false);
+        var token = await Minter().MintAsync(User(), use: null);
 
         Lifetime(token!.Value).Should().Be(UserTokens.HttpLifetime);
         token.Expires.Should().Be(_time.GetUtcNow() + UserTokens.HttpLifetime);
@@ -68,7 +68,7 @@ public class UserTokenMinterTests
     [Fact]
     public async Task Lifetime_EndsWithTheSession()
     {
-        var token = await Minter().MintAsync(User(session: TimeSpan.FromMinutes(2)), hub: false);
+        var token = await Minter().MintAsync(User(session: TimeSpan.FromMinutes(2)), use: null);
 
         Lifetime(token!.Value).Should().BeCloseTo(TimeSpan.FromMinutes(2), TimeSpan.FromSeconds(1));
     }
@@ -82,8 +82,8 @@ public class UserTokenMinterTests
     {
         var user = User(session: TimeSpan.FromHours(8));
 
-        var hubToken = await Minter().MintAsync(user, hub: true);
-        var httpToken = await Minter().MintAsync(user, hub: false);
+        var hubToken = await Minter().MintAsync(user, UserTokenClaimTypes.HubUse);
+        var httpToken = await Minter().MintAsync(user, use: null);
 
         Lifetime(hubToken!.Value).Should().BeCloseTo(TimeSpan.FromHours(8), TimeSpan.FromSeconds(1));
         Lifetime(httpToken!.Value).Should().Be(UserTokens.HttpLifetime);
@@ -92,21 +92,37 @@ public class UserTokenMinterTests
         (await ValidateAsync(httpToken.Value)).FindFirst(UserTokenClaimTypes.Use).Should().BeNull("HTTP tokens carry no use restriction");
     }
 
+    [Fact]
+    public async Task McpToken_IsMarked_ShortLived_AndNeverMoreThanReadOnly()
+    {
+        _grant = new AccessGrant(AccessRole.Admin, new Dictionary<string, AccessRole> { [PaymentsId] = AccessRole.Admin }, []);
+
+        var token = await Minter().MintAsync(User(), UserTokenClaimTypes.McpUse);
+
+        var identity = await ValidateAsync(token!.Value);
+        identity.FindFirst(UserTokenClaimTypes.Use)!.Value.Should().Be(UserTokenClaimTypes.McpUse);
+        var grant = AccessGrantClaims.FromClaims(identity.Claims);
+        grant.GlobalRole.Should().Be(AccessRole.ReadOnly);
+        grant.ProjectRoles.Should().Equal(new Dictionary<string, AccessRole> { [PaymentsId] = AccessRole.ReadOnly });
+        Lifetime(token.Value).Should().Be(UserTokens.HttpLifetime);
+    }
+
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task EndedSession_GetsNoToken(bool hub)
+    [InlineData(null)]
+    [InlineData(UserTokenClaimTypes.HubUse)]
+    [InlineData(UserTokenClaimTypes.McpUse)]
+    public async Task EndedSession_GetsNoToken(string? use)
     {
         var user = User(session: TimeSpan.FromMinutes(1));
         _time.Advance(TimeSpan.FromMinutes(2));
 
-        (await Minter().MintAsync(user, hub)).Should().BeNull();
+        (await Minter().MintAsync(user, use)).Should().BeNull();
     }
 
     [Fact]
     public async Task Anonymous_GetsNoToken()
     {
-        (await Minter().MintAsync(new ClaimsPrincipal(new ClaimsIdentity()), hub: false)).Should().BeNull();
+        (await Minter().MintAsync(new ClaimsPrincipal(new ClaimsIdentity()), use: null)).Should().BeNull();
     }
 
     [Fact]
@@ -114,7 +130,7 @@ public class UserTokenMinterTests
     {
         _grant = AccessGrant.None;
 
-        (await Minter().MintAsync(User(), hub: false)).Should().BeNull();
+        (await Minter().MintAsync(User(), use: null)).Should().BeNull();
     }
 
     [Fact]
@@ -123,7 +139,7 @@ public class UserTokenMinterTests
         // #3577: without the claim the API saw a project admin as a user without roles.
         _grant = new AccessGrant(AccessRole.None, new Dictionary<string, AccessRole> { [PaymentsId] = AccessRole.Admin }, []);
 
-        var token = await Minter().MintAsync(User(), hub: false);
+        var token = await Minter().MintAsync(User(), use: null);
 
         var readBack = AccessGrantClaims.FromClaims((await ValidateAsync(token!.Value)).Claims);
         readBack.RoleFor(PaymentsId).Should().Be(AccessRole.Admin);
@@ -135,7 +151,7 @@ public class UserTokenMinterTests
     {
         _grant = new AccessGrant(AccessRole.Admin, new Dictionary<string, AccessRole>(), []);
 
-        var token = await Minter().MintAsync(AuthPrincipals.CreateLocalAdmin(_time.GetUtcNow().AddHours(1)), hub: false);
+        var token = await Minter().MintAsync(AuthPrincipals.CreateLocalAdmin(_time.GetUtcNow().AddHours(1)), use: null);
 
         var identity = await ValidateAsync(token!.Value);
         identity.FindFirst(UserTokenClaimTypes.Subject)!.Value.Should().Be(AuthPrincipals.LocalAdminSubject);
@@ -147,7 +163,7 @@ public class UserTokenMinterTests
     [Fact]
     public async Task Minting_IsLoggedAtTrace()
     {
-        await Minter().MintAsync(User(), hub: false);
+        await Minter().MintAsync(User(), use: null);
 
         _logger.Collector.GetSnapshot().Should().NotBeEmpty()
             .And.OnlyContain(record => record.Level == LogLevel.Trace);
@@ -156,7 +172,7 @@ public class UserTokenMinterTests
     [Fact]
     public async Task TokenValue_IsNeverLogged()
     {
-        var token = await Minter().MintAsync(User(), hub: false);
+        var token = await Minter().MintAsync(User(), use: null);
 
         var records = _logger.Collector.GetSnapshot();
         records.Should().NotBeEmpty("minting is logged, so the assertion below has something to check");
