@@ -207,4 +207,42 @@ public class FleetExpandedRowTests : BunitContext
                 "the expanded-row 'Active issue' entry must not render a link since the collapsed row already has one");
         }
     }
+
+    // ── Issue #4986: one assertion per call site of the shared text helpers ────
+
+    [Fact]
+    public void Fleet_TimesUnderAMinute_ShowSeconds()
+    {
+        var recent = DateTimeOffset.UtcNow.AddSeconds(-10);
+        var agent = MakeAgent() with
+        {
+            RegisteredAt = recent,
+            LastHeartbeatAt = recent,
+            BusySince = recent,
+            LastJobCompletedAt = recent,
+            DisconnectedAt = recent,
+            OrphanRestoredAt = recent,
+        };
+
+        var cut = RenderFleetWithExpandedAgent(agent);
+
+        cut.Find("tr.monitoring-row-clickable td:last-child").TextContent.Should().MatchRegex(@"^\d+s ago$");
+        foreach (var key in new[] { "Registered", "Busy since", "Last job completed", "Disconnected", "Orphan restored" })
+        {
+            var value = cut.FindAll(".cockpit-detail-item")
+                .Single(el => el.QuerySelector(".k")?.TextContent.Trim() == key)
+                .QuerySelector(".v")!.TextContent.Trim();
+            value.Should().MatchRegex(@"^\d+s ago$", "'{0}' is under a minute old", key);
+        }
+    }
+
+    [Fact]
+    public void Fleet_LongActiveIssueTitle_IsCutAfter35CharactersWithEllipsis()
+    {
+        const string title = "0123456789abcdefghijklmnopqrstuvwxyz";
+
+        var cut = RenderFleetWithExpandedAgent(MakeBusyAgent() with { ActiveIssueTitle = title });
+
+        cut.Find(".fleet-work-title").TextContent.Trim().Should().Be("— " + title[..35] + "…");
+    }
 }

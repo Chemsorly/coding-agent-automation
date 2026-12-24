@@ -43,7 +43,8 @@ public class RunsPageComponentTests : BunitContext
         long totalTokens = 100,
         string initiatedBy = "manual",
         RunMode runMode = RunMode.New,
-        RunOutcome? outcome = null)
+        RunOutcome? outcome = null,
+        bool running = false)
     {
         var start = startedAt ?? DateTimeOffset.UtcNow.AddMinutes(-10);
         var end = completedAt ?? start.AddMinutes(5);
@@ -58,7 +59,7 @@ public class RunsPageComponentTests : BunitContext
             IssueUrl = issueUrl,
             PullRequestUrl = prUrl,
             StartedAtOffset = start,
-            CompletedAtOffset = end,
+            CompletedAtOffset = running ? null : end,
             TotalTokens = totalTokens,
             AgentId = "caa-agent-abc123",
             InitiatedBy = initiatedBy,
@@ -1343,5 +1344,52 @@ public class RunsPageComponentTests : BunitContext
             "the runs-title-cell is the Run column that carries the issue number and title");
         titleCell.HasAttribute("style").Should().BeFalse(
             "an inline max-width: 0 collapses the column on narrow screens and cannot be overridden by CSS (issue #4205)");
+    }
+
+    // ── Issue #4986: one assertion per call site of the shared text helpers ────
+
+    private IRenderedComponent<Runs> RenderRunsWith(PipelineRunSummary run)
+    {
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(run));
+        return Render<Runs>();
+    }
+
+    [Fact]
+    public void RunsTable_LongTitle_IsCutAfter60CharactersWithEllipsis()
+    {
+        const string title = "0123456789012345678901234567890123456789012345678901234567890";
+
+        var cut = RenderRunsWith(MakeSummary("r1", issueTitle: title));
+
+        cut.Find("td.runs-title-cell span[style='color: var(--text-muted);']").TextContent
+            .Should().Be(title[..60] + "…");
+    }
+
+    [Fact]
+    public void RunsTable_CompletedRun_ShowsItsDuration()
+    {
+        var start = DateTimeOffset.UtcNow.AddHours(-3);
+
+        var cut = RenderRunsWith(MakeSummary("r1", startedAt: start, completedAt: start.AddMinutes(65)));
+
+        cut.Find("td.runs-title-cell + td").TextContent.Trim().Should().Be("1h 5m");
+    }
+
+    [Fact]
+    public void RunsTable_RunWithoutAnEndTime_ShowsRunning()
+    {
+        var cut = RenderRunsWith(MakeSummary("r1", PipelineStep.AnalyzingCode, running: true));
+
+        cut.Find("td.runs-title-cell + td").TextContent.Trim().Should().Be("running");
+    }
+
+    [Fact]
+    public void RunsTable_RunStartedUnderAMinuteAgo_SaysJustNow()
+    {
+        var cut = RenderRunsWith(MakeSummary("r1", startedAt: DateTimeOffset.UtcNow.AddSeconds(-30)));
+
+        cut.FindAll(".monitoring-table tbody tr td")[^2].TextContent.Trim().Should().Be("just now");
     }
 }
