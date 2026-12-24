@@ -16,14 +16,21 @@ public static partial class AgentTextNormalizer
     private const string CommentOpen = "<!--";
     private const string CommentClose = "-->";
 
-    /// <summary>Returns <paramref name="text"/> without its hidden parts. Null gives an empty string.</summary>
+    /// <summary>
+    /// Returns <paramref name="text"/> without its hidden parts. A single CR comes back as LF, CRLF stays. Null gives
+    /// an empty string.
+    /// </summary>
     public static string Normalize(string? text)
     {
         if (string.IsNullOrEmpty(text))
             return string.Empty;
 
-        // Invisible characters go first, so that one placed inside a marker such as "<!--" cannot hide the marker.
-        return new HiddenMarkdownScanner(RemoveInvisibleCharacters(text)).Run();
+        // Invisible characters go first, so that one placed inside a marker such as "<!--" cannot hide the marker,
+        // and one placed between CR and LF cannot turn one line break into two.
+        var visible = RemoveInvisibleCharacters(text);
+
+        // A single CR ends a line on the rendered page too, and the scanner splits lines at LF only.
+        return new HiddenMarkdownScanner(SingleCarriageReturn().Replace(visible, "\n")).Run();
     }
 
     /// <summary>
@@ -56,6 +63,9 @@ public static partial class AgentTextNormalizer
         || rune.Value is >= 0xFE00 and <= 0xFE0F     // Variation selectors (category Mn, not Cf)
         || rune.Value is >= 0xE0100 and <= 0xE01EF   // Variation selectors supplement (category Mn)
         || rune.Value is >= 0x180B and <= 0x180F;    // Mongolian variation selectors (category Mn)
+
+    [GeneratedRegex(@"\r(?!\n)", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex SingleCarriageReturn();
 
     // [label]: destination "optional title", also with the destination or the title on the next line.
     // "[^" is a footnote, which the page shows. "[Bug]: crash on start" has no valid title, so it is no definition.
