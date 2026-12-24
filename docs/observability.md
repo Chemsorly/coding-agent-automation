@@ -22,8 +22,9 @@ Recorded by the API when an agent reports a step, a quality gate result, a pipel
 
 | Metric | Type | Unit | Tags | Description |
 |--------|------|------|------|-------------|
-| `pipeline.run.outcomes` | Counter | `{run}` | `run_type`, `outcome`, `failure_reason`, `pipeline.project_name`, `provider`, `model` | Terminal run outcomes, once per terminal transition. `provider` is the tool of the work item's pinned route and `model` the route's model, not the model the agent reports: `auto` stays `auto`. Both are `unknown` for work created before agent routing. See [Outcome mapping](#outcome-mapping) |
+| `pipeline.run.outcomes` | Counter | `{run}` | `run_type`, `outcome`, `failure_reason`, `pipeline.project_name`, `provider`, `model` | Terminal run outcomes, once per terminal transition. `provider` is the tool of the work item's pinned route and `model` the route's model, not the model the agent reports: `auto` stays `auto`. Both are `unknown` for work created before agent routing. For a run that switched to its fallback part-way, `provider` and `model` show the fallback, the route it ended on. See [Outcome mapping](#outcome-mapping) |
 | `pipeline.routing.refusals` | Counter | `{refusal}` | `task_type`, `stage`, `reason` | Agent routing refusals at the claim (`stage`: `claim`; spec 056 removed `create` and `dispatch`: creation never refuses and a route that cannot run at dispatch makes the item wait, counted on `workdistribution.dispatch.attempts`); `reason`: `no_route`, `profile_unavailable`, `no_tool`, `template_changed`, `config_collision`. Not pre-initialized: the series appears with the first refusal. See [Routing](#routing) |
+| `pipeline.routing.fallbacks` | Counter | `{fallback}` | `task_type`, `stage`, `reason`, `from_credential`, `to_credential` | Work routed to its row's fallback: one per new pin of a work item to its fallback at dispatch (`stage` `dispatch`, `reason` the pause reason) and one per switch inside a run (`stage` `in_run`, `reason` the failure category). Recorded by the API only. Not pre-initialized: the series appears with the first fallback. See [Fallback routes](#fallback-routes) |
 | `pipeline.run.duration` | Histogram | s | `run_type`, `outcome` | Dispatched → terminal |
 | `pipeline.run.step.duration` | Histogram | s | `run_type`, `step` | Duration of each step visit, recorded on every step transition. VerifyingBaseline covers only the agent health check. The time a run waits for the baseline after the analysis is recorded as AwaitingBaseline; the Step AwaitBaseline span shows it too. |
 | `pipeline.run.sub_issues` | Counter | `{issue}` | `result` (`created`, `failed`) | Sub-issues per decomposition run, once per run |
@@ -69,11 +70,11 @@ Recorded by the API when an agent reports a step, a quality gate result, a pipel
 | `workdistribution.agent_timeouts` | Counter | `{job}` | `agent_selector` | Job Controller | Agent jobs killed by the session timeout |
 | `workdistribution.agent_pod_failures` | Counter | `{pod}` | `reason` | Job Controller | Agent pods that failed while their Job retried or before it succeeded, once per pod; `reason` is the container's termination reason (`OOMKilled`, `Error`, …). A Job that ends Failed is not counted here; its last pod is in the work item's error. Each pod is also logged as a warning "Agent pod … failed: …" |
 | `workdistribution.chat.*` | Histogram / UpDownCounter / Counter | — | `agent_selector`, `pool` | API | Chat pods: `dispatch_latency_seconds`, `sessions_active`, `session_duration_seconds`, `pod_connect_timeouts`, `pod_force_terminations`, `pvc_utilization`. Note: `session_duration_seconds` carries `agent_selector` and `outcome` (values: `completed`, `shutdown`, `faulted`, `force_deleted`); `pvc_utilization` carries only `pool`. |
-| `workdistribution.chat.launch_refusals` | Counter | `{launch}` | `agent_selector`, `reason` | API | Chat launches refused before a Job was created. `reason`: `helm_template_limit`, `helm_global_limit` (a Helm agent limit is reached; the launch answers `409`), `credential_paused` (the profile's credential is paused; `409`, before the agent limits are checked), `agent_count_unavailable` (the agent Jobs could not be listed; `502`). `agent_selector` is underscore-encoded, as on every chat instrument. UI limits never refuse a chat |
+| `workdistribution.chat.launch_refusals` | Counter | `{launch}` | `agent_selector`, `reason` | API | Chat launches refused before a Job was created. `reason`: `helm_template_limit`, `helm_global_limit` (a Helm agent limit is reached; the launch answers `409`), `credential_paused` (the profile's credential is paused, for OpenCode that of the chosen model's backend; `409`, before the agent limits are checked), `agent_count_unavailable` (the agent Jobs could not be listed; `502`). `agent_selector` is underscore-encoded, as on every chat instrument. UI limits never refuse a chat |
 | `pipeline.db_retention.pipeline_runs_deleted` / `.work_items_deleted` | Counter | `{row}` | — | API | Rows removed by the per-project retention sweep |
 | `pipeline.agent_credential.pauses` | Counter | `{pause}` | `credential`, `reason`, `source` | API | A credential changed from available to paused (spec 056). `reason`: `quota_exhausted`, `auth_failed`, `usage_threshold`, `manual`; `source`: `auto` (an agent's report), `manual`. A pause that only extends a paused credential is not counted |
 | `pipeline.agent_credential.resumes` | Counter | `{resume}` | `credential`, `source` | API | A paused credential became available. `source`: `manual` (a resume), `reset` (the end time passed) |
-| `pipeline.agent_credential.paused` | ObservableGauge | `{credential}` | `credential` | Scheduler leader | 1 while the credential is paused, 0 otherwise, for every credential a profile uses; from `GET /api/agents/credentials` every 10 s. Emits nothing before the first successful poll and on non-leaders |
+| `pipeline.agent_credential.paused` | ObservableGauge | `{credential}` | `credential` | Scheduler leader | 1 while the credential is paused, 0 otherwise, for every credential in use (profiles' and routes', OpenCode per backend, e.g. `opencode:commandcode`; those of light models and fallbacks only while their switch is on) and any paused one; from `GET /api/agents/credentials` every 10 s. Emits nothing before the first successful poll and on non-leaders |
 
 ### Scheduler loop, housekeeping and GitHub
 
@@ -129,12 +130,14 @@ When External CI fails on a completed run, the pipeline may re-run CI once on un
 | `phase` | `analysis`, `analysis_review`, `codegen`, `review`, `quality_gate`, `acceptance_criteria`, `pr_description`, `reflection`, `decomposition`, `other` | One closed set for every `phase` tag and the `pipeline.phase` span attribute — see [Phase normalization](#phase-normalization) |
 | `provider` | `kiro`, `opencode`, `claude`, `unknown` | Agent provider; anything else is recorded as `unknown`. On `pipeline.run.outcomes` it is the tool of the pinned route |
 | `model` | model name, or `auto` | On `pipeline.run.tokens`, `pipeline.run.cost_usd`, `pipeline.run.agent_time` and `pipeline.run.agent_sessions`: the phase's own model when set, otherwise the run's pinned route model (`unknown` for work created before agent routing); on `pipeline.run.outcomes` the pinned route's model (`unknown` for work created before agent routing) |
-| `task_type` | `Implementation`, `Review`, `Decomposition`, `Triage`, `Consolidation` | Only on `pipeline.routing.refusals` |
-| `reason` | `no_route`, `profile_unavailable`, `no_tool`, `template_changed`, `config_collision` | On `pipeline.routing.refusals`. `workdistribution.dispatch.attempts` and `workdistribution.chat.launch_refusals` have their own `reason` sets |
+| `task_type` | `Implementation`, `Review`, `Decomposition`, `Triage`, `Consolidation` | On `pipeline.routing.refusals` and `pipeline.routing.fallbacks` |
+| `reason` | `no_route`, `profile_unavailable`, `no_tool`, `template_changed`, `config_collision` | On `pipeline.routing.refusals`. On `pipeline.routing.fallbacks` the values are `quota_exhausted`, `auth_failed`, `usage_threshold` and `manual` (only the first two for a switch inside a run). `workdistribution.dispatch.attempts` and `workdistribution.chat.launch_refusals` have their own `reason` sets |
+| `from_credential` / `to_credential` | `kiro`, `claude-subscription`, `claude-api-key`, `opencode`, `opencode:<backend>`, `unknown` | Only on `pipeline.routing.fallbacks` |
+| `credential` | `kiro`, `claude-subscription`, `claude-api-key`, `opencode`, `opencode:<backend>` | Only on `pipeline.agent_credential.*` |
 | `token_type` | `input`, `output`, `reasoning`, `cache_read`, `cache_write` | Only on `pipeline.run.token_usage` |
 | `billing` | `api`, `subscription`, `unknown` | Only on `pipeline.run.billing_cost_usd` |
 | `gate` / `infrastructure_failure` | `compilation`, `tests`, `external_ci` / `true`, `false` | Only on `pipeline.run.quality_gate.results`; an infrastructure failure is an OOM or container kill rather than a code failure |
-| `stage` | `pre_pr`, `post_pr` / `claim` | `pre_pr`, `post_pr` on `pipeline.run.ci.wait`; `claim` on `pipeline.routing.refusals` |
+| `stage` | `pre_pr`, `post_pr` / `claim` / `dispatch`, `in_run` | `pre_pr`, `post_pr` on `pipeline.run.ci.wait`; `claim` on `pipeline.routing.refusals`; `dispatch`, `in_run` on `pipeline.routing.fallbacks` |
 | `kind` | `stall_kill`, `process_death`, `process_timeout` / `run`, `chat` | `stall_kill`, `process_death`, `process_timeout` on `pipeline.run.agent_stalls`; `run`, `chat` on `workdistribution.agents.running` |
 | `source` | `helm`, `ui` / `auto`, `manual`, `reset` | `helm`, `ui` on `workdistribution.agents.limit` (where the limit that applies is set); `auto`, `manual`, `reset` on `pipeline.agent_credential.*` |
 | `repo_provider_id` | provider config UUID | Only on `pipeline.housekeeping.*` |
@@ -164,7 +167,7 @@ When External CI fails on a completed run, the pipeline may re-run CI once on un
 
 Hub-completed runs (where the agent's SignalR connection reports terminal status before the HTTP callback) emit only `succeeded`, `failed` (with a `failure_reason` tag), `timeout`, `cancelled` or `requeued`; PR-specific outcomes (`pr_created`, `draft_pr`, `wont_do`, `needs_refinement`, `conflict_restart`) are available only via the HTTP completion path.
 
-`requeued` (spec 056) is recorded on every completion path when an agent reports that its credential's quota is used up or its login was rejected: the run ends, the credential is paused and the same work is queued again as a new work item. It wins over a pull request an external CI step opened. The ended item counts once as `requeued`; the new item counts its own outcome when it ends.
+`requeued` (spec 056) is recorded on every completion path when an agent reports that its credential's quota is used up or its login was rejected: the run ends, the credential is paused and the same work is queued again as a new work item. It wins over a pull request an external CI step opened. The ended item counts once as `requeued`; the new item counts its own outcome when it ends. A run that switches to its same-image fallback is not ended or queued again at that point: the refused call is repeated on the fallback, and the API moves the item and pauses the refused credential (see [Fallback routes](#fallback-routes)).
 
 #### Phase normalization
 
@@ -301,13 +304,14 @@ Every agent CLI invocation of a pipeline step, except the feedback collection, c
 | `agent.context.start_tokens` / `agent.context.end_tokens` | Context of the session's first model call (prompt plus resumed history) and of its last one (roughly what a resumed next session starts from). Claude Code and OpenCode, main conversation only. Compare them across a trace's session spans to see where context grows; they are not aggregated into metrics |
 | `agent.provider_retry` | Retry number (1–30) when the call was sent again after a provider rate limit or overload; absent on the first attempt |
 
-Stall events are recorded as span events:
+Stall events and the in-run fallback switch are recorded as span events:
 
 | Event name | When | Tags |
 |------------|------|------|
 | `agent.stall_warning` | agent silence exceeds `stallWarningInterval` | `silence_minutes` |
 | `agent.stall_kill` | agent killed due to silence timeout | `silence_minutes`, `kill_timeout_minutes` |
 | `agent.process_death` | agent process died unexpectedly | `pid` |
+| `agent.fallback_switch` | an agent call was refused and the run switched to its same-image fallback; on the call's `invoke_agent {phase}` span, or, for a call that starts none (consolidation, run feedback), on the surrounding span with `pipeline.phase` `unknown` | `gen_ai.request.model` (the fallback's model), `pipeline.phase`; no credential tags |
 
 Stall kills and process deaths are also reported to the API, which records `pipeline.run.agent_stalls`.
 
@@ -365,8 +369,10 @@ The span of `POST /api/work-items/{id}/dispatch` and the span of `GET /api/work-
 | `pipeline.route_refusal` | Set on a refused claim instead, to the `reason` of `pipeline.routing.refusals`. The span status is Error with the refusal text |
 | `pipeline.agent_credential` | The credential the route resolved to |
 | `pipeline.hold_reason`, `pipeline.hold_text` | Set when the dispatch left the item waiting |
+| `pipeline.route_fallback` | `true` when the dispatch routed the item to its row's fallback; absent otherwise. On the dispatch span and on the hub call that reports a switch inside a run, not on the assignment span |
+| `pipeline.route_fallback_reason` | The pause reason of the main route's credential; on a switch inside a run, the failure category. On the same spans as `pipeline.route_fallback` |
 
-The routing log lines (a new route pinned at dispatch, at Information only when it changed; a hold, at Debug; a refused claim; the warnings and summary of the configuration moves) carry structured properties, so Loki queries do not depend on the message text: `TaskType`, `WorkItemId`, `TemplateId`, `TemplateName`, `AgentProfileId`, `AgentProfile`, `Model`, `Effort`, `RouteSource`, `AgentSelector`, `Credential`, `HoldReason`, `HoldText`, `RefusalReason` (the counter's `reason`) and `RefusalText`. They never contain tool settings or MCP environment values. All refused claims:
+The routing log lines (a new route pinned at dispatch, at Information only when it changed; a hold, at Debug; a refused claim; the warnings and summary of the configuration moves) carry structured properties, so Loki queries do not depend on the message text: `TaskType`, `WorkItemId`, `TemplateId`, `TemplateName`, `AgentProfileId`, `AgentProfile`, `Model`, `Effort`, `RouteSource`, `AgentSelector`, `Credential`, `HoldReason`, `HoldText`, `RefusalReason` (the counter's `reason`), `RefusalText`, and on the fallback lines `FallbackFrom`, `FallbackTo`, `FallbackStage` and `FallbackReason`. They never contain tool settings or MCP environment values. All refused claims:
 
 ```logql
 {service_name="coding-agent-api"} | RefusalReason != ""
@@ -383,7 +389,7 @@ resumed by an operator or when the pause's end time passes (spec 056; see
 | Pause / resume | `pipeline.agent_credential.pauses` / `.resumes`; the log lines `Credential {Credential} paused: {PauseReason} ({PauseSource}) until {PausedUntil}; {PauseDetail}` and `Credential {Credential} resumed ({PauseSource}) by {User}` |
 | Paused now | `pipeline.agent_credential.paused` (Scheduler leader), the Work and Fleet banners, `GET /api/ui/agent-credentials` |
 | Work waiting for it | `workdistribution.dispatch.attempts{reason="credential_paused"}`; the item's hold on the Work page |
-| A run that hit the limit | `pipeline.run.outcomes{outcome="requeued", failure_reason="provider_unavailable"}`; the span attribute `pipeline.provider_failure`; the log line `Requeued work item {WorkItemId} ({IssueIdentifier}) as {NewWorkItemId}: {Credential} {ProviderFailure} — {PauseDetail}`. The ended item is `Failed` with `ProviderUnavailable`; its history row says `Requeued: … paused — …` |
+| A run that hit the limit | `pipeline.run.outcomes{outcome="requeued", failure_reason="provider_unavailable"}`; the span attribute `pipeline.provider_failure`; the log line `Requeued work item {WorkItemId} ({IssueIdentifier}) as {NewWorkItemId}: {Credential} {ProviderFailure} — {PauseDetail}`. The ended item is `Failed` with `ProviderUnavailable`; its history row says `Requeued: … paused — …`. A run that switches to its same-image fallback gives none of these at the switch; see [Fallback routes](#fallback-routes) |
 | A refused chat | `workdistribution.chat.launch_refusals{reason="credential_paused"}` |
 | A usage threshold reached | `pipeline.agent_credential.pauses{reason="usage_threshold"}`; the log line `Usage threshold reached: {PauseDetail}; new work waits until {PausedUntil} (reported by {Reporter})` (`Reporter` is "work item …", "a chat" or "a threshold change by …"). The run that reported it carries on. A threshold change that no window justifies any more ends the pause: `Usage threshold pause of {Credential} ended: no window is over its threshold after the change by {User}`. Each agent call's readings are logged on the worker as `Claude Code rate limit: window=…, status=…, utilization=…, resets_at=…` |
 | A usage threshold changed | the log line `Usage threshold of the {Window} changed from {Old} % to {New} % by {User}` |
@@ -397,6 +403,27 @@ strings are replaced) and cut to 300 characters; an operator's note is cut to 20
 
 No alert rule watches the pauses: the banner on Work and Fleet and the `credential.paused` message to the global notification destinations (see [Notifications](notifications.md)) are the notice, and the work waits rather than failing.
 
+### Fallback routes
+
+A route row can name a fallback that runs its work while a credential of the route is paused (spec 061; see
+[Agent Routing — Fallback Routes](agent-routing.md#fallback-routes)). The signals:
+
+| Signal | Where |
+|---|---|
+| Routed to the fallback at dispatch | `pipeline.routing.fallbacks{stage="dispatch"}`; the span attributes `pipeline.route_fallback` and `pipeline.route_fallback_reason`, with `pipeline.agent_credential` the chosen credential; the log line `Routed {TaskType} work item {WorkItemId} to fallback {AgentProfile} · {Model} · {Effort}: {FallbackFrom} paused ({FallbackReason}), {FallbackTo} available` |
+| Switched inside the run | `pipeline.routing.fallbacks{stage="in_run"}`; the agent's span event `agent.fallback_switch`; the API's log line `Work item {WorkItemId} switched from {FallbackFrom} to {FallbackTo} at {Step}: {FallbackReason}`; the agent's log line `Switched to the fallback route with {Model} at {Step}: {FallbackReason}` (it has `FallbackStage`, but no `FallbackFrom` or `FallbackTo`) |
+| Fallback paused too | `workdistribution.dispatch.attempts{reason="credential_paused"}`; the two-pause hold text on the item the dispatch tried |
+
+The API's fallback lines:
+
+```logql
+{service_name="coding-agent-api"} | FallbackStage != ""
+```
+
+The agent's line is logged under `coding-agent-worker`, so this query does not return it.
+
+No alert rule watches fallbacks; a dashboard panel "Fallbacks by task type and stage" is not added yet.
+
 ### Model lists
 
 A model list update (spec 058; see [Agent Routing — Model Lists](agent-routing.md#model-lists)) starts a model-fetch
@@ -405,10 +432,10 @@ item behind, so these are its only signals:
 
 | Signal | Where |
 |---|---|
-| Updates | `pipeline.model_list.updates` (API, unit `{update}`), tags `tool` (`kiro`, `claude`, `opencode`), `outcome` (`updated`, `failed`) and `reason` (empty on success; `no_template`, `no_credential_pvc`, `start_lock`, `job_failed`, `not_scheduled`, `not_connected`, `no_answer`, `tool_error`, `no_models`, `cancelled`). One increment per update that reaches the tool's Job logic; a `409` (another update of the same list runs) is not counted |
+| Updates | `pipeline.model_list.updates` (API, unit `{update}`), tags `tool` (the list key: `kiro`, `claude-subscription`, `claude-api-key`, `opencode`), `outcome` (`updated`, `failed`) and `reason` (empty on success; `no_template`, `no_credential_pvc`, `start_lock`, `job_failed`, `not_scheduled`, `not_connected`, `no_answer`, `tool_error`, `no_models`, `cancelled`). One increment per update that reaches the tool's Job logic; a `409` (another update of the same list runs) is not counted |
 | Span | `ModelList.Update` (API) with `gen_ai.provider.name` (the tool, `claude` for both Claude lists), `k8s.job.name`, `model_list.count`, `model_list.dropped`, `model_list.outcome`, `model_list.reason`, error status with the reason on failure; the fetch pod's `FetchModels` span joins the trace through `TRACEPARENT` |
 | Log, update finished | `Model list update {Outcome}: {Tool} {ModelCount} models ({DroppedCount} dropped) via {JobName}` (Information) or `Model list update {Outcome}: {Tool} via {JobName}: {Reason} {Error}` (Warning). `Tool` is the list's credential, for example `claude-subscription` |
-| Log, routing saved with unlisted models | `Routing saved with models not on their tool's list: {@UnlistedModels}`, a structured list of `{ Row, Tool, Model }`; a repository save adds `TemplateId` |
+| Log, routing saved with unlisted models | `Routing saved with models not on their tool's list: {@UnlistedModels}`, a structured list of `{ Row, Tool, Model }` (`Tool` is the list's credential, for example `claude-subscription`); a repository save adds `TemplateId` |
 | Log, Claude ran another model | `Claude Code ran {ReportedModel} instead of {RequestedModel}` (agent, Warning), when the model Claude Code reports does not start with a requested full model ID (a restriction such as `availableModels` applied); the session span carries `gen_ai.response.model` |
 
 The dashboards' "by run type and model" panels group by the routed model, so an alias (`sonnet`) and its full ID
@@ -685,7 +712,7 @@ All emitted by the agent pod.
 | `pipeline.project_name` | string | Project display name |
 | `pipeline.consolidation_type` | `BrainConsolidation`, `RefactoringDetection` | Consolidation run type (on `ExecuteConsolidation` span) |
 | `pipeline.agent_profile`, `pipeline.model`, `pipeline.effort`, `pipeline.route_source` | string | The work item's agent route, on the API's dispatch and claim request spans; see [Routing](#routing) |
-| `pipeline.agent_credential` | `kiro`, `claude-subscription`, `claude-api-key`, `opencode` | The credential a dispatch or chat launch resolved to (spec 056) |
+| `pipeline.agent_credential` | `kiro`, `claude-subscription`, `claude-api-key`, `opencode`, `opencode:<backend>` | The credential a dispatch or chat launch resolved to (spec 056); on the hub call that reports a switch inside a run, the new credential |
 | `pipeline.hold_reason`, `pipeline.hold_text` | hold reason, text | Why a dispatch left the item waiting (spec 056) |
 | `pipeline.provider_failure` | `quota_exhausted`, `auth_failed` | An agent's report that its credential cannot be used, on the completion span that requeues the run (spec 056) |
 | `pipeline.route_refusal` | `no_route`, `profile_unavailable`, `no_tool`, `template_changed`, `config_collision` | Set instead of the route when it is refused; the span status is Error |
