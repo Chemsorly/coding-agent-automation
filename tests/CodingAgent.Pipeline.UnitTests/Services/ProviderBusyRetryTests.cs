@@ -198,7 +198,10 @@ public class ProviderBusyRetryTests
 
         var result = await RunAsync(attempts);
 
-        result.Should().BeSameAs(lastResult);
+        result.ErrorCategory.Should().Be(AgentErrorCategory.ProviderOverload);
+        result.OutputLines.Should().BeSameAs(lastResult.OutputLines);
+        result.Usage.Should().BeSameAs(lastResult.Usage);
+        result.DiscardedAttempts.Should().HaveCount(ProviderBusyRetry.MaxRetriesPerCall, "every attempt but the last one is discarded");
         attempts.Calls.Should().HaveCount(ProviderBusyRetry.MaxRetriesPerCall + 1);
         attempts.Calls.Select(c => c.Retry).Should().Equal(Enumerable.Range(0, ProviderBusyRetry.MaxRetriesPerCall + 1));
     }
@@ -220,6 +223,143 @@ public class ProviderBusyRetryTests
         await RunAsync(attempts);
 
         attempts.Calls.Should().HaveCount(ProviderBusyRetry.MaxConsecutiveRetries + 1);
+    }
+
+    [Fact]
+    public async Task BusyAttemptWithoutOutputTokens_AfterOneWithOutputTokens_CountsTowardsTheConsecutiveLimit()
+    {
+        var busyWithInputOnly = BusyWithInputTokens(500);
+        // One attempt with progress and then exactly the consecutive limit: one more call finds the queue empty.
+        var attempts = new Attempts(
+            [BusyAfterProgress(AgentErrorCategory.ProviderRateLimit),
+             .. Enumerable.Repeat(busyWithInputOnly, ProviderBusyRetry.MaxConsecutiveRetries)]);
+
+        await RunAsync(attempts);
+
+        attempts.Calls.Should().HaveCount(ProviderBusyRetry.MaxConsecutiveRetries + 1);
+    }
+
+    // ── The discarded attempts ─────────────────────────────────────────────────
+
+    [Fact]
+    public async Task RetriesUsedUp_ReturnsTheLastAttempt_AndTheDiscardedOnesInOrder()
+    {
+        var discarded = Enumerable.Range(1, ProviderBusyRetry.MaxConsecutiveRetries)
+            .Select(i => BusyWithInputTokens(i))
+            .ToArray();
+        var last = new AgentResult
+        {
+            ExitCode = 7,
+            OutputLines = ["still overloaded"],
+            ErrorCategory = AgentErrorCategory.ProviderOverload,
+            Usage = new TokenUsage { InputTokens = 99 }
+        };
+        var attempts = new Attempts([.. discarded, last]);
+
+        var result = await RunAsync(attempts);
+
+        result.ExitCode.Should().Be(7);
+        result.OutputLines.Should().Equal("still overloaded");
+        result.Usage.Should().BeSameAs(last.Usage);
+        result.ErrorCategory.Should().Be(AgentErrorCategory.ProviderOverload);
+        result.DiscardedAttempts.Select(a => a.Usage!.InputTokens)
+            .Should().Equal(Enumerable.Range(1, ProviderBusyRetry.MaxConsecutiveRetries).Select(i => (long)i));
+        result.DiscardedAttempts.Should().OnlyContain(a => a.OutputLines.Count == 0);
+    }
+
+    [Fact]
+    public async Task NonBusyFailureAfterBusyAttempts_ReturnsTheFailure_AndTheDiscardedOnesInOrder()
+    {
+        var failure = new AgentResult
+        {
+            ExitCode = 2,
+            OutputLines = ["quota used up"],
+            ErrorCategory = AgentErrorCategory.ProviderQuotaExhausted,
+            Usage = new TokenUsage { InputTokens = 3 }
+        };
+        var attempts = new Attempts(
+            BusyWithInputTokens(1, AgentErrorCategory.ProviderRateLimit),
+            BusyWithInputTokens(2, AgentErrorCategory.ProviderOverload),
+            failure);
+
+        var result = await RunAsync(attempts);
+
+        result.ExitCode.Should().Be(2);
+        result.OutputLines.Should().Equal("quota used up");
+        result.Usage.Should().BeSameAs(failure.Usage);
+        result.ErrorCategory.Should().Be(AgentErrorCategory.ProviderQuotaExhausted);
+        result.DiscardedAttempts.Select(a => (a.ErrorCategory, a.Usage!.InputTokens)).Should().Equal(
+            (AgentErrorCategory.ProviderRateLimit, 1L), (AgentErrorCategory.ProviderOverload, 2L));
+    }
+
+    [Theory]
+    [InlineData(nameof(AgentResult.Usage))]
+    [InlineData(nameof(AgentResult.UsageDetails))]
+    [InlineData(nameof(AgentResult.ToolCalls))]
+    [InlineData(nameof(AgentResult.UnavailableMcpServers))]
+    public async Task DiscardedAttemptReportingOnlyOneKindOfUsageData_IsKept(string reported)
+    {
+        var busy = BusyReporting(reported);
+        var attempts = new Attempts(busy, Success());
+
+        var result = await RunAsync(attempts);
+
+        var kept = result.DiscardedAttempts.Should().ContainSingle().Which;
+        var property = typeof(AgentResult).GetProperty(reported)!;
+        property.GetValue(kept).Should().BeSameAs(property.GetValue(busy));
+        kept.OutputLines.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task OnlyTheDiscardedAttemptsThatReportedUsageData_AreKept()
+    {
+        var withToolCalls = BusyReporting(nameof(AgentResult.ToolCalls));
+        var withUsage = BusyReporting(nameof(AgentResult.Usage));
+        var attempts = new Attempts(
+            Busy(AgentErrorCategory.ProviderRateLimit), withToolCalls,
+            Busy(AgentErrorCategory.ProviderRateLimit), withUsage, Success());
+
+        var result = await RunAsync(attempts);
+
+        result.DiscardedAttempts.Should().HaveCount(2);
+        result.DiscardedAttempts[0].ToolCalls.Should().BeSameAs(withToolCalls.ToolCalls);
+        result.DiscardedAttempts[1].Usage.Should().BeSameAs(withUsage.Usage);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task NoDiscardedAttemptReportingUsageData_ReturnsTheLastResultItself(int exitCode)
+    {
+        // The last result reports usage itself; only what the discarded attempts reported matters.
+        var last = new AgentResult
+        {
+            ExitCode = exitCode,
+            OutputLines = [],
+            Usage = new TokenUsage { InputTokens = 10 }
+        };
+        var attempts = new Attempts(Busy(AgentErrorCategory.ProviderRateLimit), last);
+
+        var result = await RunAsync(attempts);
+
+        result.Should().BeSameAs(last);
+        result.DiscardedAttempts.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheCopies_KeepEveryProperty()
+    {
+        var busy = FullResult(AgentErrorCategory.ProviderRateLimit);
+        var last = FullResult(AgentErrorCategory.ProviderQuotaExhausted);
+
+        var result = await RunAsync(new Attempts(busy, last));
+
+        result.Should().NotBeSameAs(last);
+        ShouldKeepEveryProperty(result, last, changed: nameof(AgentResult.DiscardedAttempts));
+        var discarded = result.DiscardedAttempts.Should().ContainSingle().Which;
+        ShouldKeepEveryProperty(discarded, busy, changed: nameof(AgentResult.OutputLines));
+        discarded.OutputLines.Should().BeEmpty();
+        discarded.DiscardedAttempts.Should().BeEmpty();
     }
 
     // ── The retried request ────────────────────────────────────────────────────
@@ -410,6 +550,68 @@ public class ProviderBusyRetryTests
             ErrorCategory = category,
             Usage = new TokenUsage { OutputTokens = 100 }
         };
+
+    /// <summary>A busy result without output tokens whose input tokens tell it apart from other attempts.</summary>
+    private static AgentResult BusyWithInputTokens(
+        long inputTokens, AgentErrorCategory category = AgentErrorCategory.ProviderRateLimit) =>
+        new()
+        {
+            ExitCode = 1,
+            OutputLines = ["provider is busy"],
+            ErrorCategory = category,
+            Usage = new TokenUsage { InputTokens = inputTokens }
+        };
+
+    /// <summary>A busy result that reports only the usage data of the named <see cref="AgentResult"/> property.</summary>
+    private static AgentResult BusyReporting(string property) =>
+        new()
+        {
+            ExitCode = 1,
+            OutputLines = ["provider is busy"],
+            ErrorCategory = AgentErrorCategory.ProviderRateLimit,
+            Usage = property == nameof(AgentResult.Usage) ? new TokenUsage { InputTokens = 1 } : null,
+            UsageDetails = property == nameof(AgentResult.UsageDetails) ? new AgentUsageDetails { Turns = 1 } : null,
+            ToolCalls = property == nameof(AgentResult.ToolCalls)
+                ? new Dictionary<string, McpCallCounts> { ["github/list_issues"] = new() { Calls = 1 } }
+                : null,
+            UnavailableMcpServers = property == nameof(AgentResult.UnavailableMcpServers)
+                ? new Dictionary<string, string> { ["sonarqube"] = McpServerStatuses.Failed }
+                : null
+        };
+
+    /// <summary>A failed result with every property set that an agent provider can set.</summary>
+    private static AgentResult FullResult(AgentErrorCategory category) =>
+        new()
+        {
+            ExitCode = 1,
+            OutputLines = ["attempt output"],
+            Usage = new TokenUsage { InputTokens = 1, OutputTokens = 2 },
+            Cost = 0.5m,
+            ReportedModel = "claude-opus-5-5",
+            UsageDetails = new AgentUsageDetails { BillingMode = AgentBillingModes.Api },
+            ErrorCategory = category,
+            ProviderFailure = AgentProviderFailure.Create(AgentProviderFailure.QuotaExhausted, resetsAt: null, "limit reached"),
+            ToolCalls = new Dictionary<string, McpCallCounts> { ["github/list_issues"] = new() { Calls = 1 } },
+            UnavailableMcpServers = new Dictionary<string, string> { ["sonarqube"] = McpServerStatuses.Failed }
+        };
+
+    /// <summary>
+    /// Asserts that every settable property of <paramref name="original"/> but the <paramref name="changed"/> one (and
+    /// the discarded attempts, which a provider never sets) has a value and that <paramref name="copy"/> has the same.
+    /// A property added to <see cref="AgentResult"/> fails here until <see cref="FullResult"/> and the copy set it.
+    /// </summary>
+    private static void ShouldKeepEveryProperty(AgentResult copy, AgentResult original, string changed)
+    {
+        var unset = new AgentResult { ExitCode = 0, OutputLines = [] };
+        var kept = typeof(AgentResult).GetProperties()
+            .Where(p => p.CanWrite && p.Name != changed && p.Name != nameof(AgentResult.DiscardedAttempts));
+
+        foreach (var property in kept)
+        {
+            property.GetValue(original).Should().NotBe(property.GetValue(unset), "the fixture sets {0}", property.Name);
+            property.GetValue(copy).Should().Be(property.GetValue(original), "the copy keeps {0}", property.Name);
+        }
+    }
 
     private static AgentResult Success() => new() { ExitCode = 0, OutputLines = [] };
 

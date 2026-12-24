@@ -413,7 +413,7 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
             PipelineStep.Failed => WorkItemStatus.Failed,
             _ => null
         };
-        // FinalLabel is honoured iff it is a known agent label (AgentLabels.All); otherwise the
+        // FinalLabel is honoured iff IsApplicableFinalLabel accepts it (a swap target that needs no person); otherwise the
         // outcome-based fallback applies. Both rules are encapsulated in ResolveAgentLabel (issue #3261).
         // NOTE: [WARNING] Behavioral change from pre-refactor: an unknown PipelineStep (e.g. ConflictRestart,
         // PrMerged, PrClosed) that carries a valid FinalLabel (in AgentLabels.All) previously performed the

@@ -16,7 +16,7 @@ namespace CodingAgent.Web.UnitTests.Components;
 /// <summary>
 /// bUnit tests for RepositoryPage — the per-template page at /pipelines/{id}.
 /// </summary>
-public class RepositoryPageTests : BunitContext
+public partial class RepositoryPageTests : BunitContext
 {
     private const string TestProjectId = "proj-1";
     private const string TestTemplateId = "tmpl-1";
@@ -527,6 +527,33 @@ public class RepositoryPageTests : BunitContext
         var bindingCard = cut.Find("[data-testid='binding-card']");
         Assert.Contains("Managed by the operator", bindingCard.TextContent);
         Assert.Null(bindingCard.QuerySelector("button.btn-save")); // No binding save button
+    }
+
+    [Fact]
+    public void BehaviourCard_GlobalAdmin_HasATriageSwitch()
+    {
+        Services.AddTestAccess(TestAccess.Global(AccessRole.Admin));
+        var template = DefaultTemplate with { TriageEnabled = true };
+        RegisterServices(SetupConfigClient(MakePage(template)), SetupSettingsClient());
+
+        var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
+
+        cut.FindAll("input[aria-label='Enable Triage for DotNet Repo']").Should().ContainSingle()
+            .Which.HasAttribute("checked").Should().BeTrue("the repository runs triages");
+    }
+
+    [Fact]
+    public void BehaviourCard_ProjectAdmin_SeesTheTriageState_ButNoSwitch()
+    {
+        Services.AddTestAccess(TestAccess.Scoped((TestProjectId, AccessRole.Admin)));
+        var template = DefaultTemplate with { TriageEnabled = true };
+        RegisterServices(SetupConfigClient(MakePage(template)), SetupSettingsClient());
+
+        var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
+
+        cut.FindAll("input[aria-label='Enable Triage for DotNet Repo']").Should().BeEmpty();
+        cut.FindAll("[data-testid=triage-readonly]").Should().ContainSingle()
+            .Which.TextContent.Should().Contain("On");
     }
 
     [Fact]

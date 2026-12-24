@@ -92,9 +92,9 @@
         </div>
 
         <div class="cockpit-card cockpit-card-pad">
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 14px; margin-bottom: 14px;">
                 <h2 style="margin: 0; font-size: 15px; font-weight: 700;">Run outcomes over time</h2>
-                <div style="display: flex; gap: 14px; font-size: 11.5px; color: var(--text-muted);">
+                <div style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 11.5px; color: var(--text-muted);">
                     <span style="display:inline-flex;align-items:center;gap:5px;" title="Completed or PR merged"><span style="width:9px;height:9px;border-radius:2px;background:@SucceededColor;"></span>Succeeded</span>
                     <span style="display:inline-flex;align-items:center;gap:5px;"><span style="width:9px;height:9px;border-radius:2px;background:@FailedColor;"></span>Failed</span>
                     @if (_rejected > 0)
@@ -223,7 +223,7 @@
                             @foreach (var row in group.Rows)
                             {
                                 <tr data-testid="insights-route-row" class="@(row.LowSample ? "insights-route-low-sample" : null)" title="@(row.LowSample ? "Fewer than 10 runs — too few to compare" : null)">
-                                    <td>@row.Profile · @row.Model · @row.Effort</td>
+                                    <td style="white-space: normal;">@row.Profile · @row.Model · @row.Effort</td>
                                     <td class="mono">@row.Runs</td>
                                     <td class="mono">@(row.SuccessRate is { } rowSuccessRate ? $"{rowSuccessRate}%" : "—")</td>
                                     <td class="mono">@(row.RetryRate)%</td>

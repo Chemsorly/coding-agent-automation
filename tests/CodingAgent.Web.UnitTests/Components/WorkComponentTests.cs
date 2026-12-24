@@ -140,6 +140,102 @@ public class WorkComponentTests : BunitContext
         cut.Markup.Should().NotContain("refused", "texts say waiting, never refused");
     }
 
+    /// <summary>A consolidation run has no issue: its identifier is an internal key, so the queue shows its title.</summary>
+    [Fact]
+    public void WorkQueueTable_ConsolidationItem_ShowsItsTitle_NotItsInternalKey()
+    {
+        var consolidation = MakePendingItem(Guid.NewGuid()) with
+        {
+            TaskType = WorkItemTaskType.Consolidation,
+            IssueIdentifier = "RefactoringDetection:t1",
+            ConsolidationType = ConsolidationRunType.RefactoringDetection,
+            ConsolidationTemplateId = "t1",
+            ConsolidationTemplateName = "My repository"
+        };
+        var implementation = MakePendingItem(Guid.NewGuid()) with { IssueTitle = "Add a retry" };
+        _mockLists
+            .Setup(l => l.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([consolidation, implementation]);
+
+        var cut = Render<Work>();
+
+        var issueCells = cut.FindAll(".work-queue-table tbody tr td:first-child");
+        issueCells.Should().HaveCount(2);
+        issueCells[0].TextContent.Trim().Should().Be("Refactoring scan · My repository");
+        issueCells[1].TextContent.Should().Contain("#42").And.Contain("Add a retry");
+    }
+
+    [Fact]
+    public void WorkQueueTable_UsesTheShortTypeNames()
+    {
+        WorkItemTaskType[] types =
+        [
+            WorkItemTaskType.Decomposition,
+            WorkItemTaskType.Review,
+            WorkItemTaskType.Consolidation,
+            WorkItemTaskType.Triage,
+            WorkItemTaskType.Implementation
+        ];
+        _mockLists
+            .Setup(l => l.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(types.Select(t => MakePendingItem(Guid.NewGuid()) with { TaskType = t }).ToList());
+
+        var cut = Render<Work>();
+
+        var chips = cut.FindAll(".work-queue-table tbody tr td:nth-child(2) .cockpit-chip");
+        chips.Select(c => c.TextContent).Should().Equal("Decomp", "Review", "Consol", "Triage", "Impl");
+        chips.Select(c => c.GetAttribute("title")).Should()
+            .Equal("Decomposition", "Review", "Consolidation", "Triage", "Implementation");
+        // The "Queued" tile above the table names the types the same way.
+        cut.FindAll(".cockpit-stat .cockpit-chip").Select(c => c.TextContent.Trim()).Should()
+            .Equal("Decomp 1", "Review 1", "Consol 1", "Triage 1", "Impl 1");
+    }
+
+    /// <summary>The cell cuts the waiting text after two lines, so its tooltip carries the whole text.</summary>
+    [Fact]
+    public void WorkQueueTable_WaitingText_HasTheFullTextAsTooltip()
+    {
+        const string longText = "Claude subscription paused — quota used up, since 2026-11-02 05:00 UTC, "
+            + "resets 2026-11-02 10:00 UTC; an operator can resume it on the Work page";
+        var heldAt = new DateTimeOffset(2026, 11, 2, 5, 0, 0, TimeSpan.Zero);
+        var held = MakePendingItem(Guid.NewGuid()) with { HoldReason = HoldReasons.CredentialPaused, HoldText = longText, HeldAt = heldAt };
+        var derived = MakePendingItem(Guid.NewGuid()) with { HoldText = HoldTexts.AgentsBusy };
+        var free = MakePendingItem(Guid.NewGuid());
+        _mockLists
+            .Setup(l => l.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([held, derived, free]);
+
+        var cut = Render<Work>();
+
+        var cell = cut.Find($"[data-testid='waiting-{held.Id}']");
+        cell.GetAttribute("title").Should().Be($"Waiting since {heldAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}: {longText}");
+        cell.QuerySelector("span.work-waiting-text")!.TextContent.Should().Be(longText);
+        // A derived text has no start time and is its own tooltip; an item that waits for nothing has none.
+        cut.Find($"[data-testid='waiting-{derived.Id}']").GetAttribute("title").Should().Be(HoldTexts.AgentsBusy);
+        cut.Find($"[data-testid='waiting-{free.Id}']").HasAttribute("title").Should().BeFalse();
+    }
+
+    /// <summary>Only some items that wait for a free agent carry a stored hold, so a count of them would be too low.</summary>
+    [Fact]
+    public void WorkQueueTable_CountsOnlyWaitsAnOperatorEnds()
+    {
+        var paused = MakePendingItem(Guid.NewGuid()) with { HoldReason = HoldReasons.CredentialPaused, HoldText = "Kiro paused" };
+        var template = MakePendingItem(Guid.NewGuid()) with { HoldReason = HoldReasons.ConcurrencyLimit, HoldText = HoldTexts.AgentsBusy };
+        var global = MakePendingItem(Guid.NewGuid()) with { HoldReason = HoldReasons.GlobalConcurrencyLimit, HoldText = HoldTexts.AgentsBusy };
+        var pvc = MakePendingItem(Guid.NewGuid()) with { HoldReason = HoldReasons.PvcUnavailable, HoldText = HoldTexts.PvcUnavailable };
+        var derived = MakePendingItem(Guid.NewGuid()) with { HoldText = HoldTexts.AgentsBusy };
+        _mockLists
+            .Setup(l => l.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([paused, template, global, pvc, derived]);
+
+        var cut = Render<Work>();
+
+        cut.FindAll("[data-testid='work-waiting-counts'] .cockpit-chip").Should().ContainSingle()
+            .Which.TextContent.Trim().Should().Be("Credential paused 1");
+        cut.Find($"[data-testid='waiting-{template.Id}']").TextContent.Should().Be("All agents busy");
+        cut.Find($"[data-testid='waiting-{derived.Id}']").TextContent.Should().Be("All agents busy");
+    }
+
     // ── Test 2: Priority weight rendered in input ─────────────────────────────
 
     [Fact]
@@ -892,6 +988,25 @@ public class WorkComponentTests : BunitContext
 
         cut.Markup.Should().NotContain(">Ready<", "agent:done issues must never show Ready");
         cut.Markup.Should().Contain("Done", "agent:done issue must show 'Done' badge");
+    }
+
+    [Theory]
+    [InlineData(AgentLabels.Cancelled, "Cancelled")]
+    [InlineData(AgentLabels.WontDo, "Won't do")]
+    [InlineData("Agent:Cancelled", "Cancelled")]
+    [InlineData("Agent:Wont-Do", "Won't do")]
+    public async Task BacklogCard_CancelledAndWontDoIssues_ShowDifferentChips(string label, string expected)
+    {
+        SetupBacklogProvider(new[]
+        {
+            new IssueSummary { Identifier = "42", Title = "Stopped issue", Labels = [label], Description = "", Url = null },
+        });
+
+        var cut = Render<Work>();
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+
+        FindBacklogChip(cut).TextContent.Trim().Should().Be(expected);
+        FindBacklogChip(cut).GetAttribute("style").Should().Be("color: var(--text-muted); background: var(--bg-hover);");
     }
 
     [Fact]

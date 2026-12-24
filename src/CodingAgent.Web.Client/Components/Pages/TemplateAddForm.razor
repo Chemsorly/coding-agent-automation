@@ -131,10 +131,14 @@
     </div>
     @if (!string.IsNullOrEmpty(Form.RepoProviderId))
     {
-        <RepositorySettingsEditor Form="Form" />
+        <RepositorySettingsEditor @ref="_settingsEditor" Form="Form" OnSecretsChanged="@(() => _secretError = null)" />
+    }
+    @if (_secretError is not null)
+    {
+        <div class="settings-status status-error" data-testid="template-secret-error">@_secretError</div>
     }
     <div class="form-buttons">
-        <button class="btn-save" @onclick="() => OnSave.InvokeAsync()">Save</button>
+        <button class="btn-save" @onclick="SaveAsync">Save</button>
         <button class="btn-cancel" @onclick="() => OnCancel.InvokeAsync()">Cancel</button>
     </div>
 </div>
@@ -150,4 +154,21 @@
     [Parameter] public LabelPreviewResult LabelPreview { get; set; } = new();
     [Parameter] public EventCallback OnSave { get; set; }
     [Parameter] public EventCallback OnCancel { get; set; }
+
+    private RepositorySettingsEditor? _settingsEditor;
+    private string? _secretError;
+
+    /// <summary>Submits the form, unless a secret row has an error.</summary>
+    private async Task SaveAsync()
+    {
+        _secretError = null;
+        // Blazor keeps the reference to a removed editor, so only the one that is shown is asked.
+        if (!string.IsNullOrEmpty(Form.RepoProviderId) && _settingsEditor?.ValidateSecrets() == false)
+        {
+            _secretError = "Nothing was saved: a secret key is invalid or repeated. See the Secrets section.";
+            return;
+        }
+
+        await OnSave.InvokeAsync();
+    }
 }

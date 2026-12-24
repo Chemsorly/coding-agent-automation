@@ -10,6 +10,9 @@ namespace CodingAgent.Infrastructure.Persistence.Services;
 /// </summary>
 public static class PendingHoldResets
 {
+    /// <summary>How often <see cref="ResetJobTemplatesAsync"/> tries to save when another writer changes an item.</summary>
+    private const int ResetAttempts = 3;
+
     /// <summary>
     /// Clears the <c>credential_paused</c> holds of items whose credential or fallback credential is
     /// <paramref name="credential"/>; returns how many.
@@ -20,9 +23,8 @@ public static class PendingHoldResets
 
     /// <summary>
     /// Clears every operator hold (<see cref="HoldReasons.OperatorHolds"/>) except the <c>credential_paused</c> holds of
-    /// <paramref name="pausedCredentials"/> (still paused: clearing them would put their items back in front, where the
-    /// Scheduler skips them without holding them again, req 3.5); returns how many. An item whose fallback credential is
-    /// available loses its hold (spec 061 S10).
+    /// <paramref name="pausedCredentials"/> (still paused: clearing them would put their items back in front of work that
+    /// can run, req 3.5); returns how many. An item whose fallback credential is available loses its hold (spec 061 S10).
     /// </summary>
     public static Task<int> ClearOperatorHoldsAsync(
         PipelineDbContext db, CancellationToken ct, IReadOnlyCollection<string>? pausedCredentials = null)
@@ -78,6 +80,40 @@ public static class PendingHoldResets
             }
         }
         return items.Count;
+    }
+
+    /// <summary>
+    /// Empties the stored job template (<c>AgentSelector</c>) of Pending items whose route may have changed; returns how
+    /// many. The Scheduler's loop skips an item while its stored job template is at its limit, so an outdated one would
+    /// keep the item waiting for a template it no longer needs. An item without one is always tried, whatever its stored
+    /// credential, and the dispatch stores the right one. The stored credentials stay: queries in this class find held
+    /// items by them. With <paramref name="onlyWithFallback"/> only items with a fallback credential: a pause or its end
+    /// moves no other item. An item whose Job is being created (it has a <c>K8sJobName</c>) is left alone. Throws
+    /// <see cref="DbUpdateConcurrencyException"/> when other writers win every attempt.
+    /// </summary>
+    public static async Task<int> ResetJobTemplatesAsync(PipelineDbContext db, bool onlyWithFallback, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        for (var attempt = 1; ; attempt++)
+        {
+            // Also drops the changes that an earlier failed save left on this context.
+            db.ChangeTracker.Clear();
+            var items = await db.WorkItems
+                .Where(w => w.Status == WorkItemStatus.Pending && w.AgentSelector != "" && w.K8sJobName == null)
+                .Where(w => !onlyWithFallback || w.FallbackCredential != null)
+                .ToListAsync(ct);
+            foreach (var item in items)
+                item.AgentSelector = "";
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                return items.Count;
+            }
+            catch (DbUpdateConcurrencyException) when (attempt < ResetAttempts)
+            {
+                // One save covers all items, so a dispatch of one of them undoes it for all: read them again.
+            }
+        }
     }
 
     private static async Task<int> ClearAsync(

@@ -394,9 +394,9 @@ public sealed class ConsolidationServiceTests
     [Fact]
     public async Task TriggerAsync_TransientDispatchFailure_LogsWarning_AndReturnsNull()
     {
-        // AC1: TryDistributeAsync with IWorkDistributor returning IsPermanentFailure = false.
+        // AC1: TryDistributeAsync with IWorkDistributor returning Success = false.
         // Verifies: return value is null, a Warning log is emitted containing the error message,
-        // and no Error log is emitted (which would indicate a permanent failure instead).
+        // and no Error log is emitted.
         //
         // "No issue-update or label-swap side effects" is structurally guaranteed: ConsolidationService
         // has no IIssueProvider, label-swapper, or similar dependency — those calls are architecturally
@@ -411,8 +411,7 @@ public sealed class ConsolidationServiceTests
             .ReturnsAsync(new DistributionResult(
                 Success: false,
                 WorkItemId: null,
-                ErrorMessage: transientErrorMessage,
-                IsPermanentFailure: false));  // explicit: drives the transient-failure else-branch
+                ErrorMessage: transientErrorMessage));
 
         var sink = new CapturingSink();
         var capturingLogger = new LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(sink).CreateLogger();
@@ -434,7 +433,7 @@ public sealed class ConsolidationServiceTests
             "a Warning containing the error message must be emitted for transient failures");
 
         sink.Events.Should().NotContain(e => e.Level == LogEventLevel.Error,
-            "a transient failure must not emit an Error log (Error is reserved for permanent failures)");
+            "a transient failure must not emit an Error log");
     }
 
     [Fact]

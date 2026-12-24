@@ -33,11 +33,14 @@ public static class HoldReasons
     /// <summary>No Kiro credential PVC is free.</summary>
     public const string PvcUnavailable = "pvc_unavailable";
 
+    /// <summary>The tracker cannot be read, so the item's queue label is not confirmed.</summary>
+    public const string TrackerUnavailable = "tracker_unavailable";
+
     /// <summary>Every hold reason.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
         NoRoute, ProfileUnavailable, NoTool, NoTemplate, CredentialPaused,
-        ConcurrencyLimit, GlobalConcurrencyLimit, PvcUnavailable,
+        ConcurrencyLimit, GlobalConcurrencyLimit, PvcUnavailable, TrackerUnavailable,
     ];
 
     /// <summary>
@@ -59,16 +62,14 @@ public static class HoldReasons
         NoTool => "No tool",
         NoTemplate => "No job template",
         CredentialPaused => "Credential paused",
-        ConcurrencyLimit => "Template limit",
-        GlobalConcurrencyLimit => "Global limit",
-        PvcUnavailable => "No Kiro slot",
+        TrackerUnavailable => "Tracker unavailable",
         _ => reason,
     };
 }
 
 /// <summary>
 /// Spec 056: the texts of the holds, shown on the Work page, in the dispatch answer, in the queueing previews and in
-/// the logs. The limit texts follow spec 057's chat refusal wording.
+/// the logs.
 /// </summary>
 public static class HoldTexts
 {
@@ -78,8 +79,22 @@ public static class HoldTexts
     /// <summary>The text of an item whose stored request cannot be read (req 3.3).</summary>
     public const string UnreadableRequest = "The work item's request cannot be read";
 
+    /// <summary>
+    /// The text of an item held by a spec 057 limit, per job template or for all agents. It names no numbers: they would
+    /// be outdated as soon as an agent ends or a limit changes. The Capacity page shows them.
+    /// </summary>
+    public const string AgentsBusy = "All agents busy";
+
     /// <summary>The text of a Kiro item with no free credential PVC.</summary>
     public const string PvcUnavailable = "No Kiro credential is free";
+
+    /// <summary>The text of an item whose queue label cannot be checked because its tracker cannot be read.</summary>
+    public const string TrackerUnavailable =
+        "The tracker cannot be read, so the queue label is not confirmed — tried again about once a minute";
+
+    /// <summary>The text of an item whose queue label cannot be checked because the tracker does not find its issue.</summary>
+    public const string IssueNotFound =
+        "The tracker does not find the issue, so the queue label is not confirmed — tried again about every 10 minutes; remove the item here if the issue is gone";
 
     /// <summary>No route resolves for <paramref name="taskType"/> work.</summary>
     public static string NoRoute(WorkItemTaskType taskType) =>
@@ -113,20 +128,6 @@ public static class HoldTexts
         ArgumentNullException.ThrowIfNull(main);
         ArgumentNullException.ThrowIfNull(fallback);
         return Cut($"{CredentialPaused(main)}; fallback {CredentialPaused(fallback)}");
-    }
-
-    /// <summary>
-    /// The text of an item held by a spec 057 limit, for example "4 of 4 agents are running for dotnet,kiro (limit set
-    /// in Settings)".
-    /// </summary>
-    public static string Limit(AgentStartDecision decision, string templateKey)
-    {
-        ArgumentNullException.ThrowIfNull(decision);
-        var where = decision.Source == LimitSource.Ui ? "Settings" : "the Helm chart";
-        var limit = decision.Limit?.ToString(CultureInfo.InvariantCulture) ?? "?";
-        return decision.Scope == LimitScope.Global
-            ? $"{decision.Running} of {limit} agents are running (limit set in {where})"
-            : $"{decision.Running} of {limit} agents are running for {templateKey} (limit set in {where})";
     }
 
     /// <summary><paramref name="text"/> cut to <see cref="MaxLength"/>.</summary>

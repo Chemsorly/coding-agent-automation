@@ -73,7 +73,18 @@ For Kubernetes deployments, a Helm chart is provided at `helm/coding-agent-autom
 
 ### Install
 
+> **Upgrading to the release with fallback routes (Spec 061):**
+> - **Switches.** Settings → Agents → Routing has two switches. **Light models** starts on when any global or repository row has a light model or light effort, else off; **Fallback routes** starts off. No work runs on a fallback until an admin gives a row a fallback and switches Fallback routes on.
+> - **OpenCode credentials per backend.** OpenCode now has one credential per backend, `opencode:<backend>`, the part of the route's model before the first `/`, shown as "OpenCode · \<backend>". A stored `opencode` pause applies only to OpenCode routes with a blank or `auto` model, or one without a backend prefix, so if OpenCode was paused before the upgrade, pause the backends in use by hand or resume it.
+> - **Model lists per credential.** Model lists are now stored per credential, not per tool: the Claude Code list becomes the Claude subscription's; press **Update models** for the Claude API key, whose list is empty until then. The endpoint is now `POST /api/ui/settings/models/{credential}/update`.
+> - **From v0.4.16:** that release already has the database migration, the stored switches, the dispatch to the fallback, the switch inside a run, the OpenCode credentials per backend, the model lists per credential and `POST /api/ui/settings/models/{credential}/update`. The switches on the Routing page, the API key's own list and the Run page line are new. v0.4.16 used light models whatever its stored switch said: if you use them, check that **Light models** is on.
+> - **While replicas roll:** an old agent ignores the fallback and ends a refused run as before, which is queued again; a new agent with an old API gets no fallback; open browser tabs must reload.
+>
+> No chart change is needed; the migration `AddWorkItemFallbackCredential` adds one nullable column to `WorkItems`.
+
 > **Upgrading to the release that writes changed agent credentials:** on an install without `secrets.agentApiKey` and `existingSecret`, the upgrade writes the non-empty `secrets.claudeOauthToken`, `secrets.claudeApiKey`, `secrets.opencodeConfigContent` and `secrets.otelHeaders` from your values into the agent Secret. Earlier releases ignored them after the first install. If you patched a newer value into the Secret by hand, update or empty the Helm value before you upgrade, or the old value comes back. See [Agent Secret](#agent-secret).
+
+> **Upgrading to the release without `database.migrateOnStartup`:** the Pipeline API now always applies pending migrations when it starts. If your values set it to `false`, the render fails until you remove it.
 
 > **Upgrading to the release with notifications (Spec 059):** nothing is sent until a destination exists. Global destinations are Helm values (`notifications.destinations`, each with a Secret that holds the webhook URL; see [Key values.yaml Settings](#key-valuesyaml-settings)); project admins add their own on the project page → Notifications. Set `web.publicUrl` to the cockpit's public address so messages link to the run, the triage and the credentials page; without it they link only to the issue and the pull request. With a destination set, the API pods connect out to `discord.com` or `*.api.powerplatform.com`: allow that where egress from the API pods is restricted. Config exports now carry the global template overrides (`notificationTemplates`) and the project destinations with their webhook URLs, so keep exports private; an older bundle imports with the built-in templates. While replicas roll, a change recorded by an old API replica sends nothing. No database migration: the last delivery of each destination is one row in the existing key-value store. See [Notifications](notifications.md).
 
@@ -183,7 +194,6 @@ The chart deploys:
 | `database.host` | PostgreSQL hostname (required) |
 | `database.port` | PostgreSQL port (default: `5432`) |
 | `database.auth.existingSecret` | K8s Secret containing database credentials (keys: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`) |
-| `database.migrateOnStartup` | Apply EF Core migrations on Pipeline API startup (default: `true`). With `false` the API refuses to start while migrations are pending. The API image has no migration tool, so to apply them, upgrade once with `true`. |
 | `database.sslMode` | Npgsql SSL mode: `Disable`, `Prefer`, `Require`, `VerifyCA`, `VerifyFull`. Defaults to `Require` in production if not set. Use `Disable` for in-cluster Postgres without TLS. |
 | `workDistribution.dispatch.rateLimitPerSecond` | Max dispatches per second (default: `10`) |
 | `workDistribution.dispatch.chatJobMaxDurationSeconds` | Max lifetime (seconds) of a **chat session** K8s Job pod (default: `7200`). Sets `activeDeadlineSeconds` on chat pods only. Work-item agent jobs and consolidation jobs derive their deadline from `PipelineConfiguration.AgentTimeout` (per-project overridable, default 30 min). |
@@ -409,7 +419,7 @@ The Pipeline API has no leader election, so it does not need a `coordination.k8s
 rules:
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["create", "get", "list", "watch", "delete"]
+    verbs: ["get", "list", "delete"]
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["create", "get", "update"]
@@ -419,9 +429,6 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]                 # per-Job: pod log tail of failed agent pods, kept on the run summary
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["create", "delete"]   # per-Job derived-key Secrets (GC'd via ownerReference)
 ```
 
 **Scheduler** (`CodingAgent.Scheduler`) ServiceAccount:

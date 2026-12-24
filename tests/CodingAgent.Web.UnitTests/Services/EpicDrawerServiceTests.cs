@@ -15,6 +15,8 @@ public class EpicDrawerServiceTests
 {
     private static readonly string[] EpicIds = ["100", "101"];
     private static readonly string[] BackendLabel = ["backend"];
+    private static readonly string[] SecondTemplateEpics = ["200"];
+    private static readonly PipelineJobTemplate[] TwoTemplates = [MakeTemplate("t-1"), MakeTemplate("t-2")];
 
     private readonly Mock<IUiBrowseClient> _mockBrowse;
     private readonly Mock<IUiDispatchClient> _mockDispatch;
@@ -60,7 +62,9 @@ public class EpicDrawerServiceTests
             .ReturnsAsync(new PagedResult<IssueSummary>
             {
                 Items = new List<IssueSummary> { MakeEpic("100", "agent:epic"), MakeEpic("101", "agent:epic-approved") },
-                HasMore = true, Page = 1, PageSize = 8,
+                HasMore = true,
+                Page = 1,
+                PageSize = 8,
             });
 
         var error = await _service.LoadEpicDrawerIssuesAsync(template, 1);
@@ -150,6 +154,57 @@ public class EpicDrawerServiceTests
         _mockDispatch.VerifyNoOtherCalls();
     }
 
+    // ── Template change ──
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EpicDrawer_ShownForAnotherTemplate_HasNothingOfTheFirstOne(bool bySwitchingTab)
+    {
+        SetupTemplateEpics("t-1", "100", "101");
+        SetupTemplateEpics("t-2", "200");
+        await OpenWithLabelAndHideAsync();
+
+        var error = bySwitchingTab
+            ? await _service.SwitchToEpicDrawerAsync("t-2", TwoTemplates)
+            : await _service.OpenEpicDrawerAsync("t-2", TwoTemplates);
+
+        Assert.Null(error);
+        Assert.True(_service.DrawerState.IsOpen);
+        Assert.Equal("t-2", _service.DrawerState.Template?.Id);
+        Assert.Equal(SecondTemplateEpics, _service.DrawerState.Items.Select(i => i.Identifier));
+        Assert.Empty(_service.DrawerState.SelectedLabels);
+        _mockBrowse.Verify(b => b.GetEpicsAsync("t-2", It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _mockBrowse.Verify(b => b.GetEpicsAsync("t-2", 1, null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SwitchToEpicDrawerAsync_ForTheSameTemplate_ReusesTheEpicsAndTheLabelFilter()
+    {
+        SetupTemplateEpics("t-1", "100");
+        await OpenWithLabelAndHideAsync();
+
+        var error = await _service.SwitchToEpicDrawerAsync("t-1", TwoTemplates);
+
+        Assert.Null(error);
+        Assert.True(_service.DrawerState.IsOpen);
+        Assert.Single(_service.DrawerState.Items);
+        Assert.Equal(BackendLabel, _service.DrawerState.SelectedLabels);
+        _mockBrowse.Verify(b => b.GetEpicsAsync("t-1", It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task OpenEpicDrawerAsync_ForTheSameTemplate_LoadsAgainWithTheLabelFilter()
+    {
+        SetupTemplateEpics("t-1", "100");
+        await OpenWithLabelAndHideAsync();
+
+        await _service.OpenEpicDrawerAsync("t-1", TwoTemplates);
+
+        _mockBrowse.Verify(b => b.GetEpicsAsync("t-1", 1,
+            It.Is<IReadOnlyList<string>?>(l => l != null && l.SequenceEqual(BackendLabel)), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ── Hide / CloseEpicDrawer ──
 
     [Fact]
@@ -162,12 +217,33 @@ public class EpicDrawerServiceTests
 
     // ── Helpers ──
 
+    /// <summary>Opens t-1's drawer, selects a label and hides the drawer, as a switch of tabs does.</summary>
+    private async Task OpenWithLabelAndHideAsync()
+    {
+        Assert.Null(await _service.OpenEpicDrawerAsync("t-1", TwoTemplates));
+        _service.DrawerState.ToggleLabel("backend");
+        _service.Hide();
+    }
+
+    /// <summary>Makes the API return epics with these numbers as the first page of one template.</summary>
+    private void SetupTemplateEpics(string templateId, params string[] epicIds) =>
+        _mockBrowse.Setup(b => b.GetEpicsAsync(templateId, 1, It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<IssueSummary>
+            {
+                Items = epicIds.Select(id => MakeEpic(id)).ToList(),
+                HasMore = false,
+                Page = 1,
+                PageSize = 8
+            });
+
     /// <summary>Makes the API return <paramref name="items"/> as the template's epics.</summary>
     private void SetupIssueProviderForEpic(IEnumerable<IssueSummary>? items = null) =>
         _mockBrowse.Setup(b => b.GetEpicsAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PagedResult<IssueSummary>
             {
                 Items = (items ?? Enumerable.Empty<IssueSummary>()).ToList(),
-                HasMore = false, Page = 1, PageSize = 8
+                HasMore = false,
+                Page = 1,
+                PageSize = 8
             });
 }

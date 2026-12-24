@@ -5,6 +5,7 @@ using CodingAgent.Web.Components.Pages;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.Services;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
@@ -1065,6 +1066,224 @@ public class RunsPageComponentTests : BunitContext
                 q.FinalStep == null &&
                 q.Outcomes!.SequenceEqual(new[] { RunOutcome.NeedsRefinement, RunOutcome.WontDo }),
             "the Rejected tab filters by outcome (needs refinement, won't do) and leaves the final-step filter unset");
+    }
+
+    /// <summary>
+    /// The Type filter is applied on the server: it asks for both decomposition run types from the first
+    /// page, and the quiet refresh keeps them.
+    /// </summary>
+    [Fact]
+    public async Task RunsTable_TypeFilter_AsksTheApiForTheType_FromTheFirstPage()
+    {
+        var queries = new List<RunHistoryQuery>();
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .Callback<RunHistoryQuery, CancellationToken>((q, _) => queries.Add(q))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary>
+            {
+                Items = [MakeSummary("r1")],
+                HasMore = true,
+                Page = 1,
+                PageSize = 25,
+            });
+
+        var cut = Render<Runs>();
+
+        var nextBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Next"));
+        await cut.InvokeAsync(() => nextBtn.Click());
+        queries[^1].Page.Should().Be(2, "the type is chosen on the second page");
+
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        await cut.InvokeAsync(() => typeFilter.Change("Decomposition"));
+
+        queries[^1].Page.Should().Be(1, "a new filter starts at the first page");
+        queries[^1].RunTypes.Should().Equal(PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition);
+
+        var queriesBeforeRefresh = queries.Count;
+        var refreshBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Refresh"));
+        await cut.InvokeAsync(() => refreshBtn.Click());
+
+        queries.Should().HaveCount(queriesBeforeRefresh + 1);
+        queries[^1].RunTypes.Should().Equal(PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition);
+    }
+
+    /// <summary>A type that no run has returns an empty page; the page then still offers to clear the filter.</summary>
+    [Fact]
+    public async Task RunsTable_TypeFilter_NoSuchRun_OffersToClearTheFilter()
+    {
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((RunHistoryQuery q, CancellationToken _) =>
+                q.RunTypes is null ? OnePage(MakeSummary("r1")) : OnePage());
+
+        var cut = Render<Runs>();
+
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        await cut.InvokeAsync(() => typeFilter.Change("Triage"));
+
+        cut.Markup.Should().Contain("No runs match the current filters");
+
+        var clearBtn = cut.FindAll("button").First(b => b.TextContent.Trim() == "Clear filters");
+        await cut.InvokeAsync(() => clearBtn.Click());
+
+        cut.FindAll(".monitoring-table tbody tr").Should().HaveCount(1, "the run is back once the filter is cleared");
+    }
+
+    [Theory]
+    [InlineData("Implementation", new[] { PipelineRunType.Implementation })]
+    [InlineData("Review", new[] { PipelineRunType.Review })]
+    [InlineData("Decomposition", new[] { PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition })]
+    [InlineData("Triage", new[] { PipelineRunType.Triage })]
+    [InlineData("Consolidation", new[] { PipelineRunType.Consolidation })]
+    public async Task RunsTable_TypeFilter_EachOption_RequestsItsRunTypes(string option, PipelineRunType[] expected)
+    {
+        var queries = new List<RunHistoryQuery>();
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .Callback<RunHistoryQuery, CancellationToken>((q, _) => queries.Add(q))
+            .ReturnsAsync(OnePage(MakeSummary("r1")));
+
+        var cut = Render<Runs>();
+
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        await cut.InvokeAsync(() => typeFilter.Change(option));
+
+        queries[^1].RunTypes.Should().Equal(expected);
+    }
+
+    [Fact]
+    public async Task RunsTable_ClearFilters_AsksForAllTypes_FromTheFirstPage()
+    {
+        var queries = new List<RunHistoryQuery>();
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .Callback<RunHistoryQuery, CancellationToken>((q, _) => queries.Add(q))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary>
+            {
+                Items = [MakeSummary("r1")],
+                HasMore = true,
+                Page = 1,
+                PageSize = 25,
+            });
+
+        var cut = Render<Runs>();
+
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        await cut.InvokeAsync(() => typeFilter.Change("Implementation"));
+        var nextBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Next"));
+        await cut.InvokeAsync(() => nextBtn.Click());
+        queries[^1].Page.Should().Be(2, "the filters are cleared on the second page");
+
+        var initiatedByFilter = cut.Find("select.column-filter[aria-label='Filter by Initiated by']");
+        await cut.InvokeAsync(() => initiatedByFilter.Change("nobody"));
+        var clearBtn = cut.FindAll("button").First(b => b.TextContent.Trim() == "Clear filters");
+        await cut.InvokeAsync(() => clearBtn.Click());
+
+        queries[^1].Page.Should().Be(1, "clearing the filters starts at the first page");
+        queries[^1].RunTypes.Should().BeNull();
+    }
+
+    [Fact]
+    public void RunsTable_EmptyHistory_WithoutTypeFilter_SaysNoRunsYet()
+    {
+        var cut = Render<Runs>();
+
+        cut.Find(".cockpit-empty").TextContent.Trim().Should().Be("No runs yet.");
+        cut.FindAll("button").Should().NotContain(b => b.TextContent.Trim() == "Clear filters");
+    }
+
+    // ── Stale responses are dropped ──────────────────────────────────────────
+
+    [Fact]
+    public async Task RunsTable_QuietRefreshAnsweredAfterTypeChange_KeepsTheFilteredPage()
+    {
+        var held = new TaskCompletionSource<PagedResult<PipelineRunSummary>>();
+        _mockRunHistory
+            .SetupSequence(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1")))
+            .Returns(held.Task)
+            .ReturnsAsync(OnePage(MakeSummary("r2", runType: PipelineRunType.Consolidation)));
+
+        var cut = Render<Runs>();
+
+        var refreshBtn = cut.FindAll("button").First(b => b.TextContent.Contains("Refresh"));
+        var staleRefresh = cut.InvokeAsync(() => refreshBtn.ClickAsync(new MouseEventArgs()));
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        await cut.InvokeAsync(() => typeFilter.Change("Consolidation"));
+        staleRefresh.IsCompleted.Should().BeFalse("the old refresh is still waiting for its response");
+
+        held.SetResult(OnePage(MakeSummary("r1")));
+        await staleRefresh;
+
+        cut.FindAll(".monitoring-table tbody tr").Should().ContainSingle()
+            .Which.TextContent.Should().Contain("Consolidation");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunsTable_OlderLoadAnsweredLast_IsDropped(bool olderFails)
+    {
+        var held = new TaskCompletionSource<PagedResult<PipelineRunSummary>>();
+        _mockRunHistory
+            .SetupSequence(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1")))
+            .Returns(held.Task)
+            .ReturnsAsync(OnePage(MakeSummary("r3", issueIdentifier: "77")));
+
+        var cut = Render<Runs>();
+
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        var olderLoad = cut.InvokeAsync(() => typeFilter.ChangeAsync(new ChangeEventArgs { Value = "Implementation" }));
+        var failedTab = cut.FindAll("button.cockpit-seg-btn").First(b => b.TextContent.Trim() == "Failed");
+        await cut.InvokeAsync(() => failedTab.Click());
+        olderLoad.IsCompleted.Should().BeFalse("the older load is still waiting for its response");
+
+        if (olderFails)
+            held.SetException(new HttpRequestException("boom"));
+        else
+            held.SetResult(OnePage(MakeSummary("r2", issueIdentifier: "55")));
+        await olderLoad;
+
+        cut.Markup.Should().NotContain("Failed to load runs");
+        cut.FindAll(".monitoring-table tbody tr").Should().ContainSingle()
+            .Which.TextContent.Should().Contain("#77");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RunsTable_OlderLoadAnsweredFirst_KeepsLoadingUntilTheNewerAnswers(bool olderFails)
+    {
+        var older = new TaskCompletionSource<PagedResult<PipelineRunSummary>>();
+        var newer = new TaskCompletionSource<PagedResult<PipelineRunSummary>>();
+        _mockRunHistory
+            .SetupSequence(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1")))
+            .Returns(older.Task)
+            .Returns(newer.Task);
+
+        var cut = Render<Runs>();
+
+        var typeFilter = cut.Find("select.column-filter[aria-label='Filter by Type']");
+        var olderLoad = cut.InvokeAsync(() => typeFilter.ChangeAsync(new ChangeEventArgs { Value = "Implementation" }));
+        var failedTab = cut.FindAll("button.cockpit-seg-btn").First(b => b.TextContent.Trim() == "Failed");
+        var newerLoad = cut.InvokeAsync(() => failedTab.ClickAsync(new MouseEventArgs()));
+
+        if (olderFails)
+            older.SetException(new HttpRequestException("boom"));
+        else
+            older.SetResult(OnePage(MakeSummary("r2", issueIdentifier: "55")));
+        await olderLoad;
+
+        cut.Find(".cockpit-empty").TextContent.Trim().Should().Be("Loading runs…");
+
+        newer.SetResult(OnePage(MakeSummary("r3", issueIdentifier: "77")));
+        await newerLoad;
+
+        cut.Markup.Should().NotContain("Failed to load runs");
+        cut.FindAll(".monitoring-table tbody tr").Should().ContainSingle()
+            .Which.TextContent.Should().Contain("#77");
     }
 
     /// <summary>

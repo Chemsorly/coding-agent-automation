@@ -65,16 +65,8 @@ public sealed class InsightsPage
     public async Task SelectWindowAsync(string windowHours)
     {
         await _page.SelectOptionAsync("[aria-label='Time window']", windowHours);
-        // Wait for the re-load triggered by @bind:after
-        await WaitForLoadCompleteAsync();
-        // TODO [WARNING]: The WaitForTimeoutAsync(500) below is a fixed sleep that is both unreliable and wasteful.
-        // Between SelectOptionAsync and Blazor Server setting _loading=true, the DOM still shows the previous
-        // window's data (no loading card yet), so the first WaitForLoadCompleteAsync above returns immediately
-        // before the new load begins. On a slow CI runner the 500ms may expire before the reload completes,
-        // causing the second WaitForLoadCompleteAsync to pass while data is still stale. Replace with a
-        // deterministic wait that polls until data-testid="insights-total" shows the newly expected count,
-        // or wait for the loading card to appear before waiting for it to disappear.
-        await _page.WaitForTimeoutAsync(500);
+        // @bind:after starts the reload with the change event; the old figures stay until its answer has rendered.
+        await _page.WaitForSettledAsync();
         await WaitForLoadCompleteAsync();
     }
 

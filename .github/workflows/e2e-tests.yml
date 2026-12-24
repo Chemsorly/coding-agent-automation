@@ -99,7 +99,7 @@ jobs:
           run_part() {
             local part=$1 filter=$2
             mkdir -p "$RUNNER_TEMP/tmp-$part"
-            TMPDIR="$RUNNER_TEMP/tmp-$part" dotnet vstest tests/CodingAgent.Web.E2ETests/bin/Debug/net11.0/CodingAgent.Web.E2ETests.dll --TestCaseFilter:"$filter" --Blame:"CollectHangDump;HangDumpType=None;TestTimeout=5m" --logger:trx --ResultsDirectory:"TestResults/part$part" 2>&1 | sed -u "s/^/[$part] /"
+            TMPDIR="$RUNNER_TEMP/tmp-$part" dotnet vstest tests/CodingAgent.Web.E2ETests/bin/Debug/net11.0/CodingAgent.Web.E2ETests.dll --TestCaseFilter:"$filter" --Blame:"CollectHangDump;HangDumpType=None;TestTimeout=5m" --logger:"console;verbosity=normal" --logger:trx --ResultsDirectory:"TestResults/part$part" 2>&1 | sed -u "s/^/[$part] /"
           }
           run_part 0 "$E2E_FILTER_0" &
           first=$!
@@ -179,7 +179,7 @@ jobs:
           echo "System tests: ${COUNT}"
 
       - name: Run System tests
-        run: dotnet vstest tests/CodingAgent.Web.E2ETests/bin/Debug/net11.0/CodingAgent.Web.E2ETests.dll --TestCaseFilter:"Category=System" --Blame:"CollectHangDump;HangDumpType=None;TestTimeout=5m" --logger:trx --ResultsDirectory:"TestResults/system"
+        run: dotnet vstest tests/CodingAgent.Web.E2ETests/bin/Debug/net11.0/CodingAgent.Web.E2ETests.dll --TestCaseFilter:"Category=System" --Blame:"CollectHangDump;HangDumpType=None;TestTimeout=5m" --logger:"console;verbosity=normal" --logger:trx --ResultsDirectory:"TestResults/system"
         env:
           ASPNETCORE_ENVIRONMENT: Development
           E2E_REQUIRE_DOCKER: 'true'

@@ -446,7 +446,7 @@ public class RepositoryPageServiceTests
         var (success, _, message) = await svc.SaveRoutesAsync(rows);
 
         success.Should().BeTrue();
-        message.Should().Contain("work created from now on");
+        message.Should().Be("Agent routing saved. It applies at the next dispatch; running work keeps its route.");
         sent!.AgentRoutes.Should().BeEquivalentTo(new Dictionary<WorkItemTaskType, AgentRoute>
         {
             [WorkItemTaskType.Decomposition] = new("p-claude", "claude-opus-5-5", "auto"),
@@ -873,6 +873,28 @@ public class RepositoryPageServiceTests
         Assert.True(svc.Template.Enabled);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SaveBehaviourAsync_StoresTheTriageSwitch(bool enabled)
+    {
+        // The stored value is the opposite, so keeping it fails in both cases.
+        var template = DefaultTemplate with { TriageEnabled = !enabled };
+        SetupPage(template);
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+        _settings.Setup(s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        var form = RepositoryPageService.BehaviourFormModel.FromTemplate(template);
+        form.TriageEnabled = enabled;
+
+        var (success, error, _) = await svc.SaveBehaviourAsync(form);
+
+        Assert.True(success, error);
+        Assert.Equal(enabled, svc.Template!.TriageEnabled);
+    }
+
     [Fact]
     public async Task SaveBehaviourAsync_EmptyName_ReturnsError()
     {
@@ -989,6 +1011,14 @@ public class RepositoryPageServiceTests
         Assert.Single(form.SetupSteps!);
         Assert.Single(form.Secrets!);
         Assert.Single(form.BlacklistedPaths!);
+    }
+
+    [Fact]
+    public void BehaviourFormModel_FromTemplate_CopiesTheTriageSwitch()
+    {
+        var form = RepositoryPageService.BehaviourFormModel.FromTemplate(DefaultTemplate with { TriageEnabled = true });
+
+        Assert.True(form.TriageEnabled);
     }
 
     // ── BindingFormModel.FromTemplate ─────────────────────────────────────
@@ -1133,4 +1163,210 @@ public class RepositoryPageServiceTests
 
         Assert.Equal("Template not found.", error);
     }
+
+    // ── Drawer label filter ───────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(nameof(RepositoryPageService.DrawerToggleLabelAsync), "issues failed")]
+    [InlineData(nameof(RepositoryPageService.DrawerClearLabelsAsync), "issues failed")]
+    [InlineData(nameof(RepositoryPageService.PrDrawerToggleLabelAsync), "pull requests failed")]
+    [InlineData(nameof(RepositoryPageService.PrDrawerClearLabelsAsync), "pull requests failed")]
+    [InlineData(nameof(RepositoryPageService.EpicDrawerToggleLabelAsync), "epics failed")]
+    [InlineData(nameof(RepositoryPageService.EpicDrawerClearLabelsAsync), "epics failed")]
+    public async Task LabelChange_ReturnsTheErrorOfTheReload(string method, string expected)
+    {
+        SetupPage();
+        _issueDrawer.Setup(d => d.LoadDrawerIssuesPageAsync(It.IsAny<PipelineJobTemplate>(), 1)).ReturnsAsync("issues failed");
+        _prDrawer.Setup(d => d.LoadPrDrawerPageAsync(It.IsAny<PipelineJobTemplate>(), 1)).ReturnsAsync("pull requests failed");
+        _epicDrawer.Setup(d => d.LoadEpicDrawerIssuesAsync(It.IsAny<PipelineJobTemplate>(), 1)).ReturnsAsync("epics failed");
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+
+        var error = await ChangeLabels(svc, method);
+
+        Assert.Equal(expected, error);
+    }
+
+    [Theory]
+    [InlineData(nameof(RepositoryPageService.DrawerToggleLabelAsync))]
+    [InlineData(nameof(RepositoryPageService.DrawerClearLabelsAsync))]
+    [InlineData(nameof(RepositoryPageService.PrDrawerToggleLabelAsync))]
+    [InlineData(nameof(RepositoryPageService.PrDrawerClearLabelsAsync))]
+    [InlineData(nameof(RepositoryPageService.EpicDrawerToggleLabelAsync))]
+    [InlineData(nameof(RepositoryPageService.EpicDrawerClearLabelsAsync))]
+    public async Task LabelChange_TemplateNull_LoadsNothing(string method)
+    {
+        SetupPage();
+        var svc = CreateService();
+        await svc.InitializeAsync("unknown");
+
+        var error = await ChangeLabels(svc, method);
+
+        Assert.Null(error);
+        _issueDrawer.Verify(d => d.LoadDrawerIssuesPageAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<int>()), Times.Never);
+        _prDrawer.Verify(d => d.LoadPrDrawerPageAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<int>()), Times.Never);
+        _epicDrawer.Verify(d => d.LoadEpicDrawerIssuesAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<int>()), Times.Never);
+    }
+
+    // ── Drawer dependency check ───────────────────────────────────────────
+
+    [Fact]
+    public async Task CheckDrawerDependenciesAsync_OpenDrawer_ChecksItWithTheDrawersToken()
+    {
+        var drawer = _issueDrawer.Object.DrawerState;
+        drawer.Template = DefaultTemplate;
+        var svc = CreateService();
+        Action onProgress = () => { };
+
+        await svc.CheckDrawerDependenciesAsync(onProgress);
+
+        Assert.NotEqual(CancellationToken.None, drawer.CancellationToken);
+        _issueDrawer.Verify(d => d.CheckDrawerDependenciesAsync(DefaultTemplate, onProgress, drawer.CancellationToken), Times.Once);
+    }
+
+    [Fact]
+    public async Task CheckDrawerDependenciesAsync_ClosedDrawer_ChecksNothing()
+    {
+        var svc = CreateService();
+
+        await svc.CheckDrawerDependenciesAsync(() => { });
+
+        _issueDrawer.Verify(d => d.CheckDrawerDependenciesAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<Action?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task CheckDrawerDependenciesAsync_CheckCancelled_Completes()
+    {
+        _issueDrawer.Setup(d => d.CheckDrawerDependenciesAsync(It.IsAny<PipelineJobTemplate>(), It.IsAny<Action?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+        _issueDrawer.Object.DrawerState.Template = DefaultTemplate;
+        var svc = CreateService();
+
+        var exception = await Record.ExceptionAsync(() => svc.CheckDrawerDependenciesAsync(() => { }));
+
+        Assert.Null(exception);
+        _issueDrawer.Verify(d => d.CheckDrawerDependenciesAsync(DefaultTemplate, It.IsAny<Action?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // ── Drawer status badges ──────────────────────────────────────────────
+
+    [Fact]
+    public async Task ProcessingStatus_NoDrawerOpen_IsNullWithoutALookup()
+    {
+        SetupPage(); // a project without an epic tracker
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+
+        Assert.Null(svc.GetIssueProcessingStatus("7"));
+        Assert.Null(svc.GetPrProcessingStatus("7"));
+        Assert.Null(svc.GetEpicProcessingStatus("7"));
+        _issueDrawer.Verify(d => d.GetIssueWorkItemStatus(It.IsAny<IssueIdentifier>(), It.IsAny<ProviderConfigId>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task DrawerMethods_NullArgument_Throw()
+    {
+        var svc = CreateService();
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => svc.DrawerToggleLabelAsync(null!));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => svc.PrDrawerToggleLabelAsync(null!));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => svc.EpicDrawerToggleLabelAsync(null!));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => svc.CheckDrawerDependenciesAsync(null!));
+        Assert.Throws<ArgumentNullException>(() => svc.GetIssueProcessingStatus(null!));
+        Assert.Throws<ArgumentNullException>(() => svc.GetPrProcessingStatus(null!));
+        Assert.Throws<ArgumentNullException>(() => svc.GetEpicProcessingStatus(null!));
+    }
+
+    // ── Refresh of the active items before a drawer opens ─────────────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenPrOrEpicDrawer_RefreshesTheActiveItemsBeforeItOpens(bool epic)
+    {
+        SetupPage();
+        var order = new List<string>();
+        var refresh = new TaskCompletionSource();
+        _issueDrawer.Setup(d => d.RefreshActiveIssuesAsync(It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()))
+            .Callback<TemplateId, CancellationToken>((id, _) => order.Add($"refresh {id.Value}"))
+            .Returns(refresh.Task);
+        _prDrawer.Setup(d => d.OpenPrDrawerAsync(It.IsAny<TemplateId>(), It.IsAny<IReadOnlyList<PipelineJobTemplate>>(), It.IsAny<Func<Task>?>()))
+            .Callback(() => order.Add("open"))
+            .ReturnsAsync((string?)null);
+        _epicDrawer.Setup(d => d.OpenEpicDrawerAsync(It.IsAny<TemplateId>(), It.IsAny<IReadOnlyList<PipelineJobTemplate>>(), It.IsAny<Func<Task>?>()))
+            .Callback(() => order.Add("open"))
+            .ReturnsAsync((string?)null);
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+
+        var opening = OpenPrOrEpicDrawer(svc, epic);
+
+        Assert.Equal([$"refresh {TemplateId}"], order);
+        Assert.False(opening.IsCompleted);
+
+        refresh.SetResult();
+        await opening;
+
+        Assert.Equal([$"refresh {TemplateId}", "open"], order);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenPrOrEpicDrawer_WhenTheRefreshFails_StillOpensAndReturnsTheDrawersAnswer(bool epic)
+    {
+        SetupPage();
+        _issueDrawer.Setup(d => d.RefreshActiveIssuesAsync(It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("The API returned 404."));
+        _prDrawer.Setup(d => d.OpenPrDrawerAsync(It.IsAny<TemplateId>(), It.IsAny<IReadOnlyList<PipelineJobTemplate>>(), It.IsAny<Func<Task>?>()))
+            .ReturnsAsync("the drawer's answer");
+        _epicDrawer.Setup(d => d.OpenEpicDrawerAsync(It.IsAny<TemplateId>(), It.IsAny<IReadOnlyList<PipelineJobTemplate>>(), It.IsAny<Func<Task>?>()))
+            .ReturnsAsync("the drawer's answer");
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+
+        var error = await OpenPrOrEpicDrawer(svc, epic);
+
+        Assert.Equal("the drawer's answer", error);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpenPrOrEpicDrawer_TemplateNull_RefreshesNothing(bool epic)
+    {
+        SetupPage();
+        var svc = CreateService();
+        await svc.InitializeAsync("unknown");
+
+        await OpenPrOrEpicDrawer(svc, epic);
+
+        _issueDrawer.Verify(d => d.RefreshActiveIssuesAsync(It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task OpenIssueDrawerAsync_LeavesTheRefreshToTheIssueDrawerService()
+    {
+        SetupPage();
+        var svc = CreateService();
+        await svc.InitializeAsync(TemplateId);
+
+        await svc.OpenIssueDrawerAsync(() => Task.CompletedTask);
+
+        _issueDrawer.Verify(d => d.RefreshActiveIssuesAsync(It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    private static Task<string?> ChangeLabels(RepositoryPageService svc, string method) => method switch
+    {
+        nameof(RepositoryPageService.DrawerToggleLabelAsync) => svc.DrawerToggleLabelAsync("bug"),
+        nameof(RepositoryPageService.DrawerClearLabelsAsync) => svc.DrawerClearLabelsAsync(),
+        nameof(RepositoryPageService.PrDrawerToggleLabelAsync) => svc.PrDrawerToggleLabelAsync("bug"),
+        nameof(RepositoryPageService.PrDrawerClearLabelsAsync) => svc.PrDrawerClearLabelsAsync(),
+        nameof(RepositoryPageService.EpicDrawerToggleLabelAsync) => svc.EpicDrawerToggleLabelAsync("bug"),
+        nameof(RepositoryPageService.EpicDrawerClearLabelsAsync) => svc.EpicDrawerClearLabelsAsync(),
+        _ => throw new ArgumentOutOfRangeException(nameof(method), method, "Unknown label method."),
+    };
+
+    private static Task<string?> OpenPrOrEpicDrawer(RepositoryPageService svc, bool epic) =>
+        epic ? svc.OpenEpicDrawerAsync(() => Task.CompletedTask) : svc.OpenPrDrawerAsync(() => Task.CompletedTask);
 }

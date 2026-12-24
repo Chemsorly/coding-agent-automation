@@ -221,16 +221,8 @@ public sealed class ApiStartupSeedingTests : IDisposable
         var sp = services.BuildServiceProvider();
         var lockProvider = sp.GetRequiredService<IDistributedLockProvider>();
 
-        // Config with MigrateOnStartup=false — InMemory EF returns empty pending migrations.
-        var svcConfig = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Database:MigrateOnStartup"] = "false"
-            })
-            .Build();
-
         var startupService = new DatabaseStartupService(
-            factory, lockProvider, svcConfig, new LoggerConfiguration().CreateLogger(), probeMock.Object);
+            factory, lockProvider, new LoggerConfiguration().CreateLogger(), probeMock.Object);
 
         // Build a minimal WebApplication — its services are only used for the DI fallback
         // path in RunApiMigrationsAsync (not reached when startupServiceOverride is supplied).
@@ -253,7 +245,7 @@ public sealed class ApiStartupSeedingTests : IDisposable
             .Build();
 
         // Act: passes startupServiceOverride so HandleMigrationsAsync uses InMemory EF
-        // (which reports 0 pending migrations with MigrateOnStartup=false via the mock probe).
+        // (which has no migrations, so the step returns early).
         await app.RunApiMigrationsAsync(appConfig, startupService);
 
         // Assert: seeding ran through RunStartupSeedingAsync
@@ -610,7 +602,6 @@ public sealed class ApiStartupSeedingTests : IDisposable
         new DatabaseStartupService(
             _dbFactory,
             _lockProvider,
-            new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>()).Build(),
             logger ?? new LoggerConfiguration().CreateLogger(),
             probe: null);
 

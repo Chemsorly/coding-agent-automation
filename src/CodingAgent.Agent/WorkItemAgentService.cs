@@ -301,7 +301,7 @@ public sealed class WorkItemAgentService : BackgroundService, IAgentService
                     "Check that OrchestratorUrl ({OrchestratorUrl}) points to the API service (port 8080) " +
                     "and that the API pod is fully ready. Exiting so the Job retries.",
                     _workItemId,
-                    Environment.GetEnvironmentVariable("ORCHESTRATOR_URL") ?? "(not set)");
+                    Environment.GetEnvironmentVariable(AgentDefaults.EnvOrchestratorUrl) ?? "(not set)");
             }
             else
             {

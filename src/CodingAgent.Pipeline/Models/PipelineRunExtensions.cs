@@ -72,9 +72,20 @@ public static class PipelineRunExtensions
         }.CostText();
 
     /// <summary>
-    /// Accumulates token usage and cost from an agent result into the pipeline run totals.
+    /// Accumulates token usage and cost from an agent result into the pipeline run totals. The attempts discarded
+    /// before it (<see cref="AgentResult.DiscardedAttempts"/>) are booked first, in order, each like a call of its own.
     /// </summary>
     public static void AccumulateTokenUsage(this PipelineRun run, AgentResult? result, string? phase = null)
+    {
+        if (result is null) return;
+
+        foreach (var discarded in result.DiscardedAttempts)
+            BookAttempt(run, discarded, phase);
+        BookAttempt(run, result, phase);
+    }
+
+    /// <summary>Adds what one attempt used to the run totals and to its phase.</summary>
+    private static void BookAttempt(PipelineRun run, AgentResult result, string? phase)
     {
         if (phase is not null && result is { ToolCalls.Count: > 0 } or { UnavailableMcpServers.Count: > 0 })
         {
@@ -83,16 +94,16 @@ public static class PipelineRunExtensions
                 (_, existing) => AddToolCalls(existing, result));
         }
 
-        if (result?.UsageDetails is { RateLimits.Count: > 0 } details)
+        if (result.UsageDetails is { RateLimits.Count: > 0 } details)
         {
             foreach (var observation in details.RateLimits)
                 run.Metrics.RateLimits[observation.Window] = observation;
         }
 
-        if (result?.Usage is null)
+        if (result.Usage is null)
         {
             // A provider without token counts (Kiro) can still report how full its context got.
-            if (phase is not null && result?.UsageDetails is { } contextOnly
+            if (phase is not null && result.UsageDetails is { } contextOnly
                 && (contextOnly.PeakContextTokens is not null || contextOnly.ContextWindowTokens is not null))
             {
                 run.Metrics.PhaseBreakdown.AddOrUpdate(phase,
@@ -110,7 +121,7 @@ public static class PipelineRunExtensions
 
         if (phase is not null)
         {
-            run.Metrics.PhaseBreakdown.AddOrUpdate(phase,
+            run.Metrics.PhaseBreakdown.AddOrUpdate(UsageKey(run, phase, result.UsageDetails?.BillingMode),
                 AddUsage(new PhaseUsage(0, null), result.Usage, result.Cost, result.UsageDetails),
                 (_, existing) => AddUsage(existing, result.Usage, result.Cost, result.UsageDetails));
         }
@@ -137,6 +148,18 @@ public static class PipelineRunExtensions
                 (_, existing) => AddUsage(existing, usage, cost: null, details: null));
         }
     }
+
+    /// <summary>The breakdown key of one call: the phase, or its fallback key when the phase's entry was paid another way.</summary>
+    private static string UsageKey(PipelineRun run, string phase, string? billingMode) =>
+        IsKnownBilling(billingMode)
+        && run.Metrics.PhaseBreakdown.TryGetValue(phase, out var entry)
+        && IsKnownBilling(entry.BillingMode)
+        && entry.BillingMode != billingMode
+            ? phase + PhaseUsage.FallbackKeySuffix
+            : phase;
+
+    private static bool IsKnownBilling(string? billingMode) =>
+        billingMode is AgentBillingModes.Api or AgentBillingModes.Subscription;
 
     /// <summary>
     /// Returns <paramref name="phase"/> with tool calls and unavailable servers from <paramref name="result"/> merged in.
@@ -222,17 +245,18 @@ public static class PipelineRunExtensions
     /// <param name="elapsedSeconds">Agent execution duration for this invocation.</param>
     /// <param name="provider">Provider name tag ("kiro", "opencode", etc.).</param>
     /// <param name="model">Model name, or null if unknown.</param>
-    public static void AccumulateAgentSession(this PipelineRun run, string? phase, double elapsedSeconds, string? provider = null, string? model = null)
+    /// <param name="billingMode">How the call was paid for, or null if unknown.</param>
+    public static void AccumulateAgentSession(this PipelineRun run, string? phase, double elapsedSeconds, string? provider = null, string? model = null, string? billingMode = null)
     {
         if (phase is null) return;
 
-        run.Metrics.PhaseBreakdown.AddOrUpdate(phase,
+        run.Metrics.PhaseBreakdown.AddOrUpdate(UsageKey(run, phase, billingMode),
             new PhaseUsage(0, null, 1, elapsedSeconds, provider, model),
             (_, existing) => existing with
             {
                 SessionCount = existing.SessionCount + 1,
                 AgentTimeSeconds = existing.AgentTimeSeconds + elapsedSeconds,
-                // Prefer first non-null provider/model seen (they should all be the same per phase in practice)
+                // Prefer the first non-null provider/model seen; calls paid another way have their own entry (UsageKey).
                 Provider = existing.Provider ?? provider,
                 Model = existing.Model ?? model
             });

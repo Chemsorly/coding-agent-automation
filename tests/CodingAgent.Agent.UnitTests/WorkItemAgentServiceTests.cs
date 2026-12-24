@@ -17,6 +17,7 @@ namespace CodingAgent.Agent.UnitTests;
 /// we test constructor validation, CancelPipeline behavior, and observable contract.
 /// Full lifecycle is tested via E2E tests.
 /// </summary>
+[Collection("EnvironmentVariables")]
 public class WorkItemAgentServiceTests : IAsyncDisposable
 {
     private readonly Mock<Serilog.ILogger> _mockLogger = new();
@@ -680,10 +681,16 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
             Mock.Of<IJobCompletionReporter>(),
             new AgentId("agent-1"), _mockLifetime.Object, _mockLogger.Object));
 
+        // The log names the orchestrator URL the pod was given, so the operator can check it
+        const string orchestratorUrl = "http://orchestrator-404.test:9191";
+        var previousOrchestratorUrl = Environment.GetEnvironmentVariable("ORCHESTRATOR_URL");
+
         // Act
         var previousExitCode = Environment.ExitCode;
         try
         {
+            Environment.SetEnvironmentVariable("ORCHESTRATOR_URL", orchestratorUrl);
+
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await service.StartAsync(cts.Token);
 
@@ -697,6 +704,7 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
         finally
         {
             Environment.ExitCode = previousExitCode;
+            Environment.SetEnvironmentVariable("ORCHESTRATOR_URL", previousOrchestratorUrl);
         }
 
         capturedExitCode.Should().NotBe(0,
@@ -709,9 +717,9 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
             l => l.Error(
                 It.IsAny<Exception>(),
                 It.Is<string>(s => s.Contains("404") && s.Contains("hub route unreachable")),
-                It.IsAny<string>(),
-                It.IsAny<string>()),
-            Times.AtLeastOnce,
+                "job-404",
+                orchestratorUrl),
+            Times.Once,
             "404 hub failures must log the hub-route-unreachable message");
     }
 

@@ -166,6 +166,68 @@ public class PhaseBreakdownTests
         phase.Cost.Should().Be(0.15m);
     }
 
+    [Theory]
+    [InlineData(AgentBillingModes.Subscription, AgentBillingModes.Api)]
+    [InlineData(AgentBillingModes.Api, AgentBillingModes.Subscription)]
+    public void AccumulateTokenUsage_AfterASwitchOfTheBillingMode_KeepsTheTwoCostsApart(string first, string second)
+    {
+        var run = CreateRun();
+
+        run.AccumulateAgentSession("quality_gate", 10, "claude", "claude-opus-5-5", first);
+        run.AccumulateTokenUsage(PaidResult(first, 2.00m), phase: "quality_gate");
+        run.AccumulateAgentSession("quality_gate", 5, "claude", "claude-sonnet-5-5", second);
+        run.AccumulateTokenUsage(PaidResult(second, 0.50m), phase: "quality_gate");
+
+        var phase = run.Metrics.PhaseBreakdown["quality_gate"];
+        phase.Cost.Should().Be(2.00m);
+        phase.BillingMode.Should().Be(first);
+        phase.SessionCount.Should().Be(1);
+        phase.Model.Should().Be("claude-opus-5-5");
+
+        var fallback = run.Metrics.PhaseBreakdown["quality_gate_fallback"];
+        fallback.Cost.Should().Be(0.50m);
+        fallback.BillingMode.Should().Be(second);
+        fallback.SessionCount.Should().Be(1);
+        fallback.Model.Should().Be("claude-sonnet-5-5");
+
+        run.TotalCost.Should().Be(2.50m);
+    }
+
+    [Fact]
+    public void AccumulateTokenUsage_UnknownBillingMode_StaysOnThePhase()
+    {
+        var run = CreateRun();
+
+        run.AccumulateTokenUsage(PaidResult(AgentBillingModes.Subscription, 1.00m), phase: "quality_gate");
+        run.AccumulateTokenUsage(PaidResult(AgentBillingModes.Unknown, 0.50m), phase: "quality_gate");
+        run.AccumulateTokenUsage(PaidResult(billingMode: null, 0.25m), phase: "quality_gate");
+
+        run.Metrics.PhaseBreakdown.Keys.Should().Equal("quality_gate");
+        run.Metrics.PhaseBreakdown["quality_gate"].Cost.Should().Be(1.75m);
+    }
+
+    [Fact]
+    public void AccumulateTokenUsage_PhaseWithoutAKnownBillingMode_StaysOnThePhase()
+    {
+        var run = CreateRun();
+
+        run.AccumulateTokenUsage(PaidResult(AgentBillingModes.Unknown, 1.00m), phase: "quality_gate");
+        run.AccumulateTokenUsage(PaidResult(AgentBillingModes.Api, 0.50m), phase: "quality_gate");
+
+        run.Metrics.PhaseBreakdown.Keys.Should().Equal("quality_gate");
+        run.Metrics.PhaseBreakdown["quality_gate"].Cost.Should().Be(1.50m);
+    }
+
+    /// <summary>A call with a cost, paid as <paramref name="billingMode"/>; null leaves out the usage details.</summary>
+    private static AgentResult PaidResult(string? billingMode, decimal cost) => new()
+    {
+        ExitCode = 0,
+        OutputLines = [],
+        Usage = new TokenUsage { InputTokens = 100, OutputTokens = 50 },
+        Cost = cost,
+        UsageDetails = billingMode is null ? null : new AgentUsageDetails { BillingMode = billingMode }
+    };
+
     private static PipelineRun CreateRun() => new()
     {
         RunId = Guid.NewGuid().ToString(),

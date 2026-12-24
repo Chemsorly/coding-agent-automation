@@ -310,9 +310,10 @@ public abstract class GitLabProviderBase : IAsyncDisposable
     /// Tells whether authors are on the project: the token's own user, or a member, inherited included, with
     /// Developer or higher. Create one per listing: it caches by user ID for its own lifetime. A user who is
     /// not a member is not verified. Any other failure propagates, so a transient failure fails the listing
-    /// and never reads as "not verified".
+    /// and never reads as "not verified". With <paramref name="lookUpMembers"/> false only the token's own user is
+    /// verified: GitLab's issue list says nothing about the author's role, so a member costs one request each.
     /// </summary>
-    protected sealed class AuthorVerifier(GitLabProviderBase provider)
+    protected sealed class AuthorVerifier(GitLabProviderBase provider, bool lookUpMembers = true)
     {
         private readonly Dictionary<long, bool> _known = [];
         private long? _ownUserId;
@@ -330,7 +331,7 @@ public abstract class GitLabProviderBase : IAsyncDisposable
             _ownUserId ??= (await provider.ExecuteWithResilienceAsync(
                 client => client.Users.GetCurrentUserAsync(ct), "GetCurrentUser", ct)).Id;
 
-            var verified = id == _ownUserId || await IsDeveloperOrHigherAsync(id, ct);
+            var verified = id == _ownUserId || (lookUpMembers && await IsDeveloperOrHigherAsync(id, ct));
             _known[id] = verified;
             return verified;
         }

@@ -111,7 +111,8 @@ public static class ApiLifecycleServiceExtensions
             //   sp.GetRequiredService<ILogger<WorkItemStatusTransitionService>>()
             sp.GetRequiredService<ILoggerFactory>().CreateLogger<WorkItemStatusTransitionService>(),
             sp.GetRequiredService<IDbContextFactory<PipelineDbContext>>(),
-            sp.GetService<IProviderFailureHandler>()));
+            sp.GetService<IProviderFailureHandler>(),
+            sp.GetRequiredService<IOrchestratorRunService>()));
 
         // ── IConsolidationJobPreparationService ────────────────────────────
         // Required by AssignmentEnricher to resolve provider configs and vend short-lived tokens

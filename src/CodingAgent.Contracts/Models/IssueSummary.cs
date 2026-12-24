@@ -21,6 +21,12 @@ public sealed class IssueSummary : IHasCreatedAt
     /// <summary>Web URL of the issue on the provider (GitHub HtmlUrl / GitLab WebUrl), or null if unknown.</summary>
     public string? Url { get; init; }
 
+    /// <summary>When the issue was closed. Null for an open issue, or when the provider did not say.</summary>
+    public DateTime? ClosedAt { get; init; }
+
+    /// <summary>Why the issue was closed, in the provider's words (GitHub: <c>completed</c>, <c>not_planned</c>, <c>duplicate</c>). Null for an open issue, or when the provider gives none (GitLab).</summary>
+    public string? CloseReason { get; init; }
+
     /// <summary>Whether the author is on the repository, by the same rule as <see cref="IssueComment.IsVerified"/>. Absent on the wire it reads false.</summary>
     public bool IsAuthorVerified { get; init; }
 }

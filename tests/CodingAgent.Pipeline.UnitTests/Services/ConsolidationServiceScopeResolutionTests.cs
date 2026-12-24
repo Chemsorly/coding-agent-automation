@@ -251,7 +251,7 @@ public sealed class ConsolidationServiceScopeResolutionTests
 
     // ── 4. GlobalScopeName fallback in TryDistributeAsync error paths ─────────
     // These tests exercise the right-hand side of each '?? GlobalScopeName' expression in
-    // TryDistributeAsync (sites B, C, D). Each passes (TemplateId?)null so templateIdValue
+    // TryDistributeAsync (sites B, D). Each passes (TemplateId?)null so templateIdValue
     // is null, forcing the fallback to "Global" in the rendered log message.
 
     [Fact]
@@ -271,34 +271,6 @@ public sealed class ConsolidationServiceScopeResolutionTests
             ConsolidationRunType.BrainConsolidation, (TemplateId?)null, CancellationToken.None);
 
         run.Should().BeNull("an unexpected distributor exception for a global run must return null");
-        sink.Events.Should().Contain(e =>
-            e.Level == LogEventLevel.Error &&
-            e.RenderMessage().Contains("Global"),
-            "the error log must display 'Global' as the scope when templateId is null");
-    }
-
-    [Fact]
-    public async Task TriggerAsync_GlobalScope_PermanentFailure_Throws_LogsGlobalScopeName()
-    {
-        // Site C: exercises 'templateIdValue ?? GlobalScopeName' in the permanent-failure branch.
-        // The permanent-failure path throws WorkItemRefusedException — it does not return null.
-        // The error log must render "Global" in the {TemplateId} position when templateId is null.
-        _distributor
-            .Setup(d => d.DistributeAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DistributionResult(
-                Success: false,
-                WorkItemId: null,
-                ErrorMessage: "no agent route configured",
-                IsPermanentFailure: true));
-
-        var sink = new CapturingSink();
-        var sut = CreateSut(logger: new LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(sink).CreateLogger());
-
-        var act = () => sut.TriggerAsync(
-            ConsolidationRunType.BrainConsolidation, (TemplateId?)null, CancellationToken.None);
-
-        await act.Should().ThrowAsync<WorkItemRefusedException>(
-            "permanent dispatch failure for a global run must throw WorkItemRefusedException");
         sink.Events.Should().Contain(e =>
             e.Level == LogEventLevel.Error &&
             e.RenderMessage().Contains("Global"),

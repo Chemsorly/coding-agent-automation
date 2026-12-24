@@ -26,6 +26,14 @@ public static partial class PipelineTelemetry
     }
 
     /// <summary>
+    /// The parent context of an agent run's top span. While a span is active (the worker's <c>WorkItemAgent.Execute</c>)
+    /// this is <see langword="default"/>, so <see cref="ActivitySource.StartActivity"/> nests the run's span under it.
+    /// Without an active span it is the trace context stored with the work item.
+    /// </summary>
+    public static ActivityContext ResolveRunParent(Dictionary<string, string>? traceContext) =>
+        Activity.Current is null ? ExtractTraceContext(traceContext) : default;
+
+    /// <summary>
     /// Creates a short-lived <see cref="ActivityKind.Producer"/> span and captures its
     /// W3C trace context (traceparent + tracestate) into a dictionary suitable for serialization.
     /// When an ambient <see cref="Activity.Current"/> already exists, its context is used directly

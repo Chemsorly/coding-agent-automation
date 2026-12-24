@@ -42,13 +42,15 @@ public sealed class AgentHubIssueProxyTests
         return hub;
     }
 
-    private static PipelineRun CreateRun(string jobId = "job-1", string issueProviderConfigId = "issue-cfg-1") => new()
+    private static PipelineRun CreateRun(
+        string jobId = "job-1", string issueProviderConfigId = "issue-cfg-1", PipelineRunType runType = PipelineRunType.Implementation) => new()
     {
         RunId = jobId,
         IssueIdentifier = "org/repo#42",
         IssueTitle = "Test Issue",
         IssueProviderConfigId = issueProviderConfigId,
-        RepoProviderConfigId = "repo-cfg-1"
+        RepoProviderConfigId = "repo-cfg-1",
+        RunType = runType
     };
 
     private (ProviderConfig Config, Mock<IIssueProvider> Provider) SetupIssueProvider(string configId = "issue-cfg-1")
@@ -127,7 +129,7 @@ public sealed class AgentHubIssueProxyTests
     [Fact]
     public async Task RequestCreateIssue_Success_ReturnsCreatedIssue()
     {
-        var run = CreateRun();
+        var run = CreateRun(runType: PipelineRunType.Decomposition);
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
         var (_, mockProvider) = SetupIssueProvider();
         var expected = new CreatedIssueResult { Identifier = "org/repo#99", Url = "https://github.com/org/repo/issues/99" };
@@ -143,7 +145,7 @@ public sealed class AgentHubIssueProxyTests
     [Fact]
     public async Task RequestCreateIssue_ProviderThrows_WrapsAsHubException()
     {
-        var run = CreateRun();
+        var run = CreateRun(runType: PipelineRunType.Decomposition);
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
         var (_, mockProvider) = SetupIssueProvider();
         mockProvider.Setup(p => p.CreateIssueAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
@@ -414,9 +416,9 @@ public sealed class AgentHubIssueProxyTests
             .Returns(Task.CompletedTask);
 
         var hub = CreateHub();
-        await hub.RequestUpdateComment("job-1", "issue-1", "1", "updated body");
+        await hub.RequestUpdateComment("job-1", "org/repo#42", "1", "updated body");
 
-        mockProvider.Verify(p => p.UpdateCommentAsync(It.IsAny<IssueIdentifier>(), 1L, "updated body", It.IsAny<CancellationToken>()), Times.Once);
+        mockProvider.Verify(p => p.UpdateCommentAsync(new IssueIdentifier("org/repo#42"), 1L, "updated body", It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -429,7 +431,7 @@ public sealed class AgentHubIssueProxyTests
             .ThrowsAsync(new InvalidOperationException("Permission denied"));
 
         var hub = CreateHub();
-        var act = () => hub.RequestUpdateComment("job-1", "issue-1", "1", "body");
+        var act = () => hub.RequestUpdateComment("job-1", "org/repo#42", "1", "body");
         await act.Should().ThrowAsync<HubException>().WithMessage("*update comment*");
     }
 
@@ -439,15 +441,63 @@ public sealed class AgentHubIssueProxyTests
         // After the type change, the hub parses the wire-string commentId to long before
         // calling IIssueProvider. A non-numeric commentId must surface as HubException
         // (wrapped by ExecuteWithIssueProviderAsync) rather than silently failing.
-        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns((PipelineRun?)null);
+        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(CreateRun());
+        var (_, mockProvider) = SetupIssueProvider();
 
         var hub = CreateHub();
         var act = () => hub.RequestUpdateComment(
-            new JobId("job-1"), "issue-1", "not-a-number", "body");
+            new JobId("job-1"), "org/repo#42", "not-a-number", "body");
 
         // ExecuteWithIssueProviderAsync wraps all failures as HubException,
         // so the ArgumentException from the parse guard becomes a HubException.
+        await act.Should().ThrowAsync<HubException>().WithMessage("*numeric comment ID*");
+        mockProvider.Verify(p => p.UpdateCommentAsync(
+            It.IsAny<IssueIdentifier>(), It.IsAny<long>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RequestUpdateComment_WhenTheIssueIsNotTheRunsOwn_ShouldRefuseWithoutCallingTheProvider()
+    {
+        _mockFacade.Setup(f => f.GetRun("job-1")).Returns(CreateRun());
+        var (_, mockProvider) = SetupIssueProvider();
+
+        var act = () => CreateHub().RequestUpdateComment("job-1", "org/repo#7", "1", "edited");
+
+        await act.Should().ThrowAsync<HubException>().WithMessage("*only update comments on its own issue*");
+        mockProvider.Verify(p => p.UpdateCommentAsync(
+            It.IsAny<IssueIdentifier>(), It.IsAny<long>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockFacade.Verify(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RequestUpdateComment_WithoutInMemoryRun_ShouldTakeTheIssueFromTheWorkItem()
+    {
+        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns((PipelineRun?)null);
+        _mockFacade.Setup(f => f.GetWorkItemIssueMetadataAsync(It.IsAny<JobId>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(("org/repo#42", "issue-cfg-1"));
+        var (_, mockProvider) = SetupIssueProvider();
+        var hub = CreateHub();
+
+        await hub.RequestUpdateComment("job-1", "org/repo#42", "5", "new");
+        var act = () => hub.RequestUpdateComment("job-1", "org/repo#7", "5", "new");
+
         await act.Should().ThrowAsync<HubException>();
+        mockProvider.Verify(p => p.UpdateCommentAsync(new IssueIdentifier("org/repo#42"), 5L, "new", It.IsAny<CancellationToken>()), Times.Once);
+        mockProvider.Verify(p => p.UpdateCommentAsync(
+            new IssueIdentifier("org/repo#7"), It.IsAny<long>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task RequestUpdateComment_WhenTheRunIsUnknown_ShouldRefuse()
+    {
+        _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns((PipelineRun?)null);
+        _mockFacade.Setup(f => f.GetWorkItemIssueMetadataAsync(It.IsAny<JobId>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(((string, string)?)null);
+
+        var act = () => CreateHub().RequestUpdateComment("job-1", "org/repo#42", "5", "new");
+
+        await act.Should().ThrowAsync<HubException>().WithMessage("*No active run or work item*");
+        _mockFacade.Verify(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>()), Times.Never);
     }
 
     // ── RequestCreateIssueForProvider ─────────────────────────────────────
@@ -473,7 +523,7 @@ public sealed class AgentHubIssueProxyTests
     [Fact]
     public async Task RequestCreateIssueForProvider_Success_ReturnsCreatedIssue()
     {
-        var run = CreateRun(issueProviderConfigId: "cross-repo-cfg");
+        var run = CreateRun(issueProviderConfigId: "cross-repo-cfg", runType: PipelineRunType.Decomposition);
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
 
         var config = new ProviderConfig { Id = "cross-repo-cfg", Kind = ProviderKind.Issue, ProviderType = "GitHub", DisplayName = "Cross" };
@@ -496,7 +546,7 @@ public sealed class AgentHubIssueProxyTests
     [Fact]
     public async Task RequestCreateIssueForProvider_ProviderThrows_WrapsAsHubException()
     {
-        var run = CreateRun(issueProviderConfigId: "cfg-fail");
+        var run = CreateRun(issueProviderConfigId: "cfg-fail", runType: PipelineRunType.Decomposition);
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
 
         var config = new ProviderConfig { Id = "cfg-fail", Kind = ProviderKind.Issue, ProviderType = "GitHub", DisplayName = "Fail" };
@@ -639,6 +689,7 @@ public sealed class AgentHubIssueProxyTests
             IssueTitle = "Test Issue",
             IssueProviderConfigId = "own-cfg",
             RepoProviderConfigId = "repo-cfg-1",
+            RunType = PipelineRunType.Decomposition,
             ProjectId = "proj-1"
         };
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
@@ -673,6 +724,7 @@ public sealed class AgentHubIssueProxyTests
             IssueTitle = "Test Issue",
             IssueProviderConfigId = "own-cfg",
             RepoProviderConfigId = "repo-cfg-1",
+            RunType = PipelineRunType.Decomposition,
             ProjectId = "proj-1"
         };
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
@@ -706,6 +758,7 @@ public sealed class AgentHubIssueProxyTests
             IssueTitle = "Test Issue",
             IssueProviderConfigId = "own-cfg",
             RepoProviderConfigId = "repo-cfg-1",
+            RunType = PipelineRunType.Decomposition,
             ProjectId = null   // no project assigned
         };
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
@@ -1088,7 +1141,7 @@ public sealed class AgentHubIssueProxyTests
             new JobId("job-1"), "ip-allowed", "title", "body", []);
 
         await act.Should().ThrowAsync<HubException>()
-            .WithMessage("*ip-allowed*not in the scope*");
+            .WithMessage("*only a decomposition run may create issues*");
         _mockFacade.Verify(f => f.GetProjectByIdAsync(It.IsAny<ProjectId>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -1256,7 +1309,7 @@ public sealed class AgentHubIssueProxyTests
         var result = await hub.RequestListClosedIssuesForProvider(new JobId("job-1"), "ip-allowed", 1, 50, null, since: null);
 
         result.Should().NotBeNull();
-        mockProvider.Verify(p => p.ListClosedIssuesAsync(1, 50, null, null, It.IsAny<CancellationToken>()), Times.Once);
+        mockProvider.Verify(p => p.ListClosedIssuesAsync(1, 50, null, null, false, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -1295,7 +1348,7 @@ public sealed class AgentHubIssueProxyTests
         var providerConfig = MakeProviderConfig("ip-1");
         var mockProvider = new Mock<IIssueProvider>();
         mockProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
-        mockProvider.Setup(p => p.ListClosedIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+        mockProvider.Setup(p => p.ListClosedIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<DateTime?>(), false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PagedResult<IssueSummary> { Items = [], HasMore = false, Page = 1, PageSize = 50 });
 
         _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(run);
@@ -1308,7 +1361,7 @@ public sealed class AgentHubIssueProxyTests
         var result = await hub.RequestListClosedIssuesForProvider(new JobId("job-1"), "ip-1", 1, 50, null, since: null);
 
         result.Should().NotBeNull();
-        mockProvider.Verify(p => p.ListClosedIssuesAsync(1, 50, null, null, It.IsAny<CancellationToken>()), Times.Once);
+        mockProvider.Verify(p => p.ListClosedIssuesAsync(1, 50, null, null, false, It.IsAny<CancellationToken>()), Times.Once);
         _mockFacade.Verify(f => f.GetProjectByIdAsync(It.IsAny<ProjectId>(), It.IsAny<CancellationToken>()), Times.Never,
             "own-tracker access must bypass scope check without loading project data");
     }
@@ -1340,7 +1393,7 @@ public sealed class AgentHubIssueProxyTests
             .Setup(p => p.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PagedResult<IssueSummary> { Items = [], HasMore = false, Page = 1, PageSize = 50 });
         mockProvider
-            .Setup(p => p.ListClosedIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<DateTime?>(), It.IsAny<CancellationToken>()))
+            .Setup(p => p.ListClosedIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<DateTime?>(), false, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PagedResult<IssueSummary> { Items = [], HasMore = false, Page = 1, PageSize = 50 });
 
         _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(run);
@@ -1412,23 +1465,18 @@ public sealed class AgentHubIssueProxyTests
     }
 
     [Fact]
-    public async Task RequestCreateIssue_NonDecompositionRun_DoesNotLink()
+    public async Task RequestCreateIssue_NonDecompositionRun_IsRefusedAndDoesNotLink()
     {
         var run = CreateRun();
         _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns(run);
         var (_, mockProvider) = SetupIssueProvider();
-        mockProvider.Setup(p => p.CreateIssueAsync(
-                It.IsAny<string>(), It.IsAny<string>(),
-                It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new CreatedIssueResult
-            {
-                Identifier = "org/repo#99",
-                Url = "https://github.com/o/r/issues/99"
-            });
 
         var hub = CreateHub();
-        await hub.RequestCreateIssue("job-1", "title", "body", new[] { "enhancement" });
+        var act = () => hub.RequestCreateIssue("job-1", "title", "body", new[] { "enhancement" });
 
+        await act.Should().ThrowAsync<HubException>().WithMessage("*only a decomposition run may create issues*");
+        mockProvider.Verify(p => p.CreateIssueAsync(
+            It.IsAny<string>(), It.IsAny<string>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()), Times.Never);
         mockProvider.Verify(p => p.AddSubIssueAsync(
             It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -1437,6 +1485,8 @@ public sealed class AgentHubIssueProxyTests
     public async Task RequestCreateIssue_RunNotInMemory_DoesNotLink()
     {
         _mockFacade.Setup(f => f.GetRun(It.IsAny<JobId>())).Returns((PipelineRun?)null);
+        _mockFacade.Setup(f => f.GetWorkItemRunRecordAsync(It.IsAny<JobId>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemRunRecord { TaskType = WorkItemTaskType.Decomposition, IssueIdentifier = "org/repo#42", IssueProviderConfigId = "issue-cfg-1" });
         _mockFacade.Setup(f => f.GetWorkItemIssueMetadataAsync(It.IsAny<JobId>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(("org/repo#42", "issue-cfg-1"));
         var (_, mockProvider) = SetupIssueProvider("issue-cfg-1");

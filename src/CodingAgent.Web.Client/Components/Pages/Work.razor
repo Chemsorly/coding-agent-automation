@@ -70,7 +70,7 @@
                     var oldestActive = _active.Where(a => a.DispatchedAt.HasValue).MinBy(a => a.DispatchedAt);
                     @if (oldestActive?.DispatchedAt is { } dispAt)
                     {
-                        <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Longest running: @Ago(dispAt)</span>
+                        <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Oldest: @Ago(dispAt)</span>
                     }
                 }
             </div>
@@ -214,17 +214,24 @@
                     <div style="color: var(--error); padding: 8px 16px; font-size: 13px;">@_priorityError</div>
                 }
                 <div class="monitoring-table-wrap">
-                    <table class="monitoring-table work-table">
+                    <table class="monitoring-table work-table work-queue-table">
                         <thead><tr><th>Issue</th><th>Type</th><th>Project</th><th>Initiated by</th><th>Retries</th><th>Age</th><th>Waiting</th><th>Priority</th><th></th></tr></thead>
                         <tbody>
                             @foreach (var p in _pending)
                             {
                                 <tr>
                                     <td>
-                                        <span class="monitoring-mono" style="font-weight: 600;">#@p.IssueIdentifier</span>
-                                        <span style="color: var(--text-muted);">@Truncate(p.IssueTitle, 60)</span>
+                                        @if (p.TaskType == WorkItemTaskType.Consolidation)
+                                        {
+                                            <span style="font-weight: 600;">@FormatConsolidationTitle(p.ConsolidationType, p.ConsolidationTemplateName, p.ConsolidationTemplateId)</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="monitoring-mono" style="font-weight: 600;">#@p.IssueIdentifier</span>
+                                            <span style="color: var(--text-muted);">@Truncate(p.IssueTitle, 60)</span>
+                                        }
                                     </td>
-                                    <td><span class="cockpit-chip">@p.TaskType</span></td>
+                                    <td><span class="cockpit-chip" title="@p.TaskType">@TypeLabel(p.TaskType)</span></td>
                                     <td>@(string.IsNullOrEmpty(p.ProjectName) ? "—" : p.ProjectName)</td>
                                     <td>
                                         @if (!string.IsNullOrEmpty(p.InitiatedBy))
@@ -238,7 +245,7 @@
                                     </td>
                                     <td>@(p.RetryCount > 0 ? p.RetryCount.ToString() : "—")</td>
                                     <td title="@p.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss")">@Ago(p.CreatedAt)</td>
-                                    <td class="work-waiting" data-testid="waiting-@p.Id" title="@(p.HeldAt is { } heldAt ? $"Waiting since {heldAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}" : null)">@(string.IsNullOrEmpty(p.HoldText) ? "—" : p.HoldText)</td>
+                                    <td class="work-waiting" data-testid="waiting-@p.Id" title="@WaitingTitle(p)"><span class="work-waiting-text">@(string.IsNullOrEmpty(p.HoldText) ? "—" : p.HoldText)</span></td>
                                     @if (Access.CanOperate(p.ProjectId))
                                     {
                                         <td>
@@ -604,8 +611,8 @@
         if (l.Equals(AgentLabels.InProgress, StringComparison.OrdinalIgnoreCase)) return ("In progress", "accent");
         if (l.Equals(AgentLabels.Done, StringComparison.OrdinalIgnoreCase)) return ("Done", "muted");
         if (l.Equals(AgentLabels.Error, StringComparison.OrdinalIgnoreCase)) return ("Error", "error");
-        if (l.Equals(AgentLabels.WontDo, StringComparison.OrdinalIgnoreCase)
-         || l.Equals(AgentLabels.Cancelled, StringComparison.OrdinalIgnoreCase)) return ("Won't do", "muted");
+        if (l.Equals(AgentLabels.WontDo, StringComparison.OrdinalIgnoreCase)) return ("Won't do", "muted");
+        if (l.Equals(AgentLabels.Cancelled, StringComparison.OrdinalIgnoreCase)) return ("Cancelled", "muted");
         if (l.Equals(AgentLabels.NeedsRefinement, StringComparison.OrdinalIgnoreCase)) return ("Needs refinement", "warning");
         if (l.Equals(AgentLabels.Next, StringComparison.OrdinalIgnoreCase)) return ("Queued", "accent");
         if (l.Equals(AgentLabels.Epic, StringComparison.OrdinalIgnoreCase)
@@ -656,26 +663,35 @@
     /// <summary>Returns a short label + count for each distinct task type, ordered by count descending.</summary>
     private CredentialPauseBanner? _credentialBanner;
 
-    /// <summary>Spec 056 req 4.3: the queued items with a stored hold, counted per reason (labels say "waiting", never "refused").</summary>
+    /// <summary>
+    /// Spec 056 req 4.3: the queued items an operator has to unblock, counted per reason. Waits for a free agent or a
+    /// Kiro credential PVC are not counted: only some of those items carry a stored hold, so a count would be too low.
+    /// </summary>
     private static IReadOnlyList<(string Reason, int Count)> WaitingByReason(IEnumerable<PendingWorkItemDto> pending) =>
-        pending.Where(p => p.HoldReason is not null && p.HoldText is not null)
+        pending.Where(p => HoldReasons.IsOperatorHold(p.HoldReason) && p.HoldText is not null)
             .GroupBy(p => p.HoldReason!)
             .OrderByDescending(g => g.Count())
             .Select(g => (HoldReasons.Label(g.Key), g.Count()))
             .ToList();
 
+    /// <summary>The tooltip of the waiting cell: since when, and the text that the cell may cut after two lines.</summary>
+    private static string? WaitingTitle(PendingWorkItemDto p) =>
+        p.HeldAt is { } heldAt ? $"Waiting since {heldAt.ToLocalTime():yyyy-MM-dd HH:mm:ss}: {p.HoldText}" : p.HoldText;
+
     private static IEnumerable<(string Label, int Count)> GetTypeBreakdown(IEnumerable<WorkItemTaskType> types)
         => types
             .GroupBy(t => t)
             .OrderByDescending(g => g.Count())
-            .Select(g => (Label: g.Key switch
-            {
-                WorkItemTaskType.Review => "Review",
-                WorkItemTaskType.Decomposition => "Decomp",
-                WorkItemTaskType.Consolidation => "Consol",
-                WorkItemTaskType.Triage => "Triage",
-                _ => "Impl"
-            }, Count: g.Count()));
+            .Select(g => (Label: TypeLabel(g.Key), Count: g.Count()));
+
+    private static string TypeLabel(WorkItemTaskType type) => type switch
+    {
+        WorkItemTaskType.Review => "Review",
+        WorkItemTaskType.Decomposition => "Decomp",
+        WorkItemTaskType.Consolidation => "Consol",
+        WorkItemTaskType.Triage => "Triage",
+        _ => "Impl"
+    };
 
     /// <summary>
     /// Returns an inline style string for a label chip using the provider hex colour when available,

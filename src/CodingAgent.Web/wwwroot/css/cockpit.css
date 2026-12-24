@@ -605,12 +605,19 @@
     .cockpit .runs-title-cell { width: auto; max-width: none; min-width: 240px; white-space: normal; }
 }
 
+/* Work queue: nine columns. The issue column keeps a real width and wraps; the project name and the waiting text may
+   wrap too, the latter to two lines (the cell's tooltip has the full text). */
+.cockpit .work-queue-table td:first-child { max-width: none; min-width: 240px; white-space: normal; overflow-wrap: anywhere; }
+.cockpit .work-queue-table td:nth-child(3) { white-space: normal; min-width: 120px; }
+.cockpit .work-waiting-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; }
+
 /* A destructive action is quiet until hovered: a full column of red read as an error state. */
 .cockpit .work-table .btn-cancel-small { border-color: var(--ctl-border); color: var(--text-muted); }
 .cockpit .work-table .btn-cancel-small:hover { border-color: var(--error); background: var(--error); color: #fff; }
 
 /* Pipelines templates: template and provider names are long repo slugs — wrap them instead. */
-.cockpit .template-table td:nth-child(-n+5) { white-space: normal; overflow-wrap: break-word; min-width: 120px; }
+.cockpit .template-table td:nth-child(-n+5) { white-space: normal; overflow-wrap: break-word; min-width: 112px; }
+.cockpit .template-table tr:not(.feature-config-row) > :is(th, td) { padding-left: 7px; padding-right: 7px; }
 .cockpit .template-table .feature-badge-bar { flex-wrap: wrap; }
 
 /* Routing editor (RouteTable on Settings → Routing and the repository Binding card): each select was as wide
@@ -618,10 +625,10 @@
    table scrolled sideways and hid its buttons. Fixed columns; the fields fill them at the select height. */
 .cockpit .route-table { table-layout: fixed; min-width: 820px; }
 .cockpit .route-table th:nth-child(1) { width: 14%; }
-.cockpit .route-table th:nth-child(2) { width: 37%; }
-.cockpit .route-table th:nth-child(3) { width: 20%; }
+.cockpit .route-table th:nth-child(2) { width: 32%; }
+.cockpit .route-table th:nth-child(3) { width: 26%; }
 .cockpit .route-table th:nth-child(4) { width: 13%; }
-.cockpit .route-table th:nth-child(5) { width: 16%; }
+.cockpit .route-table th:nth-child(5) { width: 15%; }
 .cockpit .route-table :is(select, input[type="text"]) { width: 100%; height: 38px; box-sizing: border-box; }
 .cockpit .route-table input[type="text"] {
     padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius);
@@ -631,6 +638,8 @@
 .cockpit .route-table td.route-actions { white-space: normal; text-align: right; }
 .cockpit .route-table .route-actions button { white-space: nowrap; margin: 2px 0 2px 6px; }
 .cockpit .route-table .route-light { margin-top: 6px; }
+.cockpit .route-table .route-light-label { display: block; margin-top: 8px; color: var(--text-muted); font-size: 12px; }
+.cockpit .route-table .route-light-label + .route-light { margin-top: 2px; }
 /* Spec 058 req 4.1: a model that is not on its tool's list, coloured like a paused credential. */
 .cockpit .route-unlisted { display: block; color: var(--warning); }
 /* The select's arrow sits over its right padding; long profile names end in an ellipsis before it. */
@@ -641,7 +650,7 @@
 .cockpit .route-table td[data-testid^="route-inherit-"] { font-style: normal; white-space: normal; }
 
 /* Spec 061: the Fallback sub-row of a route row and the two Routing switches. */
-.cockpit .route-table tr.route-fallback-row td { padding-top: 0; }
+.cockpit .route-table tr.route-fallback-row td { padding-top: 4px; }
 .cockpit .route-table td.route-fallback-label { padding-left: 18px; color: var(--text-muted); font-size: 12px; }
 .cockpit .routing-switches { margin: 4px 0 14px; }
 .cockpit .routing-switch-hint { color: var(--text-muted); font-size: 12px; margin-left: 6px; }
@@ -946,6 +955,13 @@
     .cockpit-two-col-asymmetric { grid-template-columns: 1fr !important; }
     .cockpit-findings { grid-template-columns: 1fr; }
     .cockpit-findings.is-four { grid-template-columns: 1fr 1fr; }
+
+    /* The dispatch drawer takes the whole width; closed, it waits one screen width to the right. */
+    .dispatch-drawer { width: 100vw; right: -100vw; box-sizing: border-box; }
+    /* Its left edge now touches the screen edge, so its shadow would show; three drawers are on the Pipelines page. */
+    .dispatch-drawer:not(.open) { box-shadow: none; }
+    /* The credential menu spans the screen below the top bar instead of hanging out of it to the left. */
+    .credential-pill-panel { position: fixed; left: 12px; right: 12px; top: 52px; width: auto; min-width: 0; }
 }
 
 /* ── Auth pages and user menu (Spec 049) ─────────────────────────────────────── */
@@ -981,7 +997,7 @@
 .cockpit-user-menu-panel a:hover, .cockpit-user-menu-panel button:hover { background: var(--bg-hover); }
 .cockpit-user-menu-panel form { margin: 0; }
 .credential-usage { position: relative; display: inline-block; }
-.credential-usage-pill { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-alt); border: 1px solid var(--ctl-border); color: var(--text); }
+.credential-usage-pill { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--surface-alt); border: 1px solid var(--ctl-border); color: var(--text); white-space: nowrap; }
 .credential-usage-pill::-webkit-details-marker { display: none; }
 .credential-usage-bar { display: inline-block; width: 34px; height: 5px; border-radius: 3px; background: var(--ctl-border); overflow: hidden; }
 .credential-usage-fill { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
@@ -1132,6 +1148,9 @@ textarea.triage-input.is-md { font-family: var(--font-mono); font-size: 12.5px; 
    it and read as two unrelated controls. Both 28px, 6px apart, right-aligned in the row or banner. */
 .cockpit .credential-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
 .cockpit .credential-actions .btn-save { min-height: 28px; padding: 4px 12px; font-size: 0.8rem; }
+/* Credentials table: the pause reason is a sentence. On one line it pushed Pause and Resume out of the card. */
+.cockpit .credentials-table td:not(:last-child) { white-space: normal; overflow-wrap: break-word; }
+.cockpit .credentials-table td:nth-child(2) { min-width: 180px; }
 /* Usage thresholds: a part of the credentials card under a rule, not a second card nested in it (that one sat
    flush against the table with its own border). Fields use the form-group input style. */
 .cockpit .credential-thresholds { padding: 16px 18px 18px; border-top: 1px solid var(--border); }
@@ -1141,7 +1160,7 @@ textarea.triage-input.is-md { font-family: var(--font-mono); font-size: 12.5px; 
 .cockpit .credential-threshold-fields input { width: 140px; }
 .cockpit .credential-thresholds .form-buttons { margin-top: 14px; }
 .cockpit .work-waiting-counts { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 16px 10px; }
-.cockpit .work-waiting { color: var(--text-muted); font-size: 12px; max-width: 320px; }
+.cockpit .work-waiting { color: var(--text-muted); font-size: 12px; min-width: 160px; max-width: 190px; }
 /* Capacity: the per-row limit fields sit in table cells, not a .form-group, so they took no field style and
    rendered as bare browser inputs. Same look as the form-group fields, sized to a table row. */
 .cockpit .settings-section .capacity-limit-input {
