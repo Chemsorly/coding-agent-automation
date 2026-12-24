@@ -51,6 +51,38 @@ public partial class CockpitLayoutResponsiveCssTests
     }
 
     [Fact]
+    public void WorkQueue_IssueColumn_KeepsARealWidth()
+    {
+        var rules = Rules(WithoutMediaBlocks(Css.Value));
+
+        var issue = FindRule(rules, ".cockpit .work-queue-table td:first-child");
+        issue.Declarations.Should().Contain("max-width", "none");
+        issue.Declarations.Should().Contain("min-width", "240px");
+        issue.Declarations.Should().Contain("white-space", "normal");
+        issue.Declarations.Should().Contain("overflow-wrap", "anywhere");
+
+        var spareWidthRule = Regex.Match(Css.Value, @"\.cockpit \.work-table td:first-child\s*\{");
+        spareWidthRule.Success.Should().BeTrue();
+        Regex.Match(Css.Value, @"\.cockpit \.work-queue-table td:first-child\s*\{").Index.Should().BeGreaterThan(
+            spareWidthRule.Index, "both have the same specificity, so only the later rule undoes max-width: 0");
+
+        var project = FindRule(rules, ".cockpit .work-queue-table td:nth-child(3)");
+        project.Declarations.Should().Contain("white-space", "normal");
+        project.Declarations.Should().Contain("min-width", "120px");
+
+        var waitingText = FindRule(rules, ".cockpit .work-waiting-text");
+        waitingText.Declarations.Should().Contain("display", "-webkit-box");
+        waitingText.Declarations.Should().Contain("-webkit-box-orient", "vertical");
+        waitingText.Declarations.Should().Contain("-webkit-line-clamp", "2");
+        waitingText.Declarations.Should().Contain("overflow", "hidden");
+        waitingText.Declarations.Should().Contain("white-space", "normal");
+
+        var waitingCell = FindRule(rules, ".cockpit .work-waiting");
+        waitingCell.Declarations.Should().Contain("min-width", "160px");
+        waitingCell.Declarations.Should().Contain("max-width", "190px");
+    }
+
+    [Fact]
     public void TabletBlock_LetsTheIdentityColumnsKeepARealWidthAndWrap()
     {
         var block = MediaBlocks(Css.Value).Single(b =>
