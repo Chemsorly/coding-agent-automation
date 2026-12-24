@@ -85,7 +85,7 @@ Besides overrides, a project holds settings of its own:
 
 | Setting | Type | Description |
 |---------|------|-------------|
-| `Secrets` | Dictionary? | Project-level secrets injected as environment variables for every run. Merged with repo-level secrets at dispatch time (repo wins on key collision). Keys must match POSIX env var pattern. |
+| `Secrets` | Dictionary? | Project-level secrets injected as environment variables for every run. Merged with repo-level secrets at dispatch time (repo wins on key collision). Keys must match POSIX env var pattern (letters, digits and underscores, starting with a letter or underscore); a save or config import with another name is refused. |
 | `SteeringContent` | string? | Markdown steering content written to agent workspace before each run. Provides persistent behavioral instructions (code style, tool preferences, constraints). |
 
 ### MCP Servers
