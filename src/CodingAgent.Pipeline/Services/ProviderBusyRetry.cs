@@ -11,7 +11,7 @@ public static class ProviderBusyRetry
     /// <summary>
     /// How many times in a row a call is sent again after the model provider answered with a rate limit or an
     /// overload, counting only attempts that made no progress. When they are used up, the last result is
-    /// returned as it is.
+    /// returned.
     /// </summary>
     public const int MaxConsecutiveRetries = 10;
 
@@ -58,8 +58,13 @@ public static class ProviderBusyRetry
     /// Runs <paramref name="attempt"/> and, while its result is a provider rate limit or overload, waits
     /// <paramref name="retryDelay"/> and runs it again, up to <see cref="MaxConsecutiveRetries"/> times in a row
     /// and <see cref="MaxRetriesPerCall"/> times in all. An attempt that produced output tokens made progress and
-    /// starts the consecutive count again. When the retries are used up, the last result is returned as it is.
+    /// starts the consecutive count again. When the retries are used up, the last result is returned.
     /// Any other result, failed or not, is returned at once.
+    /// <para>
+    /// When a discarded attempt reported usage, usage details, tool calls or unavailable MCP servers, the returned
+    /// result is a copy of the last one that carries those attempts in <see cref="AgentResult.DiscardedAttempts"/>,
+    /// so the caller can book what they used. Otherwise it is the last result itself.
+    /// </para>
     /// </summary>
     /// <param name="attempt">
     /// Sends one request to the agent. Receives the request to send, the number of retries so far in this call
@@ -91,28 +96,27 @@ public static class ProviderBusyRetry
         var attemptRequest = request;
         var consecutive = 0; // retries since the last attempt that made progress
         var total = 0; // all retries of this call
+        var discarded = new List<AgentResult>(); // the discarded attempts that reported usage data
         while (true)
         {
             var result = await attempt(attemptRequest, total, ct);
 
             if (!IsProviderBusy(result))
-                return result;
+                return WithDiscardedAttempts(result, discarded);
 
             // An attempt that produced output tokens moved the call forward, so the count starts again.
             if (result.Usage?.OutputTokens > 0)
                 consecutive = 0;
 
             if (consecutive == MaxConsecutiveRetries || total == MaxRetriesPerCall)
-                return result;
+                return WithDiscardedAttempts(result, discarded);
 
             consecutive++;
             total++;
 
-            // NOTE [WARNING] Tokens, cost, tool calls and usage details of every discarded busy attempt never reach the
-            // run totals: callers call run.AccumulateTokenUsage only on the result returned here, while AccumulateAgentSession
-            // still counts each attempt, so SessionCount and the PR cost text disagree (the span still carries the usage).
-            // Accumulating here would race with parallel review agents, which merge their usage serially, so the fix needs a
-            // decision: thread-safe accumulation, or folding the discarded usage into the returned result.
+            // Booked by the caller, not here: parallel review agents share one run and merge their usage serially.
+            if (ReportedUsageData(result))
+                discarded.Add(Copy(result, outputLines: [], discardedAttempts: []));
 
             beforeRetry?.Invoke(result, consecutive, total);
 
@@ -121,4 +125,29 @@ public static class ProviderBusyRetry
             attemptRequest = BuildRetryRequest(request);
         }
     }
+
+    private static bool ReportedUsageData(AgentResult result) =>
+        result.Usage is not null
+        || result.UsageDetails is not null
+        || result.ToolCalls is not null
+        || result.UnavailableMcpServers is not null;
+
+    private static AgentResult WithDiscardedAttempts(AgentResult last, List<AgentResult> discarded) =>
+        discarded.Count == 0 ? last : Copy(last, last.OutputLines, discarded);
+
+    private static AgentResult Copy(
+        AgentResult source, IReadOnlyList<string> outputLines, IReadOnlyList<AgentResult> discardedAttempts) => new()
+        {
+            ExitCode = source.ExitCode,
+            OutputLines = outputLines,
+            Usage = source.Usage,
+            Cost = source.Cost,
+            ReportedModel = source.ReportedModel,
+            UsageDetails = source.UsageDetails,
+            ErrorCategory = source.ErrorCategory,
+            ProviderFailure = source.ProviderFailure,
+            ToolCalls = source.ToolCalls,
+            UnavailableMcpServers = source.UnavailableMcpServers,
+            DiscardedAttempts = discardedAttempts
+        };
 }
