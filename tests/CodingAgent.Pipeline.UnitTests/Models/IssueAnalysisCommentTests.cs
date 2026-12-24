@@ -337,6 +337,34 @@ public class IssueAnalysisCommentTests
         md.Should().NotContain("Review it before approving implementation");
     }
 
+    [Theory]
+    [InlineData("wont_do", "b1", "⚠️ **Assessment: Not Ready** — Issue needs refinement", false)]
+    [InlineData("Wont_Do", null, "🚫 **Assessment: Won't Do** — No code changes needed", false)]
+    [InlineData("Ready", null, "📊 **Assessment: Ready**", true)]
+    public void ToMarkdown_VerdictLineAndReviewNote_FollowTheGateResult(
+        string recommendation, string? blockingIssue, string verdictLine, bool asksForApproval)
+    {
+        var comment = new IssueAnalysisComment
+        {
+            IssueTitle = "Test",
+            PlannedApproach = string.Empty,
+            AffectedComponents = Array.Empty<string>(),
+            EstimatedComplexity = string.Empty,
+            ConfidenceAssessment = string.Empty,
+            AgentAnalysis = "Some analysis",
+            Assessment = new AnalysisAssessment
+            {
+                Recommendation = recommendation,
+                BlockingIssues = blockingIssue is null ? Array.Empty<string>() : new[] { blockingIssue }
+            }
+        };
+
+        var md = comment.ToMarkdown();
+
+        md.Should().Contain(verdictLine);
+        md.Contains("Review it before approving implementation", StringComparison.Ordinal).Should().Be(asksForApproval);
+    }
+
     [Fact]
     public void ToMarkdown_WithAgentAnalysisAndNoAssessment_CollapsesWithoutSummary()
     {
