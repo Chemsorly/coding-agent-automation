@@ -148,7 +148,8 @@ public class AgentStallMonitorProviderRetryTests : IDisposable
 
         var result = await RunAsync(FreshRequest(), CreateConfig());
 
-        result.Should().BeSameAs(lastBusy, "the count restarts at 0 after progress, not at a partial value");
+        result.OutputLines.Should().BeSameAs(lastBusy.OutputLines, "the count restarts at 0 after progress, not at a partial value");
+        result.DiscardedAttempts.Should().ContainSingle("only the attempt with progress reported usage");
         VerifyExecuteCalls(Times.Exactly(2 * AgentStallMonitor.MaxProviderRetries));
     }
 
@@ -187,7 +188,8 @@ public class AgentStallMonitorProviderRetryTests : IDisposable
 
         var result = await RunAsync(FreshRequest(), CreateConfig());
 
-        result.Should().BeSameAs(busy);
+        result.OutputLines.Should().BeSameAs(busy.OutputLines);
+        result.DiscardedAttempts.Should().HaveCount(AgentStallMonitor.MaxProviderRetriesPerCall);
         VerifyExecuteCalls(Times.Exactly(AgentStallMonitor.MaxProviderRetriesPerCall + 1));
     }
 
@@ -207,7 +209,8 @@ public class AgentStallMonitorProviderRetryTests : IDisposable
 
         var result = await RunAsync(FreshRequest(), CreateConfig());
 
-        result.Should().BeSameAs(busy);
+        result.OutputLines.Should().BeSameAs(busy.OutputLines);
+        result.DiscardedAttempts.Should().HaveCount(AgentStallMonitor.MaxProviderRetries);
         VerifyExecuteCalls(Times.Exactly(AgentStallMonitor.MaxProviderRetries + 1));
     }
 
@@ -542,6 +545,30 @@ public class AgentStallMonitorProviderRetryTests : IDisposable
         await RunAsync(FreshRequest(), CreateConfig(), phase: phase);
 
         _run.Metrics.PhaseBreakdown[phase].SessionCount.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task EveryCountedSession_HasItsTokensAndCostInTheRunTotals()
+    {
+        var phase = $"codegen_{_testRunTag}_usage";
+        SetupResults(
+            new AgentResult
+            {
+                ExitCode = 1,
+                OutputLines = ["provider is busy"],
+                ErrorCategory = AgentErrorCategory.ProviderOverload,
+                Usage = new TokenUsage { OutputTokens = 40_000 },
+                Cost = 0.60m
+            },
+            new AgentResult { ExitCode = 0, OutputLines = [], Usage = new TokenUsage { OutputTokens = 5_000 }, Cost = 0.08m });
+
+        var result = await RunAsync(FreshRequest(), CreateConfig(), phase: phase);
+        _run.AccumulateTokenUsage(result, phase);
+
+        var entry = _run.Metrics.PhaseBreakdown[phase];
+        entry.SessionCount.Should().Be(2);
+        entry.OutputTokens.Should().Be(45_000);
+        entry.Cost.Should().Be(0.68m);
     }
 
     [Fact]
