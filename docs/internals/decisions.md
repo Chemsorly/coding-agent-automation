@@ -173,11 +173,11 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** a single agent must be revoked without rotating the master key.
 
 ### Agents can't set labels that mark a human approval
-<!-- 2026-08-14 -->
-**Rule:** Agents can't set labels that mark a human approval (today only `agent:epic-approved`); the hub ignores such requests with a warning. Every new human-approval label joins this set.
+<!-- 2026-08-14; updated 2026-12-23 -->
+**Rule:** Agents can't set labels that mark a human approval (`AgentLabels.DispatchGatedLabels`, today only `agent:epic-approved`), in any casing. `RequestLabelChange` ignores such requests with a warning, and a completion that names one as its final label gets the outcome label instead (`agent:done`, `agent:error` or `agent:cancelled`), on every completion path. Every new human-approval label joins this set.
 **Why:** An agent must not escalate its own privileges by setting its own transition label.
 **Not:** per-label gating config; webhook approval gates.
-**Revisit when:** a human gate needs something other than a label. The first such gate is triage approval, an operator action in the app ([Triage](#triage-project-wide-investigation-issues-created-by-a-person-in-the-app)); agents can't reach it because the triage API is operator-tier and the hub refuses issue creation for triage runs.
+**Revisit when:** a human gate needs something other than a label. The first such gate is triage approval, an operator action in the app ([Triage](#triage-project-wide-investigation-issues-created-by-a-person-in-the-app)); agents can't reach it because the triage API is operator-tier and the hub refuses issue creation for every run but a decomposition run.
 
 ### Repository and project content runs next to the agent's credentials
 <!-- 2026-10-10; updated 2026-12-17 -->
@@ -397,8 +397,8 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** GitHub adds atomic label updates, or two-label states confuse operators.
 
 ### External CI re-push: workaround for GitHub Actions webhook unreliability
-<!-- 2026-07-04; merge before a force push 2026-12-21 -->
-**Rule:** When CI doesn't start for a pushed commit, the pipeline checks again and then pushes an empty commit to trigger it. Force-pushing agent feature branches is allowed. The same empty-commit re-push is also used to re-run a failed CI once on unchanged code before a fix round. When the branch moved on the remote since the run last checked it out or pushed it, a force push first merges that change (the difference to the commit the run last saw), so commits a person pushed during the run, or GitHub's "Update branch", are kept. When it conflicts with the run's changes, the push is refused and no fix agent is started.
+<!-- 2026-07-04; merge before a force push 2026-12-21; refused after a history rewrite 2026-12-24 -->
+**Rule:** When CI doesn't start for a pushed commit, the pipeline checks again and then pushes an empty commit to trigger it. Force-pushing agent feature branches is allowed. The same empty-commit re-push is also used to re-run a failed CI once on unchanged code before a fix round. When the branch moved on the remote since the run last checked it out or pushed it, a force push first merges that change (the difference to the commit the run last saw), so commits a person pushed during the run, or GitHub's "Update branch" with a merge commit, are kept. When it conflicts with the run's changes, or the branch history was rewritten during the run (an amend, a reset or a rebase, where a merge would bring back what was removed), the push is refused and no fix agent is started.
 **Why:** GitHub Actions drops webhooks, and a dropped one never recovers, so waiting doesn't help. An empty commit works with any CI that triggers on push. **Accepting:** empty commits in agent branches; after such a merge only external CI checks the combined code, the local gates do not run again.
 **Not:** longer timeouts; GitHub's workflow_dispatch API (not provider-agnostic); manual retry only.
 **Revisit when:** webhook delivery becomes reliable, or CI moves to a provider with guaranteed events.

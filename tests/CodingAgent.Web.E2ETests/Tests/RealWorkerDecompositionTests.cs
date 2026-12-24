@@ -499,8 +499,8 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
     }
 
     /// <summary>
-    /// An implementation job asks the hub to create an issue in another tracker. Only a decomposition run bound to its
-    /// project's epic tracker may, so the hub refuses and the other tracker gets nothing.
+    /// An implementation job asks the hub to create an issue in another tracker. Only a decomposition run may create
+    /// issues at all, so the hub refuses and the other tracker gets nothing.
     /// </summary>
     [Fact]
     public async Task WhenRunIsNotAProjectEpic_HubShouldRefuseAnotherTracker()
@@ -513,7 +513,7 @@ public sealed class RealWorkerDecompositionTests : HeadlessE2ETestBase
 
             var ex = await Assert.ThrowsAsync<HubException>(act);
 
-            ex.Message.Should().Contain("is not in the scope");
+            ex.Message.Should().Contain("only a decomposition run may create issues");
         }
 
         Fixture.FakeProviders.SecondaryIssueProvider.CreatedIssues.Should().BeEmpty();

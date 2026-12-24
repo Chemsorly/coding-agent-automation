@@ -146,16 +146,10 @@ public sealed class WorkItemDispatchLoop : BackgroundService
                 break;
 
             // The stored selector, credential and fallback credential are the item's last resolution. An item without a
-            // selector is always tried: it was never resolved, or a pause, its end or a saved routing table may have moved
-            // it, and the API then empties the selector. An outdated selector never causes a wrong dispatch (the API resolves
-            // again), but it keeps the item skipped as long as an item ahead of it is held on that job template.
-            // NOTE [WARNING] src/CodingAgent.Scheduler/Services/WorkItemDispatchLoop.cs:149 — The new comment's "An item without a
-            // selector is always tried" is false (also in PendingHoldResets.cs:89): line 153 still skips it by its stored
-            // Credential/FallbackCredential, which the reset leaves; e.g. Kiro paused with a review and an implementation item held
-            // on it, then Implementation is moved to Claude on the Routing page: the save keeps the implementation item's
-            // credential_paused hold and only empties its selector, the review's answer stops "kiro|" each cycle, and the moved item
-            // is skipped until Kiro resumes (traced in code, not run, and the skip logic predates this diff, and the issue dictates
-            // the comment and forbids changing CycleStops, so correct the wording or record the gap in the PR description).
+            // selector is always tried, whatever its stored credential: it was never resolved, or a pause, its end or a saved
+            // routing table may have moved it, and the API then empties the selector. An outdated selector never causes a
+            // wrong dispatch (the API resolves again), but it keeps the item skipped as long as an item ahead of it is held
+            // on that job template or on the item's stored credential.
             if (!_eligibilityEvaluator.EvaluateSelectorBlocked(item.AgentSelector, stopped.Templates).IsEligible
                 || stopped.IsCredentialStopped(item))
             {
@@ -268,9 +262,15 @@ public sealed class WorkItemDispatchLoop : BackgroundService
         internal static string CredentialKey(string credential, string? fallbackCredential) =>
             credential + "|" + (fallbackCredential ?? "");
 
-        /// <summary>True when the item's stored pair was stopped this cycle; an item without a stored credential never is.</summary>
+        /// <summary>
+        /// True when the item's stored pair was stopped this cycle. Never for an item without a stored credential, nor for
+        /// one without a stored job template: its route may have changed, so the stored pair says nothing about where the
+        /// next dispatch attempt sends it.
+        /// </summary>
         public bool IsCredentialStopped(CodingAgent.Pipeline.Models.PendingWorkItemDto item) =>
-            item.Credential is { Length: > 0 } credential && Credentials.Contains(CredentialKey(credential, item.FallbackCredential));
+            !string.IsNullOrEmpty(item.AgentSelector)
+            && item.Credential is { Length: > 0 } credential
+            && Credentials.Contains(CredentialKey(credential, item.FallbackCredential));
 
         public void Apply(DispatchPendingOutcome outcome, CodingAgent.Pipeline.Models.PendingWorkItemDto item)
         {
