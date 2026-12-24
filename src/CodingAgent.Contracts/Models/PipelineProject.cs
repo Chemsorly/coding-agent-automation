@@ -106,7 +106,7 @@ public sealed record PipelineProject
     /// <summary>
     /// Project-level secrets injected as process-wide environment variables for every run
     /// in this project. Merged with repo-level secrets at dispatch time (repo wins on key collision).
-    /// Keys must match POSIX env var pattern: [A-Za-z_][A-Za-z0-9_]*
+    /// Keys must be names that <see cref="SecretNameRule"/> accepts.
     /// </summary>
     public Dictionary<string, string>? Secrets { get; init; }
 

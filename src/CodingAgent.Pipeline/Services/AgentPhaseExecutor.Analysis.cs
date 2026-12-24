@@ -45,10 +45,9 @@ public partial class AgentPhaseExecutor
             return true;
         }
 
-        // RunAgentAnalysisWithRetriesAsync returns null when RunFailure.FailAsync was already called internally
-        var (analysisSucceeded, assessment) = await RunAgentAnalysisWithRetriesAsync(context, ct);
-        if (!analysisSucceeded)
-            return false;
+        var assessment = await RunAgentAnalysisWithRetriesAsync(context, ct);
+        if (assessment is null)
+            return false; // RunFailure.FailAsync has already stopped the run
 
         assessment = await RunAnalysisReviewIfNeededAsync(context, assessment, ct);
 
@@ -148,10 +147,10 @@ public partial class AgentPhaseExecutor
     }
 
     /// <summary>
-    /// Runs the agent analysis with retries. Returns (true, assessment) on success,
-    /// or (false, null) if RunFailure.FailAsync was called (pipeline should stop).
+    /// Runs the agent analysis with retries. Returns the assessment, or null if RunFailure.FailAsync
+    /// was called and the run is stopped.
     /// </summary>
-    private async Task<(bool Succeeded, AnalysisAssessment? Assessment)> RunAgentAnalysisWithRetriesAsync(
+    private async Task<AnalysisAssessment?> RunAgentAnalysisWithRetriesAsync(
         AgentPhaseContext context,
         CancellationToken ct)
     {
@@ -185,7 +184,7 @@ public partial class AgentPhaseExecutor
             catch (ProviderUnavailableException ex)
             {
                 await FailForUnavailableProviderAsync(context, ex);
-                return (false, null);
+                return null;
             }
             catch (AnalysisIncompleteException ex)
             {
@@ -214,18 +213,18 @@ public partial class AgentPhaseExecutor
                 {
                     Swap = LabelSwap.ViaIssueOps(context.IssueOps, run.IssueIdentifier, AgentLabels.Error)
                 });
-                return (false, null);
+                return null;
             }
         }
 
-        return (true, assessment);
+        return assessment;
     }
 
     /// <summary>
     /// Runs a single analysis attempt: warms session, builds prompt, executes agent,
     /// validates analysis.md and assessment.json. Throws AnalysisIncompleteException on failure.
     /// </summary>
-    private async Task<AnalysisAssessment?> RunSingleAnalysisAttemptAsync(
+    private async Task<AnalysisAssessment> RunSingleAnalysisAttemptAsync(
         AgentPhaseContext context,
         string analysisFilePath,
         string assessmentFilePath,
@@ -347,9 +346,9 @@ public partial class AgentPhaseExecutor
     /// Runs adversarial review if needed, then re-reads analysis outputs if refinement was triggered.
     /// Returns the (potentially updated) assessment.
     /// </summary>
-    private async Task<AnalysisAssessment?> RunAnalysisReviewIfNeededAsync(
+    private async Task<AnalysisAssessment> RunAnalysisReviewIfNeededAsync(
         AgentPhaseContext context,
-        AnalysisAssessment? currentAssessment,
+        AnalysisAssessment currentAssessment,
         CancellationToken ct)
     {
         if (context.Run.AnalysisContent is null) return currentAssessment;
@@ -398,7 +397,7 @@ public partial class AgentPhaseExecutor
     }
 
     /// <summary>Re-reads analysis.md and assessment.json after adversarial refinement. Returns updated assessment.</summary>
-    private async Task<AnalysisAssessment?> ReReadAnalysisAfterRefinementAsync(PipelineRun run, string analysisFilePath, AnalysisAssessment? currentAssessment, CancellationToken ct)
+    private async Task<AnalysisAssessment> ReReadAnalysisAfterRefinementAsync(PipelineRun run, string analysisFilePath, AnalysisAssessment currentAssessment, CancellationToken ct)
     {
         if (File.Exists(analysisFilePath))
         {
@@ -432,27 +431,22 @@ public partial class AgentPhaseExecutor
     private async Task<bool> EvaluateAnalysisGateAsync(
         AgentPhaseContext context,
         IReadOnlyList<IssueComment> issueComments,
-        AnalysisAssessment? assessment,
+        AnalysisAssessment assessment,
         CancellationToken ct)
     {
         var run = context.Run;
+        var verdict = assessment.GateResult();
 
-        run.AnalysisRecommendation = ParseRecommendation(assessment?.Recommendation);
-        run.AnalysisConcerns = assessment?.Concerns ?? Array.Empty<string>();
-        run.AnalysisBlockingIssues = assessment?.BlockingIssues ?? Array.Empty<string>();
+        run.AnalysisRecommendation = verdict;
+        // An explicit JSON null overrides the property initializers, so both lists can still be null.
+        run.AnalysisConcerns = assessment.Concerns ?? Array.Empty<string>();
+        run.AnalysisBlockingIssues = assessment.BlockingIssues ?? Array.Empty<string>();
 
-        // isNotReady is checked first: non-empty blockingIssues forces not_ready regardless of recommendation
-        var isNotReady = assessment != null && (
-            run.AnalysisRecommendation == AnalysisGateResult.NotReady
-            || (assessment.BlockingIssues.Count > 0));
+        if (verdict == AnalysisGateResult.NotReady)
+            return await HandleNotReadyGateAsync(context, issueComments, assessment, ct);
 
-        var isWontDo = run.AnalysisRecommendation == AnalysisGateResult.WontDo;
-
-        if (isNotReady)
-            return await HandleNotReadyGateAsync(context, issueComments, assessment!, ct);
-
-        if (isWontDo)
-            return await HandleWontDoGateAsync(context, issueComments, assessment!, ct);
+        if (verdict == AnalysisGateResult.WontDo)
+            return await HandleWontDoGateAsync(context, issueComments, assessment, ct);
 
         // Ready path — post analysis and continue
         context.Callbacks.TransitionTo(PipelineStep.PostingAnalysis);
@@ -481,9 +475,6 @@ public partial class AgentPhaseExecutor
         // Completed: the agent reports Succeeded and the label comes from FinalLabel
         // (agent:needs-refinement) on every completion path.
         run.FailureCategory = FailureReason.GateRejected;
-        // Blocking issues force this path whatever the recommendation; record the verdict acted on,
-        // so telemetry, the stored outcome and the Attention page see a not-ready run.
-        run.AnalysisRecommendation = AnalysisGateResult.NotReady;
         return await RunFailure.FailAsync(new FailPhaseRequest(
             run,
             $"Analysis gate: needs refinement — {assessment.Reason ?? "issue not ready"}",
@@ -673,20 +664,5 @@ public partial class AgentPhaseExecutor
         sb.AppendLine();
         sb.AppendLine(marker);
         return sb.ToString().TrimEnd();
-    }
-
-    private static AnalysisGateResult? ParseRecommendation(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return AnalysisGateResult.NotReady;
-
-        if (string.Equals(value, "ready", StringComparison.OrdinalIgnoreCase))
-            return AnalysisGateResult.Ready;
-        if (string.Equals(value, "not_ready", StringComparison.OrdinalIgnoreCase))
-            return AnalysisGateResult.NotReady;
-        if (string.Equals(value, "wont_do", StringComparison.OrdinalIgnoreCase))
-            return AnalysisGateResult.WontDo;
-
-        return AnalysisGateResult.NotReady;
     }
 }

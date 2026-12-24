@@ -12,11 +12,17 @@ namespace CodingAgent.Pipeline.Services;
 public sealed class DependencyChecker : IDependencyChecker
 {
     private readonly ILogger _logger;
+    private readonly IPublicIssueReader? _publicIssues;
 
-    public DependencyChecker(ILogger logger)
+    /// <param name="logger">The logger.</param>
+    /// <param name="publicIssues">
+    /// Reads issues of public repositories without a connection. When null, a URL that matches no provider stays unresolved.
+    /// </param>
+    public DependencyChecker(ILogger logger, IPublicIssueReader? publicIssues = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
+        _publicIssues = publicIssues;
     }
 
     /// <inheritdoc/>
@@ -140,8 +146,7 @@ public sealed class DependencyChecker : IDependencyChecker
     /// Resolves the state of a URL-based cross-tracker dependency reference.
     /// Matches the URL against <see cref="DependencyRoutingContext.ProviderUrlPrefixes"/> to find the correct provider,
     /// then calls <see cref="IIssueProvider.IsIssueClosedAsync"/> on that provider.
-    /// If no matching provider prefix is found, logs a warning and treats the dependency as
-    /// unresolved (returns false, blocking dispatch).
+    /// A URL that belongs to no provider is read publicly (<see cref="ResolvePublicIssueAsync"/>).
     /// </summary>
     private async Task<bool> ResolveUrlDepAsync(
         string url,
@@ -171,10 +176,7 @@ public sealed class DependencyChecker : IDependencyChecker
 
         if (matchedProviderId is null || !allProviders.TryGetValue(matchedProviderId, out var provider))
         {
-            _logger.Warning(
-                "No configured issue provider matches URL dependency {Url} for issue #{Identifier}. Treating as unresolved.",
-                url, issueIdentifier);
-            return false;
+            return await ResolvePublicIssueAsync(url, issueIdentifier, ct);
         }
 
         // Extract the issue number from the URL — it's the last path segment after /issues/.
@@ -220,6 +222,20 @@ public sealed class DependencyChecker : IDependencyChecker
             }
         }
         return null;
+    }
+
+    /// <summary>
+    /// Resolves a URL that belongs to no configured tracker by reading the issue publicly. An issue that cannot be read
+    /// that way (a private repository, for example) is unresolved and blocks dispatch.
+    /// </summary>
+    private async Task<bool> ResolvePublicIssueAsync(string url, string issueIdentifier, CancellationToken ct)
+    {
+        var isClosed = _publicIssues is null ? null : await _publicIssues.IsClosedAsync(url, ct);
+        if (isClosed is null)
+            _logger.Warning(
+                "URL dependency {Url} of issue #{Identifier} matches no configured issue provider and cannot be read publicly. Treating as unresolved.",
+                url, issueIdentifier);
+        return isClosed ?? false;
     }
 
     /// <summary>

@@ -10,7 +10,7 @@ namespace CodingAgent.Orchestration.UnitTests;
 
 /// <summary>
 /// Verifies that <see cref="SharedOrchestrationServiceCollectionExtensions.AddSharedOrchestrationServices"/>
-/// registers exactly the five services it is documented to register, using the correct concrete
+/// registers exactly the six services it is documented to register, using the correct concrete
 /// implementations, as singletons.
 ///
 /// A dedicated prerequisite helper (<see cref="BuildMinimalPrerequisites"/>) registers only the
@@ -132,6 +132,56 @@ public sealed class SharedOrchestrationServicesRegistrationTests
             "IDependencyChecker must be backed by DependencyChecker");
         first.Should().BeSameAs(second,
             "IDependencyChecker must be registered as a singleton");
+    }
+
+    [Fact]
+    public async Task AddSharedOrchestrationServices_IPublicIssueReader_ResolvesAsPublicIssueReaderSingleton()
+    {
+        var services = BuildMinimalPrerequisites();
+        services.AddSharedOrchestrationServices();
+
+        await using var provider = services.BuildServiceProvider();
+
+        var first = provider.GetRequiredService<IPublicIssueReader>();
+        var second = provider.GetRequiredService<IPublicIssueReader>();
+
+        first.Should().BeOfType<PublicIssueReader>(
+            "IPublicIssueReader must be backed by PublicIssueReader");
+        first.Should().BeSameAs(second,
+            "IPublicIssueReader must be a singleton, so that its cache lives as long as the host");
+    }
+
+    [Fact]
+    public async Task AddSharedOrchestrationServices_IDependencyChecker_ReadsUnconnectedUrlsThroughThePublicReader()
+    {
+        const string url = "https://github.com/acme/lib/issues/7";
+        var publicIssues = new Mock<IPublicIssueReader>();
+        publicIssues.Setup(p => p.IsClosedAsync(url, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var services = BuildMinimalPrerequisites();
+        services.AddSharedOrchestrationServices();
+        // The last registration wins, so no real host is called.
+        services.AddSingleton(publicIssues.Object);
+
+        await using var provider = services.BuildServiceProvider();
+
+        var result = await provider.GetRequiredService<IDependencyChecker>().CheckAsync(
+            "99", $"Depends on {url}", Mock.Of<IIssueProvider>(), [], CancellationToken.None);
+
+        result.IsReady.Should().BeTrue("the public reader reports the issue closed");
+        publicIssues.Verify(p => p.IsClosedAsync(url, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task AddSharedOrchestrationServices_PublicIssuesClient_TimesOutAfter10Seconds()
+    {
+        var services = BuildMinimalPrerequisites();
+        services.AddSharedOrchestrationServices();
+
+        await using var provider = services.BuildServiceProvider();
+
+        using var client = provider.GetRequiredService<IHttpClientFactory>().CreateClient(PublicIssueReader.HttpClientName);
+
+        client.Timeout.Should().Be(TimeSpan.FromSeconds(10));
     }
 
     [Fact]

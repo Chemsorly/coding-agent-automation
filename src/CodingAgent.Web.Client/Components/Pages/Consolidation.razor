@@ -181,11 +181,11 @@
                                 <td>
                                     @if (row.RunId is not null)
                                     {
-                                        <a href="runs/@row.RunId" data-testid="consolidation-history-run-link">@FormatRunType(row.Type)</a>
+                                        <a href="runs/@row.RunId" data-testid="consolidation-history-run-link">@FormatConsolidationType(row.Type)</a>
                                     }
                                     else
                                     {
-                                        @FormatRunType(row.Type)
+                                        @FormatConsolidationType(row.Type)
                                     }
                                 </td>
                                 <td>@(row.TemplateName ?? (row.TemplateId is not null ? row.TemplateId : "Global"))</td>
@@ -581,7 +581,7 @@
         catch (Exception ex)
         {
             Logger.LogError(ex, "Failed to trigger consolidation {Type} for template {TemplateId}", type, templateId);
-            _statusMessage = $"{FormatRunType(type)} dispatch failed — check orchestrator logs for details.";
+            _statusMessage = $"{FormatConsolidationType(type)} dispatch failed — check orchestrator logs for details.";
             _statusIsError = true;
         }
         finally
@@ -652,11 +652,4 @@
             _ => run.FinalStep.ToString()
         };
     }
-
-    private static string FormatRunType(ConsolidationRunType type) => type switch
-    {
-        ConsolidationRunType.BrainConsolidation => "Brain Consolidation",
-        ConsolidationRunType.RefactoringDetection => "Refactoring Scan",
-        _ => type.ToString()
-    };
 }
