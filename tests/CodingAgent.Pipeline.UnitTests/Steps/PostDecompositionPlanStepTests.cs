@@ -546,6 +546,38 @@ public class PostDecompositionPlanStepTests : IDisposable
     }
 
     [Fact]
+    public void TryCountSubIssuesInPlan_BlankLineInsideTheTable_CountsTheRowsBelowItToo()
+    {
+        var plan = "| # | Title |\n|---|-------|\n| 1 | First |\n\n| 2 | Second |\n| 3 | Third |\n\nMore text.";
+
+        var count = PostDecompositionPlanStep.TryCountSubIssuesInPlan(plan);
+
+        count.Should().Be(3);
+    }
+
+    [Fact]
+    public void TryCountSubIssuesInPlan_AnotherTableBelowABlankLine_IsNotCounted()
+    {
+        var plan = "| # | Title |\n|---|-------|\n| 1 | First |\n| 2 | Second |\n\n| Title | Depends on |\n|-------|------------|\n| Second | First |";
+
+        var count = PostDecompositionPlanStep.TryCountSubIssuesInPlan(plan);
+
+        count.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData("Note: a | b |")]  // ends like a row but does not start like one
+    [InlineData("| unterminated")] // starts like a row but does not end like one
+    public void TryCountSubIssuesInPlan_ALineThatIsNotARowBelowABlankLine_EndsTheTable(string line)
+    {
+        var plan = "| # | Title |\n|---|-------|\n| 1 | First |\n\n" + line + "\n\n| 2 | Later |";
+
+        var count = PostDecompositionPlanStep.TryCountSubIssuesInPlan(plan);
+
+        count.Should().Be(1, "a row below the end of the table does not count");
+    }
+
+    [Fact]
     public async Task ExecuteAsync_PlanExceedsCap_CommentIncludesCapWarning()
     {
         var plan = BuildPlanWithSubIssueTable(rowCount: 15);
