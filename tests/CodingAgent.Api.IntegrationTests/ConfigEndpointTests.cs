@@ -170,12 +170,6 @@ public sealed class ConfigEndpointTests
     [Fact]
     public async Task SaveTemplate_WithInvalidSecretName_Returns400()
     {
-        // TODO: [WARNING] The setup-step validation in SaveTemplate (each step must have a non-empty
-        // name and a non-empty command) has no integration test. A test for
-        // PipelineJobTemplate { SetupSteps = [new SetupStep { Name = "", Command = "dotnet restore" }] }
-        // PUT to the template endpoint should return 400. Without that test, a regression in the
-        // blank-name guard would go undetected.
-
         // Template saves go through /api/ui/settings/projects/{projectId}/templates (admin, spec 051 2.1b).
         // Create a fresh project so the template won't collide with templates from other tests.
         var projectGuid = Guid.NewGuid();
@@ -202,6 +196,266 @@ public sealed class ConfigEndpointTests
             "a secret name starting with a digit must be refused");
         var body = await put.Content.ReadAsStringAsync();
         body.Should().Contain("123invalid", "the error message must name the invalid key");
+    }
+
+    // ── Secret names and setup steps (#5018) ─────────────────────────────────────
+
+    private const string InvalidNameReason =
+        "Secret name 'MY-TOKEN' is invalid; names must start with a letter or underscore and contain only letters, digits and underscores.";
+    private const string IncompleteStepReason = "Each setup step must have a name and a command.";
+    private const string RefusedImport = "Invalid secrets or setup steps: ";
+
+    [Fact]
+    public async Task SaveProject_WithInvalidSecretName_Returns400_AndKeepsTheStoredProject()
+    {
+        var project = ProjectWithSecrets(("MY_TOKEN", "old"));
+        using var seeded = await PutProjectAsync(project);
+        seeded.StatusCode.Should().Be(HttpStatusCode.OK, "seeding the project must succeed");
+        var before = await StoredProjectSettingsAsync(project.Id);
+
+        using var response = await PutProjectAsync(
+            project with { Secrets = new() { ["MY_TOKEN"] = "new", ["MY-TOKEN"] = "value" } });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadFromJsonAsync<string>()).Should().Be(InvalidNameReason);
+        (await StoredProjectSettingsAsync(project.Id)).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task SaveProject_NewProjectWithInvalidSecretName_Returns400_AndStoresNothing()
+    {
+        var project = ProjectWithSecrets(("MY-TOKEN", "value"));
+
+        using var response = await PutProjectAsync(project);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        await using var db = _factory.CreateDbContext();
+        (await db.Projects.AnyAsync(p => p.Id == Guid.Parse(project.Id))).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SaveProject_WithValidSecretName_StoresIt()
+    {
+        var project = ProjectWithSecrets(("MY_TOKEN", "value"));
+
+        using var response = await PutProjectAsync(project);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = JsonSerializer.Deserialize<PipelineProject>(
+            await StoredProjectSettingsAsync(project.Id), PipelineJsonOptions.Default);
+        stored!.Secrets.Should().BeEquivalentTo(new Dictionary<string, string> { ["MY_TOKEN"] = "value" });
+    }
+
+    [Theory]
+    [InlineData("", "dotnet restore")]
+    [InlineData("Restore", "  ")]
+    [InlineData(null, null)]
+    public async Task SaveTemplate_WithIncompleteSetupStep_Returns400_AndStoresNothing(string? name, string? command)
+    {
+        var projectId = await CreateProjectAsync($"Setup Steps {Guid.NewGuid():N}");
+        var template = NewTemplate("Setup Steps", $"repo-{Guid.NewGuid():N}") with { SetupSteps = [Step(name, command)] };
+
+        using var response = await PutTemplateAsync(projectId, template);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadFromJsonAsync<string>()).Should().Be(IncompleteStepReason);
+        await using var db = _factory.CreateDbContext();
+        (await db.PipelineJobTemplates.AnyAsync(t => t.Id == Guid.Parse(template.Id))).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ConfigImport_InvalidProjectSecretName_Returns400NamingTheProject()
+    {
+        using var response = await PostProjectBundleAsync([ImportedProject("Shop", ("MY-TOKEN", "value"))], []);
+
+        (await RefusedImportMessageAsync(response)).Should().Be($"{RefusedImport}Project 'Shop': {InvalidNameReason}");
+    }
+
+    [Theory]
+    [InlineData("MY-TOKEN", "Restore", "dotnet restore", InvalidNameReason)]
+    [InlineData("MY_TOKEN", "", "dotnet restore", IncompleteStepReason)]
+    [InlineData("MY_TOKEN", "Restore", "  ", IncompleteStepReason)]
+    [InlineData("MY_TOKEN", null, "dotnet restore", IncompleteStepReason)]
+    [InlineData("MY_TOKEN", "Restore", null, IncompleteStepReason)]
+    [InlineData("MY_TOKEN", null, null, IncompleteStepReason)]
+    public async Task ConfigImport_TemplateThatASaveWouldRefuse_Returns400NamingIt(
+        string secretName, string? stepName, string? stepCommand, string reason)
+    {
+        var project = ImportedProject("Shop");
+
+        using var response = await PostProjectBundleAsync(
+            [project], [ImportedTemplate(project.Id, "Shop API", secretName, Step(stepName, stepCommand))]);
+
+        (await RefusedImportMessageAsync(response)).Should().Be($"{RefusedImport}Template 'Shop API': {reason}");
+    }
+
+    [Fact]
+    public async Task ConfigImport_SeveralInvalidEntries_NamesEachOfThem_AndKeepsTheConfiguration()
+    {
+        var storedProject = ProjectWithSecrets(("MY_TOKEN", "old"));
+        using var seededProject = await PutProjectAsync(storedProject);
+        seededProject.StatusCode.Should().Be(HttpStatusCode.OK, "seeding the project must succeed");
+        var storedTemplate = NewTemplate("Stored before import", $"repo-{Guid.NewGuid():N}");
+        using var seededTemplate = await PutTemplateAsync(storedProject.Id, storedTemplate);
+        seededTemplate.StatusCode.Should().Be(HttpStatusCode.OK, "seeding the template must succeed");
+        var settingsBefore = await StoredProjectSettingsAsync(storedProject.Id);
+        var configurationBefore = await StoredTemplateConfigurationAsync(storedTemplate.Id);
+        var shop = ImportedProject("Shop", ("MY-TOKEN", "value"));
+        var billing = ImportedProject("Billing", ("MY_TOKEN", "value"));
+        var warehouse = ImportedProject("Warehouse", ("MY_TOKEN", "value"), ("MY-TOKEN", "value"));
+        var complete = Step("Restore", "dotnet restore");
+        var templates = new[]
+        {
+            ImportedTemplate(shop.Id, "Shop API", "MY-TOKEN", complete),
+            ImportedTemplate(billing.Id, "Billing API", "MY_TOKEN", complete),
+            ImportedTemplate(warehouse.Id, "Warehouse API", "MY_TOKEN", complete, Step("Build", "")),
+        };
+
+        using var response = await PostProjectBundleAsync([shop, billing, warehouse], templates);
+
+        (await RefusedImportMessageAsync(response)).Should().Be(
+            $"{RefusedImport}Project 'Shop': {InvalidNameReason} Project 'Warehouse': {InvalidNameReason} " +
+            $"Template 'Shop API': {InvalidNameReason} Template 'Warehouse API': {IncompleteStepReason}");
+        (await StoredProjectSettingsAsync(storedProject.Id)).Should().Be(settingsBefore, "a refused import must not change the configuration");
+        (await StoredTemplateConfigurationAsync(storedTemplate.Id)).Should().Be(configurationBefore);
+        await using var read = _factory.CreateDbContext();
+        (await read.Projects.AnyAsync(p => p.Id == billing.Id)).Should().BeFalse("a refused import must not store any of its projects");
+        (await read.PipelineJobTemplates.AnyAsync(t => t.Id == templates[1].Id)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ConfigImport_ValidSecretNamesAndSetupSteps_AreStored()
+    {
+        var project = ImportedProject("Shop", ("MY_TOKEN", "value"));
+        var template = ImportedTemplate(project.Id, "Shop API", "REPO_TOKEN", Step("Restore", "dotnet restore"));
+
+        using var response = await PostProjectBundleAsync([project], [template]);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        await using var db = _factory.CreateDbContext();
+        (await db.Projects.SingleAsync(p => p.Id == project.Id)).Settings.Should().Be(project.Settings);
+        var stored = JsonSerializer.Deserialize<PipelineJobTemplate>(
+            await StoredTemplateConfigurationAsync(template.Id.ToString()), PipelineJsonOptions.Lenient);
+        stored!.Secrets.Should().ContainKey("REPO_TOKEN");
+        stored.SetupSteps.Should().Equal(Step("Restore", "dotnet restore"));
+    }
+
+    [Fact]
+    public async Task ConfigImport_TemplateWithPascalCaseKeys_IsCheckedAsTheStoreReadsIt()
+    {
+        var project = ImportedProject("Shop");
+        var id = Guid.NewGuid();
+        var template = new JobTemplateDto
+        {
+            Id = id,
+            ProjectId = project.Id,
+            Name = "Shop API",
+            // Serialized without the camelCase policy, so every key starts with a capital letter.
+            Configuration = JsonSerializer.Serialize(new
+            {
+                Id = id,
+                Name = "Shop API",
+                IssueProviderId = "issues",
+                RepoProviderId = "repo",
+                Secrets = new Dictionary<string, string> { ["MY-TOKEN"] = "value" }
+            })
+        };
+
+        using var response = await PostProjectBundleAsync([project], [template]);
+
+        (await RefusedImportMessageAsync(response)).Should().Be($"{RefusedImport}Template 'Shop API': {InvalidNameReason}");
+    }
+
+    [Fact]
+    public async Task ConfigImport_EntriesWithoutContent_AreNotRefused()
+    {
+        var project = new ProjectDto { Id = Guid.NewGuid(), Name = "Empty", Settings = "null" };
+        var templates = new[] { null, " ", "null" }
+            .Select(configuration => new JobTemplateDto
+            {
+                Id = Guid.NewGuid(),
+                ProjectId = project.Id,
+                Name = "Empty",
+                Configuration = configuration
+            })
+            .ToArray();
+
+        using var response = await PostProjectBundleAsync([project], templates);
+        // The entries cannot be loaded, so the import that stored them is replaced before the next test reads them.
+        using var cleared = await PostProjectBundleAsync([], []);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        cleared.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private static PipelineProject ProjectWithSecrets(params (string Name, string Value)[] secrets) => new()
+    {
+        Id = Guid.NewGuid().ToString(),
+        Name = $"Secret names {Guid.NewGuid():N}",
+        Secrets = secrets.ToDictionary(s => s.Name, s => s.Value)
+    };
+
+    private Task<HttpResponseMessage> PutProjectAsync(PipelineProject project) =>
+        _admin.PutAsJsonAsync("/api/ui/settings/projects", project, PipelineJsonOptions.Default);
+
+    private async Task<string> StoredProjectSettingsAsync(string projectId)
+    {
+        await using var db = _factory.CreateDbContext();
+        return (await db.Projects.AsNoTracking().SingleAsync(p => p.Id == Guid.Parse(projectId))).Settings!;
+    }
+
+    private async Task<string> StoredTemplateConfigurationAsync(string templateId)
+    {
+        await using var db = _factory.CreateDbContext();
+        return (await db.PipelineJobTemplates.AsNoTracking().SingleAsync(t => t.Id == Guid.Parse(templateId))).Configuration!;
+    }
+
+    /// <summary>A setup step, or a null entry (a JSON body can hold one) when it has neither a name nor a command.</summary>
+    private static SetupStep Step(string? name, string? command) =>
+        name is null && command is null ? null! : new SetupStep { Name = name!, Command = command! };
+
+    private static ProjectDto ImportedProject(string name, params (string Name, string Value)[] secrets)
+    {
+        var id = Guid.NewGuid();
+        var settings = ProjectWithSecrets(secrets) with { Id = id.ToString(), Name = name };
+        return new ProjectDto
+        {
+            Id = id,
+            Name = name,
+            Enabled = true,
+            Settings = JsonSerializer.Serialize(settings, PipelineJsonOptions.Default)
+        };
+    }
+
+    private static JobTemplateDto ImportedTemplate(Guid projectId, string name, string secretName, params SetupStep[] steps)
+    {
+        var id = Guid.NewGuid();
+        var template = NewTemplate(name, $"repo-{id:N}") with
+        {
+            Id = id.ToString(),
+            Secrets = new() { [secretName] = "value" },
+            SetupSteps = steps
+        };
+        return new JobTemplateDto
+        {
+            Id = id,
+            ProjectId = projectId,
+            Name = name,
+            Configuration = JsonSerializer.Serialize(template, PipelineJsonOptions.Default)
+        };
+    }
+
+    private Task<HttpResponseMessage> PostProjectBundleAsync(ProjectDto[] projects, JobTemplateDto[] templates) =>
+        PostImportFileAsync(JsonSerializer.Serialize(
+            new ConfigBundle { ProviderConfigs = [], Projects = [.. projects], JobTemplates = [.. templates] },
+            CamelCaseEnumOptions));
+
+    private static async Task<string> RefusedImportMessageAsync(HttpResponseMessage response)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result!.Success.Should().BeFalse();
+        return result.Message;
     }
 
     [Fact]
@@ -948,6 +1202,7 @@ public sealed class ConfigEndpointTests
         {
             Id = Guid.NewGuid().ToString(),
             DisplayName = "Test Gate",
+            CompilationCommand = "dotnet",
             Enabled = true
         };
 
@@ -962,6 +1217,110 @@ public sealed class ConfigEndpointTests
         var delete = await _admin.DeleteAsync($"/api/ui/settings/quality-gate-configs/{config.Id}");
         delete.StatusCode.Should().Be(HttpStatusCode.OK);
     }
+
+    [Theory]
+    [InlineData("No command gate", null, null, "at least one gate")]
+    [InlineData("Blank command gate", "", "  ", "at least one gate")]
+    [InlineData("  ", "dotnet", null, "DisplayName")]
+    public async Task QualityGateConfigs_PutInvalidGate_Returns400_AndDoesNotStoreIt(
+        string displayName, string? compilationCommand, string? testCommand, string expectedReason)
+    {
+        var config = new QualityGateConfiguration
+        {
+            Id = Guid.NewGuid().ToString(),
+            DisplayName = displayName,
+            CompilationCommand = compilationCommand,
+            TestCommand = testCommand
+        };
+
+        using var response = await _admin.PutAsJsonAsync("/api/ui/settings/quality-gate-configs", config, PipelineJsonOptions.Default);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadFromJsonAsync<string>()).Should().Contain(expectedReason);
+        await using var db = _factory.CreateDbContext();
+        (await db.QualityGateConfigs.AnyAsync(q => q.Id == Guid.Parse(config.Id)))
+            .Should().BeFalse("a refused gate must not be stored");
+    }
+
+    [Fact]
+    public async Task ConfigImport_GatesWithoutCommands_Returns400NamingThem_AndKeepsTheConfiguration()
+    {
+        var seededId = Guid.NewGuid();
+        var seeded = new QualityGateConfiguration { Id = seededId.ToString(), DisplayName = "Stored before import", TestCommand = "dotnet" };
+        using var seedResponse = await _admin.PutAsJsonAsync("/api/ui/settings/quality-gate-configs", seeded, PipelineJsonOptions.Default);
+        seedResponse.StatusCode.Should().Be(HttpStatusCode.OK, "seeding the gate must succeed");
+        var validId = Guid.NewGuid();
+
+        using var response = await PostGateBundleAsync(
+            ImportedGate(Guid.NewGuid(), "No command gate"),
+            ImportedGate(validId, "Valid gate", compilationCommand: "dotnet"),
+            ImportedGate(Guid.NewGuid(), "Blank command gate", compilationCommand: "  "));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result!.Success.Should().BeFalse();
+        const string reason = "A quality gate configuration must define at least one gate (CompilationCommand or TestCommand).";
+        result.Message.Should().Be(
+            $"Invalid quality gates: Quality gate 'No command gate': {reason} Quality gate 'Blank command gate': {reason}");
+        await using var db = _factory.CreateDbContext();
+        (await db.QualityGateConfigs.AnyAsync(q => q.Id == seededId)).Should().BeTrue("a refused import must not delete the configuration");
+        (await db.QualityGateConfigs.AnyAsync(q => q.Id == validId)).Should().BeFalse("a refused import must not store any of its gates");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("{invalid}")]
+    public async Task ConfigImport_GateThatCannotBeRead_Returns400NamingIt(string? configuration)
+    {
+        using var response = await PostGateBundleAsync(
+            new NamedConfigDto { Id = Guid.NewGuid(), Name = "Unreadable gate", Configuration = configuration });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result!.Success.Should().BeFalse();
+        result.Message.Should().StartWith("Invalid quality gates: Quality gate 'Unreadable gate' cannot be read: ");
+    }
+
+    [Fact]
+    public async Task ConfigImport_GateWithBlankName_Returns400NamingItById()
+    {
+        var gateId = Guid.NewGuid();
+
+        using var response = await PostGateBundleAsync(ImportedGate(gateId, "  ", compilationCommand: "dotnet"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result!.Message.Should().Be($"Invalid quality gates: Quality gate '{gateId}': DisplayName must not be empty or whitespace.");
+    }
+
+    [Fact]
+    public async Task ConfigImport_NullGateEntry_Returns400()
+    {
+        using var response = await PostGateBundleAsync([null!]);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result!.Success.Should().BeFalse();
+        result.Message.Should().Be("Invalid quality gates: A quality gate entry cannot be read: it is null.");
+    }
+
+    /// <summary>A bundle row as an export writes it: the row name is the gate's display name.</summary>
+    private static NamedConfigDto ImportedGate(Guid id, string displayName, string? compilationCommand = null) => new()
+    {
+        Id = id,
+        Name = displayName,
+        Configuration = JsonSerializer.Serialize(
+            new QualityGateConfiguration { Id = id.ToString(), DisplayName = displayName, CompilationCommand = compilationCommand },
+            PipelineJsonOptions.Default)
+    };
+
+    private Task<HttpResponseMessage> PostGateBundleAsync(params NamedConfigDto[] gates) =>
+        PostImportFileAsync(JsonSerializer.Serialize(
+            new ConfigBundle { ProviderConfigs = [], Projects = [], JobTemplates = [], QualityGateConfigs = [.. gates] },
+            CamelCaseEnumOptions));
 
     // ── ReviewerConfigs ───────────────────────────────────────────────────────────
 
@@ -1527,6 +1886,7 @@ public sealed class ConfigEndpointTests
         {
             Id = qgcId.ToString(),
             DisplayName = "AllTypes Gate",
+            TestCommand = "dotnet",
             Enabled = true
         };
         var reviewer = new ReviewerConfiguration

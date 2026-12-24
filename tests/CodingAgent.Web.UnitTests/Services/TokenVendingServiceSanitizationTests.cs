@@ -79,7 +79,7 @@ public class TokenVendingServiceSanitizationTests
         var config = MakeConfig(GenerateValidPrivateKeyBase64());
 
         var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
-            service.GenerateAgentTokenAsync(config, CancellationToken.None));
+            service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None));
 
         // The exception message should NOT contain the full 600-char body
         ex.Message.Should().NotContain(longBody,
@@ -111,7 +111,7 @@ public class TokenVendingServiceSanitizationTests
         var config = MakeConfig(GenerateValidPrivateKeyBase64());
 
         await Assert.ThrowsAsync<HttpRequestException>(() =>
-            service.GenerateAgentTokenAsync(config, CancellationToken.None));
+            service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None));
 
         // TODO [WARNING] (DotNetSpecialist, TestQualityReviewer): The Moq Verify call uses It.IsAny<long>() for the
         // installationId parameter. If the runtime type passed to Serilog's Error overload is not exactly long (e.g.
@@ -139,7 +139,7 @@ public class TokenVendingServiceSanitizationTests
         var config = MakeConfig(GenerateValidPrivateKeyBase64());
 
         var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
-            service.GenerateAgentTokenAsync(config, CancellationToken.None));
+            service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None));
 
         // The full short body must appear in the exception message unchanged
         ex.Message.Should().Contain(shortBody,
@@ -168,7 +168,7 @@ public class TokenVendingServiceSanitizationTests
         ActivitySource.AddActivityListener(listener);
 
         await Assert.ThrowsAsync<HttpRequestException>(() =>
-            service.GenerateAgentTokenAsync(config, CancellationToken.None));
+            service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None));
 
         capturedActivity.Should().NotBeNull("an OTel span must be started for the token-vending operation");
 

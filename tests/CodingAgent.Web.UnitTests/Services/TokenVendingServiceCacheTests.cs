@@ -105,8 +105,8 @@ public class TokenVendingServiceCacheTests
         var config = MakeConfig();
 
         // ACT
-        var (token1, expires1) = await service.GenerateAgentTokenAsync(config, CancellationToken.None);
-        var (token2, expires2) = await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        var (token1, expires1) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
+        var (token2, expires2) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
 
         // ASSERT — same token returned, HTTP called only once
         token2.Should().Be(token1, "second call must return the cached token without re-minting");
@@ -142,8 +142,8 @@ public class TokenVendingServiceCacheTests
         var config = MakeConfig();
 
         // ACT
-        var (token1, _) = await service.GenerateAgentTokenAsync(config, CancellationToken.None);
-        var (token2, _) = await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        var (token1, _) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
+        var (token2, _) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
 
         // ASSERT — two HTTP calls (near-expiry token not served from cache)
         token2.Should().NotBe(token1, "a token near expiry must not be served from cache");
@@ -153,7 +153,7 @@ public class TokenVendingServiceCacheTests
             ItExpr.IsAny<CancellationToken>());
     }
 
-    // ── Cache key: includeIssuePermission must be part of the key ────────
+    // ── Cache key: the scope must be part of the key ────────
 
     /// <summary>
     /// A token minted without issue permissions must NOT be served to a caller
@@ -168,11 +168,11 @@ public class TokenVendingServiceCacheTests
         var config = MakeConfig();
 
         // ACT
-        var (tokenWithout, _) = await service.GenerateAgentTokenAsync(config, CancellationToken.None, includeIssuePermission: false);
-        var (tokenWith, _) = await service.GenerateAgentTokenAsync(config, CancellationToken.None, includeIssuePermission: true);
+        var (tokenWithout, _) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
+        var (tokenWith, _) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.ReadAndIssues, CancellationToken.None);
 
         // ASSERT — two separate HTTP calls (different permission scopes → different keys)
-        tokenWith.Should().NotBe(tokenWithout, "issue-permission tokens must be cached separately from non-issue tokens");
+        tokenWith.Should().NotBe(tokenWithout, "tokens of different scopes must be cached separately");
         handler.Protected().Verify("SendAsync",
             Times.Exactly(2),
             ItExpr.IsAny<HttpRequestMessage>(),
@@ -180,7 +180,7 @@ public class TokenVendingServiceCacheTests
     }
 
     /// <summary>
-    /// A second call with the same includeIssuePermission=true must use the cached entry.
+    /// A second call with the same scope must use the cached entry.
     /// </summary>
     [Fact]
     public async Task GenerateAgentTokenAsync_SamePermissionScope_UsesCachedToken()
@@ -189,8 +189,8 @@ public class TokenVendingServiceCacheTests
         var service = new TokenVendingService(_mockLogger.Object, httpClient);
         var config = MakeConfig();
 
-        var (tokenFirst, _) = await service.GenerateAgentTokenAsync(config, CancellationToken.None, includeIssuePermission: true);
-        var (tokenSecond, _) = await service.GenerateAgentTokenAsync(config, CancellationToken.None, includeIssuePermission: true);
+        var (tokenFirst, _) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.ReadAndIssues, CancellationToken.None);
+        var (tokenSecond, _) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.ReadAndIssues, CancellationToken.None);
 
         tokenSecond.Should().Be(tokenFirst, "second call with same permissions must hit the cache");
         handler.Protected().Verify("SendAsync",
@@ -210,8 +210,8 @@ public class TokenVendingServiceCacheTests
         var config1 = MakeConfig(installationId: "111");
         var config2 = MakeConfig(installationId: "222");
 
-        var (token1, _) = await service.GenerateAgentTokenAsync(config1, CancellationToken.None);
-        var (token2, _) = await service.GenerateAgentTokenAsync(config2, CancellationToken.None);
+        var (token1, _) = await service.GenerateAgentTokenAsync(config1, RepositoryTokenScope.Push, CancellationToken.None);
+        var (token2, _) = await service.GenerateAgentTokenAsync(config2, RepositoryTokenScope.Push, CancellationToken.None);
 
         token2.Should().NotBe(token1, "different installations must produce distinct cache entries");
         handler.Protected().Verify("SendAsync",
@@ -231,8 +231,8 @@ public class TokenVendingServiceCacheTests
         var configGithub = MakeConfig(apiUrl: "https://api.github.com");
         var configGhe = MakeConfig(apiUrl: "https://ghe.example.com/api/v3");
 
-        var (token1, _) = await service.GenerateAgentTokenAsync(configGithub, CancellationToken.None);
-        var (token2, _) = await service.GenerateAgentTokenAsync(configGhe, CancellationToken.None);
+        var (token1, _) = await service.GenerateAgentTokenAsync(configGithub, RepositoryTokenScope.Push, CancellationToken.None);
+        var (token2, _) = await service.GenerateAgentTokenAsync(configGhe, RepositoryTokenScope.Push, CancellationToken.None);
 
         token2.Should().NotBe(token1, "different GitHub hosts must produce distinct cache entries");
         handler.Protected().Verify("SendAsync",
@@ -287,7 +287,7 @@ public class TokenVendingServiceCacheTests
         // ACT — launch N concurrent calls for the same config
         const int concurrency = 8;
         var tasks = Enumerable.Range(0, concurrency)
-            .Select(_ => service.GenerateAgentTokenAsync(config, CancellationToken.None))
+            .Select(_ => service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None))
             .ToArray();
         var results = await Task.WhenAll(tasks);
 
@@ -313,8 +313,8 @@ public class TokenVendingServiceCacheTests
         var configs = new List<ProviderConfig> { config }.AsReadOnly();
 
         // ACT
-        var result1 = await service.PrepareAgentConfigsAsync(configs, "repo-1", CancellationToken.None);
-        var result2 = await service.PrepareAgentConfigsAsync(configs, "repo-1", CancellationToken.None);
+        var result1 = await service.PrepareAgentConfigsAsync(configs, "repo-1", RepositoryTokenScope.Push, CancellationToken.None);
+        var result2 = await service.PrepareAgentConfigsAsync(configs, "repo-1", RepositoryTokenScope.Push, CancellationToken.None);
 
         // ASSERT — same token in both results, one HTTP call
         result1[0].Settings[ProviderSettingKeys.Token]

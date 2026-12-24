@@ -274,9 +274,12 @@ public sealed class RealAgentWorkerHarness : IAsyncDisposable
             => Task.FromResult<IReadOnlyList<string>>([]);
         public string? ReadFileAtCommit(string brainPath, string commitSha, string relativePath) => null;
         public string? ReadFileAtHead(string brainPath, string relativePath) => null;
-        public IReadOnlyList<BrainPathChange> GetWorkingTreeChanges(string brainPath) => [];
         public string GetReviewPatch(string brainPath) => string.Empty;
         public IReadOnlyList<BrainCommitInfo> GetSkillCommitsSinceLastReview(string brainPath) => [];
+        public string GetHeadCommitSha(string brainPath) => string.Empty;
+        public IReadOnlyList<BrainPathChange> GetWorkingTreeChanges(string brainPath, string baseCommitSha) => [];
+        public IReadOnlyDictionary<string, string?> ReadFilesAtCommit(string brainPath, string commitSha) => new Dictionary<string, string?>();
+        public void ResetBranchToCommit(string brainPath, string branch, string baseCommitSha) { }
     }
 }
 

@@ -93,6 +93,30 @@ public class OpenCodeSubagentSettleTests
     }
 
     [Fact]
+    public async Task ItemStillInTheInbox_IsWaitedFor_AndTheInboxIsReadAgain()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        var inboxReads = 0;
+        ctx.Server.Intercept = request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path == "/api/session/ses_1/inbox" && ++inboxReads == 1)
+                return FakeOpenCodeServer.Json(new { data = new[] { new { id = "msg_queued" } } });
+            // The wait that follows that read: the session takes the queued item up and runs again.
+            if (path == "/api/experimental/session/ses_1/wait" && inboxReads == 1)
+                ctx.Server.Session("ses_1").Start(new FakeRun { Reply = ["after the inbox item"] });
+            return null;
+        };
+
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
+
+        result.ExitCode.Should().Be(ExitCodes.Success);
+        result.OutputLines.Should().Equal("after the inbox item");
+        ctx.Server.Requests.Count(r => r.Path == "/api/session/ses_1/inbox")
+            .Should().Be(2, "the call ends only after a read that found the inbox empty");
+    }
+
+    [Fact]
     public async Task WaitRouteMissing_FallsBackToPollingTheRunningSessions()
     {
         var ctx = Fake(new FakeRun { Duration = TimeSpan.FromMilliseconds(300), Reply = ["done"] });

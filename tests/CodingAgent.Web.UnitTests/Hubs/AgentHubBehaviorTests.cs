@@ -598,14 +598,14 @@ public sealed class AgentHubBehaviorTests : IDisposable
         };
         _mockFacade.Setup(f => f.GetProviderConfigByIdAsync("repo-cfg-1", ProviderKind.Repository, It.IsAny<CancellationToken>()))
             .ReturnsAsync(repoConfig);
-        _mockTokenVending.Setup(t => t.GenerateAgentTokenAsync(repoConfig, It.IsAny<CancellationToken>(), false))
+        _mockTokenVending.Setup(t => t.GenerateAgentTokenAsync(repoConfig, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()))
             .ReturnsAsync(("fresh-token", DateTimeOffset.UtcNow.AddHours(1)));
 
         var hub = CreateHub();
         var result = await hub.RequestTokenRefresh("job-1", ProviderKind.Repository);
 
         result.Token.Should().Be("fresh-token");
-        _mockTokenVending.Verify(t => t.GenerateAgentTokenAsync(repoConfig, It.IsAny<CancellationToken>(), false), Times.Once);
+        _mockTokenVending.Verify(t => t.GenerateAgentTokenAsync(repoConfig, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
@@ -616,6 +616,15 @@ public sealed class AgentHubBehaviorTests : IDisposable
         _mockFacade.Setup(f => f.GetByConnectionId("conn-1")).Returns(CreateAgent());
         _mockFacade.Setup(f => f.GetWorkItemProviderConfigIdsAsync("wi-k8s-1", It.IsAny<CancellationToken>()))
             .ReturnsAsync(("repo-from-payload", "brain-from-payload"));
+        // The token's scope comes from the stored work item's run type
+        _mockFacade.Setup(f => f.GetWorkItemRunRecordAsync(It.Is<JobId>(j => j.Value == "wi-k8s-1"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemRunRecord
+            {
+                TaskType = WorkItemTaskType.Implementation,
+                IssueIdentifier = "owner/repo#1",
+                IssueProviderConfigId = "issue-1",
+                RepoProviderConfigId = "repo-from-payload"
+            });
 
         var repoConfig = new ProviderConfig
         {
@@ -627,7 +636,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
         };
         _mockFacade.Setup(f => f.GetProviderConfigByIdAsync("repo-from-payload", ProviderKind.Repository, It.IsAny<CancellationToken>()))
             .ReturnsAsync(repoConfig);
-        _mockTokenVending.Setup(t => t.GenerateAgentTokenAsync(repoConfig, It.IsAny<CancellationToken>(), false))
+        _mockTokenVending.Setup(t => t.GenerateAgentTokenAsync(repoConfig, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()))
             .ReturnsAsync(("k8s-token", DateTimeOffset.UtcNow.AddHours(1)));
 
         var hub = CreateHub();
@@ -669,7 +678,7 @@ public sealed class AgentHubBehaviorTests : IDisposable
         };
         _mockFacade.Setup(f => f.GetProviderConfigByIdAsync("brain-cfg", ProviderKind.Repository, It.IsAny<CancellationToken>()))
             .ReturnsAsync(brainConfig);
-        _mockTokenVending.Setup(t => t.GenerateAgentTokenAsync(brainConfig, It.IsAny<CancellationToken>(), false))
+        _mockTokenVending.Setup(t => t.GenerateAgentTokenAsync(brainConfig, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()))
             .ReturnsAsync(("brain-token", DateTimeOffset.UtcNow.AddHours(1)));
 
         var hub = CreateHub();

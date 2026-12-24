@@ -17,6 +17,8 @@ namespace CodingAgent.Orchestration.Dispatch;
 /// <see cref="StackLabels"/> are the repository template's labels, which pick the quality gates and reviewers
 /// (spec 053 DD7); null at dispatch time, where none are resolved. <see cref="AgentConfig"/> is the agent provider
 /// config built from the routed profile and route (DD5); null at dispatch time, where the agent receives none yet.
+/// <see cref="RepoTokenScope"/> is what the run's repository token may do, from the run type of the stored work item
+/// (<see cref="RepositoryTokenScopes"/>); the other tokens follow from it.
 /// </summary>
 internal sealed record DispatchCoreRequest(
     IReadOnlyList<string>? StackLabels,
@@ -28,6 +30,7 @@ internal sealed record DispatchCoreRequest(
     string? PipelineProviderId,
     PipelineProject Project,
     ILogger Logger,
+    RepositoryTokenScope RepoTokenScope,
     IReadOnlyList<string>? AdditionalRepoProviderIds = null,
     IssueDetail? PullRequest = null,
     bool NewestComments = false);

@@ -389,6 +389,158 @@ public sealed class DependencyCheckerCrossTrackerTests
         result.BlockedByUrls.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(null, false)]
+    public async Task CheckAsync_UrlMatchesNoProvider_IsReadPublicly(bool? isClosed, bool isReady)
+    {
+        const string url = "https://github.com/unknown/repo/issues/77";
+        var publicIssues = new Mock<IPublicIssueReader>();
+        publicIssues.Setup(p => p.IsClosedAsync(url, It.IsAny<CancellationToken>())).ReturnsAsync(isClosed);
+        var checker = new DependencyChecker(Logger, publicIssues.Object);
+
+        var result = await CheckCrossTracker(
+            checker,
+            issueIdentifier: "99",
+            issueBody: $"Depends on {url}",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-web",
+            allProviders: new() { ["p-api"] = Mock.Of<IIssueProvider>() },
+            providerUrlPrefixes: new() { ["p-api"] = "https://github.com/acme/api" });
+
+        result.IsReady.Should().Be(isReady);
+        result.BlockedByUrls.Should().BeEquivalentTo(isReady ? Array.Empty<string>() : [url]);
+    }
+
+    [Fact]
+    public async Task CheckAsync_UrlOfAConfiguredTracker_IsNotReadPublicly()
+    {
+        var publicIssues = new Mock<IPublicIssueReader>(MockBehavior.Strict);
+        var api = new Mock<IIssueProvider>();
+        api.Setup(p => p.IsIssueClosedAsync("7", It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        var result = await CheckCrossTracker(
+            new DependencyChecker(Logger, publicIssues.Object),
+            issueIdentifier: "99",
+            issueBody: "Depends on https://github.com/acme/api/issues/7",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-web",
+            allProviders: new() { ["p-api"] = api.Object },
+            providerUrlPrefixes: new() { ["p-api"] = "https://github.com/acme/api" });
+
+        result.IsReady.Should().BeFalse("the connection's answer counts");
+    }
+
+    [Fact]
+    public async Task CheckAsync_ConfiguredTrackerFails_IsNotReadPublicly()
+    {
+        var publicIssues = new Mock<IPublicIssueReader>(MockBehavior.Strict);
+        var api = new Mock<IIssueProvider>();
+        api.Setup(p => p.IsIssueClosedAsync("7", It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("401"));
+
+        var result = await CheckCrossTracker(
+            new DependencyChecker(Logger, publicIssues.Object),
+            issueIdentifier: "99",
+            issueBody: "Depends on https://github.com/acme/api/issues/7",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-web",
+            allProviders: new() { ["p-api"] = api.Object },
+            providerUrlPrefixes: new() { ["p-api"] = "https://github.com/acme/api" });
+
+        result.IsReady.Should().BeFalse("a connection that fails has no public fallback");
+        publicIssues.Invocations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CheckAsync_ProviderWithoutPrefixOwnsTheUrl_IsNotReadPublicly()
+    {
+        const string url = "https://gitlab.com/org/proj/-/issues/7";
+        var publicIssues = new Mock<IPublicIssueReader>();
+        publicIssues.Setup(p => p.IsClosedAsync(url, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var provider = ProviderReturning("7", isClosed: false);
+        provider.Setup(p => p.OwnsIssueUrlAsync(url, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var result = await CheckCrossTracker(
+            new DependencyChecker(Logger, publicIssues.Object),
+            issueIdentifier: "99",
+            issueBody: $"Depends on {url}",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-default",
+            allProviders: new() { ["p-gl"] = provider.Object },
+            providerUrlPrefixes: new());
+
+        result.IsReady.Should().BeFalse("the connection's answer counts");
+        publicIssues.Invocations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CheckAsync_OwnsIssueUrlThrows_IsReadPublicly()
+    {
+        const string url = "https://gitlab.com/org/proj/-/issues/7";
+        var publicIssues = new Mock<IPublicIssueReader>();
+        publicIssues.Setup(p => p.IsClosedAsync(url, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        var provider = new Mock<IIssueProvider>();
+        provider.Setup(p => p.OwnsIssueUrlAsync(url, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("project not found"));
+
+        var result = await CheckCrossTracker(
+            new DependencyChecker(Logger, publicIssues.Object),
+            issueIdentifier: "99",
+            issueBody: $"Depends on {url}",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-default",
+            allProviders: new() { ["p-gl"] = provider.Object },
+            providerUrlPrefixes: new());
+
+        result.IsReady.Should().BeTrue("the public read reports #7 closed");
+        publicIssues.Verify(p => p.IsClosedAsync(url, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 0)]
+    [InlineData(null, 1)]
+    public async Task CheckAsync_PublicRead_WarnsOnlyWhenTheIssueCannotBeRead(bool? isClosed, int warnings)
+    {
+        const string url = "https://github.com/unknown/repo/issues/77";
+        var logger = new Mock<ILogger>();
+        var publicIssues = new Mock<IPublicIssueReader>();
+        publicIssues.Setup(p => p.IsClosedAsync(url, It.IsAny<CancellationToken>())).ReturnsAsync(isClosed);
+
+        await CheckCrossTracker(
+            new DependencyChecker(logger.Object, publicIssues.Object),
+            issueIdentifier: "99",
+            issueBody: $"Depends on {url}",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-web",
+            allProviders: new(),
+            providerUrlPrefixes: new());
+
+        logger.Verify(l => l.Warning(It.IsAny<string>(), url, "99"), Times.Exactly(warnings));
+    }
+
+    [Fact]
+    public async Task CheckAsync_PublicRead_GetsTheCallersToken()
+    {
+        const string url = "https://github.com/unknown/repo/issues/77";
+        using var cts = new CancellationTokenSource();
+        var publicIssues = new Mock<IPublicIssueReader>();
+
+        await CheckCrossTracker(
+            new DependencyChecker(Logger, publicIssues.Object),
+            issueIdentifier: "99",
+            issueBody: $"Depends on {url}",
+            defaultProvider: Mock.Of<IIssueProvider>(),
+            defaultProviderId: "p-web",
+            allProviders: new(),
+            providerUrlPrefixes: new(),
+            ct: cts.Token);
+
+        publicIssues.Verify(p => p.IsClosedAsync(url, cts.Token), Times.Once);
+    }
+
     // AC4: URL matches no configured provider → unresolved, blocks dispatch
     [Fact]
     public async Task CheckAsync_UrlMatchesNoProvider_IsNotReady_UrlInBlockedByUrls()

@@ -527,7 +527,7 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
             () => _sessionWatcher.WatchJobUntilTerminalAsync(
                 identity.JobName,
                 entry,
-                (id, ct) => TerminateChatSessionAsync(id, ct),
+                (_, ct) => CloseIdleChatSessionAsync(entry, ct),
                 (agentId, e, selectorEncoded, outcome) => CleanupSession(agentId, e, selectorEncoded, outcome),
                 watcherToken),
             CancellationToken.None);
@@ -770,6 +770,70 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
             // as CleanupSession). A faulted task may leave a stale Redis heartbeat key after the job
             // is deleted. Consider awaiting or logging the failure.
             _ = _heartbeatTracker.DeleteRedisHeartbeatAsync(agentId);
+    }
+
+    // ─── Idle close ───────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The watcher's terminate callback: closes a session that has been idle too long. It runs inside
+    /// <see cref="WatcherEntry.WatcherTask"/>, so unlike <see cref="TerminateChatSessionAsync"/> it must not wait
+    /// for that task: it waits for the K8s Job itself.
+    /// </summary>
+    /// <param name="entry">The idle session.</param>
+    /// <param name="ct">The watcher's token. Cancelling it ends the wait; the watcher then cleans the session up.</param>
+    private async Task CloseIdleChatSessionAsync(WatcherEntry entry, CancellationToken ct)
+    {
+        using var activity = PipelineTelemetry.ActivitySource.StartActivity("Chat.Terminate");
+        activity?.SetTag("agent_id", entry.AgentId.Value);
+        activity?.SetTag("job_name", entry.JobName);
+
+        await TrySendCancelChatAsync(entry.AgentId, entry);
+
+        bool jobEnded;
+        try
+        {
+            jobEnded = await WaitForJobEndAsync(entry.JobName, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            activity?.SetTag(TagOutcome, "cancelled");
+            throw;
+        }
+
+        if (jobEnded)
+        {
+            activity?.SetTag(TagOutcome, "clean");
+            _logger.Information("ChatJobDispatcher: idle chat job {JobName} ended — closing the session", entry.JobName);
+            CleanupSession(entry.AgentId, entry, AgentJobSnapshot.SelectorLabelValue(entry.NormalizedSelector), "completed");
+        }
+        else
+        {
+            activity?.SetTag(TagOutcome, "force_delete");
+            await ForceDeleteAndCleanupAsync(entry.AgentId, entry);
+        }
+    }
+
+    /// <summary>
+    /// Reads the Job at the watcher's poll interval until it has ended or the termination grace period has passed.
+    /// </summary>
+    /// <returns><c>true</c> when the Job is terminal or gone. A failed read counts as neither.</returns>
+    private async Task<bool> WaitForJobEndAsync(string jobName, CancellationToken ct)
+    {
+        var pollInterval = ChatSessionWatcher.PollIntervalFor(_options);
+        var deadline = _timeProvider.GetUtcNow() + TimeSpan.FromSeconds(_options.ChatTerminationGracePeriodSeconds);
+        while (true)
+        {
+            var (job, readError) = await ChatSessionWatcher.TryReadJobAsync(
+                _jobClient, jobName, _options.Namespace, _logger, ct);
+            if (!readError && (job is null || IsTerminal(job)))
+                return true;
+
+            var remaining = deadline - _timeProvider.GetUtcNow();
+            if (remaining <= TimeSpan.Zero)
+                return false;
+
+            await Task.Delay(remaining < pollInterval ? remaining : pollInterval, _timeProvider, ct);
+        }
     }
 
     // ─── IAsyncDisposable ─────────────────────────────────────────────────────

@@ -120,6 +120,31 @@ public class QualityGateExecutorRetryLoopClassifierTests
         outcome.Should().Be(RetryOutcome.RestartSession);
     }
 
+    [Fact]
+    public async Task EmptyAnswerAfterADiscardedBusyAttemptWithTokens_ReturnsRestartSession()
+    {
+        var attempts = new Queue<AgentResult>(
+        [
+            new AgentResult
+            {
+                ExitCode = 1,
+                OutputLines = ["HTTP 503: service unavailable"],
+                ErrorCategory = AgentErrorCategory.ProviderOverload,
+                Usage = new TokenUsage { InputTokens = 100, OutputTokens = 50 }
+            },
+            new AgentResult { ExitCode = 0, OutputLines = [], Usage = new TokenUsage() }
+        ]);
+        var result = await ProviderBusyRetry.ExecuteAsync(
+            (_, _, _) => Task.FromResult(attempts.Dequeue()),
+            new AgentRequest { Prompt = "fix the build", WorkspacePath = "/ws" },
+            TimeSpan.Zero, beforeRetry: null, CancellationToken.None);
+        result.DiscardedAttempts.Should().ContainSingle().Which.Usage!.TotalTokens.Should().Be(150);
+
+        var outcome = QualityGateExecutor.ClassifyRetryOutcome(result);
+
+        outcome.Should().Be(RetryOutcome.RestartSession, "the usage of a result is that of its last attempt only");
+    }
+
     // ── Normal successful result → Retry ─────────────────────────────────────
 
     [Fact]

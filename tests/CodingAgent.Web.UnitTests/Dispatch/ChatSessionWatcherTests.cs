@@ -210,13 +210,37 @@ public class ChatSessionWatcherTests
 
         terminateCalled.Should().BeTrue("terminate callback must be invoked on idle-kill");
         cleanupCallCount.Should().BeGreaterThanOrEqualTo(1, "cleanup callback must be called after idle-kill");
-        // TODO [WARNING]: This test only verifies that the terminate callback fires. No test covers
-        // the real production interaction where terminateCallback = TerminateChatSessionAsync, which
-        // awaits entry.WatcherTask — the watcher's own task — causing a self-await / grace-period stall
-        // on every idle-kill. The most impactful correctness characteristic of the idle-kill path is
-        // therefore not covered. Add an integration-level test on ChatJobDispatcher that drives a real
-        // idle-kill and asserts observable outcomes (force-delete, session removed, PodForceTerminations
-        // incremented). See review finding: TestQualityReviewer WARNING @ ChatSessionWatcherTests.cs:203.
+    }
+
+    [Fact]
+    public async Task WatchJob_IdleKill_HandsTheTerminateCallbackTheWatcherToken()
+    {
+        var watcher = CreateWatcher(options: CreateOptions(idleTimeoutSeconds: 2));
+        using var cts = new CancellationTokenSource();
+        var entry = CreateEntry(cts: cts);
+        System.Threading.Interlocked.Exchange(
+            ref entry.LastClientHeartbeatTicks,
+            DateTimeOffset.UtcNow.Subtract(TimeSpan.FromSeconds(10)).UtcTicks);
+        var terminating = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cleanupOutcomes = new List<string>();
+
+        var watch = watcher.WatchJobUntilTerminalAsync(
+            TestJobName, entry,
+            async (_, ct) =>
+            {
+                terminating.SetResult();
+                await Task.Delay(Timeout.Infinite, ct);
+            },
+            (_, _, _, outcome) => cleanupOutcomes.Add(outcome),
+            cts.Token);
+
+        await terminating.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        watch.IsCompleted.Should().BeFalse("the terminate callback still runs");
+
+        await cts.CancelAsync();
+        await watch.WaitAsync(TimeSpan.FromSeconds(30));
+
+        cleanupOutcomes[0].Should().Be("shutdown");
     }
 
     // ─── Idle-kill: Redis fault skips kill ────────────────────────────────────

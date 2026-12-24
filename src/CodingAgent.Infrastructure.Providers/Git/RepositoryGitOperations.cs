@@ -109,6 +109,12 @@ internal static class RepositoryGitOperations
     /// </summary>
     internal static string LeaseRefName(BranchName branchName) => $"refs/coding-agent/lease/{branchName}";
 
+    /// <summary>
+    /// Holds, per branch, the remote tip that a force push merged into HEAD, until a push succeeds. The lease does not
+    /// cover those commits, and someone can remove them again while HEAD still holds them.
+    /// </summary>
+    private static string MergedRefName(BranchName branchName) => $"refs/coding-agent/merged/{branchName}";
+
     public static string CreateBranch(WorkspacePath workspacePath, BranchName branchName)
     {
         using var repo = new Repository(workspacePath);
@@ -347,7 +353,10 @@ internal static class RepositoryGitOperations
                     throw new LibGit2SharpException(pushError);
                 }
 
-                repo.Refs.Add(LeaseRefName(branchName), repo.Head.Tip.Id, allowOverwrite: true);
+                // The pushed commit is the branch's tip, not HEAD: HEAD can be elsewhere.
+                repo.Refs.Add(LeaseRefName(branchName), repo.Branches[$"refs/heads/{branchName}"].Tip.Id, allowOverwrite: true);
+                // A push went through, so no merge is waiting to be sent.
+                repo.Refs.Remove(MergedRefName(branchName));
 
                 return Task.CompletedTask;
             },
@@ -357,10 +366,12 @@ internal static class RepositoryGitOperations
     }
 
     /// <summary>
-    /// Makes sure a force push drops no commits this workspace has not seen. The push is safe when the remote tip is
-    /// missing, equal to the lease, or already part of HEAD's history. Otherwise someone else pushed, and their change is
-    /// merged into HEAD first. Throws <see cref="BranchPushRefusedException"/> when it conflicts. A branch without a lease
-    /// is not checked.
+    /// Makes sure a force push drops no commits this workspace has not seen. A branch without a lease, or missing on the
+    /// remote, is not checked. Throws <see cref="BranchPushRefusedException"/> when the branch history was rewritten
+    /// during the run: the remote tip is behind the lease, or it no longer contains commits that an earlier call merged,
+    /// that no push has sent since and that the branch still holds. Otherwise the push is safe when the remote tip is equal to
+    /// the lease or part of HEAD's history. If it is neither, someone else pushed, and their change is merged into HEAD
+    /// first. That throws too when it conflicts, or when the remote tip no longer contains the lease.
     /// </summary>
     internal static void EnsureForcePushLease(
         Repository repo, BranchName branchName, string? remoteTipSha, CredentialsHandler? credentials = null)
@@ -370,25 +381,99 @@ internal static class RepositoryGitOperations
         var lease = repo.Refs[LeaseRefName(branchName)];
         if (lease is null) return;
 
+        var leaseCommit = repo.Lookup<Commit>(lease.TargetIdentifier);
+        // Null when this workspace never fetched the remote tip. It is then behind neither the lease nor HEAD.
+        var remoteCommit = repo.Lookup<Commit>(remoteTipSha);
+
+        // Before both returns: the remote can be back at the lease, or at an older commit that HEAD has.
+        if (remoteCommit is not null && RestoresRemovedCommit(repo, branchName, leaseCommit, remoteCommit))
+            throw RefuseForcePush(branchName, remoteCommit, HistoryRewritten);
+
         if (remoteTipSha == lease.TargetIdentifier) return;
 
-        var remoteCommit = repo.Lookup<Commit>(remoteTipSha);
-        if (remoteCommit is not null
-            && repo.ObjectDatabase.FindMergeBase(remoteCommit, repo.Head.Tip)?.Sha == remoteTipSha) return;
+        if (remoteCommit is not null)
+        {
+            // Someone reset the branch to an older commit. HEAD has that commit too, so this check comes first.
+            if (IsAncestor(repo, remoteCommit, leaseCommit))
+                throw RefuseForcePush(branchName, remoteCommit, HistoryRewritten);
 
-        // NOTE [WARNING] A force push can now restore history that a person deliberately removed: the run pushes commit A
-        // (with a credential), a person amends it to A' and force-pushes, the run adds B; MergeRemoteTip never checks that
-        // the lease (A) is still an ancestor of remoteTip (A'), so it builds a merge with parents [B, A'] and pushes A back
-        // onto the branch (reproduced against the built EnsureForcePushLease; before this diff the push was refused), so
-        // consider calling RefuseForcePush when FindMergeBase(leaseCommit, remoteTip)?.Sha != leaseCommit.Sha, which
-        // leaves normal pushes and merge-style "Update branch" working.
-        MergeRemoteTip(repo, branchName, repo.Lookup<Commit>(lease.TargetIdentifier), credentials);
+            // Passes without a look at the lease: after a push whose reply was lost, the remote tip is the run's own
+            // rewritten commit and the lease is still the old one.
+            if (IsAncestor(repo, remoteCommit, repo.Head.Tip)) return;
+        }
+
+        MergeRemoteTip(repo, branchName, leaseCommit, credentials);
+    }
+
+    /// <summary>A commit counts as its own ancestor.</summary>
+    private static bool IsAncestor(Repository repo, Commit ancestor, Commit descendant) =>
+        repo.ObjectDatabase.FindMergeBase(ancestor, descendant)?.Sha == ancestor.Sha;
+
+    private static Commit? MergedButNotPushed(Repository repo, BranchName branchName) =>
+        repo.Refs[MergedRefName(branchName)] is { } merged ? repo.Lookup<Commit>(merged.TargetIdentifier) : null;
+
+    /// <summary>
+    /// Whether a push would bring back a commit that was merged, not pushed, and is no longer on the remote. The branch
+    /// the push sends holds it as a commit, or, after a rebase, as the same change. HEAD can be elsewhere.
+    /// </summary>
+    private static bool RestoresRemovedCommit(Repository repo, BranchName branchName, Commit leaseCommit, Commit remoteTip)
+    {
+        if (MergedButNotPushed(repo, branchName) is not { } merged || IsAncestor(repo, merged, remoteTip)) return false;
+
+        var pushed = repo.Branches[$"refs/heads/{branchName}"].Tip;
+        return IsAncestor(repo, merged, pushed) || HoldsChange(repo, pushed, leaseCommit, merged);
+    }
+
+    /// <summary>Whether <paramref name="tip"/> already has the change from <paramref name="from"/> to <paramref name="to"/>.</summary>
+    private static bool HoldsChange(Repository repo, Commit tip, Commit from, Commit to)
+    {
+        // NOTE [WARNING] Removed content can still be force-pushed back: this is all-or-nothing (tree equality over the
+        // whole lease-to-merged change). A person pushes a secret, the run merges it and that push fails, the run rebases
+        // onto a moved base and then edits or deletes part of that change, and the person removes it by a reset or a new
+        // commit. The change then reads as "not held", nothing is refused, BaseOfTheirChange falls back to the lease (so a
+        // revert is a no-op) and the push succeeds with the secret. Not worse than before the guard. Consider refusing when
+        // the branch no longer has the merged commit as an ancestor, still holds any part of its change and the remote
+        // tip is no longer that commit.
+        var applied = ApplyChange(repo, from, to, tip);
+        return applied.Status == MergeTreeStatus.Succeeded && applied.Tree.Sha == tip.Tree.Sha;
+    }
+
+    /// <summary>
+    /// Applies the whole change from <paramref name="from"/> to <paramref name="to"/> on top of
+    /// <paramref name="onto"/>. Moves no ref and writes no file.
+    /// </summary>
+    private static MergeTreeResult ApplyChange(Repository repo, Commit from, Commit to, Commit onto)
+    {
+        // One commit that holds the whole change; it is never pushed. Picking `to` itself would take only its last
+        // commit, and fails when that is a merge commit.
+        var signature = new Signature(GitConstants.CommitAuthorName, GitConstants.CommitAuthorEmail, DateTimeOffset.UtcNow);
+        var change = repo.ObjectDatabase.CreateCommit(
+            signature, signature, "Changes since the lease", to.Tree, [from], prettifyMessage: false);
+        return repo.ObjectDatabase.CherryPickCommit(change, onto, 0, new MergeTreeOptions());
+    }
+
+    /// <summary>
+    /// The commit their change is measured from: the lease, or, after a merge whose push did not succeed, the last of
+    /// their commits that HEAD already has, so that a revert of those is a change too.
+    /// </summary>
+    private static Commit BaseOfTheirChange(Repository repo, BranchName branchName, Commit leaseCommit, Commit? mergeBase)
+    {
+        var baseCommit = mergeBase is not null && IsAncestor(repo, leaseCommit, mergeBase) ? mergeBase : leaseCommit;
+
+        // After a rebase HEAD has their change under a new commit, which no merge base shows.
+        return MergedButNotPushed(repo, branchName) is { } merged
+            && IsAncestor(repo, baseCommit, merged)
+            && HoldsChange(repo, repo.Head.Tip, baseCommit, merged)
+            ? merged
+            : baseCommit;
     }
 
     /// <summary>
     /// Merges what someone else pushed since the lease into HEAD. The base of the merge is the lease commit, not the merge
     /// base of the two branches: after a rework rebase that is an old commit of the base branch, and a plain merge would
-    /// bring back lines this run removed. On a conflict neither HEAD nor a file changes.
+    /// bring back lines this run removed. <see cref="BaseOfTheirChange"/> moves the base forward after an earlier merge.
+    /// Refuses when the remote tip no longer contains the lease or an earlier merge. On a refusal neither HEAD nor a file
+    /// changes.
     /// </summary>
     private static void MergeRemoteTip(
         Repository repo, BranchName branchName, Commit leaseCommit, CredentialsHandler? credentials)
@@ -401,26 +486,28 @@ internal static class RepositoryGitOperations
         var remoteTip = repo.Branches[$"origin/{branchName}"].Tip;
         var signature = new Signature(GitConstants.CommitAuthorName, GitConstants.CommitAuthorEmail, DateTimeOffset.UtcNow);
 
+        // Someone amended, reset or rebased the branch. A merge would bring back what they removed.
+        if (!IsAncestor(repo, leaseCommit, remoteTip) || RestoresRemovedCommit(repo, branchName, leaseCommit, remoteTip))
+            throw RefuseForcePush(branchName, remoteTip, HistoryRewritten);
+
         // The push sends refs/heads/<branchName>. A merge into a detached HEAD or another branch would not move it, and
         // the force push would drop their commits.
         if (repo.Head.CanonicalName != $"refs/heads/{branchName}")
-            throw RefuseForcePush(branchName, remoteTip);
+            throw RefuseForcePush(branchName, remoteTip, ChangesConflict);
 
         var target = remoteTip;
-        if (repo.ObjectDatabase.FindMergeBase(head, remoteTip)?.Sha != head.Sha)
+        var mergeBase = repo.ObjectDatabase.FindMergeBase(head, remoteTip);
+        if (mergeBase?.Sha != head.Sha)
         {
-            // One commit that holds the whole change since the lease; it is never pushed. Picking the remote tip itself
-            // would take only its last commit, and fails when that is a merge commit.
             // NOTE [WARNING] With the lease as merge base, "Update branch" can be refused although a plain 3-way merge is
             // clean: main changes line 2, the rework run rebases onto it and the agent edits the adjacent line 3, a person
             // presses "Update branch" on the stale PR, and the next push throws BranchPushRefusedException, losing the
             // run's unpushed commits (an edit on a distant line merges cleanly; reproduced); the issue prescribes this base
             // literally, so record the limitation in the PR description, or deviate deliberately and add a test.
-            var theirChange = repo.ObjectDatabase.CreateCommit(
-                signature, signature, "Changes since the lease", remoteTip.Tree, [leaseCommit], prettifyMessage: false);
-            var merged = repo.ObjectDatabase.CherryPickCommit(theirChange, head, 0, new MergeTreeOptions());
+            var baseCommit = BaseOfTheirChange(repo, branchName, leaseCommit, mergeBase);
+            var merged = ApplyChange(repo, baseCommit, remoteTip, head);
             if (merged.Status == MergeTreeStatus.Conflicts)
-                throw RefuseForcePush(branchName, remoteTip);
+                throw RefuseForcePush(branchName, remoteTip, ChangesConflict);
 
             target = repo.ObjectDatabase.CreateCommit(
                 signature, signature, $"Merge commits pushed to {branchName} during the run", merged.Tree,
@@ -431,15 +518,9 @@ internal static class RepositoryGitOperations
         // for them first.
         if (repo.Diff.Compare<TreeChanges>(head.Tree, target.Tree)
             .Any(c => head[c.Path] is null && Path.Exists(Path.Combine(repo.Info.WorkingDirectory, c.Path))))
-            throw RefuseForcePush(branchName, remoteTip);
+            throw RefuseForcePush(branchName, remoteTip, ChangesConflict);
 
-        // NOTE [WARNING] The lease stays old after a merge until a push succeeds (the lease update in Push), so if that push
-        // fails, the person then reverts their first commit and the run pushes again (e.g. after a fix round or a
-        // workflow-file refusal), "their change" since the old lease is empty and the reverted content is force-pushed back,
-        // silently undoing the revert (an amend of their line can instead be falsely refused); a possible fix is to use
-        // FindMergeBase(head, remoteTip) as base when the lease is its ancestor (not run; merely moving the lease after the
-        // merge is unsafe if HEAD is later reset), or record the gap in the PR description since the issue prescribes this
-        // code literally.
+        // The lease stays where it is until a push succeeds: HEAD can still be reset and lose this merge.
         try
         {
             // Moves HEAD and the files forward. Refuses before it writes when another uncommitted file is in the way.
@@ -447,19 +528,27 @@ internal static class RepositoryGitOperations
         }
         catch (CheckoutConflictException ex)
         {
-            throw RefuseForcePush(branchName, remoteTip, ex);
+            throw RefuseForcePush(branchName, remoteTip, ChangesConflict, ex);
         }
+
+        repo.Refs.Add(MergedRefName(branchName), remoteTip.Id, allowOverwrite: true);
 
         Log.Information("Merged {RemoteSha}, pushed to {BranchName} during this run, before the force push (HEAD {OldSha} -> {NewSha})",
             remoteTip.Sha[..8], branchName, head.Sha[..8], target.Sha[..8]);
     }
 
-    private static BranchPushRefusedException RefuseForcePush(BranchName branchName, Commit remoteTip, Exception? cause = null)
+    private const string ChangesConflict = "their changes conflict with the run's";
+
+    // Passive on purpose: after a lost push reply, the run itself can have rewritten the history.
+    private const string HistoryRewritten = "the branch history was rewritten during the run";
+
+    private static BranchPushRefusedException RefuseForcePush(
+        BranchName branchName, Commit remoteTip, string reason, Exception? cause = null)
     {
-        Log.Error(cause, "Not force-pushing {BranchName}: {RemoteSha} was pushed during this run and conflicts with the run's changes",
-            branchName, remoteTip.Sha[..8]);
+        Log.Error(cause, "Not force-pushing {BranchName}: someone pushed to the branch during this run (remote tip {RemoteSha}) and {Reason}",
+            branchName, remoteTip.Sha[..8], reason);
         return new BranchPushRefusedException(
-            $"Not pushing {branchName}: someone pushed to the branch during this run (remote tip {remoteTip.Sha[..8]}) and their changes conflict with the run's. Their commits are kept; the run's last commits were not pushed.",
+            $"Not pushing {branchName}: someone pushed to the branch during this run (remote tip {remoteTip.Sha[..8]}) and {reason}. Their commits are kept; the run's last commits were not pushed.",
             cause);
     }
 

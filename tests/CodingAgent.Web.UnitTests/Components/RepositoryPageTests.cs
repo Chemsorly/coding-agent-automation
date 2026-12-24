@@ -16,7 +16,7 @@ namespace CodingAgent.Web.UnitTests.Components;
 /// <summary>
 /// bUnit tests for RepositoryPage — the per-template page at /pipelines/{id}.
 /// </summary>
-public class RepositoryPageTests : BunitContext
+public partial class RepositoryPageTests : BunitContext
 {
     private const string TestProjectId = "proj-1";
     private const string TestTemplateId = "tmpl-1";

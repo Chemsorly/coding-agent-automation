@@ -139,10 +139,10 @@ public partial class DispatchOrchestrationServiceTests
             .Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(),
                 It.IsAny<string>(),
+                It.IsAny<RepositoryTokenScope>(),
                 It.IsAny<CancellationToken>(),
-                It.IsAny<bool>(),
                 It.IsAny<IReadOnlySet<string>?>()))
-            .Returns<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>(
+            .Returns<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>(
                 (configs, _, _, _, _) => Task.FromResult(configs));
     }
 
@@ -862,8 +862,8 @@ public partial class DispatchOrchestrationServiceTests
         // The preparation fails: token vending cannot mint the job's credentials.
         _mockTokenVending
             .Setup(t => t.PrepareAgentConfigsAsync(
-                It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(), It.IsAny<CancellationToken>(),
-                It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
+                It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(), It.IsAny<RepositoryTokenScope>(),
+                It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
             .ThrowsAsync(new InvalidOperationException("Token vending failed"));
 
         var service = CreateService();

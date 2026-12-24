@@ -41,7 +41,7 @@ public class TokenVendingServiceLoggingTests
         };
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.GenerateAgentTokenAsync(config, CancellationToken.None));
+            service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None));
 
         _mockLogger.Verify(l => l.Error(
             It.IsAny<string>(),
@@ -66,7 +66,7 @@ public class TokenVendingServiceLoggingTests
         };
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.GenerateAgentTokenAsync(config, CancellationToken.None));
+            service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None));
 
         _mockLogger.Verify(l => l.Error(
             It.IsAny<string>(),
@@ -91,7 +91,7 @@ public class TokenVendingServiceLoggingTests
         };
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.GenerateAgentTokenAsync(config, CancellationToken.None));
+            service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None));
 
         _mockLogger.Verify(l => l.Error(
             It.IsAny<string>(),
@@ -134,7 +134,7 @@ public class TokenVendingServiceLoggingTests
         };
 
         await Assert.ThrowsAsync<HttpRequestException>(() =>
-            service.GenerateAgentTokenAsync(config, CancellationToken.None));
+            service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None));
 
         _mockLogger.Verify(l => l.Error(
             It.IsAny<string>(),
@@ -178,7 +178,7 @@ public class TokenVendingServiceLoggingTests
         };
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            service.GenerateAgentTokenAsync(config, CancellationToken.None));
+            service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None));
 
         _mockLogger.Verify(l => l.Error(
             It.IsAny<string>(),

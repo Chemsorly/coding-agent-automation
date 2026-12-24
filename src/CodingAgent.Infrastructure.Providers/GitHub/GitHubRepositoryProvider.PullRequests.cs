@@ -172,6 +172,10 @@ public partial class GitHubRepositoryProvider
                     client => client.PullRequest.Get(Owner, Repo, item.Number),
                     "GetAgentPullRequests.Get", ct);
 
+                // A fork names its own branches, so a fork PR is never the pipeline's, whatever its branch is called.
+                if (!IsSameRepository(detailed.Head.Repository?.Id, detailed.Base.Repository?.Id))
+                    return null;
+
                 var reviewComments = await ExecuteWithResilienceAsync(
                     client => client.PullRequest.ReviewComment.GetAll(Owner, Repo, item.Number,
                         new ApiOptions { PageSize = PipelineConstants.DefaultPageSize, PageCount = PipelineConstants.MaxPrCommentPages }),
@@ -258,7 +262,7 @@ public partial class GitHubRepositoryProvider
 
                 var allComments = SharedPrOperations.FinalizeReviewComments(projected);
 
-                return new LinkedPullRequest
+                return (LinkedPullRequest?)new LinkedPullRequest
                 {
                     Number = detailed.Number,
                     BranchName = detailed.Head.Ref,
@@ -275,8 +279,15 @@ public partial class GitHubRepositoryProvider
         });
 
         var results = await Task.WhenAll(tasks);
-        return results.ToList();
+        return results.OfType<LinkedPullRequest>().ToList();
     }
+
+    /// <summary>
+    /// Whether a pull request's head and base are in the same repository. A missing id counts as another
+    /// repository: GitHub reports no head repository once the fork was deleted.
+    /// </summary>
+    private static bool IsSameRepository(long? headRepositoryId, long? baseRepositoryId) =>
+        headRepositoryId is > 0 && headRepositoryId == baseRepositoryId;
 
     public async Task UpdatePullRequestAsync(int prNumber, string? body, bool? markReady, CancellationToken ct)
     {
@@ -543,6 +554,7 @@ public partial class GitHubRepositoryProvider
             ct),
         CreatedAt = pr.CreatedAt.UtcDateTime,
         HasAutoMerge = pr.AutoMerge is not null,
+        IsFromFork = !IsSameRepository(pr.Head?.Repo?.Id, pr.Base?.Repo?.Id),
     };
 
     private async Task<List<Octokit.Issue>> FetchOpenPullRequestIssuesAsync(
@@ -914,6 +926,14 @@ public partial class GitHubRepositoryProvider
     private sealed class GitHubPrRefDto
     {
         public string? Ref { get; set; }
+        /// <summary>The repository the ref lives in; null when that repository was deleted (a removed fork).</summary>
+        public GitHubPrRepoDto? Repo { get; set; }
+    }
+
+    [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)]
+    private sealed class GitHubPrRepoDto
+    {
+        public long Id { get; set; }
     }
 
     [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicProperties)]

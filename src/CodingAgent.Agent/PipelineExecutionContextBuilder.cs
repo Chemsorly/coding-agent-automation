@@ -131,12 +131,13 @@ internal sealed class PipelineExecutionContextBuilder
             PipelineExecutionBuildResult? result = null;
 
             // Fire-and-forget wrappers delegating to the reporter.
-            // context.InjectedSecrets is null until RunEnvironmentSetupStep populates it,
-            // so output before that step passes through unmasked (no secrets exist yet).
+            // context.InjectedSecrets is null until RunEnvironmentSetupStep populates it, so output before that
+            // step is masked only with the MCP servers' credentials (no other secrets exist yet).
+            var mcpSecrets = TriageSecretMasking.McpSecrets(job.McpServers);
             void TransitionTo(PipelineStep step) => reporter.TransitionTo(step, ct);
             void ReportQualityGateResult(QualityGateReport report) => reporter.ReportQualityGateResult(report, ct);
             void ReportPipelineRunEvent(PipelineRunEventReport report) => reporter.ReportPipelineRunEvent(report, ct);
-            void EmitOutputLine(string line) => reporter.EmitOutputLine(line, result?.StepContext, ct);
+            void EmitOutputLine(string line) => reporter.EmitOutputLine(SecretMasker.Mask(line, mcpSecrets), result?.StepContext, ct);
 
             var prContext = new PullRequestCreationContext
             {

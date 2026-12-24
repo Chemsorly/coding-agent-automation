@@ -171,7 +171,6 @@ public class DrawerStateServiceTests : IDisposable
 
         var error = await drawer.SwitchAsync(
             "t-1", null,
-            () => drawer.Items.Count > 0,
             (id, ns) => Task.FromResult<PipelineJobTemplate?>(template));
 
         Assert.Null(error);
@@ -195,7 +194,6 @@ public class DrawerStateServiceTests : IDisposable
 
         var error = await drawer.SwitchAsync(
             "t-1", null,
-            () => drawer.Items.Count > 0,
             (id, ns) => Task.FromResult<PipelineJobTemplate?>(template));
 
         Assert.Null(error);
@@ -429,7 +427,6 @@ public class DrawerStateServiceTests : IDisposable
 
         var error = await drawer.SwitchAsync(
             "nonexistent", null,
-            () => false,
             (id, ns) => Task.FromResult<PipelineJobTemplate?>(null));
 
         Assert.Null(error);
@@ -468,6 +465,164 @@ public class DrawerStateServiceTests : IDisposable
 
         // A new CTS was created — the token itself is different
         tokenBefore.Should().NotBe(tokenAfter);
+    }
+
+    // ── Template change ───────────────────────────────────────────────────
+
+    /// <summary>A drawer that lists one item named after the loaded template and records each load.</summary>
+    private static DrawerStateService<string> CreateListingDrawer(List<string> loaded)
+    {
+        DrawerStateService<string>? drawer = null;
+        drawer = CreateStringDrawer(loadItems: template =>
+        {
+            loaded.Add(template.Id);
+            drawer!.Items = [$"{template.Id}-item"];
+            return Task.FromResult<string?>(null);
+        });
+        return drawer;
+    }
+
+    [Theory]
+    [InlineData("t-2", true, 1, 0)] // another template's items
+    [InlineData("t-1", false, 1, 1)] // the same template without items
+    [InlineData("t-1", true, 0, 1)] // the same template's items: reused
+    public async Task SwitchAsync_ReusesTheItems_OnlyWhenTheyAreThisTemplates(
+        string switchTo, bool hasItems, int expectedLoads, int expectedSelectedLabels)
+    {
+        var loaded = new List<string>();
+        var resolved = new List<string>();
+        using var drawer = CreateListingDrawer(loaded);
+        await drawer.OpenAsync(MakeTemplate("t-1"), null);
+        if (!hasItems) drawer.Items.Clear();
+        drawer.ToggleLabel("bug");
+        drawer.IsOpen = false;
+        loaded.Clear();
+
+        await drawer.SwitchAsync(switchTo, null, (id, _) =>
+        {
+            resolved.Add(id);
+            return Task.FromResult<PipelineJobTemplate?>(MakeTemplate(id));
+        });
+
+        loaded.Should().HaveCount(expectedLoads);
+        resolved.Should().HaveCount(expectedLoads);
+        drawer.IsOpen.Should().BeTrue();
+        drawer.Items.Should().Equal($"{switchTo}-item");
+        drawer.SelectedLabels.Should().HaveCount(expectedSelectedLabels);
+    }
+
+    [Fact]
+    public async Task OpenAsync_ForAnotherTemplate_DropsTheFirstOnesStateBeforeTheDrawerIsShown()
+    {
+        await _sut.OpenAsync(MakeTemplate("t-1"), null);
+        _sut.Items.Add("item-1");
+        _sut.Labels = ["bug"];
+        _sut.ToggleLabel("bug");
+        _sut.Page = 3;
+        _sut.HasMore = true;
+        var whenShown = (Items: -1, Labels: -1, SelectedLabels: -1, Page: -1, HasMore: true);
+
+        await _sut.OpenAsync(MakeTemplate("t-2"), () =>
+        {
+            whenShown = (_sut.Items.Count, _sut.Labels.Count, _sut.SelectedLabels.Count, _sut.Page, _sut.HasMore);
+            return Task.CompletedTask;
+        });
+
+        whenShown.Should().Be((0, 0, 0, 1, false));
+    }
+
+    [Fact]
+    public async Task OpenAsync_KeepsTheLabelFilter_WhenTheSameTemplateWasRenamed()
+    {
+        await _sut.OpenAsync(MakeTemplate(name: "Before"), null);
+        _sut.ToggleLabel("bug");
+
+        await _sut.OpenAsync(MakeTemplate(name: "After"), null);
+
+        _sut.SelectedLabels.Should().Equal("bug");
+    }
+
+    [Fact]
+    public async Task OpenAsync_ReportsATemplateChange_OnlyWhenTheTemplateIdDiffers()
+    {
+        var changes = 0;
+        using var drawer = new DrawerStateService<string>(
+            _ => Task.FromResult<string?>(null),
+            _ => Task.FromResult<string?>(null),
+            (_, _) => Task.FromResult<(bool, string?, string?)>((true, null, null)),
+            onTemplateChanged: () => changes++);
+
+        await drawer.OpenAsync(MakeTemplate("t-1"), null);
+        changes.Should().Be(1, "no template was open before");
+        await drawer.OpenAsync(MakeTemplate("t-1"), null);
+        changes.Should().Be(1);
+        await drawer.OpenAsync(MakeTemplate("t-2"), null);
+        changes.Should().Be(2);
+        drawer.Close();
+        await drawer.OpenAsync(MakeTemplate("t-2"), null);
+        changes.Should().Be(3, "Close forgets the template");
+    }
+
+    // ── Slow loads ────────────────────────────────────────────────────────
+
+    /// <summary>A drawer whose load of t-1 waits for <paramref name="firstLoad"/> and that records its post-load actions.</summary>
+    private static DrawerStateService<string> CreateDrawerWithSlowFirstLoad(Task<string?> firstLoad, List<string> postLoaded) =>
+        new(
+            template => template.Id == "t-1" ? firstLoad : Task.FromResult<string?>(null),
+            _ => Task.FromResult<string?>(null),
+            (_, _) => Task.FromResult<(bool, string?, string?)>((true, null, null)),
+            postLoadAsync: (template, _) => { postLoaded.Add(template.Id); return Task.CompletedTask; });
+
+    [Fact]
+    public async Task OpenAsync_RunsNoPostLoadAction_ForAnOpenThatAnotherOpenReplaced()
+    {
+        var firstLoad = new TaskCompletionSource<string?>();
+        var postLoaded = new List<string>();
+        using var drawer = CreateDrawerWithSlowFirstLoad(firstLoad.Task, postLoaded);
+        var firstOpen = drawer.OpenAsync(MakeTemplate("t-1"), null);
+
+        await drawer.OpenAsync(MakeTemplate("t-2"), null);
+        firstOpen.IsCompleted.Should().BeFalse();
+        firstLoad.SetResult(null);
+        await firstOpen;
+
+        postLoaded.Should().Equal("t-2");
+    }
+
+    [Fact]
+    public async Task OpenAsync_RunsNoPostLoadAction_WhenTheDrawerWasClosedDuringTheLoad()
+    {
+        var firstLoad = new TaskCompletionSource<string?>();
+        var postLoaded = new List<string>();
+        using var drawer = CreateDrawerWithSlowFirstLoad(firstLoad.Task, postLoaded);
+        var firstOpen = drawer.OpenAsync(MakeTemplate("t-1"), null);
+
+        drawer.Close();
+        firstOpen.IsCompleted.Should().BeFalse();
+        firstLoad.SetResult(null);
+        await firstOpen;
+
+        postLoaded.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task OpenAsync_CancelsThePostLoadToken_WhenAnotherTemplateIsOpenedOrTheDrawerIsClosed()
+    {
+        var tokens = new List<CancellationToken>();
+        using var drawer = new DrawerStateService<string>(
+            _ => Task.FromResult<string?>(null),
+            _ => Task.FromResult<string?>(null),
+            (_, _) => Task.FromResult<(bool, string?, string?)>((true, null, null)),
+            postLoadAsync: (_, token) => { tokens.Add(token); return Task.CompletedTask; });
+
+        await drawer.OpenAsync(MakeTemplate("t-1"), null);
+        tokens.Should().ContainSingle().Which.IsCancellationRequested.Should().BeFalse();
+
+        await drawer.OpenAsync(MakeTemplate("t-2"), null);
+        tokens.Select(t => t.IsCancellationRequested).Should().Equal(true, false);
+
+        drawer.Close();
+        tokens.Select(t => t.IsCancellationRequested).Should().Equal(true, true);
     }
 
     // ── Close ─────────────────────────────────────────────────────────────

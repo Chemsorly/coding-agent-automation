@@ -78,29 +78,19 @@ public class GitHubIssueProviderTests
         await act.Should().ThrowAsync<ArgumentException>().WithMessage("*Invalid issue identifier*");
     }
 
+    // The successful update, and a comment ID above int.MaxValue reaching the API unchanged, are covered over HTTP in
+    // GitHubIssueProviderUpdateCommentOwnershipTests: the update first reads the comment and the token's own login.
+
     [Fact]
-    public async Task UpdateCommentAsync_CallsOctokitUpdateComment()
+    public async Task UpdateCommentAsync_WhenTheCommentCannotBeRead_NeverCallsOctokitUpdate()
     {
         var mockComments = new Mock<IIssueCommentsClient>();
         _mockIssues.Setup(i => i.Comment).Returns(mockComments.Object);
 
-        await _provider.UpdateCommentAsync("42", 100L, "Updated body", CancellationToken.None);
+        var act = () => _provider.UpdateCommentAsync("42", 100L, "Updated body", CancellationToken.None);
 
-        mockComments.Verify(c => c.Update("owner", "repo", 100, "Updated body"), Times.Once);
-    }
-
-    /// <summary>
-    /// Verifies that a numeric comment ID round-trips unchanged to Octokit's long comment-ID parameter.
-    /// </summary>
-    [Fact]
-    public async Task UpdateCommentAsync_NumericCommentIdRoundTrips_CallsOctokitWithSameId()
-    {
-        var mockComments = new Mock<IIssueCommentsClient>();
-        _mockIssues.Setup(i => i.Comment).Returns(mockComments.Object);
-
-        await _provider.UpdateCommentAsync("42", 12345678L, "Round-trip body", CancellationToken.None);
-
-        mockComments.Verify(c => c.Update("owner", "repo", 12345678, "Round-trip body"), Times.Once);
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        mockComments.Verify(c => c.Update(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<long>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]
@@ -125,21 +115,6 @@ public class GitHubIssueProviderTests
         var act = () => _provider.UpdateCommentAsync("not-a-number", 100L, "body", CancellationToken.None);
         (await act.Should().ThrowAsync<ArgumentException>())
             .Which.ParamName.Should().Be("identifier");
-    }
-
-    [Fact]
-    public async Task UpdateCommentAsync_CommentIdExceedsIntMaxValue_PassesIdToOctokitUnchanged()
-    {
-        // GitHub comment IDs are 64-bit and routinely exceed int.MaxValue (this value is a real
-        // production decomposition-plan comment ID). Octokit's Update takes a long comment ID,
-        // so the ID must reach it unchanged instead of failing with an OverflowException.
-        const long largeCommentId = 5_792_979_385L;
-        var mockComments = new Mock<IIssueCommentsClient>();
-        _mockIssues.Setup(i => i.Comment).Returns(mockComments.Object);
-
-        await _provider.UpdateCommentAsync("42", largeCommentId, "body", CancellationToken.None);
-
-        mockComments.Verify(c => c.Update("owner", "repo", largeCommentId, "body"), Times.Once);
     }
 
     [Fact]

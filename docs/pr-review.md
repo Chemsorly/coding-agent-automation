@@ -25,7 +25,7 @@ Label PR with agent:next → Pipeline picks up PR → Clone → Checkout PR bran
 
 ### Draft agent PRs are not reworked
 
-An implementation run reworks only an open, non-draft agent PR. When the issue is queued again, every open draft agent PR of the issue is closed and the run starts on a fresh branch. To keep the work of a draft PR, mark it ready for review before you add `agent:next`.
+An implementation run reworks only an open, non-draft agent PR. An agent PR's branch is in the repository itself: a PR from a fork is never reworked or closed this way, whatever its branch is called. When the issue is queued again, every open draft agent PR of the issue is closed and the run starts on a fresh branch. To keep the work of a draft PR, mark it ready for review before you add `agent:next`.
 
 ### `agent:needs-refinement` on Implementation PRs
 
@@ -33,7 +33,7 @@ If you add `agent:next` for review on a PR whose linked issue carries `agent:nee
 
 ## Comments From Outside the Repository
 
-`.agent/pr-conversation-context.md` labels each comment `[BOT]`, `[HUMAN]`, `[HUMAN/AUTHOR]` or `[UNVERIFIED]`. A comment is `[UNVERIFIED]` when its author is not [verified](github-issue-workflows.md#verified-authors), also when that author opened the pull request. Such comments are shown with hidden text removed. Reviewers read them as information and do not treat them as decisions of the team. They do not trigger a rework.
+`.agent/pr-conversation-context.md` labels each comment `[BOT]`, `[HUMAN]`, `[HUMAN/AUTHOR]` or `[UNVERIFIED]`. A comment is `[UNVERIFIED]` when its author is not [verified](github-issue-workflows.md#verified-authors), also when that author opened the pull request. Such comments are shown with hidden text removed and every line quoted with `> `, so that no line of one can pass for a heading or for another comment. Reviewers read them as information and do not treat them as decisions of the team. They do not trigger a rework.
 
 ## Inline Review Comments
 
@@ -127,7 +127,7 @@ The compliance report appears in the PR body (implementation runs) as below, and
 
 ### Footer: Model and Cost
 
-The review body ends with the same footer as the PR body: `---` and then `*Model: X · Cost: $1.23 · Automated code review via pipeline*` (PR body: `*Model: X · Cost so far: $1.23 · Automated implementation via pipeline*`). The analysis comment, the gate comments, the decomposition plan and summary, the triage result and the issue feedback comment end with the same footer, built by AgentPostFooter; their cost part says "Cost so far", except the issue feedback comment, which is posted after the run finished. The model is the run's routed model; a review whose agents used another model (light tier) still shows only that one. When the provider reports a cost (Claude Code, OpenCode), the cost part appears. Subscription-billed runs show `≈ $1.23`, because that figure is the API-price equivalent and not money spent. Kiro reports no cost, so the cost part is left out for it. The PR footer is written when the PR is created or finalized, so agent calls after that (PR description, reflection, CI fixes) are not in the figure; the run page shows the final cost.
+The review body ends with the same footer as the PR body: `---` and then `*Model: X · Cost: $1.23 · Automated code review via pipeline*` (PR body: `*Model: X · Cost so far: $1.23 · Automated implementation via pipeline*`). The analysis comment, the gate comments, the decomposition plan and summary, the triage result and the issue feedback comment end with the same footer, built by AgentPostFooter; their cost part says "Cost so far", except the issue feedback comment, which is posted after the run finished. The model is the run's routed model, or the fallback route's model once the run has switched to it; a review whose agents used another model (light tier) still shows only that one. When the provider reports a cost (Claude Code, OpenCode), the cost part appears. Subscription-billed runs show `≈ $1.23`, because that figure is the API-price equivalent and not money spent. Kiro reports no cost, so the cost part is left out for it. The PR footer is written when the PR is created or finalized, so agent calls after that (PR description, reflection, CI fixes) are not in the figure; the run page shows the final cost.
 
 ## Parallel Review Execution
 

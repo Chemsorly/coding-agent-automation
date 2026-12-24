@@ -758,7 +758,7 @@ public sealed partial class PipelineLoopService
         return (projects, flattenedTemplates, enabledTemplates, pollableTemplates, templateLookup);
     }
 
-    /// <summary>Reconciles the issue provider cache, including project-level epic providers.</summary>
+    /// <summary>Reconciles the issue provider cache, including project-level epic providers and every other tracker a URL dependency can point at.</summary>
     private async Task ReconcileIssueProviderCacheAsync(
         IReadOnlyList<PipelineJobTemplate> enabledTemplates,
         IReadOnlyList<PipelineProject> projects,
@@ -771,8 +771,46 @@ public sealed partial class PipelineLoopService
             neededIds.Add(project.EpicIssueProviderId!);
 
         var issueProviderConfigs = await _providerConfigStore.LoadProviderConfigsAsync(ProviderKind.Issue, ct);
+
+        // A URL dependency can point at any configured tracker, also one whose template is switched off. These are not polled.
+        // A second connection to a tracker that is already polled is left out: its credentials may be outdated, and the first
+        // matching prefix wins.
+        // NOTE [WARNING] A second GitLab connection to a polled project is never left out (GitLab project IDs are numeric, so
+        // `Resolve` returns null and `polledPrefixes` cannot exclude it, contrary to the comment above): with a template on
+        // connection `old` in a running loop, add `new` for the same project, move the template to `new` and revoke `old`'s
+        // token but keep the connection; `old` (evicted before this change, now kept and ahead of `new` in the cache), if it
+        // already loaded its project path, still answers `OwnsIssueUrlAsync` true without an API call,
+        // `DependencyChecker.FindOwningProviderAsync` picks it, `IsIssueClosedAsync` fails with 401 and the dependency stays
+        // blocked until the loop restarts or `old` is edited or deleted, while the app (fresh providers per request) shows it
+        // ready. A fix is to also leave out GitLab connections whose ApiUrl and ProjectId match a polled one; this departs
+        // from the code the issue prescribes.
+        var polledPrefixes = issueProviderConfigs
+            .Where(c => neededIds.Contains(c.Id) && HasCompleteSettings(c))
+            .Select(IssueProviderUrlPrefixResolver.Resolve)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        neededIds.UnionWith(issueProviderConfigs
+            .Where(c => CanBeNamedByUrl(c)
+                && (IssueProviderUrlPrefixResolver.Resolve(c) is not { } prefix || !polledPrefixes.Contains(prefix)))
+            .Select(c => c.Id));
+
         await _cacheManager.ReconcileIssueProvidersAsync(neededIds, issueProviderConfigs, ct);
     }
+
+    /// <summary>
+    /// Whether a URL dependency can point at the tracker: it has an issue-URL prefix, or it is a GitLab tracker, whose
+    /// numeric project ID gives no prefix. A config without complete settings is skipped.
+    /// </summary>
+    private static bool CanBeNamedByUrl(ProviderConfig config) =>
+        HasCompleteSettings(config)
+        && (IssueProviderUrlPrefixResolver.Resolve(config) is not null
+            || string.Equals(config.ProviderType, ProviderTypes.GitLab, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Whether the config has settings and none of them is null, which the save endpoint does not check. Resolving the
+    /// URL prefix of any other config can throw, and an exception during the reconcile stops the loop.
+    /// </summary>
+    private static bool HasCompleteSettings(ProviderConfig config) =>
+        config.Settings?.Values.All(value => value is not null) == true;
 
     /// <summary>Reconciles the repo provider cache for templates with ReviewEnabled, DecompositionEnabled, TriageEnabled or HousekeepingEnabled.</summary>
     private async Task ReconcileRepoProviderCacheAsync(IReadOnlyList<PipelineJobTemplate> enabledTemplates, CancellationToken ct)
