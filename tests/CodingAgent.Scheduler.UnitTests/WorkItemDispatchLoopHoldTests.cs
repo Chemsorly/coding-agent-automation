@@ -283,4 +283,51 @@ public sealed class WorkItemDispatchLoopHoldTests
 
         _calls.Should().Equal(plain.Id, pinned.Id);
     }
+
+    // Issue #5014: saving a routing table empties the stored job template of queued items and keeps their credential. The
+    // item may have moved to another agent, and only a dispatch attempt writes its new route.
+    [Fact]
+    public async Task AStoppedCredential_DoesNotSkipAnItemWithoutAStoredJobTemplate()
+    {
+        var held = Item(Kiro, AgentCredentials.Kiro);
+        var moved = Item(credential: AgentCredentials.Kiro);
+        Pending(held, moved);
+        AnswersKiroPausedFor(held);
+
+        await Loop().PollAndDispatchAsync(CancellationToken.None);
+
+        _calls.Should().Equal(held.Id, moved.Id);
+    }
+
+    [Fact]
+    public async Task AStoppedCredential_StillSkipsAnItemWithAStoredJobTemplate_BehindAnItemWithoutOne()
+    {
+        var held = Item(Kiro, AgentCredentials.Kiro);
+        var moved = Item(credential: AgentCredentials.Kiro);
+        var sameAsHeld = Item(Kiro, AgentCredentials.Kiro);
+        Pending(held, moved, sameAsHeld);
+        AnswersKiroPausedFor(held);
+
+        await Loop().PollAndDispatchAsync(CancellationToken.None);
+
+        _calls.Should().Equal(held.Id, moved.Id);
+    }
+
+    [Fact]
+    public async Task TheHoldOfAnItemWithoutAStoredJobTemplate_StopsItsCredential_ForItemsWithOne()
+    {
+        var stillPaused = Item(credential: AgentCredentials.Kiro);
+        var stored = Item(Kiro, AgentCredentials.Kiro);
+        var moved = Item(credential: AgentCredentials.Kiro);
+        Pending(stillPaused, stored, moved);
+        AnswersKiroPausedFor(stillPaused);
+
+        await Loop().PollAndDispatchAsync(CancellationToken.None);
+
+        _calls.Should().Equal(stillPaused.Id, moved.Id);
+    }
+
+    /// <summary><paramref name="held"/> answers a paused Kiro credential; every other item is dispatched.</summary>
+    private void AnswersKiroPausedFor(PendingWorkItemDto held) =>
+        Answers(id => id == held.Id ? Held("credential_paused", Kiro, AgentCredentials.Kiro) : DispatchPendingResult.Dispatched);
 }

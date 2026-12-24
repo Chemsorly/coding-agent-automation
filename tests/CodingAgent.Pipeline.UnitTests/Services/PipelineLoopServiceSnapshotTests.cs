@@ -608,6 +608,164 @@ public sealed class PipelineLoopServiceSnapshotTests : IAsyncDisposable
         }
     }
 
+    // ── Trackers a URL dependency can point at ────────────────────────────
+
+    [Fact]
+    public async Task WhenATrackerIsConfiguredButNotUsed_ItIsCachedForUrlDependencies_AndNotPolled()
+    {
+        SetupIssueTrackers(
+            IssueTracker("ip-snap", new()),
+            IssueTracker("ip-unused", GitHubSettings("acme", "api")));
+        var unused = new Mock<IIssueProvider>();
+        _mockFactory.Setup(f => f.CreateIssueProvider(It.Is<ProviderConfig>(c => c.Id == "ip-unused")))
+            .Returns(unused.Object);
+
+        await AssertWhileLoopRunsAsync(
+            () => CreatedTrackerIds().Contains("ip-unused") && WasPolled(_mockIssueProvider),
+            svc =>
+            {
+                svc._cacheManager.IssueProviderUrlPrefixes.Should().Contain("ip-unused", "https://github.com/acme/api/issues/");
+                WasPolled(unused).Should().BeFalse("a tracker without an enabled template is not polled");
+            });
+    }
+
+    [Fact]
+    public async Task WhenAnUnusedConnectionPointsAtAPolledTracker_ItIsNotCached()
+    {
+        SetupIssueTrackers(
+            IssueTracker("ip-snap", GitHubSettings("acme", "web")),
+            IssueTracker("ip-copy", GitHubSettings("acme", "web")));
+
+        await AssertWhileLoopRunsAsync(
+            () => WasPolled(_mockIssueProvider),
+            _ => CreatedTrackerIds().Should().Equal("ip-snap"));
+    }
+
+    [Fact]
+    public async Task WhenTrackersAreMixed_OnlyThoseAUrlCanNameAreAddedToThePolledOnes()
+    {
+        SetupIssueTrackers(
+            IssueTracker("ip-snap", new()), // polled for the template, has no URL prefix
+            IssueTracker("ip-epic", GitHubSettings("acme", "web")), // polled as the project's epic tracker
+            IssueTracker("ip-copy", GitHubSettings("ACME", "Web")),
+            IssueTracker("ip-unused", GitHubSettings("acme", "api")),
+            IssueTracker("ip-gitlab", new() { [ProviderSettingKeys.ProjectId] = "123" }, "gitlab"),
+            IssueTracker("ip-empty", new()),
+            IssueTracker("ip-enterprise", GitHubSettings("acme", "api", "https://github.example.com/api/v3")),
+            IssueTracker("ip-no-settings", null!));
+        _mockStore.Setup(s => s.LoadProjectsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<PipelineProject>
+            {
+                new()
+                {
+                    Id = WellKnownIds.DefaultProjectId,
+                    Name = "Default",
+                    TemplateIds = DefaultTemplates.Select(t => t.Id).ToList(),
+                    EpicIssueProviderId = "ip-epic"
+                }
+            });
+
+        await AssertWhileLoopRunsAsync(
+            () => WasPolled(_mockIssueProvider),
+            svc =>
+            {
+                CreatedTrackerIds().Should().BeEquivalentTo(["ip-snap", "ip-epic", "ip-unused", "ip-gitlab"]);
+                svc._cacheManager.IssueProviderUrlPrefixes.Should().BeEquivalentTo(new Dictionary<string, string>
+                {
+                    ["ip-epic"] = "https://github.com/acme/web/issues/",
+                    ["ip-unused"] = "https://github.com/acme/api/issues/"
+                });
+            });
+    }
+
+    [Fact]
+    public async Task WhenAPolledConnectionHasNoSettings_TheOtherTrackersAreStillCached()
+    {
+        SetupIssueTrackers(
+            IssueTracker("ip-snap", null!),
+            IssueTracker("ip-unused", GitHubSettings("acme", "api")));
+        await AssertOnlyTheUnusedTrackerGetsAPrefixAsync();
+    }
+
+    [Fact]
+    public async Task WhenAConnectionHasANullSettingValue_TheOtherTrackersAreStillCached()
+    {
+        // The save endpoint does not check setting values, so a stored connection can hold a null
+        SetupIssueTrackers(
+            IssueTracker("ip-snap", GitHubSettings("acme", null!)),
+            IssueTracker("ip-null", GitHubSettings(null!, "web")),
+            IssueTracker("ip-unused", GitHubSettings("acme", "api")));
+
+        await AssertOnlyTheUnusedTrackerGetsAPrefixAsync();
+    }
+
+    /// <summary>
+    /// Runs the loop with an <c>ip-snap</c> connection the factory rejects, and asserts that <c>ip-unused</c> is the only
+    /// tracker with a URL prefix.
+    /// </summary>
+    private async Task AssertOnlyTheUnusedTrackerGetsAPrefixAsync()
+    {
+        // The real factory throws for a connection with missing settings, so it is never cached
+        _mockFactory.Setup(f => f.CreateIssueProvider(It.Is<ProviderConfig>(c => c.Id == "ip-snap")))
+            .Throws(new ArgumentException("missing required settings"));
+
+        // The active identifiers are loaded right after the caches are reconciled; ip-snap itself cannot be polled
+        var reconciled = false;
+        var distributor = new Mock<IWorkDistributor>();
+        distributor.Setup(d => d.GetActiveIssueIdentifiersAsync(It.IsAny<CancellationToken>()))
+            .Callback(() => reconciled = true)
+            .ReturnsAsync(new HashSet<(IssueIdentifier, ProviderConfigId)>());
+
+        await AssertWhileLoopRunsAsync(
+            () => reconciled,
+            svc => svc._cacheManager.IssueProviderUrlPrefixes.Keys.Should().Equal("ip-unused"),
+            distributor.Object);
+    }
+
+    private static ProviderConfig IssueTracker(
+        string id, Dictionary<string, string> settings, string providerType = ProviderTypes.GitHub) =>
+        new() { Id = id, Kind = ProviderKind.Issue, ProviderType = providerType, DisplayName = "Test", Settings = settings };
+
+    private static Dictionary<string, string> GitHubSettings(
+        string owner, string repo, string apiUrl = ProviderSettingKeys.DefaultApiUrl) =>
+        new()
+        {
+            [ProviderSettingKeys.ApiUrl] = apiUrl,
+            [ProviderSettingKeys.Owner] = owner,
+            [ProviderSettingKeys.Repo] = repo
+        };
+
+    private void SetupIssueTrackers(params ProviderConfig[] trackers) =>
+        _mockStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(trackers);
+
+    private List<string> CreatedTrackerIds() => _mockFactory.Invocations
+        .Where(i => i.Method.Name == nameof(IProviderFactory.CreateIssueProvider))
+        .Select(i => ((ProviderConfig)i.Arguments[0]).Id)
+        .ToList();
+
+    private static bool WasPolled(Mock<IIssueProvider> tracker) =>
+        tracker.Invocations.Any(i => i.Method.Name == nameof(IIssueProvider.ListOpenIssuesAsync));
+
+    /// <summary>
+    /// Starts the loop, waits for <paramref name="reached"/> and runs <paramref name="assert"/> before the loop is
+    /// stopped, because stopping clears the provider cache.
+    /// </summary>
+    private async Task AssertWhileLoopRunsAsync(
+        Func<bool> reached, Action<PipelineLoopService> assert, IWorkDistributor? workDistributor = null)
+    {
+        var svc = CreateService(workDistributor);
+        using var hostCts = new CancellationTokenSource();
+        _ = InvokeExecuteAsync(svc, hostCts.Token);
+
+        await svc.StartLoopAsync();
+        await WaitUntilAsync(reached, BackgroundWait.Timeout, "the first cycle should reconcile the provider caches");
+        assert(svc);
+
+        svc.StopLoop();
+        hostCts.Cancel();
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (_loopService is not null)

@@ -14,7 +14,7 @@ spec:
   replicas: {{ .Values.jobController.replicas | default 1 }}
   # RollingUpdate is safe with multi-replica: /readyz returns 200 for all replicas regardless of
   # leader state, so the new pod becomes Ready and the old one terminates cleanly.
-  # Leader election gates actual dispatch/reconciliation — the non-leader idles until it wins.
+  # Leader election gates reconciliation — the non-leader idles until it wins.
   strategy:
     type: RollingUpdate
     rollingUpdate:

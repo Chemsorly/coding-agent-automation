@@ -101,6 +101,29 @@ public class RepositoryGitOperationsThrowLoggingTests : IDisposable
 
     #endregion
 
+    #region EnsureForcePushLease — rewritten history
+
+    [Fact]
+    public void EnsureForcePushLease_RewrittenHistory_LogsTheRewriteNotAConflict()
+    {
+        LibGit2Sharp.Repository.Init(_tempDir);
+        using var repo = new LibGit2Sharp.Repository(_tempDir);
+        var sig = new LibGit2Sharp.Signature("Test", "test@test.com", DateTimeOffset.UtcNow);
+        var options = new LibGit2Sharp.CommitOptions { AllowEmptyCommit = true };
+        var olderSha = repo.Commit("older", sig, sig, options).Sha;
+        var newer = repo.Commit("newer", sig, sig, options);
+        repo.Refs.Add(RepositoryGitOperations.LeaseRefName("feature/x"), newer.Id, allowOverwrite: true);
+        _sink.Clear();
+
+        var act = () => RepositoryGitOperations.EnsureForcePushLease(repo, "feature/x", olderSha);
+
+        act.Should().Throw<CodingAgent.Pipeline.Models.BranchPushRefusedException>();
+        _sink.Events.Where(e => e.Level == LogEventLevel.Error).Should().ContainSingle()
+            .Which.RenderMessage().Should().Contain("history was rewritten").And.NotContainEquivalentOf("conflict");
+    }
+
+    #endregion
+
     #region Helpers
 
     private sealed class CollectingSink : ILogEventSink

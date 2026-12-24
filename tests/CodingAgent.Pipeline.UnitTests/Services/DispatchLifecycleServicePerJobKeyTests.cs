@@ -30,6 +30,8 @@ namespace CodingAgent.Pipeline.UnitTests.Services;
 ///    would mount the master key into the pod.
 /// 4. When the key Secret cannot be created, the Job is deleted and the WorkItem fails.
 /// 5. A key Secret left over from an earlier Job with the same name is replaced.
+/// 6. A Job that already exists (409) counts as created; any other answer fails the WorkItem and
+///    releases its volume.
 /// </summary>
 public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
 {
@@ -102,6 +104,47 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
         var key1 = AgentKeyDerivation.DeriveAgentKey("master", "caa-aabbccdd");
         var key2 = AgentKeyDerivation.DeriveAgentKey("master", "caa-aabbccdd");
         key1.Should().Be(key2);
+    }
+
+    // ── Job creation answers ────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// A repeated dispatch gets 409 Conflict for the Job. The Job exists, so the dispatch goes on and
+    /// keeps the claimed volume, which the Job of the first attempt may still mount.
+    /// </summary>
+    [Fact]
+    public async Task WhenTheJobAlreadyExists_TheWorkItemIsDispatchedAndKeepsItsVolume()
+    {
+        var (k8sMock, availablePvcs, stored) = await DispatchWithJobResponseAsync(HttpStatusCode.Conflict);
+
+        var expectedJobName = DispatchLifecycleService.GenerateJobName(stored.Id);
+        stored.Status.Should().Be(WorkItemStatus.Dispatched);
+        stored.ClaimedPvcName.Should().Be("pvc-0");
+        availablePvcs.Should().BeEmpty("the claimed volume must not go back to the pool");
+        k8sMock.Verify(
+            k => k.CreateSecretAsync(
+                It.Is<V1Secret>(s => s.Metadata.Name == $"caa-key-{expectedJobName}"), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Once);
+        k8sMock.Verify(k => k.DeleteJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    /// <summary>
+    /// Only 409 means the Job exists. Any other answer fails the WorkItem and releases the volume.
+    /// </summary>
+    [Fact]
+    public async Task WhenCreatingTheJobAnswers500_TheWorkItemFailsAndItsVolumeIsReleased()
+    {
+        var (k8sMock, availablePvcs, stored) = await DispatchWithJobResponseAsync(HttpStatusCode.InternalServerError);
+
+        stored.Status.Should().Be(WorkItemStatus.Failed);
+        stored.FailureReason.Should().Be(FailureReason.InfrastructureFailure);
+        stored.ErrorMessage.Should().StartWith("K8s Job creation failed: ");
+        stored.ClaimedPvcName.Should().BeNull();
+        availablePvcs.Should().Equal(new[] { "pvc-0" }, "the claimed volume must go back to the pool");
+        k8sMock.Verify(
+            k => k.CreateSecretAsync(It.IsAny<V1Secret>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        k8sMock.Verify(k => k.DeleteJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ── Per-job key Secret creation ─────────────────────────────────────────────────────────────
@@ -400,9 +443,36 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
         return entity;
     }
 
+    /// <summary>
+    /// Dispatches a new item while creating its Job answers <paramref name="jobResponse"/>. Every later
+    /// Kubernetes call succeeds, so only the answer for the Job decides the outcome.
+    /// </summary>
+    private async Task<(Mock<IKubernetesJobClient> K8s, List<string> AvailablePvcs, WorkItemEntity Stored)>
+        DispatchWithJobResponseAsync(HttpStatusCode jobResponse)
+    {
+        var entity = await SeedPendingWorkItemAsync();
+        var k8sMock = new Mock<IKubernetesJobClient>(MockBehavior.Strict);
+        k8sMock.Setup(k => k.CreateJobAsync(It.IsAny<V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpOperationException("create failed")
+            {
+                Response = new HttpResponseMessageWrapper(new HttpResponseMessage(jobResponse), "")
+            });
+        k8sMock.Setup(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new V1Job { Metadata = new V1ObjectMeta { Name = "caa-test", Uid = "test-uid" } });
+        k8sMock.Setup(k => k.CreateSecretAsync(It.IsAny<V1Secret>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        using var service = CreateServiceWithApiKey(k8sMock.Object, "super-secret-master");
+        var availablePvcs = new List<string> { "pvc-0" };
+
+        await RunDispatchAsync(entity, service, availablePvcs);
+
+        return (k8sMock, availablePvcs, await ReloadAsync(entity.Id));
+    }
+
     private async Task RunDispatchAsync(
         WorkItemEntity entity,
-        DispatchLifecycleService service)
+        DispatchLifecycleService service,
+        List<string>? availablePvcs = null)
     {
         await using var db = await _dbFactory.CreateDbContextAsync();
 
@@ -428,7 +498,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
             projection,
             template,
             IsKiro: true,
-            AvailablePvcs: ["pvc-0"],
+            AvailablePvcs: availablePvcs ?? ["pvc-0"],
             LogPrefix: "test ");
 
         await service.ExecuteDispatchLifecycleAsync(
