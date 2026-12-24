@@ -207,6 +207,7 @@ public class FleetExpandedRowTests : BunitContext
                 "the expanded-row 'Active issue' entry must not render a link since the collapsed row already has one");
         }
     }
+
     // ── Issue #4986: one assertion per call site of the shared text helpers ────
 
     [Fact]

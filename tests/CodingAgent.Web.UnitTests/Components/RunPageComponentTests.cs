@@ -1031,7 +1031,6 @@ public class RunPageComponentTests : BunitContext
             .Which.RunId.Should().Be(summary.RunId);
     }
 
-    /// <summary>A logger that keeps each entry's level, rendered message and RunId value.</summary>
     // ── Issue #4986: one assertion per call site of the shared text helpers ────
 
     [Fact]
@@ -1058,6 +1057,7 @@ public class RunPageComponentTests : BunitContext
             .QuerySelector(".v")!.TextContent.Should().MatchRegex(@"^5m \d+s$");
     }
 
+    /// <summary>A logger that keeps each entry's level, rendered message and RunId value.</summary>
     private sealed class CapturingLogger<T> : ILogger<T>
     {
         public System.Collections.Concurrent.ConcurrentQueue<(LogLevel Level, string Message, string? RunId)> Entries { get; } = new();

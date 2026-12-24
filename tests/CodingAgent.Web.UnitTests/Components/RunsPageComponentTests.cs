@@ -1345,6 +1345,7 @@ public class RunsPageComponentTests : BunitContext
         titleCell.HasAttribute("style").Should().BeFalse(
             "an inline max-width: 0 collapses the column on narrow screens and cannot be overridden by CSS (issue #4205)");
     }
+
     // ── Issue #4986: one assertion per call site of the shared text helpers ────
 
     private IRenderedComponent<Runs> RenderRunsWith(PipelineRunSummary run)

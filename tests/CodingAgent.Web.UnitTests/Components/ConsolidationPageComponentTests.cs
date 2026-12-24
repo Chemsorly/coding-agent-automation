@@ -1420,6 +1420,7 @@ public class ConsolidationPageComponentTests : BunitContext
         result.BrainCounters.Should().ContainKey("t1").WhoseValue.Count.Should().Be(14);
         result.BrainCounters.Should().ContainKey("t2").WhoseValue.Count.Should().Be(14);
     }
+
     // ═══ Issue #4986: type names come from UiFormatters.FormatConsolidationType ═══
 
     [Theory]

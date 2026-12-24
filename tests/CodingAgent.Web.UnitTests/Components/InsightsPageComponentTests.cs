@@ -51,10 +51,17 @@ public class InsightsPageComponentTests : BunitContext
         var completedAt = DateTimeOffset.UtcNow;
         return new()
         {
-            RunId = Guid.NewGuid().ToString(), IssueIdentifier = "1", IssueTitle = "t",
-            FinalStep = PipelineStep.Completed, Outcome = RunOutcome.Succeeded,
-            StartedAtOffset = completedAt - (duration ?? TimeSpan.FromMinutes(5)), CompletedAtOffset = completedAt,
-            InitiatedBy = "manual", AgentProfileName = profile, ModelName = model, AgentEffort = "auto",
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "1",
+            IssueTitle = "t",
+            FinalStep = PipelineStep.Completed,
+            Outcome = RunOutcome.Succeeded,
+            StartedAtOffset = completedAt - (duration ?? TimeSpan.FromMinutes(5)),
+            CompletedAtOffset = completedAt,
+            InitiatedBy = "manual",
+            AgentProfileName = profile,
+            ModelName = model,
+            AgentEffort = "auto",
         };
     }
 
@@ -544,6 +551,7 @@ public class InsightsPageComponentTests : BunitContext
         foreach (var row in rows)
             row.ClassList.Should().Contain("insights-route-low-sample", "each route has fewer than 10 runs");
     }
+
     // ── Issue #4986: both durations come from UiFormatters.FormatElapsed ──────
 
     [Fact]

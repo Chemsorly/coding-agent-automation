@@ -1344,6 +1344,7 @@ public class WorkComponentTests : BunitContext
 
         cut.FindAll($"[data-testid='cancel-btn-{id}']").Should().BeEmpty();
     }
+
     // ── Issue #4986: one assertion per call site of the shared text helpers ────
 
     [Fact]

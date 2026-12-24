@@ -517,6 +517,7 @@ public class TriagePageComponentTests : BunitContext
         section.TextContent.Should().Contain("grafana");
         cut.FindAll("[data-testid='triage-source-no-calls']").Should().BeEmpty();
     }
+
     // ── Issue #4986: an older attempt's summary is cut to 160 characters, "…" included ──
 
     [Fact]
