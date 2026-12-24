@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using CodingAgent.Infrastructure.Git;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using LibGit2Sharp;
 using Serilog;
 using ILogger = Serilog.ILogger;
 
@@ -600,14 +601,117 @@ public partial class BrainUpdateService : IBrainUpdateService
     public string? ReadFileAtHead(string brainPath, string relativePath)
         => _git.ReadFileAtHead(brainPath, relativePath);
 
-    public IReadOnlyList<BrainPathChange> GetWorkingTreeChanges(string brainPath)
-        => _git.GetWorkingTreeChanges(brainPath);
-
     public string GetReviewPatch(string brainPath)
         => _git.GetReviewPatch(brainPath);
 
     public IReadOnlyList<BrainCommitInfo> GetSkillCommitsSinceLastReview(string brainPath)
         => _git.GetSkillCommitsSinceLastReview(brainPath);
+
+    // ── Review base commit ───────────────────────────────────────────────────
+    // These open the repository themselves instead of going through IGitOperations, whose operations start from HEAD,
+    // the index and the configured working tree: the agent of a consolidation can change all three in its clone.
+
+    /// <inheritdoc />
+    public string GetHeadCommitSha(string brainPath)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(brainPath);
+        using var repo = OpenWorkspace(brainPath);
+        return repo.Head.Tip?.Sha
+            ?? throw new InvalidOperationException("The brain workspace has no commit checked out.");
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyList<BrainPathChange> GetWorkingTreeChanges(string brainPath, string baseCommitSha)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(brainPath);
+        ArgumentException.ThrowIfNullOrEmpty(baseCommitSha);
+        using var repo = OpenWorkspace(brainPath);
+        var baseTree = LookupCommit(repo, baseCommitSha).Tree;
+
+        var changes = new List<BrainPathChange>();
+        foreach (var change in repo.Diff.Compare<TreeChanges>(baseTree, DiffTargets.WorkingDirectory))
+        {
+            var path = change.Path.Replace('\\', '/');
+            if (change.Status == ChangeKind.Deleted)
+            {
+                changes.Add(new BrainPathChange(path, BrainPathChangeKind.Deleted));
+                continue;
+            }
+
+            // The validator reads a changed file's content through the file system, which follows a link, while the
+            // commit would store the link itself. .agent/ is never committed.
+            if (change.Mode is not (Mode.NonExecutableFile or Mode.ExecutableFile)
+                && !path.StartsWith(CodingAgent.Pipeline.AgentWorkspacePaths.MetadataDirectory + "/", StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"The brain review changed {path} into something other than a regular file.");
+            }
+
+            changes.Add(new BrainPathChange(path,
+                change.Status is ChangeKind.Added or ChangeKind.Untracked ? BrainPathChangeKind.Added : BrainPathChangeKind.Modified));
+        }
+        return changes;
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyDictionary<string, string?> ReadFilesAtCommit(string brainPath, string commitSha)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(brainPath);
+        ArgumentException.ThrowIfNullOrEmpty(commitSha);
+        using var repo = OpenWorkspace(brainPath);
+        var files = new Dictionary<string, string?>(StringComparer.Ordinal);
+        CollectFiles(LookupCommit(repo, commitSha).Tree, "", files);
+        return files;
+    }
+
+    private static void CollectFiles(Tree tree, string prefix, Dictionary<string, string?> files)
+    {
+        foreach (var entry in tree)
+        {
+            if (entry.TargetType == TreeEntryTargetType.Tree)
+                CollectFiles((Tree)entry.Target, $"{prefix}{entry.Name}/", files);
+            else if (entry.TargetType == TreeEntryTargetType.Blob)
+                files[prefix + entry.Name] = ((Blob)entry.Target).GetContentText();
+        }
+    }
+
+    /// <inheritdoc />
+    public void ResetBranchToCommit(string brainPath, string branch, string baseCommitSha)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(brainPath);
+        ArgumentException.ThrowIfNullOrEmpty(branch);
+        ArgumentException.ThrowIfNullOrEmpty(baseCommitSha);
+        using var repo = OpenWorkspace(brainPath);
+        var baseCommit = LookupCommit(repo, baseCommitSha);
+
+        // The commit and the push open the repository without naming the working tree, so a configured one would make
+        // them read another directory than the one validated.
+        try
+        {
+            repo.Config.Unset("core.worktree", ConfigurationLevel.Local);
+        }
+        catch (LibGit2SharpException ex)
+        {
+            // libgit2 does not delete an entry that comes from an included file; the check below refuses it.
+            _logger.Debug(ex, "Could not remove core.worktree from the brain workspace's configuration");
+        }
+        if (repo.Config.Get<string>("core.worktree") is not null)
+            throw new InvalidOperationException("The brain workspace has another working tree configured; not committing.");
+
+        repo.Refs.Add($"refs/heads/{branch}", baseCommit.Id, allowOverwrite: true);
+        repo.Refs.Add("HEAD", $"refs/heads/{branch}", allowOverwrite: true);
+
+        // A new index from the commit: entries the agent staged or flagged are gone, the working tree stays.
+        repo.Index.Clear();
+        repo.Index.Replace(baseCommit.Tree);
+        repo.Index.Write();
+        _logger.Information("Brain workspace reset to the review base commit {BaseCommit} on {Branch}", baseCommit.Sha, branch);
+    }
+
+    private static Repository OpenWorkspace(string brainPath) =>
+        new(brainPath, new RepositoryOptions { WorkingDirectoryPath = brainPath });
+
+    private static Commit LookupCommit(Repository repo, string sha) =>
+        repo.Lookup<Commit>(sha) ?? throw new InvalidOperationException($"The brain commit {sha} is not in the workspace.");
 
     // ── Inbox write ──────────────────────────────────────────────────────────
 

@@ -1373,6 +1373,48 @@ public class ClaudeCodeAgentProviderTests : IDisposable
         capturedArgs![3].As<string>().Should().NotContain("secretValue123");
         capturedArgs[3].As<string>().Should().Contain("***");
     }
+
+    [Theory]
+    [InlineData(false)] // a consolidation call: no environment secrets
+    [InlineData(true)]  // a pipeline call: the project's secrets are masked too
+    public async Task ExecuteAsync_FailedMcpCall_McpServerCredentialsInErrorTextAreMasked(bool withEnvironmentSecrets)
+    {
+        var loggerMock = new Mock<Serilog.ILogger>();
+        var provider = new ClaudeCodeAgentProvider(
+            loggerMock.Object,
+            new ClaudeCodeSettings("claude-opus-5-5", "/opt/claude", AgentEffortLevel.High, ClaudeCodeAuthModes.Subscription, _mcpConfigPath),
+            _launcher, name => _env.GetValueOrDefault(name))
+        {
+            McpSecrets = McpCredentials.Secrets
+        };
+        _launcher.Enqueue(new FakeClaudeRun([
+            """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__sonarqube__get_issues","input":{}}]}}""",
+            JsonSerializer.Serialize(new
+            {
+                type = "user",
+                message = new { content = new[] { new { type = "tool_result", tool_use_id = "t1", is_error = true, content = McpCredentials.ErrorText + " projectSecret123" } } }
+            }),
+            Result("s1", 10, 5, 0, 0.01m, 1)
+        ]));
+
+        object?[]? capturedArgs = null;
+        loggerMock
+            .Setup(l => l.Warning(It.Is<string>(s => s.Contains("MCP call failed")), It.IsAny<object?[]>()))
+            .Callback<string, object?[]?>((_, args) => capturedArgs = args);
+
+        await provider.ExecuteAsync(new AgentRequest
+        {
+            Prompt = "do it",
+            WorkspacePath = _workspace,
+            Timeout = TimeSpan.FromMinutes(1),
+            EnvironmentVariables = withEnvironmentSecrets
+                ? new Dictionary<string, string> { ["MY_TOKEN"] = "projectSecret123" }
+                : null
+        }, CancellationToken.None);
+
+        capturedArgs.Should().NotBeNull();
+        capturedArgs![3].Should().Be(McpCredentials.MaskedErrorText + (withEnvironmentSecrets ? " ***" : " projectSecret123"));
+    }
 }
 
 internal static class FakeClaudeProcessLauncherExtensions

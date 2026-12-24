@@ -58,10 +58,12 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
             new PullRequestFinalizationService(_mockLogger.Object)));
     }
 
-    private static JobAssignmentMessage CreateTestJob(PipelineRunType runType = PipelineRunType.Implementation)
+    private static JobAssignmentMessage CreateTestJob(
+        PipelineRunType runType = PipelineRunType.Implementation, IReadOnlyList<McpServerConfig>? mcpServers = null)
     {
         return new JobAssignmentMessage
         {
+            McpServers = mcpServers ?? [],
             JobId = "job-123",
             IssueIdentifier = "test/repo#42",
             RunType = runType,
@@ -372,6 +374,24 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         // EmitOutputLine should not throw — it delegates to the reporter's fire-and-forget path
         var act = () => result.EmitOutputLine("test output");
         act.Should().NotThrow();
+    }
+
+    [Fact]
+    public async Task Build_EmitOutputLine_MasksTheMcpServersCredentials()
+    {
+        SetupReporterFactory();
+        var mockRepo = new Mock<IRepositoryProvider>();
+        mockRepo.Setup(r => r.RepositoryFullName).Returns("test/repo");
+        var mockAgent = new Mock<IAgentProvider>();
+        mockAgent.Setup(a => a.PipelineInjectedPaths).Returns(Array.Empty<string>());
+
+        await using var result = await CreateBuilder().Build(
+            CreateTestJob(mcpServers: McpCredentials.Servers), new PipelineConfiguration(), mockRepo.Object, mockAgent.Object, null, null,
+            new OrchestratorProxy(_connection, "job-123"), _connection, _batcher, null, CancellationToken.None);
+
+        result.EmitOutputLine("✖ sonarqube_get_issues: " + McpCredentials.ErrorText);
+
+        _mockLogger.Verify(l => l.Information("[output] {Line}", "✖ sonarqube_get_issues: " + McpCredentials.MaskedErrorText), Times.Once);
     }
 
     [Fact]
