@@ -820,8 +820,8 @@ public class DispatchInfrastructureStalenessTests
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(),
                 It.IsAny<string>(),
+                It.IsAny<RepositoryTokenScope>(),
                 It.IsAny<CancellationToken>(),
-                It.IsAny<bool>(),
                 It.IsAny<IReadOnlySet<string>?>()))
             .ReturnsAsync((IReadOnlyList<ProviderConfig>)[vendedRepo]);
 
@@ -847,7 +847,8 @@ public class DispatchInfrastructureStalenessTests
                 BrainProviderId: null,
                 PipelineProviderId: null,
                 Project: new PipelineProject { Id = "p-1", Name = "Project" },
-                Logger: new Mock<ILogger>().Object),
+                Logger: new Mock<ILogger>().Object,
+                RepoTokenScope: RepositoryTokenScope.Push),
             CancellationToken.None);
 
         result.Should().NotBeNull();

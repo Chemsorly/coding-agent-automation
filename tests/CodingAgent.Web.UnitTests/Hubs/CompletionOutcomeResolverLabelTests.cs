@@ -160,22 +160,56 @@ public class CompletionOutcomeResolverLabelTests
             $"IsApplicableFinalLabel must return {expected} for '{label}' (only AgentLabels.SwapTargets members are applicable)");
     }
 
-    // ── All swap-target AgentLabels members are accepted ──────────────────
+    // ── Labels that need a person are never taken from a completion ──────
 
     [Theory]
-    [MemberData(nameof(SwapTargetAgentLabels))]
-    public void ResolveAgentLabel_AnySwapTargetAgentLabel_IsHonoured(string knownLabel)
+    [InlineData("agent:epic-approved")]
+    [InlineData("AGENT:EPIC-APPROVED")]
+    [InlineData("Agent:Epic-Approved")]
+    public void IsApplicableFinalLabel_GatedLabel_AnyCasing_ReturnsFalse(string gated)
     {
-        // Every label in AgentLabels.SwapTargets must be returned as-is when passed as finalLabel,
-        // regardless of the terminal status. This guards against AgentLabels.SwapTargets growing a
-        // new entry that the FinalLabel precedence logic does not honour. agent:generated is
-        // intentionally absent (it is a provenance label) and is covered by the rejection tests above.
+        CompletionOutcomeResolver.IsApplicableFinalLabel(gated).Should().BeFalse(
+            "a label that marks a human approval must not be set by a completion");
+    }
+
+    [Theory]
+    [InlineData(WorkItemStatus.Succeeded, AgentLabels.Done)]
+    [InlineData(WorkItemStatus.Failed, AgentLabels.Error)]
+    [InlineData(WorkItemStatus.Cancelled, AgentLabels.Cancelled)]
+    public void ResolveAgentLabel_GatedFinalLabel_FallsBackToOutcomeLabel(WorkItemStatus terminalStatus, string expected)
+    {
+        var label = CompletionOutcomeResolver.ResolveAgentLabel(terminalStatus, "Agent:Epic-Approved");
+
+        label.Should().Be(expected);
+    }
+
+    [Theory]
+    [MemberData(nameof(DispatchGatedAgentLabels))]
+    public void ResolveAgentLabel_AnyDispatchGatedLabel_FallsBackToAgentDone(string gated)
+    {
+        // Guards against AgentLabels.DispatchGatedLabels growing a label that completions could still set.
+        CompletionOutcomeResolver.ResolveAgentLabel(WorkItemStatus.Succeeded, gated).Should().Be(AgentLabels.Done);
+    }
+
+    // ── All other swap-target AgentLabels members are accepted ────────────
+
+    [Theory]
+    [MemberData(nameof(UngatedSwapTargetAgentLabels))]
+    public void ResolveAgentLabel_AnyUngatedSwapTargetAgentLabel_IsHonoured(string knownLabel)
+    {
+        // Every label in AgentLabels.SwapTargets that needs no person must be returned as-is when passed
+        // as finalLabel, regardless of the terminal status. This guards against AgentLabels.SwapTargets
+        // growing a new entry that the FinalLabel precedence logic does not honour. agent:generated and
+        // the DispatchGatedLabels are intentionally absent and covered by the rejection tests above.
         var label = CompletionOutcomeResolver.ResolveAgentLabel(WorkItemStatus.Succeeded, knownLabel);
 
         label.Should().Be(knownLabel,
             $"'{knownLabel}' is in AgentLabels.SwapTargets and must be honoured over the outcome fallback");
     }
 
-    public static IEnumerable<object[]> SwapTargetAgentLabels()
-        => AgentLabels.SwapTargets.Select(l => new object[] { l });
+    public static TheoryData<string> UngatedSwapTargetAgentLabels()
+        => new(AgentLabels.SwapTargets.Where(l => !AgentLabels.DispatchGatedLabels.Contains(l)));
+
+    public static TheoryData<string> DispatchGatedAgentLabels()
+        => new(AgentLabels.DispatchGatedLabels);
 }

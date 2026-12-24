@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Text.Json;
 using Octokit;
 using Serilog;
 using CodingAgent.Infrastructure.Git;
@@ -147,16 +148,129 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
         return comment?.HtmlUrl?.ToString();
     }
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// Edits only a comment on this issue (or pull request) that the token's own account wrote. A comment id is
+    /// repository-wide, and an edited comment keeps its author, so editing a maintainer's comment would make the new
+    /// text read as theirs.
+    /// </remarks>
     public async Task UpdateCommentAsync(IssueIdentifier issueIdentifier, long commentId, string body, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(issueIdentifier.Value);
         ArgumentNullException.ThrowIfNull(body);
-        ParseIdentifier(issueIdentifier);
+        var issueNumber = ParseIdentifier(issueIdentifier);
+
+        await EnsureOwnCommentOnIssueAsync(issueNumber, commentId, ct);
 
         // GitHub comment IDs exceed int.MaxValue; Octokit's Update takes the ID as long, so pass it through.
         await ExecuteWithResilienceAsync(
             client => client.Issue.Comment.Update(Owner, Repo, commentId, body),
             "UpdateComment", ct);
+    }
+
+    /// <summary>
+    /// Throws unless comment <paramref name="commentId"/> is on issue or pull request <paramref name="issueNumber"/> and
+    /// its author is the token's own account (<see cref="GetOwnLoginAsync"/>).
+    /// </summary>
+    private async Task EnsureOwnCommentOnIssueAsync(int issueNumber, long commentId, CancellationToken ct)
+    {
+        Octokit.IssueComment comment;
+        try
+        {
+            comment = await ExecuteWithResilienceAsync(
+                client => client.Issue.Comment.Get(Owner, Repo, commentId),
+                "GetComment", ct);
+        }
+        catch (NotFoundException ex)
+        {
+            throw new InvalidOperationException($"Comment {commentId} was not found in {Owner}/{Repo}.", ex);
+        }
+
+        if (CommentIssueNumber(comment?.HtmlUrl) != issueNumber)
+        {
+            Log.Warning("Refused to update comment {CommentId} in {Owner}/{Repo}: it is not on issue #{IssueNumber}",
+                commentId, Owner, Repo, issueNumber);
+            throw new InvalidOperationException(
+                $"Comment {commentId} is not on issue #{issueNumber}; only comments on the run's own issue may be updated.");
+        }
+
+        var ownLogin = await GetOwnLoginAsync(ct);
+        if (!string.Equals(comment!.User?.Login, ownLogin, StringComparison.OrdinalIgnoreCase))
+        {
+            Log.Warning("Refused to update comment {CommentId} on issue #{IssueNumber} in {Owner}/{Repo}: another account wrote it",
+                commentId, issueNumber, Owner, Repo);
+            throw new InvalidOperationException(
+                $"Comment {commentId} on issue #{issueNumber} was not written by this pipeline's account; only its own comments may be updated.");
+        }
+    }
+
+    /// <summary>
+    /// The issue or pull request number in a comment's web URL (<c>…/issues/42#issuecomment-1</c> or
+    /// <c>…/pull/42#issuecomment-1</c>), or null when the URL has neither form.
+    /// </summary>
+    internal static int? CommentIssueNumber(string? htmlUrl)
+    {
+        if (!Uri.TryCreate(htmlUrl, UriKind.Absolute, out var uri))
+            return null;
+
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return segments.Length >= 2
+            && segments[^2] is "issues" or "pull"
+            && int.TryParse(segments[^1], NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+                ? number
+                : null;
+    }
+
+    private string? _ownLogin;
+
+    /// <summary>
+    /// The login of the token's own account, read once per provider instance from GraphQL <c>viewer</c>. REST
+    /// <c>GET /user</c> refuses GitHub App installation tokens; <c>viewer</c> answers with the app's bot login
+    /// (<c>&lt;app-slug&gt;[bot]</c>) for those and with the user's login for a personal token. Throws when the login
+    /// cannot be read, so an unknown account never counts as the pipeline's own.
+    /// </summary>
+    private async Task<string> GetOwnLoginAsync(CancellationToken ct)
+    {
+        if (_ownLogin is not null)
+            return _ownLogin;
+
+        var rawBody = await ExecuteWithResilienceAsync(
+            async client =>
+            {
+                var response = await client.Connection.Post<object>(
+                    DeriveGraphQlUri(), ViewerLoginQuery, "application/json", "application/json", cancellationToken: ct);
+                return response.HttpResponse.Body;
+            },
+            "GetViewerLogin", ct, isGraphQL: true);
+
+        return _ownLogin = ReadViewerLogin(rawBody)
+            ?? throw new InvalidOperationException(
+                "The account of this provider's token could not be read, so the comment's author cannot be checked; comment not updated.");
+    }
+
+    private const string ViewerLoginQuery = """{"query":"query { viewer { login } }"}""";
+
+    /// <summary>The <c>data.viewer.login</c> of a GraphQL answer, or null when the answer has none.</summary>
+    internal static string? ReadViewerLogin(object? rawBody)
+    {
+        if (rawBody is not string body || string.IsNullOrEmpty(body))
+            return null;
+
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Object
+                && data.TryGetProperty("viewer", out var viewer) && viewer.ValueKind == JsonValueKind.Object
+                && viewer.TryGetProperty("login", out var login) && login.ValueKind == JsonValueKind.String
+                && !string.IsNullOrEmpty(login.GetString())
+                    ? login.GetString()
+                    : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     public async Task<IReadOnlyList<PipelineIssueComment>> ListCommentsAsync(IssueIdentifier identifier, CancellationToken ct)

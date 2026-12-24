@@ -81,11 +81,18 @@ public static class CompletionOutcomeResolver
     /// Applying it as a status label would strip every real status label while adding the
     /// provenance label, leaving the issue with no status. Only this helper should decide whether
     /// an agent-supplied FinalLabel may be honoured.
+    /// <para>
+    /// <see cref="AgentLabels.DispatchGatedLabels"/> (<c>agent:epic-approved</c>) are refused in any
+    /// casing: they record a person's approval, and a completion payload comes from the agent, so every
+    /// completion path falls back to the outcome label instead, as <c>RequestLabelChange</c> refuses them.
+    /// </para>
     /// </remarks>
     /// <param name="label">The candidate label from an agent or pipeline completion payload.</param>
-    /// <returns><c>true</c> when the label is a swap-target agent label; otherwise <c>false</c>.</returns>
+    /// <returns><c>true</c> when the label is a swap-target agent label that needs no person; otherwise <c>false</c>.</returns>
     public static bool IsApplicableFinalLabel(string? label) =>
-        label is not null && AgentLabels.SwapTargets.Contains(label);
+        label is not null
+        && AgentLabels.SwapTargets.Contains(label)
+        && !AgentLabels.DispatchGatedLabels.Contains(label);
 
     /// <summary>
     /// Resolves the agent label for a terminal run outcome.
@@ -116,7 +123,8 @@ public static class CompletionOutcomeResolver
     /// <param name="finalLabel">
     /// An optional label override set by the agent or pipeline (e.g. <c>agent:needs-refinement</c>).
     /// Honoured only when <see cref="IsApplicableFinalLabel"/> accepts it (it is a member of
-    /// <see cref="AgentLabels.SwapTargets"/>); <c>agent:generated</c> is rejected.
+    /// <see cref="AgentLabels.SwapTargets"/> and not of <see cref="AgentLabels.DispatchGatedLabels"/>);
+    /// <c>agent:generated</c> and <c>agent:epic-approved</c> are rejected.
     /// </param>
     /// <returns>The resolved agent label string, or <c>null</c> when <paramref name="terminalStatus"/> is unrecognised.</returns>
     public static string? ResolveAgentLabel(WorkItemStatus terminalStatus, string? finalLabel)
