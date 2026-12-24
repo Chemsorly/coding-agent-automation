@@ -64,6 +64,58 @@ public class UiFormattersTests
         result.Length.Should().Be(11); // maxLength chars + 1 Unicode ellipsis
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void TruncateUnicode_NullOrEmpty_ReturnsEmpty(string? value)
+    {
+        UiFormatters.TruncateUnicode(value, 10).Should().Be(string.Empty);
+    }
+
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("1234567890", "1234567890")]
+    [InlineData("12345678901", "123456789…")]
+    public void TruncateToFit_CountsTheEllipsisTowardsTheMaximumLength(string value, string expected)
+    {
+        UiFormatters.TruncateToFit(value, 10).Should().Be(expected);
+    }
+
+    [Fact]
+    public void TruncateToFit_Null_Throws()
+    {
+        var act = () => UiFormatters.TruncateToFit(null!, 10);
+
+        act.Should().Throw<ArgumentNullException>();
+    }
+
+    [Theory]
+    [InlineData(30, "just now")]
+    [InlineData(-30, "just now")]
+    [InlineData(-59, "just now")]
+    [InlineData(-60, "1m ago")]
+    [InlineData(-3 * 3600, "3h ago")]
+    [InlineData(-2 * 86400, "2d ago")]
+    public void FormatTimeAgoCoarse_SaysJustNowUnderOneMinute(int offsetSeconds, string expected)
+    {
+        var timestamp = DateTimeOffset.UtcNow.AddSeconds(offsetSeconds);
+
+        UiFormatters.FormatTimeAgoCoarse(timestamp).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(-5, "0s")]
+    [InlineData(0, "0s")]
+    [InlineData(59.9, "59s")]
+    [InlineData(60, "1m 0s")]
+    [InlineData(3599, "59m 59s")]
+    [InlineData(3600, "1h 0m")]
+    [InlineData(93784, "26h 3m")]
+    public void FormatElapsed_ReturnsExpected(double seconds, string expected)
+    {
+        UiFormatters.FormatElapsed(TimeSpan.FromSeconds(seconds)).Should().Be(expected);
+    }
+
     [Fact]
     public void FormatTimeAgo_TimestampInTheFuture_ShowsZeroSeconds()
     {

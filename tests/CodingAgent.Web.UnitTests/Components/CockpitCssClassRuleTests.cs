@@ -41,6 +41,22 @@ public class CockpitCssClassRuleTests
         }
     }
 
+    [Fact]
+    public void MonitoringStep_HasANeutralDefault_ThatTheRulesPerStepOverride()
+    {
+        var css = Regex.Replace(File.ReadAllText(FindCss("app.css")), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+        var rule = Regex.Match(css, @"(?m)^\.monitoring-step\s*\{(?<body>[^}]*)\}");
+        Assert.True(rule.Success, "app.css has no top-level .monitoring-step rule.");
+
+        var body = rule.Groups["body"].Value;
+        Assert.Contains("background: var(--surface-alt);", body, StringComparison.Ordinal);
+        Assert.Contains("color: var(--text-muted);", body, StringComparison.Ordinal);
+
+        // Both have the same specificity: a rule per step keeps its colours only because it comes later.
+        var firstStepRule = css.IndexOf(".monitoring-step-", StringComparison.Ordinal);
+        Assert.True(firstStepRule > rule.Index, "The .monitoring-step rule must come before the rules per step.");
+    }
+
     private static string FindCss(string fileName)
     {
         const string relative = "src/CodingAgent.Web/wwwroot/css";

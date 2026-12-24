@@ -307,6 +307,45 @@ public sealed class UnverifiedOtherSourcesTests : IDisposable
         run.IssueTitle.Should().Be(OutsideTitle, "the branch name and the PR title use the raw title");
     }
 
+    /// <summary>
+    /// Raw and expected title of an unverified author. A title is one line of plain text, so what would be hidden
+    /// Markdown in a body is visible in a title and stays.
+    /// </summary>
+    public static TheoryData<string, string> UnverifiedTitles => new()
+    {
+        { "[Bug]: Crash", "[Bug]: Crash" },             // the form of a reference definition
+        { "[Bug]: \"quoted\"", "[Bug]: \"quoted\"" },
+        { "<!-- TODO fix", "<!-- TODO fix" },           // the form of an unterminated comment
+        { "Fix\u200B\r\nit", "Fix it" },
+    };
+
+    [Theory]
+    [MemberData(nameof(UnverifiedTitles))]
+    public void Title_UnverifiedIssueDetail_KeepsWhatAPersonSees(string raw, string expected) =>
+        UnverifiedInputText.Title(Detail(raw, "Body", verified: false)).Should().Be(expected);
+
+    [Theory]
+    [MemberData(nameof(UnverifiedTitles))]
+    public void Title_UnverifiedIssueSummary_KeepsWhatAPersonSees(string raw, string expected) =>
+        UnverifiedInputText.Title(Summary(raw, "Body", verified: false)).Should().Be(expected);
+
+    [Theory]
+    [MemberData(nameof(UnverifiedTitles))]
+    public void GetPromptIssueTitle_UnverifiedSubject_KeepsWhatAPersonSees(string raw, string expected) =>
+        Run(raw, subjectVerified: false).GetPromptIssueTitle().Should().Be(expected);
+
+    [Theory]
+    [MemberData(nameof(UnverifiedTitles))]
+    public async Task LinkedIssueFile_UnverifiedAuthor_TitleKeepsWhatAPersonSees(string raw, string expected)
+    {
+        await RunReviewStepAsync(ReviewRun(Linked(raw, "Real text.", verified: false)));
+
+        var file = await File.ReadAllTextAsync(LinkedIssueFilePath());
+
+        file.Should().Be(
+            "# Issue #42: " + expected + "\n\n## Unverified input\n\n" + UnverifiedInputText.SectionRule + "\n\nReal text.");
+    }
+
     [Fact]
     public void BuildPrDescriptionPrompt_UnverifiedSubject_NormalizesTitle()
     {

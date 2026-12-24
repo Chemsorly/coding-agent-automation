@@ -133,7 +133,7 @@
             @foreach (var h in Result.Hypotheses)
             {
                 <span class="triage-hypo @(h.State == TriageHypothesisState.Confirmed ? "is-confirmed" : "")" title="@h.Text">
-                    <strong>@h.Id</strong> @Short(h.Text, 60) · @TriageDisplay.HypothesisLabel(h.State)
+                    <strong>@h.Id</strong> @TruncateToFit(h.Text, 60) · @TriageDisplay.HypothesisLabel(h.State)
                 </span>
             }
         </div>
@@ -191,6 +191,4 @@
 
     /// <summary>Lists the agent's questions; off where the page shows them as a form to answer.</summary>
     [Parameter] public bool ShowQuestions { get; set; } = true;
-
-    private static string Short(string text, int max) => text.Length <= max ? text : text[..(max - 1)] + "…";
 }

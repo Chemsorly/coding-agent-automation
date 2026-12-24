@@ -152,7 +152,7 @@ On a public repository anyone can write an issue or a comment. Text by an author
 - **Hidden text is removed from unverified text:** HTML comments, Markdown reference definitions, Unicode format characters, the Tags block and variation selectors. This is not a guarantee that a reader sees what an agent sees: link titles, image alt text, fence info strings and closed `<details>` blocks remain. Images inside hidden comments are still downloaded.
 - **Open, recently closed and linked issues** that a run reads for context go under `## Unverified input` too, in full.
 - **A pull request or linked issue as the subject of a review** keeps the same notice as a run's own issue. Reviewers judge the code diff.
-- **Titles** are normalized for prompts. Branch names, PR titles and commit messages keep the raw title.
+- **Titles** are plain text, so a person sees any comment marker or reference definition in them, and prompts keep it. Only the invisible characters are removed, and line breaks become spaces. Branch names, PR titles and commit messages keep the raw title.
 - **Pull request comments by unverified authors** do not start a rework and are not review feedback. They stay readable in `.agent/pr-conversation-context.md`, labelled `[UNVERIFIED]`, and they are not recorded as brain evidence.
 - **Issue comments copied to the PR body** are marked there, with hidden text removed and line breaks turned into spaces, and their mentions do not notify anyone.
 
@@ -160,7 +160,7 @@ Marking reduces the odds that outside text steers a run. It does not prevent it.
 
 ## Issue Dependencies
 
-An `agent:next` issue whose body says `Blocked by`, `Depends on`, `Requires` or `After`, followed by `#N` or a full issue URL on `https://github.com` or `https://gitlab.com`, waits until every referenced issue is closed. Such text inside a fenced code block, inline code or a block quote does not count. The check runs again on every poll cycle, and the label does not change while the issue waits. `#N` means an issue in the same tracker; a recognized URL is checked in the configured tracker it belongs to, and a recognized URL that matches no configured tracker keeps the issue waiting. URLs on other hosts (GitHub Enterprise, self-hosted GitLab) are not recognized and do not block dispatch.
+An `agent:next` issue whose body says `Blocked by`, `Depends on`, `Requires` or `After`, followed by `#N` or a full issue URL on `https://github.com` or `https://gitlab.com`, waits until every referenced issue is closed. Such text inside a fenced code block, inline code or a block quote does not count. The check runs again on every poll cycle, and the label does not change while the issue waits. `#N` means an issue in the same tracker; a recognized URL is checked in the configured tracker it belongs to. An issue in a public repository needs no connection: it is read without credentials, and each answer is kept for 15 minutes. A private repository needs a connection under Settings → Connections; without one the issue keeps waiting. URLs on other hosts (GitHub Enterprise, self-hosted GitLab) are not recognized and do not block dispatch.
 
 ## Closed-Loop Mode
 

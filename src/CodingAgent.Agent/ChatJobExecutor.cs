@@ -81,9 +81,15 @@ public sealed class ChatJobExecutor : IAsyncDisposable
                 deps.ClaudeCliPath ?? AgentDefaults.ClaudeCliPath,
                 AgentEffortLevelExtensions.ParseEffort(deps.ChatEffort),
                 message.AgentAuthMode,
-                message.McpConfigPath));
+                message.McpConfigPath)
+            {
+                McpSecrets = TriageSecretMasking.McpSecrets(message.McpServers)
+            });
         _openCodeProviderFactory = deps.OpenCodeProviderFactory
-            ?? (_ => new OpenCodeAgentProvider(_httpClientFactory, deps.Logger, deps.ChatModel, variant: deps.ChatEffort));
+            ?? (message => new OpenCodeAgentProvider(_httpClientFactory, deps.Logger, deps.ChatModel, variant: deps.ChatEffort)
+            {
+                McpSecrets = TriageSecretMasking.McpSecrets(message.McpServers)
+            });
         _claudeRulesDirectory = deps.ClaudeRulesDirectory;
         _openCodeSteeringDirectory = deps.OpenCodeSteeringDirectory;
         _isChatMode = deps.IsChatMode;
