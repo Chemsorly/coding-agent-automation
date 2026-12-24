@@ -206,8 +206,7 @@ public sealed class PostDecompositionPlanStep : IPipelineStep
 
     private static int? CountSubIssueTableDataRows(string[] lines, int headerIndex)
     {
-        // Count data rows immediately after the separator line
-        // (skip blank lines or lines not starting/ending with '|')
+        // Count the data rows after the separator line, across blank lines. The first other line ends the table.
         var dataRowCount = 0;
         var separatorFound = false;
 
@@ -227,17 +226,16 @@ public sealed class PostDecompositionPlanStep : IPipelineStep
                 return null;
             }
 
-            // After separator: count non-empty pipe-delimited rows
-            // TODO: A blank line embedded inside the table body terminates the count early here,
-            // causing an undercount and suppressing the cap warning even when the plan exceeds the cap.
-            // The issue spec defines fail-open as "can't parse the table → no warning", but this
-            // silently miscounts a partially-parsable table instead of returning null. Consider
-            // skipping blank lines (continue) rather than breaking on the first non-pipe line,
-            // or returning null when a blank line is encountered inside the table body.
-            if (line.StartsWith('|') && line.EndsWith('|'))
-                dataRowCount++;
-            else
+            if (line.Length == 0)
+                continue;
+
+            if (IsMarkdownTableSeparator(line))
+                return dataRowCount - 1; // The last counted row was the header of the next table
+
+            if (!line.StartsWith('|') || !line.EndsWith('|'))
                 break; // Table ended
+
+            dataRowCount++;
         }
 
         return separatorFound ? dataRowCount : null;
