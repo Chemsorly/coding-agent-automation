@@ -41,7 +41,7 @@ public enum StatusTransitionOutcome
 ///   <item>Infrastructure-recovery guard for <c>Running</c> requests (issue #2459).</item>
 ///   <item>Terminal-idempotency pre-read guard for incoming terminal statuses (issue #2461).</item>
 ///   <item><see cref="WorkItemTransitionService.TransitionDetailedAsync"/> call with entity mutation.</item>
-///   <item>Lifecycle dispatch (<see cref="IRunLifecycleManager.FailRunAsync"/> /
+///   <item>Lifecycle dispatch (<see cref="IRunLifecycleManager.FailRunWithLabelAsync"/> /
 ///         <see cref="IRunLifecycleManager.CancelRunAsync"/>) gated on
 ///         <see cref="TransitionResult.Transitioned"/>.</item>
 ///   <item>Terminal-status telemetry emission (fire-and-forget, or awaited via test seam).</item>
@@ -86,8 +86,9 @@ public sealed partial class WorkItemStatusTransitionService
     /// </summary>
     /// <param name="id">Work item ID.</param>
     /// <param name="request">The incoming status request from the agent.</param>
-    /// <param name="ct">Request-scoped cancellation token. Telemetry is launched with
-    /// <see cref="CancellationToken.None"/> so it outlives the request.</param>
+    /// <param name="ct">Request-scoped cancellation token. It applies until the status is saved: the run's cleanup and
+    /// the telemetry after that get <see cref="CancellationToken.None"/>, so they finish when the caller disconnects.
+    /// A provider failure report gets this token throughout.</param>
     /// <param name="awaitTelemetry">
     /// When <c>true</c>, the telemetry task is awaited before returning. Used by integration
     /// tests that assert metric side-effects synchronously. Production callers never pass this.
@@ -174,7 +175,7 @@ public sealed partial class WorkItemStatusTransitionService
         // ── Lifecycle dispatch + telemetry (Transitioned only) ───────────────────────────
         if (transitionResult == TransitionResult.Transitioned)
         {
-            await DispatchTransitionedAsync(id, request, awaitTelemetry, ct);
+            await DispatchTransitionedAsync(id, request, awaitTelemetry);
             return StatusTransitionOutcome.Transitioned;
         }
 
@@ -265,17 +266,19 @@ public sealed partial class WorkItemStatusTransitionService
 
     /// <summary>
     /// Dispatches the run lifecycle event for a real (<see cref="TransitionResult.Transitioned"/>)
-    /// state change and launches the terminal-status telemetry.
+    /// state change and launches the terminal-status telemetry. Takes no cancellation token: the state change is
+    /// already saved, and a repeated report would not get here again.
     /// </summary>
     private async Task DispatchTransitionedAsync(
         Guid id,
         WorkItemStatusRequest request,
-        bool awaitTelemetry,
-        CancellationToken ct)
+        bool awaitTelemetry)
     {
         if (request.Status is WorkItemStatus.Failed or WorkItemStatus.Cancelled)
             ApplyReportToRun(id, request);
 
+        // The item is saved as ended: finish without the caller's token, or a caller that disconnects loses the run's
+        // history row, its final label and the deletion of its Job.
         if (request.Status == WorkItemStatus.Failed)
         {
             var failureReason = request.ErrorMessage ?? request.FailureReason ?? "Infrastructure failure";
@@ -292,17 +295,17 @@ public sealed partial class WorkItemStatusTransitionService
                 resolvedFinalLabel,
                 ParseFailureReason(request.FailureReason) ?? CodingAgent.Pipeline.Models.FailureReason.InfrastructureFailure,
                 SanitizePodLogTail(request.PodLogTail),
-                ct);
+                CancellationToken.None);
         }
         else if (request.Status == WorkItemStatus.Cancelled)
         {
-            await _runLifecycleManager.CancelRunAsync(new RunId(id.ToString()), ct: ct);
+            await _runLifecycleManager.CancelRunAsync(new RunId(id.ToString()), ct: CancellationToken.None);
         }
 
         if (request.Status is WorkItemStatus.Succeeded or WorkItemStatus.Failed or WorkItemStatus.Cancelled)
         {
             // CancellationToken.None is intentional: this task outlives the HTTP request
-            // lifetime. The request-scoped ct is cancelled when the response is sent,
+            // lifetime. The request's token is cancelled when the response is sent,
             // which would cause spurious OperationCanceledException inside the task.
             var emitTask = EmitTerminalStatusTelemetryAsync(id, request, _dbFactory, CancellationToken.None);
             if (awaitTelemetry)
