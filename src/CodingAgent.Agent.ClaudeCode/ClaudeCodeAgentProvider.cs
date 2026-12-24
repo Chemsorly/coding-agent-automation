@@ -155,6 +155,12 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
     /// <remarks>Passed to the CLI with <c>--mcp-config</c> when the file exists.</remarks>
     public string McpConfigPath => _settings.McpConfigPath!;
 
+    /// <summary>
+    /// The credentials of the MCP servers in the config (<see cref="TriageSecretMasking.McpSecrets"/>). The logged error
+    /// text of a failed MCP call is masked with them and with the request's environment secrets.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> McpSecrets { get; init; } = new Dictionary<string, string>();
+
     /// <inheritdoc />
     public bool SupportsParallelExecution => true;
 
@@ -249,11 +255,8 @@ public sealed class ClaudeCodeAgentProvider : IAgentProvider, IReportsRateLimits
             var slash = key.IndexOf('/');
             var server = slash >= 0 ? key[..slash] : key;
             var tool = slash >= 0 ? key[(slash + 1)..] : string.Empty;
-            // TODO: masking only covers values present in request.EnvironmentVariables; bearer tokens
-            // or other secrets obtained at runtime by the MCP server are logged unredacted. A more
-            // comprehensive redaction strategy (e.g. regex-based token scrubbing) would require
-            // changes to McpCallLog.Failed and SecretMasker.
-            McpCallLog.Failed(_logger, server, tool, category, error, request.EnvironmentVariables);
+            McpCallLog.Failed(_logger, server, tool, category, error,
+                TriageSecretMasking.RunSecrets(McpSecrets, request.EnvironmentVariables));
         }
         foreach (var (name, status) in state.UnavailableMcpServers)
             McpCallLog.Unavailable(_logger, name, status);
