@@ -5,8 +5,10 @@ using System.Text;
 using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Api.IntegrationTests.Security;
+using CodingAgent.Api.Ui;
 using CodingAgent.Contracts.Auth;
 using CodingAgent.Contracts.Ui;
+using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline;
@@ -14,6 +16,8 @@ using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using CodingAgent.Web.TestUtilities;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Xunit;
@@ -209,6 +213,22 @@ public sealed class AgentRoutingSettingsEndpointTests : IClassFixture<AgentRouti
     }
 
     [Fact]
+    public async Task PutRouting_EmptiesTheStoredJobTemplateOfQueuedWork()
+    {
+        var dbFactory = _factory.Services.GetRequiredService<IDbContextFactory<PipelineDbContext>>();
+        // Seeds a routing table of its own, so it runs before SeedAsync.
+        var item = await WorkItemTestData.SeedRoutedPendingAsync(
+            dbFactory, e => e.AgentSelector = AgentRoutingSettingsFactory.KiroTemplate, ct: Ct);
+        await SeedAsync();
+
+        (await Admin.PutAsJsonAsync(RoutingUrl, AgentRoutingTestData.Routing(ClaudeProfileId, "claude-opus-5-5"), Json))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await using var db = await dbFactory.CreateDbContextAsync(Ct);
+        (await db.WorkItems.AsNoTracking().SingleAsync(w => w.Id == item.Id)).AgentSelector.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task PutRouting_RefusesEveryInvalidRow_WithOneLinePerRow_AndStoresNothing()
     {
         await SeedAsync();
@@ -297,6 +317,102 @@ public sealed class AgentRoutingSettingsEndpointTests : IClassFixture<AgentRouti
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await ReasonAsync(response)).Should().Be(reason);
         (await Profiles.LoadAgentProfilesAsync(Ct)).Should().NotContain(p => p.Id == id);
+    }
+
+    [Fact]
+    public async Task ProfileSave_WithTwoMcpServersOfTheSameName_IsRefused()
+    {
+        await SeedAsync();
+        var id = NewProfileId();
+        var profile = AgentRoutingTestData.Profile(id, AgentRoutingSettingsFactory.KiroTemplate, $"Kiro {id[..8]}", mcpServers:
+        [
+            new McpServerConfig { Name = "context7", Command = "uvx" },
+            new McpServerConfig { Name = "Context7", Command = "npx" },
+        ]);
+
+        var response = await Admin.PutAsJsonAsync(ProfilesUrl, profile, Json);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ReasonAsync(response)).Should().Be("Two MCP servers are named 'context7'. Give each server its own name.");
+        (await Profiles.LoadAgentProfilesAsync(Ct)).Should().NotContain(p => p.Id == id);
+    }
+
+    [Fact]
+    public async Task ProfileSave_WithoutJobTemplatesInTheHelmValues_StillRefusesTwoMcpServersOfTheSameName()
+    {
+        var profile = AgentRoutingTestData.Profile(NewProfileId(), AgentRoutingSettingsFactory.KiroTemplate, "No job templates", mcpServers:
+        [
+            new McpServerConfig { Name = "context7", Command = "uvx" },
+            new McpServerConfig { Name = "context7", Command = "npx" },
+        ]);
+
+        var result = await ConfigEndpoints.SaveAgentProfile(profile, Profiles, JobTemplateStore.CreateEmpty(), Routing, Projects, Ct);
+
+        result.Should().BeOfType<BadRequest<string>>()
+            .Which.Value.Should().Be("Two MCP servers are named 'context7'. Give each server its own name.");
+    }
+
+    [Fact]
+    public async Task ProfileSave_AfterRemovingOneOfTwoStoredServersWithTheSameName_AsksForItsSecretsAgain()
+    {
+        await SeedAsync();
+        var id = NewProfileId();
+        AgentProfile WithServers(params string[] tokens) => AgentRoutingTestData.Profile(
+            id, AgentRoutingSettingsFactory.KiroTemplate, $"Kiro {id[..8]}", mcpServers:
+            [.. tokens.Select(token => new McpServerConfig { Name = "context7", Command = "uvx", Env = new Dictionary<string, string> { ["TOKEN"] = token } })]);
+        await Profiles.SaveAgentProfileAsync(WithServers("first", "second"), Ct);
+
+        var masked = await Admin.PutAsJsonAsync(ProfilesUrl, WithServers(UiSecretMask.Mask), Json);
+
+        masked.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ReasonAsync(masked)).Should().Be("Two stored MCP servers are named 'context7': enter the env values and headers of this server again.");
+
+        var entered = await Admin.PutAsJsonAsync(ProfilesUrl, WithServers("second"), Json);
+
+        entered.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Profiles.LoadAgentProfilesAsync(Ct)).Single(p => p.Id == id).McpServers.Should().ContainSingle()
+            .Which.Env["TOKEN"].Should().Be("second");
+    }
+
+    [Fact]
+    public async Task ProfileSave_WithMaskedHeadersOfTwoStoredServersNamedAlike_RefusesOnlyThose()
+    {
+        await SeedAsync();
+        var id = NewProfileId();
+        static McpServerConfig Http(string name, string key) => new()
+        {
+            Name = name,
+            Type = "http",
+            Url = "https://mcp.example.test",
+            Headers = new Dictionary<string, string> { ["Authorization"] = key },
+        };
+        AgentProfile WithServers(params McpServerConfig[] servers) => AgentRoutingTestData.Profile(
+            id, AgentRoutingSettingsFactory.KiroTemplate, $"Kiro {id[..8]}", mcpServers: servers);
+        await Profiles.SaveAgentProfileAsync(
+            WithServers(Http("other", "kept"), Http("context7", "first"), Http("Context7", "second")), Ct);
+
+        var masked = await Admin.PutAsJsonAsync(
+            ProfilesUrl, WithServers(Http("other", UiSecretMask.Mask), Http("context7", UiSecretMask.Mask)), Json);
+
+        masked.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ReasonAsync(masked)).Should().Be("Two stored MCP servers are named 'context7': enter the env values and headers of this server again.");
+
+        // One entered value beside a masked one is not enough: the masked one would still be a guess.
+        var mixed = await Admin.PutAsJsonAsync(
+            ProfilesUrl,
+            WithServers(Http("context7", UiSecretMask.Mask) with { Env = new Dictionary<string, string> { ["TOKEN"] = "entered" } }),
+            Json);
+
+        mixed.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ReasonAsync(mixed)).Should().Be("Two stored MCP servers are named 'context7': enter the env values and headers of this server again.");
+
+        var entered = await Admin.PutAsJsonAsync(
+            ProfilesUrl, WithServers(Http("other", UiSecretMask.Mask), Http("context7", "entered")), Json);
+
+        entered.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Profiles.LoadAgentProfilesAsync(Ct)).Single(p => p.Id == id).McpServers
+            .Select(s => (s.Name, s.Headers["Authorization"]))
+            .Should().Equal(("other", "kept"), ("context7", "entered"));
     }
 
     [Fact]

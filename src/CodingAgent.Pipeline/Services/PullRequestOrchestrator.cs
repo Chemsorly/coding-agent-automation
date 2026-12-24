@@ -45,7 +45,7 @@ public sealed class PullRequestOrchestrator
         ArgumentNullException.ThrowIfNull(config);
 
         var effectiveIssueRef = request.IssueReference ?? $"#{run.IssueIdentifier}";
-        var closeRef = repoProvider.FormatCloseReference(run.IssueIdentifier);
+        var closeRef = repoProvider.FormatCloseReference(run.IssueIdentifier, run.IssueUrl);
 
         // Commit and push
         var commitSuccess = await CommitAndPushAsync(run, effectiveIssueRef, repoProvider, config,
@@ -284,7 +284,7 @@ public sealed class PullRequestOrchestrator
         ArgumentNullException.ThrowIfNull(config);
 
         var effectiveIssueRef = request.IssueReference ?? $"#{run.IssueIdentifier}";
-        var closeRef = repoProvider.FormatCloseReference(run.IssueIdentifier);
+        var closeRef = repoProvider.FormatCloseReference(run.IssueIdentifier, run.IssueUrl);
 
         if (string.IsNullOrEmpty(run.PullRequestNumber))
         {
@@ -347,7 +347,7 @@ public sealed class PullRequestOrchestrator
             CostText = run.ReportedCostText(),
             CloseReference = closeRef,
             ComplianceReport = run.AcceptanceCriteriaReport,
-            QualityGateFixAttempts = run.RetryCount,
+            QualityGateFixAttempts = run.RetryCount - run.ReviewedFixAttempts,
         });
     }
 

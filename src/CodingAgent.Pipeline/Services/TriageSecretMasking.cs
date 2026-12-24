@@ -19,21 +19,23 @@ public static partial class TriageSecretMasking
     public static IReadOnlyDictionary<string, string> McpSecrets(IEnumerable<McpServerConfig>? servers)
     {
         var secrets = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var server in servers ?? [])
+        // The index keeps the values of two servers with the same name apart.
+        foreach (var (index, server) in (servers ?? []).Index())
         {
+            var prefix = $"mcp:{index}:{server.Name}";
             foreach (var (name, value) in server.Headers)
             {
                 if (string.IsNullOrWhiteSpace(value))
                     continue;
-                secrets[$"mcp:{server.Name}:header:{name}"] = value;
+                secrets[$"{prefix}:header:{name}"] = value;
                 var scheme = AuthSchemeRegex().Match(value);
                 if (scheme.Success)
-                    secrets[$"mcp:{server.Name}:header:{name}:token"] = scheme.Groups[1].Value;
+                    secrets[$"{prefix}:header:{name}:token"] = scheme.Groups[1].Value;
             }
             foreach (var (name, value) in server.Env)
             {
                 if (!string.IsNullOrWhiteSpace(value) && SecretNameRegex().IsMatch(name))
-                    secrets[$"mcp:{server.Name}:env:{name}"] = value;
+                    secrets[$"{prefix}:env:{name}"] = value;
             }
         }
         return secrets;

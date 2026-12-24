@@ -85,17 +85,16 @@ public sealed class StaleBranchCleaner : IStaleBranchCleaner
         KeyValuePair<string, object?> repoTag,
         CancellationToken ct)
     {
-        // Safety guard: if the PR input was truncated (capped by ClosedLoopMaxPagesToFetch),
-        // skip this cleanup cycle entirely. A truncated input cannot reliably protect all
-        // branches — PRs beyond the pagination cap would be absent, and their branches could
-        // be incorrectly deleted. Operators who need branch cleanup to run must raise
+        // Safety guard: if the PR input is incomplete (capped by ClosedLoopMaxPagesToFetch, or the
+        // poll failed), skip this cleanup cycle entirely. An incomplete input cannot reliably protect
+        // all branches — the missing PRs' branches could be incorrectly deleted. Operators who need branch cleanup to run must raise
         // ClosedLoopMaxPagesToFetch so that the full set of open PRs is fetched each cycle.
         if (wasInputTruncated)
         {
             _logger.Warning(
-                "StaleBranchCleaner: agentDonePrs input was truncated (ClosedLoopMaxPagesToFetch cap reached); " +
-                "skipping branch cleanup this cycle to avoid deleting branches whose PRs are beyond the pagination limit. " +
-                "Raise ClosedLoopMaxPagesToFetch to enable cleanup in repos with many open agent PRs.");
+                "StaleBranchCleaner: the list of open PRs is incomplete (the poll failed or reached ClosedLoopMaxPagesToFetch); " +
+                "skipping branch cleanup this cycle to avoid deleting branches of open PRs. " +
+                "If this repeats without poll errors, raise ClosedLoopMaxPagesToFetch.");
             return;
         }
 

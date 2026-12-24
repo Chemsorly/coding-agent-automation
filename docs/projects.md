@@ -85,7 +85,7 @@ Besides overrides, a project holds settings of its own:
 
 | Setting | Type | Description |
 |---------|------|-------------|
-| `Secrets` | Dictionary? | Project-level secrets injected as environment variables for every run. Merged with repo-level secrets at dispatch time (repo wins on key collision). Keys must match POSIX env var pattern. |
+| `Secrets` | Dictionary? | Project-level secrets injected as environment variables for every run. Merged with repo-level secrets at dispatch time (repo wins on key collision). Keys must match POSIX env var pattern (letters, digits and underscores, starting with a letter or underscore); a save or config import with another name is refused. |
 | `SteeringContent` | string? | Markdown steering content written to agent workspace before each run. Provides persistent behavioral instructions (code style, tool preferences, constraints). |
 
 ### MCP Servers
@@ -282,7 +282,7 @@ See [Epic Decomposition — Epic Scope](epic-decomposition.md#epic-scope-repo-ep
 
 ### Triage
 
-A [triage](triage.md) always has the project's scope: the run clones every enabled repository of the project (the executor's with write access, the others read-only), gets the project's MCP servers and steering, and downloads the open issues of every enabled tracker. Its issue drafts may target any enabled repository of the project; people create them in the app, in the tracker of the chosen repository's template. A project with an epic tracker can collect bug reports there with `agent:triage`.
+A [triage](triage.md) always has the project's scope: the run clones every enabled repository of the project (the executor's with write access, the others read-only), gets the project's MCP servers and steering, and downloads the open and recently closed issues of every enabled tracker. Its issue drafts may target any enabled repository of the project; people create them in the app, in the tracker of the chosen repository's template. A project with an epic tracker can collect bug reports there with `agent:triage`.
 
 ## UI Management
 
@@ -327,7 +327,7 @@ Each pipeline job template has its own repository page at `/pipelines/{templateI
 
 **Behaviour card** — how the pipeline works on the repository. Editable by `admin` on the template's project (or a global admin). Contains:
 - Template name (must be unique within its project)
-- Workflow switches: Implementation, PR Review, Decomposition, Housekeeping
+- Workflow switches: Implementation, PR Review, Decomposition, Housekeeping, and Triage (only a global admin can change it; a project admin sees its state)
 - Housekeeping concurrency limit and stale-branch cleanup (shown only when Housekeeping is on)
 - Steering instructions, setup steps, secrets (write-only — stored values are never displayed), and commit blacklist
 

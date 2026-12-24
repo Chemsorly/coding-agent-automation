@@ -22,11 +22,15 @@ public sealed class RequiresDockerFactAttribute : FactAttribute
     }
 
     /// <summary>
-    /// Probes the Docker Unix socket to determine whether Docker is available.
+    /// Probes the Docker Unix socket, or on Windows Docker Desktop's named pipe, to determine whether Docker is available.
     /// Returns null when Docker is reachable; returns a skip reason when it is not.
     /// </summary>
     private static string? ComputeSkipReason()
     {
+        const string Unavailable = "Docker is unavailable — IAM tests require Docker (CI job: iam-tests).";
+        if (OperatingSystem.IsWindows())
+            return File.Exists(@"\\.\pipe\docker_engine") ? null : Unavailable;
+
         const string SocketPath = "/var/run/docker.sock";
         try
         {
@@ -36,7 +40,7 @@ public sealed class RequiresDockerFactAttribute : FactAttribute
         }
         catch
         {
-            return "Docker is unavailable — IAM tests require Docker (CI job: iam-tests).";
+            return Unavailable;
         }
     }
 }

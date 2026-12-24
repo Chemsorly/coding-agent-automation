@@ -1,7 +1,7 @@
 @using CodingAgent.Pipeline.CodeReview.Models
 @using CodingAgent.Pipeline.Models
 @using CodingAgent.Contracts.Notifications
-@using System.Text.RegularExpressions
+@using CodingAgent.Web.Services
 @implements IAsyncDisposable
 @inject IUiProviderClient ProviderConfigs
 @inject IUiConfigClient UiConfig
@@ -133,12 +133,10 @@
     private readonly CancellationTokenSource _cts = new();
 
     // Secrets management
-    private List<SecretEntry> _secrets = new();
-    private HashSet<int> _revealedSecrets = new();
-    private static readonly Regex SecretKeyPattern = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled, matchTimeout: TimeSpan.FromSeconds(1));
+    private List<SecretRowsEditor.SecretEntry> _secrets = new();
 
     // MCP Servers management
-    private List<McpServerFormModel> _mcpServers = new();
+    private List<McpServerConfig> _mcpServers = new();
     private bool _showMcpForm;
     private int _editingMcpIndex = -1;
     private McpServerFormModel _mcpForm = new();
@@ -231,8 +229,7 @@
         _epicIssueProviderId = _project.EpicIssueProviderId;
 
         // Populate secrets
-        _secrets = _project.Secrets?.Select(kv => new SecretEntry { Key = kv.Key, Value = kv.Value }).ToList() ?? new();
-        _revealedSecrets.Clear();
+        _secrets = _project.Secrets?.Select(kv => new SecretRowsEditor.SecretEntry { Key = kv.Key, Value = kv.Value }).ToList() ?? new();
 
         // Populate settings overrides
         _draft = _project;
@@ -246,17 +243,7 @@
             : PipelineConfigurationDefaults.DefaultProjectReviewPrompt;
 
         // Populate MCP Servers
-        _mcpServers = _project.McpServers?.Select(s => new McpServerFormModel
-        {
-            Name = s.Name,
-            Type = s.Type ?? "stdio",
-            Command = s.Command ?? "",
-            Args = string.Join(" ", s.Args),
-            Url = s.Url ?? "",
-            EnvVars = string.Join("\n", s.Env?.Select(kv => $"{kv.Key}={kv.Value}") ?? []),
-            Headers = string.Join("\n", s.Headers?.Select(kv => $"{kv.Key}={kv.Value}") ?? []),
-            Enabled = !s.Disabled
-        }).ToList() ?? new();
+        _mcpServers = _project.McpServers?.ToList() ?? new();
         _showMcpForm = false;
         _editingMcpIndex = -1;
         _mcpForm = new();
@@ -441,39 +428,11 @@
     private RenderFragment RenderSecretsEditableBody() => __builder =>
     {
         <div class="secrets-section-body">
-            @for (var i = 0; i < _secrets.Count; i++)
-            {
-                @RenderSecretRow(i)
-            }
-            <button type="button" class="btn-add-inline" @onclick="AddSecret">+ Add Secret</button>
+            <SecretRowsEditor Rows="_secrets" />
         </div>
         <div class="pipeline-form-actions">
             <button class="btn-save" @onclick="SaveSecretsAsync">Save Secrets</button>
         </div>
-    };
-
-    private RenderFragment RenderSecretRow(int index) => __builder =>
-    {
-        var secret = _secrets[index];
-        var isRevealed = _revealedSecrets.Contains(index);
-        <div class="secret-row">
-            <input type="text"
-                   class="secret-key-input"
-                   value="@secret.Key"
-                   @onchange="e => UpdateSecretKey(index, e.Value?.ToString() ?? string.Empty)"
-                   placeholder="ENV_VAR_NAME" />
-            <input type="@(isRevealed ? "text" : "password")"
-                   class="secret-value-input"
-                   value="@secret.Value"
-                   @onchange="e => UpdateSecretValue(index, e.Value?.ToString() ?? string.Empty)"
-                   placeholder="secret value" />
-            <button type="button" class="btn-icon" title="@(isRevealed ? "Hide" : "Reveal")" @onclick="() => ToggleSecretVisibility(index)">@(isRevealed ? "🙈" : "👁")</button>
-            <button type="button" class="btn-icon btn-icon-danger" title="Remove" @onclick="() => RemoveSecret(index)">🗑</button>
-        </div>
-        @if (!string.IsNullOrEmpty(secret.ValidationError))
-        {
-            <div class="secret-validation-error">@secret.ValidationError</div>
-        }
     };
 
     private RenderFragment RenderSecretsReadOnlyBody() => __builder =>
@@ -1104,82 +1063,13 @@
 
     // --- Secrets management ---
 
-    private void AddSecret()
-    {
-        _secrets.Add(new SecretEntry());
-    }
-
-    private void RemoveSecret(int index)
-    {
-        if (index >= 0 && index < _secrets.Count)
-        {
-            _secrets.RemoveAt(index);
-            var newRevealed = new HashSet<int>();
-            foreach (var i in _revealedSecrets)
-            {
-                if (i < index) newRevealed.Add(i);
-                else if (i > index) newRevealed.Add(i - 1);
-            }
-            _revealedSecrets = newRevealed;
-        }
-    }
-
-    private void UpdateSecretKey(int index, string value)
-    {
-        if (index >= 0 && index < _secrets.Count)
-        {
-            _secrets[index].Key = value;
-            _secrets[index].ValidationError = null;
-        }
-    }
-
-    private void UpdateSecretValue(int index, string value)
-    {
-        if (index >= 0 && index < _secrets.Count)
-        {
-            _secrets[index].Value = value;
-        }
-    }
-
-    private void ToggleSecretVisibility(int index)
-    {
-        if (!_revealedSecrets.Remove(index))
-            _revealedSecrets.Add(index);
-    }
-
+    /// <summary>Checks the secret rows before a save. Unlike on the add-template form, a row without a key is an error.</summary>
     private bool ValidateSecrets()
     {
-        if (_secrets.Count == 0) return true;
-
-        var isValid = true;
-        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var secret in _secrets)
-        {
-            secret.ValidationError = null;
-
-            if (string.IsNullOrWhiteSpace(secret.Key))
-            {
-                secret.ValidationError = "Key is required.";
-                isValid = false;
-                continue;
-            }
-
-            if (!SecretKeyPattern.IsMatch(secret.Key))
-            {
-                secret.ValidationError = "Key must match POSIX env var pattern (letters, digits, underscores; cannot start with digit).";
-                isValid = false;
-                continue;
-            }
-
-            if (!seenKeys.Add(secret.Key))
-            {
-                secret.ValidationError = "Duplicate key.";
-                isValid = false;
-            }
-        }
-
-        return isValid;
+        SecretRowsEditor.MarkKeyErrors(_secrets);
+        foreach (var secret in _secrets.Where(s => string.IsNullOrWhiteSpace(s.Key)))
+            secret.ValidationError = "Key is required.";
+        return _secrets.All(s => s.ValidationError is null);
     }
 
     private Dictionary<string, string>? BuildSecretsDictionary()
@@ -1203,13 +1093,6 @@
     private void OverrideBlacklistedPaths()
     {
         _blacklistedPathsText = string.Join(",", _globalConfig.BlacklistedPaths);
-    }
-
-    private sealed class SecretEntry
-    {
-        public string Key { get; set; } = "";
-        public string Value { get; set; } = "";
-        public string? ValidationError { get; set; }
     }
 
     // ── MCP Servers tab ───────────────────────────────────────────────────────
@@ -1261,8 +1144,8 @@
                             <tr>
                                 <td class="monitoring-mono">@server.Name</td>
                                 <td>@server.Type</td>
-                                <td class="monitoring-mono">@(server.Type == "http" ? server.Url : $"{server.Command} {server.Args}".Trim())</td>
-                                <td>@(server.Enabled ? "✓" : "✗")</td>
+                                <td class="monitoring-mono">@McpServerForms.Target(server)</td>
+                                <td>@(server.Disabled ? "✗" : "✓")</td>
                                 <td>
                                     <button class="btn-edit" @onclick="() => EditMcpServer(idx)">Edit</button>
                                     <button class="btn-delete" @onclick="() => RemoveMcpServer(idx)">Remove</button>
@@ -1294,9 +1177,10 @@
                     <select @bind="_mcpForm.Type">
                         <option value="stdio">stdio (command-based)</option>
                         <option value="http">HTTP (URL-based)</option>
+                        <option value="sse">SSE (URL-based)</option>
                     </select>
                 </div>
-                @if (_mcpForm.Type == "http")
+                @if (McpServerForms.IsUrlBased(_mcpForm.Type))
                 {
                     <div class="form-group">
                         <label>URL *</label>
@@ -1314,12 +1198,12 @@
                         <input type="text" @bind="_mcpForm.Command" placeholder="e.g. uvx" />
                     </div>
                     <div class="form-group">
-                        <label>Arguments <span class="form-hint">(space-separated)</span></label>
-                        <input type="text" @bind="_mcpForm.Args" placeholder="e.g. context7-mcp@latest" />
+                        <label>Arguments <span class="form-hint">(one per line; spaces stay part of the argument)</span></label>
+                        <textarea rows="3" data-testid="mcp-args" @bind="_mcpForm.Args" @bind:event="oninput" placeholder="@McpServerForms.ArgsPlaceholder"></textarea>
                     </div>
                     <div class="form-group">
                         <label>Environment Variables <span class="form-hint">(one per line, KEY=VALUE)</span></label>
-                        <textarea rows="3" @bind="_mcpForm.EnvVars" @bind:event="oninput" placeholder="FASTMCP_LOG_LEVEL=ERROR"></textarea>
+                        <textarea rows="3" data-testid="mcp-env" @bind="_mcpForm.EnvVars" @bind:event="oninput" placeholder="FASTMCP_LOG_LEVEL=ERROR"></textarea>
                     </div>
                 }
                 <div class="form-group form-checkbox">
@@ -1352,52 +1236,35 @@
     private void EditMcpServer(int index)
     {
         _editingMcpIndex = index;
-        var server = _mcpServers[index];
-        _mcpForm = new McpServerFormModel
-        {
-            Name = server.Name,
-            Type = server.Type,
-            Command = server.Command,
-            Args = server.Args,
-            Url = server.Url,
-            EnvVars = server.EnvVars,
-            Headers = server.Headers,
-            Enabled = server.Enabled
-        };
+        _mcpForm = McpServerForms.ToForm(_mcpServers[index]);
         _showMcpForm = true;
     }
 
     private void RemoveMcpServer(int index)
     {
         _mcpServers.RemoveAt(index);
+
+        // The open form belongs to a position: follow its server, or close the form with it.
+        if (index == _editingMcpIndex)
+        {
+            _showMcpForm = false;
+            _editingMcpIndex = -1;
+        }
+        else if (index < _editingMcpIndex)
+        {
+            _editingMcpIndex--;
+        }
     }
 
     private void SaveMcpServer()
     {
-        if (string.IsNullOrWhiteSpace(_mcpForm.Name))
+        if (!McpServerForms.IsComplete(_mcpForm))
             return;
-
-        if (_mcpForm.Type == "http" && string.IsNullOrWhiteSpace(_mcpForm.Url))
-            return;
-        if (_mcpForm.Type != "http" && string.IsNullOrWhiteSpace(_mcpForm.Command))
-            return;
-
-        var entry = new McpServerFormModel
-        {
-            Name = _mcpForm.Name.Trim(),
-            Type = _mcpForm.Type,
-            Command = _mcpForm.Command?.Trim() ?? "",
-            Args = _mcpForm.Args?.Trim() ?? "",
-            Url = _mcpForm.Url?.Trim() ?? "",
-            EnvVars = _mcpForm.EnvVars?.Trim() ?? "",
-            Headers = _mcpForm.Headers?.Trim() ?? "",
-            Enabled = _mcpForm.Enabled
-        };
 
         if (_editingMcpIndex >= 0)
-            _mcpServers[_editingMcpIndex] = entry;
+            _mcpServers[_editingMcpIndex] = McpServerForms.ToConfig(_mcpForm, _mcpServers[_editingMcpIndex]);
         else
-            _mcpServers.Add(entry);
+            _mcpServers.Add(McpServerForms.ToConfig(_mcpForm, original: null));
 
         _showMcpForm = false;
         _editingMcpIndex = -1;
@@ -1409,7 +1276,7 @@
         {
             await Guard.DemandAsync(AccessRole.Admin, ProjectId, "SaveMcpServers");
 
-            var servers = _mcpServers.Select(ToMcpServerConfig).ToList();
+            var servers = _mcpServers.ToList();
 
             var toSave = _project with { McpServers = servers.Count > 0 ? servers : null };
 
@@ -1478,26 +1345,6 @@
         }
     }
 
-    private static McpServerConfig ToMcpServerConfig(McpServerFormModel s)
-    {
-        string? command;
-        if (s.Type == "http") command = null;
-        else if (string.IsNullOrWhiteSpace(s.Command)) command = null;
-        else command = s.Command.Trim();
-        return new McpServerConfig
-        {
-            Name = s.Name.Trim(),
-            Type = s.Type,
-            Command = command,
-            Args = string.IsNullOrWhiteSpace(s.Args) ? [] : s.Args.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToList(),
-            Url = s.Type == "http" ? s.Url.Trim() : null,  // NOTE [WARNING]: s.Url could be null if a future McpServerFormModel is constructed without enforcing the "" default; consider s.Url?.Trim() ?? "" for defensive safety.
-            Env = ParseMcpEnvVars(s.EnvVars),
-            Headers = s.Type == "http" ? ParseMcpEnvVars(s.Headers) : new Dictionary<string, string>(),
-            Disabled = !s.Enabled,
-            AutoApprove = []
-        };
-    }
-
     /// <summary>
     /// Re-applies the stored operator-only fields for a project admin (not a global admin).
     /// Returns null when the project no longer exists.
@@ -1515,30 +1362,5 @@
             BrainReadOnly = stored.BrainReadOnly,
             BrainConsolidationReviewEnabled = stored.BrainConsolidationReviewEnabled,
         };
-    }
-
-    private static IReadOnlyDictionary<string, string> ParseMcpEnvVars(string? input)
-    {
-        if (string.IsNullOrWhiteSpace(input)) return new Dictionary<string, string>();
-        var dict = new Dictionary<string, string>();
-        foreach (var line in input.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            var eqIdx = line.IndexOf('=');
-            if (eqIdx > 0)
-                dict[line[..eqIdx].Trim()] = line[(eqIdx + 1)..].Trim();
-        }
-        return dict;
-    }
-
-    private sealed class McpServerFormModel
-    {
-        public string Name { get; set; } = "";
-        public string Type { get; set; } = "stdio";
-        public string Command { get; set; } = "";
-        public string Args { get; set; } = "";
-        public string Url { get; set; } = "";
-        public string EnvVars { get; set; } = "";
-        public string Headers { get; set; } = "";
-        public bool Enabled { get; set; } = true;
     }
 }

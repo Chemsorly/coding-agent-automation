@@ -137,4 +137,5 @@ GET /healthz -> Anonymous
 * /hubs/agent/negotiate (hub) -> Service: AgentApiKey
 * /hubs/ui (hub) -> Ui: Ui.Hub
 * /hubs/ui/negotiate (hub) -> Ui: Ui.Hub
+POST /mcp/ -> Ui: Ui.Mcp
 GET /readyz -> Anonymous

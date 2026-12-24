@@ -13,6 +13,7 @@ public class CockpitCssClassRuleTests
     [InlineData("cockpit-link-btn")]
     [InlineData("notification-template-row")]
     [InlineData("notification-preview")]
+    [InlineData("capacity-total-row")]
     public void Stylesheets_DefineARuleForTheClass(string className)
     {
         var (fileName, selector, declarations) = className switch
@@ -25,6 +26,7 @@ public class CockpitCssClassRuleTests
             "cockpit-link-btn" => ("cockpit.css", ".cockpit-link-btn", "background: none; border: 0; padding: 0; font: inherit; color: var(--accent); cursor: pointer"),
             "notification-template-row" => ("app.css", ".notification-template-row", "display: flex; flex-direction: column; border-top: 1px solid var(--border)"),
             "notification-preview" => ("app.css", ".notification-preview", "white-space: pre-wrap; font-family: inherit"),
+            "capacity-total-row" => ("cockpit.css", ".cockpit .capacity-table tr.capacity-total-row td", "background: var(--surface-alt); border-bottom: 2px solid var(--ctl-border); font-weight: 600"),
             _ => throw new ArgumentOutOfRangeException(nameof(className)),
         };
 
@@ -39,6 +41,22 @@ public class CockpitCssClassRuleTests
             Assert.True(body.Contains(normalized, StringComparison.Ordinal),
                 $"{selector} lacks '{declaration}'.");
         }
+    }
+
+    [Fact]
+    public void MonitoringStep_HasANeutralDefault_ThatTheRulesPerStepOverride()
+    {
+        var css = Regex.Replace(File.ReadAllText(FindCss("app.css")), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+        var rule = Regex.Match(css, @"(?m)^\.monitoring-step\s*\{(?<body>[^}]*)\}");
+        Assert.True(rule.Success, "app.css has no top-level .monitoring-step rule.");
+
+        var body = rule.Groups["body"].Value;
+        Assert.Contains("background: var(--surface-alt);", body, StringComparison.Ordinal);
+        Assert.Contains("color: var(--text-muted);", body, StringComparison.Ordinal);
+
+        // Both have the same specificity: a rule per step keeps its colours only because it comes later.
+        var firstStepRule = css.IndexOf(".monitoring-step-", StringComparison.Ordinal);
+        Assert.True(firstStepRule > rule.Index, "The .monitoring-step rule must come before the rules per step.");
     }
 
     private static string FindCss(string fileName)

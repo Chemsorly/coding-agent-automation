@@ -18,6 +18,12 @@ namespace CodingAgent.Web.UnitTests.Hubs;
 /// </summary>
 public sealed class HubIssueOperationsTests
 {
+    private static PullRequestSummary OpenPullRequest(int number, string description) => new()
+    {
+        Number = number, Identifier = number.ToString(), Title = "T", Description = description, Labels = [],
+        BranchName = "feature/x", TargetBranch = "main", Url = "https://example.com/pull", IsDraft = false
+    };
+
     private readonly Mock<IAgentHubFacade> _facade = new();
     private readonly Mock<ILabelService> _labelService = new();
     private readonly Mock<ILogger> _logger = new();
@@ -608,8 +614,8 @@ public sealed class HubIssueOperationsTests
 
         var mockRepoProvider = new Mock<IRepositoryProvider>();
         // Remote body already has the section
-        mockRepoProvider.Setup(r => r.GetPullRequestBodyAsync(55, It.IsAny<CancellationToken>()))
-            .ReturnsAsync("remote body\n\n## Agent Feedback\nAlready appended.");
+        mockRepoProvider.Setup(r => r.GetOpenPullRequestAsync(55, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OpenPullRequest(55, "remote body\n\n## Agent Feedback\nAlready appended."));
         mockRepoProvider.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
         _facade.Setup(f => f.CreateRepositoryProvider(repoConfig)).Returns(mockRepoProvider.Object);
 
@@ -648,8 +654,8 @@ public sealed class HubIssueOperationsTests
         _facade.Setup(f => f.GetProviderConfigByIdAsync("repo-cfg-1", ProviderKind.Repository, It.IsAny<CancellationToken>()))
             .ReturnsAsync(repoConfig);
         var mockRepoProvider = new Mock<IRepositoryProvider>();
-        mockRepoProvider.Setup(r => r.GetPullRequestBodyAsync(77, It.IsAny<CancellationToken>()))
-            .ReturnsAsync("PR body");
+        mockRepoProvider.Setup(r => r.GetOpenPullRequestAsync(77, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OpenPullRequest(77, "PR body"));
         mockRepoProvider.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
         _facade.Setup(f => f.CreateRepositoryProvider(repoConfig)).Returns(mockRepoProvider.Object);
 
@@ -695,8 +701,8 @@ public sealed class HubIssueOperationsTests
         _facade.Setup(f => f.GetProviderConfigByIdAsync("repo-cfg-1", ProviderKind.Repository, It.IsAny<CancellationToken>()))
             .ReturnsAsync(repoConfig);
         var mockRepoProvider = new Mock<IRepositoryProvider>();
-        mockRepoProvider.Setup(r => r.GetPullRequestBodyAsync(55, It.IsAny<CancellationToken>()))
-            .ReturnsAsync("Existing PR body");
+        mockRepoProvider.Setup(r => r.GetOpenPullRequestAsync(55, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OpenPullRequest(55, "Existing PR body"));
         mockRepoProvider.Setup(r => r.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
         mockRepoProvider.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
@@ -753,7 +759,7 @@ public sealed class HubIssueOperationsTests
         _facade.Setup(f => f.GetProviderConfigByIdAsync("repo-cfg-1", ProviderKind.Repository, It.IsAny<CancellationToken>()))
             .ReturnsAsync(repoConfig);
         var mockRepoProvider = new Mock<IRepositoryProvider>();
-        mockRepoProvider.Setup(r => r.GetPullRequestBodyAsync(88, It.IsAny<CancellationToken>()))
+        mockRepoProvider.Setup(r => r.GetOpenPullRequestAsync(88, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("GitHub API unavailable"));
         mockRepoProvider.Setup(r => r.DisposeAsync()).Returns(ValueTask.CompletedTask);
         _facade.Setup(f => f.CreateRepositoryProvider(repoConfig)).Returns(mockRepoProvider.Object);

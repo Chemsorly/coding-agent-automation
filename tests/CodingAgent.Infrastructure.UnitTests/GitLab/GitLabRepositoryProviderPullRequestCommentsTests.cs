@@ -169,4 +169,43 @@ public class GitLabRepositoryProviderPullRequestCommentsTests
         // No discussions added — result should be empty
         result.Should().BeEmpty("no discussions means no comments");
     }
+
+    [Fact]
+    public async Task ListPullRequestCommentsAsync_InlineNote_HasFileLineAndResolvedState()
+    {
+        var (client, projectId, mrIid) = CreateServerWithMr();
+
+        var discussionClient = client.GetMergeRequest(projectId).Discussions(mrIid);
+        var thread = discussionClient.Add(new MergeRequestDiscussionCreate
+        {
+            Body = "Rename this",
+            Position = new Position { OldPath = "src/Old.cs", NewPath = "src/New.cs", OldLine = 7, NewLine = 12 }
+        });
+        discussionClient.Resolve(new MergeRequestDiscussionResolve { Id = thread.Id, Resolved = true });
+
+        var provider = new GitLabRepositoryProvider(client, projectId, "main");
+        var result = await provider.ListPullRequestCommentsAsync((int)mrIid, "prauthor", CancellationToken.None);
+
+        var comment = result.Should().ContainSingle().Subject;
+        comment.FilePath.Should().Be("src/New.cs");
+        comment.Line.Should().Be(12);
+        comment.IsResolved.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ListPullRequestCommentsAsync_PlainNote_HasNoLocation()
+    {
+        var (client, projectId, mrIid) = CreateServerWithMr();
+
+        // Not through Discussions(…): a note added there is resolvable
+        client.GetMergeRequest(projectId).Comments(mrIid).Add(new MergeRequestCommentCreate { Body = "Looks good" });
+
+        var provider = new GitLabRepositoryProvider(client, projectId, "main");
+        var result = await provider.ListPullRequestCommentsAsync((int)mrIid, "prauthor", CancellationToken.None);
+
+        var comment = result.Should().ContainSingle().Subject;
+        comment.FilePath.Should().BeNull();
+        comment.Line.Should().BeNull();
+        comment.IsResolved.Should().BeNull("a plain note cannot be resolved");
+    }
 }

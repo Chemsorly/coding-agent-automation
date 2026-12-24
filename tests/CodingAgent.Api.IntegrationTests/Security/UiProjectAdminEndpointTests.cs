@@ -177,6 +177,30 @@ public sealed class UiProjectAdminEndpointTests(ApiWebApplicationFactory factory
     }
 
     [Fact]
+    [IdorCase("PUT /api/ui/settings/projects/{projectId}/templates")]
+    public async Task ProjectAdmin_CannotTakeAMaskedValueFromAnotherRepository()
+    {
+        await SeedAsync();
+        await Store.SaveTemplateAsync(ProjectQ, Template(TemplateQ, "Quebec repo") with
+        {
+            Secrets = new Dictionary<string, string> { ["Q_TOKEN"] = SecretCanary },
+        }, CancellationToken.None);
+        var templateP = await StoredTemplateAsync(ProjectP, TemplateP);
+
+        var response = await AdminOfP.PutAsJsonAsync($"/api/ui/settings/projects/{ProjectP}/templates", templateP with
+        {
+            Name = "Papa repo renamed",
+            Secrets = new Dictionary<string, string> { ["Q_TOKEN"] = "****" },
+        }, Json);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("Q_TOKEN").And.NotContain(SecretCanary);
+        var stored = await StoredTemplateAsync(ProjectP, TemplateP);
+        stored.Name.Should().Be("Papa repo");
+        stored.Secrets.Should().BeNull();
+    }
+
+    [Fact]
     public async Task ProjectAdmin_CannotCreateAProjectOrARepository()
     {
         await SeedAsync();

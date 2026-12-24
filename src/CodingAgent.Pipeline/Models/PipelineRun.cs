@@ -32,13 +32,13 @@ public sealed partial class PipelineRun
 
     /// <summary>
     /// Whether the author of the run's subject is verified. Agent-local: not in the run's hash. False by default, which
-    /// only means the title is normalized for prompts, and that changes nothing for a title with no hidden text.
+    /// only means the title is normalized for prompts, and that changes only its invisible characters and line breaks.
     /// </summary>
     public bool IsSubjectAuthorVerified { get; set; }
 
     /// <summary>The title for prompt text. Branch names, PR titles and commit messages use <see cref="IssueTitle"/>.</summary>
     public string GetPromptIssueTitle() =>
-        IsSubjectAuthorVerified ? IssueTitle : AgentTextNormalizer.Normalize(IssueTitle);
+        IsSubjectAuthorVerified ? IssueTitle : AgentTextNormalizer.NormalizeTitle(IssueTitle);
 
     /// <summary>Web URL of the issue on the provider, or null if unknown (populated from the fetched issue).</summary>
     public string? IssueUrl { get; set; }
@@ -152,6 +152,12 @@ public sealed partial class PipelineRun
     /// did not run, every reviewer failed, or the snapshot failed. Worker-only, not stored in Redis.
     /// </summary>
     public string? ReviewedTreeSha { get; set; }
+
+    /// <summary>
+    /// Quality-gate fix attempts (part of <see cref="RetryCount"/>) that the review of fixes covered. The PR body names
+    /// only the later ones. Worker-only, not stored in Redis.
+    /// </summary>
+    public int ReviewedFixAttempts { get; set; }
 
     private int _codeReviewCriticalCount;
     private int _codeReviewWarningCount;
@@ -356,6 +362,9 @@ public sealed partial class PipelineRun
     /// <summary>Stack labels from the pipeline job template. Agent-only — set from the assignment.</summary>
     public IReadOnlyList<string> StackLabels { get; set; } = [];
 
+    /// <summary>Feedback category labels of the project's earlier runs. Agent-only — set from the assignment.</summary>
+    public FeedbackCategoryLabels? PreviousFeedbackCategories { get; set; }
+
     /// <summary>
     /// UTC timestamp recorded immediately after <c>UpdatePullRequestAsync(markReady: true)</c>
     /// completes successfully. Set independently of whether subsequent steps within the same
@@ -527,7 +536,7 @@ public sealed partial class PipelineRun
     /// <summary>Results of individual sub-issue creation attempts during the Decomposition phase.</summary>
     public IReadOnlyList<SubIssueCreationResult> SubIssueResults { get; set; } = [];
 
-    /// <summary>Number of open issues downloaded for deduplication context during decomposition.</summary>
+    /// <summary>Number of issues, open and recently closed, downloaded as context for a decomposition or triage.</summary>
     public int OpenIssuesDownloaded { get; set; }
 
     /// <summary>Consolidation run type (brain, refactoring, harness). Null for non-consolidation runs.</summary>

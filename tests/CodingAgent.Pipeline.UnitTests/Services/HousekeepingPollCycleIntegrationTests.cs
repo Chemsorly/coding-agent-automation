@@ -73,7 +73,8 @@ public class HousekeepingPollCycleIntegrationTests
             HousekeepingConcurrencyLimit = concurrencyLimit
         };
 
-    private static PullRequestSummary MakePr(int number, string branch, bool hasAutoMerge = false, bool isDraft = false) => new()
+    private static PullRequestSummary MakePr(
+        int number, string branch, bool hasAutoMerge = false, bool isDraft = false, bool isFromFork = false) => new()
     {
         Number = number,
         Identifier = number.ToString(),
@@ -84,7 +85,8 @@ public class HousekeepingPollCycleIntegrationTests
         TargetBranch = "main",
         Url = $"https://example.com/pr/{number}",
         IsDraft = isDraft,
-        HasAutoMerge = hasAutoMerge
+        HasAutoMerge = hasAutoMerge,
+        IsFromFork = isFromFork
     };
 
     private static (ConcurrentDictionary<string, ConfigStatusSnapshot> Statuses,
@@ -176,6 +178,44 @@ public class HousekeepingPollCycleIntegrationTests
                 "only agent-created PRs (branch prefix 'feature/auto-') should be included");
     }
 
+    // ── Fork PRs: never agent PRs, whatever the branch is called ─────────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PollTemplateQueuesAsync_ForkPrWithAgentBranchPrefix_IsDropped(bool hasAutoMerge)
+    {
+        var ownPr = MakePr(10, $"{PipelineConstants.BranchPrefix}123-fix-login");
+        var forkPr = MakePr(11, $"{PipelineConstants.BranchPrefix}123-fix-login", hasAutoMerge: hasAutoMerge, isFromFork: true);
+        var (poller, _, _) = CreatePoller(preservesHistory: true, returnedPrs: [ownPr, forkPr]);
+        var template = MakeTemplate(housekeepingEnabled: true);
+        var (statuses, reportIdx, reportStatus, notifyChange) = MakeCallbacks();
+
+        var (_, _, _, agentDonePrQueues, _, _) = await poller.PollTemplateQueuesAsync(
+            [template], 3, statuses, reportIdx, reportStatus, notifyChange,
+            CancellationToken.None);
+
+        agentDonePrQueues["t-hk"].Should().ContainSingle()
+            .Which.Number.Should().Be(10,
+                "a fork chose its branch name, so its PR is neither an agent PR nor, carrying the agent prefix, a human one");
+    }
+
+    [Fact]
+    public async Task PollTemplateQueuesAsync_ForkPrWithoutAgentBranchPrefix_WithAutoMerge_IsKeptAsHumanPr()
+    {
+        var forkPr = MakePr(20, "feature/human", hasAutoMerge: true, isFromFork: true);
+        var (poller, _, _) = CreatePoller(preservesHistory: true, returnedPrs: [forkPr]);
+        var template = MakeTemplate(housekeepingEnabled: true);
+        var (statuses, reportIdx, reportStatus, notifyChange) = MakeCallbacks();
+
+        var (_, _, _, agentDonePrQueues, _, _) = await poller.PollTemplateQueuesAsync(
+            [template], 3, statuses, reportIdx, reportStatus, notifyChange,
+            CancellationToken.None);
+
+        agentDonePrQueues["t-hk"].Should().ContainSingle()
+            .Which.Number.Should().Be(20, "a human PR with auto-merge keeps its branch updates, fork or not");
+    }
+
     // ── agentDonePrQueues is returned as 4th tuple element ────────────────────
 
     [Fact]
@@ -255,6 +295,67 @@ public class HousekeepingPollCycleIntegrationTests
         agentDonePrTruncated["t-hk"].Should().BeTrue(
             "a polling failure is equivalent to a truncated result — StaleBranchCleaner must skip " +
             "cleanup rather than treating the empty list as a complete authoritative set");
+    }
+
+    /// <summary>
+    /// The issue poll runs before the pull request poll. When it fails, the open pull requests are unknown,
+    /// so a branch whose pull request is still open must survive the cleanup of the same cycle.
+    /// </summary>
+    [Theory]
+    [InlineData("server error")]
+    [InlineData("sign-in error")]
+    [InlineData("rate limit")]
+    public async Task WhenTheIssuePollFails_ShouldNotDeleteTheBranchOfAnOpenPullRequest(string kind)
+    {
+        Exception failure = kind switch
+        {
+            "sign-in error" => new HttpRequestException("Unauthorized", null, System.Net.HttpStatusCode.Unauthorized),
+            "rate limit" => new RateLimitExceededException(DateTimeOffset.UtcNow.AddMinutes(30)),
+            _ => new HttpRequestException("No server is currently available to service your request.")
+        };
+        const string branch = PipelineConstants.BranchPrefix + "42-fix-something";
+        var issueProviderMock = new Mock<IIssueProvider>();
+        issueProviderMock.Setup(i => i.ListOpenIssuesAsync(
+                It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(failure);
+        issueProviderMock.Setup(i => i.GetIssueAsync(new IssueIdentifier("42"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new IssueDetail
+            {
+                IsAuthorVerified = true,
+                Identifier = "42",
+                Title = "Issue 42",
+                Description = string.Empty,
+                Labels = [AgentLabels.Error]
+            });
+        var repoProviderMock = new Mock<IRepositoryProvider>();
+        repoProviderMock.Setup(r => r.SupportsServerSideBranchUpdate).Returns(true);
+        repoProviderMock.Setup(r => r.ListAgentBranchesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([branch]);
+
+        var logger = Mock.Of<Serilog.ILogger>();
+        var cacheManager = new ProviderCacheManager(Mock.Of<IProviderFactory>(), logger);
+        cacheManager.RepoProviders[RepoProviderId] = repoProviderMock.Object;
+        cacheManager.IssueProviders["ip-1"] = issueProviderMock.Object;
+        var template = MakeTemplate(housekeepingEnabled: true);
+        var (statuses, reportIdx, reportStatus, notifyChange) = MakeCallbacks();
+
+        var (_, _, _, agentDonePrQueues, agentDonePrTruncated, _) = await new TemplatePoller(cacheManager, logger)
+            .PollTemplateQueuesAsync([template], 3, statuses, reportIdx, reportStatus, notifyChange, CancellationToken.None);
+        await new StaleBranchCleaner(logger).RunIfDueAsync(
+            new StaleBranchCleanupRequest
+            {
+                RepoProvider = repoProviderMock.Object,
+                IssueProvider = issueProviderMock.Object,
+                AgentDonePrs = agentDonePrQueues[template.Id],
+                WasInputTruncated = agentDonePrTruncated[template.Id],
+                RepoProviderId = RepoProviderId,
+                RepoTag = new KeyValuePair<string, object?>("repo_provider_id", RepoProviderId),
+                Enabled = true,
+                CleanupIntervalMinutes = 0
+            },
+            CancellationToken.None);
+
+        repoProviderMock.Verify(r => r.DeleteBranchAsync(It.IsAny<BranchName>(), It.IsAny<CancellationToken>()), Times.Never,
+            "the pull requests were never listed, so no branch is known to be stale");
     }
 
     // ── Human auto-merge PRs — poller filtering ───────────────────────────────

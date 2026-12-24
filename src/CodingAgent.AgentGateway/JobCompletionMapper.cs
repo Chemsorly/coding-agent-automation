@@ -7,7 +7,7 @@ namespace CodingAgent.AgentGateway;
 /// Extracted from <see cref="AgentHub.ReportJobCompleted"/> to separate the mapping concern
 /// from hub communication and make it independently testable.
 /// </summary>
-internal static class JobCompletionMapper
+public static class JobCompletionMapper
 {
     /// <summary>
     /// Applies all property mappings from <paramref name="payload"/> to <paramref name="run"/>.

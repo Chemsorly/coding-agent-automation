@@ -108,6 +108,13 @@ public abstract class GitHubProviderBase : IAsyncDisposable
         => _clientProvider.GetTokenAsync(ct);
 
     /// <summary>
+    /// The part of <see cref="IsVerifiedAuthorAsync"/> that needs no request: the association and the account type.
+    /// False can still be a private organization member.
+    /// </summary>
+    protected static bool IsVerifiedByListing(string? authorAssociation, bool isBotAccount) =>
+        isBotAccount || (authorAssociation is not null && VerifiedAssociations.Contains(authorAssociation));
+
+    /// <summary>
     /// Whether an author is on the repository: <paramref name="authorAssociation"/> is OWNER, MEMBER or
     /// COLLABORATOR, or the account is a bot, or the repository permission is admin, maintain or write. The
     /// permission is read at most once per login per provider instance, since private organization members
@@ -120,7 +127,7 @@ public abstract class GitHubProviderBase : IAsyncDisposable
     protected async Task<bool> IsVerifiedAuthorAsync(
         string? authorAssociation, bool isBotAccount, string? login, CancellationToken ct)
     {
-        if (isBotAccount || (authorAssociation is not null && VerifiedAssociations.Contains(authorAssociation)))
+        if (IsVerifiedByListing(authorAssociation, isBotAccount))
             return true;
         if (string.IsNullOrEmpty(login))
             return false;

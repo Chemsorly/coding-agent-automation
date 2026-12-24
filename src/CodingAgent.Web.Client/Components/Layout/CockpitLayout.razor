@@ -162,11 +162,11 @@
                 @if (Access.Grant.HasAnyAccess)
                 {
                     <CredentialStatusPill Credentials="@_credentials" />
-                    <a href="attention" data-testid="topbar-attention-badge" class="cockpit-attention @(State.AttentionCount > 0 ? "" : "is-disabled")" aria-label="@(State.AttentionCount > 0 ? $"{State.AttentionCount} need attention" : "Attention")" title="Attention inbox" style="text-decoration: none;">
+                    <a href="attention" data-testid="topbar-attention-badge" class="cockpit-attention @(State.AttentionCount > 0 ? "" : "is-disabled")" aria-label="@(State.AttentionCount > 0 ? $"{State.AttentionCount} {AttentionWords}" : "Attention")" title="Attention inbox" style="text-decoration: none;">
                         <Icon Name="alert-triangle" Size="14" />
                         @if (State.AttentionCount > 0)
                         {
-                            <text>@State.AttentionCount <span class="cockpit-attention-label">need attention</span></text>
+                            <text>@State.AttentionCount <span class="cockpit-attention-label">@AttentionWords</span></text>
                         }
                         else
                         {
@@ -221,6 +221,9 @@
     private bool _accessReady;
     private bool _noReadableProject;
 
+    // False after a failed project request: _projects is then empty, not the real list.
+    private bool _projectsLoaded;
+
     // Mobile sidebar overlay state.
     private bool _sidebarOpen;
 
@@ -229,6 +232,8 @@
 
     // Tracks the last navigated path so scroll-to-top is skipped for query-string-only changes.
     private string _lastPath = "";
+
+    private string AttentionWords => State.AttentionCount == 1 ? "needs attention" : "need attention";
 
     // Global keyboard help (ported from the retired MainLayout — the '?' overlay + Escape).
     private DotNetObjectReference<CockpitLayout>? _dotNetRef;
@@ -267,6 +272,7 @@
         try
         {
             _projects = await UiConfig.GetProjectsAsync(CancellationToken.None);
+            _projectsLoaded = true;
         }
         catch (Exception ex)
         {
@@ -536,13 +542,8 @@
             var project = _projects.FirstOrDefault(p => p.Id == savedProjectId);
             if (project is not null)
                 State.SetProject(project.Id, project.Name);
-            else
-                // NOTE [WARNING]: A transient config-API failure causes OnInitializedAsync to
-                // degrade _projects to [] (documented). If that happens on a reload where a
-                // *valid* project ID is stored, this branch incorrectly treats it as "deleted"
-                // and permanently clears the saved preference. Consider tracking whether the
-                // project list loaded successfully (e.g. a bool _projectsLoadedOk flag set in
-                // OnInitializedAsync) and only clearing the stale key when the list loaded OK.
+            else if (_projectsLoaded)
+                // Only a loaded list shows that the project is gone; after a failed request the saved id stays.
                 await JS.InvokeVoidAsync("localStorageSet", "cockpit.selectedProjectId", ""); // clear stale
         }
         catch (JSException ex)

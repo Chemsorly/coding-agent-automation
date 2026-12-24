@@ -106,7 +106,7 @@ flowchart TD
 
 - **Pipeline job template** — Binds an issue tracker, a repository and optionally a brain repository and CI, and switches the workflows (implementation, review, decomposition, triage, housekeeping) on or off. Managed on the Pipelines page. Not to be confused with the Helm `jobTemplates[]`, which define agent pods.
 - **Brain repository** — A separate repository with markdown knowledge (lessons learned, architecture decisions, project context). Each run clones it into the workspace's `.brain/` folder, never committed to the target repo; agents read it before starting, and after the run the pipeline adds a file with the run's evidence and the lessons the agent proposed. One brain can serve several projects.
-- **Agent routing** — A routing table picks the agent profile, model and effort per task type, globally or per repository. A repository's stack labels pick its quality gates and review agents. When an agent reports a used-up quota or rejected login, its credential is paused and the work waits instead of failing. See [Agent Routing](docs/agent-routing.md).
+- **Agent routing** — A routing table picks the agent profile, model and effort per task type, globally or per repository. A repository's stack labels pick its quality gates and review agents. When an agent reports a used-up quota or rejected login, its credential is paused and the work waits instead of failing, or runs on the route row's optional fallback profile. See [Agent Routing](docs/agent-routing.md).
 - **Closed-loop mode** — The pipeline loop polls for labelled issues, PRs and epics and processes them without manual dispatch, honouring `Blocked by #N` / `Depends on #N` dependencies and a circuit breaker.
 - **Projects** — Group repositories that belong to one product, optionally with an epic tracker, and share project-level configuration. See [Pipeline Projects](docs/projects.md).
 - **Notifications** — Teams and Discord messages when a run fails, a plan or triage needs a person, or an agent credential is paused.
@@ -178,7 +178,7 @@ The [Bootstrap](docs/bootstrap.md) guide covers moving configuration from an exi
 Detailed documentation lives in the [`docs/`](docs/) folder:
 
 1. [Deployment](docs/deployment.md) — Architecture, Helm chart, agent pod templates, capacity limits, network policy, local development
-    - [Authentication](docs/authentication.md) — Sign-in (OIDC, local admin) and role bindings
+    - [Authentication](docs/authentication.md) — Sign-in (OIDC, local admin), role bindings and the read-only MCP server
     - [Notifications](docs/notifications.md) — Teams and Discord messages, their destinations and templates
     - [Concurrency Model](docs/architecture/concurrency-model.md) — Locking strategy of the orchestration layer
 2. [Configuration](docs/configuration.md) — Pipeline settings, pipeline job templates, provider setup, MCP servers

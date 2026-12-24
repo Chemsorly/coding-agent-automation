@@ -1,6 +1,7 @@
 using System.Net;
 using AwesomeAssertions;
 using CodingAgent.Agent.OpenCode;
+using CodingAgent.Pipeline.Models;
 using KiroCliLib.Core;
 
 namespace CodingAgent.Agent.UnitTests.OpenCode;
@@ -145,5 +146,138 @@ public class OpenCodeSessionLifecycleTests
         first.UsageDetails!.Turns.Should().Be(2);
         second.OutputLines.Should().Equal("second");
         second.UsageDetails!.Turns.Should().Be(1);
+    }
+
+    // ── A resumed session still holds the earlier call's messages ───────
+
+    /// <summary>Two calls in one session: the first replies "old verdict", the resumed second runs <paramref name="second"/>.</summary>
+    private static async Task<(FakeContext Ctx, AgentResult Result, List<string> Lines)> ResumedCallAsync(FakeRun second)
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EnqueueRun(new FakeRun { Reply = ["old verdict"] });
+        ctx.Server.EnqueueRun(second);
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest("first", useResume: true), CancellationToken.None);
+
+        var lines = new List<string>();
+        var result = await ctx.Provider.ExecuteAsync(
+            OpenCodeTestHelpers.CreateRequest("second", useResume: true), CancellationToken.None, lines.Add);
+        return (ctx, result, lines);
+    }
+
+    [Fact]
+    public async Task ResumedCall_WithItsOwnMessages_ReturnsItsTextAndSuccess()
+    {
+        var (ctx, result, lines) = await ResumedCallAsync(new FakeRun { Reply = ["new verdict"] });
+
+        result.ExitCode.Should().Be(ExitCodes.Success);
+        result.OutputLines.Should().Equal("new verdict");
+        lines.Should().Equal("new verdict");
+        ctx.Server.Session("ses_1").Prompts.Should().HaveCount(2, "the second call resumed the first call's session");
+    }
+
+    [Fact]
+    public async Task ResumedCall_WithoutAnAssistantMessageOfItsOwn_DoesNotReturnTheEarlierText()
+    {
+        var (ctx, result, lines) = await ResumedCallAsync(new FakeRun { OmitAssistantMessage = true });
+
+        result.ExitCode.Should().Be(ExitCodes.Success);
+        result.OutputLines.Should().Equal(string.Empty);
+        lines.Should().BeEmpty("the earlier call's text is not shown again either");
+        ctx.Server.Session("ses_1").Prompts.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task ResumedCall_WithoutAnIdleMessageOfItsOwn_DoesNotReportTheEarlierOutcome()
+    {
+        const string unknownOutcome = "✖ OpenCode run outcome unknown: the session's messages could not be read";
+
+        var (ctx, result, lines) = await ResumedCallAsync(new FakeRun { Reply = ["new text"], OmitIdleMessage = true });
+
+        result.ExitCode.Should().Be(ExitCodes.GeneralFailure);
+        result.OutputLines.Should().Equal("new text", unknownOutcome);
+        lines.Should().Equal("new text", unknownOutcome);
+        ctx.Server.Session("ses_1").Prompts.Should().HaveCount(2);
+    }
+
+    [Theory]
+    [InlineData(0, "old verdict")] // stamped as the assistant message
+    [InlineData(1, "")]            // stamped as the idle message: the assistant message is older
+    public async Task ResumedCall_MessageStampedAtThePromptsTime_CountsAsTheCallsOwn(int messageIndex, string expectedText)
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.EnqueueRun(new FakeRun { Reply = ["old verdict"] });
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: true), CancellationToken.None);
+        // The next prompt starts no run and is answered with the exact time of one of the session's messages.
+        var created = ctx.Server.Session("ses_1").Messages[messageIndex]["time"]!["created"]!.GetValue<long>();
+        ctx.Server.Intercept = request => request.RequestUri!.AbsolutePath == "/api/session/ses_1/prompt"
+            ? FakeOpenCodeServer.Json(new { data = new { time = new { created } } })
+            : null;
+
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: true), CancellationToken.None);
+
+        result.ExitCode.Should().Be(ExitCodes.Success);
+        result.OutputLines.Should().Equal(expectedText);
+    }
+
+    // ── The model switch of a resumed session ───────────────────────────
+
+    private const string ModelSwitchPath = "/api/session/ses_1/model";
+
+    /// <summary>A provider whose main session was created with the light model, so a resumed call has to switch it.</summary>
+    private static async Task<FakeContext> SessionOnTheLightModelAsync()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake(model: "anthropic/claude-sonnet-4-5", lightModel: "anthropic/claude-haiku-4-5");
+        await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useLightTier: true), CancellationToken.None);
+        return ctx;
+    }
+
+    [Theory]
+    [InlineData(false, false)] // the server rejects the switch
+    [InlineData(true, false)]  // the connection fails
+    [InlineData(true, true)]   // the request times out; the caller did not cancel
+    public async Task ResumedCall_ModelSwitchFails_StillCompletes_AndTheNextCallSwitchesAgain(bool throws, bool timesOut)
+    {
+        var ctx = await SessionOnTheLightModelAsync();
+        Exception failure = timesOut ? new TaskCanceledException() : new HttpRequestException("The connection was reset");
+        var failing = true;
+        ctx.Server.Intercept = request =>
+        {
+            if (!failing || request.RequestUri!.AbsolutePath != ModelSwitchPath)
+                return null;
+            return throws ? throw failure : new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        };
+        var resume = OpenCodeTestHelpers.CreateRequest(useResume: true);
+
+        var failed = await ctx.Provider.ExecuteAsync(resume, CancellationToken.None);
+        failing = false;
+        await ctx.Provider.ExecuteAsync(resume, CancellationToken.None); // switches
+        await ctx.Provider.ExecuteAsync(resume, CancellationToken.None); // already on the model
+
+        failed.ExitCode.Should().Be(ExitCodes.Success);
+        ctx.Server.Requests.Count(r => r.Path == ModelSwitchPath)
+            .Should().Be(2, "a failed switch is tried again and a successful one is remembered");
+        ctx.Server.Session("ses_1").Model!["id"]!.GetValue<string>().Should().Be("claude-sonnet-4-5");
+        ctx.Server.Session("ses_1").Prompts.Should().HaveCount(4, "the call whose switch failed sent its prompt too");
+    }
+
+    [Fact]
+    public async Task CallerCancellationDuringTheModelSwitch_EndsTheCall_BeforeItOpensTheEventStream()
+    {
+        var ctx = await SessionOnTheLightModelAsync();
+        using var cts = new CancellationTokenSource();
+        ctx.Server.Intercept = request =>
+        {
+            if (request.RequestUri!.AbsolutePath != ModelSwitchPath)
+                return null;
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        };
+
+        await FluentActions
+            .Awaiting(() => ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(useResume: true), cts.Token))
+            .Should().ThrowAsync<OperationCanceledException>();
+
+        ctx.Server.Requests.Count(r => r.Path == "/api/event").Should().Be(1, "only the first call opened the stream");
+        ctx.Server.Session("ses_1").Prompts.Should().ContainSingle("only the first call sent a prompt");
     }
 }

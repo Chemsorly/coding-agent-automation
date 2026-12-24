@@ -900,6 +900,113 @@ public sealed class AssignmentEnricherTests
         setup.Infra.CapturedRequest!.AdditionalRepoProviderIds.Should().BeNull("a repo epic clones no other repository");
     }
 
+    // ── Feedback category labels of earlier runs ──────────────────────────────────
+
+    [Fact]
+    public async Task EnrichAsync_ImplementationTask_SendsTheFeedbackLabelsOfTheProject()
+    {
+        var project = MakeProject();
+        var history = new Mock<IPipelineRunHistoryService>();
+        history
+            .Setup(h => h.GetRunHistoryAsync(
+                It.Is<RunHistoryQuery>(q => q.ProjectId == project.Id), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary>
+            {
+                Items =
+                [
+                    new PipelineRunSummary
+                    {
+                        RunId = "earlier-run",
+                        IssueIdentifier = "owner/repo#1",
+                        IssueTitle = "Earlier issue",
+                        FinalStep = PipelineStep.Completed,
+                        Feedback = new RunFeedback
+                        {
+                            Outcome = FeedbackOutcome.Success,
+                            CollectedAtUtc = DateTime.UtcNow,
+                            Harness = new HarnessFeedback { Category = "missing file context" },
+                            Issue = new IssueFeedback { Category = "unclear criteria" },
+                        },
+                    },
+                ],
+                Page = 1,
+                PageSize = 50,
+                HasMore = false,
+            });
+        var identity = MakeIdentity() with { ProjectId = Guid.Parse(project.Id) };
+        var enricher = new Setup { RunHistory = history.Object }.Build();
+
+        var result = Enriched(await enricher.EnrichAsync(identity, project, CancellationToken.None));
+
+        result.PreviousFeedbackCategories.Should().NotBeNull();
+        result.PreviousFeedbackCategories!.Harness.Should().Equal("missing file context");
+        result.PreviousFeedbackCategories.Issue.Should().Equal("unclear criteria");
+    }
+
+    [Fact]
+    public async Task EnrichAsync_ImplementationTaskWithoutProject_ReadsNoFeedbackLabels()
+    {
+        var history = new Mock<IPipelineRunHistoryService>();
+        var identity = MakeIdentity() with { ProjectId = null };
+        var enricher = new Setup { RunHistory = history.Object }.Build();
+
+        var result = Enriched(await enricher.EnrichAsync(identity, MakeProject(), CancellationToken.None));
+
+        result.PreviousFeedbackCategories.Should().BeNull();
+        history.Invocations.Should().BeEmpty("labels must not cross projects, so a run without a project reads none");
+    }
+
+    [Fact]
+    public async Task EnrichAsync_ReviewTask_ReadsNoFeedbackLabels()
+    {
+        var project = MakeProject();
+        var history = new Mock<IPipelineRunHistoryService>();
+        var identity = MakeIdentity() with { TaskType = WorkItemTaskType.Review, ProjectId = Guid.Parse(project.Id) };
+        var enricher = new Setup { RunHistory = history.Object }.Build();
+
+        var result = Enriched(await enricher.EnrichAsync(identity, project, CancellationToken.None));
+
+        result.PreviousFeedbackCategories.Should().BeNull();
+        history.Invocations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EnrichAsync_ImplementationTask_FeedbackHistoryFails_StillEnriches()
+    {
+        var project = MakeProject();
+        var history = new Mock<IPipelineRunHistoryService>();
+        history
+            .Setup(h => h.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("database timeout"));
+        var logger = new Mock<Serilog.ILogger>();
+        var identity = MakeIdentity() with { ProjectId = Guid.Parse(project.Id) };
+        var enricher = new Setup { RunHistory = history.Object, Logger = logger.Object }.Build();
+
+        var result = Enriched(await enricher.EnrichAsync(identity, project, CancellationToken.None));
+
+        result.PreviousFeedbackCategories.Should().BeNull();
+        history.Verify(h => h.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()), Times.Once);
+        logger.Verify(
+            l => l.Warning(It.Is<Exception>(e => e is TimeoutException), It.IsAny<string>(), project.Id, identity.IssueIdentifier),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task EnrichAsync_ImplementationTask_FeedbackHistoryCancelled_Propagates()
+    {
+        var project = MakeProject();
+        var history = new Mock<IPipelineRunHistoryService>();
+        history
+            .Setup(h => h.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+        var identity = MakeIdentity() with { ProjectId = Guid.Parse(project.Id) };
+        var enricher = new Setup { RunHistory = history.Object }.Build();
+
+        var act = () => enricher.EnrichAsync(identity, project, CancellationToken.None);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     // ── PrepareDispatchCoreAsync returns null ─────────────────────────────────────
 
     [Fact]
@@ -1377,6 +1484,58 @@ public sealed class AssignmentEnricherTests
             .EnrichAsync(identity, MakeProject(), CancellationToken.None));
 
         AssertClaudeFallbackSent(result);
+    }
+
+    // ── Repository token scope ───────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task EnrichAsync_ImplementationRun_ShouldVendARepositoryTokenThatCanPush()
+    {
+        var setup = new Setup();
+
+        await setup.Build().EnrichAsync(MakeIdentity(), MakeProject(), CancellationToken.None);
+
+        setup.Infra.CapturedRequest!.RepoTokenScope.Should().Be(RepositoryTokenScope.Push,
+            "an implementation run pushes its branch and opens its pull request");
+    }
+
+    [Fact]
+    public async Task EnrichAsync_ReviewRun_ShouldVendARepositoryTokenThatOnlyReadsAndReviews()
+    {
+        var identity = MakeIdentity() with
+        {
+            IssueIdentifier = new IssueIdentifier("5"),
+            IssueProviderConfigId = "repo-prov-1",
+            TaskType = WorkItemTaskType.Review,
+            RunType = PipelineRunType.Review,
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = "5", Title = "Add pagination", Description = "", Labels = [] },
+            LinkedPullRequest = new LinkedPullRequest
+            {
+                Url = "https://github.com/org/repo/pull/5",
+                BranchName = "feature/pages",
+                IsDraft = false,
+                Number = 5
+            }
+        };
+        var setup = new Setup();
+
+        await setup.Build().EnrichAsync(identity, MakeProject(), CancellationToken.None);
+
+        setup.Infra.CapturedRequest!.RepoTokenScope.Should().Be(RepositoryTokenScope.Review,
+            "a review posts its review on the pull request and never pushes");
+    }
+
+    [Fact]
+    public async Task EnrichAsync_DecompositionRun_ShouldVendARepositoryTokenThatOnlyReads()
+    {
+        var project = MakeProject() with { EpicIssueProviderId = "issue-epics" };
+        var setup = new Setup();
+        setup.Infra.ProjectEpicContext = ShopProjectContext();
+
+        await setup.Build().EnrichAsync(EpicIdentity("issue-epics"), project, CancellationToken.None);
+
+        setup.Infra.CapturedRequest!.RepoTokenScope.Should().Be(RepositoryTokenScope.Read,
+            "a decomposition only clones; its plan and sub-issues go through the hub");
     }
 }
 

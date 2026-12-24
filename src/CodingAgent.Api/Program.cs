@@ -1,3 +1,4 @@
+using CodingAgent.Api.Mcp;
 using CodingAgent.Api;
 using CodingAgent.Api.Triage;
 using CodingAgent.Api.Ui;
@@ -32,7 +33,7 @@ if (string.IsNullOrEmpty(dbConnectionString))
 }
 
 // ── Fast-fail: agent API key required ───────────────────────────────────────
-var agentApiKey = builder.Configuration.GetValue<string>("AGENT_API_KEY");
+var agentApiKey = builder.Configuration.GetValue<string>(AgentDefaults.EnvAgentApiKey);
 if (string.IsNullOrEmpty(agentApiKey))
 {
     Log.Fatal("AGENT_API_KEY is not configured. Exiting.");
@@ -86,6 +87,9 @@ builder.Services.AddApiSignalR(builder.Configuration, builder.Environment);
 
 // ── Authentication + authorization: API keys (service surface), user token (UI surface) ──
 builder.Services.AddApiAuthentication(agentApiKey, userTokenSigningKey, Log.Logger, statusApiKey);
+
+// ── Read-only MCP server (#4982): the tools behind /mcp ──────────────────────
+builder.Services.AddPipelineMcpServer();
 
 // ── Readiness drain on SIGTERM ────────────────────────────────────────────────
 // Registered LAST so its StoppingAsync fires FIRST (IHostedLifecycleService fires in reverse order).
@@ -174,6 +178,7 @@ app.MapFeedbackCommentOutboxEndpoints();
 app.MapAgentEndpoints();
 app.MapApiSchedulerEndpoints();
 app.MapUiEndpoints();
+app.MapPipelineMcpServer();
 
 if (!string.IsNullOrEmpty(statusApiKey))
     app.MapStatusSummaryEndpoints();

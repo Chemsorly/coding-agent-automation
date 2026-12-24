@@ -2,8 +2,8 @@
 
 Triage turns a problem report into a root cause analysis (RCA) and proposed fix issues. You describe what
 happened and what you expected; an agent investigates with everything the project gives it (the code of every
-repository, the project's MCP servers such as Grafana, SonarQube or Confluence, open issues and earlier
-triages), writes down what it checked and what it found, and proposes 0–5 issue drafts. People review the
+repository, the project's MCP servers such as Grafana, SonarQube or Confluence, open and recently closed issues,
+and earlier triages), writes down what it checked and what it found, and proposes 0–5 issue drafts. People review the
 drafts in the app and create the issues they want.
 
 Triage is its own run type (`Triage`). It runs as a Kubernetes Job like every other run, with the same agent
@@ -35,8 +35,8 @@ marked), the MCP servers merged into the run (the routed agent profile and the p
 time limit. When the executor's Triage route does not resolve, the panel shows the reason; the triage still starts, its attempt
 waits in the queue with that reason, and the triage page says so (for example "The attempt is queued and waits: No
 agent route for Triage — set it in Settings → Agents → Routing"). The same applies while the route's credential is
-paused. It also lists triages of the same project from the last 30 days whose titles share words with
-yours, so you can open one instead of starting a duplicate.
+paused, unless the Triage row has an available fallback, which then runs it. It also lists triages of the same project
+from the last 30 days whose titles share words with yours, so you can open one instead of starting a duplicate.
 
 The job runs on the "start looking in" repository's template when you pick one, otherwise on the project's first
 enabled template by name ([Template Ordering](projects.md#template-ordering)). Nothing is posted to a tracker until
@@ -65,6 +65,11 @@ the other project's runs neither read nor write it.
 - `.agent/triage-context.md`: the earlier attempts of this triage (verdict, summary, questions and the feedback
   given after each) and up to 30 other triages of the project from the retention window, for duplicate detection.
 - `.agent/open-issues/`: the open issues of every enabled tracker of the project, including the epic tracker when the triaged issue is there (`MaxOpenIssuesForContext` each).
+- `.agent/closed-issues/`: the 200 most recently updated closed issues of each of these trackers. The index
+  `.agent/closed-issues.md` has a section per repository with one line per issue: number, close date and reason (GitLab
+  gives no reason), labels and title; the link is in the issue's file. The agent reads the section of the affected
+  repository, searches the others by keyword and opens only the issues that fit. If a tracker cannot list its closed
+  issues, the run continues without them and the index says so.
 
 The prompt names the MCP servers configured for the run (they differ per deployment and project) and asks the agent
 to call each one once to learn what it covers, then to look up every run, request, ID or time range the report names
@@ -74,6 +79,12 @@ hypothesis, not a fact), to form at least three hypotheses before testing them, 
 in the workspace without pushing, to cite evidence for every claim, to call a source unavailable only after a call
 to it failed, to prefer links and queries over pasted log lines, to never write to external systems, and to answer
 `inconclusive` with questions instead of guessing.
+
+Whether the problem is already known is two questions in the prompt. *Was it reported or fixed before?* The agent
+checks the issues, then the git history of all branches, by issue number, keyword and affected files, because not every
+project names issues in its commits. *Is the fix in the version that was running?* It checks which tags and release
+branches contain the commit. A fix that is not released yet is a valid result: the agent names it instead of drafting
+it again.
 
 ## The Report
 
@@ -146,7 +157,8 @@ issue write access.
 (dismissed), or back to `agent:triage` for another attempt. A failed run sets `agent:error`, a cancelled one
 `agent:cancelled`. A failed dispatch, or a run that ended because its agent credential was paused (quota used up or
 login rejected; see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)), returns the
-issue to `agent:triage`, never to `agent:next`.
+issue to `agent:triage`, never to `agent:next`. A run whose fallback is on the same job template (Claude Code, or
+OpenCode with the same Base URL) continues instead.
 
 ## The Triage Page and History
 
@@ -190,5 +202,5 @@ The review switch (`triageReviewEnabled`, on by default, per project) and the re
 - Moving an operator triage to a tracker, triaging a failed run from its page, and links to the app in tracker
   comments are not supported yet.
 - A report or comment by someone outside the repository goes under "Unverified input", with hidden text removed, and
-  open issues of the trackers are marked the same way. The agent treats them as leads. This reduces the odds that such
-  text steers the investigation. It does not prevent it.
+  open and closed issues of the trackers are marked the same way. The agent treats them as leads. This reduces the
+  odds that such text steers the investigation. It does not prevent it.

@@ -112,10 +112,10 @@ Secret name — either existing or chart-managed
 {{/*
 URL that agent pods use to reach the Pipeline API (injected as ORCHESTRATOR_URL).
 
-Every process that builds an agent Job spec must resolve this identically:
-  - the Job Controller (work-item pods, via DispatchLoop)
-  - the Pipeline API (consolidation and model-fetch pods, via DispatchLifecycleService)
-  - the web service (chat pods, via ChatJobDispatcher)
+Only the Pipeline API builds agent Job specs:
+  - work-item and consolidation pods, via DispatchLifecycleService
+  - model-fetch pods, via ModelFetchJobService
+  - chat pods, via ChatJobDispatcher
 
 The API is the sole host of /hubs/agent and /api/work-items/* from Spec 044 onward, so this
 must never resolve to the web Service — agent pods pointed there fail to connect to
@@ -418,6 +418,14 @@ Spec 049: render-time validation of the auth values (the web host validates them
   {{- if not $oidc.issuer }}{{ fail "auth.oidc.enabled is true but auth.oidc.issuer is empty." }}{{ end }}
   {{- if not $oidc.clientId }}{{ fail "auth.oidc.enabled is true but auth.oidc.clientId is empty." }}{{ end }}
   {{- if not (($oidc.clientSecret | default dict).existingSecret) }}{{ fail "auth.oidc.enabled is true but auth.oidc.clientSecret.existingSecret is empty. Create a Secret with the client secret and reference it." }}{{ end }}
+{{- end }}
+{{- if ($auth.mcp | default dict).enabled }}
+  {{- if not $oidc.enabled }}{{ fail "auth.mcp.enabled is true but auth.oidc.enabled is false. The MCP server signs people in through the OIDC provider; the local admin cannot use it." }}{{ end }}
+  {{- $publicUrl := toString ((.Values.web | default dict).publicUrl | default "") }}
+  {{- /* The web host compares the address as text and refuses an explicit default port (https :443, http :80) at startup. */}}
+  {{- if or (not (regexMatch "^(https://[a-z0-9.-]+|http://(localhost|127\\.0\\.0\\.1))(:[0-9]+)?/?$" $publicUrl)) (regexMatch "^(https://.*:443|http://.*:80)/?$" $publicUrl) }}
+    {{- fail (printf "auth.mcp.enabled is true but web.publicUrl is '%s'. Set it to the https address of the web UI in lower case, without a path and without the default port, for example https://caa.example.com. MCP clients and the identity provider need the exact address." $publicUrl) }}
+  {{- end }}
 {{- end }}
 {{- range $i, $b := ($rbac.bindings | default list) }}
   {{- if $b.project }}

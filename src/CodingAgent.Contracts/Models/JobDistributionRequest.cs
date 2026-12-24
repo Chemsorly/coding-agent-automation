@@ -194,6 +194,12 @@ public record JobDistributionRequest
     public string? TriageContextMarkdown { get; init; }
 
     /// <summary>
+    /// For implementation runs: feedback category labels of the project's earlier runs. Set at delivery time by the
+    /// assignment enricher; never part of the stored payload.
+    /// </summary>
+    public FeedbackCategoryLabels? PreviousFeedbackCategories { get; init; }
+
+    /// <summary>
     /// When true, created refactoring issues will receive both <c>agent:generated</c> and
     /// <c>agent:next</c> labels. Propagated through the queue/drain/K8s path to ensure
     /// the flag reaches the executor even when the job is enqueued and dispatched later.

@@ -67,45 +67,6 @@ public class DispatchInfrastructure
         Resolution = null!;
     }
 
-    // ── Config Resolution ──────────────────────────────────────────────────────────
-
-    /// <summary>
-    /// Prepares provider configs and resolves the pipeline configuration for a dispatch.
-    /// Shared by implementation and review paths which both use the load-and-resolve overload.
-    /// The decomposition path does NOT use this helper because it loads config early for
-    /// <see cref="PipelineConfiguration.WorkspaceBaseDirectory"/> access before run creation.
-    /// </summary>
-    internal async Task<(IReadOnlyList<ProviderConfig> ProviderConfigs, PipelineConfiguration Config)> PrepareAndResolveConfigAsync(
-        ProviderConfigId repoProviderId,
-        ProviderConfig? agentConfig,
-        string? brainProviderId,
-        string? pipelineProviderId,
-        PipelineProject project,
-        ILogger logger,
-        CancellationToken ct)
-    {
-        // Build raw configs first so PipelineConfigurationResolver can read the repo blacklist
-        // without having tokens in the settings (vending only adds/replaces Token and TokenExpiresAt
-        // and removes PrivateKeyBase64 — none of those affect blacklist resolution).
-        var rawConfigs = await BuildAgentProviderConfigsAsync(
-            repoProviderId, agentConfig, brainProviderId, pipelineProviderId, logger, ct);
-
-        // Resolve pipeline config (including BrainReadOnly) before vending tokens.
-        var config = await PipelineConfigurationResolver.ResolveAsync(
-            Resolution.ConfigStore.LoadPipelineConfigAsync,
-            Resolution.ConfigStore.LoadAllTemplatesAsync,
-            project, repoProviderId, rawConfigs, ct);
-
-        // Vend tokens: pass the brain config as read-only when BrainReadOnly is true.
-        IReadOnlySet<string>? readOnlyConfigIds = config.BrainReadOnly && !string.IsNullOrEmpty(brainProviderId)
-            ? new HashSet<string>(StringComparer.Ordinal) { brainProviderId }
-            : null;
-        var providerConfigs = await TokenVending.PrepareAgentConfigsAsync(
-            rawConfigs, repoProviderId.Value, ct, readOnlyConfigIds: readOnlyConfigIds);
-
-        return (providerConfigs, config);
-    }
-
     /// <summary>
     /// Builds a synthetic <see cref="IssueDetail"/> and <see cref="ParsedIssue"/> from metadata
     /// (e.g., PR title/description or epic title). Used by review and decomposition dispatch paths
@@ -128,43 +89,6 @@ public class DispatchInfrastructure
     }
 
     // ── Provider Config Building (inlined from ProviderConfigBuilder) ──────────────
-
-    /// <summary>
-    /// Builds the provider configs list and prepares tokens via the token vending service.
-    /// </summary>
-    /// <remarks>
-    /// <paramref name="additionalRepoProviderIds"/> lists the other project repositories a project epic's
-    /// decomposition clones. The agent only reads them, so they get read-only tokens and none of their
-    /// secrets or setup steps; see <see cref="ITokenVendingService.PrepareReadOnlyCloneConfigsAsync"/>.
-    /// </remarks>
-    // NOTE (issue #3573): this helper is no longer called from any production dispatch path — both call
-    // sites in DispatchInfrastructure were migrated to the BuildAgentProviderConfigsAsync + explicit
-    // PrepareAgentConfigsAsync(readOnlyConfigIds) pattern. However, this method remains internal and
-    // callable from tests or subclasses. It does NOT pass readOnlyConfigIds, so any future dispatch
-    // path that reuses this helper would silently vend write tokens for read-only brains.
-    // Either remove this method or add a readOnlyConfigIds parameter and forward it to
-    // PrepareAgentConfigsAsync (DotNetSpecialist finding).
-    internal async Task<IReadOnlyList<ProviderConfig>> PrepareProviderConfigsAsync(
-        ProviderConfigId repoProviderId,
-        ProviderConfig? agentConfig,
-        string? brainProviderId,
-        string? pipelineProviderId,
-        ILogger logger,
-        CancellationToken ct,
-        IEnumerable<string>? additionalRepoProviderIds = null)
-    {
-        var rawConfigs = await BuildAgentProviderConfigsAsync(
-            repoProviderId, agentConfig, brainProviderId, pipelineProviderId, logger, ct);
-        var jobConfigs = await TokenVending.PrepareAgentConfigsAsync(rawConfigs, repoProviderId.Value, ct);
-
-        if (additionalRepoProviderIds is null)
-            return jobConfigs;
-
-        var additionalConfigs = await ResolveAdditionalRepoConfigsAsync(
-            additionalRepoProviderIds, excludedIds: [repoProviderId.Value, brainProviderId], logger, ct);
-        var cloneConfigs = await TokenVending.PrepareReadOnlyCloneConfigsAsync(additionalConfigs, ct);
-        return [.. jobConfigs, .. cloneConfigs];
-    }
 
     /// <summary>
     /// Builds the list of provider configs to send to the agent.
@@ -653,12 +577,13 @@ public class DispatchInfrastructure
             Resolution.ConfigStore.LoadAllTemplatesAsync,
             project, repoProviderId, rawConfigs, ct);
 
-        // Vend tokens: brain config gets a read-only token when BrainReadOnly is resolved true.
+        // Vend tokens: the repository token gets the run type's scope (only a run that pushes may write); the brain
+        // config gets a read-only token when BrainReadOnly is resolved true.
         IReadOnlySet<string>? readOnlyConfigIds = config.BrainReadOnly && !string.IsNullOrEmpty(brainProviderId)
             ? new HashSet<string>(StringComparer.Ordinal) { brainProviderId }
             : null;
         var vendedConfigs = await TokenVending.PrepareAgentConfigsAsync(
-            rawConfigs, repoProviderId.Value, ct, readOnlyConfigIds: readOnlyConfigIds);
+            rawConfigs, repoProviderId.Value, request.RepoTokenScope, ct, readOnlyConfigIds);
 
         // Append read-only clone configs for additional project repositories (unchanged path).
         IReadOnlyList<ProviderConfig> providerConfigs = vendedConfigs;
@@ -680,8 +605,10 @@ public class DispatchInfrastructure
         // ── Step 4.5: Commit-count staleness (1F-001) ──
         if (!forceRefresh && issueContext.ExistingAnalysis is not null && config.AnalysisCommitThreshold > 0)
         {
+            // rawConfigs, not providerConfigs: the exchanged configs have no App private key, and this check creates a
+            // provider in this process.
             (forceRefresh, stalenessSignal) = await CheckCommitCountStalenessAsync(
-                issueContext, repoProviderId, providerConfigs, config.AnalysisCommitThreshold, request.Logger, ct);
+                issueContext, repoProviderId, rawConfigs, config.AnalysisCommitThreshold, request.Logger, ct);
         }
 
         return (resolvedQgcs, resolvedReviewerConfigs, issueContext, providerConfigs, config,

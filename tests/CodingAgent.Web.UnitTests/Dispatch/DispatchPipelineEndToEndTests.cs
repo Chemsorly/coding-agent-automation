@@ -122,8 +122,8 @@ public sealed class DispatchPipelineEndToEndTests : IDisposable
         mockRepoProvider.Setup(p => p.RepositoryFullName).Returns("org/test-repo");
         _mockProviderFactory.Setup(f => f.CreateRepositoryProvider(It.IsAny<ProviderConfig>())).Returns(mockRepoProvider.Object);
 
-        _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(), It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<IReadOnlySet<string>?>()))
-            .Returns<IReadOnlyList<ProviderConfig>, string, CancellationToken, bool, IReadOnlySet<string>?>((c, _, _, _, _) => Task.FromResult(c));
+        _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(), It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
+            .Returns<IReadOnlyList<ProviderConfig>, string, RepositoryTokenScope, CancellationToken, IReadOnlySet<string>?>((c, _, _, _, _) => Task.FromResult(c));
     }
 
     private DispatchOrchestrationService CreateOrchestrationService()

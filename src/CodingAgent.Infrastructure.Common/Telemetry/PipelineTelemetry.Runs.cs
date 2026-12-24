@@ -316,9 +316,6 @@ public static partial class PipelineTelemetry
         RouteFallbacks = Meter.CreateCounter<long>(
             "pipeline.routing.fallbacks", "{fallback}",
             "Work routed to its fallback route by task type, stage (dispatch | in_run), reason and credentials");
-        ConsolidationDispatchPermanentFailures = Meter.CreateCounter<long>(
-            "consolidation.dispatch.permanent_failures", UnitFailure,
-            "Consolidation dispatch permanent failures (e.g. no job template for selector). Tagged by run.type.");
         TokenVendingFailures = Meter.CreateCounter<long>(
             "token_vending.failures", UnitFailure, "Token vending failures");
         TokenVendingScopeRefused = Meter.CreateCounter<long>(
@@ -350,6 +347,11 @@ public static partial class PipelineTelemetry
         AgentCredentialResumes = Meter.CreateCounter<long>(
             "pipeline.agent_credential.resumes", "{resume}",
             "Paused agent credentials that became available, by credential and source (manual or reset)");
+
+        // ── MCP server (#4982) ───────────────────────────────────────────────────
+        McpToolCalls = Meter.CreateCounter<long>(
+            "pipeline.mcp.tool_calls", "{call}",
+            "Tool calls the read-only MCP server answered, by tool and outcome");
 
         // ── Model lists (spec 058) ───────────────────────────────────────────────
         ModelListUpdates = Meter.CreateCounter<long>(
@@ -402,6 +404,9 @@ public static partial class PipelineTelemetry
             return RunPhases.Other;
 
         var key = phase.ToLowerInvariant();
+        if (key.EndsWith(PhaseUsage.FallbackKeySuffix, StringComparison.Ordinal))
+            key = key[..^PhaseUsage.FallbackKeySuffix.Length];
+
         return key switch
         {
             "analysis" => RunPhases.Analysis,

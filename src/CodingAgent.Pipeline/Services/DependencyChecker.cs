@@ -12,11 +12,17 @@ namespace CodingAgent.Pipeline.Services;
 public sealed class DependencyChecker : IDependencyChecker
 {
     private readonly ILogger _logger;
+    private readonly IPublicIssueReader? _publicIssues;
 
-    public DependencyChecker(ILogger logger)
+    /// <param name="logger">The logger.</param>
+    /// <param name="publicIssues">
+    /// Reads issues of public repositories without a connection. When null, a URL that matches no provider stays unresolved.
+    /// </param>
+    public DependencyChecker(ILogger logger, IPublicIssueReader? publicIssues = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
+        _publicIssues = publicIssues;
     }
 
     /// <inheritdoc/>
@@ -140,8 +146,7 @@ public sealed class DependencyChecker : IDependencyChecker
     /// Resolves the state of a URL-based cross-tracker dependency reference.
     /// Matches the URL against <see cref="DependencyRoutingContext.ProviderUrlPrefixes"/> to find the correct provider,
     /// then calls <see cref="IIssueProvider.IsIssueClosedAsync"/> on that provider.
-    /// If no matching provider prefix is found, logs a warning and treats the dependency as
-    /// unresolved (returns false, blocking dispatch).
+    /// A URL that belongs to no provider is read publicly (<see cref="ResolvePublicIssueAsync"/>).
     /// </summary>
     private async Task<bool> ResolveUrlDepAsync(
         string url,
@@ -167,12 +172,11 @@ public sealed class DependencyChecker : IDependencyChecker
             }
         }
 
+        matchedProviderId ??= await FindOwningProviderAsync(url, issueIdentifier, routing, ct);
+
         if (matchedProviderId is null || !allProviders.TryGetValue(matchedProviderId, out var provider))
         {
-            _logger.Warning(
-                "No configured issue provider matches URL dependency {Url} for issue #{Identifier}. Treating as unresolved.",
-                url, issueIdentifier);
-            return false;
+            return await ResolvePublicIssueAsync(url, issueIdentifier, ct);
         }
 
         // Extract the issue number from the URL — it's the last path segment after /issues/.
@@ -194,26 +198,69 @@ public sealed class DependencyChecker : IDependencyChecker
     }
 
     /// <summary>
+    /// Asks the providers without a URL prefix whether <paramref name="url"/> is in their tracker. A GitLab tracker is
+    /// configured by its numeric project ID, so only the provider knows its path. A provider that fails is skipped.
+    /// </summary>
+    private async Task<string?> FindOwningProviderAsync(
+        string url, string issueIdentifier, DependencyRoutingContext routing, CancellationToken ct)
+    {
+        foreach (var (providerId, provider) in routing.AllProviders)
+        {
+            if (routing.ProviderUrlPrefixes.ContainsKey(providerId))
+                continue;
+
+            try
+            {
+                if (await provider.OwnsIssueUrlAsync(url, ct))
+                    return providerId;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.Warning(ex,
+                    "Issue provider {ProviderId} could not tell whether URL dependency {Url} of issue #{Identifier} is in its tracker",
+                    providerId, url, issueIdentifier);
+            }
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// Resolves a URL that belongs to no configured tracker by reading the issue publicly. An issue that cannot be read
+    /// that way (a private repository, for example) is unresolved and blocks dispatch.
+    /// </summary>
+    private async Task<bool> ResolvePublicIssueAsync(string url, string issueIdentifier, CancellationToken ct)
+    {
+        var isClosed = _publicIssues is null ? null : await _publicIssues.IsClosedAsync(url, ct);
+        if (isClosed is null)
+            _logger.Warning(
+                "URL dependency {Url} of issue #{Identifier} matches no configured issue provider and cannot be read publicly. Treating as unresolved.",
+                url, issueIdentifier);
+        return isClosed ?? false;
+    }
+
+    /// <summary>
     /// Extracts the issue number string from a GitHub or GitLab issue URL.
     /// Returns null if the URL does not match the expected pattern.
     /// </summary>
     private static string? ExtractIssueNumberFromUrl(string url)
     {
-        // Both GitHub and GitLab issue URLs end with /issues/{digits}.
+        // Both GitHub and GitLab issue URLs end with /issues/{digits}; GitLab also writes /-/work_items/{digits}.
         // GitHub: https://github.com/{owner}/{repo}/issues/{number}
         // GitLab: https://gitlab.com/{namespace}/{project}/-/issues/{number}
-        // In both cases LastIndexOf("/issues/") finds the correct terminal segment.
+        //     or: https://gitlab.com/{namespace}/{project}/-/work_items/{number}
+        // In all cases LastIndexOf(marker) finds the correct terminal segment.
         // TODO: The comment above and this implementation both assume the URL was
         // already validated by the DependencyParser regex (which enforces the /-/ prefix
         // for GitLab). The method itself uses LastIndexOf("/issues/") without the /-/
         // guard, so it would extract the number from a structurally similar but invalid
         // URL too — but since callers only pass URLs that passed the parser regex, this
         // is safe as long as the two stay in sync.
-        var issuesIndex = url.LastIndexOf("/issues/", StringComparison.OrdinalIgnoreCase);
+        var marker = url.Contains("/-/work_items/", StringComparison.OrdinalIgnoreCase) ? "/work_items/" : "/issues/";
+        var issuesIndex = url.LastIndexOf(marker, StringComparison.OrdinalIgnoreCase);
         if (issuesIndex < 0)
             return null;
 
-        var numberPart = url[(issuesIndex + "/issues/".Length)..];
+        var numberPart = url[(issuesIndex + marker.Length)..];
         // Strip any trailing path segments or query strings
         var slashOrQuery = numberPart.IndexOfAny(['/', '?', '#']);
         if (slashOrQuery >= 0)

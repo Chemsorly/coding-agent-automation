@@ -8,6 +8,7 @@ using CodingAgent.Infrastructure.Git;
 using CodingAgent.Infrastructure.Resilience;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 using Serilog;
 using MergeResult = CodingAgent.Pipeline.Models.MergeResult;
 
@@ -199,15 +200,41 @@ public partial class GitLabRepositoryProvider : GitLabProviderBase, IRepositoryP
         => SharedRepositoryOperations.GetWorkingTreeFingerprintAsync(workspacePath, excludedPaths, ct);
 
     /// <inheritdoc />
-    public string? GetCommitWebUrl(string commitSha)
+    public string? GetCommitWebUrl(string commitSha) =>
+        ProjectWebUrl is not { } webUrl || string.IsNullOrEmpty(commitSha)
+            ? null
+            : $"{webUrl}/-/commit/{commitSha}";
+
+    /// <inheritdoc />
+    public string? FormatCloseReference(IssueIdentifier issueIdentifier, string? issueUrl) =>
+        string.IsNullOrEmpty(issueUrl) || IsIssueOfThisProject(issueUrl)
+            ? $"Closes #{issueIdentifier}"
+            : $"Closes {issueUrl}";
+
+    /// <summary>
+    /// This project's web address, from the clone URL the API reported; null before <see cref="GitLabProviderBase.ValidateAsync"/>.
+    /// </summary>
+    private string? ProjectWebUrl
     {
-        if (string.IsNullOrEmpty(HttpUrlToRepo) || string.IsNullOrEmpty(commitSha))
-            return null;
-        var webUrl = HttpUrlToRepo.EndsWith(".git", StringComparison.OrdinalIgnoreCase)
-            ? HttpUrlToRepo[..^".git".Length]
-            : HttpUrlToRepo;
-        return $"{webUrl}/-/commit/{commitSha}";
+        get
+        {
+            if (string.IsNullOrEmpty(HttpUrlToRepo))
+                return null;
+            return HttpUrlToRepo.EndsWith(".git", StringComparison.OrdinalIgnoreCase)
+                ? HttpUrlToRepo[..^".git".Length]
+                : HttpUrlToRepo;
+        }
     }
+
+    /// <summary>
+    /// Compares with the project's web address, not the API URL: the API URL can be an internal one, and an
+    /// install under a path puts that path into issue URLs. False when the project is not known yet.
+    /// </summary>
+    private bool IsIssueOfThisProject(string issueUrl) =>
+        IssueReferenceParser.TryParseIssueUrl(issueUrl, out var issue)
+        && Uri.TryCreate(ProjectWebUrl, UriKind.Absolute, out var project)
+        && string.Equals(issue.Host, project.Authority, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(issue.RepositoryPath, project.AbsolutePath.Trim('/'), StringComparison.OrdinalIgnoreCase);
 
     /// <inheritdoc />
     // The Commits API, not the Repository Files API: only it returns the commit and takes an author.

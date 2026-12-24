@@ -75,6 +75,7 @@ public static class JobAssignmentMessageFactory
             ConsolidationTemplateId = request.ConsolidationTemplateId,
             ConsolidationLastSuccessfulRunUtc = request.ConsolidationLastSuccessfulRunUtc,
             TriageContextMarkdown = request.TriageContextMarkdown,
+            PreviousFeedbackCategories = request.PreviousFeedbackCategories,
             AutoDispatch = request.AutoDispatch,
             RefactoringFocus = request.RefactoringFocus,
             StalenessSignal = request.StalenessSignal,

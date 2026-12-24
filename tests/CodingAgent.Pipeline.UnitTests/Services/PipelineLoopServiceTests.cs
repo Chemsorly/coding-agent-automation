@@ -1813,6 +1813,45 @@ public class PipelineLoopServiceTests : IAsyncDisposable
         Assert.Equal(3, capturedLimit);
     }
 
+    /// <summary>
+    /// A request timeout ends the poll loop early, so this template and the ones after it have no poll result.
+    /// No result says nothing about the open pull requests, so the list counts as incomplete.
+    /// </summary>
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task RunHousekeepingAsync_WhenTheTemplateHasNoPollResult_ShouldReportTheListAsIncomplete(
+        bool? pollResult, bool expectedIncomplete)
+    {
+        bool? reported = null;
+        var housekeepingMock = new Mock<IHousekeepingService>();
+        housekeepingMock.Setup(h => h.ExecuteAsync(It.IsAny<HousekeepingRequest>(), It.IsAny<CancellationToken>()))
+            .Callback<HousekeepingRequest, CancellationToken>((request, _) => reported = request.WasInputTruncated)
+            .Returns(Task.CompletedTask);
+        var mockRepoProvider = new Mock<IRepositoryProvider>();
+        mockRepoProvider.Setup(r => r.SupportsServerSideBranchUpdate).Returns(true);
+        var svc = CreateServiceWithHousekeeping(housekeepingMock.Object);
+        svc._cacheManager.RepoProviders["rp-hk"] = mockRepoProvider.Object;
+        svc._cacheManager.IssueProviders["ip-1"] = _mockIssueProvider.Object;
+        var template = new PipelineJobTemplate
+        {
+            Id = "t-1",
+            Name = "T",
+            IssueProviderId = "ip-1",
+            RepoProviderId = "rp-hk",
+            Enabled = true,
+            HousekeepingEnabled = true
+        };
+        var truncated = new Dictionary<string, bool>();
+        if (pollResult is { } value) truncated[template.Id] = value;
+
+        await svc.RunHousekeepingAsync(
+            BuildSnapshot([template]), new Dictionary<string, List<PullRequestSummary>>(), truncated, CancellationToken.None);
+
+        reported.Should().Be(expectedIncomplete);
+    }
+
     [Fact]
     public async Task RunHousekeepingAsync_LimitClampsToMinimumOne()
     {

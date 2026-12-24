@@ -12,7 +12,6 @@ using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using System.Text.RegularExpressions;
 
 namespace CodingAgent.Api;
 
@@ -24,9 +23,6 @@ namespace CodingAgent.Api;
 /// </summary>
 public static class ConfigEndpoints
 {
-    /// <summary>Valid secret key names: must start with a letter or underscore, followed by letters, digits, underscores.</summary>
-    private static readonly Regex SecretKeyPattern = new(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.Compiled, matchTimeout: TimeSpan.FromSeconds(1));
-
     /// <summary>The 400 for an agent provider config read or write: agent configs are built per route (spec 053).</summary>
     internal const string AgentProviderConfigsRetired =
         "Agent provider configs no longer exist: the tool settings are on the agent profile (Settings → Agents → Profiles).";
@@ -240,6 +236,11 @@ public static class ConfigEndpoints
             return $"Another agent profile is named '{duplicate.DisplayName}'.";
         if (string.IsNullOrWhiteSpace(profile.JobTemplate))
             return "A job template is required.";
+        var duplicateServer = profile.McpServers
+            .GroupBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+            .FirstOrDefault(g => g.Count() > 1);
+        if (duplicateServer is not null)
+            return $"Two MCP servers are named '{duplicateServer.Key}'. Give each server its own name.";
         if (toolsByKey.Count == 0)
             return null;
 
@@ -274,6 +275,9 @@ public static class ConfigEndpoints
         IQualityGateConfigStore store,
         CancellationToken ct)
     {
+        if (QualityGateConfigValidator.Validate(config) is { IsValid: false } invalid)
+            return TypedResults.BadRequest(invalid.ErrorMessage);
+
         return await SaveAsync(() => store.SaveQualityGateConfigAsync(config, ct));
     }
 
@@ -335,8 +339,9 @@ public static class ConfigEndpoints
     }
 
     /// <summary>
-    /// PUT /api/config/projects. Rejects overrides outside the range of the setting they override (400, one sentence
-    /// per override), so a bad value never reaches the resolver.
+    /// The save behind PUT /api/ui/settings/projects. Rejects overrides outside the range of the setting they override
+    /// (400, one sentence per override), so a bad value never reaches the resolver, and a secret name a shell cannot
+    /// read (400).
     /// </summary>
     internal static async Task<IResult> SaveProject(
         [FromBody] PipelineProject project,
@@ -346,6 +351,9 @@ public static class ConfigEndpoints
         var errors = PipelineSettingsValidator.ValidateOverrides(project);
         if (errors.Count > 0)
             return TypedResults.BadRequest(string.Join(" ", errors));
+
+        if (InvalidSecretName(project.Secrets) is { } invalid)
+            return TypedResults.BadRequest(invalid);
 
         return await SaveAsync(() => store.SaveProjectAsync(project, ct));
     }
@@ -433,21 +441,26 @@ public static class ConfigEndpoints
         return result;
     }
 
+    /// <summary>The message for the first name in <paramref name="secrets"/> that <see cref="SecretNameRule"/> refuses, or null.</summary>
+    private static string? InvalidSecretName(IReadOnlyDictionary<string, string>? secrets) =>
+        secrets?.Keys.FirstOrDefault(name => !SecretNameRule.IsValid(name)) is { } invalid
+            ? $"Secret name '{invalid}' is invalid; names must start with a letter or underscore and contain only letters, digits and underscores."
+            : null;
+
     /// <summary>The first invalid secret name or setup step of <paramref name="template"/>, or null.</summary>
     private static string? InvalidSecretOrSetupStep(PipelineJobTemplate template)
     {
-        // Validate secret key names: must match ^[A-Za-z_][A-Za-z0-9_]*$ (same rule as project secrets).
         // NOTE: [WARNING] No server-side check for duplicate secret keys. Because Secrets is a
         // Dictionary<string,string>, duplicate keys in the JSON payload are silently resolved by the
         // serializer (last value wins) rather than reported as a validation error. The prior UI guard
         // in RepoProviderSection.razor ("Duplicate key.") was removed and not reintroduced on the
         // template path. If the client-side guard in RepositorySettingsEditor.razor is bypassed,
         // users get no feedback about duplicates. Consider adding a duplicate-key check here.
-        if (template.Secrets?.Keys.FirstOrDefault(key => !SecretKeyPattern.IsMatch(key)) is { } invalidKey)
-            return $"Secret name '{invalidKey}' is invalid; names must start with a letter or underscore and contain only letters, digits and underscores.";
+        if (InvalidSecretName(template.Secrets) is { } invalidName)
+            return invalidName;
 
-        // Validate setup steps: each step must have both a name and a command.
-        if (template.SetupSteps?.Any(step => string.IsNullOrWhiteSpace(step.Name) || string.IsNullOrWhiteSpace(step.Command)) == true)
+        // Validate setup steps: each step must have both a name and a command. A JSON body can hold a null step.
+        if (template.SetupSteps?.Any(step => step is null || string.IsNullOrWhiteSpace(step.Name) || string.IsNullOrWhiteSpace(step.Command)) == true)
             return "Each setup step must have a name and a command.";
 
         return null;
@@ -673,6 +686,17 @@ public static class ConfigEndpoints
     }
 
     /// <summary>
+    /// Parts that every export has contained since the first release, also when they are empty. A JSON file without
+    /// them is not an export. Parts added later (agent routing, capacity, thresholds, notification templates) must not
+    /// be listed here: older bundles lack them.
+    /// </summary>
+    private static readonly string[] ExportParts = ["providerConfigs", "projects", "jobTemplates"];
+
+    private static bool IsConfigExport(JsonElement root) =>
+        root.ValueKind == JsonValueKind.Object
+        && ExportParts.All(part => root.EnumerateObject().Any(p => string.Equals(p.Name, part, StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>
     /// Deserializes and validates the uploaded config bundle.
     /// Returns a non-null <see cref="ConfigBundle"/> when successful (error is null),
     /// or a non-null <see cref="IResult"/> error when validation fails (bundle is a stub).
@@ -696,15 +720,18 @@ public static class ConfigEndpoints
         try
         {
             using var stream = file.OpenReadStream();
-            bundle = await JsonSerializer.DeserializeAsync<ConfigBundle>(stream, ImportOptions, ct);
+            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+            // Every member of the bundle is optional, so any other JSON object would read as an empty bundle and erase everything.
+            bundle = IsConfigExport(document.RootElement) ? document.Deserialize<ConfigBundle>(ImportOptions) : null;
         }
-        catch (JsonException ex)
+        // InvalidOperationException: reading a property name that is not valid text (a lone surrogate, non-UTF-8 bytes).
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid JSON: {ex.Message}" }));
         }
 
         if (bundle is null)
-            return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = "Empty or invalid bundle" }));
+            return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = "This file is not a configuration export. Nothing was changed." }));
 
         var settingsErrors = ValidateImportedSettings(bundle);
         if (settingsErrors.Count > 0)
@@ -725,6 +752,14 @@ public static class ConfigEndpoints
         var notificationTemplateErrors = ValidateImportedNotificationTemplates(bundle);
         if (notificationTemplateErrors.Count > 0)
             return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid notification templates: {string.Join(" ", notificationTemplateErrors)}" }));
+
+        var qualityGateErrors = ValidateImportedQualityGates(bundle);
+        if (qualityGateErrors.Count > 0)
+            return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid quality gates: {string.Join(" ", qualityGateErrors)}" }));
+
+        var secretAndSetupStepErrors = ValidateImportedSecretsAndSetupSteps(bundle);
+        if (secretAndSetupStepErrors.Count > 0)
+            return (new ConfigBundle(), TypedResults.BadRequest(new ImportExportResult { Success = false, Message = $"Invalid secrets or setup steps: {string.Join(" ", secretAndSetupStepErrors)}" }));
 
         return (bundle, null);
     }
@@ -772,6 +807,69 @@ public static class ConfigEndpoints
         {
             return [$"The agent capacity limits cannot be read: {ex.Message}"];
         }
+    }
+
+    /// <summary>
+    /// The bundle's quality gates that cannot be read or that a save would refuse, each named. The gate is read with the
+    /// options the store loads it with.
+    /// </summary>
+    private static List<string> ValidateImportedQualityGates(ConfigBundle bundle)
+    {
+        var errors = new List<string>();
+        foreach (var dto in bundle.QualityGateConfigs ?? [])
+        {
+            if (dto is null)
+            {
+                errors.Add("A quality gate entry cannot be read: it is null.");
+                continue;
+            }
+
+            var name = string.IsNullOrWhiteSpace(dto.Name) ? dto.Id.ToString() : dto.Name;
+            try
+            {
+                var gate = string.IsNullOrWhiteSpace(dto.Configuration)
+                    ? null
+                    : JsonSerializer.Deserialize<QualityGateConfiguration>(dto.Configuration, PipelineJsonOptions.Lenient);
+                if (gate is null)
+                    errors.Add($"Quality gate '{name}' cannot be read: it has no configuration.");
+                else if (QualityGateConfigValidator.Validate(gate) is { IsValid: false } invalid)
+                    errors.Add($"Quality gate '{name}': {invalid.ErrorMessage}");
+            }
+            catch (JsonException ex)
+            {
+                errors.Add($"Quality gate '{name}' cannot be read: {ex.Message}");
+            }
+        }
+        return errors;
+    }
+
+    /// <summary>
+    /// The bundle's projects and templates that hold a secret name or a setup step which a save would refuse, each
+    /// named. Each is read with the options the store loads it with. It runs after the settings and routing checks,
+    /// which refuse project settings and template configurations that cannot be read.
+    /// </summary>
+    private static List<string> ValidateImportedSecretsAndSetupSteps(ConfigBundle bundle)
+    {
+        var errors = new List<string>();
+        foreach (var project in bundle.Projects ?? [])
+        {
+            var settings = project.Settings is null
+                ? null
+                : JsonSerializer.Deserialize<PipelineProject>(project.Settings, PipelineJsonOptions.Default);
+            if (InvalidSecretName(settings?.Secrets) is { } invalid)
+                errors.Add($"Project '{project.Name}': {invalid}");
+        }
+
+        foreach (var dto in bundle.JobTemplates ?? [])
+        {
+            var template = string.IsNullOrWhiteSpace(dto.Configuration)
+                ? null
+                : JsonSerializer.Deserialize<PipelineJobTemplate>(dto.Configuration, PipelineJsonOptions.Lenient);
+            if (template is not null && InvalidSecretOrSetupStep(template) is { } invalid)
+                errors.Add($"Template '{dto.Name}': {invalid}");
+        }
+
+        return errors;
     }
 
     /// <summary>

@@ -54,6 +54,17 @@ The web host signs short-lived user tokens that the Pipeline API checks on its U
 
 The Pipeline API generates short-lived GitHub installation tokens for agents on demand. GitHub App private keys are kept by the Pipeline API and read by the Scheduler, which needs them to poll the trackers; agents never receive them, only time-limited tokens for API calls.
 
+Each token holds only what its run does with the repository. The API picks the scope from the run type of the stored work item, when the agent claims it and on every refresh, never from what the agent asks for:
+
+| Run | Repository token | CI token |
+|---|---|---|
+| Implementation (rework included): pushes its branch, opens and updates its pull request | `contents: write`, `pull_requests: write`, `actions: read` | `contents: read`, `actions: read` |
+| PR review: posts its review | `contents: read`, `pull_requests: write` | `contents: read` |
+| Decomposition, triage, brain consolidation: clone only | `contents: read` | `contents: read` |
+| Refactoring scan: clones and creates its issues | `contents: read`, `issues: write` | — |
+
+A run's brain keeps `contents: write`, `pull_requests: write` and `actions: read` unless the brain is read-only (then `contents: read`). The other repositories a run only clones get `contents: read`. A run whose type the API cannot tell gets `contents: read`. The GitHub App installation still needs the widest of these permissions. GitLab and personal access tokens cannot be narrowed: the agent gets the stored token.
+
 ### Per-Process Environment Variables
 
 Secrets injected for a pipeline run (the project's and the repository's) are scoped to the **setup step processes and the child agent process**. They are set on `ProcessStartInfo.Environment` before each of these processes launches and do not affect the agent host process, any other running agent, or any other process the host starts. This means there is no risk of secret leakage between concurrent runs or into the agent host's own environment. On OpenCode routes the secrets go to the OpenCode server process, which the worker starts once per pod with the run's secrets; OpenCode chats get none.
@@ -73,7 +84,18 @@ For Kubernetes deployments, a Helm chart is provided at `helm/coding-agent-autom
 
 ### Install
 
+> **Upgrading to the release with fallback routes (Spec 061):**
+> - **Switches.** Settings → Agents → Routing has two switches. **Light models** starts on when any global or repository row has a light model or light effort, else off; **Fallback routes** starts off. No work runs on a fallback until an admin gives a row a fallback and switches Fallback routes on.
+> - **OpenCode credentials per backend.** OpenCode now has one credential per backend, `opencode:<backend>`, the part of the route's model before the first `/`, shown as "OpenCode · \<backend>". A stored `opencode` pause applies only to OpenCode routes with a blank or `auto` model, or one without a backend prefix, so if OpenCode was paused before the upgrade, pause the backends in use by hand or resume it.
+> - **Model lists per credential.** Model lists are now stored per credential, not per tool: the Claude Code list becomes the Claude subscription's; press **Update models** for the Claude API key, whose list is empty until then. The endpoint is now `POST /api/ui/settings/models/{credential}/update`.
+> - **From v0.4.16:** that release already has the database migration, the stored switches, the dispatch to the fallback, the switch inside a run, the OpenCode credentials per backend, the model lists per credential and `POST /api/ui/settings/models/{credential}/update`. The switches on the Routing page, the API key's own list and the Run page line are new. v0.4.16 used light models whatever its stored switch said: if you use them, check that **Light models** is on.
+> - **While replicas roll:** an old agent ignores the fallback and ends a refused run as before, which is queued again; a new agent with an old API gets no fallback; open browser tabs must reload.
+>
+> No chart change is needed; the migration `AddWorkItemFallbackCredential` adds one nullable column to `WorkItems`.
+
 > **Upgrading to the release that writes changed agent credentials:** on an install without `secrets.agentApiKey` and `existingSecret`, the upgrade writes the non-empty `secrets.claudeOauthToken`, `secrets.claudeApiKey`, `secrets.opencodeConfigContent` and `secrets.otelHeaders` from your values into the agent Secret. Earlier releases ignored them after the first install. If you patched a newer value into the Secret by hand, update or empty the Helm value before you upgrade, or the old value comes back. See [Agent Secret](#agent-secret).
+
+> **Upgrading to the release without `database.migrateOnStartup`:** the Pipeline API now always applies pending migrations when it starts. If your values set it to `false`, the render fails until you remove it.
 
 > **Upgrading to the release with notifications (Spec 059):** nothing is sent until a destination exists. Global destinations are Helm values (`notifications.destinations`, each with a Secret that holds the webhook URL; see [Key values.yaml Settings](#key-valuesyaml-settings)); project admins add their own on the project page → Notifications. Set `web.publicUrl` to the cockpit's public address so messages link to the run, the triage and the credentials page; without it they link only to the issue and the pull request. With a destination set, the API pods connect out to `discord.com` or `*.api.powerplatform.com`: allow that where egress from the API pods is restricted. Config exports now carry the global template overrides (`notificationTemplates`) and the project destinations with their webhook URLs, so keep exports private; an older bundle imports with the built-in templates. While replicas roll, a change recorded by an old API replica sends nothing. No database migration: the last delivery of each destination is one row in the existing key-value store. See [Notifications](notifications.md).
 
@@ -172,6 +194,7 @@ The chart deploys:
 | `existingSecret` | Use a pre-existing K8s Secret instead of chart-managed one. Optional keys `opencode-config-content`, `claude-api-key`, `claude-oauth-token` and `status-api-key` are read from it too (e.g. synced by external-secrets). |
 | `auth.admin.enabled` / `auth.admin.existingSecret` | Local `admin` login (default: enabled). The admin password comes from `<release>-coding-agent-automation-admin`, generated by the secret-init hook, or from an existing Secret. See [Authentication](authentication.md). |
 | `auth.oidc.*` | The OIDC identity provider: `enabled`, `name`, `issuer`, `clientId`, `clientSecret.existingSecret`/`key`, `scopes`, `usernameClaim`, `groupsClaim`. See [Authentication](authentication.md). |
+| `auth.mcp.enabled` | Read-only MCP server at `<web.publicUrl>/mcp` for people's own coding agents (default: `false`). Needs `auth.oidc` and `web.publicUrl`, or the render fails, and a public client at the identity provider. See [Authentication](authentication.md#mcp-server). |
 | `auth.rbac.defaultRole` / `auth.rbac.bindings` | Roles (`readonly`, `operator`, `admin`) bound to OIDC groups or users, globally or per project. See [Authentication](authentication.md#roles). |
 | `auth.sessionDuration` / `auth.loginRateLimitPerMinute` | Session lifetime (default `12h`) and admin login attempts per client IP per minute (default `5`). |
 | `otel.endpoint` | OTLP collector endpoint |
@@ -179,11 +202,10 @@ The chart deploys:
 | `otel.apiServiceName` | `OTEL_SERVICE_NAME` for the Pipeline API process (default: `coding-agent-api`). Separates API spans and metrics from the Blazor web process in Tempo and Prometheus. ⚠️ If upgrading from a release where this defaulted to `coding-agent-web`, update any Grafana dashboards or alerts that filter on `service.name="coding-agent-web"` for API traffic. |
 | `web.env.faroCollectorUrl` | Grafana Faro collector URL for frontend RUM monitoring. Leave empty to disable (default: `""`). See [Faro configuration](configuration.md#frontend-observability-grafana-faro) for details. |
 | `web.env.basePath` | Base path for the Blazor web UI, injected as the `<base href>` in the HTML shell (default: `"./"`, the app root). With the default or another relative value, the web host renders a relative base that climbs from the requested route back to the app root (`./` on `/overview`, `../` on `/runs/{id}`), so directly loaded nested routes find their assets both at a root-path deployment and behind a reverse proxy that strips its prefix (e.g., Rancher's service proxy). An absolute path (e.g., Rancher: `"/k8s/clusters/c-xxxxx/proxy/"`) pins the base and is used as is; a trailing `/` is appended if missing. **Not supported together with sign-in (Spec 049):** login redirects need the UI at the root of its host; use an Ingress instead. |
-| `web.publicUrl` | Public address of the cockpit with its base path, e.g. `https://caa.example.com` (default: empty). Notifications use it for links to the run, the triage and the credentials page; empty means messages link only to the issue and the pull request. Must start with `http://` or `https://`, or the render fails. Passed to the API pods only, as `WebUI__PublicUrl`. |
+| `web.publicUrl` | Public address of the cockpit with its base path, e.g. `https://caa.example.com` (default: empty). Notifications use it for links to the run, the triage and the credentials page; empty means messages link only to the issue and the pull request. Must start with `http://` or `https://`, or the render fails. Passed to the API pods as `WebUI__PublicUrl`. The MCP server (`auth.mcp`) derives its address from it and then needs it to be `https` without a path. |
 | `database.host` | PostgreSQL hostname (required) |
 | `database.port` | PostgreSQL port (default: `5432`) |
 | `database.auth.existingSecret` | K8s Secret containing database credentials (keys: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`) |
-| `database.migrateOnStartup` | Apply EF Core migrations on Pipeline API startup (default: `true`). With `false` the API refuses to start while migrations are pending. The API image has no migration tool, so to apply them, upgrade once with `true`. |
 | `database.sslMode` | Npgsql SSL mode: `Disable`, `Prefer`, `Require`, `VerifyCA`, `VerifyFull`. Defaults to `Require` in production if not set. Use `Disable` for in-cluster Postgres without TLS. |
 | `workDistribution.dispatch.rateLimitPerSecond` | Max dispatches per second (default: `10`) |
 | `workDistribution.dispatch.chatJobMaxDurationSeconds` | Max lifetime (seconds) of a **chat session** K8s Job pod (default: `7200`). Sets `activeDeadlineSeconds` on chat pods only. Work-item agent jobs and consolidation jobs derive their deadline from `PipelineConfiguration.AgentTimeout` (per-project overridable, default 30 min). |
@@ -264,6 +286,7 @@ Four optional limits cap how many agents run at once:
 - The Helm values say what the infrastructure can carry, for example 4 Kiro credential PVCs → at most 4 Kiro pods. The UI values say how much of that the agents may use now.
 - The lowest limit that is set applies. A UI value above the Helm value is saved, but Helm applies; the page shows "capped by the Helm chart at N". 0 or no value means no limit, in Helm and in the UI.
 - Running agents are counted from the agent Jobs in the namespace (label `app.kubernetes.io/component=agent-job`) that have not ended: pipeline runs, consolidation, triage and chats. Model-fetch Jobs (`app.kubernetes.io/component=model-fetch`) are not counted and skip the limits, but the credential PVC a Kiro model-fetch Job mounts counts as held for every start.
+- A run that succeeded keeps its slot until its pod has exited, usually a few seconds after the run ends, so the next agent finds that node free. The Job Controller deletes the Job of a pod that still runs 2 minutes later. A failed or cancelled run frees its slot at once, because its Job is deleted.
 - Chats count toward every limit. A Helm limit refuses a new chat; a UI limit never does, it only holds pipeline work.
 - Lowering a limit never stops a running agent; new agents wait until fewer run than the limit.
 - When the all-agents limit is reached, the Scheduler ends its dispatch cycle; when a template limit is reached, it stops that template for the cycle. Held work stays Pending on the Work page.
@@ -409,7 +432,7 @@ The Pipeline API has no leader election, so it does not need a `coordination.k8s
 rules:
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["create", "get", "list", "watch", "delete"]
+    verbs: ["get", "list", "delete"]
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["create", "get", "update"]
@@ -419,9 +442,6 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]                 # per-Job: pod log tail of failed agent pods, kept on the run summary
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["create", "delete"]   # per-Job derived-key Secrets (GC'd via ownerReference)
 ```
 
 **Scheduler** (`CodingAgent.Scheduler`) ServiceAccount:

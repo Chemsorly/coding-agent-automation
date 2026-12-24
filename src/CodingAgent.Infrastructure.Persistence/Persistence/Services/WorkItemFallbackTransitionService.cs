@@ -107,13 +107,10 @@ public sealed class WorkItemFallbackTransitionService : IWorkItemFallbackTransit
     {
         var result = await _workItemTransition.TransitionAsync(workItemId, status, BuildMutationAction(status, errorMessage, failureReason), ct: ct);
 
-        if (result)
-        {
-            if (_logger.IsEnabled(LogLevel.Information))
-                _logger.LogInformation(
-                    "WorkItem {WorkItemId} transitioned to {Status}",
-                    workItemId, status);
-        }
+        if (result && _logger.IsEnabled(LogLevel.Information))
+            _logger.LogInformation(
+                "WorkItem {WorkItemId} transitioned to {Status}",
+                workItemId, status);
 
         return result;
     }

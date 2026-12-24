@@ -6,6 +6,7 @@ using CodingAgent.Pipeline.Telemetry;
 using CodingAgent.Web.TestUtilities;
 using k8s.Models;
 using Microsoft.Extensions.Diagnostics.Metrics.Testing;
+using Microsoft.Extensions.Time.Testing;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
@@ -1759,33 +1760,132 @@ public sealed class ReconciliationLoopTests : IDisposable
             jobName, _options.Namespace, It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    // ─── Orphan cleanup: the pod of a finished run exits by itself ────────────
+
+    private readonly FakeTimeProvider _time = new(DateTimeOffset.UtcNow);
+
+    private ReconciliationLoop CreateLoopWithClock() =>
+        new(_workItemClient.Object, _k8sClient.Object, _options, timeProvider: _time);
+
+    /// <summary>A Job that started 3 hours ago and whose pod still runs. Its work item is not active by default.</summary>
+    private static V1Job MakeJobWithRunningPod(Guid id) =>
+        MakeJob($"caa-{id:N}"[..12], id, active: true, startTime: DateTime.UtcNow.AddHours(-3));
+
+    private static Task SweepAsync(ReconciliationLoop loop, V1Job job) =>
+        loop.CleanupOrphansAsync(new V1JobList { Items = [job] }, CancellationToken.None);
+
+    private void VerifyJobDeletes(Times times) =>
+        _k8sClient.Verify(c => c.DeleteJobAsync(
+            It.IsAny<string>(), _options.Namespace, It.IsAny<CancellationToken>()), times);
+
     /// <summary>
-    /// AC: a running Job (StartTime > 600s ago) whose WorkItem is terminal (not in active set)
-    /// must be deleted. This is the PVC-release path — the DB frees the RWO PVC at the terminal
-    /// transition, so the next kiro run needs that pod gone.
+    /// The agent reports the end of its run before its pod exits. Deleting the Job in between frees the run's slot while
+    /// the pod still occupies its node, so the next agent is placed next to another one.
     /// </summary>
     [Fact]
-    public async Task CleanupOrphans_RunningJob_StartTimeOlderThan600s_TerminalWorkItem_IsDeleted()
+    public async Task CleanupOrphans_PodOfAFinishedRunIsStillExiting_JobIsKept()
     {
+        var loop = CreateLoopWithClock();
+        var job = MakeJobWithRunningPod(Guid.NewGuid());
+
+        await SweepAsync(loop, job);
+        _time.Advance(ReconciliationLoop.PodExitGrace - TimeSpan.FromSeconds(1));
+        await SweepAsync(loop, job);
+
+        VerifyJobDeletes(Times.Never());
+    }
+
+    /// <summary>
+    /// A pod that does not exit must not hold its slot and its RWO credential PVC for good: both count as taken while
+    /// the Job exists.
+    /// </summary>
+    [Fact]
+    public async Task CleanupOrphans_PodStillRunsAfterTheExitGrace_JobIsDeleted()
+    {
+        var loop = CreateLoopWithClock();
+        var job = MakeJobWithRunningPod(Guid.NewGuid());
+
+        await SweepAsync(loop, job);
+        _time.Advance(ReconciliationLoop.PodExitGrace);
+        await SweepAsync(loop, job);
+
+        VerifyJobDeletes(Times.Once());
+    }
+
+    [Fact]
+    public async Task CleanupOrphans_PodExitsWithinTheGrace_FinishedJobIsKeptForItsLogs()
+    {
+        var loop = CreateLoopWithClock();
         var id = Guid.NewGuid();
-        var jobName = $"caa-{id:N}"[..12];
-        // Running job (no CompletionTime) but StartTime is old — WorkItem already terminal in DB
-        var staleRunningJob = MakeJob(jobName, id, active: true,
-            startTime: DateTime.UtcNow.AddSeconds(-700)); // started 700s ago
+        var running = MakeJobWithRunningPod(id);
 
-        _k8sClient.Setup(c => c.ListJobsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new V1JobList { Items = [staleRunningJob] });
+        await SweepAsync(loop, running);
+        _time.Advance(ReconciliationLoop.PodExitGrace);
+        await SweepAsync(loop, MakeJob(running.Metadata.Name, id, succeeded: true,
+            startTime: running.Status.StartTime, completionTime: DateTime.UtcNow));
 
-        // WorkItem is terminal (e.g. Succeeded/Failed/Cancelled) — not in active set
-        _workItemClient.Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+        VerifyJobDeletes(Times.Never());
+    }
+
+    [Fact]
+    public async Task CleanupOrphans_DeleteFailsAfterTheExitGrace_IsRetriedAtTheNextSweep()
+    {
+        _k8sClient.Setup(c => c.DeleteJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("Kubernetes API unavailable"));
+        var loop = CreateLoopWithClock();
+        var job = MakeJobWithRunningPod(Guid.NewGuid());
+
+        await SweepAsync(loop, job);
+        _time.Advance(ReconciliationLoop.PodExitGrace);
+        await SweepAsync(loop, job);
+        await SweepAsync(loop, job);
+
+        VerifyJobDeletes(Times.Exactly(2));
+    }
+
+    /// <summary>
+    /// A failed work item can become Running again when its Job starts a replacement pod. The time before that must not
+    /// count when the item ends the second time.
+    /// </summary>
+    [Fact]
+    public async Task CleanupOrphans_WorkItemWasActiveAgainInBetween_ExitGraceStartsAnew()
+    {
+        var loop = CreateLoopWithClock();
+        var id = Guid.NewGuid();
+        var job = MakeJobWithRunningPod(id);
+        var active = new ActiveWorkItemDto
+        {
+            Id = id,
+            Status = WorkItemStatus.Running,
+            DispatchedAt = _time.GetUtcNow(),
+            AgentSelector = "dotnet",
+            IssueIdentifier = "owner/repo#1"
+        };
+        _workItemClient.SetupSequence(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([])
+            .ReturnsAsync([active])
             .ReturnsAsync([]);
 
-        var loop = CreateLoop();
-        await loop.CleanupOrphansAsync(new V1JobList { Items = [staleRunningJob] }, CancellationToken.None);
+        await SweepAsync(loop, job);
+        _time.Advance(ReconciliationLoop.PodExitGrace);
+        await SweepAsync(loop, job);
+        await SweepAsync(loop, job);
 
-        // StartTime is old enough and WorkItem is gone — must be deleted (PVC release)
-        _k8sClient.Verify(c => c.DeleteJobAsync(
-            jobName, _options.Namespace, It.IsAny<CancellationToken>()), Times.Once);
+        VerifyJobDeletes(Times.Never());
+    }
+
+    [Fact]
+    public async Task CleanupOrphans_LeadershipAcquiredInBetween_ExitGraceStartsAnew()
+    {
+        var loop = CreateLoopWithClock();
+        var job = MakeJobWithRunningPod(Guid.NewGuid());
+
+        await SweepAsync(loop, job);
+        _time.Advance(ReconciliationLoop.PodExitGrace);
+        loop.OnLeadershipAcquired();
+        await SweepAsync(loop, job);
+
+        VerifyJobDeletes(Times.Never());
     }
 
     /// <summary>

@@ -447,7 +447,7 @@ public sealed class DbModeEdgeCaseTests : HeadlessE2ETestBase
         Assert.Equal("700", job.IssueIdentifier);
 
         // Assert: non-matching agent does NOT receive the job
-        await Task.Delay(TimeSpan.FromSeconds(2));
+        await Fixture.JobController.WaitForFullPassAsync();
         Assert.Empty(nonMatchingAgent.ReceivedJobIds);
     }
 }

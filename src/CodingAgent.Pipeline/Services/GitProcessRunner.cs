@@ -16,7 +16,8 @@ public static class GitProcessRunner
         string arguments,
         CancellationToken ct,
         bool throwOnNonZeroExit = true,
-        IReadOnlyDictionary<string, string>? environment = null)
+        IReadOnlyDictionary<string, string>? environment = null,
+        int? toleratedExitCode = null)
     {
         using var process = new Process();
         process.StartInfo = new ProcessStartInfo
@@ -64,7 +65,7 @@ public static class GitProcessRunner
         var output = await outputTask;
         var stderr = await errorTask;
 
-        if (throwOnNonZeroExit && process.ExitCode != 0)
+        if (throwOnNonZeroExit && process.ExitCode != 0 && process.ExitCode != toleratedExitCode)
             throw new InvalidOperationException($"git {arguments} failed with exit code {process.ExitCode}: {stderr}");
 
         return output;

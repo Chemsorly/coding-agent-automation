@@ -374,6 +374,24 @@ else
                                     </label>
                                     <span title="Dispatches epic decomposition jobs">Decomposition</span>
                                 </label>
+                                @if (Access.IsAdmin)
+                                {
+                                    <label class="feature-config-toggle">
+                                        <label class="toggle-switch">
+                                            <input type="checkbox" @bind="_behaviourForm.TriageEnabled"
+                                                   aria-label="@($"Enable Triage for {template.Name}")" />
+                                            <span class="toggle-slider"></span>
+                                        </label>
+                                        <span title="Triages agent:triage labeled issues of this repository's tracker">Triage</span>
+                                    </label>
+                                }
+                                else
+                                {
+                                    @* The API keeps the stored value when a project admin saves (ProjectAdminEdits). *@
+                                    <span class="feature-config-toggle" data-testid="triage-readonly" title="Only a global admin can change this">
+                                        Triage <span class="feature-badge @(template.TriageEnabled ? "feature-on" : "feature-off")">@(template.TriageEnabled ? "On" : "Off")</span>
+                                    </span>
+                                }
                                 <label class="feature-config-toggle">
                                     <label class="toggle-switch">
                                         <input type="checkbox" @bind="_behaviourForm.HousekeepingEnabled"
@@ -437,6 +455,10 @@ else
                             <span class="feature-badge @(template.DecompositionEnabled ? "feature-on" : "feature-off")">@(template.DecompositionEnabled ? "On" : "Off")</span>
                         </div>
                         <div class="form-group">
+                            <label>Triage</label>
+                            <span class="feature-badge @(template.TriageEnabled ? "feature-on" : "feature-off")">@(template.TriageEnabled ? "On" : "Off")</span>
+                        </div>
+                        <div class="form-group">
                             <label>Housekeeping</label>
                             <span class="feature-badge @(template.HousekeepingEnabled ? "feature-on" : "feature-off")">@(template.HousekeepingEnabled ? "On" : "Off")</span>
                         </div>
@@ -464,12 +486,12 @@ else
         HasMore="PageService.DrawerHasMore"
         Page="PageService.DrawerPage"
         IsDispatching="PageService.IssueDrawerDispatching"
-        GetProcessingStatus="@(_ => null)"
+        GetProcessingStatus="PageService.GetIssueProcessingStatus"
         Readiness="PageService.DrawerReadiness"
         AvailableLabels="PageService.DrawerLabels"
         SelectedLabels="PageService.DrawerSelectedLabels"
-        OnToggleLabel="l => { PageService.DrawerToggleLabel(l); StateHasChanged(); }"
-        OnClearLabels="() => { PageService.DrawerClearLabels(); StateHasChanged(); }"
+        OnToggleLabel="DrawerToggleLabel"
+        OnClearLabels="DrawerClearLabels"
         OnClose="CloseIssueDrawer"
         OnNextPage="DrawerNextPage"
         OnPrevPage="DrawerPrevPage"
@@ -483,11 +505,11 @@ else
         HasMore="PageService.PrDrawerHasMore"
         Page="PageService.PrDrawerPage"
         IsDispatching="PageService.PrDrawerDispatching"
-        GetProcessingStatus="@(_ => null)"
+        GetProcessingStatus="PageService.GetPrProcessingStatus"
         AvailableLabels="PageService.PrDrawerLabels"
         SelectedLabels="PageService.PrDrawerSelectedLabels"
-        OnToggleLabel="l => { PageService.PrDrawerToggleLabel(l); StateHasChanged(); }"
-        OnClearLabels="() => { PageService.PrDrawerClearLabels(); StateHasChanged(); }"
+        OnToggleLabel="PrDrawerToggleLabel"
+        OnClearLabels="PrDrawerClearLabels"
         OnClose="ClosePrDrawer"
         OnNextPage="PrDrawerNextPage"
         OnPrevPage="PrDrawerPrevPage"
@@ -501,11 +523,11 @@ else
         HasMore="PageService.EpicDrawerHasMore"
         Page="PageService.EpicDrawerPage"
         IsDispatching="PageService.EpicDrawerDispatching"
-        GetProcessingStatus="@(_ => null)"
+        GetProcessingStatus="PageService.GetEpicProcessingStatus"
         AvailableLabels="PageService.EpicDrawerLabels"
         SelectedLabels="PageService.EpicDrawerSelectedLabels"
-        OnToggleLabel="l => { PageService.EpicDrawerToggleLabel(l); StateHasChanged(); }"
-        OnClearLabels="() => { PageService.EpicDrawerClearLabels(); StateHasChanged(); }"
+        OnToggleLabel="EpicDrawerToggleLabel"
+        OnClearLabels="EpicDrawerClearLabels"
         OnClose="CloseEpicDrawer"
         OnNextPage="EpicDrawerNextPage"
         OnPrevPage="EpicDrawerPrevPage"
@@ -799,8 +821,25 @@ else
     private async Task ClosePrDrawer() { PageService.ClosePrDrawer(); await InvokeAsync(StateHasChanged); }
     private async Task CloseEpicDrawer() { PageService.CloseEpicDrawer(); await InvokeAsync(StateHasChanged); }
 
-    private async Task DrawerNextPage() { await PageService.DrawerNextPageAsync(); await InvokeAsync(StateHasChanged); }
-    private async Task DrawerPrevPage() { await PageService.DrawerPrevPageAsync(); await InvokeAsync(StateHasChanged); }
+    private Task DrawerNextPage() => AfterIssuePageLoad(PageService.DrawerNextPageAsync());
+    private Task DrawerPrevPage() => AfterIssuePageLoad(PageService.DrawerPrevPageAsync());
+    private Task DrawerToggleLabel(string label) => AfterIssuePageLoad(PageService.DrawerToggleLabelAsync(label));
+    private Task DrawerClearLabels() => AfterIssuePageLoad(PageService.DrawerClearLabelsAsync());
+
+    // As on the Agent Coding page, the dependencies of the loaded page are checked in the background.
+    private async Task AfterIssuePageLoad(Task<string?> load)
+    {
+        if (await ShowLoadError(load))
+            _ = PageService.CheckDrawerDependenciesAsync(() => InvokeAsync(StateHasChanged));
+    }
+
+    // Returns true when the page loaded.
+    private async Task<bool> ShowLoadError(Task<string?> load)
+    {
+        var error = await load;
+        if (error is not null) _errorMessage = error;
+        return error is null;
+    }
 
     private async Task DispatchFromIssueDrawer(IssueSummary issue)
     {
@@ -809,8 +848,10 @@ else
         await InvokeAsync(StateHasChanged);
     }
 
-    private async Task PrDrawerNextPage() { await PageService.PrDrawerNextPageAsync(); await InvokeAsync(StateHasChanged); }
-    private async Task PrDrawerPrevPage() { await PageService.PrDrawerPrevPageAsync(); await InvokeAsync(StateHasChanged); }
+    private Task PrDrawerNextPage() => ShowLoadError(PageService.PrDrawerNextPageAsync());
+    private Task PrDrawerPrevPage() => ShowLoadError(PageService.PrDrawerPrevPageAsync());
+    private Task PrDrawerToggleLabel(string label) => ShowLoadError(PageService.PrDrawerToggleLabelAsync(label));
+    private Task PrDrawerClearLabels() => ShowLoadError(PageService.PrDrawerClearLabelsAsync());
 
     private async Task DispatchFromPrDrawer(PullRequestSummary pr)
     {
@@ -819,8 +860,10 @@ else
         await InvokeAsync(StateHasChanged);
     }
 
-    private async Task EpicDrawerNextPage() { await PageService.EpicDrawerNextPageAsync(); await InvokeAsync(StateHasChanged); }
-    private async Task EpicDrawerPrevPage() { await PageService.EpicDrawerPrevPageAsync(); await InvokeAsync(StateHasChanged); }
+    private Task EpicDrawerNextPage() => ShowLoadError(PageService.EpicDrawerNextPageAsync());
+    private Task EpicDrawerPrevPage() => ShowLoadError(PageService.EpicDrawerPrevPageAsync());
+    private Task EpicDrawerToggleLabel(string label) => ShowLoadError(PageService.EpicDrawerToggleLabelAsync(label));
+    private Task EpicDrawerClearLabels() => ShowLoadError(PageService.EpicDrawerClearLabelsAsync());
 
     private async Task DispatchFromEpicDrawer(IssueSummary issue)
     {

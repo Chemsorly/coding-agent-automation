@@ -23,6 +23,12 @@ namespace CodingAgent.Scheduler.UnitTests;
 [Collection("Metrics")]
 public sealed class FeedbackCommentRelayServiceTests
 {
+    private static PullRequestSummary OpenPullRequest(int number, string description) => new()
+    {
+        Number = number, Identifier = number.ToString(), Title = "T", Description = description, Labels = [],
+        BranchName = "feature/x", TargetBranch = "main", Url = "https://example.com/pull", IsDraft = false
+    };
+
     private readonly Mock<IPipelineApiFeedbackCommentOutboxClient> _outboxClient = new();
     private readonly Mock<IProviderFactory> _providerFactory = new();
     private readonly Mock<IPipelineApiConfigClient> _configClient = new();
@@ -244,6 +250,44 @@ public sealed class FeedbackCommentRelayServiceTests
     // ── Test: PR-body append → feedback link appended on success ──────────
 
     [Fact]
+    public async Task PullRequestIsNotOpen_LeavesTheDescriptionAlone_AndCompletesTheEntry()
+    {
+        var entry = MakeEntry(pullRequestNumber: "47");
+        SetupConfig();
+
+        _outboxClient.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([entry]);
+
+        var mockIssueProvider = new Mock<IIssueProvider>();
+        mockIssueProvider.Setup(p => p.ValidateAsync(It.IsAny<CancellationToken>())).Returns(Task.CompletedTask);
+        const string commentUrl = "https://github.com/org/repo/issues/42#issuecomment-999";
+        mockIssueProvider.Setup(p => p.PostCommentAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(commentUrl);
+        mockIssueProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
+        var mockRepoProvider = new Mock<IRepositoryProvider>();
+        mockRepoProvider.Setup(p => p.GetOpenPullRequestAsync(47, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((PullRequestSummary?)null);
+        mockRepoProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
+        var issueConfig = new ProviderConfig { Id = "github", Kind = ProviderKind.Issue, DisplayName = "GitHub", ProviderType = "GitHub" };
+        var repoConfig = new ProviderConfig { Id = "github-repo", Kind = ProviderKind.Repository, DisplayName = "GitHub Repo", ProviderType = "GitHub" };
+        _configClient.Setup(c => c.GetProviderConfigsWithSecretsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([issueConfig]);
+        _configClient.Setup(c => c.GetProviderConfigsWithSecretsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([repoConfig]);
+        _providerFactory.Setup(f => f.CreateIssueProvider(issueConfig)).Returns(mockIssueProvider.Object);
+        _providerFactory.Setup(f => f.CreateRepositoryProvider(repoConfig)).Returns(mockRepoProvider.Object);
+
+        await CreateSut().SweepOnceForTestAsync(CancellationToken.None);
+
+        mockRepoProvider.Verify(
+            p => p.UpdatePullRequestAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        _outboxClient.Verify(c => c.MarkCompletedAsync(entry.Id, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
     public async Task WithPullRequestNumber_AppendsFeedbackLinkToPrBody()
     {
         var entry = MakeEntry(pullRequestNumber: "47");
@@ -260,8 +304,8 @@ public sealed class FeedbackCommentRelayServiceTests
         mockIssueProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
 
         var mockRepoProvider = new Mock<IRepositoryProvider>();
-        mockRepoProvider.Setup(p => p.GetPullRequestBodyAsync(47, It.IsAny<CancellationToken>()))
-            .ReturnsAsync("Original PR body");
+        mockRepoProvider.Setup(p => p.GetOpenPullRequestAsync(47, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OpenPullRequest(47, "Original PR body"));
         mockRepoProvider.Setup(p => p.UpdatePullRequestAsync(47, It.IsAny<string>(), null, It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
         mockRepoProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
@@ -280,7 +324,7 @@ public sealed class FeedbackCommentRelayServiceTests
         mockRepoProvider.Verify(
             p => p.UpdatePullRequestAsync(
                 47,
-                It.Is<string>(body => body.Contains("## Agent Feedback") && body.Contains(commentUrl)),
+                It.Is<string>(body => body.StartsWith("Original PR body") && body.Contains("## Agent Feedback") && body.Contains(commentUrl)),
                 null,
                 It.IsAny<CancellationToken>()),
             Times.Once);
@@ -306,8 +350,8 @@ public sealed class FeedbackCommentRelayServiceTests
 
         var mockRepoProvider = new Mock<IRepositoryProvider>();
         // Remote PR body already contains the feedback section
-        mockRepoProvider.Setup(p => p.GetPullRequestBodyAsync(47, It.IsAny<CancellationToken>()))
-            .ReturnsAsync("Original body\n\n## Agent Feedback\n⚠️ Already present.");
+        mockRepoProvider.Setup(p => p.GetOpenPullRequestAsync(47, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OpenPullRequest(47, "Original body\n\n## Agent Feedback\n⚠️ Already present."));
         mockRepoProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
 
         var issueConfig = new ProviderConfig { Id = "github", Kind = ProviderKind.Issue, DisplayName = "GitHub", ProviderType = "GitHub" };
@@ -570,7 +614,7 @@ public sealed class FeedbackCommentRelayServiceTests
         mockIssueProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
 
         var mockRepoProvider = new Mock<IRepositoryProvider>();
-        mockRepoProvider.Setup(p => p.GetPullRequestBodyAsync(47, It.IsAny<CancellationToken>()))
+        mockRepoProvider.Setup(p => p.GetOpenPullRequestAsync(47, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("repo api down"));
         mockRepoProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
 

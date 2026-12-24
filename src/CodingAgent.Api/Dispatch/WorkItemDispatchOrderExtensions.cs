@@ -12,11 +12,14 @@ namespace CodingAgent.Api.Dispatch;
 internal static class WorkItemDispatchOrderExtensions
 {
     /// <summary>
-    /// Applies the standard three-level dispatch sort:
+    /// Applies the standard dispatch sort:
     /// <list type="number">
     ///   <item>Spec 056 DD10: items held for an operator hold (<see cref="HoldReasons.OperatorHolds"/>: a paused
     ///     credential or a route that cannot run) last, so they never fill the dispatch window. The null check is needed:
     ///     in Postgres <c>x = ANY(@p)</c> is NULL for a NULL <c>x</c>, and NULLs sort last.</item>
+    ///   <item>Items held because their tracker cannot be read, while its pause in <paramref name="paused"/> runs: behind
+    ///     the others for the same reason. Not an operator hold and not by the hold alone: the hold stays on an item until
+    ///     it is tried again, so after a recovery it would stay behind newer work.</item>
     ///   <item>Task type tier ASC — a task type's position in <paramref name="dispatchOrder"/>
     ///     (<see cref="PipelineConfiguration.DispatchOrder"/>; default Triage, Review, Decomposition, Implementation,
     ///     Consolidation). EF Core translates the ternary chain to a SQL <c>CASE WHEN … THEN … END</c> expression
@@ -27,7 +30,7 @@ internal static class WorkItemDispatchOrderExtensions
     /// Decision: <c>decisions.md</c> "Dispatch priority: one configurable order by task type".
     /// </summary>
     internal static IOrderedQueryable<WorkItemEntity> ApplyDispatchOrder(
-        this IQueryable<WorkItemEntity> source, IReadOnlyList<WorkItemTaskType> dispatchOrder)
+        this IQueryable<WorkItemEntity> source, IReadOnlyList<WorkItemTaskType> dispatchOrder, QueueLabelPauses? paused = null)
     {
         var order = WorkItemDispatchOrder.Normalize(dispatchOrder);
         var triage = Tier(order, WorkItemTaskType.Triage);
@@ -37,7 +40,7 @@ internal static class WorkItemDispatchOrderExtensions
         var consolidation = Tier(order, WorkItemTaskType.Consolidation);
 
         return source
-            .OrderByOperatorHoldsLast()
+            .OrderByHeldLast(paused)
             .ThenBy(w =>
                 w.TaskType == WorkItemTaskType.Triage         ? triage :
                 w.TaskType == WorkItemTaskType.Review         ? review :
@@ -46,6 +49,18 @@ internal static class WorkItemDispatchOrderExtensions
                 /* Consolidation */                             consolidation)
             .ThenByDescending(w => w.PriorityWeight)
             .ThenBy(w => w.CreatedAt);
+    }
+
+    /// <summary>The operator holds last, before them the held items of the trackers and items paused now.</summary>
+    private static IOrderedQueryable<WorkItemEntity> OrderByHeldLast(this IQueryable<WorkItemEntity> source, QueueLabelPauses? paused)
+    {
+        var ordered = source.OrderByOperatorHoldsLast();
+        if (paused is null)
+            return ordered;
+
+        var (trackers, workItems) = paused;
+        return ordered.ThenBy(w => w.HoldReason != null && w.HoldReason == HoldReasons.TrackerUnavailable
+            && (trackers.Contains(w.IssueProviderConfigId) || workItems.Contains(w.Id)));
     }
 
     private static int Tier(IReadOnlyList<WorkItemTaskType> order, WorkItemTaskType taskType)

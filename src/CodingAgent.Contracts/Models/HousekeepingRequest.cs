@@ -29,9 +29,9 @@ public sealed record HousekeepingRequest
     public IReadOnlyList<PullRequestSummary> HumanAutoMergePrs { get; init; } = [];
 
     /// <summary>
-    /// True when <see cref="AgentDonePrs"/> was capped by <c>ClosedLoopMaxPagesToFetch</c>.
-    /// Forwarded to <see cref="IStaleBranchCleaner"/> — when true, branch cleanup is skipped
-    /// with a Warning rather than risking deleting a branch whose PR was beyond the cap.
+    /// True when <see cref="AgentDonePrs"/> may be missing open PRs: it was capped by
+    /// <c>ClosedLoopMaxPagesToFetch</c>, or the poll failed. Forwarded to <see cref="IStaleBranchCleaner"/>:
+    /// when true, branch cleanup is skipped with a Warning rather than risking deleting the branch of an open PR.
     /// </summary>
     public required bool WasInputTruncated { get; init; }
 

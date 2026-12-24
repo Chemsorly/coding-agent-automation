@@ -20,31 +20,8 @@ public static class NotificationDestinationRules
         if (destinations.Count > MaxPerProject)
             errors.Add($"A project can have at most {MaxPerProject} destinations.");
 
-        foreach (var destinationItem in destinations)
-        {
-            var destination = destinationItem ?? new NotificationDestination();
-            var name = destination.Name ?? "";
-            if (string.IsNullOrWhiteSpace(name) || name.Length > MaxNameLength)
-                errors.Add($"Destination '{name}': the name must be 1 to {MaxNameLength} characters.");
-
-            if (!NotificationTargets.All.Contains(destination.Type, StringComparer.Ordinal))
-                errors.Add($"Destination '{name}': unknown type '{destination.Type}'.");
-            else if (destination.Url != MaskedUrl)
-            {
-                var check = NotificationUrlRules.Check(destination.Type, destination.Url);
-                if (!check.Valid)
-                    errors.Add($"Destination '{name}': {check.Error}");
-            }
-
-            IReadOnlyList<string> events = destination.Events ?? [];
-            if (events.Count == 0)
-                errors.Add($"Destination '{name}': choose at least one event.");
-            foreach (var evt in events)
-            {
-                if (!NotificationEventKinds.ProjectEvents.Contains(evt, StringComparer.Ordinal))
-                    errors.Add($"Destination '{name}': unknown event '{evt}'.");
-            }
-        }
+        foreach (var destination in destinations)
+            AddDestinationErrors(destination ?? new NotificationDestination(), errors);
 
         AddDuplicateNameErrors(destinations, errors);
 
@@ -57,6 +34,29 @@ public static class NotificationDestinationRules
         }
 
         return errors;
+    }
+
+    private static void AddDestinationErrors(NotificationDestination destination, List<string> errors)
+    {
+        var name = destination.Name ?? "";
+        if (string.IsNullOrWhiteSpace(name) || name.Length > MaxNameLength)
+            errors.Add($"Destination '{name}': the name must be 1 to {MaxNameLength} characters.");
+
+        if (!NotificationTargets.All.Contains(destination.Type, StringComparer.Ordinal))
+            errors.Add($"Destination '{name}': unknown type '{destination.Type}'.");
+        else if (destination.Url != MaskedUrl)
+        {
+            var check = NotificationUrlRules.Check(destination.Type, destination.Url);
+            if (!check.Valid)
+                errors.Add($"Destination '{name}': {check.Error}");
+        }
+
+        IReadOnlyList<string> events = destination.Events ?? [];
+        if (events.Count == 0)
+            errors.Add($"Destination '{name}': choose at least one event.");
+        errors.AddRange(events
+            .Where(evt => !NotificationEventKinds.ProjectEvents.Contains(evt, StringComparer.Ordinal))
+            .Select(evt => $"Destination '{name}': unknown event '{evt}'."));
     }
 
     private static void AddDuplicateNameErrors(
