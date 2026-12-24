@@ -990,6 +990,25 @@ public class WorkComponentTests : BunitContext
         cut.Markup.Should().Contain("Done", "agent:done issue must show 'Done' badge");
     }
 
+    [Theory]
+    [InlineData(AgentLabels.Cancelled, "Cancelled")]
+    [InlineData(AgentLabels.WontDo, "Won't do")]
+    [InlineData("Agent:Cancelled", "Cancelled")]
+    [InlineData("Agent:Wont-Do", "Won't do")]
+    public async Task BacklogCard_CancelledAndWontDoIssues_ShowDifferentChips(string label, string expected)
+    {
+        SetupBacklogProvider(new[]
+        {
+            new IssueSummary { Identifier = "42", Title = "Stopped issue", Labels = [label], Description = "", Url = null },
+        });
+
+        var cut = Render<Work>();
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+
+        FindBacklogChip(cut).TextContent.Trim().Should().Be(expected);
+        FindBacklogChip(cut).GetAttribute("style").Should().Be("color: var(--text-muted); background: var(--bg-hover);");
+    }
+
     [Fact]
     public async Task BacklogCard_HeaderReadyCount_ExcludesLabelledIssues()
     {
