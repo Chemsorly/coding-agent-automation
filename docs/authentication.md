@@ -4,10 +4,11 @@ The web UI requires a signed-in user. Users sign in through one OpenID Connect i
 
 The Job Controller, the Scheduler and agent pods use the agent API keys described in [Deployment](deployment.md#agent-api-keys).
 
-The Pipeline API has two surfaces:
+The Pipeline API has two surfaces and an optional MCP server:
 
 - **Service surface** (`/api/**` except `/api/ui/**`, and `/hubs/agent`): API keys only. The one exception is `GET /api/status/summary`, which takes only the read-only status key (see [Observability](observability.md#status-summary-for-external-dashboards)).
 - **UI surface** (`/api/ui/**` and `/hubs/ui`): a short-lived **user token** only. The web host signs it for the signed-in user (HS256, `iss=caa-web`, `aud=caa-api`, at most 5 minutes for HTTP calls; the UI hub's connect token lasts the session, is marked `use=hub` and is accepted only on `/hubs/ui`, and the hub closes the connection when it expires). It carries the user's global role and project roles, and the API enforces them itself. The signing key is the `signing-key` of the `<release>-coding-agent-automation-web-user-token` Secret ([Deployment](deployment.md#user-token-secret)), mounted into the web and API pods only. Both hosts refuse to start without it. The web host mints a token for each request it forwards (one per hub connection), and only for users with a role. Tokens never reach the browser, and the web host never calls the UI surface with the master API key.
+- **MCP server** (`/mcp`, off by default): a user token marked `use=mcp` only, always read-only. The web host mints it for a person's own coding agent after checking an access token from the identity provider (see [MCP server](#mcp-server)). No other endpoint accepts that token, and `/mcp` accepts no other.
 
 An API endpoint that declares no policy is denied. A credential of one surface is never accepted on the other.
 
@@ -19,10 +20,10 @@ The UI runs as Blazor WebAssembly in the browser. The web host is its backend-fo
 - evaluates the role bindings into the user's grant;
 - answers `GET /bff/session`: who is signed in, when the session ends, the evaluated grant with the matched bindings, and the OIDC provider's name (build details only for a user with a role). The browser shows what this says; it never evaluates bindings itself;
 - serves the host page and the client's files;
-- forwards `/api/ui/**` and `/hubs/ui` to the Pipeline API with a user token in place of the cookie, and `GET /status/summary` (for external dashboards) without any browser credential: the API checks its `X-Status-Key` header (see [Observability](observability.md#status-summary-for-external-dashboards)). It forwards nothing else;
+- forwards `/api/ui/**` and `/hubs/ui` to the Pipeline API with a user token in place of the cookie, and `GET /status/summary` (for external dashboards) without any browser credential: the API checks its `X-Status-Key` header (see [Observability](observability.md#status-summary-for-external-dashboards)). With the [MCP server](#mcp-server) on, it also forwards `/mcp` with a read-only user token in place of the caller's access token. It forwards nothing else;
 - answers `/healthz` and `/readyz`.
 
-It renders no pages, keeps no page state and has no API of its own. The web pod has no service-account token, database credentials, Redis access, master or agent API key, or provider credentials. It holds only the user token Secret (`<release>-coding-agent-automation-web-user-token`, or `userToken.existingSecret`; see [Deployment](deployment.md#user-token-secret)), the OIDC client secret, the local admin password and, when set, the OTLP exporter headers (`otel-headers` of the chart Secret). When the web host is down, only the UI is affected: the Scheduler, the Job Controller, the API and the agents keep running.
+It renders no pages, keeps no page state and has no API of its own. The web pod has no service-account token, database credentials, Redis access, master or agent API key, or provider credentials. It holds only the user token Secret (`<release>-coding-agent-automation-web-user-token`, or `userToken.existingSecret`; see [Deployment](deployment.md#user-token-secret)), the OIDC client secret, the local admin password and, when set, the OTLP exporter headers (`otel-headers` of the chart Secret). When the web host is down, only the UI and the MCP server are affected: the Scheduler, the Job Controller, the API and the agents keep running.
 
 **Forwarding.** The browser's only credential is the session cookie (`SameSite=Lax`). On a forwarded request the web host removes the cookie, any `Authorization` or `X-Api-Key` header and the CSRF header, and adds the user token. It removes `Set-Cookie` from the API's answers and marks them `Cache-Control: no-store` unless the API set a cache policy. It answers `502` when the API cannot be reached and `504` after 5 minutes without activity.
 
@@ -42,8 +43,8 @@ Every host's endpoints are pinned in a test: a new endpoint, hub method or liste
 
 | Host | What it serves, and what each part needs | Anonymous | Source of truth |
 |---|---|---|---|
-| Web host | Pages (a signed-in user, plus the page's role policy), `/bff/session` (a signed-in user), `/api/ui/**` and `/hubs/ui` forwarded to the API (a signed-in user with a role), the static client files | `GET /`, `/login` (GET, POST, HEAD), `POST /auth/login`, `GET /auth/oidc`, `POST /auth/logout`, `GET /status/summary` (forwarded; the API checks the status key), `/healthz`, `/readyz`, the static client files | `tests/CodingAgent.Web.IntegrationTests/Security/web-endpoint-authorization.snapshot.txt` |
-| Pipeline API | Service surface: API keys; `GET /api/status/summary` takes only the read-only status key (`X-Status-Key`) and exists only when a status key is configured. UI surface: the user token. Agent hub: an agent key, and the agent must own the job a method addresses | `/healthz`, `/readyz` | `tests/CodingAgent.Api.IntegrationTests/Security/api-endpoint-authorization.snapshot.txt`, `tests/CodingAgent.Web.UnitTests/Hubs/agent-hub-methods.snapshot.txt` |
+| Web host | Pages (a signed-in user, plus the page's role policy), `/bff/session` (a signed-in user), `/api/ui/**` and `/hubs/ui` forwarded to the API (a signed-in user with a role), `/mcp` forwarded to the API when the MCP server is on (an access token of a user with a role, never the session cookie), the static client files | `GET /`, `/login` (GET, POST, HEAD), `POST /auth/login`, `GET /auth/oidc`, `POST /auth/logout`, `GET /status/summary` (forwarded; the API checks the status key), `/healthz`, `/readyz`, the static client files; with the MCP server on, `GET /.well-known/oauth-protected-resource/mcp` | `tests/CodingAgent.Web.IntegrationTests/Security/web-endpoint-authorization.snapshot.txt` |
+| Pipeline API | Service surface: API keys; `GET /api/status/summary` takes only the read-only status key (`X-Status-Key`) and exists only when a status key is configured. UI surface: the user token. `/mcp`: a user token marked `use=mcp`. Agent hub: an agent key, and the agent must own the job a method addresses | `/healthz`, `/readyz` | `tests/CodingAgent.Api.IntegrationTests/Security/api-endpoint-authorization.snapshot.txt`, `tests/CodingAgent.Web.UnitTests/Hubs/agent-hub-methods.snapshot.txt` |
 | Scheduler | Health probes only | `/health`, `/healthz`, `/readyz` | `SchedulerHealthSurfaceTests`, `LayerBoundaryTests.HostSurface` |
 | Job Controller | Health probes only | `/healthz`, `/readyz` | `JobControllerHealthSurfaceTests`, `LayerBoundaryTests.HostSurface` |
 | Agent pod | Health probes only | `/healthz`, `/readyz`, `/startupz` | `HealthSurfaceTests` (agent), `LayerBoundaryTests.HostSurface` |
@@ -108,6 +109,9 @@ auth:
     scopes: [openid, profile, email]
     usernameClaim: preferred_username
     groupsClaim: groups
+
+  mcp:
+    enabled: false              # read-only MCP server at <web.publicUrl>/mcp, see "MCP server"
 
   rbac:
     defaultRole: ""             # role of signed-in users without a binding: "", readonly or operator
@@ -193,6 +197,58 @@ The web host reads claims from the ID token only; it does not call the userinfo 
 
 **More than 200 groups:** Entra ID then leaves the groups out of the token and only points to Microsoft Graph. The web host does not call Graph; such a user signs in with no groups (a warning is logged). Avoid it by choosing **Groups assigned to the application** in the groups claim settings, or use **app roles** instead: define roles in the app registration, assign them to groups, and set `groupsClaim: roles`. Bindings then name the app role values.
 
+## MCP server
+
+People can let their own coding agent (Claude Code, OpenCode, VS Code and others) ask about the pipeline: why a run failed, what waits in the queue and for what, whether the loop runs. The server speaks [MCP](https://modelcontextprotocol.io) at `https://<web host>/mcp` and only reads. The tools and what they answer are in the [API reference](api-reference.md#mcp-server-mcp).
+
+Each person signs in as themselves at the OIDC provider, through the MCP client's own browser sign-in. The role bindings are the same as for the web UI, but every caller is read-only, global admins too. A user without a role gets `403`. The local `admin` account cannot use it.
+
+What the web host does with a call:
+
+1. Without a valid access token it answers `401` and names its metadata, `/.well-known/oauth-protected-resource/mcp`, where the client finds the identity provider.
+2. It accepts an access token only when the configured provider signed it **for this endpoint**: the token's audience (`aud`) must be `https://<web host>/mcp`. A token for another application of the same provider is refused.
+3. It evaluates the role bindings and forwards the call with its own token, which is read-only, lasts at most 5 minutes and opens nothing but `/mcp`. The provider's token never reaches the Pipeline API.
+
+Access follows the token: when the provider stops renewing a person's token, or their groups change, the MCP server follows at the next renewal. The session cookie does not open `/mcp`, and a request from a page of another site gets `403`.
+
+### Turn it on
+
+```yaml
+web:
+  publicUrl: https://coding-agent.example.com   # https, lower case, no path
+auth:
+  oidc:
+    enabled: true
+    # …
+  mcp:
+    enabled: true
+```
+
+The endpoint is `<web.publicUrl>/mcp`. The provider needs a second client for it, because the MCP client runs on people's machines and cannot keep a secret. Register it by hand: clients are not registered automatically, so nobody else can add one.
+
+**Keycloak** (tested with version 26.3):
+
+1. Create a client, for example `coding-agent-mcp`: **Client authentication** off (public), **Standard flow** on, everything else off. Under **Advanced**, set **Proof Key for Code Exchange** to `S256`.
+2. **Valid redirect URIs:** the address the MCP client listens on during sign-in. For Claude Code with the command below, `http://localhost:33418/callback`. Add one line per MCP client; each client documents its address.
+3. In the client's dedicated scope, add an **Audience** mapper: **Included Custom Audience** `https://<web host>/mcp`, **Add to access token** on. Without it every sign-in ends in `401`.
+4. Add the **Group Membership** mapper there too, with the same settings as on the web UI's client and **Add to access token** on. The web UI reads groups from the ID token, the MCP server from the access token.
+5. Keep the default client scopes, and keep `offline_access` among the optional ones: some MCP clients ask for it. Keycloak then expects users to have the `offline_access` role, which its default roles include.
+
+**Microsoft Entra ID** is not supported yet and not tested: with some MCP clients the sign-in is known to fail there (`AADSTS9010010`).
+
+### Connect a coding agent
+
+Claude Code:
+
+```bash
+claude mcp add --transport http --client-id coding-agent-mcp --callback-port 33418 pipeline https://<web host>/mcp
+claude mcp login pipeline
+```
+
+Any other client that supports OAuth with a client ID of your own works the same way: the server's URL, the client ID `coding-agent-mcp`, no secret.
+
+Issue titles, failure reasons and output lines can contain text by people outside the repository. The server tells the client to treat them as information, not as instructions; an agent that can also change things should still ask before it acts on them.
+
 ## Sessions and sign-out
 
 - A session lasts `auth.sessionDuration` from sign-in, without renewal. An open page checks its session every 30 seconds and goes to the login page once it has ended.
@@ -209,4 +265,7 @@ The web host reads claims from the ID token only; it does not call the userinfo 
 | Redirect URI uses `http://` behind TLS | The ingress must send `X-Forwarded-Proto: https`. |
 | Signed out on every request with several web replicas | All web pods must read the same `data-protection-key`; restart them after replacing the Secret. |
 | Every UI call fails with `400`, or the live updates never connect (`403` on `/hubs/ui`) | A proxy in front of the web host drops the `X-CSRF` header or changes `Origin` or `Host`. The web host compares `Origin` with the `Host` header and the scheme from `X-Forwarded-Proto`. |
+| An MCP client signs in, then gets `401` again | The web log says why (`MCP access token refused: …`). `SecurityTokenInvalidAudienceException`: the client at the provider has no audience mapper, or its value is not exactly `<web.publicUrl>/mcp`. |
+| An MCP client gets `403` | The user has no role. In Keycloak, check that the groups are also in the **access token** of the MCP client. |
+| An MCP client's sign-in ends with `Offline tokens not allowed` | The Keycloak user lacks the `offline_access` role (part of the realm's default roles). |
 | Chat launch or config import fails with `504` or `413` behind ingress-nginx | Set `proxy-read-timeout` and `proxy-body-size` on the ingress (see [Exposing the UI](#exposing-the-ui)). |

@@ -124,6 +124,7 @@ public static class PipelineRunEndpoints
             .Where(s => string.IsNullOrEmpty(query.ProjectId) || s.ProjectId == query.ProjectId)  // honor the project scope
             .Where(s => query.RunType == null || s.RunType == query.RunType)                 // honor the runType scope
             .Where(s => query.RunTypes is not { Length: > 0 } types || types.Contains(s.RunType))
+            .Where(s => query.MatchesNumber(s.IssueIdentifier, s.PullRequestUrl))
             .ToList();
 
         if (inFlightSummaries.Count == 0)

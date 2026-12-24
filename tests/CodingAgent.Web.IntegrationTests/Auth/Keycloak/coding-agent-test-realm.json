@@ -41,6 +41,44 @@
           }
         }
       ]
+    },
+    {
+      "clientId": "coding-agent-mcp",
+      "name": "Coding agents of people, for the read-only MCP server (#4982)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [ "http://localhost:33418/callback" ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "consentRequired": false,
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "access.token.claim": "true"
+          }
+        },
+        {
+          "name": "mcp-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "__MCP_URL__",
+            "access.token.claim": "true"
+          }
+        }
+      ]
     }
   ],
   "users": [
@@ -52,6 +90,7 @@
       "firstName": "Alice",
       "lastName": "Operator",
       "groups": [ "/team-a" ],
+      "realmRoles": [ "default-roles-coding-agent-test" ],
       "credentials": [ { "type": "password", "value": "alice-password", "temporary": false } ]
     },
     {
@@ -62,6 +101,7 @@
       "firstName": "Bob",
       "lastName": "Admin",
       "groups": [ "/platform-team" ],
+      "realmRoles": [ "default-roles-coding-agent-test" ],
       "credentials": [ { "type": "password", "value": "bob-password", "temporary": false } ]
     },
     {
@@ -71,6 +111,7 @@
       "emailVerified": true,
       "firstName": "Carol",
       "lastName": "Nobody",
+      "realmRoles": [ "default-roles-coding-agent-test" ],
       "credentials": [ { "type": "password", "value": "carol-password", "temporary": false } ]
     }
   ]
