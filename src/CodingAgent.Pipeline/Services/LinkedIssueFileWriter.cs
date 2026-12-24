@@ -38,7 +38,7 @@ public static class LinkedIssueFileWriter
             var filePath = Path.Combine(issueContextDir, $"linked-issue-{safeId}.md");
             var content = issue.IsAuthorVerified
                 ? $"# Issue #{issue.Identifier}: {issue.Title}\n\n{description}"
-                : $"# Issue #{issue.Identifier}: {AgentTextNormalizer.Normalize(issue.Title)}\n\n{UnverifiedInputText.SectionHeading}\n\n{UnverifiedInputText.SectionRule}\n\n{description}";
+                : $"# Issue #{issue.Identifier}: {AgentTextNormalizer.NormalizeTitle(issue.Title)}\n\n{UnverifiedInputText.SectionHeading}\n\n{UnverifiedInputText.SectionRule}\n\n{description}";
             await File.WriteAllTextAsync(filePath, content, ct);
             written++;
         }
