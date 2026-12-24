@@ -427,22 +427,6 @@ public partial class GitHubRepositoryProvider
         }
     }
 
-    public async Task<string?> GetPullRequestBodyAsync(int prNumber, CancellationToken ct)
-    {
-        try
-        {
-            var pr = await ExecuteWithResilienceAsync(
-                client => client.PullRequest.Get(Owner, Repo, prNumber),
-                "GetPullRequestBody", ct);
-            return pr?.Body;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Log.Debug(ex, "Failed to fetch PR #{PrNumber} body, falling back to in-memory state", prNumber);
-            return null;
-        }
-    }
-
     /// <inheritdoc />
     public async Task<PullRequestChangedFiles?> GetPullRequestChangedFilesAsync(int prNumber, CancellationToken ct)
     {

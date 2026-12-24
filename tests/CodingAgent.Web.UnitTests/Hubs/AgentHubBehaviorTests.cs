@@ -27,6 +27,12 @@ namespace CodingAgent.Web.UnitTests.Hubs;
 // Each mutates observable PipelineRun state that is straightforward to assert on.
 public sealed class AgentHubBehaviorTests : IDisposable
 {
+    private static PullRequestSummary OpenPullRequest(int number, string description) => new()
+    {
+        Number = number, Identifier = number.ToString(), Title = "T", Description = description, Labels = [],
+        BranchName = "feature/x", TargetBranch = "main", Url = "https://example.com/pull", IsDraft = false
+    };
+
     private static readonly string[] s_SecurityStyleAgents = new[] { "security-agent", "style-agent" };
 
     private readonly Mock<IAgentHubFacade> _mockFacade = new();
@@ -2235,8 +2241,8 @@ public sealed class AgentHubBehaviorTests : IDisposable
         _mockFacade.Setup(f => f.GetProviderConfigByIdAsync("repo-cfg-1", ProviderKind.Repository, It.IsAny<CancellationToken>()))
             .ReturnsAsync(repoConfig);
         var mockRepoProvider = new Mock<IRepositoryProvider>();
-        mockRepoProvider.Setup(r => r.GetPullRequestBodyAsync(99, It.IsAny<CancellationToken>()))
-            .ReturnsAsync("Existing PR body");
+        mockRepoProvider.Setup(r => r.GetOpenPullRequestAsync(99, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OpenPullRequest(99, "Existing PR body"));
         _mockFacade.Setup(f => f.CreateRepositoryProvider(repoConfig)).Returns(mockRepoProvider.Object);
 
         var hub = CreateHubWithOrchestration();
