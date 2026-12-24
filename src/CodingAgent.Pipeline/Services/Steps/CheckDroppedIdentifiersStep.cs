@@ -36,6 +36,7 @@ public sealed class CheckDroppedIdentifiersStep : IPipelineStep
         context.Callbacks.TransitionTo(PipelineStep.CheckingDroppedIdentifiers);
 
         var notReapplied = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        var everyFileChecked = true;
 
         // TODO: ct.ThrowIfCancellationRequested() at the top of each loop iteration means a
         // cancellation signalled mid-loop (between files) rethrows OperationCanceledException,
@@ -60,11 +61,8 @@ public sealed class CheckDroppedIdentifiersStep : IPipelineStep
                     run.RunId, relativePath);
                 context.Callbacks.EmitOutputLine(
                     $"⚠️ {relativePath}: file not found after codegen (may have been intentionally removed)");
-                // TODO: When the entire file is absent (agent never recreated it), its identifiers are
-                // not added to NotReappliedIdentifiersByFile, so they are invisible in agent feedback
-                // and the PR description — violating AC #1 for the whole-file-deletion case.
-                // Consider adding the file's identifiers to notReapplied here so they surface in the
-                // feedback prompt and PR body alongside a "(file not re-created)" annotation.
+                // The file is reported, not its identifiers: after a rename they can live on under the other path.
+                notReapplied[relativePath] = [];
                 continue;
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -72,21 +70,16 @@ public sealed class CheckDroppedIdentifiersStep : IPipelineStep
                 context.Logger.Warning(ex,
                     "Pipeline {RunId} CheckDroppedIdentifiers: failed to read {Path}, skipping",
                     run.RunId, relativePath);
+                everyFileChecked = false;
                 continue;
             }
 
-            // Pre-compile each pattern with a timeout to avoid repeated cache evictions and
-            // to satisfy S6444 (pass a timeout to limit execution time).
-            // TODO: Each Regex is constructed with RegexOptions.None (no Compiled flag), so the runtime
-            // re-interprets the pattern on every instantiation. For runs with many tracked identifiers
-            // this is a hidden allocation spike. Consider passing RegexOptions.Compiled here, or caching
-            // patterns across the loop if the same identifier list is stable, to avoid repeated pattern
-            // interpretation at the cost of higher memory per pattern.
-            var compiledPatterns = identifiers
+            // Each pattern is used once and has a timeout (S6444).
+            var patterns = identifiers
                 .Select(id => (Id: id, Pattern: new Regex($@"\b{Regex.Escape(id)}\b", RegexOptions.None, TimeSpan.FromSeconds(5))))
                 .ToList();
 
-            var missing = compiledPatterns
+            var missing = patterns
                 .Where(p => !p.Pattern.IsMatch(content))
                 .Select(p => p.Id)
                 .ToList();
@@ -113,7 +106,7 @@ public sealed class CheckDroppedIdentifiersStep : IPipelineStep
                 "Pipeline {RunId} CheckDroppedIdentifiers: {FileCount} file(s) with not-re-applied identifiers",
                 run.RunId, notReapplied.Count);
         }
-        else
+        else if (everyFileChecked)
         {
             context.Logger.Information(
                 "Pipeline {RunId} CheckDroppedIdentifiers: all dropped identifiers were re-applied",

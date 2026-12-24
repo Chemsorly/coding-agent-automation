@@ -13,6 +13,8 @@ namespace CodingAgent.Pipeline.UnitTests.Services.Steps;
 /// </summary>
 public class CheckDroppedIdentifiersStepTests : IDisposable
 {
+    private const string SuccessLine = "✅ All force-resolved branch identifiers were re-applied";
+
     private readonly Mock<IPipelineCallbacks> _callbacks = new();
     private readonly Serilog.ILogger _logger = new Serilog.LoggerConfiguration().CreateLogger();
     private readonly List<string> _outputLines = [];
@@ -159,7 +161,7 @@ public class CheckDroppedIdentifiersStepTests : IDisposable
     // ── Deleted file edge case ──────────────────────────────────────────────
 
     [Fact]
-    public async Task WhenFileDoesNotExist_SkipsWithWarning()
+    public async Task WhenFileDoesNotExist_ReportsTheFile()
     {
         // Do NOT create the file in _tempDir
         const string missingFile = "src/Deleted.cs";
@@ -176,13 +178,64 @@ public class CheckDroppedIdentifiersStepTests : IDisposable
         result.Should().Be(StepResult.Continue, "file-not-found must not fail the pipeline");
         _outputLines.Should().Contain(line => line.Contains(missingFile) && line.Contains("not found"),
             "must emit a warning about the missing file");
-        // File is skipped — not added to NotReappliedIdentifiersByFile
-        // TODO: This assertion validates a known limitation documented in CheckDroppedIdentifiersStep.cs:
-        // when the entire file is absent (agent never recreated it) its identifiers are invisible in
-        // agent feedback and the PR description, violating AC #1 for the whole-file-absent case.
-        // When that TODO is fixed, this assertion must be INVERTED to verify that the file's identifiers
-        // ARE present in NotReappliedIdentifiersByFile with a "(file not re-created)" annotation.
-        run.NotReappliedIdentifiersByFile.Should().NotContainKey(missingFile);
+        run.NotReappliedIdentifiersByFile.Should().ContainKey(missingFile)
+            .WhoseValue.Should().BeEmpty("an empty list stands for a file that is missing as a whole");
+    }
+
+    [Fact]
+    public async Task WhenOneFileIsMissingAndTheRestIsReapplied_DoesNotReportSuccess()
+    {
+        const string presentFile = "src/Present.cs";
+        const string missingFile = "src/Deleted.cs";
+        WriteFile(presentFile, "public class PresentClass { }");
+
+        var (context, run) = BuildContext(workspacePath: _tempDir, mergeForceResolved: true,
+            droppedIdentifiers: new Dictionary<string, IReadOnlyList<string>>
+            {
+                [missingFile] = ["DeletedClass"],
+                [presentFile] = ["PresentClass"]
+            });
+
+        await new CheckDroppedIdentifiersStep().ExecuteAsync(context, CancellationToken.None);
+
+        run.NotReappliedIdentifiersByFile.Keys.Should().Equal(missingFile);
+        _outputLines.Should().NotContain(SuccessLine);
+    }
+
+    // ── Success line ────────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task WhenAFileCannotBeRead_DoesNotReportSuccess()
+    {
+        const string pathKey = "src/BadPath.cs";
+        Directory.CreateDirectory(Path.Combine(_tempDir, pathKey)); // directory, not file
+
+        var (context, _) = BuildContext(workspacePath: _tempDir, mergeForceResolved: true,
+            droppedIdentifiers: new Dictionary<string, IReadOnlyList<string>>
+            {
+                [pathKey] = ["SomeClass"]
+            });
+
+        await new CheckDroppedIdentifiersStep().ExecuteAsync(context, CancellationToken.None);
+
+        _outputLines.Should().NotContain(SuccessLine);
+    }
+
+    [Fact]
+    public async Task WhenAllIdentifiersArePresent_ReportsSuccess()
+    {
+        const string fileName = "src/Present.cs";
+        WriteFile(fileName, "public class PresentClass { }");
+
+        var (context, _) = BuildContext(workspacePath: _tempDir, mergeForceResolved: true,
+            droppedIdentifiers: new Dictionary<string, IReadOnlyList<string>>
+            {
+                [fileName] = ["PresentClass"]
+            });
+
+        await new CheckDroppedIdentifiersStep().ExecuteAsync(context, CancellationToken.None);
+
+        _outputLines.Should().Contain(SuccessLine);
     }
 
     // ── Always returns Continue ─────────────────────────────────────────────
