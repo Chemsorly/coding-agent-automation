@@ -782,9 +782,9 @@ Secrets never leave the API here, not even for an admin:
   - every MCP server env value and header (in projects and agent profiles);
   - provider secrets;
   - the provider settings `privateKeyBase64`, `token` and `accessToken`.
-- Saving `****` keeps the stored value under the same key (MCP servers are matched by name). A key that is left out is removed.
+- Saving `****` keeps the stored value under the same key (MCP servers are matched by name; a repository secret keeps the value of the same template as stored in the project it is saved into). A key that is left out is removed.
 - Saving `****` keeps the stored URL of the destination with the same id; a `****` for a new destination is refused with `Destination '<name>': the URL must be entered again.` A save without notifications keeps the stored ones.
-- A `****` with no stored value behind it is refused with `400` and the key named. This happens, for example, after renaming an MCP server or for a new provider. Enter the value again.
+- A `****` with no stored value behind it is refused with `400` and the key named. This happens, for example, after renaming an MCP server, for a new provider or for a repository secret key the template does not have. Enter the value again.
 - A stored provider credential is only used with its stored URL (`apiUrl`, `baseUrl`). A provider whose URL changed while a credential is still `****` is refused with `400`. Enter the credential again.
 - The only exception is `GET /api/ui/settings/export`: the backup file contains live credentials, so treat it as a secret.
 
