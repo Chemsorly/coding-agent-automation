@@ -21,7 +21,7 @@ namespace CodingAgent.Web.UnitTests.Dispatch;
 /// Unit tests for <see cref="ChatJobDispatcher"/>.
 /// Requirements: Req 2, Req 3, Req 12, Req 13.
 /// </summary>
-public class ChatJobDispatcherTests
+public partial class ChatJobDispatcherTests
 {
     private const string TestNamespace = "coding-agent";
     private const string TestSelector = "kiro,dotnet";
@@ -1604,8 +1604,8 @@ public class ChatJobDispatcherTests
     }
 
     /// <summary>
-    /// Grace period 0: the idle-kill path always waits out the full grace period before it force-deletes
-    /// (see the TODO in ChatSessionWatcher.TryTriggerIdleKillAsync), and that wait runs in real time.
+    /// Grace period 0: a job that has not ended at the first read after CancelChat is force-deleted at once, so a test
+    /// whose job never ends only has to run the clock up to the idle timeout.
     /// </summary>
     private static DispatchServiceOptions CreateIdleKillOptions() => CreateOptions(gracePeriod: 0);
 
@@ -2135,8 +2135,8 @@ public class ChatJobDispatcherTests
     /// <summary>
     /// When <c>entry.Terminating</c> is already 1 (set by an explicit
     /// <see cref="ChatJobDispatcher.TerminateChatSessionAsync"/> call that raced the idle-kill path),
-    /// the CAS guard in <see cref="TryTriggerIdleKillAsync"/> must prevent a second
-    /// <see cref="TerminateChatSessionAsync"/> invocation. <see cref="IKubernetesJobClient.DeleteJobAsync"/>
+    /// the CAS guard in <c>TryTriggerIdleKillAsync</c> must prevent the watcher from closing the session
+    /// a second time. <see cref="IKubernetesJobClient.DeleteJobAsync"/>
     /// must be called exactly once.
     /// </summary>
     [Fact]
@@ -2198,7 +2198,7 @@ public class ChatJobDispatcherTests
         watcherDone.Should().BeTrue("watcher must exit (terminated by the explicit TerminateChatSessionAsync)");
 
         // Exactly one DeleteJobAsync, from the explicit termination — the CAS guard must prevent the
-        // watcher's idle-kill from triggering a second TerminateChatSessionAsync → second DeleteJobAsync.
+        // watcher's idle-kill from starting an idle close → second DeleteJobAsync.
         jobClientMock.Verify(c => c.DeleteJobAsync(
             It.Is<string>(n => n == createdJobName), TestNamespace, It.IsAny<CancellationToken>()),
             Times.Once(),
@@ -2234,7 +2234,7 @@ public class ChatJobDispatcherTests
     /// Sets up a dispatcher whose idle-kill path will throw an unhandled exception:
     /// <c>IAgentRegistryService.GetByAgentId</c> is not wrapped in a try/catch inside
     /// <c>TrySendCancelChatAsync</c>, so a throw from it propagates through
-    /// <c>TerminateChatSessionAsync</c> and into <c>WatchJobUntilTerminalAsync</c>'s
+    /// <c>CloseIdleChatSessionAsync</c> and into <c>WatchJobUntilTerminalAsync</c>'s
     /// outer <c>catch (Exception)</c> guard.
     /// The idle-kill fires only once the test advances the returned clock (see
     /// <see cref="TriggerIdleKillAsync"/>), so the test can capture the watcher task first.
@@ -2251,7 +2251,7 @@ public class ChatJobDispatcherTests
             .ReturnsAsync(new V1Job { Status = new V1JobStatus { Conditions = [] } });
 
         // Registry mock whose GetByAgentId throws — propagates through TrySendCancelChatAsync →
-        // TerminateChatSessionAsync → WatchJobUntilTerminalAsync outer catch
+        // CloseIdleChatSessionAsync → WatchJobUntilTerminalAsync outer catch
         var registryMock = new Mock<IAgentRegistryService>();
         string capturedAgentId = "";
         string capturedDispatchId = "";
@@ -2274,7 +2274,7 @@ public class ChatJobDispatcherTests
                 registryMock.Setup(r => r.GetAgentsByLabel("chat-session-id", capturedDispatchId))
                     .Returns(new List<AgentEntry> { agentEntry });
                 // GetByAgentIdAsync throws — the exception propagates through TrySendCancelChatAsync
-                // into TerminateChatSessionAsync and then WatchJobUntilTerminalAsync's outer catch.
+                // into CloseIdleChatSessionAsync and then WatchJobUntilTerminalAsync's outer catch.
                 // TODO [WARNING]: If the interface contract changes to return null on missing entries,
                 // this mock ceases to inject a fault and all four fault tests silently become vacuous.
                 // Consider asserting the "faulted" outcome tag or checking entry.Cleaned==1 to confirm
@@ -2343,7 +2343,7 @@ public class ChatJobDispatcherTests
         var watcherTask = dispatcher.TryGetWatcherTask(agentId);
         watcherTask.Should().NotBeNull("watcher task must exist immediately after dispatch");
 
-        // Wait for the watcher to complete (fault fires via idle-kill → TerminateChatSessionAsync → registry throws)
+        // Wait for the watcher to complete (fault fires via idle-kill → CloseIdleChatSessionAsync → registry throws)
         await TriggerIdleKillAsync(clock);
         await watcherTask!.WaitAsync(TimeSpan.FromSeconds(60));
 

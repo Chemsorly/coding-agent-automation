@@ -102,6 +102,7 @@ internal static class AgentChatModeRegistration
                 Logger: logger)
             {
                 ProviderType = providerType,
+                ChatSessionId = runtimeOpts.ChatSessionId,
                 ChatModel = runtimeOpts.ChatModel,
                 ChatEffort = runtimeOpts.ChatEffort,
                 ClaudeCliPath = runtimeOpts.ClaudeCliPath,
