@@ -407,8 +407,7 @@ public sealed class ReconciliationLoop
             var jobName = job.Metadata?.Name;
             if (string.IsNullOrEmpty(jobName)) continue;
 
-            if (workItemId.HasValue && IsWaitingForPodExit(job, jobName, podExitWaits)) continue;
-            if (IsWithinOrphanRetentionWindow(job, jobName)) continue;
+            if (IsWaitingForPodExit(job, jobName, workItemId, podExitWaits) || IsWithinOrphanRetentionWindow(job, jobName)) continue;
 
             await DeleteOrphanJobAsync(jobName, workItemId, ct);
         }
@@ -475,13 +474,13 @@ public sealed class ReconciliationLoop
     }
 
     /// <summary>
-    /// Whether <paramref name="job"/>, whose work item is not active any more, still has a pod within
+    /// Whether the Job of a run (<paramref name="workItemId"/> is set) that is not active any more still has a pod within
     /// <see cref="PodExitGrace"/>. Records the wait in <paramref name="podExitWaits"/>, also once it is over, so a
     /// failed delete is retried at the next cycle.
     /// </summary>
-    private bool IsWaitingForPodExit(V1Job job, string jobName, Dictionary<string, DateTimeOffset> podExitWaits)
+    private bool IsWaitingForPodExit(V1Job job, string jobName, Guid? workItemId, Dictionary<string, DateTimeOffset> podExitWaits)
     {
-        if (job.Status?.Active is not > 0) return false;
+        if (workItemId is null || job.Status?.Active is not > 0) return false;
 
         var now = _timeProvider.GetUtcNow();
         var since = _podExitWaits.GetValueOrDefault(jobName, now);
