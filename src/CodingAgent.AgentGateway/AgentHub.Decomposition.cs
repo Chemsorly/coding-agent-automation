@@ -12,6 +12,7 @@ public sealed partial class AgentHub
     /// <summary>
     /// Creates a new issue via the run's configured <see cref="IIssueProvider"/>.
     /// Called by the agent's <c>OrchestratorProxy.CreateIssueAsync</c>.
+    /// Only a decomposition run may call it (see <see cref="RefuseIssueCreationOutsideDecompositionAsync"/>).
     /// Agent-supplied labels are filtered through <see cref="AgentLabels.FilterForIssueCreation"/>:
     /// only <c>agent:next</c>, <c>agent:generated</c>, and non-agent labels are forwarded.
     /// All other <c>agent:*</c> labels (including <c>agent:epic-approved</c>) are dropped.
@@ -23,7 +24,7 @@ public sealed partial class AgentHub
         ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(labels);
 
-        await RefuseIssueCreationForTriageAsync(jobId);
+        await RefuseIssueCreationOutsideDecompositionAsync(jobId);
 
         var filteredLabels = FilterLabelsForIssueCreation(labels, jobId.Value);
         var run = _facade.GetRun(jobId);
@@ -43,6 +44,7 @@ public sealed partial class AgentHub
     /// Creates a new issue via a specific issue provider (for cross-repo decomposition routing).
     /// Called by the agent's <c>OrchestratorProxy.CreateIssueForProviderAsync</c> when the
     /// decomposed issue's <c>targetRepository</c> resolves to a different template's issue provider.
+    /// Only a decomposition run may call it (see <see cref="RefuseIssueCreationOutsideDecompositionAsync"/>).
     /// Agent-supplied labels are filtered through <see cref="AgentLabels.FilterForIssueCreation"/>:
     /// only <c>agent:next</c>, <c>agent:generated</c>, and non-agent labels are forwarded.
     /// All other <c>agent:*</c> labels (including <c>agent:epic-approved</c>) are dropped.
@@ -56,7 +58,7 @@ public sealed partial class AgentHub
         ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(labels);
 
-        await RefuseIssueCreationForTriageAsync(jobId);
+        await RefuseIssueCreationOutsideDecompositionAsync(jobId);
 
         var (run, issueConfig) = await LoadProviderForCrossRepoAsync(jobId, issueProviderConfigId, "routing");
 
@@ -78,6 +80,53 @@ public sealed partial class AgentHub
                 jobId.Value, issueProviderConfigId);
             throw new HubException($"Failed to create issue for job {jobId.Value} via provider {issueProviderConfigId}: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// Refuses issue creation unless the job is a decomposition run: the only caller is the step that creates the
+    /// sub-issues of a plan a person approved (<c>CreateSubIssuesStep</c>). Any other run, triage included, could
+    /// otherwise create <c>agent:next</c> work that no person asked for. The in-memory run decides when there is one
+    /// (it tells the phases apart, and only phase 2 creates issues); otherwise the work item's task type does. Fails
+    /// closed when neither is found.
+    /// </summary>
+    private async Task RefuseIssueCreationOutsideDecompositionAsync(JobId jobId)
+    {
+        string? refusal;
+        if (_facade.GetRun(jobId) is { } run)
+        {
+            refusal = run.RunType == PipelineRunType.Decomposition ? null : $"Job {jobId.Value} is a {Describe(run.RunType)} run";
+        }
+        else
+        {
+            WorkItemRunRecord? record;
+            try
+            {
+                record = await _facade.GetWorkItemRunRecordAsync(jobId, CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.Warning(ex, "Issue creation for job {JobId}: the work item could not be read", jobId.Value);
+                // "Failed to ..." marks the error as transient for the agent's retry pipeline.
+                throw new HubException($"Failed to verify the run type of job {jobId.Value}: the work item store is unavailable");
+            }
+
+            refusal = record switch
+            {
+                null => $"No active run or work item found for job {jobId.Value}",
+                { TaskType: WorkItemTaskType.Decomposition } => null,
+                _ => $"Job {jobId.Value} is a {record.TaskType.ToString().ToLowerInvariant()} run",
+            };
+        }
+
+        if (refusal is null)
+            return;
+
+        _logger.Warning("Issue creation refused: {Refusal}; only a decomposition run may create issues", refusal);
+        throw new HubException($"{refusal}; only a decomposition run may create issues");
+
+        static string Describe(PipelineRunType runType) => runType == PipelineRunType.DecompositionAnalysis
+            ? "decomposition analysis"
+            : runType.ToString().ToLowerInvariant();
     }
 
     /// <summary>
@@ -261,7 +310,7 @@ public sealed partial class AgentHub
     private async Task<bool> IsInProjectEpicScopeAsync(PipelineRun run, string issueProviderConfigId)
     {
         // A triage reads the open issues of every enabled tracker of its project (it can never create issues:
-        // RefuseIssueCreationForTriageAsync runs before this check).
+        // RefuseIssueCreationOutsideDecompositionAsync runs before this check).
         if (run.RunType == PipelineRunType.Triage && !string.IsNullOrEmpty(run.ProjectId))
         {
             var projectTemplates = await _facade.LoadTemplatesForProjectAsync(run.ProjectId, CancellationToken.None);
@@ -427,23 +476,49 @@ public sealed partial class AgentHub
 
     /// <summary>
     /// Updates an existing comment by ID via the run's configured <see cref="IIssueProvider"/>.
-    /// Called by the agent's <c>OrchestratorProxy.UpdateCommentAsync</c>.
+    /// Called by the agent's <c>OrchestratorProxy.UpdateCommentAsync</c> to refresh the analysis, plan or triage
+    /// comment it posted on its own issue.
+    /// The issue is the run's own, never the caller's: an <paramref name="issueId"/> that names another issue is
+    /// refused. The provider then edits the comment only if it is on that issue and the pipeline's own account wrote it.
     /// </summary>
     [RequiresActiveJob]
-    public Task RequestUpdateComment(JobId jobId, string issueId, string commentId, string body)
+    public async Task RequestUpdateComment(JobId jobId, string issueId, string commentId, string body)
     {
         ArgumentNullException.ThrowIfNull(issueId);
         ArgumentNullException.ThrowIfNull(commentId);
         ArgumentNullException.ThrowIfNull(body);
 
-        return ExecuteWithIssueProviderAsync(jobId.Value, $"update comment '{commentId}' on issue '{issueId}'",
+        var ownIssue = await ResolveOwnIssueIdentifierAsync(jobId);
+        if (!string.Equals(issueId, ownIssue, StringComparison.Ordinal))
+        {
+            _logger.Warning(
+                "RequestUpdateComment refused for job {JobId}: issue '{RequestedIssue}' is not the run's issue '{OwnIssue}'",
+                jobId.Value, SanitizeForLog(issueId), SanitizeForLog(ownIssue));
+            throw new HubException($"Job {jobId.Value} may only update comments on its own issue");
+        }
+
+        await ExecuteWithIssueProviderAsync(jobId.Value, $"update comment '{commentId}' on issue '{ownIssue}'",
             (provider, ct) =>
             {
                 // No paramName: this lambda's parameters are (provider, ct); the message names the comment ID.
                 if (!long.TryParse(commentId, out var parsedCommentId))
                     throw new ArgumentException(
                         $"Invalid comment identifier: '{commentId}'. Expected a numeric comment ID.");
-                return provider.UpdateCommentAsync(issueId, parsedCommentId, body, ct);
+                return provider.UpdateCommentAsync(ownIssue, parsedCommentId, body, ct);
             });
+    }
+
+    /// <summary>
+    /// The run's own issue: the in-memory run's, or the work item's when this replica holds no run.
+    /// </summary>
+    /// <exception cref="HubException">Neither the run nor its work item is found.</exception>
+    private async Task<string> ResolveOwnIssueIdentifierAsync(JobId jobId)
+    {
+        if (_facade.GetRun(jobId) is { } run)
+            return run.IssueIdentifier;
+
+        var meta = await _facade.GetWorkItemIssueMetadataAsync(jobId, CancellationToken.None);
+        return meta?.IssueIdentifier
+            ?? throw new HubException($"No active run or work item found for job {jobId.Value}");
     }
 }

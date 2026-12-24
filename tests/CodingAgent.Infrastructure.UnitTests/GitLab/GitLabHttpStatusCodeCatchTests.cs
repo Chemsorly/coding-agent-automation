@@ -111,11 +111,18 @@ public class GitLabHttpStatusCodeCatchTests
         noteClientMock
             .Setup(c => c.Edit(It.IsAny<ProjectIssueNoteEdit>()))
             .Throws(ex);
+        // The edit is reached only for a note of the token's own user: the provider reads the note and the user first.
+        noteClientMock
+            .Setup(c => c.Get(It.IsAny<long>(), It.IsAny<long>()))
+            .Returns(new ProjectIssueNote { NoteId = 42, Author = new Author { Id = 7 } });
+        var usersMock = new Mock<IUserClient>();
+        usersMock.Setup(u => u.GetCurrentUserAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new Session { Id = 7 });
 
         var clientMock = new Mock<IGitLabClient>(MockBehavior.Loose);
         clientMock
             .Setup(c => c.GetProjectIssueNoteClient(It.IsAny<NGitLab.Models.ProjectId>()))
             .Returns(noteClientMock.Object);
+        clientMock.Setup(c => c.Users).Returns(usersMock.Object);
 
         return clientMock.Object;
     }
