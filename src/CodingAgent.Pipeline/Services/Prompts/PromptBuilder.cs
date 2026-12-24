@@ -612,11 +612,11 @@ public static partial class PromptBuilder
 
         if (unverified.Count > 0)
         {
-            UnverifiedInputText.AppendSectionStart(sb);
+            UnverifiedInputText.AppendCommentSectionStart(sb);
             foreach (var comment in unverified)
             {
                 sb.AppendLine($"**@{comment.Author}** ({comment.CreatedAt:yyyy-MM-dd}):");
-                sb.AppendLine(AgentTextNormalizer.Normalize(comment.Body));
+                sb.AppendLine(UnverifiedInputText.QuoteComment(comment.Body));
                 sb.AppendLine();
             }
         }
@@ -722,7 +722,8 @@ public static partial class PromptBuilder
     /// </summary>
     // IssueImageExtractor reads the raw body and raw comment bodies, so it also finds images inside HTML comments. The alt
     // text is normalized per file, not per image: SourceIndex numbers the list at extraction, and that list is not the one
-    // given here. A maintainer's alt text in a file that also has outside text loses only its hidden characters.
+    // given here. Normalized alt text also loses its line breaks, so that none of it starts a line of its own. A
+    // maintainer's alt text in a file that also has outside text loses only its hidden characters and line breaks.
     private static void AppendAttachedImagesTable(
         StringBuilder sb, IReadOnlyList<DownloadedImage> downloadedImages, bool normalizeAltText)
     {
@@ -737,7 +738,9 @@ public static partial class PromptBuilder
             var source = img.Reference.SourceType == ImageSourceType.Body
                 ? "Body"
                 : $"Comment #{img.Reference.SourceIndex}";
-            var altText = normalizeAltText ? AgentTextNormalizer.Normalize(img.Reference.AltText) : img.Reference.AltText;
+            var altText = normalizeAltText
+                ? AgentTextNormalizer.Normalize(img.Reference.AltText).ReplaceLineEndings(" ")
+                : img.Reference.AltText;
             sb.AppendLine($"| {i + 1} | {img.LocalFilename} | {altText} | {source} |");
         }
     }
