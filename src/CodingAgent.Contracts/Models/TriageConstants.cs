@@ -26,6 +26,9 @@ public static class TriageConstants
     /// <summary>The most issue comments a tracker triage reads: the newest ones.</summary>
     public const int MaxCommentsForContext = 50;
 
+    /// <summary>The most closed issues a triage gets per tracker: the most recently updated ones.</summary>
+    public const int MaxClosedIssuesPerTracker = 200;
+
     /// <summary>Marks the root cause analysis comment on a tracker issue; a re-run updates it in place.</summary>
     public const string CommentMarker = "<!-- agent:triage-rca -->";
 

@@ -68,7 +68,7 @@ public sealed class RealSettingsHandlerTests : IAsyncLifetime
                     Id = gateId,
                     Name = "Real Handler Gate",
                     Configuration = JsonSerializer.Serialize(
-                        new QualityGateConfiguration { Id = gateId.ToString(), DisplayName = "Real Handler Gate", Enabled = true },
+                        new QualityGateConfiguration { Id = gateId.ToString(), DisplayName = "Real Handler Gate", CompilationCommand = "dotnet", Enabled = true },
                         PipelineJsonOptions.Default)
                 }
             ]

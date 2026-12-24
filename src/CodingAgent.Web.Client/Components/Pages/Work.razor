@@ -70,7 +70,7 @@
                     var oldestActive = _active.Where(a => a.DispatchedAt.HasValue).MinBy(a => a.DispatchedAt);
                     @if (oldestActive?.DispatchedAt is { } dispAt)
                     {
-                        <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Longest running: @Ago(dispAt)</span>
+                        <span style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">Oldest: @Ago(dispAt)</span>
                     }
                 }
             </div>
@@ -656,9 +656,12 @@
     /// <summary>Returns a short label + count for each distinct task type, ordered by count descending.</summary>
     private CredentialPauseBanner? _credentialBanner;
 
-    /// <summary>Spec 056 req 4.3: the queued items with a stored hold, counted per reason (labels say "waiting", never "refused").</summary>
+    /// <summary>
+    /// Spec 056 req 4.3: the queued items an operator has to unblock, counted per reason. Waits for a free agent or a
+    /// Kiro credential PVC are not counted: only some of those items carry a stored hold, so a count would be too low.
+    /// </summary>
     private static IReadOnlyList<(string Reason, int Count)> WaitingByReason(IEnumerable<PendingWorkItemDto> pending) =>
-        pending.Where(p => p.HoldReason is not null && p.HoldText is not null)
+        pending.Where(p => HoldReasons.IsOperatorHold(p.HoldReason) && p.HoldText is not null)
             .GroupBy(p => p.HoldReason!)
             .OrderByDescending(g => g.Count())
             .Select(g => (HoldReasons.Label(g.Key), g.Count()))

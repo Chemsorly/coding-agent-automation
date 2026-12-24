@@ -73,7 +73,8 @@ public class HousekeepingPollCycleIntegrationTests
             HousekeepingConcurrencyLimit = concurrencyLimit
         };
 
-    private static PullRequestSummary MakePr(int number, string branch, bool hasAutoMerge = false, bool isDraft = false) => new()
+    private static PullRequestSummary MakePr(
+        int number, string branch, bool hasAutoMerge = false, bool isDraft = false, bool isFromFork = false) => new()
     {
         Number = number,
         Identifier = number.ToString(),
@@ -84,7 +85,8 @@ public class HousekeepingPollCycleIntegrationTests
         TargetBranch = "main",
         Url = $"https://example.com/pr/{number}",
         IsDraft = isDraft,
-        HasAutoMerge = hasAutoMerge
+        HasAutoMerge = hasAutoMerge,
+        IsFromFork = isFromFork
     };
 
     private static (ConcurrentDictionary<string, ConfigStatusSnapshot> Statuses,
@@ -174,6 +176,44 @@ public class HousekeepingPollCycleIntegrationTests
         agentDonePrQueues["t-hk"].Should().ContainSingle()
             .Which.BranchName.Should().Be(agentPr.BranchName,
                 "only agent-created PRs (branch prefix 'feature/auto-') should be included");
+    }
+
+    // ── Fork PRs: never agent PRs, whatever the branch is called ─────────────
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PollTemplateQueuesAsync_ForkPrWithAgentBranchPrefix_IsDropped(bool hasAutoMerge)
+    {
+        var ownPr = MakePr(10, $"{PipelineConstants.BranchPrefix}123-fix-login");
+        var forkPr = MakePr(11, $"{PipelineConstants.BranchPrefix}123-fix-login", hasAutoMerge: hasAutoMerge, isFromFork: true);
+        var (poller, _, _) = CreatePoller(preservesHistory: true, returnedPrs: [ownPr, forkPr]);
+        var template = MakeTemplate(housekeepingEnabled: true);
+        var (statuses, reportIdx, reportStatus, notifyChange) = MakeCallbacks();
+
+        var (_, _, _, agentDonePrQueues, _, _) = await poller.PollTemplateQueuesAsync(
+            [template], 3, statuses, reportIdx, reportStatus, notifyChange,
+            CancellationToken.None);
+
+        agentDonePrQueues["t-hk"].Should().ContainSingle()
+            .Which.Number.Should().Be(10,
+                "a fork chose its branch name, so its PR is neither an agent PR nor, carrying the agent prefix, a human one");
+    }
+
+    [Fact]
+    public async Task PollTemplateQueuesAsync_ForkPrWithoutAgentBranchPrefix_WithAutoMerge_IsKeptAsHumanPr()
+    {
+        var forkPr = MakePr(20, "feature/human", hasAutoMerge: true, isFromFork: true);
+        var (poller, _, _) = CreatePoller(preservesHistory: true, returnedPrs: [forkPr]);
+        var template = MakeTemplate(housekeepingEnabled: true);
+        var (statuses, reportIdx, reportStatus, notifyChange) = MakeCallbacks();
+
+        var (_, _, _, agentDonePrQueues, _, _) = await poller.PollTemplateQueuesAsync(
+            [template], 3, statuses, reportIdx, reportStatus, notifyChange,
+            CancellationToken.None);
+
+        agentDonePrQueues["t-hk"].Should().ContainSingle()
+            .Which.Number.Should().Be(20, "a human PR with auto-merge keeps its branch updates, fork or not");
     }
 
     // ── agentDonePrQueues is returned as 4th tuple element ────────────────────

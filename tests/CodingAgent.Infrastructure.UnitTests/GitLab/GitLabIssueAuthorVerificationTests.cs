@@ -247,6 +247,72 @@ public class GitLabIssueAuthorVerificationTests
         users.Verify(c => c.GetCurrentUserAsync(It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    // ─── ListClosedIssuesAsync ────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(1L, true)]
+    [InlineData(StubAuthorId, false)]
+    public async Task ListClosedIssuesAsync_WithoutAuthorLookups_OnlyTheTokensOwnUserIsVerified(long authorId, bool expected)
+    {
+        var (provider, members, _) = BuildMockedProvider(StubIssue(authorId));
+
+        var page = await provider.ListClosedIssuesAsync(1, 10, null, null, lookUpAuthors: false, CancellationToken.None);
+
+        page.Items.Should().ContainSingle().Which.IsAuthorVerified.Should().Be(expected);
+        members.Verify(
+            c => c.GetMemberOfProjectAsync(It.IsAny<NGitLab.Models.ProjectId>(), It.IsAny<long>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+    }
+
+    [Fact]
+    public async Task ListClosedIssuesAsync_LooksUpMembersByDefault()
+    {
+        var (provider, members, _) = BuildMockedProvider(StubIssue(StubAuthorId));
+        members.Setup(c => c.GetMemberOfProjectAsync(
+                It.IsAny<NGitLab.Models.ProjectId>(), StubAuthorId, true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Membership { AccessLevel = (int)AccessLevel.Developer });
+
+        var page = await provider.ListClosedIssuesAsync(1, 10, null, null, CancellationToken.None);
+
+        page.Items.Should().ContainSingle().Which.IsAuthorVerified.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ListClosedIssuesAsync_AsksForTheMostRecentlyUpdatedFirst()
+    {
+        IssueQuery? query = null;
+        var issues = new Mock<IIssueClient>();
+        issues.Setup(c => c.ForProjectAsync(StubProjectId, It.IsAny<IssueQuery>()))
+            .Callback((long _, IssueQuery q) => query = q)
+            .Returns(new IssueCollection());
+        var gitLab = new Mock<IGitLabClient>();
+        gitLab.Setup(c => c.Issues).Returns(issues.Object);
+
+        await new GitLabIssueProvider(gitLab.Object, StubProjectId)
+            .ListClosedIssuesAsync(1, 10, null, null, CancellationToken.None);
+
+        query!.OrderBy.Should().Be("updated_at");
+        query.Sort.Should().Be("desc");
+        query.State.Should().Be(NGitLab.Models.IssueState.closed);
+    }
+
+    [Fact]
+    public async Task ListClosedIssuesAsync_MapsTheCloseDate_AndLeavesItOutWhenMissing()
+    {
+        var closedAt = new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc);
+        var withDate = StubIssue(authorId: null);
+        withDate.ClosedAt = closedAt;
+        var (dated, _, _) = BuildMockedProvider(withDate);
+        var (undated, _, _) = BuildMockedProvider(StubIssue(authorId: null));
+
+        var first = (await dated.ListClosedIssuesAsync(1, 10, null, null, CancellationToken.None)).Items.Single();
+        var second = (await undated.ListClosedIssuesAsync(1, 10, null, null, CancellationToken.None)).Items.Single();
+
+        first.ClosedAt.Should().Be(closedAt);
+        first.CloseReason.Should().BeNull("GitLab's answer has no close reason");
+        second.ClosedAt.Should().BeNull();
+    }
+
     /// <summary>Concrete subclass of the abstract <see cref="GitLabCollectionResponse{T}"/> that yields fixed issues.</summary>
     private sealed class IssueCollection(params Issue[] items) : GitLabCollectionResponse<Issue>
     {

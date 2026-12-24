@@ -48,6 +48,58 @@ public class OpenCodeServerProcessTests
     }
 
     [Fact]
+    public void BuildStartInfo_RemovesTelemetrySettings()
+    {
+        var savedHeaders = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_HEADERS");
+        var savedEndpoint = Environment.GetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT");
+        var savedServiceName = Environment.GetEnvironmentVariable("OTEL_SERVICE_NAME");
+        var savedTraceParent = Environment.GetEnvironmentVariable("TRACEPARENT");
+        try
+        {
+            Environment.SetEnvironmentVariable("OTEL_EXPORTER_OTLP_HEADERS", "canary-token");
+            Environment.SetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318");
+            Environment.SetEnvironmentVariable("OTEL_SERVICE_NAME", "canary-service");
+            Environment.SetEnvironmentVariable("TRACEPARENT", "canary-trace");
+
+            var startInfo = OpenCodeServerProcess.BuildStartInfo(null);
+
+            startInfo.Environment.Should().NotContainKey("OTEL_EXPORTER_OTLP_HEADERS");
+            startInfo.Environment.Should().NotContainKey("OTEL_EXPORTER_OTLP_ENDPOINT");
+            startInfo.Environment.Should().NotContainKey("OTEL_SERVICE_NAME");
+            startInfo.Environment.Should().NotContainKey("TRACEPARENT");
+            Environment.GetEnvironmentVariable("OTEL_SERVICE_NAME").Should().Be("canary-service");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("OTEL_EXPORTER_OTLP_HEADERS", savedHeaders);
+            Environment.SetEnvironmentVariable("OTEL_EXPORTER_OTLP_ENDPOINT", savedEndpoint);
+            Environment.SetEnvironmentVariable("OTEL_SERVICE_NAME", savedServiceName);
+            Environment.SetEnvironmentVariable("TRACEPARENT", savedTraceParent);
+        }
+    }
+
+    [Fact]
+    public void BuildStartInfo_KeepsASecretNamedLikeATelemetrySetting()
+    {
+        var savedServiceName = Environment.GetEnvironmentVariable("OTEL_SERVICE_NAME");
+        try
+        {
+            Environment.SetEnvironmentVariable("OTEL_SERVICE_NAME", "canary-service");
+
+            var startInfo = OpenCodeServerProcess.BuildStartInfo(new Dictionary<string, string>
+            {
+                ["OTEL_SERVICE_NAME"] = "from-secret"
+            });
+
+            startInfo.Environment["OTEL_SERVICE_NAME"].Should().Be("from-secret");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("OTEL_SERVICE_NAME", savedServiceName);
+        }
+    }
+
+    [Fact]
     public async Task WaitUntilHealthy_ReturnsBody_WhenInfoHasVersion()
     {
         var password = "test-password";

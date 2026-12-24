@@ -871,6 +871,74 @@ public sealed class ConfigEndpointTests
             "POST /api/config/import with malformed JSON must return 400");
     }
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"name":"app","version":"1.0.0","dependencies":{"left-pad":"1.3.0"}}""")]
+    [InlineData("""{"projects":[{"name":"app"}]}""")]
+    [InlineData("""{"providerConfigs":[],"projects":[]}""")]
+    [InlineData("""{"projects":[],"jobTemplates":[]}""")]
+    [InlineData("""{"providerConfigs":[],"jobTemplates":[]}""")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    public async Task ConfigImport_FileThatIsNotAnExport_Returns400_AndKeepsTheConfiguration(string json)
+    {
+        var providerId = Guid.NewGuid().ToString();
+        var provider = new ProviderConfig
+        {
+            Id = providerId,
+            Kind = ProviderKind.Issue,
+            DisplayName = "Provider that a refused import must keep",
+            ProviderType = "github",
+            Settings = [],
+            Secrets = []
+        };
+        using var seedResponse = await _admin.PutAsJsonAsync("/api/ui/settings/provider-configs", provider, PipelineJsonOptions.Default);
+        seedResponse.StatusCode.Should().Be(HttpStatusCode.OK, "seeding the provider must succeed");
+
+        using var response = await PostImportFileAsync(json);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result.Should().NotBeNull();
+        result!.Success.Should().BeFalse();
+        result.Message.Should().Be("This file is not a configuration export. Nothing was changed.");
+
+        using var afterResponse = await _client.GetAsync($"/api/config/provider-configs?kind={ProviderKind.Issue}");
+        afterResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var configs = await afterResponse.Content.ReadFromJsonAsync<List<ProviderConfig>>(PipelineJsonOptions.Default);
+        configs.Should().Contain(c => c.Id == providerId, "a refused import must not delete the configuration");
+    }
+
+    [Theory]
+    [InlineData("""{"\uD800":1}""")] // lone surrogate
+    [InlineData("""{"prénom":"x"}""")] // sent as Windows-1252, so the name is not UTF-8
+    public async Task ConfigImport_PropertyNameThatIsNotText_Returns400(string json)
+    {
+        using var response = await PostImportFileAsync(json, Encoding.Latin1);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result.Should().NotBeNull();
+        result!.Success.Should().BeFalse();
+        result.Message.Should().StartWith("Invalid JSON: ");
+    }
+
+    [Fact]
+    public async Task ConfigImport_EmptyBundleOfTheFirstRelease_IsAccepted()
+    {
+        using var response = await PostImportFileAsync(
+            """{"pipelineConfig":null,"providerConfigs":[],"agentProfiles":[],"qualityGateConfigs":[],"reviewerConfigs":[],"projects":[],"jobTemplates":[]}""");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private async Task<HttpResponseMessage> PostImportFileAsync(string json, Encoding? encoding = null)
+    {
+        using var content = new MultipartFormDataContent();
+        content.Add(new ByteArrayContent((encoding ?? Encoding.UTF8).GetBytes(json)), "file", "import.json");
+        return await _client.PostAsync("/api/config/import", content);
+    }
+
     // ── QualityGateConfigs ─────────────────────────────────────────────────────────
 
     [Fact]
@@ -880,6 +948,7 @@ public sealed class ConfigEndpointTests
         {
             Id = Guid.NewGuid().ToString(),
             DisplayName = "Test Gate",
+            CompilationCommand = "dotnet",
             Enabled = true
         };
 
@@ -894,6 +963,110 @@ public sealed class ConfigEndpointTests
         var delete = await _admin.DeleteAsync($"/api/ui/settings/quality-gate-configs/{config.Id}");
         delete.StatusCode.Should().Be(HttpStatusCode.OK);
     }
+
+    [Theory]
+    [InlineData("No command gate", null, null, "at least one gate")]
+    [InlineData("Blank command gate", "", "  ", "at least one gate")]
+    [InlineData("  ", "dotnet", null, "DisplayName")]
+    public async Task QualityGateConfigs_PutInvalidGate_Returns400_AndDoesNotStoreIt(
+        string displayName, string? compilationCommand, string? testCommand, string expectedReason)
+    {
+        var config = new QualityGateConfiguration
+        {
+            Id = Guid.NewGuid().ToString(),
+            DisplayName = displayName,
+            CompilationCommand = compilationCommand,
+            TestCommand = testCommand
+        };
+
+        using var response = await _admin.PutAsJsonAsync("/api/ui/settings/quality-gate-configs", config, PipelineJsonOptions.Default);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadFromJsonAsync<string>()).Should().Contain(expectedReason);
+        await using var db = _factory.CreateDbContext();
+        (await db.QualityGateConfigs.AnyAsync(q => q.Id == Guid.Parse(config.Id)))
+            .Should().BeFalse("a refused gate must not be stored");
+    }
+
+    [Fact]
+    public async Task ConfigImport_GatesWithoutCommands_Returns400NamingThem_AndKeepsTheConfiguration()
+    {
+        var seededId = Guid.NewGuid();
+        var seeded = new QualityGateConfiguration { Id = seededId.ToString(), DisplayName = "Stored before import", TestCommand = "dotnet" };
+        using var seedResponse = await _admin.PutAsJsonAsync("/api/ui/settings/quality-gate-configs", seeded, PipelineJsonOptions.Default);
+        seedResponse.StatusCode.Should().Be(HttpStatusCode.OK, "seeding the gate must succeed");
+        var validId = Guid.NewGuid();
+
+        using var response = await PostGateBundleAsync(
+            ImportedGate(Guid.NewGuid(), "No command gate"),
+            ImportedGate(validId, "Valid gate", compilationCommand: "dotnet"),
+            ImportedGate(Guid.NewGuid(), "Blank command gate", compilationCommand: "  "));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result!.Success.Should().BeFalse();
+        const string reason = "A quality gate configuration must define at least one gate (CompilationCommand or TestCommand).";
+        result.Message.Should().Be(
+            $"Invalid quality gates: Quality gate 'No command gate': {reason} Quality gate 'Blank command gate': {reason}");
+        await using var db = _factory.CreateDbContext();
+        (await db.QualityGateConfigs.AnyAsync(q => q.Id == seededId)).Should().BeTrue("a refused import must not delete the configuration");
+        (await db.QualityGateConfigs.AnyAsync(q => q.Id == validId)).Should().BeFalse("a refused import must not store any of its gates");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("{invalid}")]
+    public async Task ConfigImport_GateThatCannotBeRead_Returns400NamingIt(string? configuration)
+    {
+        using var response = await PostGateBundleAsync(
+            new NamedConfigDto { Id = Guid.NewGuid(), Name = "Unreadable gate", Configuration = configuration });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result!.Success.Should().BeFalse();
+        result.Message.Should().StartWith("Invalid quality gates: Quality gate 'Unreadable gate' cannot be read: ");
+    }
+
+    [Fact]
+    public async Task ConfigImport_GateWithBlankName_Returns400NamingItById()
+    {
+        var gateId = Guid.NewGuid();
+
+        using var response = await PostGateBundleAsync(ImportedGate(gateId, "  ", compilationCommand: "dotnet"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result!.Message.Should().Be($"Invalid quality gates: Quality gate '{gateId}': DisplayName must not be empty or whitespace.");
+    }
+
+    [Fact]
+    public async Task ConfigImport_NullGateEntry_Returns400()
+    {
+        using var response = await PostGateBundleAsync([null!]);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var result = await response.Content.ReadFromJsonAsync<ImportExportResult>(CaseInsensitiveOptions);
+        result!.Success.Should().BeFalse();
+        result.Message.Should().Be("Invalid quality gates: A quality gate entry cannot be read: it is null.");
+    }
+
+    /// <summary>A bundle row as an export writes it: the row name is the gate's display name.</summary>
+    private static NamedConfigDto ImportedGate(Guid id, string displayName, string? compilationCommand = null) => new()
+    {
+        Id = id,
+        Name = displayName,
+        Configuration = JsonSerializer.Serialize(
+            new QualityGateConfiguration { Id = id.ToString(), DisplayName = displayName, CompilationCommand = compilationCommand },
+            PipelineJsonOptions.Default)
+    };
+
+    private Task<HttpResponseMessage> PostGateBundleAsync(params NamedConfigDto[] gates) =>
+        PostImportFileAsync(JsonSerializer.Serialize(
+            new ConfigBundle { ProviderConfigs = [], Projects = [], JobTemplates = [], QualityGateConfigs = [.. gates] },
+            CamelCaseEnumOptions));
 
     // ── ReviewerConfigs ───────────────────────────────────────────────────────────
 
@@ -1308,7 +1481,9 @@ public sealed class ConfigEndpointTests
         var bundle = new
         {
             pipelineConfig = JsonSerializer.Serialize(new PipelineConfiguration(), PipelineJsonOptions.Default),
+            providerConfigs = Array.Empty<object>(),
             projects = new[] { new { id = Guid.NewGuid(), name = "Imported", enabled = true, settings = projectSettings } },
+            jobTemplates = Array.Empty<object>(),
         };
         using var content = new MultipartFormDataContent();
         var file = new ByteArrayContent(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(bundle)));
@@ -1457,6 +1632,7 @@ public sealed class ConfigEndpointTests
         {
             Id = qgcId.ToString(),
             DisplayName = "AllTypes Gate",
+            TestCommand = "dotnet",
             Enabled = true
         };
         var reviewer = new ReviewerConfiguration
@@ -1633,7 +1809,7 @@ public sealed class ConfigEndpointTests
         // ValidateImportedSettings catches the JsonException and adds:
         //   "The pipeline settings cannot be read: ..."
         // ValidateAndDeserializeBundle returns BadRequest with that message.
-        var bundle = new { pipelineConfig = "{invalid}" };
+        var bundle = new { pipelineConfig = "{invalid}", providerConfigs = Array.Empty<object>(), projects = Array.Empty<object>(), jobTemplates = Array.Empty<object>() };
         using var content = new MultipartFormDataContent();
         var file = new ByteArrayContent(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(bundle)));
         file.Headers.ContentType = new MediaTypeHeaderValue("application/json");
@@ -1665,7 +1841,9 @@ public sealed class ConfigEndpointTests
         const string projectName = "MalformedSettingsProject";
         var bundle = new
         {
-            projects = new[] { new { id = Guid.NewGuid(), name = projectName, enabled = true, settings = "{invalid}" } }
+            providerConfigs = Array.Empty<object>(),
+            projects = new[] { new { id = Guid.NewGuid(), name = projectName, enabled = true, settings = "{invalid}" } },
+            jobTemplates = Array.Empty<object>(),
         };
         using var content = new MultipartFormDataContent();
         var file = new ByteArrayContent(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(bundle)));

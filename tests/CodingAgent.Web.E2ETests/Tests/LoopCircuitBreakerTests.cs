@@ -106,7 +106,8 @@ public sealed class LoopCircuitBreakerTests : E2ETestBase
             Assert.True(await Fixture.StartLoopAsync(), "StartLoopAsync should return true with valid config");
 
             await WaitUntilAsync(() => Fixture.SchedulerFactory.LoopService.IsCircuitBroken, TimeSpan.FromSeconds(45));
-            var status = await WaitForLoopStatusAsync(s => s.IsCircuitBroken);
+            // The loop sets the flag a moment before the message, so a report in between still says "Polling template …".
+            var status = await WaitForLoopStatusAsync(s => s.IsCircuitBroken && s.StatusMessage?.Contains("Loop paused") == true);
 
             // Assert: while tripped, no job is dispatched
             Assert.False(agent.JobAssigned.Task.IsCompleted, "No job should be dispatched while circuit is broken");

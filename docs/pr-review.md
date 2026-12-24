@@ -25,7 +25,7 @@ Label PR with agent:next → Pipeline picks up PR → Clone → Checkout PR bran
 
 ### Draft agent PRs are not reworked
 
-An implementation run reworks only an open, non-draft agent PR. When the issue is queued again, every open draft agent PR of the issue is closed and the run starts on a fresh branch. To keep the work of a draft PR, mark it ready for review before you add `agent:next`.
+An implementation run reworks only an open, non-draft agent PR. An agent PR's branch is in the repository itself: a PR from a fork is never reworked or closed this way, whatever its branch is called. When the issue is queued again, every open draft agent PR of the issue is closed and the run starts on a fresh branch. To keep the work of a draft PR, mark it ready for review before you add `agent:next`.
 
 ### `agent:needs-refinement` on Implementation PRs
 

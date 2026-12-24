@@ -58,14 +58,15 @@ internal static class UiRunEndpoints
     };
 
     /// <summary>
-    /// POST /api/ui/runs/closed-issues — of the given runs, the ones whose issue is closed in its issue provider.
+    /// POST /api/ui/runs/closed-issues — of the given runs, the ones that need nobody any more: their issue is closed in
+    /// its issue provider, or it is queued or running again.
     /// A run that does not exist, or whose project the user cannot read, is left out silently (never 404), so the
     /// answer reveals nothing about other projects' runs. At most <see cref="MaxClosedIssueRuns"/> run IDs.
     /// </summary>
     internal static async Task<IResult> GetRunsWithClosedIssues(
         UiClosedIssueRunsRequest request, IUserAccess access,
         IPipelineRunHistoryService history, IOrchestratorRunService runService,
-        ClosedIssueService closedIssues, CancellationToken ct)
+        ClosedIssueService closedIssues, IDbContextFactory<PipelineDbContext> dbFactory, CancellationToken ct)
     {
         if (request.RunIds is null || request.RunIds.Count > MaxClosedIssueRuns)
             return TypedResults.BadRequest("At most 100 run IDs.");
@@ -82,8 +83,44 @@ internal static class UiRunEndpoints
             runs.Add(run);
         }
 
-        return TypedResults.Ok(await closedIssues.FindRunsWithClosedIssuesAsync(runs, ct));
+        var inProgress = await FindRunsWorkedOnAgainAsync(runs, dbFactory, ct);
+        var others = runs.Where(r => !inProgress.Contains(r.RunId)).ToList();
+        var closed = await closedIssues.FindRunsWithClosedIssuesAsync(others, ct);
+        return TypedResults.Ok<IReadOnlyList<string>>([.. inProgress, .. closed]);
     }
+
+    /// <summary>The IDs of the <paramref name="runs"/> whose issue has a queued or running work item of the same kind.</summary>
+    private static async Task<HashSet<string>> FindRunsWorkedOnAgainAsync(
+        IReadOnlyList<PipelineRunSummary> runs, IDbContextFactory<PipelineDbContext> dbFactory, CancellationToken ct)
+    {
+        var issues = runs.Select(r => r.IssueIdentifier.Value).Distinct().ToList();
+        if (issues.Count == 0)
+            return [];
+
+        var activeStatuses = PipelineConstants.ActiveWorkItemStatuses;
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+        var items = await db.WorkItems.AsNoTracking()
+            .Where(w => activeStatuses.Contains(w.Status) && issues.Contains(w.IssueIdentifier))
+            .Select(w => new { w.IssueIdentifier, w.IssueProviderConfigId, w.TaskType })
+            .ToListAsync(ct);
+
+        return runs
+            .Where(r => items.Any(i => i.IssueIdentifier == r.IssueIdentifier.Value
+                && i.IssueProviderConfigId == r.IssueProviderConfigId
+                && i.TaskType == TaskTypeOf(r.RunType)))
+            .Select(r => r.RunId)
+            .ToHashSet();
+    }
+
+    /// <summary>The kind of work of a run; both decomposition phases are one kind, as on the Attention page.</summary>
+    private static WorkItemTaskType? TaskTypeOf(PipelineRunType runType) => runType switch
+    {
+        PipelineRunType.Implementation => WorkItemTaskType.Implementation,
+        PipelineRunType.Review => WorkItemTaskType.Review,
+        PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition => WorkItemTaskType.Decomposition,
+        PipelineRunType.Triage => WorkItemTaskType.Triage,
+        _ => null,
+    };
 
     /// <summary>
     /// GET /api/ui/runs/{runId} — the run and the agent it ran with, as the run recorded it (spec 053 req 8.3), and,
@@ -151,7 +188,8 @@ internal static class UiRunEndpoints
         CancellationToken ct, int maxResults = 50, string? projectId = null, WorkItemTaskType? taskType = null)
     {
         access.DemandList(projectId);
-        return await WorkItemQueryEndpoints.QueryPendingWorkItemsAsync(dbFactory, configStore, maxResults, projectId, taskType, holds, ct);
+        return await WorkItemQueryEndpoints.QueryPendingWorkItemsAsync(
+            dbFactory, configStore, new(maxResults, projectId, taskType), holds.QueueLabels, holds, ct);
     }
 
     /// <summary>GET /api/ui/work-items/active — dispatched and running work items.</summary>

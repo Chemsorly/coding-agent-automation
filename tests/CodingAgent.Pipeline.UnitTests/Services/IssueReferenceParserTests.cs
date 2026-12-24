@@ -345,4 +345,145 @@ public class IssueReferenceParserTests
         IssueReferenceParser.ParseIssueUrls("http://github.com/owner/repo/issues/7", results);
         results.Should().ContainSingle().Which.Should().Be("7");
     }
+
+    // ─── ParseQualifiedClosingReferences (references that name their repository) ──
+
+    [Theory]
+    [InlineData("Closes acme/issues#12")]
+    [InlineData("close acme/issues#12")]
+    [InlineData("closed acme/issues#12")]
+    [InlineData("fix acme/issues#12")]
+    [InlineData("FIXES acme/issues#12")]
+    [InlineData("fixed acme/issues#12")]
+    [InlineData("resolve acme/issues#12")]
+    [InlineData("Resolves acme/issues#12")]
+    [InlineData("resolved\nacme/issues#12")]
+    [InlineData("This change auto-closes acme/issues#12.")]
+    public void ParseQualifiedClosingReferences_OwnerRepoForm_ReturnsRepositoryAndNumber(string text)
+    {
+        var result = IssueReferenceParser.ParseQualifiedClosingReferences(text);
+
+        result.Should().Equal(new QualifiedIssueReference(null, "acme/issues", "12"));
+    }
+
+    [Theory]
+    [InlineData("Closes https://github.com/acme/issues/issues/12", "github.com", "acme/issues")]
+    [InlineData("Closes http://github.com/acme/issues/issues/12", "github.com", "acme/issues")]
+    [InlineData("Closes https://gitlab.com/group/project/-/issues/12", "gitlab.com", "group/project")]
+    [InlineData("Closes https://gitlab.com/group/project/-/work_items/12", "gitlab.com", "group/project")]
+    [InlineData("Closes https://gitlab.com/group/sub/project/-/issues/12", "gitlab.com", "group/sub/project")]
+    [InlineData("Closes https://git.example.com:8443/group/project/-/issues/12", "git.example.com:8443", "group/project")]
+    [InlineData("Closes https://github.com/acme/issues/issues/12.", "github.com", "acme/issues")]
+    [InlineData("Closes https://gitlab.com/group/project/-/issues/12#note_345", "gitlab.com", "group/project")]
+    public void ParseQualifiedClosingReferences_IssueUrl_ReturnsHostRepositoryAndNumber(
+        string text, string host, string repositoryPath)
+    {
+        var result = IssueReferenceParser.ParseQualifiedClosingReferences(text);
+
+        result.Should().Equal(new QualifiedIssueReference(host, repositoryPath, "12"));
+    }
+
+    [Fact]
+    public void ParseQualifiedClosingReferences_GitLabSubgroupShortForm_ReturnsWholePath()
+    {
+        var result = IssueReferenceParser.ParseQualifiedClosingReferences("Closes group/sub/project#3");
+
+        result.Should().Equal(new QualifiedIssueReference(null, "group/sub/project", "3"));
+    }
+
+    [Theory]
+    [InlineData("acme/issues#12")]
+    [InlineData("See acme/issues#12 for details")]
+    [InlineData("https://github.com/acme/issues/issues/12")]
+    [InlineData("See https://gitlab.com/group/project/-/issues/12")]
+    [InlineData("See https://gitlab.com/group/project/-/work_items/12")]
+    [InlineData("prefix acme/issues#12")]
+    public void ParseQualifiedClosingReferences_WithoutClosingKeyword_ReturnsNothing(string text)
+    {
+        IssueReferenceParser.ParseQualifiedClosingReferences(text).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("Closes #12")]
+    [InlineData("Closes GH-12")]
+    [InlineData("Closes acme#12")]
+    [InlineData("Closes acme/issues#12abc")]
+    [InlineData("Closes https://github.com/acme/issues/pull/12")]
+    [InlineData("Closes https://gitlab.com/group/project/-/merge_requests/12")]
+    [InlineData("Closes https://github.com/acme/issues/issues/12abc")]
+    [InlineData("Closes https://github.com/issues/12")]
+    [InlineData("Closes https://gitlab.com/group/-/issues/12")]
+    [InlineData("Closes ftp://github.com/acme/issues/issues/12")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void ParseQualifiedClosingReferences_OtherForms_ReturnsNothing(string? text)
+    {
+        IssueReferenceParser.ParseQualifiedClosingReferences(text).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ParseQualifiedClosingReferences_SeveralReferences_ReturnsThemInOrderOfAppearance()
+    {
+        var result = IssueReferenceParser.ParseQualifiedClosingReferences(
+            "Fixes https://github.com/other/repo/issues/99\nCloses acme/issues#3");
+
+        result.Should().Equal(
+            new QualifiedIssueReference("github.com", "other/repo", "99"),
+            new QualifiedIssueReference(null, "acme/issues", "3"));
+    }
+
+    [Theory]
+    [InlineData("Closes acme/issues#12")]
+    [InlineData("Closes https://github.com/acme/issues/issues/12")]
+    [InlineData("Closes https://gitlab.com/group/project/-/issues/12")]
+    [InlineData("Closes https://gitlab.com/group/project/-/work_items/12")]
+    public void ExistingClosingKeywordMethods_QualifiedForm_MatchOnlyTheBareForm(string qualified)
+    {
+        var text = $"{qualified}\nCloses #7";
+        var baseForms = new HashSet<string>(StringComparer.Ordinal);
+        var allForms = new HashSet<string>(StringComparer.Ordinal);
+
+        IssueReferenceParser.ParseClosingKeywords(text, baseForms);
+        IssueReferenceParser.ParseAllClosingKeywords(text, allForms);
+
+        baseForms.Should().Equal("7");
+        allForms.Should().Equal("7");
+    }
+
+    // ─── QualifiedIssueReference.PointsTo / TryParseIssueUrl ─────────────────────
+
+    [Theory]
+    [InlineData("Closes acme/issues#12", "https://github.com/acme/issues/issues/12", true)]
+    [InlineData("Closes ACME/Issues#12", "https://github.com/acme/issues/issues/12", true)]
+    [InlineData("Closes group/project#12", "https://gitlab.com/group/project/-/issues/12", true)]
+    [InlineData("Closes acme/issues#12", "https://github.com/acme/issues/issues/13", false)]
+    [InlineData("Closes acme/issues#12", "https://github.com/acme/app/issues/12", false)]
+    [InlineData("Closes acme/issues#12", "https://github.com/other/issues/issues/12", false)]
+    [InlineData("Closes acme/issues#12", "https://github.com/acme/issues/pull/12", false)]
+    [InlineData("Closes acme/issues#12", null, false)]
+    [InlineData("Closes https://github.com/acme/issues/issues/12", "https://github.com/acme/issues/issues/12", true)]
+    [InlineData("Closes https://GitHub.com/acme/issues/issues/12", "https://github.com/acme/issues/issues/12", true)]
+    [InlineData("Closes https://ghe.example.com/acme/issues/issues/12", "https://github.com/acme/issues/issues/12", false)]
+    [InlineData("Closes https://gitlab.com/group/project/-/issues/12", "https://gitlab.com/group/project/-/work_items/12", true)]
+    [InlineData("Closes https://gitlab.com/group/project/-/work_items/12", "https://gitlab.com/group/project/-/issues/12", true)]
+    public void PointsTo_ComparesHostRepositoryAndNumber(string text, string? issueUrl, bool expected)
+    {
+        var reference = IssueReferenceParser.ParseQualifiedClosingReferences(text).Should().ContainSingle().Subject;
+
+        reference.PointsTo(issueUrl).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("acme/issues#12")]
+    [InlineData("/acme/issues/issues/12")]
+    [InlineData("https://github.com/acme/issues/issues/")]
+    [InlineData("https://github.com/acme/issues/issues/abc")]
+    [InlineData("https://github.com/acme/issues/pull/12")]
+    public void TryParseIssueUrl_NotAnIssueUrl_ReturnsFalse(string? url)
+    {
+        IssueReferenceParser.TryParseIssueUrl(url, out var issue).Should().BeFalse();
+        issue.Should().BeNull();
+    }
 }

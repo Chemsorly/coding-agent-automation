@@ -44,14 +44,14 @@ public partial class RouteTableCssTests
 
     [Theory]
     [InlineData(1, "14%")]
-    [InlineData(2, "37%")]
-    [InlineData(3, "20%")]
+    [InlineData(2, "32%")]
+    [InlineData(3, "26%")]
     [InlineData(4, "13%")]
-    [InlineData(5, "16%")]
+    [InlineData(5, "15%")]
     public void TheColumns_HaveTheWidthsThatLetTheProfileColumnTakeTheSpare(int column, string width)
     {
         Declarations($".cockpit .route-table th:nth-child({column})").Should().Contain("width", width,
-            "the profile column (37%) holds 'Claude Dotnet 10 Agent (Claude Code)' and the first column no longer needs 15%");
+            "the model column (26%) holds 'claude-sonnet-5-6' and the profile column keeps a readable width");
     }
 
     [Fact]

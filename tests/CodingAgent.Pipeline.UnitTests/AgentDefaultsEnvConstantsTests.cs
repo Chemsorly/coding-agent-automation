@@ -5,8 +5,8 @@ namespace CodingAgent.Pipeline.UnitTests;
 
 /// <summary>
 /// Verifies that <see cref="AgentDefaults"/> exposes the correct environment-variable name
-/// constants for SERVICE_VERSION and OTEL_SERVICE_NAME, so every caller that replaces a
-/// string literal with the constant reads the same variable.
+/// constants, so every caller that replaces a string literal with the constant reads the same
+/// variable.
 /// </summary>
 public class AgentDefaultsEnvConstantsTests
 {
@@ -27,5 +27,23 @@ public class AgentDefaultsEnvConstantsTests
     {
         // Regression guard: the existing constant must not be changed.
         AgentDefaults.EnvLogLevel.Should().Be("LOG_LEVEL");
+    }
+
+    [Fact]
+    public void EnvOrchestratorUrl_HasCorrectValue()
+    {
+        AgentDefaults.EnvOrchestratorUrl.Should().Be("ORCHESTRATOR_URL");
+    }
+
+    [Fact]
+    public void EnvAgentApiKey_HasCorrectValue()
+    {
+        AgentDefaults.EnvAgentApiKey.Should().Be("AGENT_API_KEY");
+    }
+
+    [Fact]
+    public void EnvAgentId_HasCorrectValue()
+    {
+        AgentDefaults.EnvAgentId.Should().Be("AGENT_ID");
     }
 }

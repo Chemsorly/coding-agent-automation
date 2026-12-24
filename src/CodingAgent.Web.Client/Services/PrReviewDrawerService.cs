@@ -121,7 +121,6 @@ public sealed class PrReviewDrawerService : IPrReviewDrawerService, IDisposable
         Func<Task>? notifyStateChanged = null)
     {
         return _prDrawer.SwitchAsync(templateId, notifyStateChanged,
-            () => _prDrawer.Items.Count > 0 && _prDrawer.Template?.Id == templateId.Value,
             async (id, ns) =>
             {
                 var template = templates.FirstOrDefault(t => t.Id == id);

@@ -110,7 +110,7 @@ public static class PipelineRunExtensions
 
         if (phase is not null)
         {
-            run.Metrics.PhaseBreakdown.AddOrUpdate(phase,
+            run.Metrics.PhaseBreakdown.AddOrUpdate(UsageKey(run, phase, result.UsageDetails?.BillingMode),
                 AddUsage(new PhaseUsage(0, null), result.Usage, result.Cost, result.UsageDetails),
                 (_, existing) => AddUsage(existing, result.Usage, result.Cost, result.UsageDetails));
         }
@@ -137,6 +137,18 @@ public static class PipelineRunExtensions
                 (_, existing) => AddUsage(existing, usage, cost: null, details: null));
         }
     }
+
+    /// <summary>The breakdown key of one call: the phase, or its fallback key when the phase's entry was paid another way.</summary>
+    private static string UsageKey(PipelineRun run, string phase, string? billingMode) =>
+        IsKnownBilling(billingMode)
+        && run.Metrics.PhaseBreakdown.TryGetValue(phase, out var entry)
+        && IsKnownBilling(entry.BillingMode)
+        && entry.BillingMode != billingMode
+            ? phase + PhaseUsage.FallbackKeySuffix
+            : phase;
+
+    private static bool IsKnownBilling(string? billingMode) =>
+        billingMode is AgentBillingModes.Api or AgentBillingModes.Subscription;
 
     /// <summary>
     /// Returns <paramref name="phase"/> with tool calls and unavailable servers from <paramref name="result"/> merged in.
@@ -222,17 +234,18 @@ public static class PipelineRunExtensions
     /// <param name="elapsedSeconds">Agent execution duration for this invocation.</param>
     /// <param name="provider">Provider name tag ("kiro", "opencode", etc.).</param>
     /// <param name="model">Model name, or null if unknown.</param>
-    public static void AccumulateAgentSession(this PipelineRun run, string? phase, double elapsedSeconds, string? provider = null, string? model = null)
+    /// <param name="billingMode">How the call was paid for, or null if unknown.</param>
+    public static void AccumulateAgentSession(this PipelineRun run, string? phase, double elapsedSeconds, string? provider = null, string? model = null, string? billingMode = null)
     {
         if (phase is null) return;
 
-        run.Metrics.PhaseBreakdown.AddOrUpdate(phase,
+        run.Metrics.PhaseBreakdown.AddOrUpdate(UsageKey(run, phase, billingMode),
             new PhaseUsage(0, null, 1, elapsedSeconds, provider, model),
             (_, existing) => existing with
             {
                 SessionCount = existing.SessionCount + 1,
                 AgentTimeSeconds = existing.AgentTimeSeconds + elapsedSeconds,
-                // Prefer first non-null provider/model seen (they should all be the same per phase in practice)
+                // Prefer the first non-null provider/model seen; calls paid another way have their own entry (UsageKey).
                 Provider = existing.Provider ?? provider,
                 Model = existing.Model ?? model
             });

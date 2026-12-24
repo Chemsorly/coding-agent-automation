@@ -60,4 +60,12 @@ public class PhaseNameFormatterTests
     {
         PhaseNameFormatter.HumanizePhase(input).Should().Be(expected);
     }
+
+    [Theory]
+    [InlineData("quality_gate_fallback", "Quality gate (fallback)")]
+    [InlineData("review_Security_fallback", "Review: Security (fallback)")]
+    public void HumanizePhase_FallbackKey_NamesThePhase(string input, string expected)
+    {
+        PhaseNameFormatter.HumanizePhase(input).Should().Be(expected);
+    }
 }

@@ -50,7 +50,8 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
     }
 
     private async Task<PipelineRunSummary> SeedRunAsync(
-        string? projectId, string? agentProfileName = null, string? modelName = null, string? agentEffort = null)
+        string? projectId, string? agentProfileName = null, string? modelName = null, string? agentEffort = null,
+        PipelineRunType runType = PipelineRunType.Implementation)
     {
         var run = new PipelineRunSummary
         {
@@ -64,6 +65,7 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
             AgentProfileName = agentProfileName,
             ModelName = modelName,
             AgentEffort = agentEffort,
+            RunType = runType,
         };
         using var scope = factory.Services.CreateScope();
         await scope.ServiceProvider.GetRequiredService<IPipelineRunHistoryService>().AddRunSummaryAsync(run, CancellationToken.None);
@@ -220,6 +222,33 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
         runs.Items.Single(r => r.RunId == runOfR.RunId).IssueIdentifier.Value.Should().Be(runOfR.IssueIdentifier.Value);
         pending.Select(w => w.Id).Should().Contain(pendingOfR).And.NotContain(pendingOfS);
         active.Select(w => w.Id).Should().Contain(runningOfR).And.NotContain(runningOfS);
+    }
+
+    [Fact]
+    public async Task GetRuns_RunTypes_AreBoundFromTheQuery()
+    {
+        var implementation = await SeedRunAsync(ProjectR);
+        var consolidation = await SeedRunAsync(ProjectR, runType: PipelineRunType.Consolidation);
+
+        var runs = await Runs(GlobalReader).GetRunHistoryAsync(
+            new RunHistoryQuery(PageSize: 100, ProjectId: ProjectR, RunTypes: [PipelineRunType.Consolidation]));
+
+        runs.Items.Select(r => r.RunId).Should().Contain(consolidation.RunId).And.NotContain(implementation.RunId);
+    }
+
+    [Fact]
+    public async Task GetRuns_SeveralRunTypes_AreAllBoundFromTheQuery()
+    {
+        var analysis = await SeedRunAsync(ProjectR, runType: PipelineRunType.DecompositionAnalysis);
+        var decomposition = await SeedRunAsync(ProjectR, runType: PipelineRunType.Decomposition);
+        var implementation = await SeedRunAsync(ProjectR);
+
+        var runs = await Runs(GlobalReader).GetRunHistoryAsync(new RunHistoryQuery(
+            PageSize: 100, ProjectId: ProjectR,
+            RunTypes: [PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition]));
+
+        runs.Items.Select(r => r.RunId).Should()
+            .Contain(analysis.RunId).And.Contain(decomposition.RunId).And.NotContain(implementation.RunId);
     }
 
     [Fact]
@@ -515,5 +544,99 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await response.Content.ReadAsStringAsync()).Should().Contain("At most 100 run IDs.");
+    }
+
+    /// <summary>A failed run and, when <paramref name="itemStatus"/> is given, a work item for the same issue. Returns the run's ID.</summary>
+    private async Task<string> SeedFailedRunAsync(
+        string projectId, PipelineRunType runType, WorkItemTaskType itemType, WorkItemStatus? itemStatus, string itemProvider = "prov-1")
+    {
+        var issue = $"ui-again-{Guid.NewGuid():N}";
+        var run = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = issue,
+            IssueTitle = "UI run",
+            IssueProviderConfigId = "prov-1",
+            RunType = runType,
+            FinalStep = PipelineStep.Failed,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-30),
+            CompletedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-20),
+            ProjectId = projectId,
+        };
+        using (var scope = factory.Services.CreateScope())
+            await scope.ServiceProvider.GetRequiredService<IPipelineRunHistoryService>().AddRunSummaryAsync(run, CancellationToken.None);
+        if (itemStatus is not { } status)
+            return run.RunId;
+
+        var request = new JobDistributionRequest
+        {
+            IssueIdentifier = new IssueIdentifier(issue),
+            IssueProviderConfigId = itemProvider,
+            RepoProviderConfigId = "repo-1",
+            InitiatedBy = "test",
+            TaskType = itemType,
+            AgentSelector = "",
+            TimeoutSeconds = 3600,
+            ProjectId = Guid.Parse(projectId),
+        };
+        await using var db = factory.CreateDbContext();
+        db.WorkItems.Add(new WorkItemEntity
+        {
+            Id = Guid.NewGuid(),
+            TaskType = itemType,
+            IssueIdentifier = issue,
+            IssueProviderConfigId = itemProvider,
+            Status = status,
+            Payload = JsonSerializer.Serialize(request, PipelineJsonOptions.Default),
+            AgentSelector = "",
+            TimeoutSeconds = 3600,
+            CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-10),
+            DispatchedAt = status == WorkItemStatus.Pending ? null : DateTimeOffset.UtcNow.AddMinutes(-5),
+            ProjectId = Guid.Parse(projectId),
+        });
+        await db.SaveChangesAsync();
+        return run.RunId;
+    }
+
+    // The test host has no tracker "prov-1", so ClosedIssueService counts every issue as open: each ID in the
+    // answers below comes from the check for a queued or running work item.
+    [Theory]
+    [InlineData(WorkItemStatus.Pending)]
+    [InlineData(WorkItemStatus.Dispatched)]
+    [InlineData(WorkItemStatus.Running)]
+    public async Task ClosedIssues_IssueWorkedOnAgain_IsInTheAnswer(WorkItemStatus status)
+    {
+        var runId = await SeedFailedRunAsync(ProjectR, PipelineRunType.Implementation, WorkItemTaskType.Implementation, status);
+
+        (await Runs(ReaderOfR).GetRunsWithClosedIssuesAsync([runId])).Should().Equal(runId);
+    }
+
+    [Fact]
+    public async Task ClosedIssues_ApprovedPlanWhosePhase2IsQueued_IsInTheAnswer()
+    {
+        var runId = await SeedFailedRunAsync(
+            ProjectR, PipelineRunType.DecompositionAnalysis, WorkItemTaskType.Decomposition, WorkItemStatus.Pending);
+
+        (await Runs(ReaderOfR).GetRunsWithClosedIssuesAsync([runId])).Should().Equal(runId);
+    }
+
+    [Theory]
+    [InlineData(WorkItemStatus.Failed, WorkItemTaskType.Implementation, "prov-1")]
+    [InlineData(WorkItemStatus.Running, WorkItemTaskType.Review, "prov-1")]
+    [InlineData(WorkItemStatus.Pending, WorkItemTaskType.Implementation, "prov-2")]
+    public async Task ClosedIssues_OtherWork_LeavesTheRunListed(WorkItemStatus status, WorkItemTaskType itemType, string itemProvider)
+    {
+        var runId = await SeedFailedRunAsync(ProjectR, PipelineRunType.Implementation, itemType, status, itemProvider);
+
+        (await Runs(ReaderOfR).GetRunsWithClosedIssuesAsync([runId])).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ClosedIssues_IssueWorkedOnAgain_OfAnotherProject_StaysHidden()
+    {
+        var runOfS = await SeedFailedRunAsync(
+            ProjectS, PipelineRunType.Implementation, WorkItemTaskType.Implementation, WorkItemStatus.Running);
+
+        (await Runs(ReaderOfR).GetRunsWithClosedIssuesAsync([runOfS])).Should().BeEmpty();
     }
 }

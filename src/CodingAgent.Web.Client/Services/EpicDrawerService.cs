@@ -125,7 +125,6 @@ public sealed class EpicDrawerService : IEpicDrawerService, IDisposable
         Func<Task>? notifyStateChanged = null)
     {
         return _epicDrawer.SwitchAsync(templateId, notifyStateChanged,
-            () => _epicDrawer.Items.Count > 0,
             async (id, ns) =>
             {
                 var template = templates.FirstOrDefault(t => t.Id == id);
