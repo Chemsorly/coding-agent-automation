@@ -44,7 +44,8 @@ public interface IGitWorkspaceProvider : IAsyncDisposable
     /// <summary>
     /// Pushes the branch with optional force-push (required after rebase rewrites history). A force push first merges what
     /// someone else pushed since the last checkout or push, which moves HEAD, and throws
-    /// <see cref="BranchPushRefusedException"/> when that conflicts.
+    /// <see cref="BranchPushRefusedException"/> when that conflicts. It also throws, without a merge, when the branch
+    /// history was rewritten during the run.
     /// </summary>
     Task PushBranchAsync(WorkspacePath workspacePath, BranchName branchName, bool forcePush, CancellationToken ct)
         => PushBranchAsync(workspacePath, branchName, ct);
