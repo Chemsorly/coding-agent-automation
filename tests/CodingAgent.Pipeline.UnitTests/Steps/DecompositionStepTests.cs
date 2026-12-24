@@ -398,16 +398,15 @@ public class DecompositionStepTests
     }
 
     [Fact]
-    public async Task QueryExistingSubIssueTitlesAsync_ExceptionSwallowed_ReturnsEmpty()
+    public async Task QueryExistingSubIssueTitlesAsync_WhenTheOwnTrackerFails_Throws()
     {
         var mockOps = new Mock<CodingAgent.Pipeline.Interfaces.IAgentIssueOperations>();
         mockOps.Setup(o => o.ListOpenIssuesAsync(It.IsAny<int>(), 50, It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("API error"));
 
-        // Exception must be swallowed, returning empty list
-        var result = await InvokeQueryExistingSubIssueTitlesAsync(mockOps.Object, null, "run-4", CancellationToken.None);
+        var act = () => InvokeQueryExistingSubIssueTitlesAsync(mockOps.Object, null, "run-4", CancellationToken.None);
 
-        result.Should().BeEmpty("exceptions from the issues API must be swallowed");
+        await act.Should().ThrowAsync<InvalidOperationException>("an empty list would mean that no sub-issue exists yet");
     }
 
     // ── QueryExistingSubIssueTitlesAsync — project epic (AC1) ─────────────
@@ -532,6 +531,26 @@ public class DecompositionStepTests
         // TODO: Add result.Should().HaveCount(2) to make the per-tracker isolation boundary explicit.
         // The current assertions do not rule out items from the failed provider-1 being included
         // (e.g. via a partial result before the throw). See review finding: FaultTolerancePerTracker — missing count assertion.
+    }
+
+    [Theory]
+    [InlineData(false)] // a timeout, the caller's token is live
+    [InlineData(true)]  // the caller cancels
+    public async Task QueryExistingSubIssueTitlesAsync_WhenATemplateTrackerIsCancelled_Throws(bool callerCancelled)
+    {
+        using var cts = new CancellationTokenSource();
+        if (callerCancelled)
+            await cts.CancelAsync();
+        var mockOps = new Mock<CodingAgent.Pipeline.Interfaces.IAgentIssueOperations>();
+        mockOps.Setup(o => o.ListOpenIssuesAsync(It.IsAny<int>(), 50, It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(MakePagedResult("Own Issue"));
+        mockOps.Setup(o => o.ListOpenIssuesForProviderAsync("provider-1", It.IsAny<int>(), 50, It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TaskCanceledException());
+        var projectContext = MakeProjectContext(MakeRepo("provider-1", decompositionEnabled: true));
+
+        var act = () => InvokeQueryExistingSubIssueTitlesAsync(mockOps.Object, projectContext, "run-cancel", cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>("a cancelled lookup is not a broken tracker");
     }
 
     [Fact]
@@ -910,6 +929,27 @@ public sealed class DecompositionStepExecuteAsyncTests : IDisposable
         var issueContextPath = Path.Combine(_workspacePath, AgentWorkspacePaths.IssueContextFilePath);
         var content = await File.ReadAllTextAsync(issueContextPath);
         content.Should().Contain("Existing Sub-Issue", "deduplication section must be appended to issue-context.md");
+    }
+
+    // ── The own tracker cannot be listed → Stop ──────────────────────────
+
+    [Fact]
+    public async Task ExecuteAsync_WhenTheExistingSubIssuesCannotBeListed_FailsTheRunBeforeTheAgentStarts()
+    {
+        var context = BuildContext(comments: new List<IssueComment> { MakePlanComment() });
+        SetupAgentSuccess();
+        // Has to come after BuildContext, which installs an empty result
+        _issueOps
+            .Setup(o => o.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("tracker unavailable"));
+
+        var result = await new DecompositionStep().ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Stop);
+        context.Run.FailureReason.Should().Contain("Listing the existing sub-issues failed");
+        context.Run.FailureReason.Should().Contain("tracker unavailable");
+        _agentProvider.Verify(
+            a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()), Times.Never);
     }
 
     // ── Text from outside the repository ──────────────────────────────────

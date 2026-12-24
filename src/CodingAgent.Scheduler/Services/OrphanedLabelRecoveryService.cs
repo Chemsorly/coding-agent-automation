@@ -512,9 +512,7 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
 
         // Pass 1 — dual-label check: if the issue has multiple non-generated agent:* labels,
         // route to the dual-label resolver instead of the orphan resolver.
-        var agentLabels = currentIssue.Labels
-            .Where(l => AgentLabels.DualLabelResolutionPrecedence.Contains(l, StringComparer.OrdinalIgnoreCase))
-            .ToList();
+        var agentLabels = StatusLabels(currentIssue.Labels);
         if (agentLabels.Count >= 2)
         {
             _logger.Information(
@@ -656,12 +654,6 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
                     continue;
                 }
 
-                // TODO: Defense 2 (WasRecentlyCompleted) is intentionally omitted here — Pass 2 queries
-                // agent:done issues, which are already terminal and will not be in the recent-completion
-                // grace window in normal operation. However, for consistency with the defense-in-depth
-                // pattern applied in Pass 1, consider adding the cheap in-memory WasRecentlyCompleted check
-                // here to avoid the GetIssueAsync round-trip for issues in the grace period.
-
                 if (await TryResolveSingleDualLabelIssueAsync(issue, issueProvider, providerConfigId, workItemClient, ct))
                 {
                     resolved++;
@@ -688,6 +680,11 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
         IPipelineApiWorkItemClient workItemClient,
         CancellationToken ct)
     {
+        // The list already carries the labels, and most of these issues have only one status label: they need no further
+        // read. An issue whose second label is newer than the list is found by the next sweep.
+        if (StatusLabels(issue.Labels).Count < 2)
+            return false;
+
         // Skip if a live agent is actively processing this issue (Defense 3).
         // Fail-safe: skip on API error to avoid interfering with a legitimate run.
         bool isDistributed;
@@ -711,13 +708,6 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
         }
 
         // Defense 1: re-fetch to avoid acting on stale list data.
-        // TODO: Every agent:done issue returned by ListOpenIssuesAsync incurs a GetIssueAsync
-        // call even if it only has a single label (the common steady-state for completed work).
-        // TryResolveDualLabelIssueAsync does guard with agentLabels.Count < 2, but the API
-        // round-trip happens unconditionally. Under load (many agent:done issues), this generates
-        // avoidable API traffic. Consider pre-filtering in the list result using the summary labels
-        // before calling GetIssueAsync: skip if the summary shows only one agent:* label
-        // (accepting that this is a best-effort optimisation subject to stale list data).
         IssueDetail currentIssue;
         try
         {
@@ -732,6 +722,10 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
 
         return await TryResolveDualLabelIssueAsync(currentIssue, issue, providerConfigId, ct);
     }
+
+    /// <summary>The <c>agent:*</c> status labels among <paramref name="labels"/>, without the independent <c>agent:generated</c>.</summary>
+    private static List<string> StatusLabels(IReadOnlyList<string> labels) =>
+        labels.Where(l => AgentLabels.DualLabelResolutionPrecedence.Contains(l, StringComparer.OrdinalIgnoreCase)).ToList();
 
     /// <summary>
     /// Resolves a dual-label issue by determining which label to keep (via
@@ -754,9 +748,7 @@ public sealed class OrphanedLabelRecoveryService : BackgroundService
         IssueDetail currentIssue, IssueSummary issueSummary, string providerConfigId, CancellationToken ct)
     {
         // Collect agent:* labels present on this issue, excluding agent:generated (orthogonal).
-        var agentLabels = currentIssue.Labels
-            .Where(l => AgentLabels.DualLabelResolutionPrecedence.Contains(l, StringComparer.OrdinalIgnoreCase))
-            .ToList();
+        var agentLabels = StatusLabels(currentIssue.Labels);
 
         if (agentLabels.Count < 2)
             return false; // Already a single label — idempotent.

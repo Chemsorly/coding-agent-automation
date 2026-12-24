@@ -2962,7 +2962,7 @@ public class LocalPipelineExecutorTests : IDisposable
             // List/page operations: empty page (no items to process)
             HubMethodNames.RequestListOpenIssues or HubMethodNames.RequestListClosedIssues or
             HubMethodNames.RequestListOpenIssuesForProvider or HubMethodNames.RequestListClosedIssuesForProvider
-                => """{"items":[],"hasMore":false}""",
+                => """{"items":[],"page":1,"pageSize":50,"hasMore":false}""",
             // GetIssue: return a minimal IssueDetail so WriteEpicContextAsync can build context
             HubMethodNames.RequestGetIssue => BuildIssueDetail(),
             // CreateIssue: return a successful creation result for CreateSubIssuesStep
