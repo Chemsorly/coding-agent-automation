@@ -254,7 +254,7 @@ public sealed class AutoConsolidationService : BackgroundService
     /// <summary>
     /// Shared trigger skeleton: compares <paramref name="count"/> to
     /// <paramref name="threshold"/>, and fires <see cref="IConsolidationService.TriggerAutomaticAsync"/>
-    /// when the threshold is reached. Called from each of the three auto-consolidation sections in
+    /// when the threshold is reached. Called from the brain and refactoring scope methods under
     /// <see cref="RunOnceAsync"/>; exception handling remains in the caller's per-scope try/catch.
     /// </summary>
     private async Task TryTriggerIfThresholdReachedAsync(
