@@ -15,12 +15,6 @@ public interface IHubTriageOperations
     /// WorkItem record, never from what the agent sends.
     /// </summary>
     Task RecordResultAsync(JobId jobId, string resultJson, CancellationToken ct);
-
-    /// <summary>
-    /// True when the job is a triage run. Fails closed: a job whose run and WorkItem cannot be found counts as
-    /// a triage run, so callers that refuse triage runs refuse it too.
-    /// </summary>
-    Task<bool> IsTriageRunAsync(JobId jobId, CancellationToken ct);
 }
 
 /// <inheritdoc cref="IHubTriageOperations"/>
@@ -120,15 +114,5 @@ public sealed class HubTriageOperations : IHubTriageOperations
         {
             _logger.Warning(ex, "Triage {TriageId}: notification not published", saved.Id);
         }
-    }
-
-    /// <inheritdoc/>
-    public async Task<bool> IsTriageRunAsync(JobId jobId, CancellationToken ct)
-    {
-        if (_facade.GetRun(jobId) is { } run)
-            return run.RunType == PipelineRunType.Triage;
-
-        var record = await _facade.GetWorkItemRunRecordAsync(jobId, ct);
-        return record is null || record.TaskType == WorkItemTaskType.Triage;
     }
 }
