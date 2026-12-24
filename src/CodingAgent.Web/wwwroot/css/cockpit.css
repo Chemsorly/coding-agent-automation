@@ -1172,6 +1172,9 @@ textarea.triage-input.is-md { font-family: var(--font-mono); font-size: 12.5px; 
    so Applies got the slack and Job template stayed cramped. Fixed layout: numbers keep their set widths, Job
    template takes the rest, and narrow screens scroll the wrap instead of squeezing the columns. */
 .cockpit .settings-section .capacity-table { table-layout: fixed; min-width: 830px; }
+/* The "All agents" row is the limit over all templates, not one more template: tinted, with a stronger line below. */
+.cockpit .capacity-table tr.capacity-total-row td { background: var(--surface-alt); border-bottom: 2px solid var(--ctl-border); font-weight: 600; }
+.cockpit .capacity-table tr.capacity-total-row .form-hint { font-weight: 400; }
 
 /* Classes used by components without a rule before (run page errors, chat warnings, banners, inline link button). */
 .summary-failure-callout {
