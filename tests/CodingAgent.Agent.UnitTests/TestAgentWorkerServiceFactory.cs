@@ -81,7 +81,8 @@ internal static class TestAgentWorkerServiceFactory
         Func<Task>? signalAgentReady = null,
         bool isOpenCodeProvider = false,
         bool isChatMode = false,
-        TimeSpan? chatGracePeriod = null)
+        TimeSpan? chatGracePeriod = null,
+        string? chatSessionId = null)
     {
         var mockLogger = logger ?? new Mock<Serilog.ILogger>().Object;
         var mockOrchestrator = orchestrator ?? new Mock<KiroCliLib.Core.IKiroCliOrchestrator>().Object;
@@ -100,7 +101,8 @@ internal static class TestAgentWorkerServiceFactory
             // Defaults to the production 10s. Only "times out when the chat task hangs" tests pass a
             // small value; "waits for the chat task" tests keep the default so the handler stays in
             // its wait when they assert on it.
-            ChatTaskCompletionGracePeriod = chatGracePeriod ?? TimeSpan.FromSeconds(10)
+            ChatTaskCompletionGracePeriod = chatGracePeriod ?? TimeSpan.FromSeconds(10),
+            ChatSessionId = chatSessionId
         });
     }
 

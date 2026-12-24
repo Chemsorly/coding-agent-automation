@@ -35,7 +35,10 @@ public static class ChatTelemetry
         Meter.CreateCounter<long>("workdistribution.chat.pod_connect_timeouts", "{timeout}",
             "Chat pod connect timeout count");
 
-    /// <summary>Incremented when TerminateChatSessionAsync force-deletes a job.</summary>
+    /// <summary>
+    /// Incremented when a chat job is force-deleted because it had not ended after the termination grace period,
+    /// by <c>TerminateChatSessionAsync</c> or by the idle close.
+    /// </summary>
     public static readonly Counter<long> PodForceTerminations =
         Meter.CreateCounter<long>("workdistribution.chat.pod_force_terminations", "{termination}",
             "Chat pod force termination count");
