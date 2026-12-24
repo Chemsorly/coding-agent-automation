@@ -46,13 +46,24 @@ public class InsightsPageComponentTests : BunitContext
         Feedback = feedback,
     };
 
-    private static PipelineRunSummary RouteRun(string profile, string model) => new()
+    private static PipelineRunSummary RouteRun(string profile, string model, TimeSpan? duration = null)
     {
-        RunId = Guid.NewGuid().ToString(), IssueIdentifier = "1", IssueTitle = "t",
-        FinalStep = PipelineStep.Completed, Outcome = RunOutcome.Succeeded,
-        StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5), CompletedAtOffset = DateTimeOffset.UtcNow,
-        InitiatedBy = "manual", AgentProfileName = profile, ModelName = model, AgentEffort = "auto",
-    };
+        var completedAt = DateTimeOffset.UtcNow;
+        return new()
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "1",
+            IssueTitle = "t",
+            FinalStep = PipelineStep.Completed,
+            Outcome = RunOutcome.Succeeded,
+            StartedAtOffset = completedAt - (duration ?? TimeSpan.FromMinutes(5)),
+            CompletedAtOffset = completedAt,
+            InitiatedBy = "manual",
+            AgentProfileName = profile,
+            ModelName = model,
+            AgentEffort = "auto",
+        };
+    }
 
     private static string? StatValue(IRenderedComponent<Insights> cut, string labelPrefix) =>
         cut.FindAll(".cockpit-stat")
@@ -539,5 +550,23 @@ public class InsightsPageComponentTests : BunitContext
 
         foreach (var row in rows)
             row.ClassList.Should().Contain("insights-route-low-sample", "each route has fewer than 10 runs");
+    }
+
+    // ── Issue #4986: both durations come from UiFormatters.FormatElapsed ──────
+
+    [Fact]
+    public void CycleTimes_ShowTheAverageInTheTileAndTheMedianPerRoute()
+    {
+        // Average 4 minutes, median 2 minutes: the two cells cannot be swapped unnoticed.
+        Returns(
+            RouteRun("claude", "opus", TimeSpan.FromMinutes(1)),
+            RouteRun("claude", "opus", TimeSpan.FromMinutes(2)),
+            RouteRun("claude", "opus", TimeSpan.FromMinutes(9)));
+
+        var cut = Render<Insights>();
+
+        cut.Find("[data-testid='insights-avg-cycle']").TextContent.Trim().Should().Be("4m 0s");
+        cut.Find("[data-testid='insights-route-row']").QuerySelectorAll("td")[4].TextContent.Trim()
+            .Should().Be("2m 0s");
     }
 }
