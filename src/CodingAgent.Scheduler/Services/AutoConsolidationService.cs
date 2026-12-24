@@ -171,10 +171,9 @@ public sealed class AutoConsolidationService : BackgroundService
         var scopeKey = ConsolidationService.ScopeKey(ConsolidationRunType.BrainConsolidation, brainId, null);
         try
         {
-            // TODO: count is fetched before IsPausedAsync (inside TryTriggerIfThresholdReachedAsync).
-            // On a paused scope this incurs one unnecessary staleness query per tick.
-            // Fix: accept a count-fetching delegate in TryTriggerIfThresholdReachedAsync so
-            // the pause check can short-circuit before the count is fetched.
+            if (await IsScopePausedAsync(ConsolidationRunType.BrainConsolidation, scopeKey, ct))
+                return;
+
             var count = await _staleness.CountBrainRunsSinceLastConsolidationAsync(brainId, ct);
             var templateId = new TemplateId(group.First().Template.Id);
             await TryTriggerIfThresholdReachedAsync(
@@ -207,10 +206,9 @@ public sealed class AutoConsolidationService : BackgroundService
         var scopeKey = ConsolidationService.ScopeKey(ConsolidationRunType.RefactoringDetection, null, template.Id);
         try
         {
-            // TODO: count queries are fetched before IsPausedAsync (inside TryTriggerIfThresholdReachedAsync).
-            // On a paused scope this incurs up to two unnecessary staleness queries per tick
-            // (CountOpenScanIssues + CountClosedIssuesSinceLastScan). Fix: accept a count-fetching
-            // delegate in TryTriggerIfThresholdReachedAsync so the pause check can short-circuit first.
+            if (await IsScopePausedAsync(ConsolidationRunType.RefactoringDetection, scopeKey, ct))
+                return;
+
             var limit = project?.MaxRefactoringProposals ?? maxRefactoringProposalsFallback;
             var openCount = await _staleness.CountOpenScanIssuesAsync(template, ct);
             if (openCount >= limit)
@@ -239,7 +237,22 @@ public sealed class AutoConsolidationService : BackgroundService
     }
 
     /// <summary>
-    /// Shared trigger skeleton: checks whether the scope is paused, compares <paramref name="count"/> to
+    /// Whether the scope is paused because its last run failed. Both scopes ask this before they count anything: the counts
+    /// read the tracker or the run history, and a scope can stay paused for days.
+    /// </summary>
+    private async Task<bool> IsScopePausedAsync(ConsolidationRunType type, string scopeKey, CancellationToken ct)
+    {
+        if (!await _staleness.IsPausedAsync(scopeKey, ct))
+            return false;
+
+        _logger.Information(
+            "Auto consolidation: {Type} for {Scope} is paused because its last run failed; a successful run resumes it",
+            type, scopeKey);
+        return true;
+    }
+
+    /// <summary>
+    /// Shared trigger skeleton: compares <paramref name="count"/> to
     /// <paramref name="threshold"/>, and fires <see cref="IConsolidationService.TriggerAutomaticAsync"/>
     /// when the threshold is reached. Called from each of the three auto-consolidation sections in
     /// <see cref="RunOnceAsync"/>; exception handling remains in the caller's per-scope try/catch.
@@ -252,14 +265,6 @@ public sealed class AutoConsolidationService : BackgroundService
         TemplateId? templateId,
         CancellationToken ct)
     {
-        if (await _staleness.IsPausedAsync(scopeKey, ct))
-        {
-            _logger.Information(
-                "Auto consolidation: {Type} for {Scope} is paused because its last run failed; a successful run resumes it",
-                type, scopeKey);
-            return;
-        }
-
         if (count >= threshold)
         {
             _logger.Information(
