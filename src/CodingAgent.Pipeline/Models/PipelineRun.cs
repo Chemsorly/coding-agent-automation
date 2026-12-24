@@ -401,7 +401,8 @@ public sealed partial class PipelineRun
     /// <summary>
     /// Per-file identifiers from DroppedIdentifiersByFile that were absent from the working tree
     /// after code generation completed. Populated by CheckDroppedIdentifiersStep.
-    /// Empty until that step runs; empty dict = all re-applied.
+    /// A file with an empty list is missing as a whole.
+    /// Empty until that step runs; empty dict = nothing to report.
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<string>> NotReappliedIdentifiersByFile { get; set; }
         = new Dictionary<string, IReadOnlyList<string>>();

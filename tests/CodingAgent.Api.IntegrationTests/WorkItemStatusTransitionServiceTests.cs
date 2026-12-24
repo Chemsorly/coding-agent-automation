@@ -6,6 +6,9 @@ using AwesomeAssertions;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
+using CodingAgent.Kubernetes;
+using CodingAgent.Orchestration;
+using CodingAgent.Orchestration.Registry;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
@@ -342,6 +345,148 @@ public sealed class WorkItemStatusTransitionServiceTests
                 It.IsAny<CancellationToken>()),
             Times.Once,
             "CancelRunAsync must be called on terminal Cancelled transition");
+    }
+
+    // ── The caller disconnects (Issue #5051) ───────────────────────────────────
+
+    /// <summary>The cleanup step during which the caller's token is cancelled.</summary>
+    public enum DisconnectDuring
+    {
+        WorkItemRead,
+        HistoryWrite,
+        LabelSwap,
+        JobDeletion,
+    }
+
+    [Theory]
+    [InlineData(WorkItemStatus.Cancelled, DisconnectDuring.WorkItemRead)]
+    [InlineData(WorkItemStatus.Cancelled, DisconnectDuring.HistoryWrite)]
+    [InlineData(WorkItemStatus.Cancelled, DisconnectDuring.LabelSwap)]
+    [InlineData(WorkItemStatus.Cancelled, DisconnectDuring.JobDeletion)]
+    [InlineData(WorkItemStatus.Failed, DisconnectDuring.WorkItemRead)]
+    [InlineData(WorkItemStatus.Failed, DisconnectDuring.HistoryWrite)]
+    [InlineData(WorkItemStatus.Failed, DisconnectDuring.LabelSwap)]
+    [InlineData(WorkItemStatus.Failed, DisconnectDuring.JobDeletion)]
+    public async Task TransitionAsync_CallerDisconnectsDuringTheCleanup_FinishesTheCleanup(
+        WorkItemStatus status, DisconnectDuring disconnect)
+    {
+        var opts = CreateDbOptions();
+        var item = await SeedWorkItemAsync(opts, WorkItemStatus.Running);
+        using var caller = new CancellationTokenSource();
+
+        // Cancels the caller's token during the chosen step, then tells whether that step's own token is cancelled.
+        // Each collaborator below records only what it completed.
+        bool IsAborted(DisconnectDuring step, CancellationToken token)
+        {
+            if (step == disconnect)
+                caller.Cancel();
+            return token.IsCancellationRequested;
+        }
+
+        // The work item is already saved as ended, so the lifecycle manager's own transition finds nothing to do.
+        var workItems = new Mock<IWorkItemFallbackTransitionService>();
+        workItems
+            .Setup(w => w.TryFallbackChainAsync(It.IsAny<Guid>(), It.IsAny<WorkItemStatus>(), It.IsAny<string?>(),
+                It.IsAny<FailureReason?>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid _, WorkItemStatus _, string? _, FailureReason? _, CancellationToken token) =>
+                IsAborted(DisconnectDuring.WorkItemRead, token) ? Task.FromCanceled<bool>(token) : Task.FromResult(false));
+        workItems
+            .Setup(w => w.GetCurrentStatusAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(status);
+
+        var historyRows = new List<PipelineStep>();
+        var history = new Mock<IPipelineRunHistoryService>();
+        history
+            .Setup(h => h.AddRunToHistoryAsync(It.IsAny<PipelineRun>(), It.IsAny<CancellationToken>()))
+            .Returns((PipelineRun ended, CancellationToken token) =>
+            {
+                // The PostgreSQL history service logs a cancelled write and swallows it: the row is lost.
+                if (!IsAborted(DisconnectDuring.HistoryWrite, token))
+                    historyRows.Add(ended.CurrentStep);
+                return Task.CompletedTask;
+            });
+
+        var labelSwaps = new List<(string Provider, string Issue, string Label, LabelTargetKind Kind)>();
+        var labels = new Mock<ILabelService>();
+        labels
+            .Setup(l => l.SwapLabelAsync(It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), It.IsAny<string>(),
+                It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()))
+            .Returns((ProviderConfigId provider, IssueIdentifier issue, string label, LabelTargetKind kind,
+                CancellationToken token) =>
+            {
+                if (IsAborted(DisconnectDuring.LabelSwap, token))
+                    return Task.FromCanceled(token);
+                labelSwaps.Add((provider.Value, issue.Value, label, kind));
+                return Task.CompletedTask;
+            });
+
+        var deletedJobs = new List<string>();
+        var jobs = new Mock<IJobCleanupStrategy>();
+        jobs
+            .Setup(j => j.TryDeleteJobForRunAsync(It.IsAny<RunId>(), It.IsAny<CancellationToken>()))
+            .Returns((RunId runId, CancellationToken token) =>
+            {
+                if (IsAborted(DisconnectDuring.JobDeletion, token))
+                    return Task.FromCanceled(token);
+                deletedJobs.Add(runId.Value);
+                return Task.CompletedTask;
+            });
+
+        await using var logger = new LoggerConfiguration().CreateLogger();
+        var runs = new OrchestratorRunService(logger);
+        runs.AddRun(new PipelineRun
+        {
+            RunId = item.Id.ToString(),
+            IssueIdentifier = item.IssueIdentifier,
+            IssueTitle = "Title",
+            IssueProviderConfigId = "ip-1",
+            RepoProviderConfigId = "rp-1",
+        });
+        var lifecycleManager = new RunLifecycleManager(new RunLifecycleManagerDependencies(
+            runs, history.Object, Mock.Of<IAgentRegistryService>(), labels.Object, logger,
+            jobs.Object, workItems.Object));
+        var svc = CreateService(opts, lifecycleManager);
+
+        var transition = svc.TransitionAsync(
+            item.Id, new WorkItemStatusRequest { Status = status }, caller.Token, awaitTelemetry: true);
+        // A lost step shows in the lists below; the call itself is checked after them.
+        await Record.ExceptionAsync(() => transition);
+
+        caller.IsCancellationRequested.Should().BeTrue("the caller must have disconnected during the cleanup");
+        var (step, finalLabel) = status == WorkItemStatus.Cancelled
+            ? (PipelineStep.Cancelled, AgentLabels.Cancelled)
+            : (PipelineStep.Failed, AgentLabels.Error);
+        historyRows.Should().Equal(step);
+        labelSwaps.Should().Equal(("ip-1", item.IssueIdentifier, finalLabel, LabelTargetKind.Issue));
+        deletedJobs.Should().Equal(item.Id.ToString());
+        (await transition).Should().Be(StatusTransitionOutcome.Transitioned);
+    }
+
+    [Theory]
+    [InlineData(WorkItemStatus.Cancelled)]
+    [InlineData(WorkItemStatus.Failed)]
+    public async Task TransitionAsync_CallerDisconnectsBeforeTheStatusIsSaved_LeavesTheWorkItemUnchanged(
+        WorkItemStatus status)
+    {
+        var opts = CreateDbOptions();
+        var item = await SeedWorkItemAsync(opts, WorkItemStatus.Running);
+        using var caller = new CancellationTokenSource();
+        // Cancelled after the pre-read of the current status, before the transition reads the item to save it.
+        var disconnectingFactory = new RaceInjectingDbContextFactory(opts, beforeCall: 2, caller.CancelAsync);
+        var lifecycleManager = new Mock<IRunLifecycleManager>(MockBehavior.Strict);
+        var svc = new WorkItemStatusTransitionService(
+            new WorkItemTransitionService(disconnectingFactory, NullLogger<WorkItemTransitionService>.Instance),
+            lifecycleManager.Object, NullLogger<WorkItemStatusTransitionService>.Instance, CreateDbFactory(opts));
+
+        var act = () => svc.TransitionAsync(item.Id, new WorkItemStatusRequest { Status = status }, caller.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        disconnectingFactory.RaceInjected.Should().BeTrue();
+        lifecycleManager.VerifyNoOtherCalls();
+        await using var db = new TestPipelineDbContext(opts);
+        var saved = await db.WorkItems.SingleAsync(w => w.Id == item.Id);
+        saved.Status.Should().Be(WorkItemStatus.Running);
+        saved.CompletedAt.Should().BeNull();
     }
 
     // ── NotFound and Rejected paths ────────────────────────────────────────────

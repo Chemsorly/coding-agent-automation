@@ -482,6 +482,35 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             "single-label issue must not be modified by the dual-label sweep");
     }
 
+    /// <summary>
+    /// The list can be out of date: the swap rests on the issue as read again, which has only one status label.
+    /// </summary>
+    [Fact]
+    public async Task Pass2_WhenTheListShowsTwoStatusLabelsButTheIssueHasOne_NotSwapped()
+    {
+        var issue = new IssueSummary
+        {
+            Identifier = "43",
+            Title = "Stale list",
+            Labels = [AgentLabels.Done, AgentLabels.InProgress]
+        };
+        var provider = BuildProvider(issue, currentLabels: [AgentLabels.Done]);
+        WireProviders(EmptyProvider().Object, provider.Object);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync(
+                It.IsAny<ProviderConfigId>(),
+                It.IsAny<IssueIdentifier>(),
+                It.IsAny<string>(),
+                It.IsAny<LabelTargetKind>(),
+                It.IsAny<CancellationToken>()),
+            Times.Never,
+            "a label swap must never rest on the list, which can be out of date");
+        provider.Verify(p => p.GetIssueAsync("43", It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ── Idempotency ────────────────────────────────────────────────────────
 
     /// <summary>
@@ -545,6 +574,29 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
                 It.IsAny<CancellationToken>()),
             Times.Once,
             "second sweep must be a no-op when the issue is already resolved to a single label");
+    }
+
+    /// <summary>
+    /// The list already shows that the issue has only one status label (agent:generated is none), so nothing else is read for it.
+    /// </summary>
+    [Fact]
+    public async Task DualLabelPasses_WhenTheListShowsOneStatusLabel_ReadNothingElse()
+    {
+        var provider = BuildProvider(new IssueSummary
+        {
+            Identifier = "42",
+            Title = "Finished issue",
+            Labels = [AgentLabels.Done, AgentLabels.Generated, "bug"]
+        });
+        WireProviders(EmptyProvider().Object, provider.Object, provider.Object, provider.Object);
+
+        await CreateService().SweepOnceForTestAsync(CancellationToken.None);
+
+        provider.Verify(p => p.ListOpenIssuesAsync(
+            It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()), Times.Exactly(3));
+        provider.Verify(p => p.GetIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()), Times.Never);
+        _mockWorkItemClient.Verify(w => w.IsIssueDistributedAsync(
+            It.IsAny<IssueIdentifier>(), It.IsAny<ProviderConfigId>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ── Defense 3: active WorkItem skips the dual-label sweep ─────────────
@@ -2184,7 +2236,6 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             Times.Never);
 
         // Verify GetIssueAsync WAS called (the label check path was exercised).
-        // Times.AtLeastOnce because Pass 2 (agent:done scan) also calls GetIssueAsync for this issue.
         mockIssueProvider.Verify(
             p => p.GetIssueAsync("1635", It.IsAny<CancellationToken>()),
             Times.AtLeastOnce);
@@ -2273,7 +2324,6 @@ public sealed class OrphanedLabelRecoveryServiceTests : IDisposable
             Times.Never);
 
         // Verify GetIssueAsync WAS called (the Defense 1 label check path was exercised).
-        // Times.AtLeastOnce because Pass 2 (agent:done scan) also calls GetIssueAsync for this issue.
         mockIssueProvider.Verify(
             p => p.GetIssueAsync("2481", It.IsAny<CancellationToken>()),
             Times.AtLeastOnce);
