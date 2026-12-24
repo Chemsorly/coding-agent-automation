@@ -9,12 +9,13 @@ using Serilog;
 namespace CodingAgent.Orchestration;
 
 /// <summary>
-/// Shared DI registration for the five orchestration services used by both the API and the
+/// Shared DI registration for the six orchestration services used by both the API and the
 /// Scheduler hosts:
 /// <list type="bullet">
 ///   <item><see cref="IProviderFactory"/> → <see cref="ProviderFactory"/></item>
 ///   <item><see cref="IConsolidationService"/> → <see cref="ConsolidationService"/> (Spec 051 2.4)</item>
 ///   <item><see cref="IDependencyChecker"/> → <see cref="DependencyChecker"/> (Spec 051 2.3b)</item>
+///   <item><see cref="IPublicIssueReader"/> → <see cref="PublicIssueReader"/></item>
 ///   <item><see cref="IDispatchOrchestrationService"/> → <see cref="DispatchOrchestrationService"/> (Spec 051 2.3c)</item>
 ///   <item><see cref="ConsolidationStalenessService"/> — powers auto-start counters (Spec 051 2.4b, issue #3592)</item>
 /// </list>
@@ -37,7 +38,7 @@ namespace CodingAgent.Orchestration;
 public static class SharedOrchestrationServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the five shared orchestration services as singletons.
+    /// Registers the six shared orchestration services as singletons.
     /// </summary>
     public static IServiceCollection AddSharedOrchestrationServices(this IServiceCollection services)
     {
@@ -65,7 +66,12 @@ public static class SharedOrchestrationServiceCollectionExtensions
 
         // ── IDependencyChecker (Spec 051 2.3b) ──────────────────────────────
         // The pages' provider browsing runs here with the stored credentials.
-        services.AddSingleton<IDependencyChecker>(_ => new DependencyChecker(Log.Logger));
+        // A URL dependency on a public repository without a connection is read anonymously.
+        services.AddHttpClient(PublicIssueReader.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(10));
+        services.AddSingleton<IPublicIssueReader>(sp =>
+            new PublicIssueReader(sp.GetRequiredService<IHttpClientFactory>(), TimeProvider.System, Log.Logger));
+        services.AddSingleton<IDependencyChecker>(sp =>
+            new DependencyChecker(Log.Logger, sp.GetRequiredService<IPublicIssueReader>()));
 
         // ── IDispatchOrchestrationService (Spec 051 2.3c) ───────────────────
         // The drawers' dispatch. Third argument is IProviderConfigStore — not IConfigurationStore.
