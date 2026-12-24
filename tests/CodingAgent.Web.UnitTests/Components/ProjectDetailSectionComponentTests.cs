@@ -1541,3 +1541,193 @@ public class ProjectDetailSectionMcpTabTests : BunitContext
         Assert.Single(saves[1].ProjectReviewers);
     }
 }
+
+/// <summary>
+/// bUnit component tests for ProjectDetailSection — the rows of the Secrets tab: reveal, remove, and the check on save
+/// (issue #4991).
+/// </summary>
+public class ProjectDetailSectionSecretsTabTests : BunitContext
+{
+    private readonly Mock<IUiSettingsClient> _mockStore = new();
+    private readonly List<PipelineProject> _saved = [];
+
+    public ProjectDetailSectionSecretsTabTests()
+    {
+        Services.AddTestAccess(TestAccess.Global(AccessRole.Admin));
+        _mockStore.Setup(s => s.GetPipelineConfigAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineConfiguration());
+        Services.AddSingleton(Mock.Of<CodingAgent.Web.Ui.IUiProviderClient>(c =>
+            c.GetProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()) == Task.FromResult<IReadOnlyList<ProviderConfig>>(new List<ProviderConfig>())));
+        Services.AddSingleton(ProjectPageClients.UiConfig().Object);
+        _mockStore.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<PipelineProject>());
+        _mockStore.Setup(s => s.GetAllTemplatesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<PipelineJobTemplate>());
+        _mockStore.Setup(s => s.SaveProjectAsync(It.IsAny<PipelineProject>(), It.IsAny<CancellationToken>()))
+            .Callback<PipelineProject, CancellationToken>((p, _) => _saved.Add(p))
+            .Returns(Task.CompletedTask);
+    }
+
+    /// <summary>The Secrets tab of a project with the stored secrets <paramref name="keys"/>, each masked by the API.</summary>
+    private IRenderedComponent<ProjectDetailSection> OpenSecretsTab(params string[] keys)
+    {
+        var project = new PipelineProject { Id = "p1", Name = "Shop", Secrets = keys.ToDictionary(k => k, k => $"{k}-value") };
+        _mockStore.Setup(s => s.GetProjectByIdAsync("p1", It.IsAny<CancellationToken>())).ReturnsAsync(project);
+        var cut = Render<ProjectDetailSection>(p => p
+            .Add(s => s.ProjectId, "p1")
+            .Add(s => s.ConfigClient, _mockStore.Object));
+        OpenTab(cut, "Secrets");
+        return cut;
+    }
+
+    private static void OpenTab(IRenderedComponent<ProjectDetailSection> cut, string name) =>
+        cut.FindAll(".tab-btn").First(b => b.TextContent.Trim() == name).Click();
+
+    private static void ClickButton(IRenderedComponent<ProjectDetailSection> cut, string text) =>
+        cut.FindAll("button").First(b => b.TextContent.Contains(text)).Click();
+
+    private static void SetKey(IRenderedComponent<ProjectDetailSection> cut, int row, string key) =>
+        cut.FindAll("input.secret-key-input")[row].Change(key);
+
+    private static void SetValue(IRenderedComponent<ProjectDetailSection> cut, int row, string value) =>
+        cut.FindAll("input.secret-value-input")[row].Change(value);
+
+    private static void Remove(IRenderedComponent<ProjectDetailSection> cut, int row) =>
+        cut.FindAll("button[title='Remove']")[row].Click();
+
+    [Fact]
+    public void Values_AreMaskedUntilRevealed_AndHideMasksThemAgain()
+    {
+        var cut = OpenSecretsTab("A", "B");
+        Assert.Equal(["password", "password"], cut.SecretValueTypes());
+
+        cut.FindAll("button[title='Reveal']")[1].Click();
+
+        Assert.Equal(["password", "text"], cut.SecretValueTypes());
+        Assert.Single(cut.FindAll("button[title='Reveal']"));
+
+        cut.Find("button[title='Hide']").Click();
+
+        Assert.Equal(["password", "password"], cut.SecretValueTypes());
+        Assert.Empty(cut.FindAll("button[title='Hide']"));
+    }
+
+    [Fact]
+    public void RemovingAnEarlierRow_KeepsTheRevealOnItsRow()
+    {
+        var cut = OpenSecretsTab("A", "B", "C");
+        cut.FindAll("button[title='Reveal']")[1].Click();
+
+        Remove(cut, 0);
+
+        Assert.Equal(["text", "password"], cut.SecretValueTypes());
+        Assert.Equal(["B", "C"], cut.SecretKeys());
+        Assert.Equal(["B-value", "C-value"], cut.SecretValues());
+    }
+
+    [Fact]
+    public void RemovingTheRevealedRow_RevealsNoOtherRow()
+    {
+        var cut = OpenSecretsTab("A", "B", "C");
+        cut.FindAll("button[title='Reveal']")[1].Click();
+
+        Remove(cut, 1);
+
+        Assert.Equal(["password", "password"], cut.SecretValueTypes());
+        Assert.Equal(["A-value", "C-value"], cut.SecretValues());
+    }
+
+    [Fact]
+    public void TypingAWrongKey_ShowsNoErrorBeforeSave()
+    {
+        var cut = OpenSecretsTab("A", "B");
+
+        SetKey(cut, 0, "1BAD");
+        SetKey(cut, 1, "1BAD");
+
+        Assert.Empty(cut.FindAll(".secret-validation-error"));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void SaveSecrets_ARowWithoutAKey_IsReportedAndNothingIsSaved(string key)
+    {
+        var cut = OpenSecretsTab("A", "B");
+
+        SetKey(cut, 1, key);
+        ClickButton(cut, "Save Secrets");
+
+        Assert.Equal(["", "Key is required."], cut.SecretRowErrors());
+        Assert.Empty(_saved);
+    }
+
+    [Fact]
+    public void SaveSecrets_AnInvalidKey_IsReportedAndNothingIsSaved()
+    {
+        var cut = OpenSecretsTab("A", "B");
+
+        SetKey(cut, 1, "1BAD");
+        ClickButton(cut, "Save Secrets");
+
+        Assert.Equal(["", SecretRowQueries.InvalidKeyMessage], cut.SecretRowErrors());
+        Assert.Empty(_saved);
+    }
+
+    [Fact]
+    public void SaveSecrets_ARepeatedKey_MarksEveryRowThatHasIt()
+    {
+        var cut = OpenSecretsTab("A", "C", "B");
+
+        SetKey(cut, 2, "A");
+        ClickButton(cut, "Save Secrets");
+
+        Assert.Equal(["Duplicate key.", "", "Duplicate key."], cut.SecretRowErrors());
+        Assert.Empty(_saved);
+    }
+
+    [Fact]
+    public void AKeyChange_ClearsTheErrorOfItsRow_AValueChangeDoesNot()
+    {
+        var cut = OpenSecretsTab("A", "B");
+        SetKey(cut, 1, "1BAD");
+        ClickButton(cut, "Save Secrets");
+
+        SetValue(cut, 1, "other");
+        Assert.Equal(["", SecretRowQueries.InvalidKeyMessage], cut.SecretRowErrors());
+
+        SetKey(cut, 1, "B2");
+        Assert.Equal(["", ""], cut.SecretRowErrors());
+    }
+
+    [Fact]
+    public void SaveSecrets_StoresExactlyTheRows()
+    {
+        var cut = OpenSecretsTab("OLD", "DB", "GONE");
+
+        Remove(cut, 2);
+        SetValue(cut, 1, "changed");
+        ClickButton(cut, "+ Add Secret");
+        SetKey(cut, 2, "NEW_KEY");
+        SetValue(cut, 2, "new-value");
+        ClickButton(cut, "Save Secrets");
+
+        Assert.Equal(
+            new Dictionary<string, string> { ["OLD"] = "OLD-value", ["DB"] = "changed", ["NEW_KEY"] = "new-value" },
+            Assert.Single(_saved).Secrets);
+    }
+
+    [Fact]
+    public void SaveSettings_WithAWrongSecretRow_SavesNothing()
+    {
+        var cut = OpenSecretsTab("A");
+        ClickButton(cut, "+ Add Secret");
+
+        OpenTab(cut, "Settings");
+        ClickButton(cut, "Save Settings");
+
+        Assert.Empty(_saved);
+        OpenTab(cut, "Secrets");
+        Assert.Equal(["", "Key is required."], cut.SecretRowErrors());
+    }
+}
