@@ -66,6 +66,9 @@
                                     case IssueDisplayState.WontDo:
                                         <span class="badge-default" style="background: var(--bg-hover); color: var(--text-muted);">Won't do</span>
                                         break;
+                                    case IssueDisplayState.Cancelled:
+                                        <span class="badge-default" style="background: var(--bg-hover); color: var(--text-muted);">Cancelled</span>
+                                        break;
                                     case IssueDisplayState.NeedsRefinement:
                                         <span class="badge-default" style="background: var(--warning-bg); color: var(--warning);">Needs refinement</span>
                                         break;
@@ -155,7 +158,7 @@
     /// </summary>
     private enum IssueDisplayState
     {
-        Running, Queued, InProgress, Done, Error, WontDo, NeedsRefinement, Epic, Parked, Blocked, Ready, Unknown
+        Running, Queued, InProgress, Done, Error, WontDo, Cancelled, NeedsRefinement, Epic, Parked, Blocked, Ready, Unknown
     }
 
     /// <summary>
@@ -177,8 +180,8 @@
         if (labels.Any(l => l.Equals(AgentLabels.InProgress, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.InProgress;
         if (labels.Any(l => l.Equals(AgentLabels.Done, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Done;
         if (labels.Any(l => l.Equals(AgentLabels.Error, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Error;
-        if (labels.Any(l => l.Equals(AgentLabels.WontDo, StringComparison.OrdinalIgnoreCase)
-                         || l.Equals(AgentLabels.Cancelled, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.WontDo;
+        if (labels.Any(l => l.Equals(AgentLabels.WontDo, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.WontDo;
+        if (labels.Any(l => l.Equals(AgentLabels.Cancelled, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Cancelled;
         if (labels.Any(l => l.Equals(AgentLabels.NeedsRefinement, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.NeedsRefinement;
         if (labels.Any(l => l.Equals(AgentLabels.Next, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Queued;
         if (labels.Any(l => l.Equals(AgentLabels.Epic, StringComparison.OrdinalIgnoreCase)
