@@ -388,7 +388,7 @@ public sealed class PostgresPipelineRunHistoryService : IPipelineRunHistoryServi
         {
             // The same rule as RunHistoryQuery.MatchesNumber, which filters the in-flight runs.
             var number = filters.Number;
-            var urlEnd = "/" + number;
+            var urlEnd = "/" + number; // NOSONAR S1075 — the separator of a pull request URL, not a file path
             q = q.Where(r => r.IssueIdentifier == number || (r.PullRequestUrl != null && r.PullRequestUrl.EndsWith(urlEnd)));
         }
         return q;
