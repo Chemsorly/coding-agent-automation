@@ -227,6 +227,23 @@ public class FeedbackPromptBuilderContentTests
     }
 
     [Fact]
+    public void BuildStandaloneFeedbackPrompt_WhenAFileIsMissingAsAWhole_NamesTheFile()
+    {
+        var run = CreateTestRun(retryCount: 0);
+        run.NotReappliedIdentifiersByFile = new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["src/Deleted.cs"] = [],
+            ["src/Other.cs"] = ["DroppedName"]
+        };
+
+        var result = FeedbackPromptBuilder.BuildStandaloneFeedbackPrompt(
+            run, TimeSpan.FromMinutes(3), previousHarnessCategories: [], previousIssueCategories: []);
+
+        result.Should().Contain("- `src/Deleted.cs`: the whole file is missing");
+        result.Should().Contain("- `src/Other.cs`: `DroppedName`");
+    }
+
+    [Fact]
     public void BuildStandaloneFeedbackPrompt_WithEmptyNotReappliedIdentifiers_ExcludesSection()
     {
         var run = CreateTestRun(retryCount: 0);

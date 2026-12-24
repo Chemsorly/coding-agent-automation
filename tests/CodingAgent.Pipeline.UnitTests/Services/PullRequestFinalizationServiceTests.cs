@@ -2743,6 +2743,42 @@ public class PullRequestFinalizationServiceTests
     }
 
     [Fact]
+    public async Task GeneratePrDescriptionAsync_WhenAFileIsMissingAsAWhole_PrBodyNamesTheFile()
+    {
+        using var tmpDir = new TempDirectory();
+        var run = CreateRun();
+        run.WorkspacePath = tmpDir.Path;
+        run.PullRequestNumber = "17";
+        run.NotReappliedIdentifiersByFile = new Dictionary<string, IReadOnlyList<string>>
+        {
+            ["src/Deleted.cs"] = []
+        };
+
+        // Write the description file so GeneratePrDescriptionAsync produces a description
+        var agentDir = Path.Combine(tmpDir.Path, ".agent");
+        Directory.CreateDirectory(agentDir);
+        File.WriteAllText(Path.Combine(agentDir, "pr-description.md"), "## Summary\n\nAgent description here.");
+
+        var agentProvider = new Mock<IAgentProvider>();
+        agentProvider.Setup(a => a.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>>()))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+
+        var repoProvider = new Mock<IRepositoryProvider>();
+        string? capturedBody = null;
+        repoProvider.Setup(r => r.UpdatePullRequestAsync(17, It.IsAny<string>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()))
+            .Callback<int, string, bool?, CancellationToken>((_, body, _, _) => capturedBody = body)
+            .Returns(Task.CompletedTask);
+
+        await _sut.GeneratePrDescriptionAsync(
+            run, agentProvider.Object, repoProvider.Object,
+            new PipelineConfiguration(), _ => { }, CancellationToken.None);
+
+        capturedBody.Should().NotBeNull();
+        capturedBody.Should().Contain("⚠️ Dropped changes not re-applied");
+        capturedBody.Should().Contain("- `src/Deleted.cs`: the whole file is missing");
+    }
+
+    [Fact]
     public async Task GeneratePrDescriptionAsync_WhenNotReappliedIdentifiersEmpty_NoPrBodyDroppedSection()
     {
         using var tmpDir = new TempDirectory();
