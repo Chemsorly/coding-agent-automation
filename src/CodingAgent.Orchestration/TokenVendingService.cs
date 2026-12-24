@@ -15,8 +15,8 @@ using ILogger = Serilog.ILogger;
 namespace CodingAgent.Orchestration;
 
 /// <summary>
-/// Generates short-lived GitHub installation access tokens scoped to specific repositories
-/// with minimal permissions (<c>contents: write</c>, <c>pull_requests: write</c>, <c>actions: read</c>).
+/// Generates short-lived GitHub installation access tokens scoped to specific repositories, with the permission set
+/// of a <see cref="RepositoryTokenScope"/> that the caller picks from the run's stored work item.
 /// Agents receive these tokens instead of the GitHub App private key.
 /// Registered as a singleton in DI.
 /// </summary>
@@ -55,8 +55,7 @@ public sealed partial class TokenVendingService : ITokenVendingService
         string ClientId,
         long InstallationId,
         string? RepoName,
-        bool IncludeIssuePermission,
-        bool ReadOnly,
+        RepositoryTokenScope Scope,
         string ApiUrl);
 
     private readonly record struct TokenCacheEntry(string Token, DateTimeOffset ExpiresAt);
@@ -95,32 +94,18 @@ public sealed partial class TokenVendingService : ITokenVendingService
 
     /// <summary>
     /// Generates a short-lived GitHub installation access token scoped to the target repository
-    /// with <c>contents: write</c>, <c>pull_requests: write</c>, and <c>actions: read</c> permissions.
-    /// Optionally includes <c>issues: write</c> when <paramref name="includeIssuePermission"/> is true
-    /// (used for consolidation jobs that create issues directly from the agent).
+    /// with the permissions of <paramref name="scope"/>.
     ///
-    /// Tokens are cached in-process for their lifetime minus a 5-minute renewal buffer.
+    /// Tokens are cached in-process for their lifetime minus a 5-minute renewal buffer, per scope.
     /// Concurrent callers for the same key are coalesced into a single HTTP call (single-flight).
     /// </summary>
     /// <param name="repoConfig">Repository provider config containing GitHub App credentials.</param>
+    /// <param name="scope">The permission set; the caller picks it from the run's stored work item.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <param name="includeIssuePermission">Whether to include issues:write permission (default: false).</param>
     /// <returns>A tuple of the token string and its expiration time.</returns>
-    public Task<(string Token, DateTimeOffset ExpiresAt)> GenerateAgentTokenAsync(
+    public async Task<(string Token, DateTimeOffset ExpiresAt)> GenerateAgentTokenAsync(
         ProviderConfig repoConfig,
-        CancellationToken ct,
-        bool includeIssuePermission = false)
-        => GenerateTokenAsync(repoConfig, readOnly: false, includeIssuePermission, ct);
-
-    /// <summary>
-    /// Mints (or returns a cached) installation token. <paramref name="readOnly"/> asks for
-    /// <c>contents: read</c> only, for repositories the agent only clones; see
-    /// <see cref="GenerateAgentTokenAsync"/> for the default permission set.
-    /// </summary>
-    private async Task<(string Token, DateTimeOffset ExpiresAt)> GenerateTokenAsync(
-        ProviderConfig repoConfig,
-        bool readOnly,
-        bool includeIssuePermission,
+        RepositoryTokenScope scope,
         CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(repoConfig);
@@ -150,7 +135,7 @@ public sealed partial class TokenVendingService : ITokenVendingService
         var apiUrl = settings.TryGetValue(ProviderSettingKeys.ApiUrl, out var url) ? url.TrimEnd('/') : ProviderSettingKeys.DefaultApiUrl;
         settings.TryGetValue(ProviderSettingKeys.Repo, out var repoName);
 
-        var cacheKey = new TokenCacheKey(clientId, installationId, repoName, includeIssuePermission, readOnly, apiUrl);
+        var cacheKey = new TokenCacheKey(clientId, installationId, repoName, scope, apiUrl);
         var now = _timeProvider.GetUtcNow();
 
         // ── Fast path: valid cached entry ────────────────────────────────
@@ -291,7 +276,7 @@ public sealed partial class TokenVendingService : ITokenVendingService
             // Build the scoped token request body
             var requestBody = new TokenRequestBody
             {
-                Permissions = BuildPermissions(scope.ReadOnly, scope.IncludeIssuePermission)
+                Permissions = BuildPermissions(scope.Scope)
             };
 
             if (!string.IsNullOrWhiteSpace(scope.RepoName))
@@ -342,8 +327,8 @@ public sealed partial class TokenVendingService : ITokenVendingService
             var expiresAt = DateTimeOffset.Parse(tokenResponse.ExpiresAt, CultureInfo.InvariantCulture);
 
             _logger.Information(
-                "Generated scoped agent token for installation {InstallationId}, expires at {ExpiresAt}",
-                installationId, expiresAt);
+                "Generated scoped agent token for installation {InstallationId} with scope {TokenScope}, expires at {ExpiresAt}",
+                installationId, scope.Scope, expiresAt);
 
             return (tokenResponse.Token, expiresAt);
         }
@@ -368,8 +353,8 @@ public sealed partial class TokenVendingService : ITokenVendingService
     public async Task<IReadOnlyList<ProviderConfig>> PrepareAgentConfigsAsync(
         IReadOnlyList<ProviderConfig> configs,
         string repoConfigId,
+        RepositoryTokenScope repoScope,
         CancellationToken ct,
-        bool includeIssuePermission = false,
         IReadOnlySet<string>? readOnlyConfigIds = null)
     {
         ArgumentNullException.ThrowIfNull(configs);
@@ -378,43 +363,62 @@ public sealed partial class TokenVendingService : ITokenVendingService
         var result = new List<ProviderConfig>(configs.Count);
 
         foreach (var config in configs)
-            result.Add(await PrepareOneConfigAsync(config, repoConfigId, includeIssuePermission, readOnlyConfigIds, ct));
+        {
+            // Any config with privateKeyBase64 needs a short-lived token replacement
+            // (repo, brain repo, pipeline provider — all may use GitHub App auth)
+            result.Add(config.Settings.ContainsKey(ProviderSettingKeys.PrivateKeyBase64)
+                ? await PrepareGitHubAppConfigAsync(
+                    config, repoConfigId, ScopeForConfig(config, repoConfigId, repoScope, readOnlyConfigIds), ct)
+                : PreparePassThroughConfig(config));
+        }
 
         return result.AsReadOnly();
     }
 
     /// <summary>
-    /// Prepares one config: a GitHub App config gets a short-lived token, everything else is passed through.
+    /// The scope of one GitHub App config handed to a run whose repository token has <paramref name="repoScope"/>.
+    /// A config in <paramref name="readOnlyConfigIds"/> (a read-only brain) reads only. A brain keeps the write scope
+    /// (a run's brain writes are by design); it is recognised by its role, or as a repository config other than the
+    /// run's own, the only other one a run is given. The run's repository gets <paramref name="repoScope"/>, a pipeline
+    /// config the CI token's scope and an issue tracker config issue write only when the repository token has it.
+    /// Anything else reads only.
     /// </summary>
-    private async Task<ProviderConfig> PrepareOneConfigAsync(
+    internal static RepositoryTokenScope ScopeForConfig(
         ProviderConfig config,
         string repoConfigId,
-        bool includeIssuePermission,
-        IReadOnlySet<string>? readOnlyConfigIds,
-        CancellationToken ct)
+        RepositoryTokenScope repoScope,
+        IReadOnlySet<string>? readOnlyConfigIds)
     {
-        // Any config with privateKeyBase64 needs a short-lived token replacement
-        // (repo, brain repo, pipeline provider — all may use GitHub App auth)
-        if (!config.Settings.ContainsKey(ProviderSettingKeys.PrivateKeyBase64))
-            return PreparePassThroughConfig(config);
+        if (readOnlyConfigIds is not null && readOnlyConfigIds.Contains(config.Id))
+            return RepositoryTokenScope.Read;
 
-        return await PrepareGitHubAppConfigAsync(config, repoConfigId, includeIssuePermission, readOnlyConfigIds, ct);
+        var isRepository = config.Kind == ProviderKind.Repository;
+        if (isRepository && config.RepositoryRole == RepositoryRole.Brain)
+            return RepositoryTokenScope.Push;
+
+        if (config.Id == repoConfigId)
+            return repoScope;
+
+        return config.Kind switch
+        {
+            ProviderKind.Pipeline => RepositoryTokenScopes.ForPipeline(repoScope),
+            ProviderKind.Issue => RepositoryTokenScopes.ForIssueTracker(repoScope),
+            ProviderKind.Repository => RepositoryTokenScope.Push,
+            _ => RepositoryTokenScope.Read
+        };
     }
 
     private async Task<ProviderConfig> PrepareGitHubAppConfigAsync(
         ProviderConfig config,
         string repoConfigId,
-        bool includeIssuePermission,
-        IReadOnlySet<string>? readOnlyConfigIds,
+        RepositoryTokenScope scope,
         CancellationToken ct)
     {
         try
         {
-            // A config listed in readOnlyConfigIds gets a contents:read token (e.g. a
-            // read-only brain). Everything else about the config is unchanged — it is NOT
-            // marked clone-only; secrets and setup steps are preserved.
-            var isReadOnly = readOnlyConfigIds is not null && readOnlyConfigIds.Contains(config.Id);
-            var (token, expiresAt) = await VendConfigTokenAsync(config, isReadOnly, includeIssuePermission, ct);
+            // Everything else about the config is unchanged — it is NOT marked clone-only;
+            // secrets and setup steps are preserved.
+            var (token, expiresAt) = await GenerateAgentTokenAsync(config, scope, ct);
 
             var clonedSettings = new Dictionary<string, string>(config.Settings);
             clonedSettings.Remove(ProviderSettingKeys.PrivateKeyBase64);
@@ -451,17 +455,6 @@ public sealed partial class TokenVendingService : ITokenVendingService
 
             return CloneWithSettings(config, degradedSettings);
         }
-    }
-
-    private async Task<(string token, DateTimeOffset expiresAt)> VendConfigTokenAsync(
-        ProviderConfig config,
-        bool isReadOnly,
-        bool includeIssuePermission,
-        CancellationToken ct)
-    {
-        return isReadOnly
-            ? await GenerateTokenAsync(config, readOnly: true, includeIssuePermission: false, ct)
-            : await GenerateAgentTokenAsync(config, ct, includeIssuePermission);
     }
 
     /// <summary>
@@ -523,7 +516,7 @@ public sealed partial class TokenVendingService : ITokenVendingService
 
             try
             {
-                var (token, expiresAt) = await GenerateTokenAsync(config, readOnly: true, includeIssuePermission: false, ct);
+                var (token, expiresAt) = await GenerateAgentTokenAsync(config, RepositoryTokenScope.Read, ct);
 
                 var clonedSettings = new Dictionary<string, string>(config.Settings);
                 clonedSettings.Remove(ProviderSettingKeys.PrivateKeyBase64);
@@ -578,26 +571,21 @@ public sealed partial class TokenVendingService : ITokenVendingService
         return CodingAgent.Pipeline.GitHub.GitHubJwtGenerator.GenerateFromBase64(clientId, privateKeyBase64);
     }
 
-    /// <summary>
-    /// Builds the permission set for the token request: <c>contents: read</c> only for read-only
-    /// tokens; otherwise <c>contents: write</c>, <c>pull_requests: write</c>, <c>actions: read</c>,
-    /// plus <c>issues: write</c> when <paramref name="includeIssuePermission"/> is true.
-    /// </summary>
-    private static TokenPermissions BuildPermissions(bool readOnly, bool includeIssuePermission)
-    {
-        if (readOnly)
-        {
-            return new TokenPermissions { Contents = "read" };
-        }
+    private const string ReadAccess = "read";
+    private const string WriteAccess = "write";
 
-        return new TokenPermissions
-        {
-            Contents = "write",
-            PullRequests = "write",
-            Actions = "read",
-            Issues = includeIssuePermission ? "write" : null
-        };
-    }
+    /// <summary>
+    /// Builds the permission set for the token request from <paramref name="scope"/>; see
+    /// <see cref="RepositoryTokenScope"/>. An unknown scope reads only.
+    /// </summary>
+    private static TokenPermissions BuildPermissions(RepositoryTokenScope scope) => scope switch
+    {
+        RepositoryTokenScope.Push => new TokenPermissions { Contents = WriteAccess, PullRequests = WriteAccess, Actions = ReadAccess },
+        RepositoryTokenScope.Review => new TokenPermissions { Contents = ReadAccess, PullRequests = WriteAccess },
+        RepositoryTokenScope.ReadAndIssues => new TokenPermissions { Contents = ReadAccess, Issues = WriteAccess },
+        RepositoryTokenScope.CiRead => new TokenPermissions { Contents = ReadAccess, Actions = ReadAccess },
+        _ => new TokenPermissions { Contents = ReadAccess }
+    };
 
     // ── JSON serialization types for GitHub API ─────────────────────────
 

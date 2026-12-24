@@ -86,12 +86,14 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
 
         // Shared dispatch preparation: issue context, config, token vending, staleness. The route, the stack labels'
         // quality gates and reviewers, and the agent config are resolved by the API: the route when it creates the
-        // work item, the rest when an agent claims it (spec 053 DD1, DD7).
+        // work item, the rest when an agent claims it (spec 053 DD1, DD7). The tokens vended here never reach the
+        // agent (the work item's payload is identity only); they get the run type's scope all the same.
         var preparation = await _infra.PrepareDispatchCoreAsync(
             new DispatchCoreRequest(
                 StackLabels: null, issueIdentifier, issueProviderId,
                 repoProviderId, AgentConfig: null, brainProviderId, pipelineProviderId,
-                project, _logger, PullRequest: request.PullRequest),
+                project, _logger, RepositoryTokenScopes.ForRun(request.RunType, consolidationType: null),
+                PullRequest: request.PullRequest),
             ct);
         if (preparation is null)
             return null;

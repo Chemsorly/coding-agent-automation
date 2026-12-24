@@ -110,12 +110,9 @@ public class DispatchInfrastructureTests
         infra.Resolution.ConfigStore.Should().BeSameAs(_mockConfigStore.Object);
     }
 
-    // TODO: Add dedicated unit tests for PrepareAndResolveConfigAsync and BuildSyntheticIssueContext
-    // (extracted from AgentJobDispatcher.Execution.cs in #1733). PrepareAndResolveConfigAsync
-    // orchestrates PrepareProviderConfigsAsync → PipelineConfigurationResolver.ResolveAsync and
-    // should be tested for: provider config build failure, pipeline config load failure, template
-    // load failure, and successful resolution. BuildSyntheticIssueContext should be tested for
-    // null description coalescing and IssueDescriptionParser.Parse interaction.
+    // TODO: Add dedicated unit tests for BuildSyntheticIssueContext (extracted from
+    // AgentJobDispatcher.Execution.cs in #1733): null description coalescing and
+    // IssueDescriptionParser.Parse interaction.
 
     // ── BuildSyntheticIssueContext ─────────────────────────────────────────
 
@@ -823,8 +820,8 @@ public class DispatchInfrastructureStalenessTests
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(),
                 It.IsAny<string>(),
+                It.IsAny<RepositoryTokenScope>(),
                 It.IsAny<CancellationToken>(),
-                It.IsAny<bool>(),
                 It.IsAny<IReadOnlySet<string>?>()))
             .ReturnsAsync((IReadOnlyList<ProviderConfig>)[vendedRepo]);
 
@@ -850,7 +847,8 @@ public class DispatchInfrastructureStalenessTests
                 BrainProviderId: null,
                 PipelineProviderId: null,
                 Project: new PipelineProject { Id = "p-1", Name = "Project" },
-                Logger: new Mock<ILogger>().Object),
+                Logger: new Mock<ILogger>().Object,
+                RepoTokenScope: RepositoryTokenScope.Push),
             CancellationToken.None);
 
         result.Should().NotBeNull();
