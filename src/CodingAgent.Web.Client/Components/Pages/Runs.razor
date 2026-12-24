@@ -58,7 +58,7 @@
         {
             <div class="cockpit-empty">@_error</div>
         }
-        else if (_result is null || _result.Items.Count == 0)
+        else if ((_result is null || _result.Items.Count == 0) && _typeFilter.Length == 0)
         {
             <div class="cockpit-empty">No @(_outcome == OutcomeFilter.All ? "" : _outcome.ToString().ToLowerInvariant() + " ")runs@(_feedbackOnly ? " with feedback" : "") yet.</div>
         }
@@ -288,6 +288,7 @@
     private bool _loading = true;
     private string? _error;
     private bool _anyRunHasUsage;
+    private int _loadVersion;   // bumped by each LoadAsync; answers to requests sent before it are dropped
 
     // ── Column sort state ────────────────────────────────────────────────────
 
@@ -323,6 +324,16 @@
         OutcomeFilter.Rejected => RunOutcomeDisplay.OutcomesIn(RunOutcomeGroup.Rejected),
         OutcomeFilter.Failed => RunOutcomeDisplay.OutcomesIn(RunOutcomeGroup.Failed),
         OutcomeFilter.Cancelled => RunOutcomeDisplay.OutcomesIn(RunOutcomeGroup.Cancelled),
+        _ => null,
+    };
+
+    private PipelineRunType[]? RunTypesFilter => _typeFilter switch
+    {
+        "Implementation" => [PipelineRunType.Implementation],
+        "Review" => [PipelineRunType.Review],
+        "Decomposition" => [PipelineRunType.DecompositionAnalysis, PipelineRunType.Decomposition],
+        "Triage" => [PipelineRunType.Triage],
+        "Consolidation" => [PipelineRunType.Consolidation],
         _ => null,
     };
 
@@ -366,6 +377,7 @@
 
     private async Task LoadAsync()
     {
+        var version = ++_loadVersion;
         _loading = true;
         _error = null;
         // NOTE: [WARNING] Resetting _anyRunHasUsage = false here causes a transient render where the Cost
@@ -378,20 +390,24 @@
         _anyRunHasUsage = false;
         try
         {
-            _result = await RunHistory.GetRunHistoryAsync(
+            var result = await RunHistory.GetRunHistoryAsync(
                 new RunHistoryQuery(Page: _page, PageSize: PageSize, FeedbackOnly: _feedbackOnly, IncludeActive: true,
-                    Outcomes: OutcomesFilter, ProjectId: State.SelectedProjectId),
+                    Outcomes: OutcomesFilter, ProjectId: State.SelectedProjectId, RunTypes: RunTypesFilter),
                 _cts.Token);
+            if (version != _loadVersion) return;
+            _result = result;
             _anyRunHasUsage = _result?.Items.Any(r => r.TotalTokens > 0 || r.TotalCost is > 0m) ?? false;
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch (Exception ex)
         {
-            _error = $"Failed to load runs: {ex.Message}";
+            if (version == _loadVersion)
+                _error = $"Failed to load runs: {ex.Message}";
         }
         finally
         {
-            _loading = false;
+            // A superseded load leaves the spinner to the newer one.
+            if (version == _loadVersion) _loading = false;
             // TODO: If GetRunHistoryAsync throws (non-cancellation), _result retains its previous
             // value. On the first load _result is null and _filteredRuns correctly becomes [].
             // On subsequent failed refreshes, _filteredRuns is recomputed from the stale _result,
@@ -407,10 +423,13 @@
     {
         try
         {
-            _result = await RunHistory.GetRunHistoryAsync(
+            var version = _loadVersion;
+            var result = await RunHistory.GetRunHistoryAsync(
                 new RunHistoryQuery(Page: _page, PageSize: PageSize, FeedbackOnly: _feedbackOnly, IncludeActive: true,
-                    Outcomes: OutcomesFilter, ProjectId: State.SelectedProjectId),
+                    Outcomes: OutcomesFilter, ProjectId: State.SelectedProjectId, RunTypes: RunTypesFilter),
                 _cts.Token);
+            if (version != _loadVersion) return;
+            _result = result;
             _anyRunHasUsage = _result?.Items.Any(r => r.TotalTokens > 0 || r.TotalCost is > 0m) ?? false;
             _error = null;
         }
@@ -451,10 +470,11 @@
     // ever called from an async path (after an await), Blazor will not automatically re-render
     // and the UI will silently show stale data. Should that happen, call StateHasChanged() after
     // computing _filteredRuns. ToggleSort has the same pattern for the same reason.
-    private void SetTypeFilter(string value)
+    private async Task SetTypeFilter(string value)
     {
         _typeFilter = value;
-        _filteredRuns = FilteredSortedRuns().ToList();
+        _page = 1;
+        await LoadAsync();
     }
 
     private void SetInitiatedByFilter(string value)
@@ -463,11 +483,12 @@
         _filteredRuns = FilteredSortedRuns().ToList();
     }
 
-    private void ResetClientFilters()
+    private async Task ResetClientFilters()
     {
         _typeFilter = "";
         _initiatedByFilter = "";
-        _filteredRuns = FilteredSortedRuns().ToList();
+        _page = 1;
+        await LoadAsync();
     }
 
     // ── Sort ─────────────────────────────────────────────────────────────────
@@ -503,6 +524,7 @@
         IEnumerable<PipelineRunSummary> items = _result.Items;
 
         // ── Client-side column filters ────────────────────────────────────────
+        // The API filters by type too (RunTypes); this line covers an older API during a rolling update.
         if (!string.IsNullOrEmpty(_typeFilter))
             items = items.Where(r => RunTypeLabel(r) == _typeFilter);
 
