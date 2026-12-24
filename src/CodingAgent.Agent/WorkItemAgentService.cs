@@ -8,7 +8,6 @@ using CodingAgent.Pipeline.Telemetry;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using OpenTelemetry.Metrics;
 using OpenTelemetry.Trace;
 
 namespace CodingAgent.Agent;
@@ -37,6 +36,9 @@ public sealed class WorkItemAgentService : BackgroundService, IAgentService
 {
     /// <summary>128 + SIGTERM: the pod was stopped before the run's outcome was recorded.</summary>
     private const int ExitCodeTerminated = 143;
+
+    /// <summary>Time the trace flush gets before the host stops. The host shutdown exports what is left.</summary>
+    private const int TraceFlushTimeoutMs = 2000;
 
     private readonly string _workItemId;
     private readonly IWorkItemLifecycleClient _workItemClient;
@@ -146,12 +148,9 @@ public sealed class WorkItemAgentService : BackgroundService, IAgentService
             if (exitCode != 0)
                 activity?.SetStatus(ActivityStatusCode.Error);
 
-            // Flush OTLP metrics and traces before triggering host shutdown.
-            // Without this, the PeriodicExportingMetricReader (60s default interval) may not
-            // have exported the counters recorded by PipelineRunInstrumentation.Dispose().
-            // The host's own shutdown sequence also flushes, but is subject to SIGKILL race
-            // if the K8s pod's terminationGracePeriodSeconds expires during shutdown.
-            await FlushTelemetryProvidersAsync();
+            // Export the last spans before the host stops. The host shutdown exports them too, but the pod can be killed
+            // before that ends. Agent pods record no metrics (#2980), so there are none to flush.
+            FlushTraces();
 
             // Set the process exit code and stop the host
             Environment.ExitCode = exitCode;
@@ -159,63 +158,34 @@ public sealed class WorkItemAgentService : BackgroundService, IAgentService
         }
     }
 
-    private Task FlushTelemetryProvidersAsync()
+    private void FlushTraces()
     {
         if (_serviceProvider is null)
         {
-            _logger.Warning("ServiceProvider is null — cannot flush OpenTelemetry providers before exit");
-            return Task.CompletedTask;
+            _logger.Warning("ServiceProvider is null — cannot flush OpenTelemetry traces before exit");
+            return;
         }
 
         try
         {
-            var sw = Stopwatch.StartNew();
-            var meterProvider = _serviceProvider.GetService<MeterProvider>();
-            if (meterProvider is not null)
-            {
-                var metricsFlushed = meterProvider.ForceFlush(timeoutMilliseconds: 5000);
-                if (!metricsFlushed)
-                {
-                    _logger.Warning(
-                        "OTLP metrics flush timed out for work item {WorkItemId} — some metrics (e.g. pipeline_decomposition_duration_seconds) " +
-                        "may be missing from Grafana. Verify OTEL_EXPORTER_OTLP_ENDPOINT is set and the otel-headers Secret key exists in the cluster.",
-                        _workItemId);
-                }
-            }
-            else
-            {
-                _logger.Warning("MeterProvider not available in DI container — OTLP metrics will not be flushed before exit. " +
-                    "Ensure OpenTelemetry is configured via AddOpenTelemetry().WithMetrics() in Program.cs");
-            }
-
-            var remaining = Math.Max(500, 2000 - (int)sw.ElapsedMilliseconds);
-            // TODO: The metrics flush timeout was increased to 5000ms but the traces budget
-            // is still calculated as Math.Max(500, 2000 - sw.ElapsedMilliseconds). If the
-            // metrics flush actually times out (taking ~5000ms), this clamps the traces window
-            // to 500ms. Consider using a separate stopwatch for the traces budget, or increasing
-            // the total window to (metricsTimeout + tracesTimeout) with independent budgets.
             var tracerProvider = _serviceProvider.GetService<TracerProvider>();
-            if (tracerProvider is not null)
-            {
-                // TODO: TracerProvider.ForceFlush() also returns bool (true = success, false = timeout).
-                // For consistency with the metrics flush, capture the return value and log a Warning
-                // when it returns false so that trace export failures are observable in pod logs.
-                tracerProvider.ForceFlush(timeoutMilliseconds: remaining);
-            }
-            else
+            if (tracerProvider is null)
             {
                 _logger.Warning("TracerProvider not available in DI container — OTLP traces will not be flushed before exit");
+                return;
             }
-        }
-        catch (ObjectDisposedException ex)
-        {
-            _logger.Warning(ex, "OpenTelemetry provider already disposed during flush — metrics from this run may be lost");
+
+            if (!tracerProvider.ForceFlush(TraceFlushTimeoutMs))
+            {
+                _logger.Warning(
+                    "Trace flush did not finish within {TimeoutMs} ms for work item {WorkItemId}; spans are lost if the host shutdown cannot export them either",
+                    TraceFlushTimeoutMs, _workItemId);
+            }
         }
         catch (Exception ex)
         {
-            _logger.Warning(ex, "Failed to flush OpenTelemetry providers before shutdown");
+            _logger.Warning(ex, "Failed to flush OpenTelemetry traces before shutdown");
         }
-        return Task.CompletedTask;
     }
 
     private async Task<int> RunWorkItemLifecycleAsync(CancellationToken ct)
