@@ -60,7 +60,7 @@ public sealed class AgentTokenRefreshServiceTests
             .ReturnsAsync(config);
 
         var expectedExpiry = DateTimeOffset.UtcNow.AddHours(1);
-        _mockTokenVending.Setup(t => t.GenerateAgentTokenAsync(config, It.IsAny<CancellationToken>(), false))
+        _mockTokenVending.Setup(t => t.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()))
             .ReturnsAsync(("ghs_fresh_token", expectedExpiry));
 
         var service = CreateService();
@@ -69,7 +69,7 @@ public sealed class AgentTokenRefreshServiceTests
 
         result.Token.Should().Be("ghs_fresh_token");
         result.ExpiresAt.Should().Be(expectedExpiry);
-        _mockTokenVending.Verify(t => t.GenerateAgentTokenAsync(config, It.IsAny<CancellationToken>(), false), Times.Once);
+        _mockTokenVending.Verify(t => t.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()), Times.Once);
     }
 
     // ── GitLab PAT path ─────────────────────────────────────────────
@@ -108,7 +108,7 @@ public sealed class AgentTokenRefreshServiceTests
 
         result.Token.Should().Be("glpat-secret-token");
         // TODO: Assert result.ExpiresAt is approximately 1 hour in the future — the 1-hour expiry is a behavioral contract agents rely on for scheduling refresh
-        _mockTokenVending.Verify(t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()), Times.Never);
+        _mockTokenVending.Verify(t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -177,7 +177,7 @@ public sealed class AgentTokenRefreshServiceTests
 
         result.Token.Should().Be("pre-vended-token-123");
         // TODO: Assert result.ExpiresAt is approximately 1 hour in the future — the 1-hour expiry is a behavioral contract agents rely on for scheduling refresh
-        _mockTokenVending.Verify(t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>(), It.IsAny<bool>()), Times.Never);
+        _mockTokenVending.Verify(t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -425,7 +425,7 @@ public sealed class AgentTokenRefreshServiceTests
         _mockFacade.Setup(f => f.GetProviderConfigByIdAsync("brain-1", ProviderKind.Repository, It.IsAny<CancellationToken>()))
             .ReturnsAsync(brainConfig);
 
-        _mockTokenVending.Setup(t => t.GenerateAgentTokenAsync(brainConfig, It.IsAny<CancellationToken>(), false))
+        _mockTokenVending.Setup(t => t.GenerateAgentTokenAsync(brainConfig, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()))
             .ReturnsAsync(("brain-token", DateTimeOffset.UtcNow.AddHours(1)));
 
         var service = CreateService();
@@ -494,6 +494,14 @@ public sealed class AgentTokenRefreshServiceTests
         _mockFacade.Setup(f => f.GetRun("wi-k8s-1")).Returns((PipelineRun?)null);
         _mockFacade.Setup(f => f.GetWorkItemProviderConfigIdsAsync("wi-k8s-1", It.IsAny<CancellationToken>()))
             .ReturnsAsync(("repo-from-payload", "brain-from-payload"));
+        _mockFacade.Setup(f => f.GetWorkItemRunRecordAsync(It.Is<JobId>(j => j.Value == "wi-k8s-1"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemRunRecord
+            {
+                TaskType = WorkItemTaskType.Implementation,
+                IssueIdentifier = "org/repo#1",
+                IssueProviderConfigId = "issue-1",
+                RepoProviderConfigId = "repo-from-payload"
+            });
 
         var repoConfig = new ProviderConfig
         {
@@ -510,7 +518,7 @@ public sealed class AgentTokenRefreshServiceTests
         };
         _mockFacade.Setup(f => f.GetProviderConfigByIdAsync("repo-from-payload", ProviderKind.Repository, It.IsAny<CancellationToken>()))
             .ReturnsAsync(repoConfig);
-        _mockTokenVending.Setup(t => t.GenerateAgentTokenAsync(repoConfig, It.IsAny<CancellationToken>(), false))
+        _mockTokenVending.Setup(t => t.GenerateAgentTokenAsync(repoConfig, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()))
             .ReturnsAsync(("k8s-token", DateTimeOffset.UtcNow.AddHours(1)));
 
         var service = CreateService();
@@ -555,21 +563,12 @@ public sealed class AgentTokenRefreshServiceTests
             .WithMessage("*brain-payload*not found*");
     }
 
-    // ── includeIssuePermission = true path ──────────────────────────
+    // ── includeIssuePermission from the agent ───────────────────────
 
     [Fact]
-    public async Task RefreshToken_WithIncludeIssuePermission_True_PassesTrueToGenerateAgentTokenAsync()
+    public async Task RefreshToken_WhenAnImplementationRunAsksForIssuePermission_ShouldKeepItsRunTypesScope()
     {
-        // Acceptance criterion: AgentTokenRefreshService unit tests cover the
-        // includeIssuePermission = true path through VendTokenAsync → GenerateAgentTokenAsync.
-        // TODO [WARNING]: This test covers the GitHub App path (privateKeyBase64 present). There
-        // is no corresponding test for the PAT/static-token path (no privateKeyBase64). On the
-        // PAT path, VendTokenAsync returns the static token directly without calling
-        // GenerateAgentTokenAsync, so includeIssuePermission is effectively a no-op. Add a test
-        // that passes includeIssuePermission: true with a PAT config and asserts
-        // GenerateAgentTokenAsync is NOT called — this would catch any accidental change to
-        // VendTokenAsync's branching that starts calling GenerateAgentTokenAsync on the PAT path.
-        // (TestQualityReviewer)
+        // The scope comes from the run's stored work item: the agent's flag neither widens nor narrows it.
         var config = new ProviderConfig
         {
             Id = "repo-1",
@@ -590,7 +589,8 @@ public sealed class AgentTokenRefreshServiceTests
             IssueIdentifier = "org/repo#1",
             IssueTitle = "Test",
             IssueProviderConfigId = "issue-1",
-            RepoProviderConfigId = "repo-1"
+            RepoProviderConfigId = "repo-1",
+            RunType = PipelineRunType.Implementation
         };
 
         _mockFacade.Setup(f => f.GetRun("job-1")).Returns(run);
@@ -599,24 +599,17 @@ public sealed class AgentTokenRefreshServiceTests
 
         var expectedExpiry = DateTimeOffset.UtcNow.AddHours(1);
         _mockTokenVending
-            .Setup(t => t.GenerateAgentTokenAsync(config, It.IsAny<CancellationToken>(), true))
-            .ReturnsAsync(("ghs_issues_token", expectedExpiry));
+            .Setup(t => t.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(("ghs_token", expectedExpiry));
 
         var service = CreateService();
 
         var result = await service.RefreshTokenAsync("job-1", ProviderKind.Repository, CancellationToken.None, includeIssuePermission: true);
 
-        result.Token.Should().Be("ghs_issues_token");
+        result.Token.Should().Be("ghs_token");
         result.ExpiresAt.Should().Be(expectedExpiry);
-
-        // Verify GenerateAgentTokenAsync was called with includeIssuePermission = true
         _mockTokenVending.Verify(
-            t => t.GenerateAgentTokenAsync(config, It.IsAny<CancellationToken>(), true),
-            Times.Once);
-
-        // Verify GenerateAgentTokenAsync was NOT called with includeIssuePermission = false
-        _mockTokenVending.Verify(
-            t => t.GenerateAgentTokenAsync(config, It.IsAny<CancellationToken>(), false),
+            t => t.GenerateAgentTokenAsync(config, RepositoryTokenScope.ReadAndIssues, It.IsAny<CancellationToken>()),
             Times.Never);
     }
 
@@ -804,7 +797,7 @@ public sealed class AgentTokenRefreshServiceRetryTests
 
         var expectedExpiry = DateTimeOffset.UtcNow.AddHours(1);
         _mockTokenVending
-            .Setup(t => t.GenerateAgentTokenAsync(validConfig, It.IsAny<CancellationToken>(), false))
+            .Setup(t => t.GenerateAgentTokenAsync(validConfig, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()))
             .ReturnsAsync(("ghs_retry_token", expectedExpiry));
 
         var service = CreateService();
@@ -893,7 +886,7 @@ public sealed class AgentTokenRefreshServiceRetryTests
 
         var expectedExpiry = DateTimeOffset.UtcNow.AddHours(1);
         _mockTokenVending
-            .Setup(t => t.GenerateAgentTokenAsync(validBrainConfig, It.IsAny<CancellationToken>(), false))
+            .Setup(t => t.GenerateAgentTokenAsync(validBrainConfig, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()))
             .ReturnsAsync(("ghs_brain_retry_token", expectedExpiry));
 
         var service = CreateService();

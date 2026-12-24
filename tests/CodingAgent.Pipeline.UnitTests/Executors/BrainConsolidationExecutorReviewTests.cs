@@ -68,8 +68,11 @@ public class BrainConsolidationExecutorReviewTests : IDisposable
                 return 1;
             });
         brainUpdateService
-            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new List<BrainPathChange>());
+        brainUpdateService
+            .Setup(x => x.ReadFilesAtCommit(It.IsAny<string>(), It.IsAny<string>()))
+            .Returns(new Dictionary<string, string?>());
         brainUpdateService
             .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<string>().AsReadOnly());

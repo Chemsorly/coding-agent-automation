@@ -42,7 +42,8 @@ public class OpenCodeMcpToolCallTests
 
     // ── Event tracking ───────────────────────────────────────────────────
 
-    private static (FakeContext Ctx, OpenCodeCaptureSink Sink) CreateContextWithCaptureSink(FakeRun run)
+    private static (FakeContext Ctx, OpenCodeCaptureSink Sink) CreateContextWithCaptureSink(
+        FakeRun run, IReadOnlyDictionary<string, string>? mcpSecrets = null)
     {
         var sink = new OpenCodeCaptureSink();
         var logger = new LoggerConfiguration().MinimumLevel.Warning().WriteTo.Sink(sink).CreateLogger();
@@ -53,6 +54,7 @@ public class OpenCodeMcpToolCallTests
             SseDrainWindow = TimeSpan.FromMilliseconds(100),
             SettlePollInterval = TimeSpan.FromMilliseconds(40),
             McpConfigPathOverride = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".json"),
+            McpSecrets = mcpSecrets ?? new Dictionary<string, string>(),
         };
         return (new FakeContext(server, new Moq.Mock<ILogger>(), provider), sink);
     }
@@ -296,6 +298,32 @@ public class OpenCodeMcpToolCallTests
         var loggedError = failedEvent.Properties["McpError"].ToString().Trim('"');
         loggedError.Should().NotContain(secret, "secret must be replaced with ***");
         loggedError.Should().Contain("***");
+    }
+
+    [Theory]
+    [InlineData(false)] // a consolidation call: no environment secrets
+    [InlineData(true)]  // a pipeline call: the project's secrets are masked too
+    public async Task McpServerCredentials_MaskedInMcpCallFailedLog(bool withEnvironmentSecrets)
+    {
+        var (ctx, sink) = CreateContextWithCaptureSink(new FakeRun
+        {
+            Events = s => FakeEvents.Tool(s, "c1", "sonarqube_get_issues", new { }, error: McpCredentials.ErrorText + " projectSecret123")
+        }, McpCredentials.Secrets);
+        ctx.Server.McpServers = [("sonarqube", "connected")];
+
+        await ctx.Provider.ExecuteAsync(new AgentRequest
+        {
+            Prompt = "test",
+            WorkspacePath = Path.GetTempPath(),
+            Timeout = TimeSpan.FromMinutes(5),
+            EnvironmentVariables = withEnvironmentSecrets
+                ? new Dictionary<string, string> { ["API_KEY"] = "projectSecret123" }
+                : null
+        }, CancellationToken.None);
+
+        var failedEvent = sink.Events.Single(e => e.MessageTemplate.Text.Contains("MCP call failed"));
+        failedEvent.Properties["McpError"].ToString().Trim('"')
+            .Should().Be(McpCredentials.MaskedErrorText + (withEnvironmentSecrets ? " ***" : " projectSecret123"));
     }
 }
 

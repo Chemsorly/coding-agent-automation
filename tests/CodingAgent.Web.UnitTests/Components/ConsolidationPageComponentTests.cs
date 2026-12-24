@@ -1420,4 +1420,69 @@ public class ConsolidationPageComponentTests : BunitContext
         result.BrainCounters.Should().ContainKey("t1").WhoseValue.Count.Should().Be(14);
         result.BrainCounters.Should().ContainKey("t2").WhoseValue.Count.Should().Be(14);
     }
+
+    // ═══ Issue #4986: type names come from UiFormatters.FormatConsolidationType ═══
+
+    [Theory]
+    [InlineData(ConsolidationRunType.BrainConsolidation, "Brain Consolidation")]
+    [InlineData(ConsolidationRunType.RefactoringDetection, "Refactoring Scan")]
+    public void HistoryRow_OfARun_NamesItsTypeInTheRunLink(ConsolidationRunType type, string expected)
+    {
+        RegisterServices(runHistory: [CreateConsolidationRun(type)]);
+
+        var cut = Render<Consolidation>();
+
+        Assert.Equal(expected, cut.Find("[data-testid='consolidation-history-run-link']").TextContent.Trim());
+    }
+
+    [Theory]
+    [InlineData(ConsolidationRunType.BrainConsolidation, "Brain Consolidation")]
+    [InlineData(ConsolidationRunType.RefactoringDetection, "Refactoring Scan")]
+    public void HistoryRow_OfAQueuedItem_NamesItsTypeWithoutALink(ConsolidationRunType type, string expected)
+    {
+        RegisterServices();
+        var workItems = new Mock<IUiWorkItemClient>();
+        workItems.Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<PendingWorkItemDto>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    IssueIdentifier = "consolidation:x:t1",
+                    IssueProviderConfigId = "consolidation",
+                    TaskType = WorkItemTaskType.Consolidation,
+                    CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-2),
+                    AgentSelector = "kiro",
+                    RetryCount = 0,
+                    TimeoutSeconds = 3600,
+                    ConsolidationType = type,
+                }
+            });
+        Services.AddSingleton(workItems.Object);
+
+        var cut = Render<Consolidation>();
+
+        Assert.Equal(expected, cut.Find(".consolidation-history-table tbody tr td").TextContent.Trim());
+        Assert.Empty(cut.FindAll("[data-testid='consolidation-history-run-link']"));
+    }
+
+    [Theory]
+    [InlineData("Brain Consolidation", false)]
+    [InlineData("Refactoring Scan", true)]
+    public void TriggerFailure_NamesTheTypeInTheStatusMessage(string typeName, bool confirmInModal)
+    {
+        RegisterServices(templates: [CreateTemplate()]);
+        _mockConsolidationClient
+            .Setup(s => s.TriggerAsync(It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("unreachable"));
+        var cut = Render<Consolidation>();
+
+        cut.FindAll(".btn-trigger").First(b => b.TextContent.Contains(typeName)).Click();
+        if (confirmInModal)
+            cut.Find(".modal-card .btn-save").Click();
+
+        Assert.Equal(
+            $"{typeName} dispatch failed — check orchestrator logs for details.",
+            cut.Find(".consolidation-status-message").TextContent.Trim());
+    }
 }

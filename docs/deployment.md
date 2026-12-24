@@ -54,6 +54,17 @@ The web host signs short-lived user tokens that the Pipeline API checks on its U
 
 The Pipeline API generates short-lived GitHub installation tokens for agents on demand. GitHub App private keys are kept by the Pipeline API and read by the Scheduler, which needs them to poll the trackers; agents never receive them, only time-limited tokens for API calls.
 
+Each token holds only what its run does with the repository. The API picks the scope from the run type of the stored work item, when the agent claims it and on every refresh, never from what the agent asks for:
+
+| Run | Repository token | CI token |
+|---|---|---|
+| Implementation (rework included): pushes its branch, opens and updates its pull request | `contents: write`, `pull_requests: write`, `actions: read` | `contents: read`, `actions: read` |
+| PR review: posts its review | `contents: read`, `pull_requests: write` | `contents: read` |
+| Decomposition, triage, brain consolidation: clone only | `contents: read` | `contents: read` |
+| Refactoring scan: clones and creates its issues | `contents: read`, `issues: write` | — |
+
+A run's brain keeps `contents: write`, `pull_requests: write` and `actions: read` unless the brain is read-only (then `contents: read`). The other repositories a run only clones get `contents: read`. A run whose type the API cannot tell gets `contents: read`. The GitHub App installation still needs the widest of these permissions. GitLab and personal access tokens cannot be narrowed: the agent gets the stored token.
+
 ### Per-Process Environment Variables
 
 Secrets injected for a pipeline run (the project's and the repository's) are scoped to the **setup step processes and the child agent process**. They are set on `ProcessStartInfo.Environment` before each of these processes launches and do not affect the agent host process, any other running agent, or any other process the host starts. This means there is no risk of secret leakage between concurrent runs or into the agent host's own environment. On OpenCode routes the secrets go to the OpenCode server process, which the worker starts once per pod with the run's secrets; OpenCode chats get none.
@@ -275,6 +286,7 @@ Four optional limits cap how many agents run at once:
 - The Helm values say what the infrastructure can carry, for example 4 Kiro credential PVCs → at most 4 Kiro pods. The UI values say how much of that the agents may use now.
 - The lowest limit that is set applies. A UI value above the Helm value is saved, but Helm applies; the page shows "capped by the Helm chart at N". 0 or no value means no limit, in Helm and in the UI.
 - Running agents are counted from the agent Jobs in the namespace (label `app.kubernetes.io/component=agent-job`) that have not ended: pipeline runs, consolidation, triage and chats. Model-fetch Jobs (`app.kubernetes.io/component=model-fetch`) are not counted and skip the limits, but the credential PVC a Kiro model-fetch Job mounts counts as held for every start.
+- A run that succeeded keeps its slot until its pod has exited, usually a few seconds after the run ends, so the next agent finds that node free. The Job Controller deletes the Job of a pod that still runs 2 minutes later. A failed or cancelled run frees its slot at once, because its Job is deleted.
 - Chats count toward every limit. A Helm limit refuses a new chat; a UI limit never does, it only holds pipeline work.
 - Lowering a limit never stops a running agent; new agents wait until fewer run than the limit.
 - When the all-agents limit is reached, the Scheduler ends its dispatch cycle; when a template limit is reached, it stops that template for the cycle. Held work stays Pending on the Work page.
@@ -420,7 +432,7 @@ The Pipeline API has no leader election, so it does not need a `coordination.k8s
 rules:
   - apiGroups: ["batch"]
     resources: ["jobs"]
-    verbs: ["create", "get", "list", "watch", "delete"]
+    verbs: ["get", "list", "delete"]
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["create", "get", "update"]
@@ -430,9 +442,6 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]                 # per-Job: pod log tail of failed agent pods, kept on the run summary
-  - apiGroups: [""]
-    resources: ["secrets"]
-    verbs: ["create", "delete"]   # per-Job derived-key Secrets (GC'd via ownerReference)
 ```
 
 **Scheduler** (`CodingAgent.Scheduler`) ServiceAccount:

@@ -143,7 +143,11 @@ public sealed class ConsolidationJobPreparationService : IConsolidationJobPrepar
         return (repoProviderId, brainProviderId);
     }
 
-    /// <summary>Vends tokens with correct permission scope and returns the prepared configs.</summary>
+    /// <summary>
+    /// Vends tokens with correct permission scope and returns the prepared configs. Neither consolidation pushes to
+    /// the code repository: a refactoring scan clones it and creates issues with its token, a brain consolidation does
+    /// not use it. The brain keeps its write token unless it is read-only.
+    /// </summary>
     private async Task<IReadOnlyList<ProviderConfig>> VendProviderConfigsAsync(
         List<ProviderConfig> rawConfigs,
         string repoProviderId,
@@ -154,9 +158,9 @@ public sealed class ConsolidationJobPreparationService : IConsolidationJobPrepar
         if (rawConfigs.Count == 0)
             return rawConfigs.AsReadOnly();
 
-        var includeIssuePermission = type == ConsolidationRunType.RefactoringDetection;
+        var repoScope = RepositoryTokenScopes.ForRun(PipelineRunType.Consolidation, type);
         return await _tokenVending.PrepareAgentConfigsAsync(
-            rawConfigs, repoProviderId, ct, includeIssuePermission, readOnlyConfigIds);
+            rawConfigs, repoProviderId, repoScope, ct, readOnlyConfigIds);
     }
 
     /// <summary>

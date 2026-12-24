@@ -94,7 +94,7 @@
                 {
                     <h1>@(run.RunType == PipelineRunType.Review ? "PR " : "")#@run.IssueIdentifier @run.IssueTitle</h1>
                 }
-                <span class="cockpit-page-sub mono">run @Truncate(run.RunId, 12)</span>
+                <span class="cockpit-page-sub mono">run @TruncateUnicode(run.RunId, 12)</span>
             </div>
         </div>
 
@@ -158,7 +158,8 @@
 
         <div class="cockpit-card">
             <div class="cockpit-card-pad cockpit-detail-grid">
-                <div class="cockpit-detail-item"><div class="k">Duration</div><div class="v">@Dur(run.StartedAtOffset, run.CompletedAtOffset)</div></div>
+                @* A live run counts up to now; the 1-second timer re-renders it. *@
+                <div class="cockpit-detail-item"><div class="k">Duration</div><div class="v">@FormatElapsed((run.CompletedAtOffset ?? DateTimeOffset.UtcNow) - run.StartedAtOffset)</div></div>
                 <div class="cockpit-detail-item" data-testid="run-agent">
                     <div class="k">Agent</div><div class="v mono">@AgentText(run)</div>
                     @if (_agent?.FallbackText is { Length: > 0 } fallbackText)
@@ -958,7 +959,7 @@
                 _model.HighWaterMark = last;
             if (StepOrder.GetOrder(_run.FinalStep) > StepOrder.GetOrder(_model.HighWaterMark))
                 _model.HighWaterMark = _run.FinalStep;
-            // Seed CompletedAtOffset so GetElapsedTime() and Dur() show the real duration
+            // Seed CompletedAtOffset so the model shows the real duration
             // instead of continuing to use DateTimeOffset.UtcNow after the run finishes.
             _model.CompletedAtOffset = _run.CompletedAtOffset;
         }
@@ -1187,22 +1188,6 @@
         model.ChatHistory.AddRange(snapshot.ChatHistory);
         if (snapshot.StartedAtOffset != default)
             model.StartedAtOffset = snapshot.StartedAtOffset;
-    }
-
-    private static string Truncate(string? s, int n)
-    {
-        if (string.IsNullOrEmpty(s)) return "";
-        return s.Length > n ? s[..n] + "…" : s;
-    }
-
-    private static string Dur(DateTimeOffset start, DateTimeOffset? end)
-    {
-        var d = (end ?? DateTimeOffset.UtcNow) - start;
-        // For live runs with no CompletedAtOffset, show the live elapsed (same value as the sidebar
-        // GetElapsedTime) so Duration advances in real time and the sidebar elapsed div is redundant.
-        if (d.TotalHours >= 1) return $"{(int)d.TotalHours}h {d.Minutes}m";
-        if (d.TotalMinutes >= 1) return $"{(int)d.TotalMinutes}m {d.Seconds}s";
-        return $"{Math.Max(0, (int)d.TotalSeconds)}s";
     }
 
     public async ValueTask DisposeAsync()

@@ -369,7 +369,7 @@ database:
 # ── Work Distribution ────────────────────────────────────────────────────────
 
 workDistribution:
-  # DispatchService settings
+  # Dispatch settings
   dispatch:
     rateLimitPerSecond: 10
     # Maximum lifetime (seconds) of a chat session K8s Job pod.
@@ -398,7 +398,7 @@ workDistribution:
 
 credentialPools:
   # List of PVC names for kiro agent credential data.
-  # DispatchService claims an available PVC per kiro-type Job.
+  # The Pipeline API claims an available PVC per kiro-type Job.
   # PVCs MUST use ReadWriteOnce or ReadWriteOncePod access mode to prevent
   # concurrent access from multiple agent Jobs.
   kiro: []
@@ -411,7 +411,7 @@ credentialPools:
 # ── Job Templates (Kubernetes mode) ─────────────────────────────────────────
 
 # Job templates define the K8s Job pod spec for each agent label set.
-# Each entry becomes a template in the job-templates ConfigMap that DispatchService
+# Each entry becomes a template in the job-templates ConfigMap that the Pipeline API
 # uses to create K8s Job pods per WorkItem.
 #
 # maxConcurrent (spec 057): infrastructure ceiling for this template's agent pods, chats included (for example the
@@ -572,16 +572,17 @@ api:
 # ── Job Controller ────────────────────────────────────────────────────────────
 
 jobController:
-  # The Job Controller owns the dispatch and reconciliation loops. Nothing else runs them —
-  # the web service's copies were removed — so with this off no work item is ever dispatched
-  # and the queue silently grows. Disable only when running the controller out of band.
+  # The Job Controller reconciles dispatched work with the K8s Jobs. It dispatches nothing, so
+  # dispatch goes on with this off, but agent Jobs that time out or end without reporting a result
+  # are not recorded, and orphaned Jobs are not removed. Disable only when running the controller
+  # out of band.
   enabled: true
   image:
     repository: chemsorly/coding-agent
     # Empty (default): see web.image.tag.
     tag: ""
   # Leader election (caa-dispatch-lock) handles multi-replica safety.
-  # Only the leader pod dispatches and reconciles; others idle as hot standbys.
+  # Only the leader pod reconciles; others idle as hot standbys.
   replicas: 2
   # Additional annotations on the Deployment metadata (e.g., reloader.stakater.com/auto: "true")
   annotations: {}
@@ -596,8 +597,7 @@ jobController:
       cpu: 500m
       memory: 256Mi
   env:
-    # Log level for the Job Controller and the agent pods it spawns.
-    # Agent pods inherit this value via JobSpecBuilder env propagation.
+    # Log level for the Job Controller. Agent pods take api.env.logLevel.
     logLevel: Information
   leaderElection:
     # Override the dispatch lease name.

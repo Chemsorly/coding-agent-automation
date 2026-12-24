@@ -30,6 +30,11 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// The server picks a GitHub App token's scope from the run's stored work item (<see cref="RepositoryTokenScopes"/>),
+    /// never from the agent's request: <paramref name="includeIssuePermission"/> neither widens nor narrows it. Only an
+    /// implementation run's repository token may push; a refactoring scan's carries issue write whatever it asks for.
+    /// </remarks>
     public async Task<TokenRefreshResponse> RefreshTokenAsync(string jobId, ProviderKind providerKind, CancellationToken ct, bool includeIssuePermission = false)
     {
         var (repoId, brainId) = await ResolveProviderConfigIdsAsync(jobId, ct);
@@ -58,7 +63,45 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
         if (providerKind == ProviderKind.Brain)
             brainReadOnly = await _facade.ResolveBrainReadOnlyAsync(new JobId(jobId), ct);
 
-        return await VendTokenAsync(jobId, providerKind, targetConfig, ct, includeIssuePermission, brainReadOnly);
+        return await VendTokenAsync(jobId, providerKind, targetConfig, brainReadOnly, ct);
+    }
+
+    /// <summary>
+    /// The scope of a GitHub App token for <paramref name="providerKind"/>: a brain's is write unless the brain is
+    /// read-only (a run's brain writes are by design); the repository token's follows the run type, and the CI token's
+    /// from it; any other kind reads only.
+    /// </summary>
+    private async Task<RepositoryTokenScope> ResolveScopeAsync(
+        string jobId, ProviderKind providerKind, bool brainReadOnly, CancellationToken ct)
+    {
+        if (providerKind == ProviderKind.Brain)
+            return brainReadOnly ? RepositoryTokenScope.Read : RepositoryTokenScope.Push;
+
+        if (providerKind is not (ProviderKind.Repository or ProviderKind.Pipeline))
+            return RepositoryTokenScope.Read;
+
+        var runScope = await ResolveRunScopeAsync(jobId, ct);
+        return providerKind == ProviderKind.Pipeline ? RepositoryTokenScopes.ForPipeline(runScope) : runScope;
+    }
+
+    /// <summary>
+    /// The scope of the run's repository token, from its run type. The in-memory run is built by the API from the
+    /// stored work item; when this replica holds none, or holds a consolidation run without its kind (rebuilt after a
+    /// restart), the work item's record decides. A failed read of the record throws, so no token goes out; a run
+    /// that is in neither gets a read-only token.
+    /// </summary>
+    private async Task<RepositoryTokenScope> ResolveRunScopeAsync(string jobId, CancellationToken ct)
+    {
+        var run = _facade.GetRun(jobId);
+        if (run is not null && (run.RunType != PipelineRunType.Consolidation || run.ConsolidationType is not null))
+            return RepositoryTokenScopes.ForRun(run.RunType, run.ConsolidationType);
+
+        var record = await _facade.GetWorkItemRunRecordAsync(new JobId(jobId), ct);
+        if (record is not null)
+            return RepositoryTokenScopes.ForWorkItem(record.TaskType, record.ConsolidationRunType);
+
+        _logger.Warning("Token refresh for job {JobId}: the run type is unknown; the token reads only", jobId);
+        return RepositoryTokenScope.Read;
     }
 
     private async Task<(string? repoId, string? brainId)> ResolveProviderConfigIdsAsync(
@@ -159,19 +202,18 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
     }
 
     private async Task<TokenRefreshResponse> VendTokenAsync(
-        string jobId, ProviderKind providerKind, ProviderConfig targetConfig, CancellationToken ct,
-        bool includeIssuePermission = false, bool brainReadOnly = false)
+        string jobId, ProviderKind providerKind, ProviderConfig targetConfig, bool brainReadOnly, CancellationToken ct)
     {
-        // GitHub App auth: generate a short-lived scoped token via JWT exchange.
-        // For brain provider refreshes when BrainReadOnly is true, vend a read-only token
-        // (contents:read) so a misbehaving agent cannot push to a read-only brain.
+        // GitHub App auth: generate a short-lived token via JWT exchange, with the scope the run's
+        // stored work item allows (a read-only brain gets contents:read, so a misbehaving agent
+        // cannot push to it).
         if (targetConfig.Settings.ContainsKey(ProviderSettingKeys.PrivateKeyBase64))
         {
-            var (token, expiresAt) = await VendGitHubAppTokenAsync(
-                jobId, providerKind, targetConfig, includeIssuePermission, brainReadOnly, ct);
+            var scope = await ResolveScopeAsync(jobId, providerKind, brainReadOnly, ct);
+            var (token, expiresAt) = await _tokenVending.GenerateAgentTokenAsync(targetConfig, scope, ct);
 
-            _logger.Information("Token refreshed for job {JobId} (kind: {ProviderKind}), expires at {ExpiresAt}",
-                jobId, providerKind, expiresAt);
+            _logger.Information("Token refreshed for job {JobId} (kind: {ProviderKind}, scope: {TokenScope}), expires at {ExpiresAt}",
+                jobId, providerKind, scope, expiresAt);
 
             return new TokenRefreshResponse { Token = token, ExpiresAt = expiresAt };
         }
@@ -196,58 +238,6 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
         _logger.Warning("Provider config for job {JobId} (kind: {ProviderKind}) has no supported authentication method", jobId, providerKind);
         throw new HubException($"Provider config for job {jobId} (kind: {providerKind}) has no supported authentication method. " +
             "Expected 'privateKeyBase64' (GitHub App), 'accessToken' (GitLab PAT), or 'token'.");
-    }
-
-    private async Task<(string token, DateTimeOffset expiresAt)> VendGitHubAppTokenAsync(
-        string jobId, ProviderKind providerKind, ProviderConfig targetConfig,
-        bool includeIssuePermission, bool brainReadOnly, CancellationToken ct)
-    {
-        if (brainReadOnly && providerKind == ProviderKind.Brain)
-            return await VendReadOnlyBrainTokenAsync(jobId, targetConfig, ct);
-
-        return await _tokenVending.GenerateAgentTokenAsync(targetConfig, ct, includeIssuePermission);
-    }
-
-    /// <summary>
-    /// Vends a <c>contents:read</c> token for a read-only brain through
-    /// <c>PrepareAgentConfigsAsync</c>'s single-item <c>readOnlyConfigIds</c> path.
-    /// </summary>
-    private async Task<(string token, DateTimeOffset expiresAt)> VendReadOnlyBrainTokenAsync(
-        string jobId, ProviderConfig targetConfig, CancellationToken ct)
-    {
-        // Use the internal read-only path via PrepareAgentConfigsAsync with a single-item
-        // readOnlyConfigIds set, which calls GenerateTokenAsync(readOnly: true).
-        // NOTE (issue #3573): passing targetConfig.Id as repoConfigId is an accidental coupling —
-        // repoConfigId controls the critical-provider error path inside PrepareAgentConfigsAsync
-        // (a failure for the config whose Id == repoConfigId throws instead of degrading). Here
-        // it happens to be correct because we only pass a single config, but if PrepareAgentConfigsAsync
-        // is ever changed to use repoConfigId for permission scoping the brain config would be
-        // treated as the work repo. Consider introducing a dedicated low-level API that does not
-        // overload repoConfigId with this dual meaning.
-        var readOnlySet = new HashSet<string>(StringComparer.Ordinal) { targetConfig.Id };
-        var prepared = await _tokenVending.PrepareAgentConfigsAsync(
-            [targetConfig], targetConfig.Id, ct, readOnlyConfigIds: readOnlySet);
-        if (prepared.Count == 0)
-        {
-            _logger.Warning("Read-only brain token vending produced no token for job {JobId}; refusing the refresh", jobId);
-            throw new HubException("read-only brain token unavailable");
-        }
-
-        var prepared0 = prepared[0];
-        if (!prepared0.Settings.TryGetValue(ProviderSettingKeys.Token, out var roToken)
-            || string.IsNullOrEmpty(roToken))
-        {
-            _logger.Warning("Read-only brain token vending produced no token for job {JobId}; refusing the refresh", jobId);
-            throw new HubException("read-only brain token unavailable");
-        }
-
-        var expiresAtStr = prepared0.Settings.TryGetValue(ProviderSettingKeys.TokenExpiresAt, out var ea) ? ea : null;
-        var expiresAt = expiresAtStr is not null
-            && DateTimeOffset.TryParse(expiresAtStr, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
-                ? parsed
-                : DateTimeOffset.UtcNow.AddHours(1);
-
-        return (roToken, expiresAt);
     }
 
     /// <summary>

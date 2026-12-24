@@ -577,7 +577,8 @@ public sealed partial class PipelineLoopService
             if (!_cacheManager.IssueProviders.TryGetValue(template.IssueProviderId, out var issueProvider)) continue;
 
             var donePrs = agentDonePrQueues.TryGetValue(template.Id, out var d) ? d : [];
-            var wasTruncated = agentDonePrTruncated.TryGetValue(template.Id, out var t) && t;
+            // No entry: the poll loop ended before this template (a request timeout), so its open PRs are unknown.
+            var wasTruncated = !agentDonePrTruncated.TryGetValue(template.Id, out var t) || t;
             var limit = Math.Max(1,
                 template.HousekeepingConcurrencyLimit ?? snapshot.Config.HousekeepingConcurrencyLimit);
 

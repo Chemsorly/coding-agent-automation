@@ -320,6 +320,14 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** waiting only for the parent session; reading the session tree from the event stream alone; a config path in the home directory; migrating the operator's Secret to the OpenCode 2 format.
 **Revisit when:** OpenCode adds a subagent's usage to its parent session (it would then count twice), or the experimental routes become stable.
 
+### Linked issues in other repositories: a connection first, public repositories without one
+<!-- 2026-12-22 -->
+**Rule:** Whether an issue that is linked by URL is closed is read through the connection of its repository. Without a connection it is read anonymously from github.com or gitlab.com. Only a private repository needs a connection; without one the waiting issue is not dispatched.
+**Why:** Teams wait for issues in public repositories that they do not own and cannot connect. An anonymous read cannot reveal a private repository and sends no token to a repository nobody connected.
+**Accepting:** anonymous requests are limited, so an answer can be 15 minutes old.
+**Not:** a connection's token for repositories it was not set up for; the public read when the connection that owns the URL fails to answer (a connection that cannot even tell that a URL is its own counts as none).
+**Revisit when:** the limit of 60 requests per hour holds up real work.
+
 ## Pipeline behavior
 
 ### A gate verdict ends the run as completed, not failed

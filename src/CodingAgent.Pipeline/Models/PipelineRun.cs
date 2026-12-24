@@ -32,13 +32,13 @@ public sealed partial class PipelineRun
 
     /// <summary>
     /// Whether the author of the run's subject is verified. Agent-local: not in the run's hash. False by default, which
-    /// only means the title is normalized for prompts, and that changes nothing for a title with no hidden text.
+    /// only means the title is normalized for prompts, and that changes only its invisible characters and line breaks.
     /// </summary>
     public bool IsSubjectAuthorVerified { get; set; }
 
     /// <summary>The title for prompt text. Branch names, PR titles and commit messages use <see cref="IssueTitle"/>.</summary>
     public string GetPromptIssueTitle() =>
-        IsSubjectAuthorVerified ? IssueTitle : AgentTextNormalizer.Normalize(IssueTitle);
+        IsSubjectAuthorVerified ? IssueTitle : AgentTextNormalizer.NormalizeTitle(IssueTitle);
 
     /// <summary>Web URL of the issue on the provider, or null if unknown (populated from the fetched issue).</summary>
     public string? IssueUrl { get; set; }
