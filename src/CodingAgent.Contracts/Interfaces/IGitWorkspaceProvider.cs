@@ -44,7 +44,8 @@ public interface IGitWorkspaceProvider : IAsyncDisposable
     /// <summary>
     /// Pushes the branch with optional force-push (required after rebase rewrites history). A force push first merges what
     /// someone else pushed since the last checkout or push, which moves HEAD, and throws
-    /// <see cref="BranchPushRefusedException"/> when that conflicts.
+    /// <see cref="BranchPushRefusedException"/> when that conflicts. It also throws, without a merge, when the branch
+    /// history was rewritten during the run.
     /// </summary>
     Task PushBranchAsync(WorkspacePath workspacePath, BranchName branchName, bool forcePush, CancellationToken ct)
         => PushBranchAsync(workspacePath, branchName, ct);
@@ -101,11 +102,13 @@ public interface IGitWorkspaceProvider : IAsyncDisposable
             $"{GetType().Name} does not support MergeFromBaseAsync.");
 
     /// <summary>
-    /// Formats a close reference for an issue using the host's keyword syntax.
-    /// Default: <c>Closes #{issueIdentifier}</c>. Returns null for cross-platform scenarios where
-    /// auto-close is not supported.
+    /// Formats the pull request body line that closes an issue on merge, using the host's keyword syntax.
+    /// <paramref name="issueUrl"/> is the issue's web URL, or null when unknown. An issue tracker can be another
+    /// repository than this one, where a bare number names the wrong issue, so providers return a reference that
+    /// names the issue's repository then. Default: <c>Closes #{issueIdentifier}</c>, whatever the URL, because it
+    /// knows no repository to compare with. Returns null when the provider has no close reference.
     /// </summary>
-    string? FormatCloseReference(IssueIdentifier issueIdentifier) => $"Closes #{issueIdentifier}";
+    string? FormatCloseReference(IssueIdentifier issueIdentifier, string? issueUrl) => $"Closes #{issueIdentifier}";
 
     /// <summary>
     /// Returns a SHA-256 fingerprint for every changed or untracked path, excluding

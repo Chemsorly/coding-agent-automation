@@ -2,7 +2,6 @@ using CodingAgent.Contracts.Ui;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline.Models;
-using CodingAgent.Pipeline.Services;
 
 namespace CodingAgent.Api.Dispatch;
 
@@ -27,36 +26,22 @@ internal static class PendingHoldTexts
     {
         var pauses = (await sources.Pauses.LoadAllAsync(ct)).ToDictionary(p => p.Credential, StringComparer.Ordinal);
         var page = await sources.Capacity.ReadPageAsync(ct);
-        var global = page.CountsAvailable ? LimitText(page.All, LimitScope.Global, "") : null;
-        var byTemplate = page.CountsAvailable
-            ? page.Templates
-                .Where(r => r.TemplateKey is not null)
-                .Select(r => (Key: r.TemplateKey!, Text: LimitText(r, LimitScope.Template, r.TemplateKey!)))
-                .Where(x => x.Text is not null)
-                .ToDictionary(x => x.Key, x => x.Text!, StringComparer.Ordinal)
-            : new Dictionary<string, string>(StringComparer.Ordinal);
+        var allBusy = page.CountsAvailable && IsAtLimit(page.All);
+        var busyTemplates = page.CountsAvailable
+            ? page.Templates.Where(IsAtLimit).Select(r => r.TemplateKey).OfType<string>().ToHashSet(StringComparer.Ordinal)
+            : [];
 
         return items.Select(item =>
         {
             if (item.HoldReason is not null)
                 return item;
             var text = CredentialHoldTexts.For(item.Credential, item.FallbackCredential, pauses)
-                ?? global ?? byTemplate.GetValueOrDefault(JobTemplateStore.NormalizeLabels(item.AgentSelector ?? ""));
+                ?? (allBusy || busyTemplates.Contains(JobTemplateStore.NormalizeLabels(item.AgentSelector ?? "")) ? HoldTexts.AgentsBusy : null);
             return text is null ? item : item with { HoldText = text };
         }).ToList();
     }
 
-    /// <summary>The limit text of <paramref name="row"/> when its running agents reached its limit; null otherwise.</summary>
-    private static string? LimitText(UiAgentCapacityRow row, LimitScope scope, string templateKey)
-    {
-        if (row.EffectiveLimit is not { } limit)
-            return null;
-        var running = row.RunningRuns + row.RunningChats;
-        if (running < limit)
-            return null;
-        var source = string.Equals(row.EffectiveSource, AgentCapacityRules.TagValue(LimitSource.Ui), StringComparison.Ordinal)
-            ? LimitSource.Ui
-            : LimitSource.Helm;
-        return HoldTexts.Limit(new AgentStartDecision(false, scope, source, running, limit), templateKey);
-    }
+    /// <summary>True when the running agents of <paramref name="row"/> reached its limit.</summary>
+    private static bool IsAtLimit(UiAgentCapacityRow row) =>
+        row.EffectiveLimit is { } limit && row.RunningRuns + row.RunningChats >= limit;
 }

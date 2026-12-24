@@ -264,6 +264,8 @@ internal sealed class TemplatePoller
     /// Fetches open agent-created PRs from a repository provider by matching the agent branch prefix.
     /// Uses branch name prefix (<c>feature/auto-</c>) rather than label filtering because the agent
     /// applies <c>agent:done</c> to the <em>issue</em>, not the PR — PRs have no agent status labels.
+    /// A PR from a fork is never an agent PR: its author chose the branch name. One that carries the
+    /// prefix is dropped altogether, because the housekeeping loop splits the list by the prefix alone.
     /// On providers where <see cref="IPullRequestHousekeepingProvider.BranchUpdatePreservesHistory"/> is true,
     /// the list also contains human PRs with auto-merge enabled (non-draft, non-pipeline-branch).
     /// IsDraft and active-run exclusion are applied in HousekeepingService.ExecuteAsync.
@@ -279,12 +281,12 @@ internal sealed class TemplatePoller
                 repoProvider.ListOpenPullRequestsAsync(page, pageSize, null, token),
             maxPages, ct);
 
-        // Keep agent-created PRs (by branch prefix), plus human PRs that are ready to merge,
-        // when updating them cannot rewrite the author's history.
+        // Keep agent-created PRs (by branch prefix, in the repository itself), plus human PRs that are
+        // ready to merge, when updating them cannot rewrite the author's history.
         var keepHumanPrs = repoProvider.BranchUpdatePreservesHistory;
-        all.RemoveAll(pr =>
-            !pr.BranchName.StartsWith(PipelineConstants.BranchPrefix, StringComparison.Ordinal)
-            && !(keepHumanPrs && pr.HasAutoMerge && !pr.IsDraft));
+        all.RemoveAll(pr => pr.BranchName.StartsWith(PipelineConstants.BranchPrefix, StringComparison.Ordinal)
+            ? pr.IsFromFork
+            : !(keepHumanPrs && pr.HasAutoMerge && !pr.IsDraft));
         return (all, wasTruncated);
     }
 

@@ -379,6 +379,9 @@ internal sealed class DispatchWorkItemService
         // canonical effectiveSelector, which the Job label and the dispatch metrics carry (#2777).
         var projection = BuildProjectionFromQuickCheck(quickCheck, effectiveSelector);
 
+        // The run's duration starts here, not when the item was queued.
+        router.MarkRunStarted(id);
+
         // Gate + context construction + lifecycle execution via shared helper (issue #2890).
         // The PvcPoolExhaustions counter is emitted after the call (below) rather than inside the helper —
         // it belongs exclusively to this path and must fire only on the 503/PVC-gate result.
@@ -435,7 +438,7 @@ internal sealed class DispatchWorkItemService
 
         // Spec 056 D15: the limit holds are recorded on the item like every other hold (inside the lock: one write per
         // held start, N13).
-        var text = AgentStartTexts.WorkItemHold(decision, JobTemplateStore.NormalizeLabels(route.TemplateKey!));
+        const string text = HoldTexts.AgentsBusy;
         await WorkItemHolds.SetAsync(db, id, decision.Reason!, text, DateTimeOffset.UtcNow, ct);
         SetHoldAttributes(decision.Reason!, text);
         return TypedResults.Ok(new DispatchPendingResponse(false, decision.Reason!, text, route.TemplateKey, route.Credential, route.FallbackCredential));

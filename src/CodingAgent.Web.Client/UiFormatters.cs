@@ -13,8 +13,19 @@ public static class UiFormatters
         return value.Length <= maxLength ? value : value[..(maxLength - 3)] + "...";
     }
 
-    public static string TruncateUnicode(string value, int maxLength) =>
-        value.Length <= maxLength ? value : value[..maxLength] + "…";
+    /// <summary>The first <paramref name="maxLength"/> characters plus "…"; empty for a null value.</summary>
+    public static string TruncateUnicode(string? value, int maxLength)
+    {
+        if (string.IsNullOrEmpty(value)) return string.Empty;
+        return value.Length <= maxLength ? value : value[..maxLength] + "…";
+    }
+
+    /// <summary>Cuts to at most <paramref name="maxLength"/> characters, the "…" included.</summary>
+    public static string TruncateToFit(string value, int maxLength)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return value.Length <= maxLength ? value : value[..(maxLength - 1)] + "…";
+    }
 
     /// <summary>A count from a list loaded with a limit: "<paramref name="limit"/>+" when the list is full, so a capped count does not read as exact.</summary>
     public static string FormatCappedCount(int count, int limit) =>
@@ -27,6 +38,18 @@ public static class UiFormatters
         if (ago.TotalMinutes < 60) return $"{(int)ago.TotalMinutes}m ago";
         if (ago.TotalHours < 24) return $"{(int)ago.TotalHours}h ago";
         return $"{(int)ago.TotalDays}d ago";
+    }
+
+    /// <summary><see cref="FormatTimeAgo"/> without seconds: "just now" under one minute.</summary>
+    public static string FormatTimeAgoCoarse(DateTimeOffset timestamp) =>
+        (DateTimeOffset.UtcNow - timestamp).TotalMinutes < 1 ? "just now" : FormatTimeAgo(timestamp);
+
+    /// <summary>A duration as "1h 5m", "5m 3s" or "3s"; a negative one shows "0s".</summary>
+    public static string FormatElapsed(TimeSpan elapsed)
+    {
+        if (elapsed.TotalHours >= 1) return $"{(int)elapsed.TotalHours}h {elapsed.Minutes}m";
+        if (elapsed.TotalMinutes >= 1) return $"{(int)elapsed.TotalMinutes}m {elapsed.Seconds}s";
+        return $"{Math.Max(0, (int)elapsed.TotalSeconds)}s";
     }
 
     // Static compiled regex fields for StripMarkdown — reused across calls (avoids per-call

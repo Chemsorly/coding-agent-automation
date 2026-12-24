@@ -31,7 +31,8 @@ Several profiles can share one job template, and with it the image and the capac
 with different MCP servers. The template's capacity is its Helm `maxConcurrent`, which Settings → Agents → Capacity can
 lower; the runs of every profile on the template and the chats on it count toward it (see
 [Configuration — Agent Capacity](configuration.md#agent-capacity)). A profile that a route names cannot be deleted; the
-refusal lists the routes ("Global · Decomposition", "Repository X · Implementation").
+refusal lists the routes ("Global · Decomposition", "Repository X · Implementation"). A profile used only as a fallback
+counts too ("Global · Triage (fallback)").
 
 ## Routing
 
@@ -42,7 +43,7 @@ its own route. A route is a profile, a model and an effort:
 | Field | Values |
 |-------|--------|
 | Profile | A profile whose job template exists. |
-| Model | Required. A picker: `auto` lets the tool choose (for example Kiro's model router), then the models of the row's tool's [model list](#model-lists), then **Custom…** for any other name of letters, digits, `.`, `_`, `-`, `/` and `:`. A model not on its tool's list is marked, and saving asks for confirmation. Switching a row to another tool's profile carries the model over to that tool's spelling when its list has it. |
+| Model | Required. A picker: `auto` lets the tool choose (for example Kiro's model router), then the models of the [model list](#model-lists) of the row's credential, then **Custom…** for any other name of letters, digits, `.`, `_`, `-`, `/` and `:`. A model not on that list is marked, and saving asks for confirmation. Switching a row to a profile with another list carries the model over to that list's spelling when it has exactly one match; otherwise the model resets to `auto` when the list exists, and stays when there is none. |
 | Effort | `auto` (the tool's default) or an effort the tool takes: `low` to `max` for Claude Code, `low`, `medium`, `high`, `max` for Kiro. For OpenCode the effort is a [variant](#opencode-variants) of the row's model, and the picker offers the variants the model list names for it. |
 
 Saving checks every row and refuses the table with one line per invalid row. A change applies to queued work at its
@@ -50,12 +51,60 @@ next dispatch, and work waiting for a route starts once one resolves. Running wo
 
 ## Light Tier
 
+The **Light models** switch at the top of the Routing page shows these fields. Switched off, they are hidden and
+dispatch ignores them; their values stay. On upgrade it starts on when any global or repository row has a light model or
+light effort.
+
 Each row can also name an optional light model and light effort. Warnings fixes, the pre-PR cleanup, PR descriptions and
 review summaries use them, because these stages need little judgement. Which levels fit depends on the model and the
 subscription, so nothing is set by default. An empty field uses the row's model or effort. For OpenCode the light effort
 picker offers the variants of the light model (of the row's model when the light model is empty); an empty light effort
-sends the row's variant, `auto` sends none. A repository row replaces the global row as a whole, light fields included.
+sends the row's variant, `auto` sends none. A repository row replaces the global row as a whole, light and fallback
+fields included.
 A resumed session never switches: these stages all start a fresh session.
+
+## Fallback Routes
+
+A row can name one fallback that runs its work while a credential of the row's route is paused. At dispatch, new and
+waiting work goes back to the row's route as soon as its credential is available.
+
+The **Fallback routes** switch at the top of the Routing page shows the **Fallback** row under each route and makes
+dispatch use it. Switched off, the fallbacks are hidden and dispatch ignores them; their values stay. It starts off, also
+on upgrade. The Fallback row has the profile (**None** first), the model, the effort and, with Light models on, the light
+model and light effort.
+
+A row that uses Default uses Default's fallback. For a fallback for triage and PR review but none for implementation,
+leave Default on **None** and give Triage and PR review their own route rows that name a fallback.
+
+| Rule | What happens |
+|---|---|
+| When | Any pause of a credential of the row's route (quota used up, login rejected, usage threshold, paused by an operator) sends new work for the row to the fallback, when fallback routes are on and the fallback's credentials are available. A route's credentials are those of its model and, when its light model is set and Light models is on, of its light model. |
+| One level | When the fallback is paused too, the work waits. The item a dispatch tries names both pauses, for example `Claude subscription paused — quota used up, since 2026-12-18 15:00 UTC (until 2026-12-18 16:00 UTC); fallback Claude API key paused — paused by an operator, since 2026-12-18 15:05 UTC`. Other items already waiting for the same two credentials can name only the later pause. |
+| Back to the route | Decided at dispatch only: new and waiting work takes the row's route as soon as its credential is available; a run already on the fallback finishes there. |
+| Saving | A fallback is checked like a route, so a missing profile or an empty model is refused. The save is also refused when the fallback names its own fallback (`<Row> (fallback): a fallback cannot have its own fallback.`) or when its credentials are all the route's (`<Row> (fallback): uses the same credential as the route (<name>), so it would be paused at the same time.`). A fallback on the same job template is allowed (Claude subscription → Claude API key). The check runs whether or not the switch is on. |
+| A fallback that cannot be used | When its profile was deleted or its job template has no tool, the fallback is ignored and the item waits for the main credential. When the fallback's job template is not in the Helm values, the item waits and names that template. When the route's own job template is not in the Helm values, the item waits even if the fallback could run. |
+
+**A run that is refused part-way.** When a call ends with a used-up quota or a rejected login, the credential of that
+call is paused (a light-tier call on another OpenCode backend pauses that backend). If the fallback runs on the same job
+template, the pod repeats the refused call on the fallback and keeps using the fallback's fields for the rest of the run:
+Claude Code resumes the session with the other credential and model; OpenCode moves the session to the fallback's model
+on the same server, so both profiles need the same Base URL. Kiro never switches (one credential). The run keeps its
+workspace and the MCP servers it started with (the main profile's merged with the project's), and there is at most one
+switch per run: a refusal on the fallback ends the run as without a fallback. The switch does not check whether the
+fallback's credential is paused; a paused one is still tried, and its refusal ends the run. In every other case (another
+job template, another Base URL) the run ends without a draft PR and the same work is queued again; the next dispatch
+routes it to the fallback. A Claude Code profile whose credential is missing from the agent Secret fails before its first
+call and never switches.
+
+**Pauses by hand or by threshold** do not move a run that is going; only a refused call switches it.
+
+**What shows it.** The Agent item on the Run page has a line for a run routed to its fallback at dispatch
+(`Fallback: Claude subscription paused (quota used up)`) or switched inside the run
+(`Switched to Claude API key at codegen, 14:02 UTC: Claude subscription refused the call (quota used up)`). After a Claude
+Code switch, the resumed call's usage report still lists the earlier model; each call's cost and tokens count once. For a
+run that switched part-way, the `provider` and `model` of `pipeline.run.outcomes` show the fallback. A fallback to the
+Claude API key is billed per token. Chats never fall back. See
+[Observability — Fallback routes](observability.md#fallback-routes).
 
 ## Comparing Routes
 
@@ -89,16 +138,22 @@ choose the effort per route, remove it from the config and route a variant.
 
 ## Model Lists
 
-Each agent tool has one stored model list, shown under Settings → Agents → Routing → **Model lists** with its size,
-when it was last updated and the error of the last failed update. **Update models** fetches the list in a
-short-lived Kubernetes Job (`caa-models-*`) that runs the tool's agent image with the tool's own credentials, the same
-ones its runs get:
+Each credential has one stored model list (Kiro, Claude subscription, Claude API key, OpenCode; every OpenCode backend
+shares the OpenCode list, since a model's backend is its prefix), shown under Settings → Agents → Routing →
+**Model lists** with its size, when it was last updated and the error of the last failed update. **Update models** fetches
+the list in a short-lived Kubernetes Job (`caa-models-*`) that runs the tool's agent image with the tool's credentials
+from the agent Secret or the credential pool. Each Claude list uses only its own credential: without it the update fails,
+and the subscription's list never uses the API key instead.
 
-| Tool | Source | What the list holds |
+| Credential | Source | What the list holds |
 |------|--------|---------------------|
 | Kiro | `kiro-cli chat --list-models --format json` | The models the Kiro service offers the credential. The Job needs a free credential PVC from `credentialPools.kiro` (`WorkDistribution:CredentialPools:Kiro`): it takes one no run, chat or other fetch holds, and fails at once when none is free. |
-| Claude Code | The answer to the CLI's stream-json `initialize` request (no prompt, no model call) | The aliases (`sonnet`, `opus`, `haiku`, `fable`), each labelled with the full ID it resolves to, then those full IDs, after `availableModels` and organization restrictions. The subscription token is used when the Secret has one, else the API key. |
+| Claude subscription | The answer to the CLI's stream-json `initialize` request with the subscription token (no prompt, no model call) | The aliases (`sonnet`, `opus`, `haiku`, `fable`), each labelled with the full ID it resolves to, then those full IDs, after `availableModels` and organization restrictions. |
+| Claude API key | Anthropic's `GET /v1/models` with the API key, active models only | Each model's ID, labelled with its display name, with the efforts it supports. |
 | OpenCode | The config JSON in `secrets.opencodeConfigContent`, and the model list of the pod's OpenCode server (`GET /api/model`) | `provider/model` for each model the config defines under `provider.<id>.models` (or `providers.<id>.models`, OpenCode 2's native shape), labelled with its `name`, with the IDs of its [variants](#opencode-variants). Nothing else from OpenCode's built-in catalogue, and no other field of the config or the server's list leaves the pod. The server fills its list in stages, so the pod asks again until every provider the config names is in it (up to 30 times, a second apart). When the server cannot be reached, or a provider never appears, those models are listed without variants. |
+
+The Claude API key's list stays empty until its first update, and the card's hint is "Fetched per credential on demand
+and stored in the database."
 
 An OpenCode config such as
 
@@ -113,13 +168,14 @@ A failed update keeps the previous list. The lists start empty and are not part 
 API waits at most 200 s for the fetch pod (the timeout setting under the card, capped). Fetch Jobs are not counted as
 running agents and skip the agent limits.
 
-On the routing tables, a model or light model that is not on its tool's list is marked "Not on <tool>'s model list",
-and Save lists those rows and asks "Save anyway?". A tool without a list marks nothing; its rows offer the models the
-table already names. When a row switches to a profile of another tool, its model takes the new tool's spelling if the
-new list has exactly one entry that matches it ignoring case, separators and a `provider/` prefix
-(`claude-sonnet-4-6`, `claude-sonnet-4.6` and `anthropic/claude-sonnet-4-6` match); otherwise the model stays and is
-marked. The API refuses no model for not being listed; a run on an unknown model fails when the CLI rejects it, and the
-save is logged with the unlisted models.
+On the routing tables, a model or light model that is not on its credential's list is marked "Not on \<list>'s model list"
+(for example "Not on Claude API key's model list (updated 2026-12-20)", with the date of the list), and Save lists those
+rows and asks "Save anyway?". A list that was never updated marks nothing; its rows offer the models the table already
+names. When a row switches to a profile with another list, its model takes that list's spelling if the new list has
+exactly one entry that matches it ignoring case, separators and a `provider/` prefix (`claude-sonnet-4-6`,
+`claude-sonnet-4.6` and `anthropic/claude-sonnet-4-6` match); otherwise it resets to `auto` (the light model to
+"same as above"); without a list it stays. The API refuses no model for not being listed; a run on an unknown model fails
+when the CLI rejects it, and the save is logged with the unlisted models.
 
 An alias and its full ID are two models for the dashboards: the "by run type and model" panels group by the routed
 model, so a row on `sonnet` and one on `claude-sonnet-5-5` show as two lines.
@@ -129,11 +185,14 @@ model, so a row on `sonnet` and one on `claude-sonnet-5-5` show as two lines.
 A repository (its pipeline job template) can set its own route per task type in the Binding card of its page. There is
 no repository default row: a task type without a row inherits the global table, and the card says what it inherits
 (profile, model, effort, job template and where it comes from). "Use for all task types" puts one route on all five
-rows. The rows are offered for all five task types, whatever the repository's switches say: a manual dispatch or an
-operator triage does not depend on them.
+rows. A repository row can name its own fallback. It replaces the global row as a whole (fallback included), and "Use for
+all task types" copies the fallback. The two switches (Light models, Fallback routes) are set on the Routing page only and
+apply to repository rows too. The rows are offered for all five task types, whatever the repository's switches say: a
+manual dispatch or an operator triage does not depend on them.
 
 Only the global admin edits the rows. Everyone else who can read the repository sees the resolved route per task type:
-profile name, tool, model, effort and source, without the profile's settings or MCP servers. The Pipelines page shows
+profile name, tool, model, effort and source, without the profile's settings or MCP servers, and, for a route with a
+fallback, a line such as `Fallback: Claude key · claude-haiku-5-5 · low`. The Pipelines page shows
 each repository's routes in one line, for example "Kiro · sonnet; Decomposition, Triage: Claude · opus".
 
 ## Resolution Order
@@ -146,7 +205,9 @@ to start a queued item, the API resolves its route and pins profile, model and e
 3. else the global default.
 
 The first row found is used. If the route cannot run now, the item **waits** in the queue with the reason, and the next
-dispatch tries again; the resolution does not fall through to the next level, and nothing picks some other profile:
+dispatch tries again; the resolution does not fall through to the next level, and nothing picks a profile the row does
+not name. A row's own [fallback](#fallback-routes) is the one exception it names itself: while a credential of the route
+is paused, the fallback runs the work when its credentials are available.
 
 | Waits because | Text on the Work page |
 |---|---|
@@ -154,21 +215,21 @@ dispatch tries again; the resolution does not fall through to the next level, an
 | The stored request cannot be read | "The work item's request cannot be read" |
 | The route names a profile that was deleted | "… names agent profile '…', which does not exist" |
 | The profile's job template has no tool, or is not in the Helm values | the template and the profile |
-| The route's credential is paused | "Kiro paused — quota used up, since … (until …)" |
-| An agent limit is reached | the limit and how many agents run |
+| A credential of the route is paused, and the row has no fallback or its fallback is paused too | "Kiro paused — quota used up, since … (until …)"; "; fallback … paused — …" is added when the fallback is paused too |
+| An agent limit is reached | "All agents busy" |
 | No Kiro credential PVC is free | "No Kiro credential is free" |
 | The tracker cannot be read, so the label that queued the work is not confirmed (see [Pipeline Orchestration — Dispatch Priority](pipeline-orchestration.md#dispatch-priority)) | "The tracker cannot be read, so the queue label is not confirmed — tried again about once a minute" |
 
-The Work page shows the reason in its Waiting column and counts the waiting items per reason. The issue, PR and epic
+The Work page shows the reason in its Waiting column and counts the items that wait for an operator, per reason. The issue, PR and epic
 drawers, the run page's re-dispatch, the operator triage and the consolidation trigger queue the work and say why it
 waits when its route cannot run now. A wait for an agent limit, a Kiro credential PVC or the tracker shows only on the
 Work page.
 A wait that only an operator ends (a paused credential, a missing route, profile or template, a template without a
 tool) moves the item behind the other queued work, so it never keeps other work from starting. A wait for the tracker
-does the same until the tracker is asked again, about a minute later. Pausing a credential
-moves all its queued work behind at once. Resuming the credential makes its work eligible again at once; saving the
-routing does so for the other waits, while work for a credential that is still paused stays behind until it is
-reached.
+does the same until the tracker is asked again, about a minute later. Pausing a credential moves its queued work behind
+at once, except work whose row has an available fallback: the next dispatch routes that to the fallback. Resuming the
+credential makes its work eligible again at once; saving the routing does so for the other waits, while work for a
+credential that is still paused stays behind until it is reached.
 
 When an agent claims the work, the API checks the pinned route again: a profile deleted since, or a job template that
 changed, refuses the claim with the reason, and the work item fails instead of running on something else.
@@ -179,33 +240,39 @@ A refactoring scan runs its Phase 2a scoring and Phase 2b aggregation calls at e
 effort says: at Kiro's `max` the aggregation ran into the tool's thinking-time limit and wrote no proposals. OpenCode
 ignores this override, because its efforts are model variants. The scan's other calls use the route's effort.
 Agent Chat offers every profile whose job template
-exists, with the models of the routes that name them and of the tool's model list, and the tool's efforts (for OpenCode
-the chosen model's variants); see
+exists, with the models of the routes that name them (fallbacks included while Fallback routes is on) and of the
+profile's credential's model list, and the tool's efforts (for OpenCode the chosen model's variants); see
 [Chat Pod Lifecycle](configuration.md#chat-pod-lifecycle).
 
 ## Credentials and Pauses
 
-Every profile uses one agent credential, derived from its job template's tool and, for Claude Code, its Auth Mode:
+Every route is billed to an agent credential, derived from its profile's job template's tool, for Claude Code the
+profile's Auth Mode, and for OpenCode the backend of the route's model:
 
 | Credential | Profiles |
 |---|---|
 | Kiro | Kiro profiles (the credential PVC pool) |
 | Claude subscription | Claude Code profiles with Auth Mode `subscription` (the default) |
 | Claude API key | Claude Code profiles with Auth Mode `apiKey` |
-| OpenCode | OpenCode profiles |
+| OpenCode · \<backend> (`opencode:<backend>`) | OpenCode routes, one credential per backend: the part of the model before the first `/` (`commandcode/deepseek/deepseek-v4.1-flash` → `opencode:commandcode`). A route on `auto` or without a backend uses OpenCode (`opencode`). |
 
 A credential is **paused** when an agent reports that its quota is used up or its login was rejected (the pause lasts
 until the reset time the provider names, or until resumed), or when an operator pauses it. OpenCode names a reset time only in some quota messages (for example "Your limit resets at 2026-12-17T10:06:25Z"); without one the pause lasts until a person resumes it. Kiro names no reset time, so its quota pause ends at 00:00 UTC on the 1st of the next month, when Kiro's monthly credits renew. The run that hit the limit
 ends, its issue goes back to its queue label (`agent:next` for implementation, on the pull request for a review; `agent:epic` or
 `agent:epic-approved` for the two decomposition phases, `agent:triage` for a triage; a consolidation has no label), and
-the same work is queued again as a new work item that waits for the credential; no draft PR is opened. While the
-credential is paused, work routed to it waits, chats on it are refused, and work on other credentials runs as before.
-There is no automatic fallback to another tool: to move the work, change the routing.
+the same work is queued again as a new work item that waits for the credential or runs on the row's
+[fallback](#fallback-routes); no draft PR is opened. A run whose fallback is on the same job template (Claude Code, or
+OpenCode with the same Base URL) continues in its pod instead. The paused credential is the one of the call that failed.
+While the credential is paused, work routed to it waits, chats on it are refused (an OpenCode chat by the backend of its
+model) and never fall back, and work on other credentials runs as before. To move the work automatically, give the row a
+[fallback](#fallback-routes); otherwise change the routing.
 
 Work and Fleet show a banner per paused credential: what is paused, why, since and until when, and how much work
 waits. Global operators resume a credential or pause it until a time (with a note) from the banner or from the
 Credentials card on Fleet. Global admins can do the same in Settings → Agents → Credentials,
-which also lists the profiles per credential. A pause whose end time passed ends by itself at the next dispatch. An
+which also lists the profiles per credential. Every credential a route uses is listed there, fallbacks and OpenCode
+backends included (fallbacks while Fallback routes is on, light models while Light models is on), and each can be paused
+and resumed by hand. A pause whose end time passed ends by itself at the next dispatch. An
 automatic pause never replaces an operator's pause.
 The top bar shows a pill for the credentials the routing table uses, naming the one paused or nearest its threshold,
 with a list on click.
@@ -216,8 +283,10 @@ Global notification destinations get `credential.paused` when a credential chang
 
 After every agent call, Claude Code reports how much of the subscription's 5-hour and 7-day windows is used. The API
 keeps the last reading per window and pauses the Claude subscription as soon as a reading reaches its threshold, until
-that window resets. Unlike a used-up quota, the run that reached it carries on and finishes; only new work waits. That
-leaves room for the runs still going and for using the subscription by hand.
+that window resets. The newest reading counts, also when it is lower, so a subscription reset taken before the window
+ends shows up with the next agent call. Unlike a used-up quota, the run that reached it carries on and finishes; only
+new work waits, or runs on its row's [fallback](#fallback-routes). That leaves room for the runs still going and for
+using the subscription by hand.
 
 | Window | Default | Why |
 |---|---|---|
@@ -228,7 +297,9 @@ Admins set the thresholds in Settings → Agents → Credentials (0 switches one
 window closest to its threshold; hover or click shows every window and the time of the last reading. Saving applies the new thresholds to the last readings at once: a `usage_threshold` pause they no longer
 justify ends, and a window now over its threshold pauses. Claude Code reports a reading with each model request, so a
 long agent call that crosses a threshold is seen while it runs. Resuming the credential while a window is over its threshold lets that window through until it resets, so the
-resume sticks; the threshold applies again from the next window. Pipeline runs, consolidation runs and chats all
+resume sticks; the threshold applies again from the next window, or as soon as a reading shows that the window was
+reset early (usage fell by at least 10 points). An early reset does not end a pause already in place; resume the
+credential by hand. Pipeline runs, consolidation runs and chats all
 report; a reading arrives only while Claude work runs, so use of the subscription by hand in between shows up with the
 next agent call. The thresholds are part of the config export; a bundle without them leaves the defaults.
 

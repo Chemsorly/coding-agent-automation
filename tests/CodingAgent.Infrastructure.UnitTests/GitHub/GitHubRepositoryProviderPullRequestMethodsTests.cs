@@ -15,7 +15,6 @@ namespace CodingAgent.Infrastructure.UnitTests;
 /// that previously had zero coverage:
 /// <list type="bullet">
 /// <item>ClosePullRequestAsync</item>
-/// <item>GetPullRequestBodyAsync</item>
 /// <item>ListOpenPullRequestsAsync</item>
 /// <item>AddPrLabelAsync</item>
 /// <item>RemovePrLabelAsync</item>
@@ -88,32 +87,6 @@ public class GitHubRepositoryProviderPullRequestMethodsTests : WireMockTestBase
         var result = await provider.GetPullRequestStateAsync(102, CancellationToken.None);
 
         result.Should().Be(PullRequestState.Closed);
-    }
-
-    // ── GetPullRequestBodyAsync ───────────────────────────────────────────────
-
-    [Fact]
-    public async Task GetPullRequestBodyAsync_ReturnsBody()
-    {
-        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls/7"),
-            BuildDetailedPR(7, "feature/body-test", draft: false, body: "My PR description"));
-
-        await using var provider = CreateProvider();
-        var result = await provider.GetPullRequestBodyAsync(7, CancellationToken.None);
-
-        result.Should().Be("My PR description");
-    }
-
-    [Fact]
-    public async Task GetPullRequestBodyAsync_On404_ReturnsNull()
-    {
-        // Provider swallows exceptions and returns null
-        StubError(ApiPath($"/repos/{Owner}/{Repo}/pulls/999"), 404, new { message = "Not Found" });
-
-        await using var provider = CreateProvider();
-        var result = await provider.GetPullRequestBodyAsync(999, CancellationToken.None);
-
-        result.Should().BeNull("GetPullRequestBodyAsync must return null on exception");
     }
 
     // ── ListOpenPullRequestsAsync ─────────────────────────────────────────────

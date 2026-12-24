@@ -219,6 +219,32 @@ public class DiResolutionSmokeTests
         Assert.NotNull(service);
     }
 
+    /// <summary>
+    /// The orchestrator stops a chat pod with a CancelChat naming the session ID it started the pod with, not the ID
+    /// of a prompt. The pod must end on it, or its Job runs on until it is force-deleted.
+    /// </summary>
+    [Fact]
+    public async Task SignalRMode_CancelChatForThePodsSessionId_StopsThePod()
+    {
+        Environment.SetEnvironmentVariable(AgentDefaults.EnvChatMode, "true");
+        Environment.SetEnvironmentVariable(AgentDefaults.EnvChatSessionId, "dispatch-session-id");
+        try
+        {
+            await using var sp = BuildContainer(workItemMode: false);
+            var executor = sp.GetRequiredService<ChatJobExecutor>();
+
+            await executor.HandleCancelChatAsync("dispatch-session-id");
+
+            Mock.Get(sp.GetRequiredService<IHostApplicationLifetime>())
+                .Verify(l => l.StopApplication(), Times.Once);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AgentDefaults.EnvChatMode, null);
+            Environment.SetEnvironmentVariable(AgentDefaults.EnvChatSessionId, null);
+        }
+    }
+
     [Fact]
     public async Task SignalRMode_CanResolve_IPipelineExecutor()
     {

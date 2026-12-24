@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using AwesomeAssertions;
 using CodingAgent.Agent.OpenCode;
 using CodingAgent.Pipeline.Models;
+using Moq;
 using Serilog;
 using Serilog.Core;
 using Serilog.Events;
@@ -41,7 +42,8 @@ public class OpenCodeMcpToolCallTests
 
     // ── Event tracking ───────────────────────────────────────────────────
 
-    private static (FakeContext Ctx, OpenCodeCaptureSink Sink) CreateContextWithCaptureSink(FakeRun run)
+    private static (FakeContext Ctx, OpenCodeCaptureSink Sink) CreateContextWithCaptureSink(
+        FakeRun run, IReadOnlyDictionary<string, string>? mcpSecrets = null)
     {
         var sink = new OpenCodeCaptureSink();
         var logger = new LoggerConfiguration().MinimumLevel.Warning().WriteTo.Sink(sink).CreateLogger();
@@ -52,6 +54,7 @@ public class OpenCodeMcpToolCallTests
             SseDrainWindow = TimeSpan.FromMilliseconds(100),
             SettlePollInterval = TimeSpan.FromMilliseconds(40),
             McpConfigPathOverride = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".json"),
+            McpSecrets = mcpSecrets ?? new Dictionary<string, string>(),
         };
         return (new FakeContext(server, new Moq.Mock<ILogger>(), provider), sink);
     }
@@ -217,6 +220,60 @@ public class OpenCodeMcpToolCallTests
             .Should().Be(1, "warning must be logged exactly once per invocation");
     }
 
+    // ── A failed status call ─────────────────────────────────────────────
+
+    private static Func<HttpRequestMessage, HttpResponseMessage?> OnMcpStatus(Func<HttpResponseMessage> answer) =>
+        request => request.RequestUri!.AbsolutePath == "/api/mcp" ? answer() : null;
+
+    [Fact]
+    public async Task McpStatusWithoutAServerList_CallStillSucceeds()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        ctx.Server.Intercept = OnMcpStatus(() => FakeOpenCodeServer.Json(new { data = (object?)null }));
+
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
+
+        result.ExitCode.Should().Be(0);
+        result.OutputLines.Should().Equal("ok");
+        // Only the log tells a missing list from a failed request: both leave the call without server statuses.
+        ctx.LoggerMock.Verify(l => l.Debug("GET /api/mcp returned no server list"), Times.Once);
+        ctx.LoggerMock.Verify(l => l.Debug(It.IsAny<Exception>(), "GET /api/mcp failed"), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(false)] // the connection fails
+    [InlineData(true)]  // the request times out; the caller did not cancel
+    public async Task McpStatusRequestThrows_CallStillSucceeds(bool timesOut)
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        Exception failure = timesOut ? new TaskCanceledException() : new HttpRequestException("The connection was reset");
+        ctx.Server.Intercept = OnMcpStatus(() => throw failure);
+
+        var result = await ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), CancellationToken.None);
+
+        result.ExitCode.Should().Be(0);
+        result.OutputLines.Should().Equal("ok");
+        ctx.LoggerMock.Verify(l => l.Debug(It.IsAny<Exception>(), "GET /api/mcp failed"), Times.Once);
+    }
+
+    [Fact]
+    public async Task CallerCancellationDuringTheMcpStatusCall_Propagates()
+    {
+        var ctx = OpenCodeTestHelpers.CreateFake();
+        using var cts = new CancellationTokenSource();
+        ctx.Server.Intercept = OnMcpStatus(() =>
+        {
+            cts.Cancel();
+            throw new OperationCanceledException(cts.Token);
+        });
+
+        await FluentActions
+            .Awaiting(() => ctx.Provider.ExecuteAsync(OpenCodeTestHelpers.CreateRequest(), cts.Token))
+            .Should().ThrowAsync<OperationCanceledException>();
+
+        ctx.Server.Requests.Should().Contain(r => r.Path == "/api/mcp", "the status call itself was cancelled");
+    }
+
     [Fact]
     public async Task EnvironmentVariables_MaskedInMcpCallFailedLog()
     {
@@ -241,6 +298,32 @@ public class OpenCodeMcpToolCallTests
         var loggedError = failedEvent.Properties["McpError"].ToString().Trim('"');
         loggedError.Should().NotContain(secret, "secret must be replaced with ***");
         loggedError.Should().Contain("***");
+    }
+
+    [Theory]
+    [InlineData(false)] // a consolidation call: no environment secrets
+    [InlineData(true)]  // a pipeline call: the project's secrets are masked too
+    public async Task McpServerCredentials_MaskedInMcpCallFailedLog(bool withEnvironmentSecrets)
+    {
+        var (ctx, sink) = CreateContextWithCaptureSink(new FakeRun
+        {
+            Events = s => FakeEvents.Tool(s, "c1", "sonarqube_get_issues", new { }, error: McpCredentials.ErrorText + " projectSecret123")
+        }, McpCredentials.Secrets);
+        ctx.Server.McpServers = [("sonarqube", "connected")];
+
+        await ctx.Provider.ExecuteAsync(new AgentRequest
+        {
+            Prompt = "test",
+            WorkspacePath = Path.GetTempPath(),
+            Timeout = TimeSpan.FromMinutes(5),
+            EnvironmentVariables = withEnvironmentSecrets
+                ? new Dictionary<string, string> { ["API_KEY"] = "projectSecret123" }
+                : null
+        }, CancellationToken.None);
+
+        var failedEvent = sink.Events.Single(e => e.MessageTemplate.Text.Contains("MCP call failed"));
+        failedEvent.Properties["McpError"].ToString().Trim('"')
+            .Should().Be(McpCredentials.MaskedErrorText + (withEnvironmentSecrets ? " ***" : " projectSecret123"));
     }
 }
 

@@ -1,3 +1,4 @@
+using CodingAgent.Pipeline;
 using Microsoft.Extensions.Configuration;
 
 namespace CodingAgent.Kubernetes;
@@ -45,7 +46,7 @@ public static class DispatchServiceOptionsFactory
         // Populate the master key value so DispatchLifecycleService can pre-compute per-job credentials
         // (HMAC-SHA256(masterKey, jobName)) stored in per-job K8s Secrets (Spec 043 Req 8a).
         // Never injected into agent pods — only the per-job derived value enters pod memory.
-        options.AgentApiKeyValue = configuration.GetValue<string>("AGENT_API_KEY") ?? "";
+        options.AgentApiKeyValue = configuration.GetValue<string>(AgentDefaults.EnvAgentApiKey) ?? "";
         // Empty means no agent key can be issued: every Job dispatcher then fails the dispatch (and
         // logs an error) instead of starting a pod that could not authenticate.
 

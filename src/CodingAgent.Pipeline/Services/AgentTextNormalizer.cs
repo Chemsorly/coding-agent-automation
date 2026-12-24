@@ -9,6 +9,7 @@ namespace CodingAgent.Pipeline.Services;
 /// HTML comments, Markdown reference definitions, Unicode format characters, the Tags block and variation selectors.
 /// Applied to unverified text only, where it goes into a prompt or a context file. It is not a claim that a reader
 /// sees all an agent sees: link titles, image alt text, fence info strings and closed details blocks remain.
+/// A title goes through <see cref="NormalizeTitle"/> instead of <see cref="Normalize"/>.
 /// </summary>
 public static partial class AgentTextNormalizer
 {
@@ -24,6 +25,14 @@ public static partial class AgentTextNormalizer
         // Invisible characters go first, so that one placed inside a marker such as "<!--" cannot hide the marker.
         return new HiddenMarkdownScanner(RemoveInvisibleCharacters(text)).Run();
     }
+
+    /// <summary>
+    /// Returns a title without its invisible characters and with each line break turned into a space. A title is one
+    /// line of plain text: a person sees comment markers in it, and text in the form of a reference definition such as
+    /// "[Bug]: Crash", so both stay. Null gives an empty string.
+    /// </summary>
+    public static string NormalizeTitle(string? title) =>
+        string.IsNullOrEmpty(title) ? string.Empty : RemoveInvisibleCharacters(title).ReplaceLineEndings(" ");
 
     private static string RemoveInvisibleCharacters(string text)
     {

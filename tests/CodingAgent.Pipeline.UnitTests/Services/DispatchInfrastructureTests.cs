@@ -110,12 +110,9 @@ public class DispatchInfrastructureTests
         infra.Resolution.ConfigStore.Should().BeSameAs(_mockConfigStore.Object);
     }
 
-    // TODO: Add dedicated unit tests for PrepareAndResolveConfigAsync and BuildSyntheticIssueContext
-    // (extracted from AgentJobDispatcher.Execution.cs in #1733). PrepareAndResolveConfigAsync
-    // orchestrates PrepareProviderConfigsAsync → PipelineConfigurationResolver.ResolveAsync and
-    // should be tested for: provider config build failure, pipeline config load failure, template
-    // load failure, and successful resolution. BuildSyntheticIssueContext should be tested for
-    // null description coalescing and IssueDescriptionParser.Parse interaction.
+    // TODO: Add dedicated unit tests for BuildSyntheticIssueContext (extracted from
+    // AgentJobDispatcher.Execution.cs in #1733): null description coalescing and
+    // IssueDescriptionParser.Parse interaction.
 
     // ── BuildSyntheticIssueContext ─────────────────────────────────────────
 
@@ -770,6 +767,95 @@ public class DispatchInfrastructureStalenessTests
         result.Should().NotBeNull();
         result!.ForceRefreshAnalysis.Should().BeFalse();
         result.StalenessSignal.Should().BeNull();
+    }
+
+    // ── PrepareDispatchCoreAsync — which configs the commit-count check gets ──
+
+    [Fact]
+    public async Task PrepareDispatchCore_CommitCountCheck_GetsTheConfigWithTheAppKey_AndTheAgentDoesNot()
+    {
+        var rawRepo = new ProviderConfig
+        {
+            Id = "rp-1",
+            Kind = ProviderKind.Repository,
+            ProviderType = "Test",
+            DisplayName = "Repo",
+            Settings = new Dictionary<string, string> { [ProviderSettingKeys.PrivateKeyBase64] = "key" }
+        };
+        var vendedRepo = new ProviderConfig
+        {
+            Id = "rp-1",
+            Kind = ProviderKind.Repository,
+            ProviderType = "Test",
+            DisplayName = "Repo",
+            Settings = new Dictionary<string, string> { [ProviderSettingKeys.Token] = "token" }
+        };
+        var issueConfig = new ProviderConfig { Id = "ip-1", Kind = ProviderKind.Issue, ProviderType = "Test", DisplayName = "IP" };
+
+        _mockConfigStore.Setup(s => s.LoadAllTemplatesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<PipelineJobTemplate>());
+        _mockConfigStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<ProviderConfig>)[rawRepo]);
+        _mockConfigStore.Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PipelineConfiguration { AnalysisCommitThreshold = 30 });
+        _mockConfigStore.Setup(s => s.GetProviderConfigByIdAsync("ip-1", ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(issueConfig);
+
+        var analysisComment = new IssueComment
+        {
+            Id = "c1",
+            Body = $"{CommentMarkers.AnalysisHeader}\ncontent",
+            Author = "bot",
+            CreatedAt = DateTime.UtcNow.AddHours(-2)
+        };
+
+        var mockIssueProvider = new Mock<IIssueProvider>();
+        mockIssueProvider.Setup(p => p.GetIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new IssueDetail { IsAuthorVerified = true, Identifier = "org/repo#1", Title = "T", Description = "", Labels = [] });
+        mockIssueProvider.Setup(p => p.ListCommentsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<IssueComment>)[analysisComment]);
+        mockIssueProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        _mockProviderFactory.Setup(f => f.CreateIssueProvider(issueConfig)).Returns(mockIssueProvider.Object);
+
+        _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
+                It.IsAny<IReadOnlyList<ProviderConfig>>(),
+                It.IsAny<string>(),
+                It.IsAny<RepositoryTokenScope>(),
+                It.IsAny<CancellationToken>(),
+                It.IsAny<IReadOnlySet<string>?>()))
+            .ReturnsAsync((IReadOnlyList<ProviderConfig>)[vendedRepo]);
+
+        var analyticsProvider = new Mock<IRepositoryProvider>();
+        analyticsProvider.Setup(p => p.GetCommitCountSinceAsync(It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(30);
+        analyticsProvider.Setup(p => p.DisposeAsync()).Returns(ValueTask.CompletedTask);
+
+        // As the real factory: no App private key, no provider. Moq uses the last matching setup.
+        _mockProviderFactory.Setup(f => f.CreateRepositoryProvider(It.IsAny<ProviderConfig>()))
+            .Throws(new ArgumentException("missing required settings: privateKeyBase64"));
+        _mockProviderFactory.Setup(f => f.CreateRepositoryProvider(
+                It.Is<ProviderConfig>(c => c.Settings.ContainsKey(ProviderSettingKeys.PrivateKeyBase64))))
+            .Returns(analyticsProvider.Object);
+
+        var result = await CreateInfrastructure().PrepareDispatchCoreAsync(
+            new DispatchCoreRequest(
+                StackLabels: null,
+                IssueIdentifier: new IssueIdentifier("org/repo#1"),
+                IssueProviderId: new ProviderConfigId("ip-1"),
+                RepoProviderId: new ProviderConfigId("rp-1"),
+                AgentConfig: null,
+                BrainProviderId: null,
+                PipelineProviderId: null,
+                Project: new PipelineProject { Id = "p-1", Name = "Project" },
+                Logger: new Mock<ILogger>().Object,
+                RepoTokenScope: RepositoryTokenScope.Push),
+            CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.Value.ForceRefresh.Should().BeTrue("30 commits reach the threshold of 30");
+        result.Value.StalenessSignal.Should().Be("commit_threshold");
+        result.Value.ProviderConfigs.Should().ContainSingle()
+            .Which.Settings.Should().NotContainKey(ProviderSettingKeys.PrivateKeyBase64);
     }
 }
 

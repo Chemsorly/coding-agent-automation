@@ -132,6 +132,22 @@ public class CockpitLayoutComponentTests : BunitContext
     }
 
     [Fact]
+    public async Task AttentionBadge_WithOneItem_UsesTheSingular()
+    {
+        var cut = Render<CockpitLayout>();
+        cut.WaitForAssertion(() => cut.Find("[data-testid=topbar-attention-badge]"));
+
+        await cut.InvokeAsync(() => _state.SetAttentionCount(1));
+
+        cut.WaitForAssertion(() =>
+        {
+            var badge = cut.Find("[data-testid=topbar-attention-badge]");
+            badge.TextContent.Trim().Should().Be("1 needs attention");
+            badge.GetAttribute("aria-label").Should().Be("1 needs attention");
+        });
+    }
+
+    [Fact]
     public void AttentionBadge_WithZeroCount_KeepsTheAttentionWordVisible()
     {
         var cut = Render<CockpitLayout>();
@@ -307,12 +323,15 @@ public class CockpitLayoutComponentTests : BunitContext
     /// When the stored project ID no longer exists in the project list (project was deleted),
     /// the layout must fall back to "All projects" and clear the stale localStorage key.
     /// </summary>
-    [Fact]
-    public void CockpitLayout_WithDeletedProjectId_ClearsStaleKeyAndFallsBackToAll()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CockpitLayout_WithDeletedProjectId_ClearsStaleKeyAndFallsBackToAll(bool otherProjectLoaded)
     {
-        // Arrange: projects list is empty (project was deleted), but localStorage has a stale ID
+        // Arrange: the loaded list, empty or not, lacks the stored ID (project was deleted)
+        List<UiProject> projects = otherProjectLoaded ? [new("other-proj", "Other", true)] : [];
         _mockUiConfig.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<UiProject>());
+            .ReturnsAsync(projects);
 
         _mockJs
             .Setup(j => j.InvokeAsync<string?>("localStorageGet", It.IsAny<object[]?>()))
@@ -342,6 +361,40 @@ public class CockpitLayoutComponentTests : BunitContext
         // Confirm the visible state also reflects "All projects".
         _state.SelectedProjectId.Should().Be("",
             "a stale project ID that no longer exists must fall back to 'All projects'");
+    }
+
+    /// <summary>
+    /// Issue #5016: a failed project request says nothing about the stored project, so its ID must be kept
+    /// while this page load shows "All projects".
+    /// </summary>
+    [Fact]
+    public void CockpitLayout_WhenProjectRequestFails_KeepsSavedProjectId()
+    {
+        _mockUiConfig.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("config API restarting"));
+        _mockJs
+            .Setup(j => j.InvokeAsync<string?>("localStorageGet", It.IsAny<object[]?>()))
+            .ReturnsAsync("proj-123");
+
+        var cut = Render<CockpitLayout>();
+
+        // The attention query starts only after the restore has returned, so the write check below is not early.
+        cut.WaitForAssertion(() => _mockRunHistory.Verify(
+            c => c.GetRunHistoryAsync(It.Is<RunHistoryQuery>(q => q.ProjectId == ""), It.IsAny<CancellationToken>()),
+            Times.Once));
+        _mockJs.Verify(
+            j => j.InvokeAsync<string?>(
+                "localStorageGet",
+                It.Is<object[]?>(args => args != null && args.Length == 1
+                    && args[0].ToString() == "cockpit.selectedProjectId")),
+            Times.Once);
+        _mockJs.Verify(
+            j => j.InvokeAsync<Microsoft.JSInterop.Infrastructure.IJSVoidResult>(
+                "localStorageSet", It.IsAny<object[]?>()),
+            Times.Never,
+            "a failed project request must not overwrite the stored selection");
+        _state.SelectedProjectId.Should().Be("");
+        cut.FindAll(".cockpit-project-switcher option").Select(o => o.GetAttribute("value")).Should().Equal("");
     }
 
     /// <summary>

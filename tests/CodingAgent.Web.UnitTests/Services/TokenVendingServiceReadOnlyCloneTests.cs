@@ -150,7 +150,7 @@ public class TokenVendingServiceReadOnlyCloneTests
         var config = GitHubAppConfig();
 
         var readOnly = await service.PrepareReadOnlyCloneConfigsAsync([config], CancellationToken.None);
-        var (writeToken, _) = await service.GenerateAgentTokenAsync(config, CancellationToken.None);
+        var (writeToken, _) = await service.GenerateAgentTokenAsync(config, RepositoryTokenScope.Push, CancellationToken.None);
 
         writeToken.Should().NotBe(readOnly.Single().Settings[ProviderSettingKeys.Token]);
         requestBodies.Should().HaveCount(2);

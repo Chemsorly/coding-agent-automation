@@ -503,7 +503,7 @@ public class RunPageComponentTests : BunitContext
     }
 
     /// <summary>
-    /// For a completed run, both the Duration detail item and the elapsed display (via Dur helper)
+    /// For a completed run, both the Duration detail item and the elapsed display
     /// must reflect the real StartedAt→CompletedAt span, not a live DateTimeOffset.UtcNow-based value.
     /// </summary>
     [Fact]
@@ -1029,6 +1029,32 @@ public class RunPageComponentTests : BunitContext
 
         logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("failed to re-dispatch run"))
             .Which.RunId.Should().Be(summary.RunId);
+    }
+
+    // ── Issue #4986: one assertion per call site of the shared text helpers ────
+
+    [Fact]
+    public void RunHeader_ShowsTheFirst12CharactersOfTheRunIdWithEllipsis()
+    {
+        var summary = MakeSummary(PipelineRunType.Implementation, PipelineStep.Completed);
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.Find(".cockpit-page-sub.mono").TextContent.Should().Be($"run {summary.RunId[..12]}…");
+    }
+
+    [Fact]
+    public void Duration_OfALiveRun_CountsUpToNow()
+    {
+        var runId = Guid.NewGuid().ToString();
+        RegisterServices(MakeActiveSummary(runId));
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+
+        cut.FindAll(".cockpit-detail-item")
+            .Single(el => el.QuerySelector(".k")?.TextContent.Trim() == "Duration")
+            .QuerySelector(".v")!.TextContent.Should().MatchRegex(@"^5m \d+s$");
     }
 
     /// <summary>A logger that keeps each entry's level, rendered message and RunId value.</summary>
@@ -2020,6 +2046,45 @@ public class RunPageComponentTests : BunitContext
         var row = cut.Find("[data-testid='run-tools-server-grafana']");
         row.TextContent.Should().Contain("not called");
         cut.FindAll("[data-testid='run-tools-unavailable-grafana']").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void RunToolsBlock_PutsASpaceAfterTheServerName()
+    {
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "3823",
+            IssueTitle = "MCP spacing test",
+            FinalStep = PipelineStep.Completed,
+            RunType = PipelineRunType.Implementation,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = DateTimeOffset.UtcNow,
+            McpServers = ["grafana", "sonarqube"],
+            PhaseBreakdown = new Dictionary<string, PhaseUsage>
+            {
+                ["analysis"] = new PhaseUsage(0, null) with
+                {
+                    ToolCalls = new Dictionary<string, McpCallCounts>
+                    {
+                        ["sonarqube/get_issues"] = new McpCallCounts { Calls = 3 },
+                    },
+                    UnavailableMcpServers = new Dictionary<string, string>
+                    {
+                        ["sonarqube"] = "needs-auth",
+                    },
+                },
+            },
+        };
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        cut.Find("[data-testid='run-tools-server-grafana']").TextContent
+            .Should().MatchRegex(@"grafana\s+not called");
+        // A server with calls that is also unavailable: the chip must not run into "call(s)".
+        cut.Find("[data-testid='run-tools-server-sonarqube']").TextContent
+            .Should().MatchRegex(@"sonarqube\s+3 call\(s\)\s+unavailable");
     }
 
     [Fact]

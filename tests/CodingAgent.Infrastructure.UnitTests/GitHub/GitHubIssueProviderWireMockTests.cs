@@ -592,6 +592,65 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
     }
 
     [Fact]
+    public async Task ListClosedIssuesAsync_AsksForTheMostRecentlyUpdatedFirst()
+    {
+        StubGet(IssuesPath, Array.Empty<object>());
+
+        await using var provider = CreateProvider();
+        await provider.ListClosedIssuesAsync(1, 20, null, null, CancellationToken.None);
+
+        var query = ListRequestQuery();
+        query["sort"].Should().Be("updated");
+        query["direction"].Should().Be("desc");
+    }
+
+    [Fact]
+    public async Task ListClosedIssuesAsync_MapsTheCloseDateAndReason_AndLeavesOutWhatIsMissing()
+    {
+        StubGet(IssuesPath, new object[]
+        {
+            ClosedIssueJson(1, "2026-12-20T08:00:00Z", "not_planned"),
+            ClosedIssueJson(2, "2026-12-19T08:00:00Z", null),
+            BuildIssueJson(3, "Without the fields", "b", []),
+        });
+
+        await using var provider = CreateProvider();
+        var result = await provider.ListClosedIssuesAsync(1, 25, null, null, CancellationToken.None);
+
+        result.Items.Select(i => (i.ClosedAt, i.CloseReason)).Should().Equal(
+            (new DateTime(2026, 12, 20, 8, 0, 0, DateTimeKind.Utc), "not_planned"),
+            (new DateTime(2026, 12, 19, 8, 0, 0, DateTimeKind.Utc), null),
+            (null, null));
+    }
+
+    [Fact]
+    public async Task ListOpenIssuesAsync_AReopenedIssue_HasNoCloseReason()
+    {
+        StubGet(IssuesPath, new[] { ClosedIssueJson(1, null, "reopened") });
+
+        await using var provider = CreateProvider();
+        var result = await provider.ListOpenIssuesAsync(1, 25, CancellationToken.None);
+
+        result.Items.Should().ContainSingle().Which.CloseReason.Should().BeNull();
+    }
+
+    private static object ClosedIssueJson(int number, string? closedAt, string? stateReason) => new
+    {
+        id = number * 100,
+        number,
+        title = $"Issue {number}",
+        body = "b",
+        state = "closed",
+        user = new { login = "testuser", id = 1 },
+        author_association = "MEMBER",
+        labels = Array.Empty<object>(),
+        created_at = "2026-01-01T00:00:00Z",
+        updated_at = "2026-01-01T00:00:00Z",
+        closed_at = closedAt,
+        state_reason = stateReason
+    };
+
+    [Fact]
     public async Task ListClosedIssuesAsync_PassesLabelsToRequest()
     {
         StubGet(IssuesPath, Array.Empty<object>());

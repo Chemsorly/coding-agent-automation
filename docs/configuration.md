@@ -14,7 +14,7 @@ Each setting has one home:
 | Project | Overrides of the settings marked **Project** in the reference, plus secrets, steering and MCP servers | Settings → Projects → (project) |
 | Pipeline job template | The issue tracker and repository it binds, brain and CI providers, the workflow switches (implementation, review, decomposition, triage, housekeeping), `BrainReadOnly`, the housekeeping limit, and the repository's stack labels, agent routing rows, secrets, setup steps, steering and commit blacklist | Pipelines page |
 | Repository provider | The connection: type, owner and repository, base branch, credentials | Settings → Connections → Repositories |
-| Agents | Agent profiles (job template, tool settings, MCP servers), the global routing table (profile, model and effort per task type), the UI agent limits (see [Agent Capacity](#agent-capacity)) and the pause of each agent credential (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)) | Settings → Agents (the limits under Capacity, the pauses under Credentials; global operators also pause and resume from Fleet) |
+| Agents | Agent profiles (job template, tool settings, MCP servers), the global routing table (profile, model and effort per task type, with optional light and fallback fields behind the Routing page's Light models and Fallback routes switches), the UI agent limits (see [Agent Capacity](#agent-capacity)) and the pause of each agent credential (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)) | Settings → Agents (the limits under Capacity, the pauses under Credentials; global operators also pause and resume from Fleet) |
 | Quality catalogs | Quality gate configs and reviewer configs, each chosen by the repository's stack labels | Settings → Quality |
 | Notifications | The global message templates (key-value entry `notification-templates`); project destinations and template overrides are part of the project; global destinations are Helm values | Settings → System → Notifications; the project page → Notifications; Helm `notifications.destinations` (see [Notifications](notifications.md)) |
 | Deployment | Images, concurrency ceilings per job template and in total, chat pod lifetimes, age-based retention | Helm `values.yaml` and environment variables |
@@ -42,7 +42,7 @@ Settings are listed by their page: General to Prompts are under Settings → Pip
 
 | Setting | Default | Range | Project | Description |
 |---------|---------|-------|---------|-------------|
-| `maxRetries` | 3 | 0–10 | ✓ | Max retry attempts when quality gates fail |
+| `maxRetries` | 3 | 0–10 | ✓ | Max retry attempts when quality gates fail. The retries end earlier when the fix agent changed nothing twice in a row |
 | `agentTimeout` | 00:30:00 | 1 min–1 day | ✓ | Limit for each agent call, in every run type including decomposition. Also the job deadline: Kubernetes stops the job after this value plus 60 seconds. The minimum is the reconciliation canary minimum |
 | `maxInfrastructureRetries` | 5 | 0–10 | ✓ | Max retries for transient infrastructure failures; they don't consume the quality gate retry budget |
 | `housekeepingConcurrencyLimit` | 1 | 1–20 | | Max PRs per repository in the "update triggered, CI running" state. A template can override it (see [Housekeeping](#housekeeping)) |
@@ -102,7 +102,7 @@ Implementation runs review their changes before the pull request is opened. PR r
 | `brainConsolidationReviewEnabled` | true | | ✓ | Discriminator review of brain consolidation changes before they are committed |
 | `hotspotAnalysisLookback` | 90.00:00:00 | 7–365 days | | Window of commits counted by the hotspot analysis of refactoring scans |
 | `refactoringOutcomeLookback` | 90.00:00:00 | 7–365 days | | Window of closed refactoring issues used as feedback |
-| `autoBrainConsolidationAfterRuns` | 0 | 0–100 | | Start brain consolidation once this many runs have pushed lessons to the brain since its last consolidation. 0 = off |
+| `autoBrainConsolidationAfterRuns` | 0 | 0–100 | | Start brain consolidation once this many runs have pushed an inbox file to the brain since its last consolidation. 0 = off |
 | `autoRefactoringScanAfterClosedIssues` | 0 | 0–100 | | Start a refactoring scan of a template once this many issues it did not create were closed since its last scan. Automatic scans never add agent:next. 0 = off |
 | `brainReadOnly` | false | | ✓ | Runs read the brain but never write to it, and brain consolidation does not run. A project or template can also turn it on (see [Brain Consolidation](feedback-and-consolidation.md#brain-consolidation-per-brain)) |
 | `brainPushMaxRetries` | 3 | 0–10 | | Attempts to push brain changes, by runs and by brain consolidation |
@@ -204,7 +204,7 @@ How the limits work:
 - Chats count toward every limit, but only Helm limits refuse a chat. A UI limit only holds pipeline work.
 - A change applies at the next dispatch, without a restart. Lowering a limit does not stop running agents; new ones wait until fewer run.
 - The page lists only the deployed job templates, and saving writes their values only. An imported limit for a template that is not deployed is kept and ignored.
-- Work that waits for a limit shows it on the Work page (Waiting column: "4 of 4 agents are running for dotnet,kiro …"). A template whose credential is paused is marked on the page; its work waits for the credential whatever the limit (see [Credentials and Pauses](agent-routing.md#credentials-and-pauses)).
+- Work that waits for a limit shows it on the Work page (Waiting column: "All agents busy"). A template whose credential is paused is marked on the page; its work waits for the credential whatever the limit, unless its row has an available [fallback](agent-routing.md#fallback-routes); work on a fallback counts toward the fallback's job template (see [Credentials and Pauses](agent-routing.md#credentials-and-pauses)).
 
 ## Usage Thresholds
 
@@ -215,8 +215,8 @@ in one key-value entry, `agent-credential-usage-thresholds`, and part of the con
 
 | Setting | Default | Range | Description |
 |---------|---------|-------|-------------|
-| `fiveHourPercent` | 75 | 0–100 | Percent of the 5-hour window at which new work waits; 0 = off |
-| `sevenDayPercent` | 90 | 0–100 | Percent of the 7-day window, and of the per-model weekly windows, at which new work waits; 0 = off |
+| `fiveHourPercent` | 75 | 0–100 | Percent of the 5-hour window at which new work waits or takes its row's fallback; 0 = off |
+| `sevenDayPercent` | 90 | 0–100 | Percent of the 7-day window, and of the per-model weekly windows, at which new work waits or takes its row's fallback; 0 = off |
 
 ## Notification Templates
 
@@ -259,10 +259,12 @@ The retry loop classifies agent failures into categories to distinguish provider
 | `ProviderRateLimit` | 429 | **No** | `RetryCount` is not incremented. The loop waits `TransientRetryDelay` (default: 30 seconds), then retries from the same position without spending a fix attempt. After 10 consecutive transient results the loop stops and the run ends with a draft PR; a normal fix attempt resets the count. |
 | `ProviderOverload` | 503 | **No** | Same as `ProviderRateLimit` — waits `TransientRetryDelay`, no budget consumed. |
 | `PermanentAuthFailure` | 401/403 | **No** | Loop aborts immediately — credentials cannot be fixed by retrying. The run ends **without** a draft PR; the credential is paused until resumed (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). |
-| `ProviderQuotaExhausted` | Claude Code `billing_error` or a usage limit, Kiro's monthly limit, OpenCode's quota error | **No** | Loop aborts immediately and the run ends without a draft PR. A code review, acceptance-criteria check or cleanup call that hits it ends the run the same way, before the PR is marked ready. The credential is paused and the work is queued again (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). Top up the credit, wait for the reset, or route the work to another profile. |
+| `ProviderQuotaExhausted` | Claude Code `billing_error` or a usage limit, Kiro's monthly limit, OpenCode's quota error | **No** | Loop aborts immediately and the run ends without a draft PR. A code review, acceptance-criteria check or cleanup call that hits it ends the run the same way, before the PR is marked ready. The credential is paused and the work is queued again (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)). Top up the credit, wait for the reset, route the work to another profile, or give its route row a [fallback](agent-routing.md#fallback-routes). |
 | `ProviderMisconfigured` | The agent CLI refused its own configuration before doing any work (Kiro, for example an unknown agent name) | **No** | Loop aborts immediately; the run ends with a draft PR as an infrastructure failure. Fix the agent profile's tool settings. |
 | `None` (default) | — | **Yes** | Normal code-fix attempt: `RetryCount` incremented, QG re-run after fix. |
 | `None`, but the answer is empty (exit code 0, no tokens, no output) | — | **No** | The loop asks again in a new session, without running the gates. After 3 empty answers in a row it stops and the run ends with a draft PR as an infrastructure failure. |
+
+With **Fallback routes** on, a run whose route has a fallback on the same job template (Claude Code, or OpenCode with the same Base URL) does not end on `ProviderQuotaExhausted` or `PermanentAuthFailure`: the agent switches to the fallback in the running pod, repeats the refused call once and goes on, and the refused credential is paused. When the fallback refuses too, the run ends as the table says.
 
 The tools recognize a used-up quota or a rejected login from their own error output: Claude Code from its `result` event (`billing_error`, usage limit, `authentication_failed`), OpenCode from its error event, Kiro only from an `error:` line of a call that failed, so tool output that quotes such a message pauses nothing. A Claude Code profile whose credential is missing from the agent Secret records a rejected login before any agent call. A Kiro credential PVC that is signed out (kiro-cli whoami says "not logged in") records a rejected login before any agent call, which pauses the Kiro credential. The provider's line, masked, is shown as the pause detail.
 
@@ -410,7 +412,7 @@ The same sweep deletes triages whose last change is older than `triageRetentionD
 |----------|-------------|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP collector endpoint (e.g., `https://otlp-gateway.grafana.net/otlp`) |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` | OTLP protocol: `grpc` (default) or `http/protobuf` |
-| `OTEL_EXPORTER_OTLP_HEADERS` | Authentication headers for OTLP endpoint (e.g., `Authorization=Basic xxx`) |
+| `OTEL_EXPORTER_OTLP_HEADERS` | Authentication headers for OTLP endpoint (e.g., `Authorization=Basic xxx`). In agent pods only the worker uses it: the processes the worker starts (agent CLIs, the OpenCode server, quality gates, setup commands, git) do not get the `OTEL_*` variables. On OpenCode routes the agent's tools can still read the headers: the log-tail processes that the image's entrypoint starts keep them. |
 | `OTEL_SERVICE_NAME` | Service name for telemetry (set per process — `coding-agent-web`, `coding-agent-api`, `coding-agent-jobcontroller`, `coding-agent-scheduler`, `coding-agent-worker`). For the web service, configure via `otel.webServiceName` in `values.yaml`. For agent pods, `JobSpecBuilder` sets this to `coding-agent-worker` unconditionally. For the Pipeline API, configure via `otel.apiServiceName` (default `coding-agent-api`). The Job Controller and the Scheduler use fixed names set in their deployment templates. |
 | `OTEL_RESOURCE_ATTRIBUTES` | Additional resource attributes (e.g., `deployment.environment=production`) |
 
@@ -431,7 +433,7 @@ The same sweep deletes triages whose last change is older than `triageRetentionD
 | `OPENCODE_BASE_URL` | Override base URL for the OpenCode HTTP API (default: `http://127.0.0.1:4096`) |
 | `OPENCODE_CONFIG_CONTENT` | JSON configuration for OpenCode agents (injected as environment variable, not needed for Kiro agents) |
 | `OPENCODE_SERVER_PASSWORD` | Password for the OpenCode server. The worker generates one at startup when `OPENCODE_START_SERVER` is `true` and none is set |
-| `OPENCODE_START_SERVER` | Set to `true` in the OpenCode image: the worker starts the OpenCode server itself, after removing the agent key from its environment, with the run's project and repository secrets |
+| `OPENCODE_START_SERVER` | Set to `true` in the OpenCode image: the worker starts the OpenCode server itself, after removing the agent key and the OpenTelemetry settings from its environment, with the run's project and repository secrets |
 | `ANTHROPIC_API_KEY` | Anthropic API key for LLM access (required for OpenCode agents using Claude) |
 | `OPENAI_API_KEY` | OpenAI API key for LLM access (optional, for OpenAI-backed agents) |
 | `OPENROUTER_API_KEY` | OpenRouter API key for LLM access (optional, for OpenRouter-backed agents) |
@@ -479,7 +481,7 @@ An excerpt of a template's `configuration` in the [config export](api-reference.
 - Steps execute in order; if any step returns a non-zero exit code, the run aborts with `Failed`
 - Secrets are merged: project-level secrets as base, repo-level secrets overlay (repo wins on key collision)
 - Secret values ≥ 4 characters are automatically masked in all subsequent pipeline output
-- Secret values are masked in tracker comments and issues a run writes, in the pull request body and its agent-written description, in the brain inbox file (together with the MCP servers' credentials), and in run output.
+- Secret values are masked in tracker comments and issues a run writes, in the pull request body and its agent-written description, in the brain inbox file and in run output. In the inbox file, in run output and in the logged error text of a failed MCP call, the MCP servers' credentials are masked too: every header value, and the values of environment variables whose name looks like a secret (`TOKEN`, `PASSWORD`, `API_KEY`, ...).
 - The step runs in the cloned workspace directory
 - The pipeline step `RunningEnvironmentSetup` appears in the UI during execution
 
@@ -609,7 +611,7 @@ SSE transport uses the same `url` and `headers` fields as `http` transport. Use 
 
 ### Project-Level MCP Servers
 
-MCP servers can be configured at the **agent profile level** (global) or at the **project level** (per-project override). Both are managed in the Settings UI.
+MCP servers can be configured at the **agent profile level** (global) or at the **project level** (per-project override). Both are managed in the Settings UI. In the server form, enter one argument per line: each line is passed to the command as one argument, spaces included.
 
 **Merge semantics**: At dispatch time, project-level MCP servers are merged with the resolved agent profile's MCP servers:
 - A project server with the same `Name` (case-insensitive) as a profile server **replaces** it
@@ -618,5 +620,5 @@ MCP servers can be configured at the **agent profile level** (global) or at the 
 
 This allows projects to selectively override or augment the profile's MCP configuration without having to redefine the entire list.
 
-**Chat session isolation**: A chat session runs an agent profile: its job template, its tool settings and its MCP servers, with the model and effort chosen on the Agent Chat page. The model list is `auto`, the models the routes name for that profile (the global rows and the chat project's repository rows) and the tool's stored model list. The efforts are the tool's; for OpenCode they are the variants the model list names for the chosen model, and a launch with a variant the model does not have is refused. When a project is selected, its MCP servers (merged with the profile's), secrets, steering content, and project identity are sent on the first prompt of the chat session. Subsequent prompts do not re-send secrets or steering content. Repository-level steering and repo secrets are not sent to chat sessions.
+**Chat session isolation**: A chat session runs an agent profile: its job template, its tool settings and its MCP servers, with the model and effort chosen on the Agent Chat page. The model list is `auto`, the models the routes name for that profile (fallback routes included while Fallback routes is on; the global rows and the chat project's repository rows) and the stored model list of the profile's credential. The efforts are the tool's; for OpenCode they are the variants the model list names for the chosen model, and a launch with a variant the model does not have is refused. When a project is selected, its MCP servers (merged with the profile's), secrets, steering content, and project identity are sent on the first prompt of the chat session. Subsequent prompts do not re-send secrets or steering content. Repository-level steering and repo secrets are not sent to chat sessions.
 

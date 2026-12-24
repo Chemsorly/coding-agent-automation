@@ -209,12 +209,6 @@ public sealed class RealGitRepositoryProvider : IRepositoryProvider
         }
     }
 
-    public Task<string?> GetPullRequestBodyAsync(int prNumber, CancellationToken ct)
-    {
-        lock (_lock)
-            return Task.FromResult(Find(prNumber)?.Body);
-    }
-
     /// <summary>
     /// Reads the pull request's changed files from the bare repository, as GitHub does: the diff between the
     /// branch and its merge base with the base branch, and the branch's tip as <c>HeadSha</c>.

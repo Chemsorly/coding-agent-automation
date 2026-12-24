@@ -81,8 +81,13 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
         => ListOpenIssuesAsync(page, pageSize, labels: null, ct);
 
     /// <inheritdoc />
-    public async Task<PagedResult<IssueSummary>> ListClosedIssuesAsync(
+    public Task<PagedResult<IssueSummary>> ListClosedIssuesAsync(
         int page, int pageSize, IReadOnlyList<string>? labels, DateTime? since, CancellationToken ct)
+        => ListClosedIssuesAsync(page, pageSize, labels, since, lookUpAuthors: true, ct);
+
+    /// <inheritdoc />
+    public async Task<PagedResult<IssueSummary>> ListClosedIssuesAsync(
+        int page, int pageSize, IReadOnlyList<string>? labels, DateTime? since, bool lookUpAuthors, CancellationToken ct)
     {
         SharedPrOperations.ValidatePaginationArgs(page, pageSize);
 
@@ -92,10 +97,12 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
             State = IssueState.closed,
             PerPage = pageSize,
             Labels = labels is { Count: > 0 } ? string.Join(",", labels) : null,
-            UpdatedAfter = since?.ToUniversalTime()
+            UpdatedAfter = since?.ToUniversalTime(),
+            OrderBy = "updated_at",
+            Sort = "desc"
         };
 
-        return await EnumerateIssuesAsync(client, query, page, pageSize, ct);
+        return await EnumerateIssuesAsync(client, query, page, pageSize, ct, lookUpAuthors);
     }
 
     /// <inheritdoc />
@@ -160,11 +167,18 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// Edits only a note of this issue that the token's own user wrote: the note is read through the issue first, so
+    /// a note of another issue is not found, and a note of another author is refused. A maintainer's note keeps its
+    /// author when edited, so editing it would make the new text read as that person's.
+    /// </remarks>
     public async Task UpdateCommentAsync(IssueIdentifier issueIdentifier, long commentId, string body, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(issueIdentifier.Value);
         ArgumentNullException.ThrowIfNull(body);
         var iid = ParseIdentifier(issueIdentifier);
+
+        await EnsureOwnNoteOnIssueAsync(iid, commentId, issueIdentifier, ct);
 
         try
         {
@@ -184,6 +198,43 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
                 : $"Issue with identifier '{issueIdentifier}' was not found in project {ProjectId}.";
             Log.Error(ex, "Failed to update comment on issue '{Identifier}' in project {ProjectId}: {Message}", issueIdentifier, ProjectId, message);
             throw new InvalidOperationException(message, ex);
+        }
+    }
+
+    /// <summary>
+    /// Throws unless note <paramref name="noteId"/> belongs to issue <paramref name="iid"/> and was written by the
+    /// token's own user.
+    /// </summary>
+    private async Task EnsureOwnNoteOnIssueAsync(long iid, long noteId, IssueIdentifier issueIdentifier, CancellationToken ct)
+    {
+        ProjectIssueNote? note;
+        try
+        {
+            // GET /projects/:id/issues/:iid/notes/:note_id: a note of another issue answers 404.
+            note = await ExecuteWithResilienceAsync(
+                client =>
+                {
+                    var noteClient = client.GetProjectIssueNoteClient(ProjectId);
+                    return Task.Run(() => noteClient.Get(iid, noteId), ct);
+                },
+                "GetComment", ct);
+        }
+        catch (GitLabException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            throw new InvalidOperationException(
+                $"Comment '{noteId}' was not found on issue '{issueIdentifier}' in project {ProjectId}.", ex);
+        }
+
+        if (note is null)
+            throw new InvalidOperationException($"Comment '{noteId}' was not found on issue '{issueIdentifier}' in project {ProjectId}.");
+
+        var ownUser = await ExecuteWithResilienceAsync(client => client.Users.GetCurrentUserAsync(ct), "GetCurrentUser", ct);
+        if (note.Author is null || note.Author.Id != ownUser.Id)
+        {
+            Log.Warning("Refused to update comment {CommentId} on issue '{Identifier}' in project {ProjectId}: another account wrote it",
+                noteId, issueIdentifier, ProjectId);
+            throw new InvalidOperationException(
+                $"Comment '{noteId}' on issue '{issueIdentifier}' was not written by this pipeline's account; only its own comments may be updated.");
         }
     }
 
@@ -333,6 +384,23 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
     }
 
     /// <inheritdoc />
+    public async Task<bool> OwnsIssueUrlAsync(string issueUrl, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(issueUrl);
+
+        // A URL on another host is never this tracker's, so no API call is made for it.
+        var instance = ApiUrl.Trim().TrimEnd('/') + "/";
+        if (!issueUrl.StartsWith(instance, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        // The connection holds only the numeric project ID; ValidateAsync loads and keeps the namespace path.
+        if (PathWithNamespace is null)
+            await ValidateAsync(ct);
+
+        return issueUrl.StartsWith($"{instance}{PathWithNamespace}/-/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <inheritdoc />
     public async Task<IReadOnlyList<string>> ListRepositoryLabelsAsync(CancellationToken ct)
     {
         var projectLabels = await ExecuteWithResilienceAsync(
@@ -388,7 +456,7 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
     /// to determine HasMore without relying on page metadata (which NGitLab doesn't expose).
     /// </summary>
     private async Task<PagedResult<IssueSummary>> EnumerateIssuesAsync(
-        IGitLabClient client, IssueQuery query, int page, int pageSize, CancellationToken ct)
+        IGitLabClient client, IssueQuery query, int page, int pageSize, CancellationToken ct, bool lookUpAuthors = true)
     {
         var allItems = new List<Issue>();
         var skipCount = (page - 1) * pageSize;
@@ -407,7 +475,7 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
         }
 
         var hasMore = allItems.Count > pageSize;
-        var verifier = new AuthorVerifier(this);
+        var verifier = new AuthorVerifier(this, lookUpAuthors);
         var items = new List<IssueSummary>();
         foreach (var issue in allItems.Take(pageSize))
             items.Add(MapToIssueSummary(issue, await verifier.VerifyAsync(issue.Author?.Id, ct)));
@@ -474,6 +542,8 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
             Labels = issue.Labels?.ToList().AsReadOnly()
                 ?? (IReadOnlyList<string>)Array.Empty<string>(),
             CreatedAt = issue.CreatedAt.ToUniversalTime(),
+            // NGitLab's ClosedAt is not nullable: an answer without the field reads as the default. It has no close reason.
+            ClosedAt = issue.ClosedAt == default ? null : issue.ClosedAt.ToUniversalTime(),
             Url = issue.WebUrl,
             IsAuthorVerified = isAuthorVerified
         };

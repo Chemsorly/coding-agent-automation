@@ -742,6 +742,7 @@ public class GitLabRepositoryProviderMergeRequestTests
         item.Description.Should().Be("My Description");
         item.BranchName.Should().Be("src-branch");
         item.TargetBranch.Should().Be("main");
+        item.IsFromFork.Should().BeFalse("the merge request's source branch is in the project itself");
     }
 
     [Fact]

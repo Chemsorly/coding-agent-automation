@@ -17,6 +17,9 @@ namespace CodingAgent.Web.UnitTests.Services;
 public class IssueDrawerServiceTests
 {
     private static readonly string[] BugAndDocsLabels = ["bug", "docs"];
+    private static readonly string[] BugLabel = ["bug"];
+    private static readonly string[] SecondTemplateIssues = ["1", "9"];
+    private static readonly PipelineJobTemplate[] TwoTemplates = [MakeTemplate("t-1"), MakeTemplate("t-2")];
 
     private readonly Mock<IUiBrowseClient> _mockBrowse;
     private readonly Mock<IUiDispatchClient> _mockDispatch;
@@ -332,6 +335,79 @@ public class IssueDrawerServiceTests
         Assert.Equal(WorkItemStatus.Running, _service.GetIssueWorkItemStatus("42", "ip-1"));
     }
 
+    // ── Template change ──
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task IssueDrawer_ShownForAnotherTemplate_HasNothingOfTheFirstOne(bool bySwitchingTab)
+    {
+        SetupTemplateIssues("t-1", "1", "7");
+        SetupBlockedIssue("t-1", "1");
+        SetupTemplateIssues("t-2", "1", "9"); // Issue 1 exists in both templates.
+        await OpenWithLabelAndHideAsync();
+        Assert.False(_service.DrawerReadiness["1"].IsReady);
+
+        var error = bySwitchingTab
+            ? await _service.SwitchToIssueDrawerAsync("t-2", TwoTemplates)
+            : await _service.OpenIssueDrawerAsync("t-2", TwoTemplates);
+
+        Assert.Null(error);
+        Assert.True(_service.DrawerState.IsOpen);
+        Assert.Equal("t-2", _service.DrawerState.Template?.Id);
+        Assert.Equal(SecondTemplateIssues, _service.DrawerState.Items.Select(i => i.Identifier));
+        Assert.Empty(_service.DrawerReadiness);
+        Assert.Empty(_service.DrawerState.SelectedLabels);
+        _mockBrowse.Verify(b => b.GetIssuesAsync("t-2", It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()), Times.Once);
+        _mockBrowse.Verify(b => b.GetIssuesAsync("t-2", 1, null, It.IsAny<CancellationToken>()), Times.Once);
+        _mockBrowse.Verify(b => b.GetIssueReadinessAsync("t-2", 1, null, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task SwitchToIssueDrawerAsync_ForTheSameTemplate_ReusesTheIssuesLabelAndDependencyResults()
+    {
+        SetupTemplateIssues("t-1", "1");
+        SetupBlockedIssue("t-1", "1");
+        await OpenWithLabelAndHideAsync();
+
+        var error = await _service.SwitchToIssueDrawerAsync("t-1", TwoTemplates);
+
+        Assert.Null(error);
+        Assert.True(_service.DrawerState.IsOpen);
+        Assert.Single(_service.DrawerState.Items);
+        Assert.Equal(BugLabel, _service.DrawerState.SelectedLabels);
+        Assert.False(_service.DrawerReadiness["1"].IsReady);
+        _mockBrowse.Verify(b => b.GetIssuesAsync("t-1", It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task OpenIssueDrawerAsync_ForTheSameTemplate_LoadsAgainWithTheLabelFilter()
+    {
+        SetupTemplateIssues("t-1", "1");
+        await OpenWithLabelAndHideAsync();
+
+        await _service.OpenIssueDrawerAsync("t-1", TwoTemplates);
+
+        _mockBrowse.Verify(b => b.GetIssuesAsync("t-1", 1,
+            It.Is<IReadOnlyList<string>?>(l => l != null && l.SequenceEqual(BugLabel)), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task OpenIssueDrawerAsync_AfterADispatchClosedTheDrawer_DropsTheOtherTemplatesDependencyResults()
+    {
+        SetupTemplateIssues("t-1", "1");
+        SetupBlockedIssue("t-1", "1");
+        SetupTemplateIssues("t-2", "1");
+        _mockDispatch.Setup(d => d.DispatchIssueAsync("t-1", "1", It.IsAny<CancellationToken>())).ReturnsAsync("⏳ Queued #1");
+        await _service.OpenIssueDrawerAsync("t-1", TwoTemplates);
+        var (success, _, _) = await _service.DispatchFromIssueDrawerAsync(MakeIssue("1"));
+        Assert.True(success);
+
+        await _service.OpenIssueDrawerAsync("t-2", TwoTemplates);
+
+        Assert.Empty(_service.DrawerReadiness);
+    }
+
     // ── CancellationToken lifecycle ──
 
     [Fact]
@@ -391,6 +467,32 @@ public class IssueDrawerServiceTests
     }
 
     // ── Helpers ──
+
+    /// <summary>Opens t-1's drawer, selects a label and hides the drawer, as a switch of tabs does.</summary>
+    private async Task OpenWithLabelAndHideAsync()
+    {
+        Assert.Null(await _service.OpenIssueDrawerAsync("t-1", TwoTemplates));
+        _service.DrawerState.ToggleLabel("bug");
+        _service.Hide();
+    }
+
+    /// <summary>Makes the API return issues with these numbers as the first page of one template.</summary>
+    private void SetupTemplateIssues(string templateId, params string[] issueIds) =>
+        _mockBrowse.Setup(b => b.GetIssuesAsync(templateId, 1, It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<IssueSummary>
+            {
+                Items = issueIds.Select(id => MakeIssue(id)).ToList(),
+                HasMore = false,
+                Page = 1,
+                PageSize = 15
+            });
+
+    private void SetupBlockedIssue(string templateId, string issueId) =>
+        _mockBrowse.Setup(b => b.GetIssueReadinessAsync(templateId, 1, It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Dictionary<string, DependencyCheckResult>
+            {
+                [issueId] = new DependencyCheckResult { IsReady = false, BlockedBy = [5], TotalDependencies = 1 }
+            });
 
     /// <summary>Makes the API return <paramref name="items"/> as the template's first issue page.</summary>
     private void SetupIssueProvider(

@@ -282,9 +282,17 @@ public sealed class FeedbackCommentRelayService : BackgroundService
 
             await using var repoProvider = _providerFactory.CreateRepositoryProvider(repoConfig);
 
-            // Idempotency guard: fetch current remote body and check for existing marker.
-            // The relay cannot rely on the in-memory PipelineRun.PullRequestBody (it doesn't exist here).
-            var currentBody = await repoProvider.GetPullRequestBodyAsync(prNumber, ct) ?? "";
+            // The update below replaces the whole description, so it needs the text the pull request has now. A failed
+            // read throws, and a closed pull request answers null: in both cases nothing is written.
+            var pullRequest = await repoProvider.GetOpenPullRequestAsync(prNumber, ct);
+            if (pullRequest is null)
+            {
+                _logger.Information(
+                    "Feedback comment relay: PR #{PrNumber} is not open, no feedback link added for run {RunId}",
+                    prNumber, entry.RunId);
+                return;
+            }
+            var currentBody = pullRequest.Description;
 
             if (currentBody.Contains("## Agent Feedback"))
             {

@@ -800,6 +800,40 @@ public class RouteTableComponentTests : BunitContext
         rows[3].ToRoute().LightEffort.Should().Be("low");
     }
 
+    private static IReadOnlyList<RouteRow> OneRouteWithAFallback() => RouteRow.ForRouting(new AgentRouting
+    {
+        Default = new AgentRoute(Kiro.Id, "auto", "high", Fallback: new AgentRoute(Claude.Id, "auto", "auto")),
+    });
+
+    [Fact]
+    public void LightFields_HaveCaptions()
+    {
+        var cut = RenderTable(OneRouteWithAFallback(), showFallback: true);
+
+        foreach (var (testId, caption) in new[]
+        {
+            ("route-light-model-default", "Light model"),
+            ("route-light-effort-default", "Light effort"),
+            ("route-fallback-light-model-default", "Light model"),
+            ("route-fallback-light-effort-default", "Light effort"),
+        })
+        {
+            var before = cut.Find($"[data-testid='{testId}']").PreviousElementSibling!;
+            before.TextContent.Should().Be(caption, "it names {0}", testId);
+            before.ClassList.Should().Contain("route-light-label", "the style of the caption of {0} hangs on it", testId);
+        }
+    }
+
+    [Fact]
+    public void WithoutLightModels_ThereAreNoCaptions()
+    {
+        var cut = RenderTable(OneRouteWithAFallback(), showLight: false, showFallback: true);
+
+        cut.FindAll("[data-testid='route-model-default']").Should().ContainSingle("the route row has to render for the check below to mean anything");
+        cut.FindAll("[data-testid='route-fallback-model-default']").Should().ContainSingle("the fallback row has to render for the check below to mean anything");
+        cut.FindAll(".route-light-label").Should().BeEmpty();
+    }
+
     [Fact]
     public void AProfileChangeWhileLightIsHidden_KeepsTheLightFields_Spec061Req1_2()
     {

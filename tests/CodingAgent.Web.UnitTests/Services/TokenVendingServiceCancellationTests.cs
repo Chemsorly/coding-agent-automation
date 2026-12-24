@@ -94,7 +94,7 @@ public class TokenVendingServiceCancellationTests
         var configs = new List<ProviderConfig> { criticalConfig }.AsReadOnly();
 
         // ACT — config.Id == repoConfigId → critical-provider branch
-        var act = () => service.PrepareAgentConfigsAsync(configs, "repo-critical", CancellationToken.None);
+        var act = () => service.PrepareAgentConfigsAsync(configs, "repo-critical", RepositoryTokenScope.Push, CancellationToken.None);
 
         // ASSERT — must surface as OperationCanceledException, NOT InvalidOperationException
         await act.Should().ThrowAsync<OperationCanceledException>(
@@ -112,7 +112,7 @@ public class TokenVendingServiceCancellationTests
         var criticalConfig = MakeGitHubConfig("repo-critical");
         var configs = new List<ProviderConfig> { criticalConfig }.AsReadOnly();
 
-        var act = () => service.PrepareAgentConfigsAsync(configs, "repo-critical", CancellationToken.None);
+        var act = () => service.PrepareAgentConfigsAsync(configs, "repo-critical", RepositoryTokenScope.Push, CancellationToken.None);
 
         // InvalidOperationException must NOT be thrown
         await act.Should().NotThrowAsync<InvalidOperationException>(
@@ -134,7 +134,7 @@ public class TokenVendingServiceCancellationTests
         var nonCriticalConfig = MakeGitHubConfig("repo-brain");
         var configs = new List<ProviderConfig> { nonCriticalConfig }.AsReadOnly();
 
-        var act = () => service.PrepareAgentConfigsAsync(configs, "repo-work", CancellationToken.None);
+        var act = () => service.PrepareAgentConfigsAsync(configs, "repo-work", RepositoryTokenScope.Push, CancellationToken.None);
 
         // ASSERT — OCE propagates (not swallowed, not wrapped)
         await act.Should().ThrowAsync<OperationCanceledException>(
@@ -167,7 +167,7 @@ public class TokenVendingServiceCancellationTests
         var configs = new List<ProviderConfig> { passthroughConfig, nonCriticalGitHub }.AsReadOnly();
 
         // ACT — non-critical GitHub config will cancel; method must throw, not return [passthroughConfig]
-        var act = () => service.PrepareAgentConfigsAsync(configs, "repo-work", CancellationToken.None);
+        var act = () => service.PrepareAgentConfigsAsync(configs, "repo-work", RepositoryTokenScope.Push, CancellationToken.None);
 
         await act.Should().ThrowAsync<OperationCanceledException>(
             "the method must throw OCE rather than return a partial list when cancellation occurs mid-loop");

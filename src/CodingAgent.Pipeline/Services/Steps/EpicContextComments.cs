@@ -6,8 +6,9 @@ namespace CodingAgent.Pipeline.Services.Steps;
 
 /// <summary>
 /// Writes the comments of an epic into its context file, for both decomposition steps. Comments by verified authors
-/// go under "## Comments" as they are. Comments by unverified authors go under "## Unverified input", normalized,
-/// after the verified ones. The steps differ only in the heading of a comment and in the rule above "## Comments".
+/// go under "## Comments" as they are. Comments by unverified authors go under "## Unverified input", normalized
+/// and quoted, after the verified ones. The steps differ only in the heading of a comment and in the rule above
+/// "## Comments".
 /// </summary>
 internal static class EpicContextComments
 {
@@ -39,8 +40,8 @@ internal static class EpicContextComments
 
         if (unverified.Count > 0)
         {
-            UnverifiedInputText.AppendSectionStart(sb);
-            unverified.ForEach(c => AppendComment(sb, heading(c), AgentTextNormalizer.Normalize(c.Body)));
+            UnverifiedInputText.AppendCommentSectionStart(sb);
+            unverified.ForEach(c => AppendComment(sb, heading(c), UnverifiedInputText.QuoteComment(c.Body)));
         }
 
         return unverified.Count > 0;

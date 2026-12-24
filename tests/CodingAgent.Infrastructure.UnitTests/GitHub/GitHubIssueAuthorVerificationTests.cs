@@ -224,4 +224,38 @@ public class GitHubIssueAuthorVerificationTests : WireMockTestBase
 
         page.Items.Select(i => (i.Identifier, i.IsAuthorVerified)).Should().Equal(("1", true), ("2", false));
     }
+
+    [Fact]
+    public async Task ListClosedIssuesAsync_WithoutAuthorLookups_MakesOneRequestAndTakesTheFlagFromTheListing()
+    {
+        StubGet(IssuesPath, new[]
+        {
+            IssueJson(1, "alice", "MEMBER"),
+            IssueJson(2, "mallory", "NONE"),
+            IssueJson(3, "pipeline-app[bot]", "NONE", type: "Bot"),
+            IssueJson(4, "carol", "CONTRIBUTOR")
+        });
+        StubPermission("mallory", "read");
+        StubPermission("carol", "write");
+
+        await using var provider = CreateProvider();
+        var page = await provider.ListClosedIssuesAsync(1, 10, null, null, lookUpAuthors: false, CancellationToken.None);
+
+        page.Items.Select(i => (i.Identifier, i.IsAuthorVerified)).Should().Equal(
+            ("1", true), ("2", false), ("3", true), ("4", false));
+        Server.LogEntries.Should().HaveCount(1, "an unknown author must not cost a request");
+    }
+
+    [Fact]
+    public async Task ListClosedIssuesAsync_LooksUpUnknownAuthorsByDefault()
+    {
+        // The refactoring scan recognises its own closed issues by this flag, and its account can be a private member
+        StubGet(IssuesPath, new[] { IssueJson(4, "carol", "CONTRIBUTOR") });
+        StubPermission("carol", "write");
+
+        await using var provider = CreateProvider();
+        var page = await provider.ListClosedIssuesAsync(1, 10, null, null, CancellationToken.None);
+
+        page.Items.Should().ContainSingle().Which.IsAuthorVerified.Should().BeTrue();
+    }
 }

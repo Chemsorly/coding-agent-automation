@@ -22,8 +22,9 @@ internal interface IChatSessionWatcher
     /// <param name="jobName">K8s job name to monitor.</param>
     /// <param name="entry">The watcher entry for this session.</param>
     /// <param name="terminateCallback">
-    /// Callback to invoke when the idle-kill path decides to terminate the session.
-    /// Corresponds to <see cref="ChatJobDispatcher.TerminateChatSessionAsync"/>.
+    /// Callback to invoke when the idle-kill path decides to terminate the session. It runs inside the
+    /// watcher task, so it must not wait for that task. It gets <paramref name="ct"/>, so that cancelling the
+    /// watcher ends it.
     /// </param>
     /// <param name="cleanupCallback">
     /// Callback to invoke when the session is ready to be cleaned up.
@@ -78,8 +79,7 @@ internal sealed class ChatSessionWatcher : IChatSessionWatcher
         var selectorEncoded = AgentJobSnapshot.SelectorLabelValue(entry.NormalizedSelector);
         var idleTimeout = TimeSpan.FromSeconds(_options.ChatIdleTimeoutSeconds);
         // Compute once — constant for the watcher's lifetime.
-        // Wake up no later than idleTimeout/3 so we react promptly to window-close.
-        var pollInterval = TimeSpan.FromSeconds(Math.Min(10, Math.Max(1, _options.ChatIdleTimeoutSeconds / 3)));
+        var pollInterval = PollIntervalFor(_options);
         var idleKill = new IdleKillContext(
             jobName, entry, selectorEncoded, idleTimeout, pollInterval, terminateCallback, cleanupCallback);
 
@@ -99,11 +99,12 @@ internal sealed class ChatSessionWatcher : IChatSessionWatcher
                 if (killResult == IdleKillResult.KillTriggered) return;
                 if (killResult == IdleKillResult.GuardFired) continue;
 
-                var (job, readError) = await TryReadJobAsync(jobName).ConfigureAwait(false);
-                // NOTE [WARNING]: TryReadJobAsync forwards CancellationToken.None to ReadJobAsync.
+                var (job, readError) = await TryReadJobAsync(
+                    _jobClient, jobName, _options.Namespace, _logger, CancellationToken.None).ConfigureAwait(false);
+                // NOTE [WARNING]: this poll passes CancellationToken.None to ReadJobAsync.
                 // If ct is cancelled while ReadJobAsync is in-flight (e.g. host shutdown with a slow K8s API),
                 // the read will not be interrupted — the watcher cannot observe cancellation until the next
-                // Task.Delay. Fix: forward ct into TryReadJobAsync (pre-existing design gap).
+                // Task.Delay. Fix: pass ct to TryReadJobAsync (pre-existing design gap).
                 // See review finding: DotNetSpecialist WARNING @ ChatSessionWatcher.cs:113.
 
                 if (!readError && (job is null || ChatJobDispatcher.IsTerminal(job)))
@@ -202,38 +203,52 @@ internal sealed class ChatSessionWatcher : IChatSessionWatcher
         _logger.Warning(
             "ChatSessionWatcher: chat pod {JobName} idle for {IdleSeconds:F0}s (threshold={Threshold}s) — terminating",
             jobName, idleSince.TotalSeconds, _options.ChatIdleTimeoutSeconds);
-        // NOTE [WARNING]: terminateCallback in production wiring is TerminateChatSessionAsync, which
-        // awaits entry.WatcherTask.WaitAsync(gracePeriod). This method runs *inside* entry.WatcherTask,
-        // so the watcher task awaits itself and can never complete cleanly — every idle-kill goes down
-        // the force-delete path after ChatTerminationGracePeriodSeconds. Behavior is pre-existing
-        // (identical to the original inline WatchJobUntilTerminalAsync). To fix, the idle-kill path
-        // should invoke K8s delete + CleanupSession directly instead of routing through terminate.
-        // See review finding: Correctness WARNING @ ChatSessionWatcher.cs:194.
-        await terminateCallback(entry.AgentId, CancellationToken.None).ConfigureAwait(false);
+        await terminateCallback(entry.AgentId, ct).ConfigureAwait(false);
         // CleanupSession is gated by Interlocked.CompareExchange(ref entry.Cleaned, 1, 0),
-        // so if force-delete already ran it, this is a safe no-op.
+        // so if the callback already cleaned the session up, this is a safe no-op.
         cleanupCallback(entry.AgentId, entry, selectorEncoded, ShutdownReason);
         return IdleKillResult.KillTriggered;
     }
 
-    private async Task<(V1Job? job, bool readError)> TryReadJobAsync(string jobName)
+    /// <summary>
+    /// How often a session's watcher looks at its session and Job. No later than a third of the idle timeout,
+    /// so that it reacts promptly to a closed window.
+    /// </summary>
+    internal static TimeSpan PollIntervalFor(DispatchServiceOptions options)
     {
+        ArgumentNullException.ThrowIfNull(options);
+        return TimeSpan.FromSeconds(Math.Min(10, Math.Max(1, options.ChatIdleTimeoutSeconds / 3)));
+    }
+
+    /// <summary>
+    /// One poll of a chat Job. A Job that no longer exists is returned as <c>null</c> without an error; any other
+    /// failure is a read error, which says nothing about the Job. Only the cancellation of <paramref name="ct"/>
+    /// propagates.
+    /// </summary>
+    internal static async Task<(V1Job? job, bool readError)> TryReadJobAsync(
+        IKubernetesJobClient jobClient, string jobName, string ns, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(jobClient);
+        ArgumentNullException.ThrowIfNull(jobName);
+        ArgumentNullException.ThrowIfNull(ns);
+        ArgumentNullException.ThrowIfNull(logger);
+
         try
         {
-            var job = await _jobClient.ReadJobAsync(jobName, _options.Namespace, CancellationToken.None)
-                .ConfigureAwait(false);
+            var job = await jobClient.ReadJobAsync(jobName, ns, ct).ConfigureAwait(false);
             return (job, false);
         }
         catch (Exception ex) when (KubernetesJobDeleteHelper.IsNotFound(ex))
         {
-            _logger.Information(ex,
+            logger.Information(ex,
                 "ChatSessionWatcher: job {JobName} no longer exists in K8s — treating as terminal",
                 jobName);
             return (null, false);
         }
-        catch (Exception ex)
+        // An HTTP timeout is an OperationCanceledException too, so only ct tells a cancellation apart.
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.Warning(ex,
+            logger.Warning(ex,
                 "ChatSessionWatcher: transient ReadJobAsync failure for {JobName} (will retry): {ErrorMessage}",
                 jobName, ex.Message);
             return (null, true);

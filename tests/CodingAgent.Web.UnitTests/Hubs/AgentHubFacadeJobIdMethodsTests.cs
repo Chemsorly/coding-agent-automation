@@ -356,6 +356,46 @@ public sealed class AgentHubFacadeJobIdMethodsTests : IDisposable
         await act.Should().ThrowAsync<InvalidOperationException>();
     }
 
+    // ── GetWorkItemStatusAsync ────────────────────────────────────────────
+
+    private static AgentHubFacade FacadeWithStatusReader(IWorkItemFallbackTransitionService? statusReader)
+    {
+        var mockLogger = new Mock<ILogger>();
+        return new AgentHubFacade(new AgentHubFacadeDependencies(
+            new AgentRegistryService(mockLogger.Object), new OrchestratorRunService(mockLogger.Object),
+            Mock.Of<IPipelineRunHistoryService>(), Mock.Of<IConfigurationStore>(),
+            Mock.Of<IProviderFactory>(), NullLogger<AgentHubFacadeDependencies>.Instance,
+            WorkItemFallbackTransition: statusReader));
+    }
+
+    [Fact]
+    public async Task GetWorkItemStatusAsync_ReadsTheStatus_AndReturnsNullWithoutAStoreOrForAnotherId()
+    {
+        var id = Guid.NewGuid();
+        var reader = new Mock<IWorkItemFallbackTransitionService>();
+        reader.Setup(r => r.GetCurrentStatusAsync(id, It.IsAny<CancellationToken>())).ReturnsAsync(WorkItemStatus.Cancelled);
+
+        (await FacadeWithStatusReader(reader.Object).GetWorkItemStatusAsync(id.ToString(), CancellationToken.None))
+            .Should().Be(WorkItemStatus.Cancelled);
+        (await FacadeWithStatusReader(reader.Object).GetWorkItemStatusAsync("not-a-guid", CancellationToken.None))
+            .Should().BeNull();
+        (await FacadeWithStatusReader(null).GetWorkItemStatusAsync(id.ToString(), CancellationToken.None))
+            .Should().BeNull();
+    }
+
+    [Fact]
+    public async Task GetWorkItemStatusAsync_StoreFails_Throws()
+    {
+        // A failed read must not look like "no such work item" to orphan recovery.
+        var reader = new Mock<IWorkItemFallbackTransitionService>();
+        reader.Setup(r => r.GetCurrentStatusAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("connection refused"));
+
+        var act = () => FacadeWithStatusReader(reader.Object).GetWorkItemStatusAsync(Guid.NewGuid().ToString(), CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+    }
+
     // ── TouchLastProgressAsync ────────────────────────────────────────────
 
     [Fact]

@@ -125,7 +125,7 @@ See [Epic Decomposition — Epic Scope](epic-decomposition.md#epic-scope-repo-ep
 1. **User** adds `agent:triage` to an issue describing a problem (what happened, what was expected)
 2. **Pipeline** picks it up in closed-loop mode when a template polling that tracker has `TriageEnabled`, or when the tracker is the project's epic tracker and a template of the project has `TriageEnabled`
 3. **Pipeline** swaps the label to `agent:in-progress`
-4. **Pipeline** investigates with every repository of the project, its MCP servers, the open issues and earlier triages, reviews the analysis adversarially, and posts (or updates) one RCA comment on the issue
+4. **Pipeline** investigates with every repository of the project, its MCP servers, the open and recently closed issues and earlier triages, reviews the analysis adversarially, and posts (or updates) one RCA comment on the issue
 5. **Pipeline** swaps the label to `agent:triage-review`, whatever the verdict
 6. **User** reviews the RCA and the issue drafts on the app's Triage page, edits drafts, and creates the ones they want — or dismisses the triage, or asks for another attempt
 7. **App** creates the issues, posts a summary comment and swaps the label to `agent:done` (dismissed: a short comment and `agent:wont-do`)
@@ -140,19 +140,19 @@ If that lookup fails, reading the comments fails. A provider outage does not mak
 
 Pipeline markers, such as the analysis header, the gate markers, the decomposition plan and triage markers, the issue feedback marker and the PR review marker, count only on text by a verified author. Comments from an API that predates this check count as before.
 
-An issue's author is verified by the same rule. An operator's own triage counts as verified.
+An issue's author is verified by the same rule. An operator's own triage counts as verified. The closed issues that a triage gets for context take no call per author: only the association, a bot account or (on GitLab) the token's own user counts there, and every other author is unverified.
 
 ## Text From Outside the Repository
 
 On a public repository anyone can write an issue or a comment. Text by an author who is not [verified](#verified-authors) stays in, and is marked:
 
 - **The run's own issue is the task.** The label that started the run accepts the problem and the requested change, and nothing more. The issue's description stays at `## Description` in `.agent/issue-context.md`, under a notice that the author has no other authority. Acceptance criteria and requirements from that body are labelled "from the same author: for the code change only".
-- **Comments go under `## Unverified input`**, as information rather than instructions. They have their own limit, so they do not push out comments by verified authors.
+- **Comments go under `## Unverified input`**, as information rather than instructions. Every line of them is quoted with `> `, so that no line can pass for a heading or for another comment. They have their own limit, so they do not push out comments by verified authors.
 - **An outside author is not a reason to refuse.** The analysis still judges the request on its merits.
 - **Hidden text is removed from unverified text:** HTML comments, Markdown reference definitions, Unicode format characters, the Tags block and variation selectors. This is not a guarantee that a reader sees what an agent sees: link titles, image alt text, fence info strings and closed `<details>` blocks remain. Images inside hidden comments are still downloaded.
-- **Open issues and linked issues** that a run reads for context go under `## Unverified input` too, in full.
+- **Open, recently closed and linked issues** that a run reads for context go under `## Unverified input` too, in full.
 - **A pull request or linked issue as the subject of a review** keeps the same notice as a run's own issue. Reviewers judge the code diff.
-- **Titles** are normalized for prompts. Branch names, PR titles and commit messages keep the raw title.
+- **Titles** are plain text, so a person sees any comment marker or reference definition in them, and prompts keep it. Only the invisible characters are removed, and line breaks become spaces. Branch names, PR titles and commit messages keep the raw title.
 - **Pull request comments by unverified authors** do not start a rework and are not review feedback. They stay readable in `.agent/pr-conversation-context.md`, labelled `[UNVERIFIED]`, and they are not recorded as brain evidence.
 - **Issue comments copied to the PR body** are marked there, with hidden text removed and line breaks turned into spaces, and their mentions do not notify anyone.
 
@@ -160,7 +160,7 @@ Marking reduces the odds that outside text steers a run. It does not prevent it.
 
 ## Issue Dependencies
 
-An `agent:next` issue whose body says `Blocked by`, `Depends on`, `Requires` or `After`, followed by `#N` or a full issue URL on `https://github.com` or `https://gitlab.com`, waits until every referenced issue is closed. Such text inside a fenced code block, inline code or a block quote does not count. The check runs again on every poll cycle, and the label does not change while the issue waits. `#N` means an issue in the same tracker; a recognized URL is checked in the configured tracker it belongs to, and a recognized URL that matches no configured tracker keeps the issue waiting. A `https://gitlab.com` issue URL never matches a tracker, because a GitLab tracker is set up with its numeric Project ID, so it keeps the issue waiting; GitLab's `/-/work_items/` URLs are not recognized. URLs on other hosts (GitHub Enterprise, self-hosted GitLab) are not recognized and do not block dispatch.
+An `agent:next` issue whose body says `Blocked by`, `Depends on`, `Requires` or `After`, followed by `#N` or a full issue URL on `https://github.com` or `https://gitlab.com`, waits until every referenced issue is closed. Such text inside a fenced code block, inline code or a block quote does not count. The check runs again on every poll cycle, and the label does not change while the issue waits. `#N` means an issue in the same tracker; a recognized URL is checked in the configured tracker it belongs to. An issue in a public repository needs no connection: it is read without credentials, and each answer is kept for 15 minutes. A private repository needs a connection under Settings → Connections; without one the issue keeps waiting. URLs on other hosts (GitHub Enterprise, self-hosted GitLab) are not recognized and do not block dispatch.
 
 ## Closed-Loop Mode
 

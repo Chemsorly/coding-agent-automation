@@ -86,12 +86,14 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
 
         // Shared dispatch preparation: issue context, config, token vending, staleness. The route, the stack labels'
         // quality gates and reviewers, and the agent config are resolved by the API: the route when it creates the
-        // work item, the rest when an agent claims it (spec 053 DD1, DD7).
+        // work item, the rest when an agent claims it (spec 053 DD1, DD7). The tokens vended here never reach the
+        // agent (the work item's payload is identity only); they get the run type's scope all the same.
         var preparation = await _infra.PrepareDispatchCoreAsync(
             new DispatchCoreRequest(
                 StackLabels: null, issueIdentifier, issueProviderId,
                 repoProviderId, AgentConfig: null, brainProviderId, pipelineProviderId,
-                project, _logger, PullRequest: request.PullRequest),
+                project, _logger, RepositoryTokenScopes.ForRun(request.RunType, consolidationType: null),
+                PullRequest: request.PullRequest),
             ct);
         if (preparation is null)
             return null;
@@ -289,7 +291,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
     /// <summary>
     /// Parses closing-keyword and GitHub issue URL references from the PR title and description,
     /// fetches each referenced issue from the issue provider, and returns them as
-    /// <see cref="LinkedIssueContext"/> records for inclusion in the dispatch payload.
+    /// <see cref="LinkedIssueContext"/> records for inclusion in the dispatch payload, the closing references first.
     /// <para>
     /// Uses <see cref="IssueReferenceParser.ParseAllClosingKeywords"/> which covers both GitLab base
     /// forms (<c>Closes/Fixes/Resolves #N</c>) and all GitHub verb forms
@@ -298,6 +300,12 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
     /// recognizes full GitHub issue URLs (<c>https://github.com/owner/repo/issues/N</c>).
     /// Does NOT use <see cref="IssueReferenceParser.ParseIssueReferences"/>
     /// to avoid over-matching standalone <c>#N</c> patterns in inline code and markdown links.
+    /// </para>
+    /// <para>
+    /// A closing keyword can also name the issue's repository (<c>owner/repo#N</c> or an issue URL), as the
+    /// pipeline writes it when the tracker is not the code repository
+    /// (<see cref="IssueReferenceParser.ParseQualifiedClosingReferences"/>). Such a reference links the tracker's
+    /// issue only when it points to that issue's URL.
     /// </para>
     /// <para>
     /// Non-fatal: individual <see cref="IIssueProvider.GetIssueAsync"/> failures are caught and
@@ -323,25 +331,33 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
         IssueReferenceParser.ParseIssueUrls(reviewRequest.PrTitle, urlIssueNumbers);
         IssueReferenceParser.ParseIssueUrls(reviewRequest.PrDescription, urlIssueNumbers);
 
-        // Combine both sources for the cap check and fetch loop.
-        // Keyword source wins: numbers already found via keyword are NOT overwritten by URL source.
-        var allIssueNumbers = new HashSet<string>(keywordIssueNumbers, StringComparer.Ordinal);
-        allIssueNumbers.UnionWith(urlIssueNumbers);
+        // Which repository the tracker is shows only on a loaded issue, so these are compared after the fetch.
+        var qualifiedReferences = IssueReferenceParser.ParseQualifiedClosingReferences(reviewRequest.PrTitle)
+            .Concat(IssueReferenceParser.ParseQualifiedClosingReferences(reviewRequest.PrDescription))
+            .ToLookup(reference => reference.Number, StringComparer.Ordinal);
+
+        // Combine the sources for the cap check and fetch loop, closing references first: the caps drop from the end.
+        var allIssueNumbers = keywordIssueNumbers
+            .Concat(qualifiedReferences.Select(group => group.Key))
+            .Concat(urlIssueNumbers)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
 
         if (allIssueNumbers.Count == 0)
             return Array.Empty<LinkedIssueContext>();
 
-        // Cap to prevent latency spikes from adversarial PR descriptions.
+        // Caps to prevent latency spikes from adversarial PR descriptions. A number can link nothing (a reference to
+        // another repository, a failed lookup), so linked issues and lookups are bounded separately.
         // Note: HashSet iteration order is not deterministic across CLR versions — when
-        // allIssueNumbers.Count > MaxLinkedIssues, different issues may be fetched on different runs.
-        // Consider sorting allIssueNumbers before Take(MaxLinkedIssues) to make truncation deterministic,
-        // and log which issue numbers were dropped.
+        // allIssueNumbers.Count > MaxLinkedIssues, different issues of one source may be fetched on different runs.
+        // Consider sorting each source to make truncation deterministic, and log which issue numbers were dropped.
         const int MaxLinkedIssues = 5;
+        const int MaxLinkedIssueLookups = 15;
         if (allIssueNumbers.Count > MaxLinkedIssues)
         {
             _logger.Warning(
-                "FetchLinkedIssueContextsAsync: PR has {Count} closing-keyword/URL references, capping to {Max}",
-                allIssueNumbers.Count, MaxLinkedIssues);
+                "FetchLinkedIssueContextsAsync: PR has {Count} closing-keyword/URL references, linking at most {Max} issues from at most {MaxLookups} lookups",
+                allIssueNumbers.Count, MaxLinkedIssues, MaxLinkedIssueLookups);
         }
 
         // Note: reviewRequest.IssueProviderId.Value is accessed unconditionally here.
@@ -366,11 +382,15 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
         // DispatchInfrastructure.BuildIssueContextAsync pattern.
         await using var issueProvider = _infra.ProviderFactory.CreateIssueProvider(issueConfig);
 
-        foreach (var issueNumber in allIssueNumbers.Take(MaxLinkedIssues))
+        foreach (var issueNumber in allIssueNumbers.Take(MaxLinkedIssueLookups))
         {
-            var linked = await TryFetchLinkedIssueAsync(issueProvider, issueNumber, ct);
-            if (linked is not null)
-                results.Add(linked);
+            if (results.Count == MaxLinkedIssues)
+                break;
+
+            var issue = await TryFetchLinkedIssueAsync(issueProvider, issueNumber, ct);
+            if (issue is not null
+                && IsLinked(issue, issueNumber, qualifiedReferences[issueNumber], keywordIssueNumbers, urlIssueNumbers))
+                results.Add(ToLinkedIssueContext(issue));
         }
 
         // Emit resolved counter per source — only when at least one issue was successfully fetched
@@ -396,19 +416,39 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
             PipelineTelemetry.DispatchLinkedIssuesResolved.Add(urlResolved,
                 new TagList { new KeyValuePair<string, object?>("source", PipelineTelemetry.LinkedIssueSource.IssueUrl) });
 
-        return results;
+        // The agent takes the first issue as the review's primary one, so a mere mention must not precede a closing
+        // reference. The sort is stable.
+        return results.OrderBy(r => keywordIssueNumbers.Contains(r.Identifier) ? 0 : 1).ToList();
+    }
+
+    /// <summary>
+    /// Whether the loaded issue is linked. A qualified reference that points to it counts as a closing keyword,
+    /// and its number is added to <paramref name="keywordIssueNumbers"/>. A qualified reference to another
+    /// repository links nothing by itself.
+    /// </summary>
+    private static bool IsLinked(
+        IssueDetail issue,
+        string issueNumber,
+        IEnumerable<QualifiedIssueReference> qualifiedReferences,
+        HashSet<string> keywordIssueNumbers,
+        HashSet<string> urlIssueNumbers)
+    {
+        if (qualifiedReferences.Any(reference => reference.PointsTo(issue.Url)))
+            keywordIssueNumbers.Add(issueNumber);
+
+        return keywordIssueNumbers.Contains(issueNumber) || urlIssueNumbers.Contains(issueNumber);
     }
 
     /// <summary>
     /// Fetches one linked issue. Returns null when the fetch fails: the failure is logged and counted, and
     /// dispatch goes on (a 404 or a rate limit on one linked issue must not abort dispatch).
     /// </summary>
-    private async Task<LinkedIssueContext?> TryFetchLinkedIssueAsync(
+    private async Task<IssueDetail?> TryFetchLinkedIssueAsync(
         IIssueProvider issueProvider, string issueNumber, CancellationToken ct)
     {
         try
         {
-            return ToLinkedIssueContext(await issueProvider.GetIssueAsync(issueNumber, ct));
+            return await issueProvider.GetIssueAsync(issueNumber, ct);
         }
         catch (OperationCanceledException)
         {
@@ -422,6 +462,8 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
             // The acceptance criterion requires this counter to be verified. Add a test that injects a
             // GetIssueAsync failure and asserts the counter increments (e.g. via IMeterFactory or a
             // metric listener shim consistent with the project's OTEL test infrastructure).
+            // NOTE: [WARNING] In the review dispatch, foreign numbers missing from the tracker also count as
+            // `DispatchLinkedIssueFetchFailed`: which repository the tracker is shows only on a loaded issue.
             PipelineTelemetry.DispatchLinkedIssueFetchFailed.Add(1);
             return null;
         }
@@ -498,7 +540,7 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
             var linked = await TryFetchLinkedIssueAsync(issueProvider, issueNumber, ct);
             if (linked is null)
                 continue;
-            results.Add(linked);
+            results.Add(ToLinkedIssueContext(linked));
             mentionedResolved++;
         }
 
