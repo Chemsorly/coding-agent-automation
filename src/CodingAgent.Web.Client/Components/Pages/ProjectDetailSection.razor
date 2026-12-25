@@ -501,14 +501,14 @@
     private RenderFragment RenderSettingsTab() => __builder =>
     {
         <div class="provider-form">
+            <ProjectOverridesEditor Project="_draft" ProjectChanged="p => _draft = p" Global="_globalConfig" IsGlobalAdmin="Access.IsAdmin" />
+
             <h3>Steering</h3>
             <div class="form-group">
                 <label>Steering Instructions</label>
                 <p class="form-hint">These instructions are provided to every agent working on issues in this project. Use them for cross-cutting rules like code style, build commands, tool preferences, or quality expectations.</p>
                 <textarea @bind="_steeringContent" rows="15" placeholder="@SteeringPlaceholder"></textarea>
             </div>
-
-            <ProjectOverridesEditor Project="_draft" ProjectChanged="p => _draft = p" Global="_globalConfig" IsGlobalAdmin="Access.IsAdmin" />
 
             <div class="pipeline-form-actions">
                 @if (Access.CanAdminister(ProjectId))

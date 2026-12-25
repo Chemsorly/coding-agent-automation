@@ -15,10 +15,10 @@ else
     <div class="override-list" data-testid="overrides">
         @foreach (var item in Overridden)
         {
-            <div class="override-group" data-setting="@item.Setting" @key="item.Setting">
+            <div class="form-group override-group" data-setting="@item.Setting" @key="item.Setting">
                 <div class="override-header">
                     <label for="@InputId(item)">@item.Label <span class="override-place">@item.Group</span></label>
-                    <span class="global-default-hint">@($"Global: {Text(item.Global(Global))}")</span>
+                    <span class="global-default-hint">@(item.Global(Global) is string ? "" : $"Global: {Text(item.Global(Global))}")</span>
                     @if (CanChange(item))
                     {
                         <button type="button" class="btn-revert" aria-label="@($"Remove the override of {item.Label}")" @onclick="() => SetAsync(item, null)">Remove</button>
@@ -37,8 +37,8 @@ else
 @if (_picks)
 {
     <div class="override-picker" data-testid="override-picker">
-        <div class="override-picker-search">
-            <input type="search" placeholder="Search settings" aria-label="Search settings" @bind="_search" @bind:event="oninput" data-testid="override-search" />
+        <div class="form-group override-picker-search">
+            <input type="text" placeholder="Search settings" aria-label="Search settings" @bind="_search" @bind:event="oninput" data-testid="override-search" />
             <button type="button" class="btn-cancel" @onclick="Close">Cancel</button>
         </div>
         @foreach (var group in Offered.GroupBy(o => o.Group))
@@ -87,7 +87,7 @@ else
     {
         bool on => on ? "Enabled" : "Disabled",
         // A prompt is too long to repeat here.
-        string => "the global prompt",
+        string => "",
         IReadOnlyList<string> paths => paths.Count == 0 ? "none" : string.Join(", ", paths),
         _ => value.ToString() ?? "",
     };

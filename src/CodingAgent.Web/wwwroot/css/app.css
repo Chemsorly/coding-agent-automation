@@ -1420,10 +1420,11 @@ select option { background: var(--surface); color: var(--text); }
 .override-list { display: flex; flex-direction: column; gap: 8px; }
 .override-header .global-default-hint { margin-left: auto; margin-right: 12px; }
 .override-header .btn-revert { margin-top: 0; }
+.override-group input[type="number"] { max-width: 160px; }
 .override-place { margin-left: 6px; font-weight: 400; color: var(--text-muted); }
 .override-picker { display: flex; flex-direction: column; gap: 2px; max-height: 420px; overflow-y: auto; padding: 10px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface); }
 .override-picker h4 { margin: 10px 0 2px; padding: 0 8px; font-size: 0.75rem; color: var(--text-muted); }
-.override-picker-search { display: flex; gap: 8px; }
+.override-picker-search { flex-direction: row; gap: 8px; }
 .override-picker-search input { flex: 1; min-width: 0; }
 .override-option { display: flex; justify-content: space-between; gap: 12px; padding: 7px 8px; border: 0; border-radius: var(--radius); background: none; color: var(--text); font: inherit; font-size: 0.82rem; text-align: left; cursor: pointer; }
 .override-option:hover, .override-option:focus-visible { background: var(--bg-hover); }
