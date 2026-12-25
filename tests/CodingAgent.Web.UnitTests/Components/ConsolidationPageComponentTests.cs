@@ -1145,6 +1145,102 @@ public class ConsolidationPageComponentTests : BunitContext
         Assert.Empty(modal.QuerySelectorAll(".refactoring-modal-param-override"));
     }
 
+    // ── Issue #5059: the refactoring scan dialog of the page ──────────────────
+
+    /// <summary>Two templates of two projects whose scans run with different parameters.</summary>
+    private void RegisterTwoScanTemplates() => RegisterServices(
+        templates: [CreateTemplate(id: "t1", name: "First Repo"), CreateTemplate(id: "t2", name: "Second Repo")],
+        pipelineConfig: new PipelineConfiguration { HotspotAnalysisLookback = TimeSpan.FromDays(30) },
+        projects:
+        [
+            new PipelineProject { Id = "a", Name = "A", TemplateIds = ["t1"], Enabled = true, MaxRefactoringProposals = 7 },
+            new PipelineProject
+            {
+                Id = "b", Name = "B", TemplateIds = ["t2"], Enabled = true,
+                MaxRefactoringProposals = 9, RefactoringReviewEnabled = false,
+            },
+        ]);
+
+    private static void OpenRefactoringScan(IRenderedComponent<Consolidation> cut, string templateName) =>
+        cut.FindAll(".consolidation-card")
+            .Single(card => card.QuerySelector(".consolidation-card-title")!.TextContent == templateName)
+            .QuerySelectorAll("button.btn-trigger").Single(button => button.TextContent.Contains("Refactoring Scan"))
+            .Click();
+
+    private static IEnumerable<string> RunParameterValues(IRenderedComponent<Consolidation> cut) =>
+        cut.FindAll(".refactoring-modal-param-value").Select(value => value.TextContent);
+
+    [Fact]
+    public void RefactoringModal_ShowsTheRunParametersOfTheChosenTemplate()
+    {
+        RegisterTwoScanTemplates();
+        var cut = Render<Consolidation>();
+
+        OpenRefactoringScan(cut, "Second Repo");
+
+        cut.Find(".modal-description strong").TextContent.Should().Be("Second Repo");
+        RunParameterValues(cut).Should().Equal("9", "30 days", "Disabled");
+        _mockConsolidationClient.Verify(s => s.GetRefactoringScanSettingsAsync("t2", It.IsAny<CancellationToken>()), Times.Once);
+        _mockConsolidationClient.Verify(s => s.GetRefactoringScanSettingsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public void RefactoringModal_ConfirmedTwice_StartsOneScanWithTheChosenValues()
+    {
+        RegisterTwoScanTemplates();
+        _mockConsolidationClient
+            .Setup(s => s.TriggerAsync(It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()))
+            .Returns(new TaskCompletionSource<string>().Task);
+        var cut = Render<Consolidation>();
+        OpenRefactoringScan(cut, "Second Repo");
+        cut.Find(".modal-card input[type='checkbox']").Change(true);
+        cut.Find("[data-testid='refactoring-focus']").Change(RefactoringScanFocus.Tests.ToString());
+        var start = cut.Find(".modal-card button.btn-save");
+
+        start.Click();
+        var second = () => start.Click(); // the first click closed the dialog
+
+        second.Should().Throw<ElementRemovedFromDomException>();
+        _mockConsolidationClient.Verify(s => s.TriggerAsync(
+            ConsolidationRunType.RefactoringDetection, "t2", true, RefactoringScanFocus.Tests, It.IsAny<CancellationToken>()), Times.Once);
+        _mockConsolidationClient.Verify(s => s.TriggerAsync(
+            It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public void RefactoringModal_OpenedForAnotherTemplateWhileOpen_ShowsThatTemplatesParameters()
+    {
+        // The dialog does not trap the focus: the keyboard can reach another card's button behind it.
+        RegisterTwoScanTemplates();
+        var cut = Render<Consolidation>();
+        OpenRefactoringScan(cut, "First Repo");
+        cut.Find(".modal-card input[type='checkbox']").Change(true);
+
+        OpenRefactoringScan(cut, "Second Repo");
+
+        cut.Find(".modal-description strong").TextContent.Should().Be("Second Repo");
+        RunParameterValues(cut).Should().Equal("9", "30 days", "Disabled");
+        cut.Find(".modal-card input[type='checkbox']").HasAttribute("checked").Should().BeFalse();
+    }
+
+    [Fact]
+    public void RefactoringModal_RunParametersCannotBeLoaded_ShowsNoValuesAndTheScanStillStarts()
+    {
+        RegisterServices(templates: [CreateTemplate()]);
+        _mockConsolidationClient
+            .Setup(s => s.GetRefactoringScanSettingsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("unreachable"));
+        var cut = Render<Consolidation>();
+
+        OpenRefactoringScan(cut, "Test Template");
+
+        cut.Find(".refactoring-modal-params").TextContent.Trim().Should().Be("The run parameters could not be loaded.");
+        RunParameterValues(cut).Should().BeEmpty();
+        cut.Find(".modal-card button.btn-save").Click();
+        _mockConsolidationClient.Verify(s => s.TriggerAsync(
+            ConsolidationRunType.RefactoringDetection, "t1", false, RefactoringScanFocus.All, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     // ── Spec 049: consolidation runs need global operator ─────────────────────
 
     [Theory]

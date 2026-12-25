@@ -6,7 +6,9 @@ namespace CodingAgent.Web.Ui;
 
 /// <summary>
 /// The Consolidation page (spec 051 2.4b): its template cards and harness suggestions, the settings a
-/// refactoring scan runs with, and the trigger. Reading needs global read and triggering global operator.
+/// refactoring scan runs with, and the trigger. Reading needs global read and triggering global operator,
+/// except a refactoring scan of one template, which an operator of the template's project may start.
+/// The repository page uses the scan settings and the trigger too.
 /// The page lists runs with <see cref="IUiRunClient"/> and cancels with <see cref="IUiWorkItemClient"/>.
 /// </summary>
 public interface IUiConsolidationClient

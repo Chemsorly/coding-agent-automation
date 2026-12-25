@@ -82,8 +82,10 @@ public partial class RepositoryPageTests : BunitContext
     private void RegisterServices(
         Mock<IUiConfigClient> configClient,
         Mock<IUiSettingsClient> settingsClient,
-        Mock<IUiConsolidationClient>? consolidationClient = null)
+        Mock<IUiConsolidationClient>? consolidationClient = null,
+        TimeProvider? time = null)
     {
+        Services.AddSingleton(time ?? TimeProvider.System); // times the success toast of a refactoring scan
         Services.AddSingleton(configClient.Object);
         Services.AddSingleton(settingsClient.Object);
         Services.AddSingleton((consolidationClient ?? SetupConsolidationClient()).Object);

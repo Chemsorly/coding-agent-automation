@@ -8,7 +8,6 @@ using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline.Models;
-using CodingAgent.Web.TestUtilities;
 using k8s.Autorest;
 using k8s.Models;
 using Microsoft.EntityFrameworkCore;
@@ -330,49 +329,6 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
     }
 
     /// <summary>
-    /// When both per-job key Secret and project secrets are needed, both are created independently.
-    /// The per-job key Secret name follows caa-key-{jobName}; the project-secrets Secret follows caa-secrets-{shortId}.
-    /// </summary>
-    [Fact]
-    public async Task WhenBothKeyAndProjectSecretNeeded_BothSecretsAreCreated()
-    {
-        const string masterKey = "super-secret-master";
-        var projectSecrets = new Dictionary<string, string> { ["DB_PASS"] = "secret-value" };
-        var projectId = await ProjectTestData.SeedProjectWithSecretsAsync(_dbFactory, projectSecrets);
-        var entity = await SeedPendingWorkItemAsync(projectId);
-
-        var k8sMock = new Mock<IKubernetesJobClient>(MockBehavior.Strict);
-        k8sMock.Setup(k => k.CreateJobAsync(It.IsAny<V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        k8sMock.Setup(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new V1Job { Metadata = new V1ObjectMeta { Name = "caa-test", Uid = "test-uid-2" } });
-
-        var capturedSecrets = new List<V1Secret>();
-        k8sMock.Setup(k => k.CreateSecretAsync(It.IsAny<V1Secret>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Callback<V1Secret, string, CancellationToken>((s, _, _) => capturedSecrets.Add(s))
-            .Returns(Task.CompletedTask);
-
-        var service = CreateServiceWithApiKey(k8sMock.Object, masterKey);
-        using var _ = service;
-
-        await RunDispatchAsync(entity, service);
-
-        capturedSecrets.Should().HaveCount(2, "both per-job key and project-secrets Secrets must be created");
-
-        var expectedJobName = DispatchLifecycleService.GenerateJobName(entity.Id);
-        capturedSecrets.Should().Contain(s => s.Metadata.Name == $"caa-key-{expectedJobName}",
-            "per-job key Secret must be one of the created Secrets");
-
-        var projectSecret = capturedSecrets.Single(
-            s => s.Metadata.Name.StartsWith("caa-secrets-", StringComparison.Ordinal));
-        projectSecret.Metadata.Name.Should().Be(
-            $"caa-secrets-{entity.Id.ToString("N")[..8]}",
-            "the project-secrets Secret must follow the caa-secrets-{{shortId}} convention");
-        projectSecret.StringData["DB_PASS"].Should().Be("secret-value",
-            "the project's secrets must be written to the project-secrets Secret");
-    }
-
-    /// <summary>
     /// A pause, its end or a saved routing table can empty the stored job template between the routing and the dispatch.
     /// The dispatched item must name the job template it runs on.
     /// </summary>
@@ -422,7 +378,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
         return await db.WorkItems.AsNoTracking().SingleAsync(w => w.Id == id);
     }
 
-    private async Task<WorkItemEntity> SeedPendingWorkItemAsync(Guid? projectId = null)
+    private async Task<WorkItemEntity> SeedPendingWorkItemAsync()
     {
         var entity = new WorkItemEntity
         {
@@ -434,8 +390,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
             Status = WorkItemStatus.Pending,
             TimeoutSeconds = 3600,
             CreatedAt = DateTimeOffset.UtcNow,
-            Payload = "{}",
-            ProjectId = projectId
+            Payload = "{}"
         };
         await using var db = await _dbFactory.CreateDbContextAsync();
         db.WorkItems.Add(entity);

@@ -378,6 +378,8 @@ public sealed class RunsAndConsolidationDetailTests : E2ETestBase
         Assert.True(await consolPage.WaitForRefactoringModalAsync(),
             "Refactoring modal should appear after clicking Refactoring Scan");
 
+        // The dialog loads its values after it opens: without them there is no chip either way.
+        await Assertions.Expect(Page.Locator(".refactoring-modal-param:has-text('Max issues:')")).ToBeVisibleAsync();
         Assert.Equal(0, await Page.Locator(".refactoring-modal-param-override").CountAsync());
     }
 
