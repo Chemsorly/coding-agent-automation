@@ -346,14 +346,14 @@ public abstract class ProviderSectionBase : ComponentBase, IAsyncDisposable
 
     private ProviderConfig Config(
         string providerType, Dictionary<string, string> settings, RepositoryRole role = RepositoryRole.Work) => new()
-    {
-        Id = _editingProvider?.Id ?? Guid.NewGuid().ToString(),
-        Kind = Kind,
-        ProviderType = providerType,
-        DisplayName = _form.DisplayName,
-        RepositoryRole = role,
-        Settings = settings
-    };
+        {
+            Id = _editingProvider?.Id ?? Guid.NewGuid().ToString(),
+            Kind = Kind,
+            ProviderType = providerType,
+            DisplayName = _form.DisplayName,
+            RepositoryRole = role,
+            Settings = settings
+        };
 
     /// <summary>What the connection form holds. The GitHub and the GitLab form each bind their own fields.</summary>
     protected sealed class ProviderForm

@@ -385,11 +385,11 @@ public class ProviderSectionFormTests : BunitContext
     {
         var failures = new TheoryData<ProviderKind, string, Exception>();
         foreach (var kind in new[] { ProviderKind.Issue, ProviderKind.Repository, ProviderKind.Pipeline })
-        foreach (var platform in new[] { GitHub, GitLab })
-        {
-            failures.Add(kind, platform, new InvalidOperationException("boom"));
-            failures.Add(kind, platform, new TaskCanceledException("timed out"));
-        }
+            foreach (var platform in new[] { GitHub, GitLab })
+            {
+                failures.Add(kind, platform, new InvalidOperationException("boom"));
+                failures.Add(kind, platform, new TaskCanceledException("timed out"));
+            }
 
         return failures;
     }
