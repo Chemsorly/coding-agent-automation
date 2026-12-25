@@ -1,4 +1,5 @@
 using System.Text.Json;
+using CodingAgent.Infrastructure.Locking;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Orchestration;
@@ -65,7 +66,8 @@ internal sealed record WorkItemCreateOptions(
 internal sealed class WorkItemStore(
     IDbContextFactory<PipelineDbContext> dbFactory,
     IOrchestratorRunService runService,
-    JobConnectionCheck connections)
+    JobConnectionCheck connections,
+    ConnectionLock connectionLock)
 {
     /// <summary>
     /// Inserts the request as a Pending work item and shows its run in the UI at once. The work item's ID is the
@@ -73,46 +75,23 @@ internal sealed class WorkItemStore(
     /// refuses for routing; a route a caller sent is dropped, the dispatcher resolves it (req 3.2).
     /// </summary>
     /// <returns>The outcome and the work item's ID.</returns>
+    /// <exception cref="TimeoutException">Another change of connections took too long; nothing was created, and a later try can succeed.</exception>
     public async Task<(WorkItemCreateOutcome Outcome, Guid WorkItemId)> CreateAsync(
         JobDistributionRequest request, CancellationToken ct, WorkItemCreateOptions? options = null)
     {
         var workItemId = !string.IsNullOrEmpty(request.RunId) && Guid.TryParse(request.RunId, out var parsedRunId)
             ? parsedRunId
             : Guid.NewGuid();
+        // No route at creation (spec 056 DD1): the dispatcher routes every Pending item.
+        request = request with { Route = null, ResolvedProfileId = null, AgentSelector = "" };
 
+        WorkItemCreateOutcome outcome;
         try
         {
-            await using var db = await dbFactory.CreateDbContextAsync(ct);
-
-            // Pre-checks avoid the EF error log of a Postgres 23505 on the common paths (issue #2956).
-            // They are a TOCTOU (issue #3243); the unique-violation catch below is the race backstop.
-            // 1. Idempotent PK retry: the same RunId was already created.
-            if (await db.WorkItems.AnyAsync(w => w.Id == workItemId, ct))
-                return (WorkItemCreateOutcome.AlreadyCreated, workItemId);
-
-            // 2. This is where a job that knows old connections is stopped (spec 062 DD3). Only an operator's triage does not
-            // come through here; it takes its repositories from the project right before. Not under the connection lock, or
-            // every new job would wait for imports and saves: a move saved between this check and the insert is not noticed.
-            // Before the live check: a refusal must not read as a duplicate, which restores a label.
-            if (await connections.IsRefusedAsync(request, ct))
-                return (WorkItemCreateOutcome.Refused, workItemId);
-
-            // 3. No route at creation (spec 056 DD1): the dispatcher routes every Pending item.
-            request = request with { Route = null, ResolvedProfileId = null, AgentSelector = "" };
-            var entity = WorkItemEntityBuilder.BuildWorkItemEntity(request, workItemId);
-            options?.ApplyTo(entity);
-
-            // 4. A live item for the same issue and provider (the partial unique index's predicate).
-            var activeStatuses = PipelineConstants.ActiveWorkItemStatuses;
-            if (await db.WorkItems.AnyAsync(
-                    w => w.IssueIdentifier == entity.IssueIdentifier
-                      && w.IssueProviderConfigId == entity.IssueProviderConfigId
-                      && activeStatuses.Contains(w.Status),
-                    ct))
-                return (WorkItemCreateOutcome.LiveItemExists, workItemId);
-
-            db.WorkItems.Add(entity);
-            await db.SaveChangesAsync(ct);
+            // Under the connection lock (spec 062 DD3), so that a move or a change of owner either is saved before the check
+            // reads, or finds this job among the open ones and is refused.
+            outcome = await connectionLock.RunAsync(
+                () => InsertAsync(request, workItemId, options, ct), () => throw new TimeoutException(ConnectionLock.BusyText), ct);
         }
         catch (Exception ex) when (PostgresErrorClassifier.IsUniqueViolation(ex))
         {
@@ -123,6 +102,8 @@ internal sealed class WorkItemStore(
                 ? (WorkItemCreateOutcome.AlreadyCreated, workItemId)
                 : (WorkItemCreateOutcome.LiveItemExists, workItemId);
         }
+        if (outcome != WorkItemCreateOutcome.Created)
+            return (outcome, workItemId);
 
         // The in-memory run lets the UI subscribe to hub events right away (Req 1a.1, Option A).
         // Consolidation work items get one too (issue #3023): CancelRunAsync, CompleteRunAsync and
@@ -132,6 +113,40 @@ internal sealed class WorkItemStore(
             runService.AddRun(run);
 
         return (WorkItemCreateOutcome.Created, workItemId);
+    }
+
+    private async Task<WorkItemCreateOutcome> InsertAsync(
+        JobDistributionRequest request, Guid workItemId, WorkItemCreateOptions? options, CancellationToken ct)
+    {
+        await using var db = await dbFactory.CreateDbContextAsync(ct);
+
+        // Pre-checks avoid the EF error log of a Postgres 23505 on the common paths (issue #2956).
+        // They are a TOCTOU (issue #3243); the unique-violation catch of the caller is the race backstop.
+        // 1. Idempotent PK retry: the same RunId was already created.
+        if (await db.WorkItems.AnyAsync(w => w.Id == workItemId, ct))
+            return WorkItemCreateOutcome.AlreadyCreated;
+
+        // 2. A job that knows old connections is stopped here (spec 062 DD3). An operator's triage does not come through
+        // here; it takes its repositories from the project, under the same lock.
+        // Before the live check: a refusal must not read as a duplicate, which restores a label.
+        if (await connections.IsRefusedAsync(request, ct))
+            return WorkItemCreateOutcome.Refused;
+
+        var entity = WorkItemEntityBuilder.BuildWorkItemEntity(request, workItemId);
+        options?.ApplyTo(entity);
+
+        // 3. A live item for the same issue and provider (the partial unique index's predicate).
+        var activeStatuses = PipelineConstants.ActiveWorkItemStatuses;
+        if (await db.WorkItems.AnyAsync(
+                w => w.IssueIdentifier == entity.IssueIdentifier
+                  && w.IssueProviderConfigId == entity.IssueProviderConfigId
+                  && activeStatuses.Contains(w.Status),
+                ct))
+            return WorkItemCreateOutcome.LiveItemExists;
+
+        db.WorkItems.Add(entity);
+        await db.SaveChangesAsync(ct);
+        return WorkItemCreateOutcome.Created;
     }
 
     /// <summary>The work item's status, or null when it does not exist.</summary>

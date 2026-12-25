@@ -2,6 +2,7 @@ using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Api;
 using CodingAgent.Api.Dispatch;
+using CodingAgent.Infrastructure.Locking;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Kubernetes;
 using CodingAgent.Orchestration;
@@ -54,10 +55,10 @@ public sealed class CreateWorkItemRoutingTests
     };
 
     private Task<IResult> CreateAsync(
-        JobDistributionRequest request, IOrchestratorRunService runService) =>
+        JobDistributionRequest request, IOrchestratorRunService runService, IDistributedLockProvider? locks = null) =>
         WorkItemDispatchEndpoints.CreateWorkItem(
             request,
-            new WorkItemStore(CreateDbFactory(), runService, TestJobConnectionChecks.AllowsAll()),
+            new WorkItemStore(CreateDbFactory(), runService, TestJobConnectionChecks.AllowsAll(), TestJobConnectionChecks.FreeLock(locks)),
             CancellationToken.None);
 
     private async Task<int> CountWorkItemsAsync()
@@ -83,6 +84,27 @@ public sealed class CreateWorkItemRoutingTests
         result.Should().BeOfType<Created<Guid>>("creation never refuses for routing (spec 056 DD1)");
         (await CountWorkItemsAsync()).Should().Be(1);
         runService.GetRun(new RunId(request.RunId!)).Should().NotBeNull();
+    }
+
+    /// <summary>
+    /// Spec 062 DD3: a job is not created while a change of connections is being saved. 503 and not 409, which the Scheduler
+    /// reads as "already queued"; it tries again in its next cycle.
+    /// </summary>
+    [Fact]
+    public async Task WhileAChangeOfConnectionsIsSaved_Returns503_AndTheNextTryCreatesTheJob()
+    {
+        var locks = new InProcessDistributedLockProvider();
+        var runService = CreateRunService();
+        var request = MakeRequest(WorkItemTaskType.Implementation);
+        await using (await locks.AcquireAsync(ConnectionLock.LockName))
+        {
+            (await CreateAsync(request, runService, locks)).Should().BeAssignableTo<IStatusCodeHttpResult>()
+                .Which.StatusCode.Should().Be(StatusCodes.Status503ServiceUnavailable);
+            (await CountWorkItemsAsync()).Should().Be(0);
+            runService.GetRun(new RunId(request.RunId!)).Should().BeNull();
+        }
+
+        (await CreateAsync(request, runService, locks)).Should().BeOfType<Created<Guid>>();
     }
 
     // req 3.2, 3.7: a route the caller sent is not stored; the dispatcher resolves it.

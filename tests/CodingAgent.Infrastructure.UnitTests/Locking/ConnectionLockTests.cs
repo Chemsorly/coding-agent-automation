@@ -60,6 +60,47 @@ public sealed class ConnectionLockTests
         (await SaveAsync(sut, Task.CompletedTask)).Should().Be("saved");
     }
 
+    /// <summary>The start of a brain review holds the lock and creates its job, which takes it too.</summary>
+    [Fact]
+    public async Task ACallInsideTheLock_RunsAtOnce_WhileOthersStayBusy()
+    {
+        var provider = new CountingProvider();
+        var sut = new ConnectionLock(provider, TimeProvider.System, ShortWait);
+        var (inside, release) = (new TaskCompletionSource<string>(), new TaskCompletionSource());
+
+        var outer = sut.RunAsync(
+            async () => { inside.SetResult(await SaveAsync(sut, Task.CompletedTask)); await release.Task; return "outer"; }, () => "busy", CancellationToken.None);
+
+        (await inside.Task).Should().Be("saved");
+        (await SaveAsync(sut, Task.CompletedTask)).Should().Be("busy", "the call inside must not have released the lock");
+        release.SetResult();
+        (await outer).Should().Be("outer");
+        provider.Calls.Should().Be(1);
+        (await SaveAsync(sut, Task.CompletedTask)).Should().Be("saved");
+    }
+
+    /// <summary>A task started inside the lock can outlive it; from then on it has to take the lock like everybody else.</summary>
+    [Fact]
+    public async Task ATaskThatOutlivesTheLock_NoLongerCountsAsItsHolder()
+    {
+        var sut = new ConnectionLock(new CountingProvider(), TimeProvider.System, ShortWait);
+        var ended = new TaskCompletionSource();
+        Task<string> late = null!;
+        await sut.RunAsync(() =>
+        {
+            late = Task.Run(async () => { await ended.Task; return await SaveAsync(sut, Task.CompletedTask); });
+            return Task.FromResult("saved");
+        }, () => "busy", CancellationToken.None);
+        var release = new TaskCompletionSource();
+        var next = SaveAsync(sut, release.Task);
+
+        ended.SetResult();
+
+        (await late).Should().Be("busy");
+        release.SetResult();
+        await next;
+    }
+
     [Fact]
     public async Task TheLock_IsReleasedAfterAnException()
     {

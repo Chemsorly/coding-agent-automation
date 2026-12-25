@@ -97,7 +97,7 @@ public sealed class SharedReviewAccessTests(ConnectionsApiFactory api)
 
     /// <summary>
     /// A project admin can save another brain on the template at the same moment. Under the connection lock the review starts
-    /// with the brain that was checked; a global operator may review every brain and waits for nothing.
+    /// with the brain that was checked. Creating its job takes the same lock, for everybody, and must not wait for itself.
     /// </summary>
     [Fact]
     public async Task AProjectAdminsReview_StartsUnderTheConnectionLock()
@@ -119,10 +119,11 @@ public sealed class SharedReviewAccessTests(ConnectionsApiFactory api)
         await using (await host.Services.GetRequiredService<IDistributedLockProvider>().AcquireAsync(ConnectionLock.LockName))
         {
             (await StartAsync(TestUserTokens.Scoped(project, AccessRole.Admin))).Should().Be(HttpStatusCode.Conflict);
+            (await StartAsync(TestUserTokens.Global(AccessRole.Operator))).Should().Be(HttpStatusCode.Conflict);
             await using var db = api.CreateDbContext();
             (await db.WorkItems.CountAsync(w => w.IssueIdentifier == $"BrainConsolidation:{brain.Id}")).Should().Be(0);
-            (await StartAsync(TestUserTokens.Global(AccessRole.Operator))).Should().Be(HttpStatusCode.OK);
         }
+        (await StartAsync(TestUserTokens.Scoped(project, AccessRole.Admin))).Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]

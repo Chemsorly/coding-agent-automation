@@ -69,7 +69,7 @@ public sealed class InRunFallbackHandlerTests
         new(_db, _pauses, _profiles.Object, _runs.Object, _time, logger ?? Serilog.Core.Logger.None);
 
     private ProviderFailureHandler FailureHandler() =>
-        new(_db, _transitions, _pauses, _lifecycle.Object, new WorkItemStore(_db, _runs.Object, Connections.JobConnectionCheckTests.AllowsAll()), _profiles.Object, _time,
+        new(_db, _transitions, _pauses, _lifecycle.Object, new WorkItemStore(_db, _runs.Object, Connections.JobConnectionCheckTests.AllowsAll(), Connections.JobConnectionCheckTests.FreeLock()), _profiles.Object, _time,
             Serilog.Core.Logger.None);
 
     private static CredentialFallbackReport Report(string? model = "sonnet", string? category = null, string step = "codegen") =>

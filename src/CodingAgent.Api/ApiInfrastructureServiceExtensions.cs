@@ -135,6 +135,7 @@ public static class ApiInfrastructureServiceExtensions
             sp.GetRequiredService<IOrchestratorRunService>(),
             sp.GetRequiredService<CodingAgent.Api.Triage.TriageTrackerOperations>(),
             sp.GetRequiredService<CodingAgent.Api.Dispatch.DispatchRouter>(),
+            sp.GetRequiredService<ConnectionLock>(),
             Serilog.Log.Logger));
         services.AddSingleton(sp => new CodingAgent.Api.Triage.TriageIssueCreator(
             sp.GetRequiredService<ITriageStore>(),

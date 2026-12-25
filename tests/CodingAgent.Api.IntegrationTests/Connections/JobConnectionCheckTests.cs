@@ -32,6 +32,10 @@ public sealed class JobConnectionCheckTests(ConnectionsApiFactory api)
         return new JobConnectionCheck(config, config, new ConnectionLog(Logger.None));
     }
 
+    /// <summary>A connection lock that nobody else holds.</summary>
+    internal static Infrastructure.Locking.ConnectionLock FreeLock() =>
+        new(new AgentRouting.AgentRoutingTestSupport.SemaphoreLockProvider(), TimeProvider.System);
+
     private const string Text = "The repository or one of its connections is no longer in this project.";
 
     private WorkItemStore Items => api.Services.GetRequiredService<WorkItemStore>();

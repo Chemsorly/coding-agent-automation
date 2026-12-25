@@ -13,4 +13,8 @@ internal static class TestJobConnectionChecks
         var config = new InMemoryConfigurationStore();
         return new JobConnectionCheck(config, config, new ConnectionLog(Serilog.Core.Logger.None));
     }
+
+    /// <summary>A connection lock that nobody else holds, or the one of <paramref name="locks"/> with a short wait.</summary>
+    public static ConnectionLock FreeLock(IDistributedLockProvider? locks = null) =>
+        new(locks ?? new InProcessDistributedLockProvider(), TimeProvider.System, locks is null ? null : TimeSpan.FromMilliseconds(50));
 }

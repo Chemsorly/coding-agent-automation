@@ -123,6 +123,7 @@ Queue a work item as `Pending`. The Scheduler calls this; the request names the 
 | 201 | Queued — returns the work item's GUID. The work item is never refused for its route: the route is resolved when it is dispatched (spec 056), and a route that cannot run makes it wait |
 | 409 | A live work item already exists for the issue |
 | 422 | The project may not use the repository or one of the connections the request names: the repository was moved to another project, or a connection belongs to another project. The body is the text "The repository or one of its connections is no longer in this project." Nothing is queued and no label changes; the loop skips the issue |
+| 503 | A change of connections was being saved for more than 10 seconds. Nothing is queued; the loop tries again in its next cycle |
 
 ### POST /api/work-items/{id}/dispatch
 
@@ -822,7 +823,7 @@ The provider operations of the Settings page run in the API:
 
 Every operation takes the form as posted. Its `****` values are filled in from the stored config with the same ID and kind, under the URL rule above.
 
-Changes that touch connections, their owners, or the templates and projects that name them run one at a time, across all API replicas. A change that waits longer than 10 seconds is refused with `409` and `Another change is being saved. Try again.`
+Changes that touch connections, their owners, or the templates and projects that name them run one at a time, across all API replicas. A change that waits longer than 10 seconds is refused with `409` and `Another change is being saved. Try again.` Creating a job takes the same lock, so a job never starts on connections that move to another project at that moment.
 
 A save checks each connection that changes: a template's repository, issue tracker, brain and CI, and a project's epic tracker, must exist, be of the right kind, and be global or owned by the same project. Otherwise it is refused with `400`, naming the field. `POST /templates/move` moves the project connections of the template with it, and is refused with `400` when something else in the old project, or a queued or running job, still uses them. `DELETE /projects/{id}` gives the project's templates and connections to the Default project.
 
