@@ -496,6 +496,19 @@ notifications:
   # Events: run.failed, run.needs_refinement, run.pr_ready, plan.ready, triage.needs_you, credential.paused,
   # credential.resumed.
 
+# ── Connections (Spec 062) ───────────────────────────────────────────────────
+
+connections:
+  # Servers that project admins may connect to besides api.github.com and gitlab.com, for example your own GitLab or
+  # GitHub Enterprise. Each entry is a host, or host:port when the port is not 443; the address is always https.
+  # The API sends requests, with the credentials the project admin enters, to these servers and to where they redirect,
+  # so list only servers you trust. Global admins are not limited by this list.
+  allowedServers: []
+  # Example:
+  # allowedServers:
+  #   - gitlab.example.com
+  #   - github.example.com:8443
+
 # ── Pipeline API ─────────────────────────────────────────────────────────────
 
 api:

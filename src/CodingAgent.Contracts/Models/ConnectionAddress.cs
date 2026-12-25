@@ -35,7 +35,7 @@ public static class ConnectionAddress
     }
 
     /// <summary>The path in <paramref name="address"/> besides the provider's own API path; empty when there is none.</summary>
-    internal static string OwnPath(string providerType, Uri address)
+    public static string OwnPath(string providerType, Uri address)
     {
         var path = address.AbsolutePath.TrimEnd('/');
         var apiPath = IsGitHub(providerType) ? GitHubApiPath : GitLabApiPath;
@@ -43,7 +43,7 @@ public static class ConnectionAddress
     }
 
     /// <summary>The host as DNS spells it, and the port when it is not the default of the scheme.</summary>
-    internal static string HostAndPort(Uri address)
+    public static string HostAndPort(Uri address)
     {
         var host = address.HostNameType == UriHostNameType.Dns ? address.IdnHost : address.Host;
         host = host.TrimEnd('.').ToLowerInvariant();

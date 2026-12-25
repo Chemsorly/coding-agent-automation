@@ -1,0 +1,122 @@
+# helm unittest suite for spec 062 (connections.allowedServers).
+# Run with: helm unittest helm/coding-agent-automation
+#
+# Covers:
+#   1. Default values: no allowed-server env on any pod.
+#   2. Each entry becomes Connections__AllowedServers__<i> on the API pod, and on no other pod.
+#   3. An entry that is not a host or host:port fails the render with a message that names it.
+
+suite: allowed servers
+
+templates:
+  - templates/api-deployment.yaml
+  - templates/web-deployment.yaml
+  - templates/web-env-configmap.yaml
+  - templates/scheduler-deployment.yaml
+  - templates/jobcontroller-deployment.yaml
+
+# Required values to avoid render failures in dependent templates
+set:
+  database.host: "pg-host"
+  database.auth.existingSecret: "my-secret"
+  signalr.redis.connectionString: "redis:6379"
+
+tests:
+
+  - it: the API pod has no allowed servers with the default values
+    template: templates/api-deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Connections__AllowedServers__0
+          any: true
+
+  - it: values without the connections block render as before
+    template: templates/api-deployment.yaml
+    set:
+      connections: null
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Connections__AllowedServers__0
+          any: true
+
+  - it: each entry reaches the API pod
+    template: templates/api-deployment.yaml
+    set:
+      connections.allowedServers:
+        - gitlab.example.com
+        - github.example.com:8443
+        - "[2001:db8::1]:8443"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Connections__AllowedServers__0
+            value: "gitlab.example.com"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Connections__AllowedServers__1
+            value: "github.example.com:8443"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Connections__AllowedServers__2
+            value: "[2001:db8::1]:8443"
+
+  - it: no other pod gets the list
+    templates:
+      - templates/web-deployment.yaml
+      - templates/scheduler-deployment.yaml
+      - templates/jobcontroller-deployment.yaml
+    set:
+      connections.allowedServers: [gitlab.example.com]
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: Connections__AllowedServers__0
+          any: true
+
+  - it: fails on an entry with a scheme
+    template: templates/api-deployment.yaml
+    set:
+      connections.allowedServers: ["https://gitlab.example.com"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "connections.allowedServers\\[0\\]: 'https://gitlab.example.com' is not a server"
+
+  - it: fails on an entry with a path
+    template: templates/api-deployment.yaml
+    set:
+      connections.allowedServers: [gitlab.example.com, example.com/gitlab]
+    asserts:
+      - failedTemplate:
+          errorPattern: "connections.allowedServers\\[1\\]: 'example.com/gitlab' is not a server"
+
+  - it: fails on an entry with a space
+    template: templates/api-deployment.yaml
+    set:
+      connections.allowedServers: ["gitlab.example.com github.example.com"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "is not a server"
+
+  - it: fails on a wildcard
+    template: templates/api-deployment.yaml
+    set:
+      connections.allowedServers: ["*.example.com"]
+    asserts:
+      - failedTemplate:
+          errorPattern: "is not a server"
+
+  - it: fails when the value is not a list
+    template: templates/api-deployment.yaml
+    set:
+      connections.allowedServers: gitlab.example.com
+    asserts:
+      - failedTemplate:
+          errorPattern: "connections.allowedServers must be a list"
