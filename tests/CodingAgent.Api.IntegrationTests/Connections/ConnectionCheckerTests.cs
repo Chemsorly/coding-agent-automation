@@ -159,8 +159,8 @@ public class ConnectionCheckerTests
     [Theory]
     [InlineData(ProviderKind.Repository, 30, true)]
     [InlineData(ProviderKind.Repository, 20, false)]
-    [InlineData(ProviderKind.Issue, 20, true)]
-    [InlineData(ProviderKind.Issue, 10, false)]
+    [InlineData(ProviderKind.Issue, 30, true)]
+    [InlineData(ProviderKind.Issue, 20, false)]
     [InlineData(ProviderKind.Pipeline, 20, true)]
     [InlineData(ProviderKind.Pipeline, null, false)]
     public async Task GitLab_NeedsARolePerKind(ProviderKind kind, int? level, bool passes)
@@ -171,7 +171,7 @@ public class ConnectionCheckerTests
 
         check.Success.Should().Be(passes);
         if (!passes)
-            check.Message.Should().Be($"The token needs at least the role {(kind == ProviderKind.Repository ? "Developer" : "Reporter")} in acme/api.");
+            check.Message.Should().Be($"The token needs at least the role {(kind == ProviderKind.Pipeline ? "Reporter" : "Developer")} in acme/api.");
     }
 
     [Theory]

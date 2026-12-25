@@ -42,10 +42,8 @@ public static class ConnectionPermissions
     {
         if (uses.Any(u => u is { Kind: ProviderKind.Repository, Role: RepositoryRole.Brain }))
             return "The token needs the scope api and a role that may push to the base branch, by default Maintainer.";
-        if (uses.Any(u => u.Kind == ProviderKind.Repository))
-            return "The token needs the scope api and at least the role Developer.";
-        return uses.Any(u => u.Kind == ProviderKind.Issue)
-            ? "The token needs the scope api and at least the role Reporter."
+        return uses.Any(u => u.Kind is ProviderKind.Repository or ProviderKind.Issue)
+            ? "The token needs the scope api and at least the role Developer."
             : "The token needs the scope read_api and at least the role Reporter.";
     }
 

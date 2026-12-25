@@ -100,7 +100,9 @@ internal sealed class ConnectionChecker(
             return (new UiProviderCheck(false, result.ErrorMessage ?? "GitLab rejected the credentials."), null);
 
         var works = new UiProviderCheck(true, $"Connected to {result.ProjectPath} (access: {result.AccessLevel})");
-        var needed = connection.Kind == ProviderKind.Repository ? Developer : Reporter;
+        // Reporter can label and comment too. But an enabled template has its tracker for itself in all projects, so whoever
+        // connects another team's tracker keeps that team from it; that takes more than being able to read along.
+        var needed = connection.Kind == ProviderKind.Pipeline ? Reporter : Developer;
         if ((result.Level ?? 0) < needed)
         {
             var role = needed == Developer ? "Developer" : "Reporter";

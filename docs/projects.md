@@ -139,7 +139,7 @@ A connection holds the credentials and the address of a repository, an issue tra
 
 **Adding and changing (project admins).** The API checks a connection before it is saved and refuses it when the check fails:
 
-- The credentials must have write access, not only reach a public repository. A repository needs pushes and pull requests, an issue tracker needs write access to issues (on GitLab at least the role Reporter), a brain needs pushes to its base branch. A GitLab token also needs its scope: `api`, or `read_api` for CI (GitLab before 15.5 does not tell the scopes, so they are not checked there).
+- The credentials must have write access, not only reach a public repository. A repository needs pushes and pull requests, an issue tracker needs write access to issues (on GitLab at least the role Developer), a brain needs pushes to its base branch. A GitLab token also needs its scope: `api`, or `read_api` for CI (GitLab before 15.5 does not tell the scopes, so they are not checked there).
 - The server must be `https://api.github.com`, `https://gitlab.com`, or a server the global admin listed (see [Allowed Servers](configuration.md#allowed-servers)).
 - A stored credential only works for the target it was entered for. To point a connection at another repository, server or app, or a brain at another branch, enter the credentials again.
 - A project has at most one connection of a kind to the same target. The one-repository and one-tracker rules of [Template Rules](#template-rules) apply too.

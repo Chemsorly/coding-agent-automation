@@ -614,7 +614,7 @@ The app shows these next to the fields of each connection. The check of a projec
 |---|---|---|
 | Repository | Contents and Pull requests (read and write), Actions (read) | Scope `api`, role Developer or higher |
 | Brain | Contents and Pull requests (read and write), Actions (read) | Scope `api`, a role that may push to the base branch (by default Maintainer) |
-| Issue tracker | Issues (read and write) | Scope `api`, role Reporter or higher |
+| Issue tracker | Issues (read and write) | Scope `api`, role Developer or higher |
 | CI | Actions (read) | Scope `read_api`, role Reporter or higher |
 
 One app or token can serve several of them when it has all their permissions.
