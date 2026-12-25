@@ -265,7 +265,7 @@ public sealed class ProjectManagementTests : E2ETestBase
         // Verify the exact error message in the status span
         var errorText = await Page.Locator(".inline-status-error span").InnerTextAsync();
         Assert.Equal(
-            "Failed to move the repository: The project already has an enabled template named \"alpha\". Template names are unique within a project.",
+            "Failed to move the pipeline: The project already has an enabled template named \"alpha\". Template names are unique within a project.",
             errorText);
 
         // Source project must still have "alpha"

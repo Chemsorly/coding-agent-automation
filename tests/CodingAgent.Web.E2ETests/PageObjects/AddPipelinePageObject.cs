@@ -95,11 +95,11 @@ public sealed class AddPipelinePageObject(IPage page, string baseUrl)
 
     public Task SubmitAsync() => page.ClickAsync("[data-testid='add-pipeline-save']");
 
-    /// <summary>Saves the form and waits for the page of the new repository. Returns the repository's ID.</summary>
+    /// <summary>Saves the form and waits for the page of the new pipeline. Returns the pipeline's ID.</summary>
     public async Task<string> SaveAsync()
     {
         await SubmitAsync();
-        await page.WaitForURLAsync(url => url.Contains("/pipelines/"), new() { Timeout = 15_000 });
+        await page.WaitForURLAsync(url => url.Contains("/pipelines/") && !url.EndsWith("/pipelines/new"), new() { Timeout = 15_000 });
         return page.Url[(page.Url.LastIndexOf('/') + 1)..];
     }
 
