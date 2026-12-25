@@ -25,6 +25,7 @@ internal static class UiProviderEndpoints
         settings.MapGet("/provider-configs", GetProviderConfigs);
         settings.MapPut("/provider-configs", SaveProviderConfig).RequireConnectionLock();
         settings.MapDelete("/provider-configs/{id}", ConfigEndpoints.DeleteProviderConfig).RequireConnectionLock();
+        settings.MapPut("/provider-configs/owner", SetOwner).RequireConnectionLock();
 
         settings.MapPost("/provider-configs/check", Check);
         settings.MapPost("/provider-configs/actions-access", CheckActionsAccess);
@@ -117,6 +118,45 @@ internal static class UiProviderEndpoints
             return null;
         var uses = ConnectionReferences.Find(draft.Id, await store.LoadAllTemplatesAsync(ct), await store.LoadProjectsAsync(ct));
         return uses.Count == 0 ? null : ConnectionReferences.RoleRefusalText(current.DisplayName, uses);
+    }
+
+    /// <summary>
+    /// PUT …/provider-configs/owner — gives the connections to a project, or makes them global (spec 062 1.3). All or none: a
+    /// connection that another project or a job still uses is named, and nothing changes.
+    /// </summary>
+    internal static async Task<IResult> SetOwner(
+        [FromBody] UiConnectionOwnerRequest request, IConfigurationStore store, IConnectionStore connections, OpenWorkReader openWork,
+        IUserAccess access, ConnectionLog log, CancellationToken ct)
+    {
+        if (request.ConnectionIds is not { Count: > 0 })
+            return TypedResults.BadRequest("No connection is named.");
+        var state = await ConnectionState.LoadAsync(store, ct);
+        var owner = state.Project(request.ProjectId);
+        if (request.ProjectId is not null && owner is null)
+            return TypedResults.BadRequest($"Project {request.ProjectId} does not exist.");
+        if (request.ConnectionIds.FirstOrDefault(id => id is null || !state.Connections.ContainsKey(id)) is { } missing)
+            return TypedResults.BadRequest($"Connection {missing} does not exist.");
+
+        var changing = request.ConnectionIds.Distinct(StringComparer.OrdinalIgnoreCase).Select(id => state.Connections[id])
+            .Where(c => owner is null ? c.OwnerProjectId is not null : !ConnectionUseRules.IsOwnedBy(c, owner.Id))
+            .ToList();
+        var open = await openWork.ReadAsync(ct);
+        var refusals = changing.Select(c => OwnerRefusal(c, owner?.Id, state, open)).OfType<string>().ToList();
+        if (refusals.Count > 0)
+            return TypedResults.BadRequest(string.Join(" ", refusals));
+
+        await connections.SetOwnerAsync(changing.Select(c => c.Id).ToList(), owner?.Id, ct);
+        foreach (var connection in changing)
+            log.Change(connection, ConnectionLog.OwnerChanged, UiNotificationEndpoints.CurrentUser(access), owner?.Id);
+        return TypedResults.Ok();
+    }
+
+    private static string? OwnerRefusal(ProviderConfig connection, string? newOwnerId, ConnectionState state, OpenWork open)
+    {
+        if (newOwnerId is not null
+            && ConnectionUseRules.BlockingUses(connection.Id, newOwnerId, state.Templates, state.Projects) is { Count: > 0 } uses)
+            return $"\"{connection.DisplayName}\" is also used by {string.Join(", ", uses)}. Only one project can own a connection.";
+        return open.OwnerRefusal(connection, newOwnerId);
     }
 
     /// <summary>POST …/check — the credentials (and, when given, the repository or project) work.</summary>

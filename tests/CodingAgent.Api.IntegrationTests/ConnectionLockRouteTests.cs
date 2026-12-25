@@ -32,6 +32,7 @@ public sealed class ConnectionLockRouteTests(ApiWebApplicationFactory factory)
         "PUT /api/ui/settings/projects",
         "PUT /api/ui/settings/projects/{projectId}/templates",
         "PUT /api/ui/settings/provider-configs",
+        "PUT /api/ui/settings/provider-configs/owner",
     ];
 
     private IReadOnlyList<RouteEndpoint> Locked => factory.Services.GetRequiredService<EndpointDataSource>().Endpoints

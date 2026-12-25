@@ -80,6 +80,7 @@ PUT /api/ui/settings/provider-configs -> Ui: Ui.Admin, Ui.AnyAccess
 POST /api/ui/settings/provider-configs/actions-access -> Ui: Ui.Admin, Ui.AnyAccess
 POST /api/ui/settings/provider-configs/check -> Ui: Ui.Admin, Ui.AnyAccess
 POST /api/ui/settings/provider-configs/initialize -> Ui: Ui.Admin, Ui.AnyAccess
+PUT /api/ui/settings/provider-configs/owner -> Ui: Ui.Admin, Ui.AnyAccess
 POST /api/ui/settings/provider-configs/repositories -> Ui: Ui.Admin, Ui.AnyAccess
 DELETE /api/ui/settings/provider-configs/{id} -> Ui: Ui.Admin, Ui.AnyAccess
 GET /api/ui/settings/provider-configs/{id}/agent-labels -> Ui: Ui.Admin, Ui.AnyAccess
