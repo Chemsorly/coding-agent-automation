@@ -579,6 +579,70 @@ public class RunsPageComponentTests : BunitContext
             "descending indicator (↓) expected when sortDir=desc is in the URL");
     }
 
+    [Fact]
+    public async Task RunsTable_AddressWithoutSortParameters_GoesBackToTheDefaultSort()
+    {
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(
+                MakeSummary("r1", issueIdentifier: "100", startedAt: DateTimeOffset.UtcNow.AddMinutes(-60)),
+                MakeSummary("r2", issueIdentifier: "200", startedAt: DateTimeOffset.UtcNow.AddMinutes(-20))));
+        var nav = Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("http://localhost/runs?sort=when&sortDir=asc");
+        var cut = Render<Runs>();
+        cut.FindAll(".monitoring-table tbody tr")[0].TextContent.Should().Contain("#100");
+
+        // A click on "Runs" in the navigation: same page, address without parameters.
+        await cut.InvokeAsync(() => nav.NavigateTo("http://localhost/runs"));
+
+        cut.Find("th.sort-active .sort-indicator").TextContent.Should().Be("↓");
+        cut.FindAll(".monitoring-table tbody tr")[0].TextContent.Should().Contain("#200");
+    }
+
+    [Fact]
+    public async Task RunsTable_AddressWithoutSortParameters_GoesBackFromTypeToWhen()
+    {
+        // The Implementation run is the newest: a column left on Type (now descending) would put the Review run first.
+        _mockRunHistory
+            .Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(
+                MakeSummary("r1", issueIdentifier: "100", startedAt: DateTimeOffset.UtcNow.AddMinutes(-20)),
+                MakeSummary("r2", runType: PipelineRunType.Review, issueIdentifier: "200", startedAt: DateTimeOffset.UtcNow.AddMinutes(-60))));
+        var nav = Services.GetRequiredService<NavigationManager>();
+        nav.NavigateTo("http://localhost/runs?sort=type&sortDir=asc");
+        var cut = Render<Runs>();
+        cut.Find("th.sort-active").TextContent.Should().Contain("Type");
+
+        await cut.InvokeAsync(() => nav.NavigateTo("http://localhost/runs"));
+
+        cut.Find("th.sort-active").TextContent.Should().Contain("When");
+        cut.FindAll(".monitoring-table tbody tr")[0].TextContent.Should().Contain("#100");
+    }
+
+    [Fact]
+    public async Task RunsTable_TabClickDuringTheFirstLoad_KeepsTheSortFromTheAddress()
+    {
+        // The Implementation run is the oldest: the default "When ↓" order would put the Review run first.
+        var firstLoad = new TaskCompletionSource<PagedResult<PipelineRunSummary>>();
+        _mockRunHistory
+            .SetupSequence(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .Returns(firstLoad.Task)
+            .ReturnsAsync(OnePage(
+                MakeSummary("r1", issueIdentifier: "100", startedAt: DateTimeOffset.UtcNow.AddMinutes(-60)),
+                MakeSummary("r2", runType: PipelineRunType.Review, issueIdentifier: "200", startedAt: DateTimeOffset.UtcNow.AddMinutes(-20))));
+        Services.GetRequiredService<NavigationManager>().NavigateTo("http://localhost/runs?sort=type&sortDir=asc");
+        var cut = Render<Runs>();
+
+        var failedTab = cut.FindAll("button.cockpit-seg-btn").First(b => b.TextContent.Trim() == "Failed");
+        await cut.InvokeAsync(() => failedTab.Click());
+
+        firstLoad.Task.IsCompleted.Should().BeFalse("the second load must be the one that rendered the table");
+        cut.Find("th.sort-active").TextContent.Should().Contain("Type");
+        cut.Find("th.sort-active .sort-indicator").TextContent.Should().Be("↑");
+        cut.FindAll(".monitoring-table tbody tr")[0].TextContent.Should().Contain("#100");
+        firstLoad.SetResult(OnePage());
+    }
+
     // ── Test file WARNING annotations ─────────────────────────────────────────
 
     // TODO (test #4): RunsTable_NoIssueLink_WhenIssueUrlNull only asserts rows.Count == 1.
@@ -926,6 +990,23 @@ public class RunsPageComponentTests : BunitContext
         var pagerInfo = cut.Find(".cockpit-pager-info");
         pagerInfo.TextContent.Should().Contain("0 of 2 on this page",
             "pager must show '0 of 2 on this page' when filter eliminates all rows");
+    }
+
+    [Fact]
+    public async Task RunsTable_FailedLoad_ShowsNoRunCountInThePager()
+    {
+        _mockRunHistory
+            .SetupSequence(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(OnePage(MakeSummary("r1")))
+            .ThrowsAsync(new HttpRequestException("boom"));
+        var cut = Render<Runs>();
+        cut.Find(".cockpit-pager-info").TextContent.Should().Be("Page 1 · 1 shown");
+
+        var failedTab = cut.FindAll("button.cockpit-seg-btn").First(b => b.TextContent.Trim() == "Failed");
+        await cut.InvokeAsync(() => failedTab.Click());
+
+        cut.Find(".cockpit-empty").TextContent.Should().Contain("Failed to load runs");
+        cut.Find(".cockpit-pager-info").TextContent.Should().Be("Page 1");
     }
 
     // 32. Initiated by filter offers consolidation options (added in #3591)
