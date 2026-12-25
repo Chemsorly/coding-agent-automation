@@ -399,8 +399,8 @@ public sealed class ConsolidationPageTests : E2ETestBase
         await page.CancelRefactoringModalAsync();
         await WaitUntilAsync(async () => !await page.IsRefactoringModalVisibleAsync(), timeout: TimeSpan.FromSeconds(5));
 
-        // CancelRefactoringModal is a synchronous Blazor click: it calls StateHasChanged and
-        // sets _showRefactoringModal = false with no async dispatch path. There is no server-side
+        // CancelRefactoringModal is a synchronous Blazor click: the dialog's OnCancel removes the
+        // dialog from the page, with no async dispatch path. There is no server-side
         // call that could create a WorkItem, so we assert immediately rather than waiting.
         // Run one explicit FakeJobController dispatch pass to confirm that even after a full poll
         // cycle no item was enqueued by a stray trigger.

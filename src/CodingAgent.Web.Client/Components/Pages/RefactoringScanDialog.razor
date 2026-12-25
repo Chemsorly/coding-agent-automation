@@ -1,0 +1,150 @@
+@implements IDisposable
+@using CodingAgent.Pipeline.Models
+@inject IUiConsolidationClient ConsolidationApi
+@inject ILogger<RefactoringScanDialog> Logger
+
+@* The pre-flight dialog of a refactoring scan, on the Consolidation page and on the repository page.
+   The page shows it, and removes it again in OnConfirm and OnCancel. *@
+<div class="modal-overlay" tabindex="-1" @ref="_overlayRef" @onclick="CancelAsync" @onkeydown="HandleKeyDownAsync">
+    <div class="modal-card" @onclick:stopPropagation="true" role="dialog" aria-modal="true" aria-labelledby="refactoring-modal-title">
+        <h3 id="refactoring-modal-title">Trigger Refactoring Scan</h3>
+        <p class="modal-description">Template: <strong>@TemplateName</strong></p>
+
+        <div class="form-group">
+            <label>Issue Labels</label>
+            <div class="refactoring-modal-labels">
+                <span class="label-badge label-badge-static">agent:generated</span>
+                <div class="form-checkbox">
+                    <label>
+                        <input type="checkbox" @bind="_autoDispatch" />
+                        <span class="label-badge label-badge-optional">agent:next</span>
+                        — auto-dispatch created issues for agent execution
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <div class="form-group">
+            <label for="refactoring-focus">Focus</label>
+            <select id="refactoring-focus" data-testid="refactoring-focus" @bind="_focus">
+                <option value="@RefactoringScanFocus.All">All — every category</option>
+                <option value="@RefactoringScanFocus.Structure">Structure — duplication, structural drift, complexity, over-engineering</option>
+                <option value="@RefactoringScanFocus.Correctness">Correctness — bugs, dead code, TODOs, stale documentation</option>
+                <option value="@RefactoringScanFocus.Design">Design — naming, primitive obsession</option>
+                <option value="@RefactoringScanFocus.Tests">Tests — untested code (runs the tests with coverage)</option>
+            </select>
+        </div>
+
+        <div class="form-group">
+            <label>Run Parameters</label>
+            <div class="refactoring-modal-params">
+                @if (_loading)
+                {
+                    <span class="form-hint">Loading…</span>
+                }
+                else if (_settings is null)
+                {
+                    <span class="form-hint">The run parameters could not be loaded.</span>
+                }
+                else
+                {
+                    <div class="refactoring-modal-param">
+                        <span class="refactoring-modal-param-label">Max issues:</span>
+                        <span class="refactoring-modal-param-value">@_settings.MaxProposals</span>
+                        @if (_settings.MaxProposalsIsProjectOverride)
+                        {
+                            <span class="refactoring-modal-param-override">project override</span>
+                        }
+                    </div>
+                    <div class="refactoring-modal-param">
+                        <span class="refactoring-modal-param-label">Hotspot lookback:</span>
+                        <span class="refactoring-modal-param-value">@_settings.HotspotLookbackDays days</span>
+                    </div>
+                    <div class="refactoring-modal-param">
+                        <span class="refactoring-modal-param-label">Adversarial review:</span>
+                        <span class="refactoring-modal-param-value">@(_settings.ReviewEnabled ? "Enabled" : "Disabled")</span>
+                        @if (_settings.ReviewEnabledIsProjectOverride)
+                        {
+                            <span class="refactoring-modal-param-override">project override</span>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+
+        <div class="form-buttons">
+            <button class="btn-save" @onclick="ConfirmAsync">Start Scan</button>
+            <button class="btn-cancel" @onclick="CancelAsync">Cancel</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string TemplateId { get; set; } = "";
+    [Parameter, EditorRequired] public string TemplateName { get; set; } = "";
+    [Parameter] public EventCallback<(bool AutoDispatch, RefactoringScanFocus Focus)> OnConfirm { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private readonly CancellationTokenSource _closed = new();
+    private ElementReference _overlayRef;
+    private bool _autoDispatch;
+    private RefactoringScanFocus _focus = RefactoringScanFocus.All;
+    private UiRefactoringScanSettings? _settings;
+    private bool _loading = true;
+    private bool _confirmed;
+
+    // The parameters belong to the template the dialog opened for; a page with several templates keys it by id.
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            // The API applies the project's overrides, so these are the values the scan will use.
+            _settings = await ConsolidationApi.GetRefactoringScanSettingsAsync(TemplateId, _closed.Token);
+        }
+        catch (OperationCanceledException) when (_closed.IsCancellationRequested)
+        {
+            // The dialog closed before the answer arrived.
+        }
+        catch (Exception ex)
+        {
+            // Includes a refusal: reading needs a global role, which an operator of the project may not have.
+            Logger.LogWarning(ex, "Failed to load the run parameters of a refactoring scan of template {TemplateId}", TemplateId);
+        }
+        _loading = false;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+            return;
+        try
+        {
+            await _overlayRef.FocusAsync();
+        }
+        catch (Exception ex)
+        {
+            // The dialog works without the focus; only Escape needs a click into it first.
+            Logger.LogDebug(ex, "Failed to focus the refactoring scan dialog");
+        }
+    }
+
+    private async Task ConfirmAsync()
+    {
+        // In WebAssembly a double click can reach the handler twice before the page has removed the dialog.
+        if (_confirmed)
+            return;
+        _confirmed = true;
+        await OnConfirm.InvokeAsync((_autoDispatch, _focus));
+    }
+
+    private Task CancelAsync() => OnCancel.InvokeAsync();
+
+    // Escape closes the dialog. Enter is left to the focused control: a button's own click runs, so Enter on Cancel never starts a scan.
+    private Task HandleKeyDownAsync(KeyboardEventArgs e) => e.Key == "Escape" ? CancelAsync() : Task.CompletedTask;
+
+    public void Dispose()
+    {
+        _closed.Cancel();
+        _closed.Dispose();
+    }
+}
