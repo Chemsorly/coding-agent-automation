@@ -871,7 +871,7 @@ public class BrainConsolidationExecutorTests
         var (job, workspacePath, _) = await ArrangeSkillFileReviewAsync([older, newer]);
         // No changes to validate, so the review passes.
         _mockBrainUpdateService
-            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new List<BrainPathChange>());
 
         // The inbox is deleted newest first, so the newer file fails before the older one has its turn.
@@ -1349,7 +1349,7 @@ public class BrainConsolidationExecutorTests
             .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
 
         _mockBrainUpdateService
-            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>()))
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
             .Returns(new List<BrainPathChange>());
         _mockBrainUpdateService
             .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
