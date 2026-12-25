@@ -70,8 +70,6 @@ public static class JobSpecBuilder
         /// </summary>
         public string? ClaudeAuthSecretName { get; init; }
 
-        public Dictionary<string, string>? ProjectSecrets { get; init; }
-
         /// <summary>
         /// W3C traceparent captured at WorkItem creation time (API span).
         /// When non-null, injected as TRACEPARENT env var so the worker can restore the trace context.
@@ -435,26 +433,6 @@ public static class JobSpecBuilder
 
         // OpenCode config is now injected via OPENCODE_CONFIG_CONTENT env var (see BuildEnvVars).
         // No directory volume mount needed — entrypoint.sh writes the file at startup.
-
-        if (ctx.WorkItemId.HasValue && ctx.ProjectSecrets is not null && ctx.ProjectSecrets.Count > 0)
-        {
-            var secretName = $"caa-secrets-{ctx.WorkItemId.Value.ToString("N")[..8]}";
-            volumeMounts.Add(new V1VolumeMount
-            {
-                Name = "project-secrets",
-                MountPath = "/var/run/secrets/project-secrets",
-                ReadOnlyProperty = true
-            });
-            volumes.Add(new V1Volume
-            {
-                Name = "project-secrets",
-                Secret = new V1SecretVolumeSource
-                {
-                    SecretName = secretName,
-                    Optional = true
-                }
-            });
-        }
 
         return (volumeMounts, volumes);
     }

@@ -92,8 +92,7 @@ public sealed class JobSpecBuilderTests
         string agentSelector = "dotnet,dotnet10,kiro",
         int timeoutSeconds = 1800,
         string? claimedPvc = null,
-        string? opcConfigSecret = null,
-        Dictionary<string, string>? projectSecrets = null)
+        string? opcConfigSecret = null)
     {
         return new JobSpecBuilder.BuildContext
         {
@@ -106,8 +105,7 @@ public sealed class JobSpecBuilderTests
             AgentApiKeySecretName = "caa-secret",
             AgentServiceAccountName = "caa-agent",
             Namespace = "coding-agent",
-            OpencodeConfigSecretName = opcConfigSecret,
-            ProjectSecrets = projectSecrets
+            OpencodeConfigSecretName = opcConfigSecret
         };
     }
 
@@ -273,23 +271,6 @@ public sealed class JobSpecBuilderTests
         volumes.Should().Contain(v => v.Name == "kiro-cli-data");
         var volume = volumes!.Single(v => v.Name == "kiro-cli-data");
         volume.PersistentVolumeClaim!.ClaimName.Should().Be("pvc-kiro-1");
-    }
-
-    // ── ProjectSecrets volume ─────────────────────────────────────────────────
-
-    [Fact]
-    public void WorkItem_NullProjectSecrets_NoProjectSecretsVolume()
-    {
-        var template = GenericTemplate();
-        var ctx = BaseCtx(workItemId: Guid.NewGuid()) with
-        {
-            ProjectSecrets = null
-        };
-
-        var job = JobSpecBuilder.Build(template, ctx);
-
-        var volumes = job.Spec.Template.Spec.Volumes;
-        volumes?.Should().NotContain(v => v.Name == "project-secrets");
     }
 
     // ── Default PodSecurityContext ────────────────────────────────────────────
@@ -1427,24 +1408,8 @@ public sealed class JobSpecBuilderTests
         var template = provider.Resolve("dotnet,dotnet10,kiro")!;
         var ctx = CreateContext(claimedPvc: "caa-kiro-cli-data-0");
 
-        // Build the full Job (with project secrets to exercise that volume path)
-        var ctxWithSecrets = new JobSpecBuilder.BuildContext
-        {
-            WorkItemId = ctx.WorkItemId,
-            AgentSelector = ctx.AgentSelector,
-            TimeoutSeconds = ctx.TimeoutSeconds,
-            JobName = ctx.JobName,
-            ClaimedPvc = ctx.ClaimedPvc,
-            OrchestratorUrl = ctx.OrchestratorUrl,
-            AgentApiKeySecretName = ctx.AgentApiKeySecretName,
-            AgentServiceAccountName = ctx.AgentServiceAccountName,
-            Namespace = ctx.Namespace,
-            OpencodeConfigSecretName = null,
-            ProjectSecrets = new Dictionary<string, string> { ["GH_TOKEN"] = "secret" }
-        };
-
         // Build the full Job
-        var job = JobSpecBuilder.Build(template, ctxWithSecrets);
+        var job = JobSpecBuilder.Build(template, ctx);
 
         // ── 1. All label values must be valid K8s labels ──────────────────────
         foreach (var (key, value) in job.Metadata.Labels)
@@ -1560,51 +1525,5 @@ public sealed class JobSpecBuilderTests
 
         var container = job.Spec.Template.Spec.Containers[0];
         container.VolumeMounts.Should().NotContain(vm => vm.Name == "kiro-cli-data");
-    }
-
-    // ── ProjectSecrets Boundary ─────────────────────────────────────
-
-    [Fact]
-    public void Build_EmptyProjectSecrets_NoProjectSecretsVolume()
-    {
-        // Empty (non-null) dictionary should NOT generate project-secrets volume
-        // — the production code guards with `Count > 0`.
-        var template = CreateTemplate();
-        var ctx = CreateContext(projectSecrets: new Dictionary<string, string>());
-
-        var job = JobSpecBuilder.Build(template, ctx);
-
-        var volumes = job.Spec.Template.Spec.Volumes;
-        volumes.Should().NotContain(v => v.Name == "project-secrets");
-
-        var container = job.Spec.Template.Spec.Containers[0];
-        container.VolumeMounts.Should().NotContain(vm => vm.Name == "project-secrets");
-    }
-
-    [Fact]
-    public void Build_WithProjectSecrets_CreatesCorrectlyNamedSecret()
-    {
-        // Secret name must be `caa-secrets-{first 8 hex chars of WorkItemId}`
-        var workItemId = Guid.Parse("abcdef12-3456-7890-abcd-ef1234567890");
-        var template = CreateTemplate();
-        var ctx = CreateContext(
-            workItemId: workItemId,
-            projectSecrets: new Dictionary<string, string> { ["MY_SECRET"] = "value" });
-
-        var job = JobSpecBuilder.Build(template, ctx);
-
-        var volumes = job.Spec.Template.Spec.Volumes;
-        volumes.Should().Contain(v => v.Name == "project-secrets");
-        var secretVol = volumes.First(v => v.Name == "project-secrets");
-        secretVol.Secret.Should().NotBeNull();
-        // WorkItemId "abcdef12-3456-7890-abcd-ef1234567890" → ToString("N") = "abcdef1234567890abcdef1234567890" → [..8] = "abcdef12"
-        secretVol.Secret.SecretName.Should().Be("caa-secrets-abcdef12");
-        secretVol.Secret.Optional.Should().BeTrue();
-
-        var container = job.Spec.Template.Spec.Containers[0];
-        container.VolumeMounts.Should().Contain(vm => vm.Name == "project-secrets");
-        var secretMount = container.VolumeMounts.First(vm => vm.Name == "project-secrets");
-        secretMount.MountPath.Should().Be("/var/run/secrets/project-secrets");
-        secretMount.ReadOnlyProperty.Should().BeTrue();
     }
 }
