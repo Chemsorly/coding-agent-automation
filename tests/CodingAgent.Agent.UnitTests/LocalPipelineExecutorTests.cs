@@ -2503,6 +2503,74 @@ public class LocalPipelineExecutorTests : IDisposable
         }
     }
 
+    // The connection manager replaces the connection after the executor took the source: an operator triage's step
+    // transitions (reporter) and result report (orchestrator proxy) must go to the new one.
+    [Fact]
+    public async Task ExecuteAsync_ConnectionReplacedDuringTheRun_HubCallsGoToTheNewConnection()
+    {
+        var (mockFactory, mockRepo, _) = CreateCompletedOutcomeMocks();
+        var replaced = new RecordingHubConnection();
+        var replacement = new RecordingHubConnection();
+        HubConnection current = replaced;
+        var source = new HubConnectionSource(() => current);
+        // The providers are created after the orchestrator proxy took the source.
+        mockFactory.Setup(f => f.CreateRepositoryProvider(It.IsAny<ProviderConfig>()))
+            .Callback(() => current = replacement)
+            .Returns(mockRepo.Object);
+        HubConnectionSource? reporterSource = null;
+        var reporterFactory = HubConnectionSourceTests.ReporterFactory(hub => reporterSource = hub);
+        var config = new PipelineConfiguration { WorkspaceBaseDirectory = Path.GetTempPath(), TriageReviewEnabled = false };
+        var executor = new LocalPipelineExecutor(new LocalPipelineExecutorDependencies(
+            _mockOrchestrator.Object, _mockHttpClientFactory.Object, config,
+            _mockQualityGateValidator.Object, _mockLogger.Object,
+            AgentIdentity: new AgentId("test-agent"),
+            ReporterFactory: reporterFactory.Object,
+            ProviderFactoryOverride: mockFactory.Object));
+        var jobId = Guid.NewGuid().ToString();
+        var workspaceDir = Path.Combine(Path.GetTempPath(), jobId);
+        var triageResultPath = Path.Combine(workspaceDir, AgentWorkspacePaths.TriageResultFilePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(triageResultPath)!);
+        await File.WriteAllTextAsync(triageResultPath,
+            """{"verdict":"inconclusive","summary":"Cannot determine root cause","investigated":[],"drafts":[],"questions":[]}""");
+        var job = new JobAssignmentMessage
+        {
+            JobId = jobId,
+            IssueIdentifier = "owner/repo#1",
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = "owner/repo#1", Title = "Test", Description = "Test", Labels = [] },
+            ParsedIssue = new ParsedIssue { RequirementsSection = "", AcceptanceCriteria = [] },
+            RepoProviderConfigId = "",
+            AgentProviderConfigId = "",
+            IssueProviderConfigId = TriageConstants.ProviderConfigId,
+            RunType = PipelineRunType.Triage,
+            PipelineConfiguration = config,
+            ProviderConfigs = [],
+            ReviewerConfigs = [],
+            QualityGateConfigs = [],
+            IssueComments = [],
+            InitiatedBy = "test"
+        };
+
+        try
+        {
+            await using var batcher = new OutputBatcher();
+
+            var result = await executor.ExecuteAsync(job, source, batcher, null, CancellationToken.None);
+
+            result.FinalStep.Should().Be(PipelineStep.Completed);
+        }
+        finally
+        {
+            if (Directory.Exists(workspaceDir))
+                Directory.Delete(workspaceDir, recursive: true);
+        }
+
+        reporterSource.Should().BeSameAs(source);
+        replacement.Invocations.Select(i => i.MethodName).Should()
+            .Contain(HubMethodNames.ReportTriageResult)
+            .And.Contain(HubMethodNames.ReportStepTransition);
+        replaced.Invocations.Should().BeEmpty();
+    }
+
     /// <summary>
     /// Covers the CompletedOutcome branch for PipelineRunType.DecompositionAnalysis.
     /// <para>

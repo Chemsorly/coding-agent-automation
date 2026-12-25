@@ -8,7 +8,6 @@ namespace CodingAgent.Agent;
 /// Default implementation of <see cref="IPipelineReporterFactory"/> that creates
 /// <see cref="PipelineSignalRReporter"/> instances with the provided logger.
 /// </summary>
-// TODO: Add unit tests for PipelineReporterFactory.Create to verify it produces a correctly-configured PipelineSignalRReporter with the expected parameters. Currently no test validates this factory's behavior.
 public sealed class PipelineReporterFactory : IPipelineReporterFactory
 {
     private readonly Serilog.ILogger _logger;
@@ -20,7 +19,7 @@ public sealed class PipelineReporterFactory : IPipelineReporterFactory
     }
 
     public PipelineSignalRReporter Create(
-        HubConnection connection,
+        HubConnectionSource connection,
         OutputBatcher outputBatcher,
         string jobId,
         PipelineRun run,

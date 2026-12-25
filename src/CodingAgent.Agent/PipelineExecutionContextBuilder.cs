@@ -207,7 +207,7 @@ internal sealed class PipelineExecutionContextBuilder
         IRepositoryProvider? brainProvider,
         IPipelineProvider? pipelineProvider,
         OrchestratorProxy issueOps,
-        HubConnection connection,
+        HubConnectionSource connection,
         OutputBatcher outputBatcher,
         Action<PipelineStep?>? onStepChanged,
         CancellationToken ct)
@@ -440,7 +440,7 @@ internal sealed record PipelineBuildRequest(
     IRepositoryProvider? BrainProvider,
     IPipelineProvider? PipelineProvider,
     OrchestratorProxy IssueOps,
-    Microsoft.AspNetCore.SignalR.Client.HubConnection Connection,
+    HubConnectionSource Connection,
     OutputBatcher OutputBatcher,
     Action<PipelineStep?>? OnStepChanged,
     CancellationToken Ct);

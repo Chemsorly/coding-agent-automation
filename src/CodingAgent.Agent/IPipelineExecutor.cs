@@ -28,7 +28,7 @@ public interface IPipelineExecutor
     /// <returns>Completion payload with final step, timing, and result metadata.</returns>
     Task<JobCompletionPayload> ExecuteAsync(
         JobAssignmentMessage job,
-        HubConnection connection,
+        HubConnectionSource connection,
         OutputBatcher outputBatcher,
         Action<PipelineStep?>? onStepChanged,
         CancellationToken ct);

@@ -78,7 +78,7 @@ public sealed class LocalConsolidationExecutor : IConsolidationExecutor
     /// <returns>The consolidation job result.</returns>
     public Task<ConsolidationJobResult> ExecuteAsync(
         ConsolidationJobMessage job,
-        HubConnection connection,
+        HubConnectionSource connection,
         CancellationToken ct)
         => ExecuteAsync(job, connection, null, null, ct);
 
@@ -89,7 +89,7 @@ public sealed class LocalConsolidationExecutor : IConsolidationExecutor
     /// </summary>
     public async Task<ConsolidationJobResult> ExecuteAsync(
         ConsolidationJobMessage job,
-        HubConnection connection,
+        HubConnectionSource connection,
         OutputBatcher? outputBatcher,
         Action<PipelineStep?>? onStepChanged,
         CancellationToken ct)
@@ -205,7 +205,7 @@ public sealed class LocalConsolidationExecutor : IConsolidationExecutor
             result.ProviderFailure = providerFailure;
         try
         {
-            await connection.InvokeAsync(HubMethodNames.ReportConsolidationComplete, result, ct);
+            await connection.Current.InvokeAsync(HubMethodNames.ReportConsolidationComplete, result, ct);
             _logger.Information("Reported consolidation result for job {JobId}: success={Success}",
                 job.JobId, result.Success);
         }

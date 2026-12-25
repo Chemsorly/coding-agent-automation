@@ -49,8 +49,18 @@ public sealed class AgentConnectionManager : IAgentConnectionManager
     /// <inheritdoc />
     public event Func<Task>? OnForceDisconnect;
 
-    /// <inheritdoc />
-    public event Func<Task>? OnReconnected;
+    /// <summary>Wait before each additional re-registration attempt. Test seam.</summary>
+    internal TimeSpan ExtendedRetryDelay
+    {
+        get => _coordinator.ExtendedRetryDelay;
+        set => _coordinator.ExtendedRetryDelay = value;
+    }
+
+    /// <summary>
+    /// Test seam (null in production): replaces the backoff of the reconnect that follows a failed
+    /// re-registration.
+    /// </summary>
+    internal Func<int, TimeSpan>? ReconnectDelayOverride { get; set; }
 
     public AgentConnectionManager(
         IHubConnectionManager hubManager,
@@ -311,58 +321,42 @@ public sealed class AgentConnectionManager : IAgentConnectionManager
 
     private async Task HandleReconnectedAsync(string? connectionId)
     {
-        // Reset the registration gate BEFORE any awaits so callers that land in the
-        // reconnect window are held until re-registration succeeds.
-        _coordinator.ResetRegistrationGate();
-
         _logger.Information("Agent {AgentId} reconnected (connection: {ConnectionId}), re-registering",
             _agentId.Value, connectionId);
 
         if (_currentRegistration is null)
         {
             _logger.Warning("No registration message available for re-registration after reconnection");
-            // Complete the gate so callers are not permanently blocked
-            _coordinator.CompleteRegistrationGate();
             return;
         }
 
-        var hubManager = _coordinator.CurrentManager;
-        if (hubManager is null)
+        await _coordinator.ReRegisterAsync(ReplaceUnregisteredConnectionAsync);
+    }
+
+    /// <summary>
+    /// A connection that is up but that the orchestrator rejects is replaced by a new one; the process stops
+    /// only when the new connection fails too. A connection that is down is kept: SignalR reconnects it (or
+    /// closes it), and either event recovers from there.
+    /// </summary>
+    private Task ReplaceUnregisteredConnectionAsync()
+    {
+        if (_coordinator.CurrentManager is not { IsConnected: true } replaced)
         {
+            _logger.Warning("Agent {AgentId} cannot re-register while the connection is down, leaving it to reconnect",
+                _agentId.Value);
+            // As during any outage, callers are not held until the Reconnected event.
             _coordinator.CompleteRegistrationGate();
-            return;
+            return Task.CompletedTask;
         }
 
-        try
-        {
-            await _signalRPipeline.ExecuteAsync(async token =>
-                await hubManager.Connection.InvokeAsync(
-                    HubMethodNames.RegisterAgent, _currentRegistration, token),
-                // Fire-and-forget: reconnect event handler has no ambient token; reconnection must proceed
-                CancellationToken.None);
-            _logger.Information("Agent {AgentId} re-registered after reconnection", _agentId.Value);
-            // Gate complete — unblock waiters
-            _coordinator.CompleteRegistrationGate();
-        }
-        catch (Exception ex)
-        {
-            _logger.Error(ex, "Failed to re-register agent {AgentId} after reconnection", _agentId.Value);
-            // Complete the gate with failure so callers proceed rather than hanging;
-            // the underlying Polly retry will handle the hub call failure.
-            _coordinator.CompleteRegistrationGate();
-        }
+        _logger.Error("Agent {AgentId} cannot re-register after all recovery attempts, building a new connection",
+            _agentId.Value);
 
-        if (OnReconnected is not null)
-        {
-            try
-            {
-                await OnReconnected();
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning(ex, "OnReconnected handler failed");
-            }
-        }
+        // Registering the new connection can make the server send ForceDisconnect to this one,
+        // which must not cancel the running job.
+        replaced.OnForceDisconnect -= HandleForceDisconnectAsync;
+
+        return HandleTerminalClosedAsync(null, delayOverride: ReconnectDelayOverride);
     }
 
     internal Task HandleTerminalClosedAsync(Exception? error, int maxAttempts = 10, Func<int, TimeSpan>? delayOverride = null)

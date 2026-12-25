@@ -12,7 +12,8 @@ internal sealed record HubInvocation(string MethodName, object?[] Args);
 
 /// <summary>
 /// <see cref="HubConnection"/> test double that never opens a transport. The <c>InvokeAsync</c> extension
-/// methods end in <c>InvokeCoreAsync</c>, which this class overrides to record the call and complete it
+/// methods end in <c>InvokeCoreAsync</c> (and <c>SendAsync</c> in <c>SendCoreAsync</c>), which this class overrides
+/// to record the call and complete it
 /// (or fail it with <see cref="InvokeException"/>), so tests can observe hub calls such as
 /// <c>RegisterAgent</c> and <c>DeregisterAgent</c> without a server.
 /// </summary>
@@ -36,6 +37,12 @@ internal sealed class RecordingHubConnection : HubConnection
 
     /// <summary>When set, every invocation fails with this exception.</summary>
     public Exception? InvokeException { get; set; }
+
+    /// <summary>What every successful invocation returns.</summary>
+    public object? InvokeResult { get; set; }
+
+    /// <summary>Runs on every invocation, after it is recorded, so a test can change state mid-sequence.</summary>
+    public Action? OnInvoke { get; set; }
 
     /// <summary>
     /// Per-call exception queue. When non-empty, each invocation dequeues and throws the next
@@ -86,8 +93,13 @@ internal sealed class RecordingHubConnection : HubConnection
                 : InvokeException;
         }
 
+        OnInvoke?.Invoke();
+
         return ex is null
-            ? Task.FromResult<object?>(null)
+            ? Task.FromResult(InvokeResult)
             : Task.FromException<object?>(ex);
     }
+
+    public override Task SendCoreAsync(string methodName, object?[] args, CancellationToken cancellationToken = default) =>
+        InvokeCoreAsync(methodName, typeof(object), args, cancellationToken);
 }

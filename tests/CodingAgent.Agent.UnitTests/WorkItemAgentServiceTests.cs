@@ -425,9 +425,9 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
         var pipelineStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var executor = new Mock<IWorkItemExecutor>();
         executor.Setup(e => e.ExecuteAsync(
-                It.IsAny<JobAssignmentMessage>(), It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<JobAssignmentMessage>(), It.IsAny<HubConnectionSource>(),
                 It.IsAny<CodingAgent.Infrastructure.OutputBatcher>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
-            .Returns(async (JobAssignmentMessage _, Microsoft.AspNetCore.SignalR.Client.HubConnection _,
+            .Returns(async (JobAssignmentMessage _, HubConnectionSource _,
                 CodingAgent.Infrastructure.OutputBatcher _, Action<PipelineStep?>? _, CancellationToken ct) =>
             {
                 pipelineStarted.TrySetResult();
@@ -468,9 +468,9 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
         var pipelineStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var executor = new Mock<IWorkItemExecutor>();
         executor.Setup(e => e.ExecuteAsync(
-                It.IsAny<JobAssignmentMessage>(), It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<JobAssignmentMessage>(), It.IsAny<HubConnectionSource>(),
                 It.IsAny<CodingAgent.Infrastructure.OutputBatcher>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
-            .Returns(async (JobAssignmentMessage _, Microsoft.AspNetCore.SignalR.Client.HubConnection _,
+            .Returns(async (JobAssignmentMessage _, HubConnectionSource _,
                 CodingAgent.Infrastructure.OutputBatcher _, Action<PipelineStep?>? _, CancellationToken ct) =>
             {
                 pipelineStarted.TrySetResult();
@@ -492,6 +492,50 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
             Times.Never, "SIGTERM must not be reported as Cancelled (or any other status)");
         reporter.Verify(r => r.ReportCompletionAsync(It.IsAny<JobId>(), It.IsAny<JobCompletionPayload>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    // ── Hub connection of the job ────────────────────────────────────────
+
+    /// <summary>
+    /// The connection manager replaces a connection it cannot keep, so the executor gets a source that follows the
+    /// manager, not the instance that was current when the job started.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_HandsTheExecutorAConnectionSourceThatFollowsTheManager()
+    {
+        var client = new Mock<IWorkItemLifecycleClient>();
+        client.Setup(c => c.GetAssignmentAsync("wi-1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateMinimalAssignment("wi-1", "owner/repo#102"));
+        client.Setup(c => c.PostStatusAsync("wi-1", It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var first = new RecordingHubConnection();
+        var second = new RecordingHubConnection();
+        var current = first;
+        var connectionManager = new Mock<IAgentConnectionManager>();
+        connectionManager.SetupGet(m => m.Connection).Returns(() => current);
+        Microsoft.AspNetCore.SignalR.Client.HubConnection? atStart = null;
+        Microsoft.AspNetCore.SignalR.Client.HubConnection? afterReplacement = null;
+        var executor = new Mock<IWorkItemExecutor>();
+        executor.Setup(e => e.ExecuteAsync(
+                It.IsAny<JobAssignmentMessage>(), It.IsAny<HubConnectionSource>(),
+                It.IsAny<CodingAgent.Infrastructure.OutputBatcher>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
+            .Returns((JobAssignmentMessage _, HubConnectionSource hub,
+                CodingAgent.Infrastructure.OutputBatcher _, Action<PipelineStep?>? _, CancellationToken _) =>
+            {
+                atStart = hub.Current;
+                current = second;
+                afterReplacement = hub.Current;
+                return Task.FromResult(new JobCompletionPayload { FinalStep = PipelineStep.Completed, CompletedAt = DateTimeOffset.UtcNow });
+            });
+        var service = new WorkItemAgentService(new WorkItemAgentServiceDependencies(
+            "wi-1", client.Object, connectionManager.Object, executor.Object, Mock.Of<IJobCompletionReporter>(),
+            new AgentId("agent-1"), _mockLifetime.Object, _mockLogger.Object));
+
+        var exitCode = await RunUntilStoppedAsync(service);
+
+        exitCode.Should().Be(0);
+        atStart.Should().BeSameAs(first);
+        afterReplacement.Should().BeSameAs(second);
     }
 
     // ── ForceFlush Return Value Handling ─────────────────────────────────

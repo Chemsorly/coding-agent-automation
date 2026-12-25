@@ -24,7 +24,7 @@ public interface IWorkItemExecutor
     /// <returns>Completion payload with final step, timing, and result metadata.</returns>
     Task<JobCompletionPayload> ExecuteAsync(
         JobAssignmentMessage assignment,
-        HubConnection connection,
+        HubConnectionSource connection,
         OutputBatcher outputBatcher,
         Action<PipelineStep?>? onStepChanged,
         CancellationToken ct);

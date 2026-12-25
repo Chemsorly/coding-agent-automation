@@ -43,14 +43,14 @@ public class AgentConnectionManagerGateTests
         var (manager, fakeHub) = CreateManager();
         manager.UpdateRegistration(TestRegistration);
 
-        // Trigger HandleReconnectedAsync — resets gate, then TrySetResult (even on failure)
+        // Trigger HandleReconnectedAsync — resets the gate and opens it when recovery ends, even without success
         await fakeHub.SimulateReconnectedAsync("new-conn");
 
         manager.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully.Should().BeTrue(
             "gate is complete after HandleReconnectedAsync — should return immediately");
     }
 
-    // ── Gate is completed by TrySetResult even on registration failure ────
+    // ── Gate is completed even when every registration fails ──────────────
 
     [Fact]
     public async Task WaitForRegistrationAsync_AfterHandleReconnected_ReturnsPromptly()
@@ -59,7 +59,7 @@ public class AgentConnectionManagerGateTests
         manager.UpdateRegistration(TestRegistration);
 
         // Trigger HandleReconnectedAsync (registration will fail — InvokeAsync throws on unstarted conn)
-        // but the handler sets TrySetResult even on failure so waiters are not stuck.
+        // but the gate is opened when recovery gives up, so waiters are not stuck.
         await fakeHub.SimulateReconnectedAsync("new-conn");
 
         // WaitForRegistrationAsync should return at once (gate completed with result/cancelled)
@@ -238,7 +238,12 @@ public class AgentConnectionManagerGateTests
             fakeHub,
             factory,
             new AgentId("gate-agent"),
-            Mock.Of<Serilog.ILogger>());
+            Mock.Of<Serilog.ILogger>())
+        {
+            // Registration on the fake's unstarted connection always fails, so a reconnect goes through every
+            // additional attempt: 15 s at the real delay.
+            ExtendedRetryDelay = TimeSpan.FromMilliseconds(1)
+        };
 
         return (manager, fakeHub);
     }

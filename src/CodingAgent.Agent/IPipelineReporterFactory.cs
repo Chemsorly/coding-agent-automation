@@ -21,7 +21,7 @@ public interface IPipelineReporterFactory
     /// <param name="onStepChanged">Optional callback for step change notifications.</param>
     // TODO: Return an IPipelineReporter interface instead of the concrete PipelineSignalRReporter to improve testability — tests that mock this factory currently cannot substitute a fake reporter without constructing the real sealed class.
     PipelineSignalRReporter Create(
-        HubConnection connection,
+        HubConnectionSource connection,
         OutputBatcher outputBatcher,
         string jobId,
         PipelineRun run,

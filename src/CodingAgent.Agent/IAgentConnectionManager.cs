@@ -4,8 +4,8 @@ using Microsoft.AspNetCore.SignalR.Client;
 namespace CodingAgent.Agent;
 
 /// <summary>
-/// Shared connection lifecycle manager used by both <see cref="AgentWorkerService"/> (long-running)
-/// and <see cref="WorkItemAgentService"/> (K8s ephemeral). Encapsulates:
+/// Connection lifecycle manager of a job agent (<see cref="WorkItemAgentService"/>, K8s ephemeral).
+/// Encapsulates:
 /// <list type="bullet">
 ///   <item>SignalR connection + automatic reconnection with re-registration</item>
 ///   <item>Polly resilience pipeline for hub invocations</item>
@@ -57,12 +57,6 @@ public interface IAgentConnectionManager : IAsyncDisposable
     /// Services should cancel running work and prepare for shutdown.
     /// </summary>
     event Func<Task>? OnForceDisconnect;
-
-    /// <summary>
-    /// Fired when the connection is re-established after a disconnection.
-    /// The manager automatically re-registers; this event is informational.
-    /// </summary>
-    event Func<Task>? OnReconnected;
 
     /// <summary>
     /// Updates the current pipeline step reported in heartbeats.

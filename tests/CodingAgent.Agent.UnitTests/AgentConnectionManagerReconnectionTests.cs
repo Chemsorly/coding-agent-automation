@@ -1,5 +1,7 @@
 using AwesomeAssertions;
+using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using Microsoft.AspNetCore.SignalR;
 using Moq;
 using Xunit;
 
@@ -12,12 +14,26 @@ namespace CodingAgent.Agent.UnitTests;
 /// </summary>
 public sealed class AgentConnectionManagerReconnectionTests
 {
-    private static readonly AgentRegistrationMessage DefaultRegistration = new()
+    /// <summary>Only a hang detector: a stalled test host must not fail a test.</summary>
+    private static readonly TimeSpan HangTimeout = TimeSpan.FromSeconds(30);
+
+    private static readonly AgentRegistrationMessage JobRegistration = new()
     {
         AgentId = "agent-recon",
         Hostname = "test-host",
         Labels = [],
-        ActiveJob = null
+        ActiveJob = new ActiveJobState
+        {
+            RunId = "run-1",
+            IssueIdentifier = "org/repo#42",
+            IssueTitle = "Test Issue",
+            IssueProviderConfigId = "issue-cfg-1",
+            RepoProviderConfigId = "repo-cfg-1",
+            AgentProviderConfigId = "agent-cfg-1",
+            InitiatedBy = "tester",
+            CurrentStep = PipelineStep.GeneratingCode,
+            StartedAt = DateTimeOffset.UtcNow
+        }
     };
 
     // ── Constructor guards ────────────────────────────────────────────────
@@ -51,24 +67,7 @@ public sealed class AgentConnectionManagerReconnectionTests
         await act.Should().NotThrowAsync("double dispose must not throw");
     }
 
-    // ── SimulateReconnectedAsync — OnReconnected subscriber fires ─────────
-
-    [Fact]
-    public async Task SimulateReconnected_WithRegistration_FiresOnReconnectedSubscriber()
-    {
-        var (manager, fakeHub) = CreateManager();
-        manager.UpdateRegistration(DefaultRegistration);
-
-        var fired = false;
-        manager.OnReconnected += () => { fired = true; return Task.CompletedTask; };
-
-        // Trigger via the Simulate helper (the only external way to fire the event)
-        await fakeHub.SimulateReconnectedAsync("new-conn");
-        await Task.Delay(100);
-
-        fired.Should().BeTrue(
-            "OnReconnected must fire after reconnection (even when re-registration attempt fails on FakeHub)");
-    }
+    // ── SimulateReconnectedAsync ──────────────────────────────────────────
 
     [Fact]
     public async Task SimulateReconnected_NoRegistration_DoesNotThrow()
@@ -86,21 +85,183 @@ public sealed class AgentConnectionManagerReconnectionTests
             "null registration on reconnect must be handled gracefully");
     }
 
+    // ── Re-registration after a reconnect ─────────────────────────────────
+
     [Fact]
-    public async Task SimulateReconnected_SubscriberThrows_IsSwallowed()
+    public void ExtendedRetryDelay_DefaultsToFiveSecondsWithRealReconnectBackoff()
     {
-        var (manager, fakeHub) = CreateManager();
-        manager.UpdateRegistration(DefaultRegistration);
-        manager.OnReconnected += () => throw new InvalidOperationException("subscriber boom");
+        var (manager, _) = CreateManager();
 
-        var act = async () =>
-        {
-            await fakeHub.SimulateReconnectedAsync("conn");
-            await Task.Delay(50);
-        };
+        manager.ExtendedRetryDelay.Should().Be(TimeSpan.FromSeconds(5));
+        manager.ReconnectDelayOverride.Should().BeNull();
+    }
 
-        await act.Should().NotThrowAsync(
-            "subscriber exceptions must be swallowed to protect the connection lifecycle");
+    [Fact]
+    public async Task Reconnected_RegistrationFailsOnce_ALaterAttemptRegisters()
+    {
+        var (manager, oldHub, connection, factory) = CreateUnregisteredManager(
+            () => new FakeHubConnectionManager(new RecordingHubConnection()));
+        connection.InvokeException = null;
+        connection.InvokeExceptionQueue.Enqueue(new HubException("boom")); // not retried by the SignalR pipeline
+
+        await oldHub.SimulateReconnectedAsync("new-conn").WaitAsync(HangTimeout);
+
+        connection.Invocations.Should().HaveCount(2)
+            .And.OnlyContain(i => i.MethodName == HubMethodNames.RegisterAgent);
+        factory.CreateCallCount.Should().Be(0, "a later attempt on the same connection succeeded");
+        manager.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Reconnected_AllAttemptsFail_BuildsANewConnectionAndRegistersThere()
+    {
+        var (newHub, newConnection, started, release) = CreateHeldHub();
+        var stopCalls = 0;
+        var (manager, oldHub, oldConnection, factory) = CreateUnregisteredManager(
+            () => newHub, Lifetime(() => stopCalls++));
+
+        var reconnect = oldHub.SimulateReconnectedAsync("new-conn");
+        await started.Task.WaitAsync(HangTimeout);
+        var waiter = manager.WaitForRegistrationAsync(CancellationToken.None);
+        waiter.IsCompleted.Should().BeFalse("callers are held until the new connection is registered");
+
+        release.SetResult();
+        await reconnect.WaitAsync(HangTimeout);
+        manager.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully.Should().BeTrue();
+        await waiter.WaitAsync(HangTimeout);
+
+        oldConnection.Invocations.Should().HaveCount(4, "the immediate attempt and three additional ones");
+        factory.CreateCallCount.Should().Be(1);
+        var sent = newConnection.Invocations.Should().ContainSingle().Subject;
+        sent.MethodName.Should().Be(HubMethodNames.RegisterAgent);
+        sent.Args[0].Should().BeSameAs(JobRegistration);
+        manager.Connection.Should().BeSameAs(newConnection);
+        oldHub.DisposeCallCount.Should().Be(1);
+        stopCalls.Should().Be(0, "the running job survives");
+    }
+
+    [Fact]
+    public async Task Reconnected_NewConnectionFailsToo_StopsTheProcessOnce()
+    {
+        var stopCalls = 0;
+        var (_, oldHub, _, factory) = CreateUnregisteredManager(
+            () => new FakeHubConnectionManager { StartException = new InvalidOperationException("cannot connect") },
+            Lifetime(() => stopCalls++));
+
+        await oldHub.SimulateReconnectedAsync("new-conn").WaitAsync(HangTimeout);
+
+        factory.CreateCallCount.Should().Be(10);
+        stopCalls.Should().Be(1);
+    }
+
+    // Registering the new connection makes the server force-disconnect the old one, and HubConnectionManager
+    // then stops it. Neither may cancel the job or start a second recovery; a user's cancel must still arrive.
+    [Fact]
+    public async Task Reconnected_WhileTheNewConnectionIsBuilt_TheOldOneCannotCancelTheJobOrStartARecovery()
+    {
+        var (newHub, _, started, release) = CreateHeldHub();
+        var (manager, oldHub, oldConnection, factory) = CreateUnregisteredManager(() => newHub);
+        var forceDisconnects = 0;
+        var cancelledJobs = new List<string>();
+        manager.OnForceDisconnect += () => { forceDisconnects++; return Task.CompletedTask; };
+        manager.OnCancelJobReceived += jobId => { cancelledJobs.Add(jobId); return Task.CompletedTask; };
+        await oldHub.SimulateForceDisconnectAsync();
+        forceDisconnects.Should().Be(1, "positive control: the current connection forwards ForceDisconnect");
+
+        var reconnect = oldHub.SimulateReconnectedAsync("new-conn");
+        await started.Task.WaitAsync(HangTimeout);
+
+        await oldHub.SimulateForceDisconnectAsync();
+        forceDisconnects.Should().Be(1, "the connection being replaced must not cancel the job");
+        oldHub.SimulateClosedAsync().IsCompletedSuccessfully.Should().BeTrue("no second reconnect may start");
+        oldHub.SimulateReconnectedAsync("again").IsCompletedSuccessfully.Should().BeTrue();
+        oldConnection.Invocations.Should().HaveCount(4, "the running reconnect registers the agent");
+        await oldHub.SimulateCancelJobAsync("job-1");
+        cancelledJobs.Should().Equal("job-1");
+
+        release.SetResult();
+        await reconnect.WaitAsync(HangTimeout);
+        factory.CreateCallCount.Should().Be(1);
+    }
+
+    // SignalR restores a connection that dropped during the attempts, and the running job holds calls on it, so it
+    // is not replaced: its own Reconnected event registers the agent.
+    [Fact]
+    public async Task Reconnected_ConnectionDropsDuringTheAttempts_IsLeftToReconnectByItself()
+    {
+        var stopCalls = 0;
+        var logger = new Mock<Serilog.ILogger>();
+        var (manager, oldHub, connection, factory) = CreateUnregisteredManager(
+            () => new FakeHubConnectionManager(new RecordingHubConnection()), Lifetime(() => stopCalls++), logger.Object);
+        var forceDisconnects = 0;
+        manager.OnForceDisconnect += () => { forceDisconnects++; return Task.CompletedTask; };
+        connection.InvokeException = new InvalidOperationException(
+            "The 'InvokeCoreAsync' method cannot be called if the connection is not active");
+        connection.OnInvoke = () => oldHub.IsConnected = false;
+
+        await oldHub.SimulateReconnectedAsync("new-conn").WaitAsync(HangTimeout);
+
+        connection.Invocations.Should().HaveCount(4);
+        factory.CreateCallCount.Should().Be(0, "SignalR reconnects a dropped connection");
+        oldHub.DisposeCallCount.Should().Be(0);
+        stopCalls.Should().Be(0);
+        manager.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully.Should().BeTrue(
+            "during an outage callers are not held");
+        logger.Verify(l => l.Warning(It.Is<string>(m => m.Contains("leaving it to reconnect")), "agent-recon"), Times.Once);
+        await oldHub.SimulateForceDisconnectAsync();
+        forceDisconnects.Should().Be(1, "the connection is kept with all its handlers");
+
+        connection.OnInvoke = null;
+        connection.InvokeException = null;
+        oldHub.IsConnected = true;
+        await oldHub.SimulateReconnectedAsync("restored").WaitAsync(HangTimeout);
+
+        connection.Invocations.Should().HaveCount(5);
+        manager.Connection.Should().BeSameAs(connection);
+        factory.CreateCallCount.Should().Be(0);
+    }
+
+    // The running pipeline was handed the connection before the swap. Its hub calls must follow the swap.
+    [Fact]
+    public async Task Reconnected_ConnectionIsReplaced_TheRunningPipelineCallsTheNewOne()
+    {
+        var newConnection = new RecordingHubConnection();
+        var (manager, oldHub, oldConnection, _) = CreateUnregisteredManager(
+            () => new FakeHubConnectionManager(newConnection));
+        using var issueOps = new OrchestratorProxy(new HubConnectionSource(() => manager.Connection), "job-1");
+
+        await oldHub.SimulateReconnectedAsync("new-conn").WaitAsync(HangTimeout);
+        await issueOps.SwapLabelAsync("owner/repo#1", "agent:done", CancellationToken.None);
+
+        newConnection.Invocations.Select(i => i.MethodName).Should().Equal(
+            HubMethodNames.RegisterAgent, HubMethodNames.RequestLabelChange);
+        oldConnection.Invocations.Should().OnlyContain(i => i.MethodName == HubMethodNames.RegisterAgent);
+    }
+
+    [Fact]
+    public async Task Reconnected_ShutdownDuringDelay_KeepsTheConnectionAndOpensGate()
+    {
+        using var shutdown = new CancellationTokenSource();
+        var stopCalls = 0;
+        var (manager, oldHub, connection, factory) = CreateUnregisteredManager(
+            () => new FakeHubConnectionManager(), Lifetime(() => stopCalls++, shutdown.Token));
+        manager.ExtendedRetryDelay = TimeSpan.FromMinutes(10);
+
+        var reconnect = oldHub.SimulateReconnectedAsync("new-conn");
+        await connection.WaitForInvocationsAsync(HubMethodNames.RegisterAgent, 1).WaitAsync(HangTimeout);
+        var waiter = manager.WaitForRegistrationAsync(CancellationToken.None);
+        reconnect.IsCompleted.Should().BeFalse();
+        waiter.IsCompleted.Should().BeFalse();
+
+        await shutdown.CancelAsync();
+
+        await reconnect.WaitAsync(HangTimeout);
+        // Asserted on the gate itself: a waiter also ends on the gate's own timeout.
+        manager.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully.Should().BeTrue();
+        await waiter.WaitAsync(HangTimeout);
+        connection.Invocations.Should().ContainSingle();
+        factory.CreateCallCount.Should().Be(0);
+        stopCalls.Should().Be(0);
     }
 
     // ── SimulateClosedAsync — reconnection loop fires ─────────────────────
@@ -241,6 +402,50 @@ public sealed class AgentConnectionManagerReconnectionTests
             hub, factory, new AgentId("agent-1"),
             Mock.Of<Serilog.ILogger>());
         return (manager, hub);
+    }
+
+    /// <summary>A job agent on a live connection that rejects every registration, with the delays cut short.</summary>
+    private static (AgentConnectionManager Manager, FakeHubConnectionManager OldHub,
+        RecordingHubConnection OldConnection, FakeHubConnectionManagerFactory Factory)
+        CreateUnregisteredManager(
+            Func<IHubConnectionManager> factoryFunc,
+            Microsoft.Extensions.Hosting.IHostApplicationLifetime? lifetime = null,
+            Serilog.ILogger? logger = null)
+    {
+        var connection = new RecordingHubConnection { InvokeException = new HubException("boom") };
+        var hub = new FakeHubConnectionManager(connection) { IsConnected = true };
+        var factory = new FakeHubConnectionManagerFactory(factoryFunc);
+        var manager = new AgentConnectionManager(
+            hub, factory, new AgentId("agent-recon"), logger ?? Mock.Of<Serilog.ILogger>(), lifetime)
+        {
+            ExtendedRetryDelay = TimeSpan.FromMilliseconds(1),
+            ReconnectDelayOverride = _ => TimeSpan.Zero
+        };
+        manager.UpdateRegistration(JobRegistration);
+        return (manager, hub, connection, factory);
+    }
+
+    /// <summary>A replacement hub whose start waits for the test.</summary>
+    private static (FakeHubConnectionManager Hub, RecordingHubConnection Connection,
+        TaskCompletionSource Started, TaskCompletionSource Release) CreateHeldHub()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connection = new RecordingHubConnection();
+        var hub = new FakeHubConnectionManager(connection)
+        {
+            StartFunc = _ => { started.TrySetResult(); return release.Task; }
+        };
+        return (hub, connection, started, release);
+    }
+
+    private static Microsoft.Extensions.Hosting.IHostApplicationLifetime Lifetime(
+        Action stopApplication, CancellationToken appStopping = default)
+    {
+        var lifetimeMock = new Mock<Microsoft.Extensions.Hosting.IHostApplicationLifetime>();
+        lifetimeMock.Setup(l => l.ApplicationStopping).Returns(appStopping);
+        lifetimeMock.Setup(l => l.StopApplication()).Callback(stopApplication);
+        return lifetimeMock.Object;
     }
 
     // Helper to fire the OnClosed event on a FakeHubConnectionManager

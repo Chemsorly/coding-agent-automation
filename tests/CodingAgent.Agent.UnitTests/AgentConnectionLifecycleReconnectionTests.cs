@@ -1,6 +1,8 @@
 using AwesomeAssertions;
 using CodingAgent.Agent;
+using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Hosting;
 using Moq;
 
@@ -180,6 +182,109 @@ public class AgentConnectionLifecycleReconnectionTests
         stopCalled.Should().BeFalse("disposed — no retry or StopApplication");
     }
 
+    // ── HandleReconnectedAsync: additional attempts (chat) ────────────────
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task HandleReconnectedAsync_AttemptSucceedsAfterFailures_StopsRetryingAndKeepsProcess(int failures)
+    {
+        var stopCalls = 0;
+        var (lifecycle, connection) = CreateLifecycleWithConnection(() => stopCalls++);
+        for (var i = 0; i < failures; i++)
+            connection.InvokeExceptionQueue.Enqueue(new HubException("boom")); // not retried by the SignalR pipeline
+
+        await lifecycle.HandleReconnectedAsync("conn-id");
+
+        connection.Invocations.Should().HaveCount(failures + 1)
+            .And.OnlyContain(i => i.MethodName == HubMethodNames.RegisterAgent);
+        stopCalls.Should().Be(0);
+        lifecycle.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task HandleReconnectedAsync_AllFourAttemptsFail_StopsProcessOnceAndOpensGate()
+    {
+        var stopCalls = 0;
+        var (lifecycle, connection) = CreateLifecycleWithConnection(() => stopCalls++);
+        connection.InvokeException = new HubException("boom");
+
+        await lifecycle.HandleReconnectedAsync("conn-id");
+
+        connection.Invocations.Should().HaveCount(4)
+            .And.OnlyContain(i => i.MethodName == HubMethodNames.RegisterAgent);
+        stopCalls.Should().Be(1);
+        lifecycle.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task HandleReconnectedAsync_ShutdownDuringDelay_OpensGateWithoutStoppingProcess()
+    {
+        using var shutdown = new CancellationTokenSource();
+        var stopCalls = 0;
+        var (lifecycle, connection) = CreateLifecycleWithConnection(() => stopCalls++, shutdown.Token);
+        lifecycle.ExtendedRetryDelay = TimeSpan.FromMinutes(10);
+        connection.InvokeException = new HubException("boom");
+
+        var reconnect = lifecycle.HandleReconnectedAsync("conn-id");
+        await connection.WaitForInvocationsAsync(HubMethodNames.RegisterAgent, 1).WaitAsync(TimeSpan.FromSeconds(30));
+        var waiter = lifecycle.WaitForRegistrationAsync(CancellationToken.None);
+        reconnect.IsCompleted.Should().BeFalse("the handler waits before the next attempt");
+        waiter.IsCompleted.Should().BeFalse("callers are held while the agent is unregistered");
+
+        await shutdown.CancelAsync();
+
+        await reconnect.WaitAsync(TimeSpan.FromSeconds(30));
+        // Asserted on the gate itself: a waiter also ends on the gate's own timeout.
+        lifecycle.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully.Should().BeTrue();
+        await waiter.WaitAsync(TimeSpan.FromSeconds(30));
+        connection.Invocations.Should().ContainSingle();
+        stopCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task HandleReconnectedAsync_AdditionalAttempt_GoesThroughTheSignalRRetryPipeline()
+    {
+        var stopCalls = 0;
+        var (lifecycle, connection) = CreateLifecycleWithConnection(() => stopCalls++);
+        connection.InvokeExceptionQueue.Enqueue(new HubException("boom"));
+        for (var i = 0; i < 3; i++)
+            connection.InvokeExceptionQueue.Enqueue(new IOException("transient")); // retried by the pipeline
+
+        await lifecycle.HandleReconnectedAsync("conn-id");
+
+        connection.Invocations.Should().HaveCount(5, "the first additional attempt retries until it succeeds");
+        stopCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task HandleReconnectedAsync_ChatAgent_SendsANewRegistrationForItsChatSession()
+    {
+        var (lifecycle, connection) = CreateLifecycleWithConnection(() => { }, runtimeOptions: new AgentRuntimeOptions
+        {
+            IsChatMode = true,
+            ChatSessionId = "s-1",
+            ChatModel = "auto",
+            AgentLabels = ""
+        });
+
+        await lifecycle.HandleReconnectedAsync("conn-id");
+
+        var registration = connection.Invocations.Should().ContainSingle().Subject.Args[0]
+            .Should().BeOfType<AgentRegistrationMessage>().Subject;
+        registration.AgentId.Should().Be(new AgentId("test-agent"));
+        registration.Labels.Should().Equal("chat=true", "chat-session-id=s-1");
+        registration.ActiveJob.Should().BeNull();
+    }
+
+    [Fact]
+    public void ExtendedRetryDelay_DefaultsToFiveSeconds()
+    {
+        var (lifecycle, _, _) = CreateLifecycle();
+
+        lifecycle.ExtendedRetryDelay.Should().Be(TimeSpan.FromSeconds(5));
+    }
+
     // ── Event forwarding: OnCancelChat and OnFetchModels ─────────────────
 
     /// <summary>
@@ -333,6 +438,29 @@ public class AgentConnectionLifecycleReconnectionTests
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────
+
+    /// <summary>A lifecycle whose current connection records its hub calls and can be scripted to fail them.</summary>
+    private static (AgentConnectionLifecycle Lifecycle, RecordingHubConnection Connection) CreateLifecycleWithConnection(
+        Action stopApplication, CancellationToken appStoppingToken = default, AgentRuntimeOptions? runtimeOptions = null)
+    {
+        var connection = new RecordingHubConnection();
+        var lifetimeMock = new Mock<IHostApplicationLifetime>();
+        lifetimeMock.Setup(l => l.ApplicationStopping).Returns(appStoppingToken);
+        lifetimeMock.Setup(l => l.StopApplication()).Callback(stopApplication);
+
+        var lifecycle = new AgentConnectionLifecycle(
+            new FakeHubConnectionManager(connection),
+            new FakeHubConnectionManagerFactory(() => new FakeHubConnectionManager()),
+            new AgentId("test-agent"),
+            lifetimeMock.Object,
+            new Mock<Serilog.ILogger>().Object,
+            runtimeOptions)
+        {
+            ExtendedRetryDelay = TimeSpan.FromMilliseconds(1)
+        };
+
+        return (lifecycle, connection);
+    }
 
     private static (AgentConnectionLifecycle Lifecycle, FakeHubConnectionManager InitialManager, FakeHubConnectionManagerFactory Factory)
         CreateLifecycle(

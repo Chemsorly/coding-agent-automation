@@ -96,12 +96,12 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
     {
         _mockReporterFactory
             .Setup(f => f.Create(
-                It.IsAny<HubConnection>(),
+                It.IsAny<HubConnectionSource>(),
                 It.IsAny<OutputBatcher>(),
                 It.IsAny<string>(),
                 It.IsAny<PipelineRun>(),
                 It.IsAny<Action<PipelineStep?>?>()))
-            .Returns((HubConnection conn, OutputBatcher batcher, string jobId, PipelineRun run, Action<PipelineStep?>? onStep) =>
+            .Returns((HubConnectionSource conn, OutputBatcher batcher, string jobId, PipelineRun run, Action<PipelineStep?>? onStep) =>
                 new PipelineReporterFactory(_mockLogger.Object).Create(conn, batcher, jobId, run, onStep));
     }
 
@@ -168,7 +168,7 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
 
         result.Reporter.Should().NotBeNull();
         _mockReporterFactory.Verify(f => f.Create(
-            _connection, _batcher, "job-123",
+            It.Is<HubConnectionSource>(source => source.Current == _connection), _batcher, "job-123",
             It.IsAny<PipelineRun>(), null), Times.Once);
     }
 
@@ -606,12 +606,12 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         PipelineSignalRReporter? capturedReporter = null;
         _mockReporterFactory
             .Setup(f => f.Create(
-                It.IsAny<HubConnection>(),
+                It.IsAny<HubConnectionSource>(),
                 It.IsAny<OutputBatcher>(),
                 It.IsAny<string>(),
                 It.IsAny<PipelineRun>(),
                 It.IsAny<Action<PipelineStep?>?>()))
-            .Returns((HubConnection conn, OutputBatcher batcher, string jobId, PipelineRun run, Action<PipelineStep?>? onStep) =>
+            .Returns((HubConnectionSource conn, OutputBatcher batcher, string jobId, PipelineRun run, Action<PipelineStep?>? onStep) =>
             {
                 capturedReporter = new PipelineReporterFactory(_mockLogger.Object).Create(conn, batcher, jobId, run, onStep);
                 return capturedReporter;

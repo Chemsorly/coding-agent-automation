@@ -72,7 +72,7 @@ public class IPipelineExecutorTests
         mockPipeline
             .Setup(x => x.ExecuteAsync(
                 It.IsAny<JobAssignmentMessage>(),
-                It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<HubConnectionSource>(),
                 It.IsAny<OutputBatcher>(),
                 It.IsAny<Action<PipelineStep?>?>(),
                 It.IsAny<CancellationToken>()))
@@ -99,7 +99,7 @@ public class IPipelineExecutorTests
         // Verify the mock was called (proves routing went to IPipelineExecutor)
         mockPipeline.Verify(x => x.ExecuteAsync(
             It.IsAny<JobAssignmentMessage>(),
-            It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+            It.IsAny<HubConnectionSource>(),
             It.IsAny<OutputBatcher>(),
             It.IsAny<Action<PipelineStep?>?>(),
             It.IsAny<CancellationToken>()), Times.Once);
@@ -114,7 +114,7 @@ public class IPipelineExecutorTests
         mockPipeline
             .Setup(x => x.ExecuteAsync(
                 It.IsAny<JobAssignmentMessage>(),
-                It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<HubConnectionSource>(),
                 It.IsAny<OutputBatcher>(),
                 It.IsAny<Action<PipelineStep?>?>(),
                 It.IsAny<CancellationToken>()))
@@ -140,7 +140,7 @@ public class IPipelineExecutorTests
 
         mockPipeline.Verify(x => x.ExecuteAsync(
             It.IsAny<JobAssignmentMessage>(),
-            It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+            It.IsAny<HubConnectionSource>(),
             It.IsAny<OutputBatcher>(),
             It.IsAny<Action<PipelineStep?>?>(),
             It.IsAny<CancellationToken>()), Times.Once);
@@ -156,7 +156,7 @@ public class IPipelineExecutorTests
         mockConsolidation
             .Setup(x => x.ExecuteAsync(
                 It.IsAny<ConsolidationJobMessage>(),
-                It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<HubConnectionSource>(),
                 It.IsAny<OutputBatcher?>(),
                 It.IsAny<Action<PipelineStep?>?>(),
                 It.IsAny<CancellationToken>()))
@@ -178,7 +178,7 @@ public class IPipelineExecutorTests
         // Pipeline executor should NOT be called for consolidation tasks
         mockPipeline.Verify(x => x.ExecuteAsync(
             It.IsAny<JobAssignmentMessage>(),
-            It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+            It.IsAny<HubConnectionSource>(),
             It.IsAny<OutputBatcher>(),
             It.IsAny<Action<PipelineStep?>?>(),
             It.IsAny<CancellationToken>()), Times.Never);
@@ -191,7 +191,7 @@ public class IPipelineExecutorTests
         mockPipeline
             .Setup(x => x.ExecuteAsync(
                 It.IsAny<JobAssignmentMessage>(),
-                It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<HubConnectionSource>(),
                 It.IsAny<OutputBatcher>(),
                 It.IsAny<Action<PipelineStep?>?>(),
                 It.IsAny<CancellationToken>()))

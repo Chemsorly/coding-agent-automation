@@ -89,7 +89,7 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
     /// </summary>
     public async Task<JobCompletionPayload> ExecuteAsync(
         JobAssignmentMessage job,
-        HubConnection connection,
+        HubConnectionSource connection,
         OutputBatcher outputBatcher,
         Action<PipelineStep?>? onStepChanged,
         CancellationToken ct)
@@ -480,7 +480,7 @@ internal sealed record ExecutePipelineStepsRequest(
     IPipelineProvider? PipelineProvider,
     OrchestratorProxy IssueOps,
     ProviderConfig RepoConfig,
-    HubConnection Connection,
+    HubConnectionSource Connection,
     OutputBatcher OutputBatcher,
     Action<PipelineStep?>? OnStepChanged,
     CancellationToken Ct,

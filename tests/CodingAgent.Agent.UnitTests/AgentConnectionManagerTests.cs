@@ -17,7 +17,7 @@ namespace CodingAgent.Agent.UnitTests;
 /// - Reconnection triggers re-registration
 /// - Graceful deregistration on dispose
 /// - InvokeAsync wraps calls with resilience
-/// - CancelJob, ForceDisconnect and Reconnected subscriber routing and error swallowing
+/// - CancelJob and ForceDisconnect subscriber routing and error swallowing
 /// - StopApplication once terminal-close reconnection attempts are exhausted
 /// </summary>
 public class AgentConnectionManagerTests
@@ -246,18 +246,6 @@ public class AgentConnectionManagerTests
         manager.Should().NotBeNull();
     }
 
-    // ── OnReconnected event ──────────────────────────────────────────────
-
-    [Fact]
-    public void OnReconnected_CanBeSubscribed()
-    {
-        var manager = CreateManager();
-
-        manager.OnReconnected += () => Task.CompletedTask;
-
-        manager.Should().NotBeNull();
-    }
-
     // ── HandleCancelJobAsync ──────────────────────────────────────────────
 
     [Fact]
@@ -353,49 +341,31 @@ public class AgentConnectionManagerTests
     // ── HandleReconnectedAsync ────────────────────────────────────────────
 
     [Fact]
-    public async Task Reconnected_WithRegistration_FiresOnReconnectedSubscriber()
+    public async Task Reconnected_WithRegistration_SendsTheStoredRegistration()
     {
-        var (manager, hub) = CreateManagerWithFakeHub();
+        var recording = new RecordingHubConnection();
+        var fakeHub = new FakeHubConnectionManager(recording);
+        var manager = CreateManagerOver(fakeHub);
         manager.UpdateRegistration(DefaultRegistration);
 
-        var fired = false;
-        manager.OnReconnected += () => { fired = true; return Task.CompletedTask; };
+        await fakeHub.SimulateReconnectedAsync("new-conn");
 
-        await hub.SimulateReconnectedAsync("new-conn");
-        await Task.Delay(100); // allow async re-registration + subscriber to complete
-
-        fired.Should().BeTrue("OnReconnected subscriber must fire after reconnect attempt");
+        SentRegistration(recording).Should().BeSameAs(DefaultRegistration);
     }
 
     [Fact]
-    public async Task Reconnected_WithoutRegistration_DoesNotFireOnReconnectedSubscriber()
+    public async Task Reconnected_WithoutRegistration_SendsNothingAndLeavesTheGateOpen()
     {
-        // No UpdateRegistration → null registration → HandleReconnectedAsync returns early
-        var (manager, hub) = CreateManagerWithFakeHub();
+        var recording = new RecordingHubConnection();
+        var fakeHub = new FakeHubConnectionManager(recording);
+        var logger = new Mock<Serilog.ILogger>();
+        var manager = CreateManagerOver(fakeHub, logger.Object);
 
-        var fired = false;
-        manager.OnReconnected += () => { fired = true; return Task.CompletedTask; };
+        await fakeHub.SimulateReconnectedAsync("conn");
 
-        await hub.SimulateReconnectedAsync("conn");
-        await Task.Delay(50);
-
-        fired.Should().BeFalse("OnReconnected must NOT fire when there is no registration message");
-    }
-
-    [Fact]
-    public async Task Reconnected_SubscriberThrows_ExceptionIsSwallowed()
-    {
-        var (manager, hub) = CreateManagerWithFakeHub();
-        manager.UpdateRegistration(DefaultRegistration);
-        manager.OnReconnected += () => throw new InvalidOperationException("subscriber boom");
-
-        var act = async () =>
-        {
-            await hub.SimulateReconnectedAsync("conn");
-            await Task.Delay(100);
-        };
-
-        await act.Should().NotThrowAsync("OnReconnected subscriber exceptions must be swallowed");
+        recording.Invocations.Should().BeEmpty();
+        manager.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully.Should().BeTrue();
+        logger.Verify(l => l.Warning("No registration message available for re-registration after reconnection"), Times.Once);
     }
 
     // ── UpdateCurrentStep — volatile write-read safety ────────────────────
@@ -665,12 +635,12 @@ public class AgentConnectionManagerTests
         => Task.WhenAny(recording.WaitForInvocationsAsync(HubMethodNames.Heartbeat, count), loopTask)
             .WaitAsync(TimeSpan.FromSeconds(30));
 
-    private static AgentConnectionManager CreateManagerOver(FakeHubConnectionManager hub)
+    private static AgentConnectionManager CreateManagerOver(FakeHubConnectionManager hub, Serilog.ILogger? logger = null)
         => new(
             hub,
             new FakeHubConnectionManagerFactory(() => new FakeHubConnectionManager()),
             new AgentId("agent-1"),
-            Mock.Of<Serilog.ILogger>());
+            logger ?? Mock.Of<Serilog.ILogger>());
 
     private static AgentRegistrationMessage CreateRegistrationWithActiveJob(PipelineStep step) => new()
     {
