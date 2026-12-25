@@ -127,7 +127,10 @@ public sealed class ProjectConnectionsTests : E2ETestBase
         await form.ChooseAsync(AddRepositoryPageObject.Tracker, "Another connection");
         await form.ChooseAsync(AddRepositoryPageObject.Ci, "Another connection");
         foreach (var part in new[] { AddRepositoryPageObject.Repository, AddRepositoryPageObject.Tracker, AddRepositoryPageObject.Ci })
-            Assert.Equal(["New connection"], await AddRepositoryPageObject.OptionsAsync(form.ExistingOf(part)));
+        {
+            await Assertions.Expect(form.ProviderOf(part)).ToBeVisibleAsync();
+            await Assertions.Expect(form.ExistingOf(part)).ToHaveCountAsync(0); // no list, as there is nothing to choose
+        }
         Assert.Equal(["None"], await AddRepositoryPageObject.OptionsAsync(form.BrainSelect));
 
         // Not on the Connections tab

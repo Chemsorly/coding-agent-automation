@@ -57,6 +57,8 @@ public sealed class AddRepositoryPageObject(IPage page, string baseUrl)
     public static async Task<IReadOnlyList<string>> OptionsAsync(ILocator select) =>
         (await select.Locator("option").AllTextContentsAsync()).Select(t => t.Trim()).ToList();
 
+    public ILocator ProviderOf(string part) => Part(part).Locator("[data-testid='connection-provider']");
+
     public ILocator ExistingOf(string part) => Part(part).Locator("[data-testid='connection-existing']");
 
     public ILocator BrainSelect => page.Locator("[data-testid='repository-brain']");
