@@ -39,3 +39,59 @@ public sealed record UiSavedConnection(string Id, string Message);
 /// POST …/connections/check: the form's values, and the stored connection they edit, whose credentials replace the masked ones.
 /// </summary>
 public sealed record UiConnectionCheckRequest(string? ConnectionId, ProviderConfig Draft);
+
+/// <summary>
+/// One connection part of the "Add repository" form. Exactly one of the three is set: a stored connection, the same provider
+/// and repository as the repository part, or the values of a new connection.
+/// </summary>
+public sealed record UiConnectionPart(string? ExistingId, bool SameAsRepository, ProviderConfig? Draft);
+
+/// <summary>The parts of the form that name a connection.</summary>
+public enum UiRepositoryPart { Repository, IssueTracker, Ci }
+
+/// <summary>
+/// POST /api/ui/settings/projects/{projectId}/repositories: a repository with its connections. All of it is stored, or
+/// nothing.
+/// </summary>
+public sealed record UiAddRepositoryRequest
+{
+    public required string Name { get; init; }
+
+    public required UiConnectionPart Repository { get; init; }
+
+    public required UiConnectionPart IssueTracker { get; init; }
+
+    /// <summary>Null: no CI.</summary>
+    public UiConnectionPart? Ci { get; init; }
+
+    public string? BrainId { get; init; }
+
+    public bool BrainReadOnly { get; init; }
+
+    public IReadOnlyList<string>? StackLabels { get; init; }
+
+    public bool ImplementationEnabled { get; init; } = true;
+
+    public bool ReviewEnabled { get; init; } = true;
+
+    public bool DecompositionEnabled { get; init; }
+
+    public bool TriageEnabled { get; init; }
+
+    public bool HousekeepingEnabled { get; init; }
+
+    /// <summary>Create the agent labels on the tracker afterwards.</summary>
+    public bool CreateLabels { get; init; } = true;
+
+    /// <summary>
+    /// For the global admin: the project owns the new connections. Otherwise they are global. A project admin's always
+    /// belong to the project, and an existing repository connection decides for its copies.
+    /// </summary>
+    public bool ManagedByProject { get; init; }
+}
+
+/// <summary>The added repository; <paramref name="Note"/> says what did not work after it was stored.</summary>
+public sealed record UiAddedRepository(string TemplateId, string? Note);
+
+/// <summary>Why a repository was not added, and at which part; null when it concerns the whole.</summary>
+public sealed record UiRepositoryRefusal(UiRepositoryPart? Part, string Message);

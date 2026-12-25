@@ -86,6 +86,7 @@ public static class ApiDispatchServiceExtensions
         // Spec 062: the connections a project owns, on the pages of its admins.
         services.AddTransient<Connections.ConnectionProof>();
         services.AddTransient<Connections.ProjectConnectionService>();
+        services.AddTransient<Connections.ProjectRepositoryService>();
         // Spec 056: the pause of each agent credential, written under its own advisory lock.
         services.AddSingleton(sp => new CredentialPauseStore(
             sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<PipelineDbContext>>(),

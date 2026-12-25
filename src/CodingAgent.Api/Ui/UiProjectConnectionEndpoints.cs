@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace CodingAgent.Api.Ui;
 
 /// <summary>
-/// Spec 062 DD4: the connections a project owns, for the admins of that project. The policy lets in any admin; each handler
+/// Spec 062 DD4: the connections a project owns and its repositories, for the admins of that project. The policy lets in any admin; each handler
 /// demands admin on the project of the path, and only that project decides what the request may name.
 /// </summary>
 internal static class UiProjectConnectionEndpoints
@@ -24,6 +24,7 @@ internal static class UiProjectConnectionEndpoints
         project.MapPost("/connections/check", CheckConnection);
         project.MapPost("/connections/repositories", ListRepositories);
         project.MapPost("/connections/{connectionId}/agent-labels", EnsureAgentLabels);
+        project.MapPost("/repositories", AddRepository);
         return settings;
     }
 
@@ -102,5 +103,13 @@ internal static class UiProjectConnectionEndpoints
         return await service.FindOwnedAsync(projectId, connectionId, access, ct) is { Kind: ProviderKind.Issue } tracker
             ? await UiProviderEndpoints.EnsureAgentLabels(tracker.Id, store, providers, ct)
             : TypedResults.NotFound();
+    }
+
+    /// <summary>POST …/repositories — adds a repository with its connections; a refusal names the part of the form.</summary>
+    internal static Task<IResult> AddRepository(
+        string projectId, [FromBody] UiAddRepositoryRequest request, IUserAccess access, ProjectRepositoryService service, CancellationToken ct)
+    {
+        access.DemandAdminister(projectId);
+        return service.AddAsync(projectId, request, access, ct);
     }
 }
