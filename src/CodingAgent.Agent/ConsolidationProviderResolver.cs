@@ -300,28 +300,12 @@ internal sealed class ConsolidationProviderResolver
 
         var connection = new GitHubConnectionInfo(apiUrl, owner, repo);
 
-        // When a proxy is available, use the refresh-capable constructor so the provider
-        // automatically obtains a fresh token after expiry. GitHub App installation tokens
-        // are valid for ~1 hour; RefactoringDetection jobs can exceed this when AgentTimeout
-        // is high. ProviderKind.Repository is correct because VendProviderConfigsAsync sets
-        // includeIssuePermission = true for RefactoringDetection, so the repo token already
-        // carries issues:write scope — no separate ProviderKind.Issue path exists.
-        //
-        // TODO: The lambda captures orchestratorProxy by reference. OrchestratorProxy
-        // is IDisposable and is owned by LocalConsolidationExecutor, which disposes it after the
-        // consolidation run completes. If issue-creation retries in RefactoringExecutor.CreateIssuesAsync
-        // outlive the proxy's disposal, the delegate will invoke a disposed object. This widens the
-        // same risk that already exists on the repo provider closure. Consider passing a scoped refresh
-        // func with a clear lifetime boundary rather than closing over the proxy directly.
-        // TODO: includeIssuePermission: true is only honored for GitHub App-backed repo
-        // providers (those with privateKeyBase64). If the repo provider is PAT/static-token
-        // configured (no privateKeyBase64), AgentTokenRefreshService.VendTokenAsync will silently
-        // ignore the flag and return the static token unchanged — no issues:write guarantee.
-        // RefactoringDetection is expected to always use a GitHub App, but if it is ever enabled
-        // for a PAT-only repo provider the 403 will still occur after token expiry.
+        // With a proxy the provider asks the hub for its token, so a scan can outlive the hour a GitHub App token is
+        // valid. ProviderKind.Issue is the tracker of the scan's own template, which can be another repository than the
+        // code: a token for the code repository is refused there. The hub picks the tracker and the permissions.
         if (orchestratorProxy is not null)
             return new GitHubIssueProvider(connection,
-                refreshCt => orchestratorProxy.RequestTokenRefreshAsync(ProviderKind.Repository, refreshCt, includeIssuePermission: true));
+                refreshCt => orchestratorProxy.RequestTokenRefreshAsync(ProviderKind.Issue, refreshCt));
 
         // Fallback: static token path for PAT-configured providers and test scenarios where
         // no proxy is available (orchestratorProxy is null).

@@ -257,6 +257,95 @@ public sealed class AgentTokenRefreshServiceScopeTests
         VerifyScope(RepositoryTokenScope.Read);
     }
 
+    // ── A refactoring scan's token for its issue tracker ─────────────────
+
+    /// <summary>A refactoring scan of <paramref name="templateId"/>, in a project with two templates.</summary>
+    private void SetupScan(string templateId)
+    {
+        var projectId = Guid.NewGuid();
+        SetupRun(PipelineRunType.Consolidation, ConsolidationRunType.RefactoringDetection);
+        _facade.Setup(f => f.GetWorkItemRunRecordAsync(It.Is<JobId>(j => j.Value == Job), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemRunRecord
+            {
+                TaskType = WorkItemTaskType.Consolidation,
+                IssueIdentifier = "org/repo#1",
+                IssueProviderConfigId = ConsolidationConstants.ProviderConfigId,
+                ProjectId = projectId,
+                ConsolidationRunType = ConsolidationRunType.RefactoringDetection,
+                ConsolidationTemplateId = templateId
+            });
+        _facade.Setup(f => f.LoadTemplatesForProjectAsync(
+                It.Is<ProjectId>(p => p.Value == projectId.ToString("D")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([Template("template-0", "tracker-0"), Template("template-1", "tracker-1")]);
+    }
+
+    private ProviderConfig SetupTracker(string trackerId)
+    {
+        var tracker = GitHubAppConfig(trackerId);
+        _facade.Setup(f => f.GetProviderConfigByIdAsync(trackerId, ProviderKind.Issue, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(tracker);
+        return tracker;
+    }
+
+    private static PipelineJobTemplate Template(string id, string issueProviderId) =>
+        new() { Id = id, Name = id, IssueProviderId = issueProviderId, RepoProviderId = "repo-1" };
+
+    [Fact]
+    public async Task RefreshTokenAsync_IssueTokenOfARefactoringScan_ShouldBeForItsTemplatesTracker()
+    {
+        SetupScan("template-1");
+        var tracker = SetupTracker("tracker-1");
+
+        await CreateService().RefreshTokenAsync(Job, ProviderKind.Issue, CancellationToken.None);
+
+        _tokenVending.Verify(
+            t => t.GenerateAgentTokenAsync(tracker, RepositoryTokenScope.ReadAndIssues, It.IsAny<CancellationToken>()), Times.Once);
+        _tokenVending.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("template-1", new[] { "tracker-0" }, 1)] // the tracker's config is gone
+    [InlineData("template-9", new[] { "tracker-0", "tracker-1" }, 0)] // the template is gone
+    public async Task RefreshTokenAsync_WhenTheTrackerOfARefactoringScanIsNotFound_ShouldVendNoToken(
+        string templateId, string[] existingTrackers, int trackerLookups)
+    {
+        SetupScan(templateId);
+        foreach (var trackerId in existingTrackers)
+            SetupTracker(trackerId);
+
+        var act = () => CreateService().RefreshTokenAsync(Job, ProviderKind.Issue, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<Microsoft.AspNetCore.SignalR.HubException>()).WithMessage("*issue tracker*");
+        _facade.Verify(
+            f => f.GetProviderConfigByIdAsync(It.IsAny<string>(), ProviderKind.Issue, It.IsAny<CancellationToken>()),
+            Times.Exactly(trackerLookups));
+        _tokenVending.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task RefreshTokenAsync_WhenARefactoringScanHasNoProject_ShouldVendNoToken()
+    {
+        // Deleting a project empties the project of its work items.
+        SetupRun(PipelineRunType.Consolidation, ConsolidationRunType.RefactoringDetection);
+        SetupRecord(WorkItemTaskType.Consolidation, ConsolidationRunType.RefactoringDetection);
+
+        var act = () => CreateService().RefreshTokenAsync(Job, ProviderKind.Issue, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<Microsoft.AspNetCore.SignalR.HubException>()).WithMessage("*issue tracker*");
+        _tokenVending.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task RefreshTokenAsync_IssueTokenOfAnImplementationRunWithAStoredWorkItem_ShouldBeAReadTokenForItsRepository()
+    {
+        SetupRun(PipelineRunType.Implementation);
+        SetupRecord(WorkItemTaskType.Implementation, consolidationType: null);
+
+        await CreateService().RefreshTokenAsync(Job, ProviderKind.Issue, CancellationToken.None);
+
+        VerifyScope(RepositoryTokenScope.Read);
+    }
+
     private static ProviderConfig GitHubAppConfig(string id) => new()
     {
         Id = id,
