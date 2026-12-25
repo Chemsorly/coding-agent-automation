@@ -58,6 +58,9 @@ public partial class GitHubRepositoryProvider
             prNumber, Owner, Repo);
     }
 
+    /// <summary>The items of a GraphQL connection.</summary>
+    private const string NodesProperty = "nodes";
+
     private const string HeadCommitChecksQuery =
         "query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { ... on CheckRun { name startedAt conclusion isRequired(pullRequestNumber: $number) } ... on StatusContext { context state isRequired(pullRequestNumber: $number) } } } } } } } } } }";
 
@@ -78,11 +81,11 @@ public partial class GitHubRepositoryProvider
 
         using var document = JsonDocument.Parse((string)response.HttpResponse.Body);
         var rollup = document.RootElement.GetProperty("data").GetProperty("repository").GetProperty("pullRequest")
-            .GetProperty("commits").GetProperty("nodes")[0].GetProperty("commit").GetProperty("statusCheckRollup");
+            .GetProperty("commits").GetProperty(NodesProperty)[0].GetProperty("commit").GetProperty("statusCheckRollup");
 
         // The rollup is null as long as no check has been reported for the commit.
         return rollup.ValueKind != JsonValueKind.Null
-               && HasFailedRequiredCheck(rollup.GetProperty("contexts").GetProperty("nodes"));
+               && HasFailedRequiredCheck(rollup.GetProperty("contexts").GetProperty(NodesProperty));
     }
 
     /// <summary>
@@ -890,13 +893,13 @@ public partial class GitHubRepositoryProvider
         var reviewThreads = document.RootElement.GetProperty("data").GetProperty("repository")
             .GetProperty("pullRequest").GetProperty("reviewThreads");
 
-        foreach (var thread in reviewThreads.GetProperty("nodes").EnumerateArray())
+        foreach (var thread in reviewThreads.GetProperty(NodesProperty).EnumerateArray())
         {
             var line = thread.GetProperty("line");
             var hasLine = line.ValueKind == JsonValueKind.Number && thread.GetProperty("diffSide").GetString() != "LEFT";
             var state = (hasLine ? line.GetInt32() : (int?)null, thread.GetProperty("isResolved").GetBoolean());
 
-            foreach (var comment in thread.GetProperty("comments").GetProperty("nodes").EnumerateArray())
+            foreach (var comment in thread.GetProperty("comments").GetProperty(NodesProperty).EnumerateArray())
                 states[long.Parse(comment.GetProperty("fullDatabaseId").GetString()!, CultureInfo.InvariantCulture)] = state;
         }
 
