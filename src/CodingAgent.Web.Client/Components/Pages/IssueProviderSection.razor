@@ -6,8 +6,9 @@
 <section class="settings-section">
     <h2>Issue trackers</h2>
     <p class="section-description">Connect to issue trackers to fetch work items labeled <code>agent:next</code> for pipeline processing.</p>
+    <OwnedConnectionsSwitch Count="OwnedCount" @bind-Shown="ShowsOwned" />
     <div class="provider-list">
-        @foreach (var p in Providers)
+        @foreach (var p in Listed)
         {
             <div class="provider-card" @key="p.Id">
                 <div class="provider-info">

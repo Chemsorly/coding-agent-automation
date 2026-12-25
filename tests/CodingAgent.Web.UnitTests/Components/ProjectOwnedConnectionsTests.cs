@@ -13,15 +13,14 @@ using Moq;
 
 namespace CodingAgent.Web.UnitTests.Components;
 
-/// <summary>Tests for the Connections tab of a project (spec 062 5.1).</summary>
-public sealed class ProjectConnectionsTabTests : BunitContext
+/// <summary>Tests for the connections a project owns, on its Pipelines tab (spec 062 5.1): what their admins do with them.</summary>
+public sealed class ProjectOwnedConnectionsTests : BunitContext
 {
     private const string Shop = "0a620000-0000-4000-8000-00000000000a";
 
     private readonly Mock<IUiProjectConnectionClient> _client = new();
     private readonly Mock<IUiConsolidationClient> _consolidation = new();
     private readonly List<string> _done = [];
-    private readonly List<(string Message, bool IsError)> _statuses = [];
     private bool _isRegistered;
 
     private static UiProjectConnection Row(
@@ -40,7 +39,7 @@ public sealed class ProjectConnectionsTabTests : BunitContext
 
     private static UiProjectConnections PageWith(params UiProjectConnection[] rows) => new(rows, [], null, ["https://api.github.com"], [], 7);
 
-    private IRenderedComponent<ProjectConnectionsTab> Show(UiProjectConnections page, AccessGrant? grant = null)
+    private IRenderedComponent<ProjectPipelinesTab> Show(UiProjectConnections page, AccessGrant? grant = null)
     {
         if (!_isRegistered)
         {
@@ -49,44 +48,35 @@ public sealed class ProjectConnectionsTabTests : BunitContext
             Services.AddSingleton(_consolidation.Object);
             _isRegistered = true;
         }
-        return Render<ProjectConnectionsTab>(p => p.Add(t => t.ProjectId, Shop).Add(t => t.Page, page)
-            .Add(t => t.OnChanged, d => _done.Add(d)).Add(t => t.OnShowStatus, s => _statuses.Add(s)));
+        return Render<ProjectPipelinesTab>(p => p.Add(t => t.Project, new PipelineProject { Id = Shop, Name = "Web shop" }).Add(t => t.Templates, []).Add(t => t.Page, page).Add(t => t.ConfigClient, Mock.Of<IUiSettingsClient>())
+            .Add(t => t.OnChanged, d => _done.Add(d)));
     }
 
-    private static AngleSharp.Dom.IElement Button(IRenderedComponent<ProjectConnectionsTab> cut, string text) =>
+    private static AngleSharp.Dom.IElement Button(IRenderedComponent<ProjectPipelinesTab> cut, string text) =>
         cut.FindAll("button").Single(b => b.TextContent.Trim() == text);
 
-    private static AngleSharp.Dom.IElement Field(IRenderedComponent<ProjectConnectionsTab> cut, string label) =>
+    private static AngleSharp.Dom.IElement Field(IRenderedComponent<ProjectPipelinesTab> cut, string label) =>
         cut.FindAll("[data-testid=connection-form] .form-group").Single(g => g.QuerySelector("label")!.TextContent.Trim() == label).QuerySelector("input, select")!;
 
     // ── The list ────────────────────────────────────────────────────────
 
     [Fact]
-    public void TheConnections_StandInTheirGroups_WithPlaceAndUses()
+    public void Brains_AndConnectionsNoPipelineUses_StandInTheirOwnLists_WithPlaceAndUses()
     {
         var cut = Show(PageWith(
-            Row("storefront", ProviderKind.Repository, use: "template \"storefront\" (repository)"),
+            Row("epics", ProviderKind.Issue, use: "the epic tracker"),
             Row("old-shop", ProviderKind.Repository, type: ProviderTypes.GitLab),
-            Row("Team brain", ProviderKind.Repository, RepositoryRole.Brain, noReview: "No repository uses this brain."),
-            Row("issues", ProviderKind.Issue), Row("builds", ProviderKind.Pipeline)));
+            Row("Team brain", ProviderKind.Repository, RepositoryRole.Brain, noReview: "No repository uses this brain.")));
 
-        cut.FindAll("h4").Select(h => h.TextContent).Should().Equal("Repository connections", "Brains", "Issue trackers", "CI");
-        cut.FindAll("[data-testid=connections-repository] .provider-detail").Select(d => d.TextContent)
-            .Should().Equal("acme/storefront → main", "gitlab.com · project 3907 → main");
-        cut.Find("[data-testid=connections-tracker] .provider-detail").TextContent.Should().Be("acme/storefront");
-        cut.FindAll("[data-testid=connection-uses]").Select(u => u.TextContent).Take(2).Should().Equal("Used by template \"storefront\" (repository)", "Not used");
-        cut.Markup.Should().Contain("Project connections");
+        cut.FindAll("h3").Select(h => h.TextContent).Should().Equal("Pipelines in this project", "Brains of this project", "Connections no pipeline uses");
+        cut.Find("[data-testid=project-brains] strong").TextContent.Should().Be("Team brain");
+        cut.FindAll("[data-testid=spare-connections] .provider-detail").Select(d => d.TextContent)
+            .Should().Equal("acme/storefront", "gitlab.com · project 3907 → main");
+        cut.FindAll("[data-testid=spare-connections] [data-testid=connection-uses]").Select(u => u.TextContent).Should().Equal("Used by the epic tracker", "Not used");
     }
 
     [Fact]
-    public void AnEmptyProject_SaysSo_AndLeadsToTheForm()
-    {
-        var cut = Show(PageWith());
-
-        cut.Find(".monitoring-empty").TextContent.Should().Be("No connections yet.");
-        cut.FindAll("h4").Should().BeEmpty();
-        cut.Find("a").GetAttribute("href").Should().Be($"projects/{Shop}/repositories/new");
-    }
+    public void WithoutConnections_NoListIsShown() => Show(PageWith()).FindAll("h3").Should().ContainSingle();
 
     [Theory]
     [InlineData(0, "Automatic review is off")]
@@ -101,10 +91,10 @@ public sealed class ProjectConnectionsTabTests : BunitContext
     {
         string[] Actions(UiProjectConnection row) => Show(PageWith(row)).FindAll(".provider-actions button").Select(b => b.TextContent).ToArray();
 
-        Actions(Row("r", ProviderKind.Repository)).Should().Equal("Check", "Edit", "Delete");
-        Actions(Row("b", ProviderKind.Repository, RepositoryRole.Brain)).Should().Equal("Review now", "Check", "Edit", "Delete");
-        Actions(Row("t", ProviderKind.Issue)).Should().Equal("Create labels", "Check", "Edit", "Delete");
-        Actions(Row("c", ProviderKind.Pipeline)).Should().Equal("Check", "Edit", "Delete");
+        Actions(Row("r", ProviderKind.Repository)).Should().Equal("Check", "Edit access", "Delete");
+        Actions(Row("b", ProviderKind.Repository, RepositoryRole.Brain)).Should().Equal("Review now", "Check", "Edit access", "Delete");
+        Actions(Row("t", ProviderKind.Issue)).Should().Equal("Create labels", "Check", "Edit access", "Delete");
+        Actions(Row("c", ProviderKind.Pipeline)).Should().Equal("Check", "Edit access", "Delete");
     }
 
     // ── Delete ──────────────────────────────────────────────────────────
@@ -135,7 +125,7 @@ public sealed class ProjectConnectionsTabTests : BunitContext
         Button(cut, "Delete").Click();
         await cut.Find("[data-testid=delete-connection-confirm] .btn-delete").ClickAsync(new());
 
-        _statuses.Should().Equal(("\"spare\" is used by 1 queued or running job.", true));
+        cut.Find(".settings-status.status-error").TextContent.Should().Be("\"spare\" is used by 1 queued or running job.");
         _done.Should().BeEmpty();
     }
 
@@ -212,8 +202,9 @@ public sealed class ProjectConnectionsTabTests : BunitContext
         var cut = Show(PageWith());
 
         cut.Find(".btn-add").Click();
-        cut.FindAll("[data-testid=connection-purpose] option").Select(o => o.TextContent).Should().Equal("Repository", "Brain", "Issue tracker", "CI");
+        cut.FindAll("[data-testid=connection-purpose] option").Select(o => o.TextContent).Should().Equal("Brain", "Repository", "Issue tracker", "CI");
         cut.Find("[data-testid=allowed-servers]").TextContent.Should().Contain("https://api.github.com");
+        cut.Find("[data-testid=connection-purpose]").Change("repository");
         cut.Find("[data-testid=connection-provider]").Change(ProviderTypes.GitLab);
         Field(cut, "Access Token").Input("glpat");
         cut.Find("[data-testid=connection-purpose]").Change("brain");
@@ -248,8 +239,8 @@ public sealed class ProjectConnectionsTabTests : BunitContext
             .Callback((string _, string _, ProviderConfig d, CancellationToken _) => sent = d).ReturnsAsync(new UiSavedConnection("issues", ""));
         var cut = Show(PageWith(Row("issues", ProviderKind.Issue)));
 
-        Button(cut, "Edit").Click();
-        cut.Find("[data-testid=connection-form] h4").TextContent.Should().Be("Edit \"issues\"");
+        Button(cut, "Edit access").Click();
+        cut.Find("[data-testid=connection-form] h4").TextContent.Should().Be("Edit access of \"issues\"");
         cut.FindAll("[data-testid=connection-purpose]").Should().BeEmpty("a connection keeps its kind");
         cut.Find("[data-testid=connection-name]").Input("Tracker");
         await Button(cut, "Save").ClickAsync(new());
@@ -265,7 +256,7 @@ public sealed class ProjectConnectionsTabTests : BunitContext
         _client.Setup(c => c.ChangeConnectionAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("Enter the credentials again. A stored credential only works for the repository it was entered for."));
         var cut = Show(PageWith(Row("issues", ProviderKind.Issue)));
-        Button(cut, "Edit").Click();
+        Button(cut, "Edit access").Click();
         Field(cut, "Repository").Input("");
         await Button(cut, "Save").ClickAsync(new());
         cut.Find("[data-testid=connection-form-error]").TextContent.Should().Be("Repository is required.");
@@ -279,16 +270,18 @@ public sealed class ProjectConnectionsTabTests : BunitContext
     }
 
     [Fact]
-    public void EditingAnotherConnection_ShowsItsValues()
+    public void EachForm_StandsBelowItsRow_WithItsOwnValues()
     {
         var cut = Show(PageWith(Row("storefront", ProviderKind.Repository), Row("old-shop", ProviderKind.Repository, type: ProviderTypes.GitLab)));
+        AngleSharp.Dom.IElement RowOf(string name) => cut.FindAll("[data-testid=connection-row]").Single(r => r.QuerySelector("strong")!.TextContent == name);
 
-        cut.FindAll("button").First(b => b.TextContent == "Edit").Click();
-        Field(cut, "Client ID").GetAttribute("value").Should().Be("Iv1.shop");
-        cut.FindAll("button").Last(b => b.TextContent == "Edit").Click();
+        foreach (var name in new[] { "storefront", "old-shop" })
+            RowOf(name).QuerySelectorAll("button").Single(b => b.TextContent == "Edit access").Click();
 
-        Field(cut, "Project ID").GetAttribute("value").Should().Be("3907");
-        cut.Find("[data-testid=connection-name]").GetAttribute("value").Should().Be("old-shop");
+        foreach (var name in new[] { "storefront", "old-shop" })
+            RowOf(name).QuerySelector("[data-testid=connection-name]")!.GetAttribute("value").Should().Be(name);
+        RowOf("old-shop").QuerySelectorAll("label").Select(l => l.TextContent).Should().Contain("Project ID").And.NotContain("Client ID");
+        cut.FindAll("[id]").Select(e => e.Id).Should().OnlyHaveUniqueItems("both forms are open and their labels need their own inputs");
     }
 
     [Fact]
@@ -301,30 +294,20 @@ public sealed class ProjectConnectionsTabTests : BunitContext
         cut.FindAll("[data-testid=allowed-servers]").Should().BeEmpty();
     }
 
-    // ── On the project page ─────────────────────────────────────────────
-
+    /// <summary>Default belongs to no team, so connections are managed there only while it owns one.</summary>
     [Theory]
     [InlineData(Shop, false, true)]
     [InlineData(WellKnownIds.DefaultProjectId, false, false)]
     [InlineData(WellKnownIds.DefaultProjectId, true, true)]
-    public void TheTab_IsOnDefaultOnlyWhileItOwnsAConnection(string projectId, bool ownsOne, bool shown)
+    public void Default_OffersConnectionsOnlyWhileItOwnsOne(string projectId, bool ownsOne, bool offered)
     {
-        var settings = new Mock<IUiSettingsClient>();
-        settings.Setup(c => c.GetPipelineConfigAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new PipelineConfiguration());
-        settings.Setup(c => c.GetProjectsAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        settings.Setup(c => c.GetAllTemplatesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([]);
-        settings.Setup(c => c.GetProjectByIdAsync(projectId, It.IsAny<CancellationToken>())).ReturnsAsync(new PipelineProject { Id = projectId, Name = "P" });
         Services.AddTestAccess();
-        Services.AddSingleton(ProjectPageClients.Connections(ownsOne ? [Row("issues", ProviderKind.Issue).Connection] : []).Object);
+        Services.AddSingleton(_client.Object);
         Services.AddSingleton(_consolidation.Object);
-        Services.AddSingleton(ProjectPageClients.UiConfig().Object);
-        Services.AddSingleton(Mock.Of<IUiProviderClient>(c =>
-            c.GetProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()) == Task.FromResult<IReadOnlyList<ProviderConfig>>(new List<ProviderConfig>())));
 
-        var cut = Render<ProjectDetailSection>(p => p.Add(s => s.ProjectId, projectId).Add(s => s.ConfigClient, settings.Object).Add(s => s.InitialTab, "connections"));
+        var cut = Render<ProjectPipelinesTab>(p => p.Add(t => t.Project, new PipelineProject { Id = projectId, Name = "P" }).Add(t => t.Templates, [])
+            .Add(t => t.Page, ownsOne ? PageWith(Row("issues", ProviderKind.Issue)) : PageWith()).Add(t => t.ConfigClient, Mock.Of<IUiSettingsClient>()));
 
-        cut.FindAll(".tab-btn").Any(b => b.TextContent == "Connections").Should().Be(shown);
-        cut.FindComponents<ProjectConnectionsTab>().Should().HaveCount(shown ? 1 : 0);
-        cut.Find(".tab-btn.active").TextContent.Should().Be(shown ? "Connections" : "Overview", "a link to a tab that is not there opens the first one");
+        cut.FindAll(".btn-add").Should().HaveCount(offered ? 1 : 0);
     }
 }

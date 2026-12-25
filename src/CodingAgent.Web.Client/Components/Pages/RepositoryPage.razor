@@ -137,10 +137,7 @@ else
                         <label>Repository</label>
                         <div class="settings-readonly-row">
                             <span class="monitoring-mono">@(GetProviderDisplay(template.RepoProviderId, PageService.RepoProviders, PageService.BrainProviders))</span>
-                            @if (Access.IsAdmin)
-                            {
-                                <a href="@($"/settings?section={SettingsNodes.ProvidersRepository}")" class="btn-cancel" style="font-size:0.75rem; padding: 2px 8px;">Connection ›</a>
-                            }
+                            @ConnectionLink(PageService.RepoProviders, template.RepoProviderId, SettingsNodes.ProvidersRepository)
                         </div>
                     </div>
 
@@ -148,10 +145,7 @@ else
                         <label>Issue Tracker</label>
                         <div class="settings-readonly-row">
                             <span class="monitoring-mono">@(GetProviderDisplay(template.IssueProviderId, PageService.IssueProviders))</span>
-                            @if (Access.IsAdmin)
-                            {
-                                <a href="@($"/settings?section={SettingsNodes.ProvidersIssue}")" class="btn-cancel" style="font-size:0.75rem; padding: 2px 8px;">Connection ›</a>
-                            }
+                            @ConnectionLink(PageService.IssueProviders, template.IssueProviderId, SettingsNodes.ProvidersIssue)
                         </div>
                     </div>
 
@@ -160,16 +154,13 @@ else
                     @if (Access.CanAdminister(project?.Id))
                     {
                         <div class="form-group">
-                            <label>Brain Provider (optional)</label>
+                            <label>Brain (optional)</label>
                             <div class="settings-readonly-row">
                                 <select @bind="_bindingForm.BrainProviderId" data-testid="binding-brain">
                                     <option value="">— None —</option>
                                     @ConnectionOptions.Render(PageService.BrainOptions, "brains", PageService.ProjectsInUse)
                                 </select>
-                                @if (Access.IsAdmin && !string.IsNullOrEmpty(_bindingForm.BrainProviderId))
-                                {
-                                    <a href="@($"/settings?section={SettingsNodes.ProvidersRepository}")" class="btn-cancel" style="font-size:0.75rem; padding: 2px 8px;">Connection ›</a>
-                                }
+                                @ConnectionLink(PageService.BrainProviders, _bindingForm.BrainProviderId, SettingsNodes.ProvidersRepository)
                             </div>
                         </div>
                         <BrainHint Selected="PageService.BrainOptions.FirstOrDefault(b => b.Id == _bindingForm.BrainProviderId)"
@@ -179,22 +170,19 @@ else
                             <div class="form-group form-checkbox">
                                 <label>
                                     <input type="checkbox" @bind="_bindingForm.BrainReadOnly" />
-                                    Brain Repository Read-Only
+                                    Brain read-only
                                     <span class="form-hint-icon" aria-hidden="true" title="When enabled, runs get the brain skills but write no inbox file.">?</span>
                                 </label>
                             </div>
                         }
                         <div class="form-group">
-                            <label>Pipeline/CI Provider (optional)</label>
+                            <label>CI (optional)</label>
                             <div class="settings-readonly-row">
                                 <select @bind="_bindingForm.PipelineProviderId" data-testid="binding-ci">
                                     <option value="">— None —</option>
                                     @ConnectionOptions.Render(PageService.CiOptions, "CI connections", PageService.ProjectsInUse)
                                 </select>
-                                @if (Access.IsAdmin && !string.IsNullOrEmpty(_bindingForm.PipelineProviderId))
-                                {
-                                    <a href="@($"/settings?section={SettingsNodes.ProvidersPipeline}")" class="btn-cancel" style="font-size:0.75rem; padding: 2px 8px;">Connection ›</a>
-                                }
+                                @ConnectionLink(PageService.PipelineProviders, _bindingForm.PipelineProviderId, SettingsNodes.ProvidersPipeline)
                             </div>
                         </div>
                         @if (PageService.LeavesGlobalCiForGood)
@@ -285,7 +273,7 @@ else
                     {
                         @* Read-only view for non-admins *@
                         <div class="form-group">
-                            <label>Brain Provider</label>
+                            <label>Brain</label>
                             <span class="monitoring-mono">@(string.IsNullOrEmpty(template.BrainProviderId) ? "—" : GetProviderDisplay(template.BrainProviderId, PageService.BrainProviders))</span>
                         </div>
                         @if (template.BrainReadOnly)
@@ -296,7 +284,7 @@ else
                             </div>
                         }
                         <div class="form-group">
-                            <label>Pipeline/CI Provider</label>
+                            <label>CI</label>
                             <span class="monitoring-mono">@(string.IsNullOrEmpty(template.PipelineProviderId) ? "—" : GetProviderDisplay(template.PipelineProviderId, PageService.PipelineProviders))</span>
                         </div>
                         <div class="form-group">
@@ -983,6 +971,14 @@ else
     }
 
     // ── Helpers ──
+
+    /// <summary>Leads to where the connection is edited: the project that owns it, or Settings for the global admin.</summary>
+    private RenderFragment ConnectionLink(IEnumerable<ProviderConfig> connections, string? id, string settingsSection) => __builder =>
+    {
+        var owner = connections.FirstOrDefault(c => c.Id == id)?.OwnerProjectId;
+        if (string.IsNullOrEmpty(id) || !(owner is null ? Access.IsAdmin : Access.CanAdminister(owner))) return;
+        <a href="@(owner is null ? $"settings?section={settingsSection}" : $"projects/{owner}?tab=pipelines")" class="btn-cancel" style="font-size:0.75rem; padding: 2px 8px;" data-testid="connection-link">Connection ›</a>
+    };
 
     private static string GetProviderDisplay(string? providerId, params IEnumerable<ProviderConfig>[] providerLists)
     {

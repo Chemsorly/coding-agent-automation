@@ -4,11 +4,11 @@
 @using CodingAgent.Web.Services
 <section class="settings-section">
     @* The page re-renders on its loop-status tick, which redraws "polled Xs ago". *@
-    <div class="cockpit-card-header"><h2>Pipeline Job Templates</h2></div>
+    <div class="cockpit-card-header"><h2>Pipelines by project</h2></div>
     @if (Templates.Count == 0)
     {
-        <p class="section-description">Templates define how the pipeline processes issues — which providers to use, quality gates to apply, and dispatch rules.</p>
-        <div class="monitoring-empty">No pipeline job templates configured. Add a repository to enable the multi-repo loop.</div>
+        <p class="section-description">A pipeline connects a repository with its issue tracker, CI and brain, and says what agents do there.</p>
+        <div class="monitoring-empty">No pipelines yet. Add one so that agents can start work.</div>
     }
     else
     {
@@ -16,8 +16,8 @@
         @if (bindingConflicts.Count > 0)
         {
             <div class="pipeline-warning-banner" role="status">
-                <strong>Template conflicts.</strong> A repository and an issue tracker each belong to one enabled template,
-                and names are unique within a project. Until a conflict is fixed, saving an enabled template that is part of it is refused.
+                <strong>Conflicts.</strong> A repository and an issue tracker each belong to one enabled pipeline,
+                and names are unique within a project. Until a conflict is fixed, saving an enabled pipeline that is part of it is refused.
                 <ul>
                     @foreach (var conflict in bindingConflicts)
                     {
@@ -302,10 +302,10 @@
     {
         @if (_choosesProject)
         {
-            <div class="agent-detail-confirm" data-testid="add-repository-project">
+            <div class="agent-detail-confirm" data-testid="add-pipeline-project">
                 <div class="form-group">
-                    <label for="add-repository-target">Add a repository to</label>
-                    <select id="add-repository-target" @bind="_addTargetId">
+                    <label for="add-pipeline-target">Add a pipeline to</label>
+                    <select id="add-pipeline-target" @bind="_addTargetId">
                         @foreach (var project in AddTargets)
                         {
                             <option value="@project.Id">@project.Name</option>
@@ -313,14 +313,14 @@
                     </select>
                 </div>
                 <div class="confirm-buttons">
-                    <button class="btn-save" @onclick="() => OnAddRepository.InvokeAsync(_addTargetId)">Continue</button>
+                    <button class="btn-save" @onclick="() => OnAddPipeline.InvokeAsync(_addTargetId)">Continue</button>
                     <button class="btn-cancel" @onclick="() => _choosesProject = false">Cancel</button>
                 </div>
             </div>
         }
         else
         {
-            <button class="btn-add" style="margin-top: 12px;" @onclick="AddRepositoryAsync">+ Add repository</button>
+            <button class="btn-add" style="margin-top: 12px;" @onclick="AddPipelineAsync">+ Add pipeline</button>
         }
     }
 

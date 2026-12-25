@@ -47,11 +47,11 @@ public partial class TemplateTableSection
     [Parameter] public EventCallback<PipelineJobTemplate> OnConfirmRemove { get; set; }
     [Parameter] public EventCallback<(TemplateId TemplateId, string SourceProjectId, string TargetProjectId)> OnMoveTemplate { get; set; }
 
-    /// <summary>The projects the user administers and so may add a repository to.</summary>
+    /// <summary>The projects the user administers and so may add a pipeline to.</summary>
     [Parameter] public IReadOnlyList<PipelineProject> AddTargets { get; set; } = [];
 
-    /// <summary>Opens the "Add repository" form of the project with this ID.</summary>
-    [Parameter] public EventCallback<string> OnAddRepository { get; set; }
+    /// <summary>Opens the "Add pipeline" form of the project with this ID.</summary>
+    [Parameter] public EventCallback<string> OnAddPipeline { get; set; }
     [Parameter] public EventCallback OnRemoveTemplate { get; set; }
     [Parameter] public EventCallback OnCancelDelete { get; set; }
 
@@ -62,13 +62,13 @@ public partial class TemplateTableSection
     private string _addTargetId = "";
 
     /// <summary>Opens the form, after the choice of the project when there are several. The onboarding list calls it too.</summary>
-    public async Task AddRepositoryAsync()
+    public async Task AddPipelineAsync()
     {
         if (AddTargets.Count == 0) return;
         _addTargetId = AddTargets[0].Id;
         if (AddTargets.Count == 1)
         {
-            await OnAddRepository.InvokeAsync(_addTargetId);
+            await OnAddPipeline.InvokeAsync(_addTargetId);
             return;
         }
         _choosesProject = true;

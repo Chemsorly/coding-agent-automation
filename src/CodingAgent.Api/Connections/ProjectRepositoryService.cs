@@ -97,7 +97,7 @@ internal sealed class ProjectRepositoryService(
         return toCheck.Zip(checks).Where(c => !c.Second.Success).Select(c => Refuse(c.First.Part, c.Second.Message)).FirstOrDefault();
     }
 
-    /// <summary>The labels can be created again from the Connections tab, so a failure does not undo the repository.</summary>
+    /// <summary>The labels can be created again from the Pipelines tab, so a failure does not undo the repository.</summary>
     private async Task<string?> CreateLabelsAsync(ProviderConfig tracker, CancellationToken ct)
     {
         var reason = "the tracker did not accept all of them.";

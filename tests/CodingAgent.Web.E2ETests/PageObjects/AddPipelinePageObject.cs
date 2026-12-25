@@ -5,10 +5,10 @@ using Microsoft.Playwright;
 namespace CodingAgent.Web.E2ETests.PageObjects;
 
 /// <summary>
-/// Page object for the form "Add repository" (/projects/{id}/repositories/new) and for the fields of a connection, which
+/// Page object for the form "Add pipeline" (/projects/{id}/pipelines/new) and for the fields of a connection, which
 /// the project's Connections tab shows too.
 /// </summary>
-public sealed class AddRepositoryPageObject(IPage page, string baseUrl)
+public sealed class AddPipelinePageObject(IPage page, string baseUrl)
 {
     public const string Repository = "part-repository";
     public const string Tracker = "part-tracker";
@@ -24,22 +24,22 @@ public sealed class AddRepositoryPageObject(IPage page, string baseUrl)
     public async Task OpenFromPipelinesAsync(string? project = null)
     {
         await new AgentCodingPage(page, baseUrl).NavigateAsync();
-        await page.ClickAsync("button.btn-add:has-text('Add repository')");
+        await page.ClickAsync("button.btn-add:has-text('Add pipeline')");
         if (project is not null)
         {
-            await page.SelectOptionAsync("#add-repository-target", new SelectOptionValue { Label = project });
-            await page.ClickAsync("[data-testid='add-repository-project'] button.btn-save");
+            await page.SelectOptionAsync("#add-pipeline-target", new SelectOptionValue { Label = project });
+            await page.ClickAsync("[data-testid='add-pipeline-project'] button.btn-save");
         }
         await WaitForFormAsync();
     }
 
     public async Task NavigateAsync(string projectId)
     {
-        await page.GotoCockpitPageAsync($"{baseUrl}/projects/{projectId}/repositories/new");
+        await page.GotoCockpitPageAsync($"{baseUrl}/projects/{projectId}/pipelines/new");
         await WaitForFormAsync();
     }
 
-    public Task WaitForFormAsync() => page.WaitForInteractiveAsync("[data-testid='add-repository-save']");
+    public Task WaitForFormAsync() => page.WaitForInteractiveAsync("[data-testid='add-pipeline-save']");
 
     // ── The parts ────────────────────────────────────────────────────────
 
@@ -93,7 +93,7 @@ public sealed class AddRepositoryPageObject(IPage page, string baseUrl)
 
     // ── Save ─────────────────────────────────────────────────────────────
 
-    public Task SubmitAsync() => page.ClickAsync("[data-testid='add-repository-save']");
+    public Task SubmitAsync() => page.ClickAsync("[data-testid='add-pipeline-save']");
 
     /// <summary>Saves the form and waits for the page of the new repository. Returns the repository's ID.</summary>
     public async Task<string> SaveAsync()
@@ -104,5 +104,5 @@ public sealed class AddRepositoryPageObject(IPage page, string baseUrl)
     }
 
     /// <summary>What the form refused, at the part it belongs to or above the buttons.</summary>
-    public ILocator Error => page.Locator("[data-testid='part-error'], [data-testid='add-repository-error']");
+    public ILocator Error => page.Locator("[data-testid='part-error'], [data-testid='add-pipeline-error']");
 }

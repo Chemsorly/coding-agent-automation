@@ -6,7 +6,7 @@ using Microsoft.Playwright;
 namespace CodingAgent.Web.E2ETests.Tests;
 
 /// <summary>
-/// Adding and removing repositories on the Pipelines page: what the form "Add repository" refuses, and that a saved
+/// Adding and removing repositories on the Pipelines page: what the form "Add pipeline" refuses, and that a saved
 /// repository appears in the table. The rights and the projects are in <see cref="ProjectConnectionsTests"/>.
 /// </summary>
 [Trait("Category", "E2E")]
@@ -24,7 +24,7 @@ public sealed class TemplateValidationTests : E2ETestBase
 
         await form.SubmitAsync();
 
-        await Assertions.Expect(form.Part(AddRepositoryPageObject.Repository).Locator("[data-testid='part-error']")).ToBeVisibleAsync();
+        await Assertions.Expect(form.Part(AddPipelinePageObject.Repository).Locator("[data-testid='part-error']")).ToBeVisibleAsync();
         await Assertions.Expect(form.Error.Filter(new() { HasText = "Display Name is required." })).ToBeVisibleAsync();
         Assert.DoesNotContain(_requests, r => r.StartsWith("POST", StringComparison.Ordinal) && r.EndsWith("/repositories", StringComparison.Ordinal));
     }
@@ -71,24 +71,24 @@ public sealed class TemplateValidationTests : E2ETestBase
 
         await Page.ClickAsync("div.form-buttons button.btn-cancel");
 
-        await Assertions.Expect(Page.Locator("[data-testid='add-repository-save']")).ToHaveCountAsync(0);
+        await Assertions.Expect(Page.Locator("[data-testid='add-pipeline-save']")).ToHaveCountAsync(0);
         Assert.Empty(await Fixture.ConfigStore.LoadAllTemplatesAsync(CancellationToken.None));
     }
 
-    private async Task<AddRepositoryPageObject> OpenFormAsync()
+    private async Task<AddPipelinePageObject> OpenFormAsync()
     {
         Page.Request += (_, request) => _requests.Add($"{request.Method} {request.Url}");
-        var form = new AddRepositoryPageObject(Page, BaseUrl);
+        var form = new AddPipelinePageObject(Page, BaseUrl);
         await form.OpenFromPipelinesAsync("Default");
         return form;
     }
 
-    private static async Task ChooseStoredConnectionsAsync(AddRepositoryPageObject form)
+    private static async Task ChooseStoredConnectionsAsync(AddPipelinePageObject form)
     {
-        await form.UseExistingAsync(AddRepositoryPageObject.Repository, "E2E Repo Provider");
-        await form.ChooseAsync(AddRepositoryPageObject.Tracker, "Another connection");
-        await form.UseExistingAsync(AddRepositoryPageObject.Tracker, "E2E Issue Provider");
-        await form.ChooseAsync(AddRepositoryPageObject.Ci, "None");
+        await form.UseExistingAsync(AddPipelinePageObject.Repository, "E2E Repo Provider");
+        await form.ChooseAsync(AddPipelinePageObject.Tracker, "Another connection");
+        await form.UseExistingAsync(AddPipelinePageObject.Tracker, "E2E Issue Provider");
+        await form.ChooseAsync(AddPipelinePageObject.Ci, "None");
     }
 
     [Fact]

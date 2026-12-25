@@ -245,12 +245,22 @@ select option { background: var(--surface); color: var(--text); }
 .provider-help a:hover { text-decoration: underline; }
 .provider-help .help-tip { margin-top: 10px; padding: 8px; background: var(--bg); border-radius: var(--radius); border-left: 3px solid var(--accent); }
 @media (max-width: 768px) { .provider-form-row { flex-direction: column; } .provider-help { flex: none; } }
-/* The fields of one connection side by side where there is room (Add repository, a project's Connections tab). */
+/* The fields of one connection side by side where there is room (Add pipeline, a project's Pipelines tab). */
 .connection-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px 16px; align-items: start; }
 .choice-cards + .connection-fields, .connection-fields + .connection-fields { margin-top: 12px; }
 .connection-fields + .form-hint, .connection-fields + .settings-status { margin-top: 8px; }
-.connection-group { margin: 8px 0 0; font-size: 0.85rem; font-weight: 600; color: var(--text); }
-.provider-card .connection-answer { flex: 1 0 100%; }
+.pipeline-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.pipeline-card-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; }
+.pipeline-card-header .template-name { flex: 0 1 auto; font-size: 0.9rem; font-weight: 600; overflow-wrap: anywhere; }
+.pipeline-card-header .btn-edit { text-decoration: none; }
+.pipeline-card > .agent-detail-confirm { margin: 0 14px 10px; }
+.connection-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 14px; border-top: 1px solid var(--border); font-size: 0.85rem; }
+.connection-row:first-child { border-top: 0; }
+.connection-row > .provider-info { flex: 1 1 260px; }
+.connection-row .provider-actions > * { padding: 4px 10px; font-size: 0.75rem; text-decoration: none; }
+.connection-part { flex: 0 0 96px; color: var(--text-muted); font-size: 0.8rem; }
+.connection-answer { flex: 1 0 100%; min-width: 0; }
+.connections-switch { margin-bottom: 8px; }
 /* Settings, Connections: the same width in every row, so that the scopes stand in one column before the buttons. */
 .connection-scope { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 0.78rem; color: var(--text-muted); }
 .connection-scope select { width: 160px; }
@@ -1405,17 +1415,23 @@ select option { background: var(--surface); color: var(--text); }
 .project-tabs .tab-btn.active { color: var(--accent-light); border-bottom-color: var(--accent); }
 
 .override-group { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
-.override-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.override-header { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; margin-bottom: 6px; }
 .override-header label { font-size: 0.82rem; font-weight: 500; color: var(--text); margin: 0; }
-.btn-override { font-size: 0.72rem; padding: 2px 8px; border-radius: 3px; border: 1px solid var(--border); background: var(--surface-alt); color: var(--text-muted); cursor: pointer; }
-.btn-override:hover { border-color: var(--accent); color: var(--accent-light); }
+.override-list { display: flex; flex-direction: column; gap: 8px; }
+.override-header .global-default-hint { margin-left: auto; margin-right: 12px; }
+.override-header .btn-revert { margin-top: 0; }
+.override-place { margin-left: 6px; font-weight: 400; color: var(--text-muted); }
+.override-picker { display: flex; flex-direction: column; gap: 2px; max-height: 420px; overflow-y: auto; padding: 10px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface); }
+.override-picker h4 { margin: 10px 0 2px; padding: 0 8px; font-size: 0.75rem; color: var(--text-muted); }
+.override-picker-search { display: flex; gap: 8px; }
+.override-picker-search input { flex: 1; min-width: 0; }
+.override-option { display: flex; justify-content: space-between; gap: 12px; padding: 7px 8px; border: 0; border-radius: var(--radius); background: none; color: var(--text); font: inherit; font-size: 0.82rem; text-align: left; cursor: pointer; }
+.override-option:hover, .override-option:focus-visible { background: var(--bg-hover); }
+.override-option .global-default-hint { flex: 0 1 auto; text-align: right; }
 .global-default-hint { font-size: 0.78rem; color: var(--text-muted); font-style: italic; }
 .form-checkbox-inline { display: flex; align-items: center; gap: 6px; font-size: 0.82rem; color: var(--text); }
 
-.template-list { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; }
-.template-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); }
 .template-name { flex: 1; font-size: 0.82rem; color: var(--text); }
-.template-actions { display: flex; gap: 2px; }
 .template-add-row { display: flex; gap: 8px; align-items: center; }
 .template-add-row select { flex: 1; }
 

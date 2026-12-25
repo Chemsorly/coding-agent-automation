@@ -56,7 +56,7 @@ public class ConnectionScopeTests : BunitContext
     {
         _stored[kind].AddRange([Connection("a", kind), Connection("b", kind, Shop)]);
 
-        var page = RenderSection(section);
+        var page = RenderSection(section, withThoseOfProjects: true);
 
         page.WaitForAssertion(() => Scopes(page).Should().HaveCount(2));
         Scopes(page).Select(Chosen).Should().Equal("Global", "Web shop");
@@ -87,7 +87,7 @@ public class ConnectionScopeTests : BunitContext
         _stored[ProviderKind.Issue].AddRange(
             [Connection("a", ProviderKind.Issue, Gone), Connection("b", ProviderKind.Issue, WellKnownIds.DefaultProjectId)]);
 
-        var page = RenderSection(SettingsNodes.ProvidersIssue);
+        var page = RenderSection(SettingsNodes.ProvidersIssue, withThoseOfProjects: true);
 
         page.WaitForAssertion(() => Scopes(page).Should().HaveCount(2));
         Scopes(page)[0].Options.Select(o => o.Text).Should().Equal("Global", "Web shop", "Payments", "Unknown project");
@@ -126,6 +126,8 @@ public class ConnectionScopeTests : BunitContext
 
         page.WaitForAssertion(() => page.FindAll("[data-testid=scope-confirm]").Should().BeEmpty());
         _providers.Verify(c => c.SetOwnerAsync(It.Is<IReadOnlyList<string>>(ids => ids.Single() == "a"), Shop, It.IsAny<CancellationToken>()), Times.Once);
+        page.WaitForAssertion(() => Scopes(page).Should().BeEmpty("the list holds the global connections"));
+        ShowThoseOfProjects(page);
         Chosen(Scopes(page).Single()).Should().Be("Web shop");
         page.Markup.Should().Contain("Scope of \"Connection a\" changed.");
     }
@@ -136,7 +138,7 @@ public class ConnectionScopeTests : BunitContext
     public void ToGlobal_SaysWhoManagesItAndWhoReadsABrain(RepositoryRole role, string text)
     {
         _stored[ProviderKind.Repository].Add(Connection("a", ProviderKind.Repository, Shop, role));
-        var page = RenderSection(SettingsNodes.ProvidersRepository);
+        var page = RenderSection(SettingsNodes.ProvidersRepository, withThoseOfProjects: true);
         page.WaitForAssertion(() => Scopes(page).Should().ContainSingle());
 
         page.Find("[data-testid=connection-scope]").Change(string.Empty);
@@ -150,7 +152,7 @@ public class ConnectionScopeTests : BunitContext
     public void Cancel_LeavesTheScope()
     {
         _stored[ProviderKind.Pipeline].Add(Connection("a", ProviderKind.Pipeline, Shop));
-        var page = RenderSection(SettingsNodes.ProvidersPipeline);
+        var page = RenderSection(SettingsNodes.ProvidersPipeline, withThoseOfProjects: true);
         page.WaitForAssertion(() => Scopes(page).Should().ContainSingle());
 
         page.Find("[data-testid=connection-scope]").Change(Payments);
@@ -184,7 +186,7 @@ public class ConnectionScopeTests : BunitContext
         _stored[ProviderKind.Pipeline].Add(Connection("a", ProviderKind.Pipeline, Shop));
         _providers.Setup(c => c.CheckAsync(It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>())).ReturnsAsync(new CodingAgent.Contracts.Ui.UiProviderCheck(true, "ok"));
         _providers.Setup(c => c.CheckActionsAccessAsync(It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>())).ReturnsAsync(new CodingAgent.Contracts.Ui.UiProviderCheck(true, "ok"));
-        var page = RenderSection(SettingsNodes.ProvidersPipeline);
+        var page = RenderSection(SettingsNodes.ProvidersPipeline, withThoseOfProjects: true);
         page.WaitForAssertion(() => Scopes(page).Should().ContainSingle());
 
         page.Find(".provider-actions .btn-edit").Click();
@@ -204,14 +206,32 @@ public class ConnectionScopeTests : BunitContext
         page.InvokeAsync(() => page.FindComponent<ProjectsListSection>().Instance.OnProjectsChanged.InvokeAsync());
         Services.GetRequiredService<NavigationManager>().NavigateTo($"settings?section={SettingsNodes.ProvidersIssue}");
 
-        page.WaitForAssertion(() => Chosen(Scopes(page).Single()).Should().Be("Back office"));
+        ShowThoseOfProjects(page);
+        Chosen(Scopes(page).Single()).Should().Be("Back office");
     }
 
-    private IRenderedComponent<Settings> RenderSection(string section)
+    [Fact]
+    public void AConnectionWhoseProjectIsGone_StaysInTheList()
+    {
+        // No project page shows it, so hiding it would leave it to nobody.
+        _stored[ProviderKind.Issue].AddRange([Connection("a", ProviderKind.Issue, Gone), Connection("b", ProviderKind.Issue, Shop)]);
+
+        var page = RenderSection(SettingsNodes.ProvidersIssue);
+
+        page.WaitForAssertion(() => Scopes(page).Select(Chosen).Should().Equal("Unknown project"));
+    }
+
+    private IRenderedComponent<Settings> RenderSection(string section, bool withThoseOfProjects = false)
     {
         Services.GetRequiredService<NavigationManager>().NavigateTo($"settings?section={section}");
-        return Render<Settings>();
+        var page = Render<Settings>();
+        if (withThoseOfProjects)
+            ShowThoseOfProjects(page);
+        return page;
     }
+
+    private static void ShowThoseOfProjects(IRenderedComponent<Settings> page) =>
+        page.WaitForElement("[data-testid=show-project-connections]").Change(true);
 
     private static List<IHtmlSelectElement> Scopes(IRenderedComponent<Settings> page) =>
         page.FindAll("[data-testid=connection-scope]").Cast<IHtmlSelectElement>().ToList();

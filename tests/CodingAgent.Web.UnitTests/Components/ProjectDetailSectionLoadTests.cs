@@ -209,13 +209,13 @@ public class ProjectDetailSectionLoadTests : BunitContext
             .ReturnsAsync(new[] { ProjectOne(), ProjectTwo() })
             .ThrowsAsync(new HttpRequestException("boom"));
         var cut = RenderSection();
-        cut.FindAll(".tab-btn").First(b => b.TextContent.Contains("Repositories")).Click();
+        cut.FindAll(".tab-btn").First(b => b.TextContent.Contains("Pipelines")).Click();
 
         cut.Find(".template-move-select").Change("p2");
 
         var status = Assert.Single(_statuses);
         Assert.Equal(("Moved \"Template One\" to Project Two. The page could not be reloaded and may show old data: boom", true), status);
-        Assert.Single(cut.FindAll(".template-row"));
+        Assert.Single(cut.FindAll(".pipeline-card"));
         Assert.NotEmpty(cut.FindAll(".tab-btn"));
     }
 }

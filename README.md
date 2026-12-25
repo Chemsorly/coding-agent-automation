@@ -167,7 +167,7 @@ The agent API key and the web UI's signing keys are generated on first install. 
 ### First-Time Setup
 
 1. **Set up agents** — Settings → Agents: an agent profile on your job template and the default route; then quality gates and reviewers for your stacks under Settings → Quality.
-2. **Add a repository** — On the Pipelines page, choose **Add repository**. One form connects the repository, its issue tracker and optionally CI and a brain, and enables the workflows you want.
+2. **Add a repository** — On the Pipelines page, choose **Add pipeline**. One form connects the repository, its issue tracker and optionally CI and a brain, and enables the workflows you want.
 3. **Start a run** — Browse issues and dispatch one, or start the pipeline loop to process `agent:next` issues automatically.
 
 The [Bootstrap](docs/bootstrap.md) guide covers moving configuration from an existing instance.

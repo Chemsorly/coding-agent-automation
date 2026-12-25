@@ -177,7 +177,7 @@ public class RepositoryPageService : DrawerStateAccessorBase
     /// <summary>The page of the project's connections, while it has no brain of its own; null when there is nothing to suggest.</summary>
     public string? OwnBrainLink => Project is null || ProjectScope.IsDefault(Project.Id) || BrainOptions.Any(b => b.IsProjects)
         ? null
-        : $"projects/{Project.Id}?tab=connections";
+        : $"projects/{Project.Id}?tab=pipelines";
 
     /// <summary>The global connections of this repository, which "Let the project manage this repository" hands over; empty when it is not offered.</summary>
     public IReadOnlyList<ProviderConfig> ToHandOver =>

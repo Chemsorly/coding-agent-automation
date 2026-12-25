@@ -13,7 +13,7 @@ Each setting has one home:
 | Global settings | Every setting in the [reference](#settings-reference) below: the pipeline's policy defaults, and the loop, retention and delivery settings | Settings → Pipeline defaults, and Settings → System for the loop, issue images, retention and delivery (the model update timeout is under Settings → Agents → Routing → Model lists) |
 | Project | Overrides of the settings marked **Project** in the reference, plus secrets, steering and MCP servers | Settings → Projects → (project) |
 | Pipeline job template | The issue tracker and repository it binds, brain and CI providers, the workflow switches (implementation, review, decomposition, triage, housekeeping), `BrainReadOnly`, the housekeeping limit, and the repository's stack labels, agent routing rows, secrets, setup steps, steering and commit blacklist | Pipelines page |
-| Connection | A repository, issue tracker, CI or brain: type, address, credentials, for a repository or brain the base branch, and the project that owns it. Without an owner it is global (see [Connections of a Project](projects.md#connections-of-a-project)) | Settings → Connections; for a project's own connections also its Connections tab |
+| Connection | A repository, issue tracker, CI or brain: type, address, credentials, for a repository or brain the base branch, and the project that owns it. Without an owner it is global (see [Connections of a Project](projects.md#connections-of-a-project)) | Settings → Connections; for a project's own connections also its Pipelines tab |
 | Agents | Agent profiles (job template, tool settings, MCP servers), the global routing table (profile, model and effort per task type, with optional light and fallback fields behind the Routing page's Light models and Fallback routes switches), the UI agent limits (see [Agent Capacity](#agent-capacity)) and the pause of each agent credential (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)) | Settings → Agents (the limits under Capacity, the pauses under Credentials; global operators also pause and resume from Fleet) |
 | Quality catalogs | Quality gate configs and reviewer configs, each chosen by the repository's stack labels | Settings → Quality |
 | Notifications | The global message templates (key-value entry `notification-templates`); project destinations and template overrides are part of the project; global destinations are Helm values | Settings → System → Notifications; the project page → Notifications; Helm `notifications.destinations` (see [Notifications](notifications.md)) |
@@ -288,7 +288,7 @@ Per-template controls (on `PipelineJobTemplate`):
 
 Pipeline Job Templates define which provider combination to use when polling for issues. Each template links an issue provider, repository provider, and optional brain/CI providers. Multiple templates enable round-robin polling across repositories.
 
-Templates are managed on the **Pipelines** page (route `/pipelines`; `/agent-coding` still works as an alias). **Add repository** creates one: a single form for the repository, its issue tracker, CI, brain, stack labels and workflow switches, with new connections or existing ones (see [Adding a Repository](projects.md#adding-a-repository)). Project admins use the same form for their project. The table shows each template's resolved agent routes in one line.
+Templates are managed on the **Pipelines** page (route `/pipelines`; `/agent-coding` still works as an alias). The page calls them pipelines, and **Add pipeline** creates one: a single form for the repository, its issue tracker, CI, brain, stack labels and workflow switches, with new connections or existing ones (see [Adding a Repository](projects.md#adding-a-repository)). Project admins use the same form for their project. The table shows each template's resolved agent routes in one line.
 
 Editing an existing template happens on its **repository page** at `/pipelines/{templateId}`, reachable by clicking the template name or the "Edit" link in the Pipelines table. The repository page splits template configuration into two cards:
 
@@ -302,8 +302,8 @@ Changes on the repository page apply from the next poll cycle. A template keeps 
 | Name | Yes | Display name for the template |
 | Issue Provider | Yes | Which issue tracker to poll for `agent:next` issues. Fixed once the template is saved |
 | Repository Provider | Yes | Which repository to clone and push changes to. Fixed once the template is saved |
-| Brain Provider | No | Brain repository for knowledge persistence. Shown in the Binding card |
-| Pipeline/CI Provider | No | External CI provider for pipeline status checks. Shown in the Binding card |
+| Brain | No | Brain repository for knowledge persistence. Shown in the Binding card |
+| CI | No | External CI provider for pipeline status checks. Shown in the Binding card |
 | ImplementationEnabled | No | Whether this template processes issues for implementation (default: true) |
 | ReviewEnabled | No | Whether this template processes PRs for code review (default: true) |
 | DecompositionEnabled | No | Whether this template processes epics for decomposition (default: false) |

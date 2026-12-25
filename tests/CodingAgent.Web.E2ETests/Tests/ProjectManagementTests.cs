@@ -214,7 +214,7 @@ public sealed class ProjectManagementTests : E2ETestBase
 
         var detailPage = new ProjectDetailPage(Page, BaseUrl);
         await detailPage.NavigateAsync(OrderProjectId);
-        await detailPage.SelectTabAsync("Repositories");
+        await detailPage.SelectTabAsync("Pipelines");
 
         // Names must be sorted case-insensitively: alpha < Bravo < Charlie
         var names = await detailPage.GetTemplateNamesAsync();
@@ -251,10 +251,10 @@ public sealed class ProjectManagementTests : E2ETestBase
         }, CancellationToken.None);
         await SeedTemplateAsync(ClashTargetProjectId, "e2e-clash-dst", "alpha");
 
-        // Open source project's Repositories tab
+        // Open source project's Pipelines tab
         var detailPage = new ProjectDetailPage(Page, BaseUrl);
         await detailPage.NavigateAsync(ClashSourceProjectId);
-        await detailPage.SelectTabAsync("Repositories");
+        await detailPage.SelectTabAsync("Pipelines");
 
         // Attempt to move — the API should refuse (duplicate name in target)
         await detailPage.MoveTemplateAsync("alpha", ClashTargetProjectId);
@@ -316,7 +316,7 @@ public sealed class ProjectManagementTests : E2ETestBase
         // Templates must now be in the Default project
         var detailPage = new ProjectDetailPage(Page, BaseUrl);
         await detailPage.NavigateAsync(WellKnownIds.DefaultProjectId);
-        await detailPage.SelectTabAsync("Repositories");
+        await detailPage.SelectTabAsync("Pipelines");
 
         var defaultNames = await detailPage.GetTemplateNamesAsync();
         Assert.Contains("E2E Delete One", defaultNames);

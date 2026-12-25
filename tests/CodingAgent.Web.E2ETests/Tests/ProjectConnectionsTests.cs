@@ -8,7 +8,7 @@ using Microsoft.Playwright;
 namespace CodingAgent.Web.E2ETests.Tests;
 
 /// <summary>
-/// Spec 062 requirement 14.4: connections of a project, from the form "Add repository" to the run that uses them, as the
+/// Spec 062 requirement 14.4: connections of a project, from the form "Add pipeline" to the run that uses them, as the
 /// global admin and as the admin of one project ("E2E Team").
 /// </summary>
 [Trait("Category", "E2E")]
@@ -24,10 +24,10 @@ public sealed class ProjectConnectionsTests : E2ETestBase
     public async Task WithoutProjects_TheGlobalAdminAddsARepository_AndReadsNothingAboutProjects()
     {
         await Fixture.ConfigStore.DeleteProjectAsync(Team, CancellationToken.None);
-        var form = new AddRepositoryPageObject(Page, BaseUrl);
+        var form = new AddPipelinePageObject(Page, BaseUrl);
 
         await form.OpenFromPipelinesAsync();
-        await AddRepositoryPageObject.FillGitHubAsync(form.Part(AddRepositoryPageObject.Repository), "acme", "storefront");
+        await AddPipelinePageObject.FillGitHubAsync(form.Part(AddPipelinePageObject.Repository), "acme", "storefront");
 
         await Assertions.Expect(form.NameInput).ToHaveValueAsync("storefront");
         var text = await Page.Locator(".cockpit-page").InnerTextAsync();
@@ -71,25 +71,24 @@ public sealed class ProjectConnectionsTests : E2ETestBase
         await agent.ConnectAsync(AgentHubUrl, Fixture.ApiKey);
         await SignInAsTeamAdminAsync();
 
-        // A brain of the project, on its Connections tab. On GitLab: a run gets its access token as it is, while a GitHub key
+        // A brain of the project, on its Pipelines tab. On GitLab: a run gets its access token as it is, while a GitHub key
         // is first exchanged at GitHub.
         var project = new ProjectDetailPage(Page, BaseUrl);
         await project.NavigateAsync(Team);
-        await project.SelectTabAsync("Connections");
+        await project.SelectTabAsync("Pipelines");
         var connection = await project.AddConnectionAsync("Brain", "Team brain");
-        await AddRepositoryPageObject.FillGitLabAsync(connection, "7");
+        await AddPipelinePageObject.FillGitLabAsync(connection, "7");
         await connection.Locator("button.btn-save").ClickAsync();
         await Assertions.Expect(project.ConnectionRow("Team brain")).ToContainTextAsync("Not used");
 
-        // The repository, with that brain
-        await project.SelectTabAsync("Repositories");
-        await Page.ClickAsync("[data-testid='add-repository']");
-        var form = new AddRepositoryPageObject(Page, BaseUrl);
+        // The pipeline, with that brain
+        await Page.ClickAsync("[data-testid='add-pipeline']");
+        var form = new AddPipelinePageObject(Page, BaseUrl);
         await form.WaitForFormAsync();
-        await AddRepositoryPageObject.FillGitLabAsync(form.Part(AddRepositoryPageObject.Repository), "42");
+        await AddPipelinePageObject.FillGitLabAsync(form.Part(AddPipelinePageObject.Repository), "42");
         await form.NameInput.FillAsync("storefront");
         await form.BrainSelect.SelectOptionAsync(new SelectOptionValue { Label = "Team brain" });
-        await Assertions.Expect(form.Part(AddRepositoryPageObject.Work)).ToContainTextAsync("This is a project brain, only this project can use it.");
+        await Assertions.Expect(form.Part(AddPipelinePageObject.Work)).ToContainTextAsync("This is a project brain, only this project can use it.");
         var template = await StoredTemplateAsync(await form.SaveAsync());
         var connections = await StoredConnectionsAsync(template);
         Assert.Equal(4, connections.Count);
@@ -122,25 +121,25 @@ public sealed class ProjectConnectionsTests : E2ETestBase
         await SignInAsTeamAdminAsync();
 
         // Not in the form: neither foreign nor global repositories and trackers, only the brains
-        var form = new AddRepositoryPageObject(Page, BaseUrl);
+        var form = new AddPipelinePageObject(Page, BaseUrl);
         await form.NavigateAsync(Team);
-        await form.ChooseAsync(AddRepositoryPageObject.Tracker, "Another connection");
-        await form.ChooseAsync(AddRepositoryPageObject.Ci, "Another connection");
-        foreach (var part in new[] { AddRepositoryPageObject.Repository, AddRepositoryPageObject.Tracker, AddRepositoryPageObject.Ci })
+        await form.ChooseAsync(AddPipelinePageObject.Tracker, "Another connection");
+        await form.ChooseAsync(AddPipelinePageObject.Ci, "Another connection");
+        foreach (var part in new[] { AddPipelinePageObject.Repository, AddPipelinePageObject.Tracker, AddPipelinePageObject.Ci })
         {
             await Assertions.Expect(form.ProviderOf(part)).ToBeVisibleAsync();
             await Assertions.Expect(form.ExistingOf(part)).ToHaveCountAsync(0); // no list, as there is nothing to choose
         }
-        Assert.Equal(["None"], await AddRepositoryPageObject.OptionsAsync(form.BrainSelect));
+        Assert.Equal(["None"], await AddPipelinePageObject.OptionsAsync(form.BrainSelect));
 
-        // Not on the Connections tab
+        // Not on the Pipelines tab
         var project = new ProjectDetailPage(Page, BaseUrl);
         await project.NavigateAsync(Team);
-        await project.SelectTabAsync("Connections");
-        await Assertions.Expect(Page.GetByText("No connections yet.")).ToBeVisibleAsync();
+        await project.SelectTabAsync("Pipelines");
+        await Assertions.Expect(Page.Locator("[data-testid='connection-row']")).ToHaveCountAsync(0);
 
         // Not on the pages of the other project, nor in the answers of the API
-        foreach (var path in new[] { $"projects/{Payments}?tab=connections", $"projects/{Payments}/repositories/new" })
+        foreach (var path in new[] { $"projects/{Payments}?tab=pipelines", $"projects/{Payments}/pipelines/new" })
         {
             await Page.GotoCockpitPageAsync($"{BaseUrl}/{path}");
             await Assertions.Expect(Page.Locator("[data-testid='project-not-found']")).ToBeVisibleAsync();
@@ -159,7 +158,7 @@ public sealed class ProjectConnectionsTests : E2ETestBase
         await SeedRepositoryAsync(Team, "storefront");
         var project = new ProjectDetailPage(Page, BaseUrl);
         await project.NavigateAsync(Team);
-        await project.SelectTabAsync("Repositories");
+        await project.SelectTabAsync("Pipelines");
 
         await project.MoveTemplateAsync("storefront", Payments);
         await Assertions.Expect(project.Status).ToContainTextAsync("Moved \"storefront\" to Payments.");
@@ -169,6 +168,8 @@ public sealed class ProjectConnectionsTests : E2ETestBase
         foreach (var (section, connection) in new[] { ("Repositories", "storefront-repo"), ("Issue trackers", "storefront-issues") })
         {
             await settings.SelectTreeNodeAsync(section);
+            await Assertions.Expect(Card(connection)).ToHaveCountAsync(0); // Settings lists the global ones first
+            await Page.CheckAsync("[data-testid='show-project-connections']");
             await Assertions.Expect(Card(connection).Locator("[data-testid='connection-scope']")).ToHaveValueAsync(Payments);
         }
     }
@@ -176,15 +177,15 @@ public sealed class ProjectConnectionsTests : E2ETestBase
     [Fact]
     public async Task ARepositoryOnGitLab_WithTrackerAndCiOnGitHub()
     {
-        var form = new AddRepositoryPageObject(Page, BaseUrl);
+        var form = new AddPipelinePageObject(Page, BaseUrl);
         await form.NavigateAsync(Team);
-        await AddRepositoryPageObject.FillGitLabAsync(form.Part(AddRepositoryPageObject.Repository), "42");
+        await AddPipelinePageObject.FillGitLabAsync(form.Part(AddPipelinePageObject.Repository), "42");
         await Page.SelectOptionAsync("[data-testid='managed-by']", new SelectOptionValue { Label = "E2E Team" });
-        await form.ChooseAsync(AddRepositoryPageObject.Tracker, "Another connection");
-        await AddRepositoryPageObject.FillGitHubAsync(form.Part(AddRepositoryPageObject.Tracker), "acme", "storefront");
-        await Assertions.Expect(form.Part(AddRepositoryPageObject.Tracker).Locator("[data-testid='mixed-providers']")).ToBeVisibleAsync();
-        await form.ChooseAsync(AddRepositoryPageObject.Ci, "Another connection");
-        await AddRepositoryPageObject.FillGitHubAsync(form.Part(AddRepositoryPageObject.Ci), "acme", "storefront");
+        await form.ChooseAsync(AddPipelinePageObject.Tracker, "Another connection");
+        await AddPipelinePageObject.FillGitHubAsync(form.Part(AddPipelinePageObject.Tracker), "acme", "storefront");
+        await Assertions.Expect(form.Part(AddPipelinePageObject.Tracker).Locator("[data-testid='mixed-providers']")).ToBeVisibleAsync();
+        await form.ChooseAsync(AddPipelinePageObject.Ci, "Another connection");
+        await AddPipelinePageObject.FillGitHubAsync(form.Part(AddPipelinePageObject.Ci), "acme", "storefront");
         await form.NameInput.FillAsync("Mixed");
 
         var template = await StoredTemplateAsync(await form.SaveAsync());

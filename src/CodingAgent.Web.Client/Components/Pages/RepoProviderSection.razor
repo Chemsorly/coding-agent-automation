@@ -5,9 +5,10 @@
 
 <section class="settings-section">
     <h2>Repositories</h2>
-    <p class="section-description">Configure target repositories where agents clone, branch, and push code. Agent labels, secrets, setup steps, steering and the commit blacklist are set on the repository's pipeline job template (Pipelines page).</p>
+    <p class="section-description">Configure target repositories where agents clone, branch, and push code. Agent labels, secrets, setup steps, steering and the commit blacklist are set on the repository's pipeline (Pipelines page).</p>
+    <OwnedConnectionsSwitch Count="OwnedCount" @bind-Shown="ShowsOwned" />
     <div class="provider-list">
-        @foreach (var p in Providers)
+        @foreach (var p in Listed)
         {
             <div class="provider-card" @key="p.Id">
                 <div class="provider-info">
@@ -67,7 +68,7 @@
                             <option value="Brain">Brain</option>
                         </select>
                     </div>
-                    <p class="form-hint">Agent labels, secrets, setup steps, steering and the commit blacklist are set on the repository's pipeline job template (Pipelines page).</p>
+                    <p class="form-hint">Agent labels, secrets, setup steps, steering and the commit blacklist are set on the repository's pipeline (Pipelines page).</p>
                 </AdditionalFields>
             </GitLabProviderForm>
         }
@@ -106,7 +107,7 @@
                             <option value="Brain">Brain</option>
                         </select>
                     </div>
-                    <p class="form-hint">Agent labels, secrets, setup steps, steering and the commit blacklist are set on the repository's pipeline job template (Pipelines page).</p>
+                    <p class="form-hint">Agent labels, secrets, setup steps, steering and the commit blacklist are set on the repository's pipeline (Pipelines page).</p>
                 </AdditionalFields>
                 <HelpContent>
                     <h4><Icon Name="lock" Size="14" /> GitHub App Setup</h4>

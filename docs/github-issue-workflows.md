@@ -6,7 +6,7 @@ See also: [Pipeline Orchestration](pipeline-orchestration.md) for the internal s
 
 ## Labels
 
-The pipeline uses these `agent:*` labels. The "Add repository" form creates them in the issue tracker, unless you turn that off. When you save an issue tracker under Settings → Connections and its labels are missing, the page offers to create them. The **Create labels** button on the tracker does it later: in Settings → Connections, or on the project's Connections tab for a tracker the project owns:
+The pipeline uses these `agent:*` labels. The "Add pipeline" form creates them in the issue tracker, unless you turn that off. When you save an issue tracker under Settings → Connections and its labels are missing, the page offers to create them. The **Create labels** button on the tracker does it later: in Settings → Connections, or on the project's Pipelines tab for a tracker the project owns:
 
 | Label | Color | Meaning | Terminal? |
 |-------|-------|---------|-----------|

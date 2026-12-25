@@ -6,7 +6,7 @@ namespace CodingAgent.Contracts.Ui;
 public sealed record UiConnectionOwnerRequest(IReadOnlyList<string> ConnectionIds, string? ProjectId);
 
 /// <summary>
-/// The Connections tab of a project (<c>GET /api/ui/settings/projects/{projectId}/connections</c>, admin on the project).
+/// The Pipelines tab of a project (<c>GET /api/ui/settings/projects/{projectId}/connections</c>, admin on the project).
 /// </summary>
 /// <param name="Connections">The connections the project owns, credentials masked, by name.</param>
 /// <param name="GlobalBrains">Every global brain, so that a repository can select it: ID and name only.</param>
@@ -51,7 +51,7 @@ public sealed record UiSavedConnection(string Id, string Message);
 public sealed record UiConnectionCheckRequest(string? ConnectionId, ProviderConfig Draft);
 
 /// <summary>
-/// One connection part of the "Add repository" form. Exactly one of the three is set: a stored connection, the same provider
+/// One connection part of the "Add pipeline" form. Exactly one of the three is set: a stored connection, the same provider
 /// and repository as the repository part, or the values of a new connection.
 /// </summary>
 public sealed record UiConnectionPart(string? ExistingId, bool SameAsRepository, ProviderConfig? Draft);

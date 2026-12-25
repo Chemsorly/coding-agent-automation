@@ -7,7 +7,7 @@ using CodingAgent.Pipeline.Services;
 namespace CodingAgent.Api.Connections;
 
 /// <summary>
-/// Reads the Connections tab of a project. A global brain shows its ID and name only, and of the quality gates and reviewers
+/// Reads the Pipelines tab of a project. A global brain shows its ID and name only, and of the quality gates and reviewers
 /// only the name and labels, because project admins cannot read what they run.
 /// </summary>
 internal static class ProjectConnectionsPage

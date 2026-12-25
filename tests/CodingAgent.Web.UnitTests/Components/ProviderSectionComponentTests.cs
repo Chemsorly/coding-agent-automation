@@ -105,7 +105,7 @@ public class ProviderSectionComponentTests : BunitContext
 
         // Label chips are removed from the provider list; the note directs users to the template.
         Assert.DoesNotContain("provider-label", cut.Markup);
-        Assert.Contains("pipeline job template", cut.Markup);
+        Assert.Contains("the repository's pipeline", cut.Markup);
     }
 
     [Fact]
@@ -736,7 +736,7 @@ public class ProviderSectionComponentTests : BunitContext
         // Steering textarea is not rendered in the provider form
         Assert.DoesNotContain("Steering Instructions", cut.Markup);
         // The note directs users to the pipeline job template
-        Assert.Contains("pipeline job template", cut.Markup);
+        Assert.Contains("the repository's pipeline", cut.Markup);
     }
 
     [Fact]
@@ -774,7 +774,7 @@ public class ProviderSectionComponentTests : BunitContext
 
         // The steering content from the provider record is not shown in the edit form
         Assert.DoesNotContain("Always use Gradle", cut.Markup);
-        Assert.Contains("pipeline job template", cut.Markup);
+        Assert.Contains("the repository's pipeline", cut.Markup);
     }
 
     [Fact]
@@ -790,7 +790,7 @@ public class ProviderSectionComponentTests : BunitContext
         // Steering textarea is not rendered
         Assert.DoesNotContain("These instructions are provided to agents working on this repository", cut.Markup);
         // The note is shown
-        Assert.Contains("pipeline job template", cut.Markup);
+        Assert.Contains("the repository's pipeline", cut.Markup);
     }
 
     // ═══ Provider checks through the API (spec 051 2.1c) ═══

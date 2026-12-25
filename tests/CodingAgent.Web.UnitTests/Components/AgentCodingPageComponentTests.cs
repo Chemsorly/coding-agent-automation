@@ -190,7 +190,7 @@ public class AgentCodingPageComponentTests : BunitContext
     {
         var component = Render<AgentCoding>();
 
-        Assert.Contains("Pipeline Job Templates", component.Markup);
+        Assert.Contains("Pipelines by project", component.Markup);
         Assert.Contains("DotNet Repo", component.Markup);
         Assert.Contains("GitHub Issues", component.Markup);
         Assert.Contains("GitHub Repo", component.Markup);
@@ -227,7 +227,7 @@ public class AgentCodingPageComponentTests : BunitContext
 
         var component = Render<AgentCoding>();
 
-        Assert.Contains("No pipeline job templates configured", component.Markup);
+        Assert.Contains("No pipelines yet", component.Markup);
     }
 
     [Fact]
@@ -244,7 +244,7 @@ public class AgentCodingPageComponentTests : BunitContext
         var component = Render<AgentCoding>();
 
         // TODO: Consider asserting on a longer substring or combining with CSS class check to detect truncated/garbled messages
-        Assert.Contains("Templates define how the pipeline processes issues", component.Markup);
+        Assert.Contains("A pipeline connects a repository with its issue tracker", component.Markup);
     }
 
     [Fact]
@@ -253,7 +253,7 @@ public class AgentCodingPageComponentTests : BunitContext
         // TODO: Explicitly set up non-empty template list in this test body for clarity, rather than relying on default mock setup from constructor
         var component = Render<AgentCoding>();
 
-        Assert.DoesNotContain("Templates define how the pipeline processes issues", component.Markup);
+        Assert.DoesNotContain("A pipeline connects a repository with its issue tracker", component.Markup);
     }
 
     [Fact]
@@ -341,7 +341,7 @@ public class AgentCodingPageComponentTests : BunitContext
     {
         var component = Render<AgentCoding>();
 
-        Assert.Contains("+ Add repository", component.Markup);
+        Assert.Contains("+ Add pipeline", component.Markup);
     }
 
     [Fact]
@@ -388,7 +388,7 @@ public class AgentCodingPageComponentTests : BunitContext
         var component = Render<AgentCoding>();
 
         Assert.Contains("Getting Started", component.Markup);
-        Assert.Contains("Add a repository", component.Markup);
+        Assert.Contains("Add a pipeline", component.Markup);
     }
 
     [Fact]
@@ -634,9 +634,9 @@ public class AgentCodingPageComponentTests : BunitContext
     {
         var component = Render<AgentCoding>();
 
-        component.FindAll("button.btn-add").Single(b => b.TextContent.Contains("+ Add repository")).Click();
+        component.FindAll("button.btn-add").Single(b => b.TextContent.Contains("+ Add pipeline")).Click();
 
-        Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri.Should().EndWith($"/projects/{WellKnownIds.DefaultProjectId}/repositories/new");
+        Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri.Should().EndWith($"/projects/{WellKnownIds.DefaultProjectId}/pipelines/new");
     }
 
     /// <summary>The running loop reads the repositories in each cycle, so a change is said to apply from the next one.</summary>
@@ -1268,7 +1268,7 @@ public class AgentCodingPageComponentTests : BunitContext
 
         component.FindAll("[data-testid=loop-controls]").Should().ContainSingle();
         component.Markup.Should().NotContain("Start Loop");
-        component.Markup.Should().NotContain("+ Add repository");
+        component.Markup.Should().NotContain("+ Add pipeline");
     }
 
     [Fact]
@@ -1279,7 +1279,7 @@ public class AgentCodingPageComponentTests : BunitContext
         var component = Render<AgentCoding>();
 
         component.Markup.Should().Contain("Start Loop");
-        component.Markup.Should().NotContain("+ Add repository");
+        component.Markup.Should().NotContain("+ Add pipeline");
     }
 
     [Fact]

@@ -13,7 +13,7 @@
 
 <section class="settings-section">
     <h2>@(_loaded ? _project.Name : "")</h2>
-    <p class="section-description">Overview, repositories,@(HasConnectionsTab ? " connections," : "") and the settings that override the global defaults for this project.</p>
+    <p class="section-description">Overview, pipelines with their connections, and the settings that override the global defaults for this project.</p>
 
     @if (!_loaded)
     {
@@ -32,11 +32,7 @@
         <button class="tab-btn @(IsTab(TabOverview))" @onclick="() => SetTab(TabOverview)">Overview</button>
         @if (_isStored)
         {
-            <button class="tab-btn @(IsTab(TabRepositories))" @onclick="() => SetTab(TabRepositories)">Repositories</button>
-        }
-        @if (HasConnectionsTab)
-        {
-            <button class="tab-btn @(IsTab(TabConnections))" @onclick="() => SetTab(TabConnections)">Connections</button>
+            <button class="tab-btn @(IsTab(TabPipelines))" @onclick="() => SetTab(TabPipelines)">Pipelines</button>
         }
         <button class="tab-btn @(IsTab(TabSecrets))" @onclick="() => SetTab(TabSecrets)">Secrets</button>
         <button class="tab-btn @(IsTab(TabSettings))" @onclick="() => SetTab(TabSettings)">Settings</button>
@@ -55,14 +51,10 @@
     {
         @RenderOverviewTab()
     }
-    else if (_activeTab == TabRepositories && _isStored)
+    else if (_activeTab == TabPipelines && _isStored)
     {
-        <ProjectRepositoriesTab Project="_project" Templates="_allTemplates" MoveTargets="_allProjects.Where(p => p.Id != _project.Id).ToList()"
-                                OwnedConnections="OwnedConnections" ConfigClient="ConfigClient" OnChanged="ReloadAfterMoveAsync" OnShowStatus="OnShowStatus" />
-    }
-    else if (_activeTab == TabConnections && HasConnectionsTab)
-    {
-        <ProjectConnectionsTab ProjectId="@_project.Id" Page="_connections!" OnChanged="ReloadAfterMoveAsync" OnShowStatus="OnShowStatus" />
+        <ProjectPipelinesTab Project="_project" Templates="_allTemplates" Page="_connections" KnownConnections="_knownConnections" MoveTargets="_allProjects.Where(p => p.Id != _project.Id).ToList()"
+                             ConfigClient="ConfigClient" OnChanged="ReloadAfterMoveAsync" OnShowStatus="OnShowStatus" />
     }
     else if (_activeTab == TabSecrets)
     {
@@ -98,8 +90,7 @@
     private const string McpHeadersPlaceholder = "Authorization=Bearer mytoken\nX-Org=myorg";
 
     private const string TabOverview = "overview";
-    private const string TabRepositories = "repositories";
-    private const string TabConnections = "connections";
+    private const string TabPipelines = "pipelines";
     private const string TabSecrets = "secrets";
     private const string TabSettings = "settings";
     private const string TabMcp = "mcp";
@@ -109,7 +100,7 @@
     [Parameter, EditorRequired] public string ProjectId { get; set; } = default!;
     [Parameter, EditorRequired] public IUiSettingsClient ConfigClient { get; set; } = default!;
 
-    /// <summary>The tab a link asks for ("repositories", "connections"); without one the page opens on Overview.</summary>
+    /// <summary>The tab a link asks for ("pipelines"); without one the page opens on Overview.</summary>
     [Parameter] public string? InitialTab { get; set; }
     [Parameter] public EventCallback OnProjectSaved { get; set; }
     [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
@@ -122,15 +113,14 @@
     private PipelineConfiguration _globalConfig = new();
     private List<ProviderConfig> _issueProviders = new();
     private List<PipelineJobTemplate> _allTemplates = new();
+    // Every connection the user may see, for the names of the global ones.
+    private IReadOnlyList<ProviderConfig> _knownConnections = [];
     private IReadOnlyList<PipelineProject> _allProjects = [];
 
     // What the project owns and may use (spec 062); null for a project that is not stored yet.
     private UiProjectConnections? _connections;
     private bool _isStored;
     private string? _shownInitialTab;
-
-    // Default belongs to no team, so its tab shows only while something it owns has to be managed.
-    private bool HasConnectionsTab => _connections is not null && (!IsDefaultProject || _connections.Connections.Count > 0);
 
     private IReadOnlyList<ProviderConfig> OwnedConnections => _connections?.Connections.Select(c => c.Connection).ToList() ?? [];
 
@@ -152,9 +142,6 @@
 
     // The Settings tab edits the overrides on this copy of the project; saving takes them over (see SaveSettingsAsync).
     private PipelineProject _draft = new() { Id = "", Name = "" };
-
-    // Blacklisted paths (null = inherit global)
-    private string? _blacklistedPathsText;
 
     private readonly CancellationTokenSource _cts = new();
 
@@ -225,6 +212,8 @@
         var projectId = ProjectId;
         var project = await ConfigClient.GetProjectByIdAsync(projectId, CancellationToken.None);
         _globalConfig = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
+        // A project admin (#3577) reads no Settings lists; the Pipelines page has the templates and connections they can see.
+        var page = await UiConfig.GetPipelinesPageAsync(CancellationToken.None);
         if (Access.IsAdmin)
         {
             _issueProviders = (await ProviderConfigs.GetProviderConfigsAsync(ProviderKind.Issue, CancellationToken.None)).ToList();
@@ -233,8 +222,6 @@
         }
         else
         {
-            // A project admin (#3577) reads no Settings lists; the Pipelines page has the templates and trackers they can see.
-            var page = await UiConfig.GetPipelinesPageAsync(CancellationToken.None);
             _issueProviders = page.IssueProviders.ToList();
             _allTemplates = page.Templates.ToList();
         }
@@ -259,6 +246,7 @@
         _project = project ?? new PipelineProject { Id = projectId, Name = "", Enabled = true };
         _isStored = project is not null;
         _connections = connections;
+        _knownConnections = [.. page.RepoProviders, .. page.IssueProviders, .. page.PipelineProviders];
 
         // Populate overview fields
         _name = _project.Name;
@@ -271,7 +259,6 @@
 
         // Populate settings overrides
         _draft = _project;
-        _blacklistedPathsText = _project.BlacklistedPaths != null ? string.Join(",", _project.BlacklistedPaths) : null;
         _steeringContent = _project.SteeringContent;
 
         // Populate the project review; an empty prompt shows the default one
@@ -287,7 +274,7 @@
         _mcpForm = new();
         _loaded = true;
 
-        // A link can name a tab this project does not have, and Default loses its Connections tab with its last connection.
+        // A link can name a tab this project does not have.
         if (!AvailableTabs.Contains(_activeTab))
             _activeTab = TabOverview;
     }
@@ -295,8 +282,7 @@
     private IReadOnlyList<string> AvailableTabs =>
     [
         TabOverview, TabSecrets, TabSettings, TabMcp,
-        .. _isStored ? [TabRepositories] : Array.Empty<string>(),
-        .. HasConnectionsTab ? [TabConnections] : Array.Empty<string>(),
+        .. _isStored ? [TabPipelines] : Array.Empty<string>(),
         .. Access.CanAdminister(ProjectId) ? [TabNotifications] : Array.Empty<string>(),
         .. !IsDefaultProject ? [TabReview] : Array.Empty<string>(),
     ];
@@ -515,61 +501,6 @@
     private RenderFragment RenderSettingsTab() => __builder =>
     {
         <div class="provider-form">
-            <p class="form-hint">Override global defaults for this project. Fields set to "Using global default" inherit from the global pipeline configuration.</p>
-
-            <h3>Retries &amp; Timeouts</h3>
-            @RenderIntOverride("Max Retries", nameof(PipelineConfiguration.MaxRetries), () => _draft.MaxRetries, v => _draft = _draft with { MaxRetries = v }, _globalConfig.MaxRetries)
-            @RenderIntOverride("Max Analysis Retries", nameof(PipelineConfiguration.MaxAnalysisRetries), () => _draft.MaxAnalysisRetries, v => _draft = _draft with { MaxAnalysisRetries = v }, _globalConfig.MaxAnalysisRetries)
-            @RenderIntOverride("Agent Timeout (minutes)", nameof(PipelineConfiguration.AgentTimeout), () => Minutes(_draft.AgentTimeout), v => _draft = _draft with { AgentTimeout = FromMinutes(v) }, (int)_globalConfig.AgentTimeout.TotalMinutes, SettingUnit.Minutes)
-            @RenderIntOverride("Max Infrastructure Retries", nameof(PipelineConfiguration.MaxInfrastructureRetries), () => _draft.MaxInfrastructureRetries, v => _draft = _draft with { MaxInfrastructureRetries = v }, _globalConfig.MaxInfrastructureRetries)
-            @RenderIntOverride("Stall Warning Interval (seconds)", nameof(PipelineConfiguration.StallWarningInterval), () => Seconds(_draft.StallWarningInterval), v => _draft = _draft with { StallWarningInterval = FromSeconds(v) }, (int)_globalConfig.StallWarningInterval.TotalSeconds, SettingUnit.Seconds)
-            @RenderIntOverride("Feedback Timeout (seconds)", nameof(PipelineConfiguration.FeedbackTimeoutSeconds), () => _draft.FeedbackTimeoutSeconds, v => _draft = _draft with { FeedbackTimeoutSeconds = v }, _globalConfig.FeedbackTimeoutSeconds)
-
-            <h3>Analysis</h3>
-            @RenderBoolOverride("Baseline Health Check Enabled", nameof(PipelineConfiguration.BaselineHealthCheckEnabled), () => _draft.BaselineHealthCheckEnabled, v => _draft = _draft with { BaselineHealthCheckEnabled = v }, _globalConfig.BaselineHealthCheckEnabled)
-            @RenderBoolOverride("Analysis Review Enabled", nameof(PipelineConfiguration.AnalysisReviewEnabled), () => _draft.AnalysisReviewEnabled, v => _draft = _draft with { AnalysisReviewEnabled = v }, _globalConfig.AnalysisReviewEnabled)
-            @RenderIntOverride("Analysis Refresh After Commits", nameof(PipelineConfiguration.AnalysisCommitThreshold), () => _draft.AnalysisCommitThreshold, v => _draft = _draft with { AnalysisCommitThreshold = v }, _globalConfig.AnalysisCommitThreshold)
-
-            <h3>External CI</h3>
-            @RenderIntOverride("CI Timeout (minutes)", nameof(PipelineConfiguration.ExternalCiTimeout), () => Minutes(_draft.ExternalCiTimeout), v => _draft = _draft with { ExternalCiTimeout = FromMinutes(v) }, (int)_globalConfig.ExternalCiTimeout.TotalMinutes, SettingUnit.Minutes)
-            @RenderIntOverride("CI Poll Interval (seconds)", nameof(PipelineConfiguration.ExternalCiPollInterval), () => Seconds(_draft.ExternalCiPollInterval), v => _draft = _draft with { ExternalCiPollInterval = FromSeconds(v) }, (int)_globalConfig.ExternalCiPollInterval.TotalSeconds, SettingUnit.Seconds)
-            @RenderIntOverride("CI Not Started Timeout (minutes)", nameof(PipelineConfiguration.CiNotStartedTimeout), () => Minutes(_draft.CiNotStartedTimeout), v => _draft = _draft with { CiNotStartedTimeout = FromMinutes(v) }, (int)_globalConfig.CiNotStartedTimeout.TotalMinutes, SettingUnit.Minutes)
-            @RenderIntOverride("CI Not Started Max Retries", nameof(PipelineConfiguration.CiNotStartedMaxRetries), () => _draft.CiNotStartedMaxRetries, v => _draft = _draft with { CiNotStartedMaxRetries = v }, _globalConfig.CiNotStartedMaxRetries)
-            @RenderIntOverride("CI Re-Polls After Branch Moves", nameof(PipelineConfiguration.CiCancelledMoveMaxRetries), () => _draft.CiCancelledMoveMaxRetries, v => _draft = _draft with { CiCancelledMoveMaxRetries = v }, _globalConfig.CiCancelledMoveMaxRetries)
-
-            <h3>Code Review</h3>
-            @RenderIntOverride("Review Iterations in Implementation Runs (0 = off)", "CodeReview.MaxIterations", () => _draft.CodeReview?.MaxIterations, v => SetCodeReview(o => o with { MaxIterations = v }), _globalConfig.CodeReview.MaxIterations)
-            @RenderStringOverride("Fix Prompt", "CodeReview.FixPrompt", () => _draft.CodeReview?.FixPrompt, v => SetCodeReview(o => o with { FixPrompt = v }), _globalConfig.CodeReview.FixPrompt ?? "")
-            @RenderBoolOverride("Acceptance Criteria Check", nameof(PipelineConfiguration.AcceptanceCriteriaEnabled), () => _draft.AcceptanceCriteriaEnabled, v => _draft = _draft with { AcceptanceCriteriaEnabled = v }, _globalConfig.AcceptanceCriteriaEnabled)
-            @RenderBoolOverride("Inline Comments on PR Reviews", "CodeReview.InlineComments.Enabled", () => _draft.CodeReview?.InlineComments?.Enabled, v => SetInlineComments(o => o with { Enabled = v }), _globalConfig.CodeReview.InlineComments.Enabled)
-            @RenderSeverityOverride("Minimum Severity for Inline Comments", "CodeReview.InlineComments.SeverityThreshold", () => _draft.CodeReview?.InlineComments?.SeverityThreshold, v => SetInlineComments(o => o with { SeverityThreshold = v }), _globalConfig.CodeReview.InlineComments.SeverityThreshold)
-            @RenderIntOverride("Max Inline Comments per Review", "CodeReview.InlineComments.MaxInlineComments", () => _draft.CodeReview?.InlineComments?.MaxInlineComments, v => SetInlineComments(o => o with { MaxInlineComments = v }), _globalConfig.CodeReview.InlineComments.MaxInlineComments)
-            @RenderBoolOverride("Prioritize Inline Comments by Severity", "CodeReview.InlineComments.OrderBySeverity", () => _draft.CodeReview?.InlineComments?.OrderBySeverity, v => SetInlineComments(o => o with { OrderBySeverity = v }), _globalConfig.CodeReview.InlineComments.OrderBySeverity)
-            @RenderIntOverride("Format Correction Retries", "CodeReview.InlineComments.MaxRetries", () => _draft.CodeReview?.InlineComments?.MaxRetries, v => SetInlineComments(o => o with { MaxRetries = v }), _globalConfig.CodeReview.InlineComments.MaxRetries)
-
-            <h3>Decomposition</h3>
-            @RenderIntOverride("Max Sub-Issues Per Epic", nameof(PipelineConfiguration.MaxDecompositionSubIssues), () => _draft.MaxDecompositionSubIssues, v => _draft = _draft with { MaxDecompositionSubIssues = v }, _globalConfig.MaxDecompositionSubIssues)
-            @RenderIntOverride("Max Files Per Sub-Issue", nameof(PipelineConfiguration.MaxDecompositionSubIssueFiles), () => _draft.MaxDecompositionSubIssueFiles, v => _draft = _draft with { MaxDecompositionSubIssueFiles = v }, _globalConfig.MaxDecompositionSubIssueFiles)
-            @RenderIntOverride("Max Open Issues for Context", nameof(PipelineConfiguration.MaxOpenIssuesForContext), () => _draft.MaxOpenIssuesForContext, v => _draft = _draft with { MaxOpenIssuesForContext = v }, _globalConfig.MaxOpenIssuesForContext)
-
-            <h3>Consolidation</h3>
-            @RenderIntOverride("Max Refactoring Proposals", nameof(PipelineConfiguration.MaxRefactoringProposals), () => _draft.MaxRefactoringProposals, v => _draft = _draft with { MaxRefactoringProposals = v }, _globalConfig.MaxRefactoringProposals)
-            @RenderBoolOverride("Refactoring Review Enabled", nameof(PipelineConfiguration.RefactoringReviewEnabled), () => _draft.RefactoringReviewEnabled, v => _draft = _draft with { RefactoringReviewEnabled = v }, _globalConfig.RefactoringReviewEnabled)
-            @if (Access.IsAdmin)
-            {
-                @RenderBoolOverride("Brain Consolidation Review Enabled", nameof(PipelineConfiguration.BrainConsolidationReviewEnabled), () => _draft.BrainConsolidationReviewEnabled, v => _draft = _draft with { BrainConsolidationReviewEnabled = v }, _globalConfig.BrainConsolidationReviewEnabled)
-                @RenderBoolOverride("Brain Read-Only", nameof(PipelineConfiguration.BrainReadOnly), () => _draft.BrainReadOnly, v => _draft = _draft with { BrainReadOnly = v }, _globalConfig.BrainReadOnly)
-            }
-
-            <h3>Triage</h3>
-            @RenderBoolOverride("Triage Review Enabled", nameof(PipelineConfiguration.TriageReviewEnabled), () => _draft.TriageReviewEnabled, v => _draft = _draft with { TriageReviewEnabled = v }, _globalConfig.TriageReviewEnabled)
-
-            <h3>Prompts</h3>
-            @RenderStringOverride("Analysis Prompt", nameof(PipelineConfiguration.AnalysisPrompt), () => _draft.AnalysisPrompt, v => _draft = _draft with { AnalysisPrompt = v }, _globalConfig.AnalysisPrompt)
-            @RenderStringOverride("Implementation Prompt", nameof(PipelineConfiguration.ImplementationPrompt), () => _draft.ImplementationPrompt, v => _draft = _draft with { ImplementationPrompt = v }, _globalConfig.ImplementationPrompt)
-            @RenderStringOverride("Analysis Review Prompt", nameof(PipelineConfiguration.AnalysisReviewPrompt), () => _draft.AnalysisReviewPrompt, v => _draft = _draft with { AnalysisReviewPrompt = v }, _globalConfig.AnalysisReviewPrompt)
-            @RenderStringOverride("Analysis Refinement Prompt", nameof(PipelineConfiguration.AnalysisRefinementPrompt), () => _draft.AnalysisRefinementPrompt, v => _draft = _draft with { AnalysisRefinementPrompt = v }, _globalConfig.AnalysisRefinementPrompt)
-
             <h3>Steering</h3>
             <div class="form-group">
                 <label>Steering Instructions</label>
@@ -577,29 +508,7 @@
                 <textarea @bind="_steeringContent" rows="15" placeholder="@SteeringPlaceholder"></textarea>
             </div>
 
-            <h3>Commit Blacklist</h3>
-            <div class="form-group override-group" data-setting="@nameof(PipelineConfiguration.BlacklistedPaths)">
-                <div class="override-header">
-                    <label>Blacklisted Paths</label>
-                    @if (_blacklistedPathsText is not null)
-                    {
-                        <button class="btn-revert" @onclick="() => _blacklistedPathsText = null">Reset to global</button>
-                    }
-                    else
-                    {
-                        <button class="btn-override" @onclick="OverrideBlacklistedPaths">Override</button>
-                    }
-                </div>
-                @if (_blacklistedPathsText is not null)
-                {
-                    <input type="text" @bind="_blacklistedPathsText" />
-                    <span class="form-hint">Comma-separated paths excluded from commits. Overrides global blacklist for this project.</span>
-                }
-                else
-                {
-                    <span class="global-default-hint">Using global default: @string.Join(", ", _globalConfig.BlacklistedPaths)</span>
-                }
-            </div>
+            <ProjectOverridesEditor Project="_draft" ProjectChanged="p => _draft = p" Global="_globalConfig" IsGlobalAdmin="Access.IsAdmin" />
 
             <div class="pipeline-form-actions">
                 @if (Access.CanAdminister(ProjectId))
@@ -607,119 +516,6 @@
                     <button class="btn-save" @onclick="SaveSettingsAsync">Save Settings</button>
                 }
             </div>
-        </div>
-    };
-
-    // Each override renders with data-setting set to the setting's path; a test checks the tab offers every project-overridable setting.
-    // Number inputs take their limits from the setting's [Range]; the API rejects a value outside it when the project is saved.
-    private RenderFragment RenderIntOverride(string label, string setting, Func<int?> getter, Action<int?> setter, int globalDefault, SettingUnit unit = SettingUnit.None) => __builder =>
-    {
-        var value = getter();
-        <div class="form-group override-group" data-setting="@setting">
-            <div class="override-header">
-                <label>@label</label>
-                @if (value.HasValue)
-                {
-                    <button class="btn-revert" @onclick="() => { setter(null); }">Reset to global</button>
-                }
-                else
-                {
-                    <button class="btn-override" @onclick="() => { setter(globalDefault); }">Override</button>
-                }
-            </div>
-            @if (value.HasValue)
-            {
-                <input type="number" value="@value.Value" @onchange="e => setter(int.TryParse(e.Value?.ToString(), out var v) ? v : null)" min="@SettingLimits.Min(setting, unit)" max="@SettingLimits.Max(setting, unit)" />
-            }
-            else
-            {
-                <span class="global-default-hint">Using global default: @globalDefault</span>
-            }
-        </div>
-    };
-
-    private RenderFragment RenderSeverityOverride(string label, string setting, Func<FindingSeverity?> getter, Action<FindingSeverity?> setter, FindingSeverity globalDefault) => __builder =>
-    {
-        var value = getter();
-        <div class="form-group override-group" data-setting="@setting">
-            <div class="override-header">
-                <label>@label</label>
-                @if (value.HasValue)
-                {
-                    <button class="btn-revert" @onclick="() => { setter(null); }">Reset to global</button>
-                }
-                else
-                {
-                    <button class="btn-override" @onclick="() => { setter(globalDefault); }">Override</button>
-                }
-            </div>
-            @if (value.HasValue)
-            {
-                <select value="@value.Value" @onchange="e => setter(Enum.TryParse<FindingSeverity>(e.Value?.ToString(), out var v) ? v : null)">
-                    <option value="@FindingSeverity.Critical">Critical</option>
-                    <option value="@FindingSeverity.Warning">Warning</option>
-                    <option value="@FindingSeverity.Suggestion">Suggestion</option>
-                </select>
-            }
-            else
-            {
-                <span class="global-default-hint">Using global default: @globalDefault</span>
-            }
-        </div>
-    };
-
-    private RenderFragment RenderBoolOverride(string label, string setting, Func<bool?> getter, Action<bool?> setter, bool globalDefault) => __builder =>
-    {
-        var value = getter();
-        <div class="form-group override-group" data-setting="@setting">
-            <div class="override-header">
-                <label>@label</label>
-                @if (value.HasValue)
-                {
-                    <button class="btn-revert" @onclick="() => { setter(null); }">Reset to global</button>
-                }
-                else
-                {
-                    <button class="btn-override" @onclick="() => { setter(globalDefault); }">Override</button>
-                }
-            </div>
-            @if (value.HasValue)
-            {
-                <label class="form-checkbox-inline">
-                    <input type="checkbox" checked="@value.Value" @onchange="e => setter((bool?)e.Value)" />
-                    @(value.Value ? "Enabled" : "Disabled")
-                </label>
-            }
-            else
-            {
-                <span class="global-default-hint">Using global default: @(globalDefault ? "Enabled" : "Disabled")</span>
-            }
-        </div>
-    };
-
-    private RenderFragment RenderStringOverride(string label, string setting, Func<string?> getter, Action<string?> setter, string globalDefault) => __builder =>
-    {
-        var value = getter();
-        <div class="form-group override-group" data-setting="@setting">
-            <div class="override-header">
-                <label>@label</label>
-                @if (value is not null)
-                {
-                    <button class="btn-revert" @onclick="() => { setter(null); }">Reset to global</button>
-                }
-                else
-                {
-                    <button class="btn-override" @onclick="() => { setter(globalDefault); }">Override</button>
-                }
-            </div>
-            @if (value is not null)
-            {
-                <textarea @bind="value" @bind:after="() => setter(value)" rows="4"></textarea>
-            }
-            else
-            {
-                <span class="global-default-hint">Using global default (click Override to customize)</span>
-            }
         </div>
     };
 
@@ -919,7 +715,7 @@
                 ProjectReviewEnabled = _project.ProjectReviewEnabled,
                 ProjectReviewers = _project.ProjectReviewers,
                 TemplateIds = _project.TemplateIds,
-                BlacklistedPaths = ParseBlacklistedPaths(_blacklistedPathsText),
+                BlacklistedPaths = _draft.BlacklistedPaths is { Count: > 0 } paths ? paths : null,
                 SteeringContent = string.IsNullOrWhiteSpace(_steeringContent) ? null : _steeringContent.Trim()
             };
 
@@ -958,27 +754,6 @@
         }
     }
 
-    private static int? Minutes(TimeSpan? value) => value.HasValue ? (int)value.Value.TotalMinutes : null;
-    private static int? Seconds(TimeSpan? value) => value.HasValue ? (int)value.Value.TotalSeconds : null;
-    private static TimeSpan? FromMinutes(int? value) => value.HasValue ? TimeSpan.FromMinutes(value.Value) : null;
-    private static TimeSpan? FromSeconds(int? value) => value.HasValue ? TimeSpan.FromSeconds(value.Value) : null;
-
-    /// <summary>Changes the draft's code review overrides; overrides with nothing set become null (inherit everything).</summary>
-    private void SetCodeReview(Func<CodeReviewOverrides, CodeReviewOverrides> change)
-    {
-        var next = change(_draft.CodeReview ?? new CodeReviewOverrides());
-        var empty = next.FixPrompt is null && next.MaxIterations is null && next.InlineComments is null;
-        _draft = _draft with { CodeReview = empty ? null : next };
-    }
-
-    private void SetInlineComments(Func<InlineCommentOverrides, InlineCommentOverrides> change)
-    {
-        var next = change(_draft.CodeReview?.InlineComments ?? new InlineCommentOverrides());
-        var empty = next.Enabled is null && next.MaxInlineComments is null && next.MaxRetries is null
-            && next.OrderBySeverity is null && next.SeverityThreshold is null;
-        SetCodeReview(o => o with { InlineComments = empty ? null : next });
-    }
-
     // --- Secrets management ---
 
     /// <summary>Checks the secret rows before a save. Unlike on the add-template form, a row without a key is an error.</summary>
@@ -997,20 +772,6 @@
         foreach (var secret in _secrets.Where(s => !string.IsNullOrWhiteSpace(s.Key)))
             dict[secret.Key] = secret.Value;
         return dict.Count > 0 ? dict : null;
-    }
-
-    private static IReadOnlyList<string>? ParseBlacklistedPaths(string? input)
-    {
-        if (input is null) return null;
-        var paths = input.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(p => !string.IsNullOrWhiteSpace(p))
-            .ToList();
-        return paths.Count > 0 ? paths : null;
-    }
-
-    private void OverrideBlacklistedPaths()
-    {
-        _blacklistedPathsText = string.Join(",", _globalConfig.BlacklistedPaths);
     }
 
     // ── MCP Servers tab ───────────────────────────────────────────────────────

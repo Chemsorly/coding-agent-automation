@@ -11,7 +11,7 @@ namespace CodingAgent.Web.Ui;
 /// </summary>
 public interface IUiProjectConnectionClient
 {
-    /// <summary>What the Connections tab shows; null when the project does not exist.</summary>
+    /// <summary>What the Pipelines tab shows; null when the project does not exist.</summary>
     Task<UiProjectConnections?> GetConnectionsAsync(string projectId, CancellationToken ct = default);
 
     /// <summary>Checks and adds a connection; the API gives it its ID.</summary>

@@ -37,7 +37,7 @@ public sealed class AgentCodingPage
         // waits for the circuit to render CockpitLayout and for no loading placeholder — but
         // RBAC resolution may still be in flight immediately after that.
         //
-        // Wait for "button.btn-add" (the "+ Add repository" button rendered by TemplateTableSection
+        // Wait for "button.btn-add" (the "+ Add pipeline" button rendered by TemplateTableSection
         // when CanEdit=true) to be interactive (have _blazorEvents_*).
         // This button only receives a Blazor event handler after:
         //   Access.InitializeAsync() has resolved (CanEdit = IsAdmin = true).

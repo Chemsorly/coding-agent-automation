@@ -31,7 +31,7 @@ How to set up a fresh Kubernetes deployment or migrate configuration from an exi
 
 4. Configure the two areas:
    - Go to **Settings** and configure, in this order: Agents → Profiles (the job template and the tool's settings), Agents → Routing (the default route: profile, model and effort), Quality → Quality gates and Reviewers, and, if you want one, a brain under Connections → Repositories
-   - Go to **Pipelines** and choose **Add repository**. One form connects the repository, its issue tracker and CI, and creates the agent labels. It shows the permissions the GitHub App or GitLab token needs (see [Required Permissions](deployment.md#required-permissions)).
+   - Go to **Pipelines** and choose **Add pipeline**. One form connects the repository, its issue tracker and CI, and creates the agent labels. It shows the permissions the GitHub App or GitLab token needs (see [Required Permissions](deployment.md#required-permissions)).
 
    Until the default route is set, work is queued but waits ("No agent route for Implementation — set it in Settings → Agents → Routing" on the Work page); it starts once the route is saved. See [Agent Routing](agent-routing.md).
 

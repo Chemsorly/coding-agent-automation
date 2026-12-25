@@ -1,6 +1,7 @@
 using CodingAgent.Contracts.Ui;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 using CodingAgent.Web.Ui;
 using Microsoft.AspNetCore.Components;
 
@@ -29,6 +30,18 @@ public abstract class ProviderSectionBase : ComponentBase, IAsyncDisposable
 
     /// <summary>Gives a connection to a project, or makes it global with null.</summary>
     [Parameter] public EventCallback<(ProviderConfig Connection, string? ProjectId)> OnOwnerChange { get; set; }
+
+    /// <summary>The user also wants to see the connections that belong to a project.</summary>
+    protected bool ShowsOwned { get; set; }
+
+    /// <summary>The global connections, and on request those of the projects.</summary>
+    protected IEnumerable<ProviderConfig> Listed => ShowsOwned ? Providers : Providers.Where(p => !IsManagedByAProject(p));
+
+    protected int OwnedCount => Providers.Count(IsManagedByAProject);
+
+    // A connection whose project is gone has no other page, so it stays in the list.
+    private bool IsManagedByAProject(ProviderConfig connection) =>
+        connection.OwnerProjectId is { } owner && Projects?.Any(p => ConnectionUseRules.SameProject(p.Id, owner)) == true;
 
     private readonly CancellationTokenSource _cts = new();
     // The connections with a save still running, by ID; null stands for a new connection, which has none yet.

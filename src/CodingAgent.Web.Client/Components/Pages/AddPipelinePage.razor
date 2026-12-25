@@ -1,4 +1,4 @@
-@page "/projects/{ProjectId}/repositories/new"
+@page "/projects/{ProjectId}/pipelines/new"
 @attribute [Authorize(Policy = AccessPolicies.AnyAccess)]
 @layout CockpitLayout
 @using CodingAgent.Pipeline.Models
@@ -9,7 +9,7 @@
 @inject IUiProviderClient Providers
 @inject NavigationManager Nav
 
-<PageTitle>Add repository - Coding Agent</PageTitle>
+<PageTitle>Add pipeline - Coding Agent</PageTitle>
 
 <div class="cockpit-page">
     @if (_isLoading || !Access.IsReady)
@@ -18,7 +18,7 @@
     }
     else if (_loadError is not null)
     {
-        <div class="settings-status status-error" data-testid="add-repository-load-error">@_loadError</div>
+        <div class="settings-status status-error" data-testid="add-pipeline-load-error">@_loadError</div>
     }
     else if (_page is null || _project is null)
     {
@@ -31,7 +31,7 @@
                 <div class="cockpit-breadcrumb">
                     @if (_projectsInUse)
                     {
-                        <a href="@($"projects/{_project.Id}?tab=repositories")">@_project.Name</a>
+                        <a href="@($"projects/{_project.Id}?tab=pipelines")">@_project.Name</a>
                         <span class="cockpit-breadcrumb-sep">›</span>
                         <span>Repositories</span>
                         <span class="cockpit-breadcrumb-sep">›</span>
@@ -41,11 +41,11 @@
                     {
                         <a href="pipelines">Pipelines</a>
                         <span class="cockpit-breadcrumb-sep">›</span>
-                        <span>Add repository</span>
+                        <span>Add pipeline</span>
                     }
                 </div>
-                <h1>Add repository</h1>
-                <span class="cockpit-page-sub" data-testid="add-repository-sub">@(_projectsInUse
+                <h1>Add pipeline</h1>
+                <span class="cockpit-page-sub" data-testid="add-pipeline-sub">@(_projectsInUse
                     ? $"Connects a repository to the project {_project.Name}, so agents can work on its issues."
                     : "Connects a repository, so agents can work on its issues.")</span>
             </div>
@@ -53,15 +53,15 @@
 
         @if (_added is not null)
         {
-            <section class="settings-section" data-testid="add-repository-done">
+            <section class="settings-section" data-testid="add-pipeline-done">
                 <div class="settings-status status-error" role="alert">@_added.Note</div>
                 <p class="form-hint">Use "Create labels" on the tracker to try again.</p>
-                <div class="form-buttons"><a class="btn-save" href="@($"pipelines/{_added.TemplateId}")">Open the repository</a></div>
+                <div class="form-buttons"><a class="btn-save" href="@($"pipelines/{_added.TemplateId}")">Open the pipeline</a></div>
             </section>
         }
         else
         {
-            <AddRepositoryForm ProjectId="@_project.Id" ProjectName="@_project.Name" Page="_page" GlobalConnections="_globalConnections" ProjectsInUse="_projectsInUse"
+            <AddPipelineForm ProjectId="@_project.Id" ProjectName="@_project.Name" Page="_page" GlobalConnections="_globalConnections" ProjectsInUse="_projectsInUse"
                 FetchRepositories="draft => Connections.ListRepositoriesAsync(_project.Id, draft)" Add="AddAsync" OnCancel="Leave" />
         }
     }
@@ -121,5 +121,5 @@
         StateHasChanged();
     }
 
-    private void Leave() => Nav.NavigateTo(_projectsInUse ? $"projects/{ProjectId}?tab=repositories" : "pipelines");
+    private void Leave() => Nav.NavigateTo(_projectsInUse ? $"projects/{ProjectId}?tab=pipelines" : "pipelines");
 }

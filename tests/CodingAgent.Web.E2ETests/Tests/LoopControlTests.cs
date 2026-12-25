@@ -136,9 +136,9 @@ public sealed class LoopControlTests : E2ETestBase
             await editBtn.First.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5_000 });
             Assert.True(await editBtn.CountAsync() > 0, "Edit link should be visible while loop is active");
 
-            var addBtn = Page.Locator("button.btn-add:has-text('Add repository')");
+            var addBtn = Page.Locator("button.btn-add:has-text('Add pipeline')");
             await addBtn.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5_000 });
-            Assert.True(await addBtn.CountAsync() > 0, "Add repository button should be visible while loop is active");
+            Assert.True(await addBtn.CountAsync() > 0, "Add pipeline button should be visible while loop is active");
         }
         finally
         {
@@ -194,12 +194,12 @@ public sealed class LoopControlTests : E2ETestBase
             await WaitForLoopRunningAsync();
 
             // Add a repository on stored connections
-            var form = new AddRepositoryPageObject(Page, BaseUrl);
+            var form = new AddPipelinePageObject(Page, BaseUrl);
             await form.OpenFromPipelinesAsync("Default");
-            await form.UseExistingAsync(AddRepositoryPageObject.Repository, "E2E Repo Provider 2");
-            await form.ChooseAsync(AddRepositoryPageObject.Tracker, "Another connection");
-            await form.UseExistingAsync(AddRepositoryPageObject.Tracker, "E2E Issue Provider 2");
-            await form.ChooseAsync(AddRepositoryPageObject.Ci, "None");
+            await form.UseExistingAsync(AddPipelinePageObject.Repository, "E2E Repo Provider 2");
+            await form.ChooseAsync(AddPipelinePageObject.Tracker, "Another connection");
+            await form.UseExistingAsync(AddPipelinePageObject.Tracker, "E2E Issue Provider 2");
+            await form.ChooseAsync(AddPipelinePageObject.Ci, "None");
             await form.NameInput.FillAsync("Added While Running");
             await form.SaveAsync();
 

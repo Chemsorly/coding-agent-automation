@@ -21,7 +21,7 @@ internal sealed record PartRefusal(UiRepositoryPart Part, string? Message)
 }
 
 /// <summary>
-/// Turns the parts of the "Add repository" form into connections (spec 062 DD6). A credential is only ever copied from the
+/// Turns the parts of the "Add pipeline" form into connections (spec 062 DD6). A credential is only ever copied from the
 /// repository part to its tracker and CI, and the copies keep the owner of what they were copied from.
 /// </summary>
 internal sealed class RepositoryParts(

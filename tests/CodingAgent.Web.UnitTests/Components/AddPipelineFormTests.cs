@@ -8,8 +8,8 @@ using CodingAgent.Web.Ui;
 
 namespace CodingAgent.Web.UnitTests.Components;
 
-/// <summary>Tests for <see cref="AddRepositoryForm"/> (spec 062 4): its defaults, its choices per part, and where a refusal shows.</summary>
-public sealed class AddRepositoryFormTests : BunitContext
+/// <summary>Tests for <see cref="AddPipelineForm"/> (spec 062 4): its defaults, its choices per part, and where a refusal shows.</summary>
+public sealed class AddPipelineFormTests : BunitContext
 {
     private const string Shop = "0a620000-0000-4000-8000-00000000000a";
     private UiAddRepositoryRequest? _sent;
@@ -31,9 +31,9 @@ public sealed class AddRepositoryFormTests : BunitContext
         Reviewers = [new("Default Reviewers", []), new(".NET Reviewers", ["DotNet"])],
     };
 
-    private IRenderedComponent<AddRepositoryForm> Show(
+    private IRenderedComponent<AddPipelineForm> Show(
         UiProjectConnections? page = null, IReadOnlyList<ProviderConfig>? global = null, bool projectsInUse = true, string projectId = Shop, Exception? refusal = null) =>
-        Render<AddRepositoryForm>(p => p.Add(f => f.ProjectId, projectId).Add(f => f.ProjectName, "Web shop").Add(f => f.Page, page ?? PageWith())
+        Render<AddPipelineForm>(p => p.Add(f => f.ProjectId, projectId).Add(f => f.ProjectName, "Web shop").Add(f => f.Page, page ?? PageWith())
             .Add(f => f.GlobalConnections, global).Add(f => f.ProjectsInUse, projectsInUse)
             .Add(f => f.Add, r =>
             {
@@ -41,12 +41,12 @@ public sealed class AddRepositoryFormTests : BunitContext
                 return refusal is null ? Task.CompletedTask : Task.FromException(refusal);
             }));
 
-    private static AngleSharp.Dom.IElement Part(IRenderedComponent<AddRepositoryForm> cut, string part) => cut.Find($"[data-testid=part-{part}]");
+    private static AngleSharp.Dom.IElement Part(IRenderedComponent<AddPipelineForm> cut, string part) => cut.Find($"[data-testid=part-{part}]");
 
-    private static AngleSharp.Dom.IElement Field(IRenderedComponent<AddRepositoryForm> cut, string part, string label) =>
+    private static AngleSharp.Dom.IElement Field(IRenderedComponent<AddPipelineForm> cut, string part, string label) =>
         Part(cut, part).QuerySelectorAll(".form-group").First(g => g.QuerySelector("label")!.TextContent.Trim() == label).QuerySelector("input, select")!;
 
-    private static void EnterGitHub(IRenderedComponent<AddRepositoryForm> cut, string part = "repository", string repo = "storefront")
+    private static void EnterGitHub(IRenderedComponent<AddPipelineForm> cut, string part = "repository", string repo = "storefront")
     {
         Field(cut, part, "Client ID").Input("Iv1.shop");
         Field(cut, part, "Installation ID").Input("42");
@@ -56,10 +56,10 @@ public sealed class AddRepositoryFormTests : BunitContext
             .FindComponent<Microsoft.AspNetCore.Components.Forms.InputFile>().UploadFiles(InputFileContent.CreateFromText("key", "app.pem"));
     }
 
-    private static void Choose(IRenderedComponent<AddRepositoryForm> cut, string group, RepositoryPartMode mode) =>
+    private static void Choose(IRenderedComponent<AddPipelineForm> cut, string group, RepositoryPartMode mode) =>
         cut.Find($"[data-testid={group}-{mode}]").Change(true);
 
-    private static void Save(IRenderedComponent<AddRepositoryForm> cut) => cut.Find("[data-testid=add-repository-save]").Click();
+    private static void Save(IRenderedComponent<AddPipelineForm> cut) => cut.Find("[data-testid=add-pipeline-save]").Click();
 
     // ── Defaults ────────────────────────────────────────────────────────
 
@@ -258,7 +258,7 @@ public sealed class AddRepositoryFormTests : BunitContext
         var hint = Show().Find("[data-testid=own-brain-hint]");
 
         hint.TextContent.Should().Be("Your own brain: add it under Connections first.");
-        hint.QuerySelector("a")!.GetAttribute("href").Should().Be($"projects/{Shop}?tab=connections");
+        hint.QuerySelector("a")!.GetAttribute("href").Should().Be($"projects/{Shop}?tab=pipelines");
     }
 
     [Fact]
@@ -310,7 +310,7 @@ public sealed class AddRepositoryFormTests : BunitContext
         Part(cut, "repository").QuerySelector("[data-testid=part-error]")!.TextContent.Should().Be("Client ID is required.");
         Part(cut, "ci").QuerySelector("[data-testid=part-error]")!.TextContent.Should().Be("Client ID is required.");
         Part(cut, "tracker").QuerySelector("[data-testid=part-error]").Should().BeNull();
-        cut.Find("[data-testid=add-repository-error]").TextContent.Should().Be("Display Name is required.");
+        cut.Find("[data-testid=add-pipeline-error]").TextContent.Should().Be("Display Name is required.");
     }
 
     [Fact]
@@ -323,7 +323,7 @@ public sealed class AddRepositoryFormTests : BunitContext
 
         Part(cut, "tracker").QuerySelector("[data-testid=part-error]")!.TextContent.Should().Be("The GitHub App has no write access to issues.");
         Field(cut, "repository", "Repository").GetAttribute("value").Should().Be("storefront");
-        cut.Find("[data-testid=add-repository-save]").HasAttribute("disabled").Should().BeFalse();
+        cut.Find("[data-testid=add-pipeline-save]").HasAttribute("disabled").Should().BeFalse();
     }
 
     [Theory]
@@ -338,7 +338,7 @@ public sealed class AddRepositoryFormTests : BunitContext
 
         Save(cut);
 
-        cut.Find("[data-testid=add-repository-error]").TextContent.Should().Be(isRefusal
+        cut.Find("[data-testid=add-pipeline-error]").TextContent.Should().Be(isRefusal
             ? "This repository is already connected in another project. Ask a global admin." : "Another change is being saved. Try again.");
         cut.FindAll("[data-testid=part-error]").Should().BeEmpty();
     }
@@ -347,16 +347,16 @@ public sealed class AddRepositoryFormTests : BunitContext
     public async Task WhileItSaves_TheButtonSaysSo()
     {
         var answer = new TaskCompletionSource();
-        var cut = Render<AddRepositoryForm>(p => p.Add(f => f.ProjectId, Shop).Add(f => f.ProjectName, "Web shop").Add(f => f.Page, PageWith())
+        var cut = Render<AddPipelineForm>(p => p.Add(f => f.ProjectId, Shop).Add(f => f.ProjectName, "Web shop").Add(f => f.Page, PageWith())
             .Add(f => f.Add, _ => answer.Task));
         EnterGitHub(cut);
 
-        var save = cut.Find("[data-testid=add-repository-save]").ClickAsync(new());
-        cut.Find("[data-testid=add-repository-save]").TextContent.Should().Be("Checking the connections...");
-        cut.Find("[data-testid=add-repository-save]").HasAttribute("disabled").Should().BeTrue();
+        var save = cut.Find("[data-testid=add-pipeline-save]").ClickAsync(new());
+        cut.Find("[data-testid=add-pipeline-save]").TextContent.Should().Be("Checking the connections...");
+        cut.Find("[data-testid=add-pipeline-save]").HasAttribute("disabled").Should().BeTrue();
         answer.SetResult();
         await save;
 
-        cut.Find("[data-testid=add-repository-save]").TextContent.Should().Be("Add repository");
+        cut.Find("[data-testid=add-pipeline-save]").TextContent.Should().Be("Add pipeline");
     }
 }

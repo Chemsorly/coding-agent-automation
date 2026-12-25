@@ -508,10 +508,10 @@ public partial class RepositoryPageTests : BunitContext
             .Where(a => a.TextContent.Contains("Connection ›"))
             .Select(a => a.GetAttribute("href"))
             .Should().BeSubsetOf([
-                $"/settings?section={SettingsNodes.ProvidersRepository}",
-                $"/settings?section={SettingsNodes.ProvidersIssue}",
-                $"/settings?section={SettingsNodes.ProvidersPipeline}",
-            ]).And.Contain($"/settings?section={SettingsNodes.ProvidersIssue}");
+                $"settings?section={SettingsNodes.ProvidersRepository}",
+                $"settings?section={SettingsNodes.ProvidersIssue}",
+                $"settings?section={SettingsNodes.ProvidersPipeline}",
+            ]).And.Contain($"settings?section={SettingsNodes.ProvidersIssue}");
     }
 
     [Fact]

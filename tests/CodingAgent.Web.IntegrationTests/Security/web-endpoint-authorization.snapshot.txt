@@ -53,9 +53,9 @@ POST /pipelines/{TemplateId} -> Page: (default), Access.Any
 GET /projects/{ProjectId} -> Page: (default), Access.Any
 HEAD /projects/{ProjectId} -> Page: (default), Access.Any
 POST /projects/{ProjectId} -> Page: (default), Access.Any
-GET /projects/{ProjectId}/repositories/new -> Page: (default), Access.Any
-HEAD /projects/{ProjectId}/repositories/new -> Page: (default), Access.Any
-POST /projects/{ProjectId}/repositories/new -> Page: (default), Access.Any
+GET /projects/{ProjectId}/pipelines/new -> Page: (default), Access.Any
+HEAD /projects/{ProjectId}/pipelines/new -> Page: (default), Access.Any
+POST /projects/{ProjectId}/pipelines/new -> Page: (default), Access.Any
 GET /readyz -> Anonymous
 HEAD /readyz -> Anonymous
 GET /runs -> Page: (default), Access.Any

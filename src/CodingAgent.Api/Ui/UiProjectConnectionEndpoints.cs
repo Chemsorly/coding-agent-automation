@@ -31,7 +31,7 @@ internal static class UiProjectConnectionEndpoints
         return settings;
     }
 
-    /// <summary>GET …/connections — what the Connections tab and the forms of the project show.</summary>
+    /// <summary>GET …/connections — what the Pipelines tab and the forms of the project show.</summary>
     internal static async Task<IResult> GetConnections(
         string projectId, IUserAccess access, IConfigurationStore store, ConnectionProof proof, CancellationToken ct)
     {

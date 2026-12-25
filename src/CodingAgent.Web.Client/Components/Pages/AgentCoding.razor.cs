@@ -206,7 +206,7 @@ public partial class AgentCoding : IDisposable
 
     // ── Template Table Callbacks ──
 
-    private void OpenAddRepository(string projectId) => Navigation.NavigateTo($"projects/{projectId}/repositories/new");
+    private void OpenAddPipeline(string projectId) => Navigation.NavigateTo($"projects/{projectId}/pipelines/new");
 
     private void CancelDelete() => _showDeleteConfirm = false;
     private void ConfirmRemoveTemplate(PipelineJobTemplate template) { _deletingTemplate = template; _showDeleteConfirm = true; }

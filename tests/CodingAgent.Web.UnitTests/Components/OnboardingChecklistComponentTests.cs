@@ -22,10 +22,10 @@ public class OnboardingChecklistComponentTests : BunitContext
         var cut = Render<OnboardingChecklist>(p => p
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddRepository, EventCallback.Empty));
+            .Add(s => s.OnAddPipeline, EventCallback.Empty));
 
         Assert.Contains("Getting Started", cut.Markup);
-        Assert.Contains("Add a repository", cut.Markup);
+        Assert.Contains("Add a pipeline", cut.Markup);
         Assert.DoesNotContain("Create a Project", cut.Markup);
         Assert.DoesNotContain("Register an Agent", cut.Markup);
         Assert.Contains("Start the pipeline loop", cut.Markup);
@@ -37,7 +37,7 @@ public class OnboardingChecklistComponentTests : BunitContext
         var cut = Render<OnboardingChecklist>(p => p
             .Add(s => s.HasTemplate, true)
             .Add(s => s.IsLoopActive, true)
-            .Add(s => s.OnAddRepository, EventCallback.Empty));
+            .Add(s => s.OnAddPipeline, EventCallback.Empty));
 
         Assert.DoesNotContain("Getting Started", cut.Markup);
     }
@@ -48,7 +48,7 @@ public class OnboardingChecklistComponentTests : BunitContext
         var cut = Render<OnboardingChecklist>(p => p
             .Add(s => s.HasTemplate, true)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddRepository, EventCallback.Empty));
+            .Add(s => s.OnAddPipeline, EventCallback.Empty));
 
         var steps = cut.FindAll(".onboarding-steps li");
         Assert.Equal(2, steps.Count);
@@ -63,7 +63,7 @@ public class OnboardingChecklistComponentTests : BunitContext
         var cut = Render<OnboardingChecklist>(p => p
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddRepository, () => opened++));
+            .Add(s => s.OnAddPipeline, () => opened++));
 
         var link = Assert.Single(cut.FindAll(".onboarding-steps a[href]"));
         Assert.Equal("pipelines", link.GetAttribute("href"));
@@ -78,7 +78,7 @@ public class OnboardingChecklistComponentTests : BunitContext
         var cut = Render<OnboardingChecklist>(p => p
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddRepository, EventCallback.Empty));
+            .Add(s => s.OnAddPipeline, EventCallback.Empty));
 
         Assert.Contains("Getting Started", cut.Markup);
 
@@ -96,7 +96,7 @@ public class OnboardingChecklistComponentTests : BunitContext
         var cut = Render<OnboardingChecklist>(p => p
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddRepository, EventCallback.Empty));
+            .Add(s => s.OnAddPipeline, EventCallback.Empty));
 
         // After OnAfterRenderAsync runs, component should be hidden
         cut.WaitForState(() => !cut.Markup.Contains("Getting Started"), TimeSpan.FromSeconds(1));
@@ -112,7 +112,7 @@ public class OnboardingChecklistComponentTests : BunitContext
         var cut = Render<OnboardingChecklist>(p => p
             .Add(s => s.HasTemplate, hasTemplate)
             .Add(s => s.IsLoopActive, isLoop)
-            .Add(s => s.OnAddRepository, EventCallback.Empty));
+            .Add(s => s.OnAddPipeline, EventCallback.Empty));
 
         Assert.Contains($"{done} of 2 steps complete", cut.Markup);
         Assert.Contains($"width: {width}%", cut.Find(".progress-fill").GetAttribute("style"));
@@ -127,7 +127,7 @@ public class OnboardingChecklistComponentTests : BunitContext
         var cut = Render<OnboardingChecklist>(p => p
             .Add(s => s.HasTemplate, true)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddRepository, EventCallback.Empty));
+            .Add(s => s.OnAddPipeline, EventCallback.Empty));
 
         var steps = cut.FindAll(".onboarding-steps li");
         Assert.Contains("step-complete", steps[0].ClassName);
@@ -140,7 +140,7 @@ public class OnboardingChecklistComponentTests : BunitContext
         var cut = Render<OnboardingChecklist>(p => p
             .Add(s => s.HasTemplate, true)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddRepository, EventCallback.Empty));
+            .Add(s => s.OnAddPipeline, EventCallback.Empty));
 
         var steps = cut.FindAll(".onboarding-steps li");
 
@@ -155,7 +155,7 @@ public class OnboardingChecklistComponentTests : BunitContext
         var cut = Render<OnboardingChecklist>(p => p
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddRepository, EventCallback.Empty));
+            .Add(s => s.OnAddPipeline, EventCallback.Empty));
 
         var steps = cut.FindAll(".onboarding-steps li");
 
@@ -170,7 +170,7 @@ public class OnboardingChecklistComponentTests : BunitContext
         var cut = Render<OnboardingChecklist>(p => p
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddRepository, EventCallback.Empty));
+            .Add(s => s.OnAddPipeline, EventCallback.Empty));
 
         Assert.Empty(cut.FindComponents<CodingAgent.Web.Components.Shared.AutoRefresh>());
     }
@@ -181,7 +181,7 @@ public class OnboardingChecklistComponentTests : BunitContext
         var cut = Render<OnboardingChecklist>(p => p
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddRepository, EventCallback.Empty));
+            .Add(s => s.OnAddPipeline, EventCallback.Empty));
 
         var steps = cut.FindAll(".onboarding-steps li");
 

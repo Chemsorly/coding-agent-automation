@@ -57,7 +57,7 @@
                 <OnboardingChecklist
                     HasTemplate="@(_templates.Count > 0)"
                     IsLoopActive="_loop.IsLoopActive"
-                    OnAddRepository="() => _templateTable?.AddRepositoryAsync() ?? Task.CompletedTask" />
+                    OnAddPipeline="() => _templateTable?.AddPipelineAsync() ?? Task.CompletedTask" />
             }
 
             <TemplateTableSection @ref="_templateTable" Templates="_templates" Projects="_projects" CanEdit="Access.IsAdmin"
@@ -74,7 +74,7 @@
                 OnToggleHousekeeping="ToggleHousekeepingEnabled"
                 OnToggleBranchCleanup="ToggleBranchCleanupEnabled"
                 OnConfirmRemove="ConfirmRemoveTemplate" OnMoveTemplate="MoveTemplateToProject"
-                AddTargets="_projects.Where(p => Access.CanAdminister(p.Id)).ToList()" OnAddRepository="OpenAddRepository"
+                AddTargets="_projects.Where(p => Access.CanAdminister(p.Id)).ToList()" OnAddPipeline="OpenAddPipeline"
                 OnRemoveTemplate="RemoveTemplate" OnCancelDelete="CancelDelete" />
 
             <!-- ═══ Loop Controls ═══ -->

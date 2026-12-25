@@ -84,7 +84,7 @@
                 </select>
             </div>
             <BrainHint Selected="Brains.FirstOrDefault(b => b.Id == _brainId)" ProjectsInUse="ProjectsInUse"
-                OwnBrainLink="@(ProjectScope.IsDefault(ProjectId) || Brains.Any(b => b.IsProjects) ? null : $"projects/{ProjectId}?tab=connections")" />
+                OwnBrainLink="@(ProjectScope.IsDefault(ProjectId) || Brains.Any(b => b.IsProjects) ? null : $"projects/{ProjectId}?tab=pipelines")" />
             @if (_brainId.Length > 0)
             {
                 <div class="form-group form-checkbox">
@@ -107,10 +107,10 @@
 
 @if (_error is not null)
 {
-    <div class="settings-status status-error" role="alert" data-testid="add-repository-error">@_error</div>
+    <div class="settings-status status-error" role="alert" data-testid="add-pipeline-error">@_error</div>
 }
 <div class="form-buttons">
-    <button type="button" class="btn-save" @onclick="SubmitAsync" disabled="@_saving" data-testid="add-repository-save">@(_saving ? "Checking the connections..." : "Add repository")</button>
+    <button type="button" class="btn-save" @onclick="SubmitAsync" disabled="@_saving" data-testid="add-pipeline-save">@(_saving ? "Checking the connections..." : "Add pipeline")</button>
     <button type="button" class="btn-cancel" @onclick="OnCancel" disabled="@_saving">Cancel</button>
     <span class="form-hint">Nothing is saved until every connection has been checked.</span>
 </div>

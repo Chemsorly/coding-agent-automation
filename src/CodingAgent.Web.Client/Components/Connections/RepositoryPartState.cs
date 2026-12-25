@@ -5,7 +5,7 @@ namespace CodingAgent.Web.Components.Connections;
 
 public enum RepositoryPartMode { SameAsRepository, Another, None }
 
-/// <summary>One connection part of the "Add repository" form while it is filled in.</summary>
+/// <summary>One connection part of the "Add pipeline" form while it is filled in.</summary>
 /// <param name="ExistingId">The chosen stored connection; empty for a new one.</param>
 /// <param name="Draft">The values of a new connection. They stay while another choice is tried.</param>
 public sealed record RepositoryPartState(RepositoryPartMode Mode, string ExistingId, ConnectionDraft Draft)

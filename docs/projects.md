@@ -124,7 +124,7 @@ On startup, when the Default project is missing, the system automatically create
 - **Contains:** the templates that belong to no existing project. Startup moves such templates here, and so does deleting a project, which also moves the project's connections here
 - **Cannot be deleted** — attempting to delete returns an error
 
-The Default project behaves like any other project: you can rename it, disable it, override settings, and move templates in or out. It cannot be deleted, and as it holds templates that belong to no product, the settings page offers it no project review. It takes no role bindings, so only the global admin manages its repositories. Connections added for one of its repositories are global. It has a Connections tab only while it owns a connection, after a project was deleted or a repository with project connections was moved here.
+The Default project behaves like any other project: you can rename it, disable it, override settings, and move templates in or out. It cannot be deleted, and as it holds templates that belong to no product, the settings page offers it no project review. It takes no role bindings, so only the global admin manages its repositories. Connections added for one of its repositories are global. Connections can be managed on its own Pipelines tab only while it owns one, after a project was deleted or a repository with project connections was moved here.
 
 ## Connections of a Project
 
@@ -132,7 +132,7 @@ A connection holds the credentials and the address of a repository, an issue tra
 
 | | Global connection | Project connection |
 |---|---|---|
-| Managed by | The global admin, in Settings → Connections | The project's admins on the project's Connections tab, and the global admin |
+| Managed by | The global admin, in Settings → Connections | The project's admins on the project's Pipelines tab, and the global admin |
 | Can be used by | Every project. Project admins can select global brains; only a global admin can select another kind of global connection | Only the project that owns it |
 
 **The rule for every use:** the repository, issue tracker, CI and brain of a template, and the epic tracker of a project, must exist, be of the right kind, and be global or belong to the same project. A save, a move or a change of owner that breaks this is refused. Disabled templates and projects count too. Only what changes is checked, so an old broken template can still be switched off or repaired.
@@ -146,18 +146,18 @@ A connection holds the credentials and the address of a repository, an issue tra
 
 The global admin is not limited to the listed servers, and a missing right is only noted, not refused.
 
-**Same as repository.** The "Add repository" form offers this for the issue tracker and for CI. It creates a connection of its own with a **copy** of the repository connection's credentials. When you replace a key, replace it in each of them.
+**Same as repository.** The "Add pipeline" form offers this for the issue tracker and for CI. It creates a connection of its own with a **copy** of the repository connection's credentials. When you replace a key, replace it in each of them.
 
 **Changing the owner (global admin).** Two places change it:
 
 - On the repository page, **Let the project manage this repository** gives the repository, issue tracker and CI connection to the project in one step.
-- In Settings → Connections, the **Scope** of each connection is "Global" or a project. The column appears once there is a second project or a connection with an owner.
+- In Settings → Connections, the **Scope** of each connection is "Global" or a project. The column appears once there is a second project or a connection with an owner. The lists hold the global connections; "Also show connections of projects" adds the others. A connection whose project no longer exists is always listed.
 
 Giving a connection to a project is refused while another project, or a queued or running job outside that project, uses it. The refusal names the uses, and nothing changes. Making a brain global shows it to everybody: every project can then select it and read what it holds. A connection whose project no longer exists shows "Unknown project" and can be used by nobody until it gets another owner.
 
 > **Taking a repository back means taking all its connections.** Copies the team made with "Same as repository" keep the key. Give each repository its own app or token, and replace the key when a team should lose access.
 
-**Deleting.** A connection cannot be deleted while a template, an epic tracker, or a queued or running job uses it. Removing a repository keeps its connections; the Connections tab shows them as unused, and adding the repository again can use them.
+**Deleting.** A connection cannot be deleted while a template, an epic tracker, or a queued or running job uses it. Removing a pipeline keeps its connections; the project's Pipelines tab then lists them under "Connections no pipeline uses", and a new pipeline can use them.
 
 ## Template Management
 
@@ -341,16 +341,15 @@ Projects are managed in two places depending on your role:
 
 ### Project Page
 
-The project page at `/projects/{id}` requires `admin` on the project. It has eight tabs; a link can open one with `?tab=`, for example `/projects/{id}?tab=connections`. Access to each tab's controls depends on the role:
+The project page at `/projects/{id}` requires `admin` on the project. It has seven tabs; a link can open one with `?tab=`, for example `/projects/{id}?tab=pipelines`. Access to each tab's controls depends on the role:
 
 | Tab | Project admin (`admin` on the project) | Global admin only |
 |-----|---------------------------------------|-------------------|
 | **Overview** | Name, description, epic tracker (one the project owns, or none) — Save button | Enabled toggle, a global tracker as epic tracker |
 | **Secrets** | Edit secrets — Save button | — |
-| **Settings** | All overrides except the two brain switches — Save button | Brain Consolidation Review Enabled, Brain Read-Only |
+| **Settings** | Steering instructions; the overrides: the list holds only what the project overrides, **Add override** offers every other setting with its global value, and "Remove" goes back to it — Save button | Overriding Brain Consolidation Review Enabled and Brain Read-Only |
 | **MCP Servers** | Add/edit/remove MCP servers — Save button | — |
-| **Repositories** | Add a repository; remove one whose repository connection the project owns | Move a repository, remove any |
-| **Connections** | Add, edit, check and delete the project's connections, create the agent labels of a tracker, start the review of an own brain | Change the owner (in Settings → Connections) |
+| **Pipelines** | Each pipeline with its repository, issue tracker, CI and brain. Add a pipeline; "Edit pipeline" opens its [page](#repository-page); remove one whose repository connection the project owns. For the connections the project owns: "Edit access" (name, address and credentials), check, create the agent labels of a tracker. Below: the project's brains (start a review, delete) and the connections no pipeline uses | Move a pipeline, remove any; change the owner of a connection (in Settings → Connections) |
 | **Notifications** | Add, edit, test and remove Teams or Discord destinations and the project's message templates — Save button | — |
 | **Project Review** | Edit reviewer instructions — Save button | — |
 
@@ -362,14 +361,14 @@ The API checks every save, so a request sent around the page changes no more tha
 
 An epic tracker that the global admin set stays until it is changed. A project admin who changes it cannot select it again; the page says so first.
 
-The **Pipelines** page groups templates by project with project name headers. Everyone who administers the selected project has an **Add repository** button there. Each template row has a "Move to…" action for the global admin. The template name and the "Edit" link in each row navigate to the template's **repository page** (`/pipelines/{templateId}`). Projects with `EpicIssueProviderId` set show a puzzle icon (tooltip "Cross-repo epic decomposition configured").
+The **Pipelines** page groups templates by project with project name headers. Everyone who administers the selected project has an **Add pipeline** button there. Each template row has a "Move to…" action for the global admin. The template name and the "Edit" link in each row navigate to the template's **repository page** (`/pipelines/{templateId}`). Projects with `EpicIssueProviderId` set show a puzzle icon (tooltip "Cross-repo epic decomposition configured").
 
 ### Adding a Repository
 
-**Add repository** (on the project's Repositories tab and on the Pipelines page) opens one form, at `/projects/{id}/repositories/new`, for the repository and everything it needs:
+In the web UI a pipeline job template is called a **pipeline**: a repository with its issue tracker, CI, brain and settings. **Add pipeline** (on the project's Pipelines tab and on the Pipelines page) opens one form, at `/projects/{id}/pipelines/new`, for all of it:
 
 1. **Repository, issue tracker and CI** — each part is a new connection or one that exists. Issue tracker and CI start as "Same as repository", which copies its credentials. They can also be on another provider, and CI can be "None: agents run only the local checks". Each part lists the permissions its app or token needs. When tracker and repository are on different providers, issues are not closed automatically when the change is merged.
-2. **Create the agent labels in the tracker** — on by default. If that fails, the repository is added all the same and the page says so; "Create labels" on the Connections tab repeats it.
+2. **Create the agent labels in the tracker** — on by default. If that fails, the pipeline is added all the same and the page says so; "Create labels" at the tracker on the project's Pipelines tab repeats it.
 3. **Settings: display name, stack labels, brain and workflow switches** — while you type stack labels, the form shows which quality gates and reviewers they pick; a project admin sees their names here, not what they run. The brain is optional: a global one, one of the project, or none. Everything else is set on the repository page.
 
 Saving checks every new connection and shows the result at its part. Either everything is stored or nothing.
@@ -383,10 +382,10 @@ A repository that a project admin adds is worked on at once, with the global age
 Each pipeline job template has its own repository page at `/pipelines/{templateId}`, reachable by clicking the template name or the "Edit" link on the Pipelines page. The page is split into two cards:
 
 **Binding card** — what the repository uses. Editable by `admin` on the template's project (or a global admin), except where noted; others see the values read-only. Contains:
-- Repository and issue tracker (display-only once saved)
+- Repository and issue tracker (display-only once saved). "Connection ›" leads to where the connection is edited: the project that owns it, or Settings
 - "Let the project manage this repository", for the global admin, while the repository uses global connections and is not in the Default project
 - Brain and brain read-only toggle: any global brain, any brain the project owns, or none
-- Pipeline/CI provider: one the project owns, or none. A global one that a global admin selected stays until it is changed; a project admin cannot select it again
+- CI: one the project owns, or none. A global one that a global admin selected stays until it is changed; a project admin cannot select it again
 - Stack labels (pick the quality gates and reviewers, no agent). The global admin sees a label preview, a project admin the names of the labels in use
 - Enabled toggle: a project admin can switch it only when the project owns both the repository and the tracker connection; otherwise it reads "Managed by the global admin"
 - Agent routing, for the global admin: the repository's own route per task type, saved with its own button. A task type without a row inherits the global routing. Others see the resolved route per task type (see [Agent Routing](agent-routing.md#repository-rows))

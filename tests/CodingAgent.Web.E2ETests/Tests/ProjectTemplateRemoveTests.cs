@@ -6,7 +6,7 @@ using Microsoft.Playwright;
 namespace CodingAgent.Web.E2ETests.Tests;
 
 /// <summary>
-/// E2E tests for taking a repository out of a project on its Repositories tab: "Move to…" puts it into another project,
+/// E2E tests for taking a repository out of a project on its Pipelines tab: "Move to…" puts it into another project,
 /// so it is never left in none (issue #3119, scenario #3101), and Remove deletes it after a question.
 /// </summary>
 [Trait("Category", "E2E")]
@@ -38,7 +38,7 @@ public sealed class ProjectTemplateRemoveTests : E2ETestBase
         await SeedRepositoryAsync(E2ETestSignIn.TeamProjectId);
         var page = await OpenRepositoriesAsync(E2ETestSignIn.TeamProjectId);
 
-        await page.ClickRemoveRepositoryAsync(RepositoryName);
+        await page.ClickRemovePipelineAsync(RepositoryName);
         await Assertions.Expect(page.RemoveConfirm).ToContainTextAsync(
             $"Remove \"{RepositoryName}\"? Agents stop working on it. Its runs and its connections stay.");
         await page.RemoveConfirm.Locator("button.btn-delete").ClickAsync();
@@ -53,7 +53,7 @@ public sealed class ProjectTemplateRemoveTests : E2ETestBase
     {
         var page = new ProjectDetailPage(Page, BaseUrl);
         await page.NavigateAsync(projectId);
-        await page.SelectTabAsync("Repositories");
+        await page.SelectTabAsync("Pipelines");
         return page;
     }
 

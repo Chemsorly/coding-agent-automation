@@ -1,0 +1,16 @@
+@* Settings lists the global connections: those of a project are managed on its page. The switch shows them here too. *@
+@if (Count > 0)
+{
+    <label class="form-checkbox-inline connections-switch">
+        <input type="checkbox" @bind:get="Shown" @bind:set="v => ShownChanged.InvokeAsync(v)" data-testid="show-project-connections" />
+        Also show connections of projects (@Count)
+    </label>
+}
+
+@code {
+    /// <summary>How many connections of projects there are.</summary>
+    [Parameter, EditorRequired] public int Count { get; set; }
+
+    [Parameter] public bool Shown { get; set; }
+    [Parameter] public EventCallback<bool> ShownChanged { get; set; }
+}
