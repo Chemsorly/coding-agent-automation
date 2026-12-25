@@ -1,6 +1,7 @@
 @using CodingAgent.Pipeline
 @using CodingAgent.Pipeline.Interfaces
 @using CodingAgent.Pipeline.Models
+@using CodingAgent.Web.Components.Connections
 
 <div class="provider-form-row">
     <div class="provider-form">
@@ -13,28 +14,10 @@
             </select>
         </div>
         <div class="form-group">
-            <label>Display Name</label>
+            <label><span class="required">Display Name</span></label>
             <input type="text" @bind="DisplayName" @bind:event="oninput" @bind:after="() => DisplayNameChanged.InvokeAsync(DisplayName)" placeholder="@DisplayNamePlaceholder" />
         </div>
-        <div class="form-group">
-            <label>API URL</label>
-            <input type="text" @bind="ApiUrl" @bind:event="oninput" @bind:after="() => ApiUrlChanged.InvokeAsync(ApiUrl)" placeholder="@ProviderSettingKeys.DefaultGitLabApiUrl" />
-        </div>
-        <div class="form-group">
-            <label>Access Token</label>
-            <input type="password" @bind="AccessToken" @bind:event="oninput" @bind:after="() => AccessTokenChanged.InvokeAsync(AccessToken)" placeholder="glpat-xxxxxxxxxxxxxxxxxxxx" autocomplete="off" />
-        </div>
-        <div class="form-group">
-            <label>Project ID</label>
-            <input type="text" @bind="ProjectId" @bind:event="oninput" @bind:after="() => ProjectIdChanged.InvokeAsync(ProjectId)" placeholder="12345" />
-        </div>
-        @if (ShowBaseBranch)
-        {
-            <div class="form-group">
-                <label>Base Branch</label>
-                <input type="text" @bind="BaseBranch" @bind:event="oninput" @bind:after="() => BaseBranchChanged.InvokeAsync(BaseBranch)" placeholder="@ProviderSettingKeys.DefaultBaseBranch" />
-            </div>
-        }
+        <GitLabConnectionFields Settings="Values" SettingsChanged="ReportAsync" ShowBaseBranch="ShowBaseBranch" />
         @if (AdditionalFields is not null)
         {
             @AdditionalFields
@@ -107,4 +90,29 @@
 
     [Parameter] public RenderFragment? AdditionalFields { get; set; }
     [Parameter] public RenderFragment? HelpContent { get; set; }
+
+    private Dictionary<string, string> Values => new()
+    {
+        [ProviderSettingKeys.ApiUrl] = ApiUrl,
+        [ProviderSettingKeys.AccessToken] = AccessToken,
+        [ProviderSettingKeys.ProjectId] = ProjectId,
+        [ProviderSettingKeys.BaseBranch] = BaseBranch,
+    };
+
+    /// <summary>The sections bind each value on its own, so the changed one goes to its callback.</summary>
+    private async Task ReportAsync(IReadOnlyDictionary<string, string> settings)
+    {
+        async Task Set(string key, string current, Action<string> keep, EventCallback<string> changed)
+        {
+            var value = settings.GetValueOrDefault(key) ?? "";
+            if (value == current) return;
+            keep(value);
+            await changed.InvokeAsync(value);
+        }
+
+        await Set(ProviderSettingKeys.ApiUrl, ApiUrl, v => ApiUrl = v, ApiUrlChanged);
+        await Set(ProviderSettingKeys.AccessToken, AccessToken, v => AccessToken = v, AccessTokenChanged);
+        await Set(ProviderSettingKeys.ProjectId, ProjectId, v => ProjectId = v, ProjectIdChanged);
+        await Set(ProviderSettingKeys.BaseBranch, BaseBranch, v => BaseBranch = v, BaseBranchChanged);
+    }
 }

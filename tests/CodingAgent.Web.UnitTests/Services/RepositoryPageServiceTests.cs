@@ -44,6 +44,8 @@ public class RepositoryPageServiceTests
     private readonly Mock<IUiConfigClient> _configClient = new();
     private readonly Mock<IUiSettingsClient> _settings = new();
     private readonly Mock<IUiConsolidationClient> _consolidation = new();
+    private readonly Mock<IUiProjectConnectionClient> _connections = new();
+    private readonly Mock<IUiProviderClient> _providers = new();
     private readonly Mock<IIssueDrawerService> _issueDrawer = new();
     private readonly Mock<IPrReviewDrawerService> _prDrawer = new();
     private readonly Mock<IEpicDrawerService> _epicDrawer = new();
@@ -73,9 +75,7 @@ public class RepositoryPageServiceTests
     {
         var (access, guard) = TestAccess.Create(grant ?? TestAccess.Global(AccessRole.Admin));
         return new RepositoryPageService(
-            _configClient.Object,
-            _settings.Object,
-            _consolidation.Object,
+            new RepositoryPageClients(_configClient.Object, _settings.Object, _consolidation.Object, _connections.Object, _providers.Object),
             new DispatchDrawers(_issueDrawer.Object, _prDrawer.Object, _epicDrawer.Object),
             access,
             guard);
@@ -764,18 +764,20 @@ public class RepositoryPageServiceTests
     }
 
     [Fact]
-    public async Task SaveBindingAsync_ProjectAdmin_ReturnsDenied()
+    public async Task SaveBindingAsync_ProjectAdmin_UsesTheirOwnRoute()
     {
-        // Access audit: SaveBindingAsync uses DeniedGlobalAdminAsync (null project ID), so a
-        // project-scoped admin must be refused even though they have Admin on the project.
+        // Access audit: the settings save takes every field, so it stays the global admin's (spec 062 DD4). The binding
+        // route takes only what a project admin may change, and on global connections the switch keeps its value.
         SetupPage();
         var svc = CreateService(TestAccess.Scoped((ProjectId, AccessRole.Admin)));
         await svc.InitializeAsync(TemplateId);
 
-        var (success, error, _) = await svc.SaveBindingAsync(new RepositoryPageService.BindingFormModel());
+        var (success, error, _) = await svc.SaveBindingAsync(new RepositoryPageService.BindingFormModel { Enabled = false });
 
-        Assert.False(success);
-        Assert.Equal("You don't have permission to do this", error);
+        Assert.True(success, error);
+        _connections.Verify(c => c.SaveBindingAsync(ProjectId, TemplateId,
+            new UiRepositoryBinding(null, false, null, null, true), It.IsAny<CancellationToken>()), Times.Once);
+        _settings.Verify(s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -791,18 +793,21 @@ public class RepositoryPageServiceTests
         Assert.Equal("Template not found.", error);
     }
 
-    [Fact]
-    public async Task SaveBindingAsync_ConflictDetected_ReturnsConflictMessage()
+    /// <summary>Another enabled template on the same repository or tracker, which a second connection names.</summary>
+    private async Task<RepositoryPageService> ServiceWithAConflictAsync(ProviderKind kind)
     {
-        // Make the template enabled and create a second enabled template with the same repo
-        var template2 = new PipelineJobTemplate { Id = "tmpl-2", Name = "Other", IssueProviderId = "ip-2", RepoProviderId = "rp-2", Enabled = true };
-        var project = DefaultProject with { TemplateIds = [TemplateId, "tmpl-2"] };
+        static ProviderConfig To(string id, ProviderKind kind, string repo) => new()
+        {
+            Id = id, Kind = kind, ProviderType = ProviderTypes.GitHub, DisplayName = id,
+            Settings = new Dictionary<string, string> { [ProviderSettingKeys.Owner] = "org", [ProviderSettingKeys.Repo] = repo }
+        };
+        var other = new PipelineJobTemplate { Id = "tmpl-2", Name = "Other", IssueProviderId = "ip-2", RepoProviderId = "rp-2", Enabled = true };
         _configClient.Setup(c => c.GetPipelinesPageAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new UiPipelinesPage(
-                Projects: [project],
-                Templates: [DefaultTemplate, template2],
-                IssueProviders: [],
-                RepoProviders: [],
+                Projects: [DefaultProject with { TemplateIds = [TemplateId, "tmpl-2"] }],
+                Templates: [DefaultTemplate, other],
+                IssueProviders: [To("ip-1", ProviderKind.Issue, "myrepo"), To("ip-2", ProviderKind.Issue, kind == ProviderKind.Issue ? "myrepo" : "other")],
+                RepoProviders: [To("rp-1", ProviderKind.Repository, "myrepo"), To("rp-2", ProviderKind.Repository, kind == ProviderKind.Repository ? "myrepo" : "other")],
                 PipelineProviders: [],
                 QualityGateConfigs: [],
                 ReviewerConfigs: [],
@@ -811,20 +816,33 @@ public class RepositoryPageServiceTests
                 MaxRetries: 3));
         var svc = CreateService();
         await svc.InitializeAsync(TemplateId);
+        return svc;
+    }
 
-        // Try to change the repo provider to the one already used by tmpl-2 — conflict
-        var form = new RepositoryPageService.BindingFormModel { Enabled = true };
-        // Actually conflict is on IssueProviderId/RepoProviderId which are preserved (not in BindingFormModel).
-        // Conflict can happen with the name. But SaveBindingAsync doesn't change the name.
-        // So conflict for Binding would be duplicate repo/tracker which is fixed once saved.
-        // Enabled=true is the binding form default — let's just test that save works when Enabled=false
-        form.Enabled = false;
-        _settings.Setup(s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+    [Theory]
+    [InlineData(ProviderKind.Repository, "The repository is already used by the enabled template \"Other\".")]
+    [InlineData(ProviderKind.Issue, "The issue tracker is already used by the enabled template \"Other\".")]
+    public async Task ASaveOnARepositoryOrTrackerInUse_IsRefused_AlsoThroughAnotherConnection(ProviderKind kind, string expected)
+    {
+        var svc = await ServiceWithAConflictAsync(kind);
 
-        var (success, error, _) = await svc.SaveBindingAsync(form);
+        var binding = await svc.SaveBindingAsync(new RepositoryPageService.BindingFormModel { Enabled = true });
+        var behaviour = await svc.SaveBehaviourAsync(new RepositoryPageService.BehaviourFormModel { Name = "My Repo" });
 
-        // Template disabled = no conflict check needed for duplicate bindings
+        Assert.False(binding.Success);
+        Assert.StartsWith(expected, binding.Error);
+        Assert.False(behaviour.Success);
+        Assert.StartsWith(expected, behaviour.Error);
+        _settings.Verify(s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SaveBindingAsync_SwitchingTheTemplateOff_EndsAConflict()
+    {
+        var svc = await ServiceWithAConflictAsync(ProviderKind.Repository);
+
+        var (success, error, _) = await svc.SaveBindingAsync(new RepositoryPageService.BindingFormModel { Enabled = false });
+
         Assert.True(success, error);
     }
 

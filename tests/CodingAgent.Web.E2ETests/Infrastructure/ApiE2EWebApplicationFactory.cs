@@ -163,6 +163,7 @@ public sealed class ApiE2EWebApplicationFactory : WebApplicationFactory<ApiHostM
             ReplaceSingleton<IConfigurationStore>(services, _configStore);
             ReplaceSingleton<IPipelineConfigStore>(services, _configStore);
             ReplaceSingleton<IProviderConfigStore>(services, _configStore);
+            ReplaceSingleton<IConnectionStore>(services, _configStore);
             ReplaceSingleton<IAgentProfileStore>(services, _configStore);
             ReplaceSingleton<IQualityGateConfigStore>(services, _configStore);
             ReplaceSingleton<IReviewerConfigStore>(services, _configStore);
@@ -178,9 +179,11 @@ public sealed class ApiE2EWebApplicationFactory : WebApplicationFactory<ApiHostM
             ReplaceSingleton<IProviderFactory>(services, _fakeProviders);
             ReplaceSingleton(services, new Mock<IQualityGateValidator>().Object);
 
-            // Spec 051 2.1c: Settings checks provider credentials here. A GitLab check always
-            // passes, so forms save with dummy credentials without calling gitlab.com.
+            // Spec 051 2.1c: Settings checks provider credentials here, and so do a project's connections (spec 062).
+            // Every check passes, so forms save with dummy credentials without calling GitHub or GitLab.
             ReplaceSingleton<CodingAgent.Infrastructure.GitLab.GitLabValidationService>(services, new FakeGitLabValidationService());
+            ReplaceSingleton<CodingAgent.Infrastructure.GitHub.GitHubValidationService>(services, new FakeGitHubValidationService());
+            ReplaceSingleton<CodingAgent.Api.Connections.IConnectionChecker>(services, new FakeConnectionChecker());
 
             // The *same* fake cluster the Blazor host writes to. ChatJobDispatcher moved to this
             // host, so its Jobs land in whichever fake this registration names — and the tests

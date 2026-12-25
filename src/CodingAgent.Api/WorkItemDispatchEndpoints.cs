@@ -53,7 +53,8 @@ public static class WorkItemDispatchEndpoints
     /// <see cref="ApiWorkDistributor"/> shares.
     /// Also materialises an in-memory <see cref="PipelineRun"/> in <see cref="IOrchestratorRunService"/>
     /// so the UI can show the run immediately (Option A, Req 1a.1).
-    /// Returns 201 + new GUID. Maps Postgres 23505 unique violation to 409 Conflict.
+    /// Returns 201 + new GUID. Maps Postgres 23505 unique violation to 409 Conflict. 503 when a change of connections was
+    /// being saved for too long; the caller tries again in its next cycle.
     /// <para>
     /// Spec 056 DD1: creation never routes and never refuses for routing. The caller sends the task type and the
     /// repository; <see cref="DispatchRouter"/> resolves the route when the item is dispatched and holds it, with the
@@ -71,12 +72,23 @@ public static class WorkItemDispatchEndpoints
         WorkItemStore store,
         CancellationToken ct = default)
     {
-        var (outcome, workItemId) = await store.CreateAsync(request, ct);
-        return outcome switch
+        try
         {
-            WorkItemCreateOutcome.LiveItemExists => DispatchWorkItemService.HandleUniqueViolationFallback(),
-            _ => TypedResults.Created($"/api/work-items/{workItemId}", workItemId),
-        };
+            var (outcome, workItemId) = await store.CreateAsync(request, ct);
+            return outcome switch
+            {
+                WorkItemCreateOutcome.LiveItemExists => DispatchWorkItemService.HandleUniqueViolationFallback(),
+                // Not 409, which the Scheduler reads as "already queued".
+                WorkItemCreateOutcome.Refused => TypedResults.UnprocessableEntity(JobConnectionCheck.RefusalText),
+                _ => TypedResults.Created($"/api/work-items/{workItemId}", workItemId),
+            };
+        }
+        catch (TimeoutException)
+        {
+            Log.Warning("The work item for issue {IssueIdentifier} was not created: another change of connections took too long", // NOSONAR S6667 — expected lock timeout; the message says so
+                request.IssueIdentifier);
+            return TypedResults.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
     }
 
     // ── POST /{id}/dispatch — claim-by-CAS dispatch for a single-owner Scheduler ──

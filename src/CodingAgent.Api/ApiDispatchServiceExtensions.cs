@@ -82,6 +82,12 @@ public static class ApiDispatchServiceExtensions
             sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<PipelineDbContext>>(),
             Log.Logger));
         services.AddSingleton(sp => new Ui.UnlistedModelLog(sp.GetRequiredService<AgentModelListStore>(), Log.Logger));
+        services.AddSingleton<TemplateSaveServices>();
+        // Spec 062: the connections a project owns, on the pages of its admins.
+        services.AddTransient<Connections.ConnectionProof>();
+        services.AddTransient<Connections.ProjectConnectionService>();
+        services.AddTransient<Connections.ProjectRepositoryService>();
+        services.AddTransient<Connections.ProjectBindingService>();
         // Spec 056: the pause of each agent credential, written under its own advisory lock.
         services.AddSingleton(sp => new CredentialPauseStore(
             sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<PipelineDbContext>>(),
@@ -115,6 +121,8 @@ public static class ApiDispatchServiceExtensions
             sp.GetRequiredService<IOrchestratorRunService>(),
             sp.GetService<TimeProvider>() ?? TimeProvider.System,
             Log.Logger));
+        services.AddSingleton(_ => new ConnectionLog(Log.Logger));
+        services.AddSingleton<CodingAgent.Api.Dispatch.JobConnectionCheck>();
         services.AddSingleton<CodingAgent.Api.Dispatch.WorkItemStore>();
         services.AddSingleton<IWorkDistributor, CodingAgent.Api.Dispatch.ApiWorkDistributor>();
         // Spec 056 DD11: a run that hits its credential's quota is ended, the credential paused, the work queued again.

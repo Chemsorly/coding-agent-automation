@@ -123,7 +123,7 @@ public sealed class ConsolidationJobPreparationServiceTests
                 (_, _, scope, _, _) => captured = scope)
             .ReturnsAsync(new List<ProviderConfig>());
 
-        await CreateService().PrepareAsync(ConsolidationRunType.RefactoringDetection, "t1", null, CancellationToken.None);
+        await CreateService().PrepareAsync(ConsolidationRunType.RefactoringDetection, "t1", QueuedConnections.None, null, CancellationToken.None);
 
         // A refactoring scan clones the code repository and creates issues with its token; it never pushes.
         captured.Should().Be(RepositoryTokenScope.ReadAndIssues);
@@ -142,7 +142,7 @@ public sealed class ConsolidationJobPreparationServiceTests
                 (_, _, scope, _, _) => captured = scope)
             .ReturnsAsync(new List<ProviderConfig>());
 
-        await CreateService().PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", AgentConfig("agent-cfg"), CancellationToken.None);
+        await CreateService().PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", QueuedConnections.None, AgentConfig("agent-cfg"), CancellationToken.None);
 
         // A brain consolidation works on the brain only; the brain's own token is decided per config by the vending service.
         captured.Should().Be(RepositoryTokenScope.Read);
@@ -159,7 +159,7 @@ public sealed class ConsolidationJobPreparationServiceTests
                 (_, _, scope, _, _) => captured = scope)
             .ReturnsAsync(new List<ProviderConfig>());
 
-        await CreateService().PrepareAsync(ConsolidationRunType.BrainConsolidation, null, AgentConfig("agent-cfg"), CancellationToken.None);
+        await CreateService().PrepareAsync(ConsolidationRunType.BrainConsolidation, null, QueuedConnections.None, AgentConfig("agent-cfg"), CancellationToken.None);
 
         captured.Should().Be(RepositoryTokenScope.Read);
     }
@@ -184,7 +184,7 @@ public sealed class ConsolidationJobPreparationServiceTests
             .ReturnsAsync(new List<ProviderConfig>());
 
         var svc = CreateService();
-        await svc.PrepareAsync(ConsolidationRunType.RefactoringDetection, "t1", null, CancellationToken.None);
+        await svc.PrepareAsync(ConsolidationRunType.RefactoringDetection, "t1", QueuedConnections.None, null, CancellationToken.None);
 
         capturedConfigs.Should().NotBeNull();
         capturedConfigs!.Any(c => c.Kind == ProviderKind.Issue).Should().BeTrue();
@@ -214,7 +214,7 @@ public sealed class ConsolidationJobPreparationServiceTests
             .ReturnsAsync(new List<ProviderConfig>());
 
         var svc = CreateService();
-        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", null, CancellationToken.None);
+        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", QueuedConnections.None, null, CancellationToken.None);
 
         capturedConfigs.Should().NotBeNull();
         capturedConfigs!.Any(c => c.Kind == ProviderKind.Issue).Should().BeFalse();
@@ -251,17 +251,14 @@ public sealed class ConsolidationJobPreparationServiceTests
             .ReturnsAsync(new List<ProviderConfig>());
 
         var svc = CreateService();
-        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", AgentConfig("agent-cfg"), CancellationToken.None);
+        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", QueuedConnections.None, AgentConfig("agent-cfg"), CancellationToken.None);
 
         capturedConfigs.Should().NotBeNull();
-        // Should contain agent + repo (no brain, no issue for BrainConsolidation)
-        capturedConfigs!.Should().HaveCount(2);
-        capturedConfigs.Any(c => c.Kind == ProviderKind.Agent).Should().BeTrue();
-        capturedConfigs.Any(c => c.Kind == ProviderKind.Repository && c.Id == "rp-1").Should().BeTrue();
+        capturedConfigs!.Select(c => c.Id).Should().Equal(["agent-cfg"], "a brain consolidation gets no connection to the repository");
     }
 
     [Fact]
-    public async Task PrepareAsync_TemplateWithRepoAndBrain_BothResolved()
+    public async Task PrepareAsync_BrainConsolidation_GetsTheBrainWithoutTheRepository()
     {
 
         var template = new PipelineJobTemplate
@@ -289,12 +286,10 @@ public sealed class ConsolidationJobPreparationServiceTests
             .ReturnsAsync(new List<ProviderConfig>());
 
         var svc = CreateService();
-        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", AgentConfig("agent-cfg"), CancellationToken.None);
+        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", QueuedConnections.None, AgentConfig("agent-cfg"), CancellationToken.None);
 
         capturedConfigs.Should().NotBeNull();
-        // agent + repo + brain
-        capturedConfigs!.Should().HaveCount(3);
-        capturedConfigs.Count(c => c.Kind == ProviderKind.Repository).Should().Be(2);
+        capturedConfigs!.Select(c => c.Id).Should().Equal(["agent-cfg", "bp-1"], "a brain consolidation gets no connection to the repository");
     }
 
     [Fact]
@@ -310,7 +305,7 @@ public sealed class ConsolidationJobPreparationServiceTests
             .ReturnsAsync(new List<ProviderConfig>());
 
         var svc = CreateService();
-        var result = await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, null, AgentConfig("agent-cfg"), CancellationToken.None);
+        var result = await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, null, QueuedConnections.None, AgentConfig("agent-cfg"), CancellationToken.None);
 
         capturedConfigs.Should().NotBeNull();
         capturedConfigs!.Should().HaveCount(1);
@@ -338,7 +333,7 @@ public sealed class ConsolidationJobPreparationServiceTests
             .ReturnsAsync(new List<ProviderConfig>());
 
         var svc = CreateService();
-        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "nonexistent", AgentConfig("agent-cfg"), CancellationToken.None);
+        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "nonexistent", QueuedConnections.None, AgentConfig("agent-cfg"), CancellationToken.None);
 
         capturedConfigs.Should().NotBeNull();
         capturedConfigs!.Should().HaveCount(1);
@@ -367,6 +362,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         _mockConfigStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ProviderConfig> { repoConfig });
 
+        _mockConfigStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+
         string? capturedRepoId = null;
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
@@ -376,7 +373,7 @@ public sealed class ConsolidationJobPreparationServiceTests
             .ReturnsAsync(new List<ProviderConfig>());
 
         var svc = CreateService();
-        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", null, CancellationToken.None);
+        await svc.PrepareAsync(ConsolidationRunType.RefactoringDetection, "t1", QueuedConnections.None, null, CancellationToken.None);
 
         capturedRepoId.Should().Be("rp-1");
     }
@@ -389,7 +386,7 @@ public sealed class ConsolidationJobPreparationServiceTests
             .ReturnsAsync(new List<ProviderConfig>());
 
         var svc = CreateService();
-        var result = await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, null, null, CancellationToken.None);
+        var result = await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, null, QueuedConnections.None, null, CancellationToken.None);
 
         _mockTokenVending.Verify(
             t => t.PrepareAgentConfigsAsync(It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
@@ -462,6 +459,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         var result = await svc.PrepareAsync(
             ConsolidationRunType.BrainConsolidation,
             templateId,
+            QueuedConnections.None,
             null,
             CancellationToken.None);
 
@@ -516,6 +514,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         var result = await svc.PrepareAsync(
             ConsolidationRunType.BrainConsolidation,
             templateId,
+            QueuedConnections.None,
             null,
             CancellationToken.None);
 
@@ -562,6 +561,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         var result = await svc.PrepareAsync(
             ConsolidationRunType.BrainConsolidation,
             templateId,
+            QueuedConnections.None,
             null,
             CancellationToken.None);
 
@@ -590,6 +590,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         var result = await svc.PrepareAsync(
             ConsolidationRunType.BrainConsolidation,
             null,
+            QueuedConnections.None,
             AgentConfig("agent-cfg"),
             CancellationToken.None);
 
@@ -610,6 +611,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         var result = await CreateService().PrepareAsync(
             ConsolidationRunType.BrainConsolidation,
             templateId: null,
+            queued: QueuedConnections.None,
             agentConfig: null,
             ct: CancellationToken.None);
 
@@ -622,7 +624,7 @@ public sealed class ConsolidationJobPreparationServiceTests
     {
         // No agent config: none is injected and the call succeeds.
         var result = await CreateService().PrepareAsync(
-            ConsolidationRunType.BrainConsolidation, null, null, CancellationToken.None);
+            ConsolidationRunType.BrainConsolidation, null, QueuedConnections.None, null, CancellationToken.None);
         result.Should().NotBeNull();
         result.ProviderConfigs.Should().BeEmpty();
     }
@@ -641,6 +643,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         var result = await CreateService().PrepareAsync(
             ConsolidationRunType.BrainConsolidation,
             templateId: null,
+            queued: QueuedConnections.None,
             agentConfig: agentConfig,
             ct: CancellationToken.None);
 
@@ -666,6 +669,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         var result = await CreateService().PrepareAsync(
             ConsolidationRunType.BrainConsolidation,
             templateId: new TemplateId("t1"),
+            queued: QueuedConnections.None,
             agentConfig: null,
             ct: CancellationToken.None);
 
@@ -690,6 +694,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         var result = await CreateService().PrepareAsync(
             ConsolidationRunType.RefactoringDetection,
             templateId: new TemplateId("t1"),
+            queued: QueuedConnections.None,
             agentConfig: null,
             ct: CancellationToken.None);
 
@@ -707,6 +712,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         var result = await CreateService().PrepareAsync(
             ConsolidationRunType.BrainConsolidation,
             templateId: new TemplateId("missing"),
+            queued: QueuedConnections.None,
             agentConfig: null,
             ct: CancellationToken.None);
 
@@ -747,6 +753,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         var result = await CreateService().PrepareAsync(
             ConsolidationRunType.BrainConsolidation,
             templateId: new TemplateId("t1"),
+            queued: QueuedConnections.None,
             agentConfig: null,
             ct: CancellationToken.None);
 
@@ -782,6 +789,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         var result = await CreateService().PrepareAsync(
             ConsolidationRunType.BrainConsolidation,
             templateId: new TemplateId("t1"),
+            queued: QueuedConnections.None,
             agentConfig: null,
             ct: CancellationToken.None);
 
@@ -815,6 +823,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         var result = await CreateService().PrepareAsync(
             ConsolidationRunType.BrainConsolidation,
             templateId: new TemplateId("t1"),
+            queued: QueuedConnections.None,
             agentConfig: null,
             ct: CancellationToken.None);
 
@@ -840,6 +849,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         var result = await CreateService().PrepareAsync(
             ConsolidationRunType.BrainConsolidation,
             templateId: null,
+            queued: QueuedConnections.None,
             agentConfig: null,
             ct: CancellationToken.None);
 
@@ -939,7 +949,7 @@ public sealed class ConsolidationJobPreparationServiceTests
 
         // Act
         var svc = CreateService();
-        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", AgentConfig("agent-1"), CancellationToken.None);
+        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", QueuedConnections.None, AgentConfig("agent-1"), CancellationToken.None);
 
         // Assert: brain config ID must be in readOnlyConfigIds
         capturedReadOnlyIds.Should().NotBeNull("readOnlyConfigIds must be set when BrainReadOnly is true");
@@ -976,7 +986,7 @@ public sealed class ConsolidationJobPreparationServiceTests
             .ReturnsAsync(new List<ProviderConfig>());
 
         var svc = CreateService();
-        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", AgentConfig("agent-1"), CancellationToken.None);
+        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", QueuedConnections.None, AgentConfig("agent-1"), CancellationToken.None);
 
         capturedReadOnlyIds.Should().BeNull(
             "readOnlyConfigIds must be null when BrainReadOnly is false (no token narrowing)");
@@ -996,4 +1006,78 @@ public sealed class ConsolidationJobPreparationServiceTests
     /// <summary>The agent config the enricher builds from the routed profile and its route (spec 053 DD5).</summary>
     private static ProviderConfig AgentConfig(string id) =>
         new() { Id = id, Kind = ProviderKind.Agent, ProviderType = "KiroCli", DisplayName = "Agent" };
+
+    #region Which brain a review works on (spec 062 DD8)
+
+    private static ProviderConfig Repository(string id, RepositoryRole role = RepositoryRole.Work) => new()
+    {
+        Id = id, Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = id, RepositoryRole = role
+    };
+
+    private void Stored(params ProviderConfig[] repositories) =>
+        _mockConfigStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>())).ReturnsAsync(repositories);
+
+    /// <summary>
+    /// The first repository on a shared brain lends the review its ID, not its connection: vending its token would fail the
+    /// review of every team's brain when that team's key is broken.
+    /// </summary>
+    [Fact]
+    public async Task ASharedBrainsReview_GetsTheBrainOnly_AndKeepsTheQueuedRepositoryId()
+    {
+        Stored(Repository("rp-1"), Repository("brain", RepositoryRole.Brain));
+
+        var result = await CreateService().PrepareAsync(
+            ConsolidationRunType.BrainConsolidation, null, new QueuedConnections("rp-1", "brain"), AgentConfig("agent-cfg"), CancellationToken.None);
+
+        result.ProviderConfigs.Select(c => c.Id).Should().Equal("agent-cfg", "brain");
+        result.RepoProviderConfigId.Should().Be("rp-1");
+        result.BrainProviderConfigId.Should().Be("brain");
+    }
+
+    [Fact]
+    public async Task ABrainSwitchedWhileTheReviewWaits_IsNotReviewed_TheQueuedOneIs()
+    {
+        Stored(Repository("rp-1"), Repository("own-brain", RepositoryRole.Brain), Repository("shared-brain", RepositoryRole.Brain));
+        _mockProjectStore.Setup(s => s.LoadAllTemplatesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
+            [new PipelineJobTemplate { Id = "t1", Name = "Api", RepoProviderId = "rp-1", IssueProviderId = "ip-1", BrainProviderId = "shared-brain" }]);
+
+        var result = await CreateService().PrepareAsync(
+            ConsolidationRunType.BrainConsolidation, "t1", new QueuedConnections("rp-1", "own-brain"), null, CancellationToken.None);
+
+        result.BrainProviderConfigId.Should().Be("own-brain");
+        result.ProviderConfigs.Select(c => c.Id).Should().Equal("own-brain");
+    }
+
+    /// <summary>The review does not block a move of the repository, so by the claim it can be another team's.</summary>
+    [Fact]
+    public async Task TheReviewOfAProjectsBrain_NeverGetsTheRepository_NorAsksForItsToken()
+    {
+        Stored(Repository("rp-1"), Repository("own-brain", RepositoryRole.Brain));
+        _mockProjectStore.Setup(s => s.LoadAllTemplatesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
+            [new PipelineJobTemplate { Id = "t1", Name = "Api", RepoProviderId = "rp-1", IssueProviderId = "ip-1", BrainProviderId = "own-brain" }]);
+
+        var result = await CreateService().PrepareAsync(
+            ConsolidationRunType.BrainConsolidation, "t1", new QueuedConnections("rp-1", "own-brain"), AgentConfig("agent-cfg"), CancellationToken.None);
+
+        result.RepoProviderConfigId.Should().Be("rp-1", "the token refresh refuses an empty ID");
+        _mockTokenVending.Verify(t => t.PrepareAgentConfigsAsync(
+            It.Is<IReadOnlyList<ProviderConfig>>(configs => configs.Select(c => c.Id).SequenceEqual(new[] { "agent-cfg", "own-brain" })),
+            "rp-1", RepositoryTokenScope.Read, It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ARefactoringScan_StillUsesTheBrainOfItsTemplate()
+    {
+        Stored(Repository("rp-1"), Repository("old-brain", RepositoryRole.Brain), Repository("new-brain", RepositoryRole.Brain));
+        _mockConfigStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        _mockProjectStore.Setup(s => s.LoadAllTemplatesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
+            [new PipelineJobTemplate { Id = "t1", Name = "Api", RepoProviderId = "rp-1", IssueProviderId = "ip-1", BrainProviderId = "new-brain" }]);
+
+        var result = await CreateService().PrepareAsync(
+            ConsolidationRunType.RefactoringDetection, "t1", new QueuedConnections("rp-1", "old-brain"), null, CancellationToken.None);
+
+        result.BrainProviderConfigId.Should().Be("new-brain");
+    }
+
+    #endregion
 }

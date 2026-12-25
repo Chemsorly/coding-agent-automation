@@ -27,6 +27,7 @@ public static class WebClientServiceCollectionExtensions
         services.AddScoped<IEpicDrawerService, EpicDrawerService>();
         services.AddScoped<DispatchDrawers>();
         services.AddScoped<AgentCodingPageService>();
+        services.AddScoped<RepositoryPageClients>();
         services.AddScoped<RepositoryPageService>();
         services.AddScoped<NotificationService>();
         services.AddScoped<CockpitState>();
@@ -76,6 +77,11 @@ public static class WebClientServiceCollectionExtensions
         });
         // Provider checks call GitHub or GitLab from the API.
         services.AddHttpClient<IUiProviderClient, UiProviderClient>(client =>
+        {
+            client.BaseAddress = new Uri(apiBaseUrl);
+            client.Timeout = TimeSpan.FromMinutes(2);
+        });
+        services.AddHttpClient<IUiProjectConnectionClient, UiProjectConnectionClient>(client =>
         {
             client.BaseAddress = new Uri(apiBaseUrl);
             client.Timeout = TimeSpan.FromMinutes(2);

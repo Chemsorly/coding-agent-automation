@@ -114,11 +114,6 @@ public sealed class LoopControlTests : E2ETestBase
         var codingPage = new AgentCodingPage(Page, BaseUrl);
         await codingPage.NavigateAsync();
 
-        // Assert: Remove button is visible before loop starts
-        var removeBtnBefore = Page.Locator("button.btn-delete:has-text('Remove')");
-        var removeCountBefore = await removeBtnBefore.CountAsync();
-        Assert.True(removeCountBefore > 0, "Remove button should be visible when loop is not active");
-
         // Act: start the loop
         await Page.ClickAsync("button:has-text('Start Loop')");
 
@@ -127,18 +122,9 @@ public sealed class LoopControlTests : E2ETestBase
             // Start only records the request; wait until the Scheduler has started the loop.
             await WaitForLoopRunningAsync();
 
-            // Assert: all template action buttons remain visible while the loop is active
-            var removeBtn = Page.Locator("button.btn-delete:has-text('Remove')");
-            await removeBtn.First.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5_000 });
-            Assert.True(await removeBtn.CountAsync() > 0, "Remove button should be visible while loop is active");
-
-            var editBtn = Page.Locator("a.btn-edit:has-text('Edit')");
-            await editBtn.First.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5_000 });
-            Assert.True(await editBtn.CountAsync() > 0, "Edit link should be visible while loop is active");
-
-            var addBtn = Page.Locator("button.btn-add:has-text('Add Template')");
+            var addBtn = Page.Locator("button.btn-add:has-text('Add pipeline')");
             await addBtn.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5_000 });
-            Assert.True(await addBtn.CountAsync() > 0, "Add Template button should be visible while loop is active");
+            Assert.True(await addBtn.CountAsync() > 0, "Add pipeline button should be visible while loop is active");
         }
         finally
         {
@@ -147,7 +133,7 @@ public sealed class LoopControlTests : E2ETestBase
     }
 
     [Fact]
-    public async Task Loop_AddTemplate_WhileLoopRuns_SavesAndKeepsLoopRunning()
+    public async Task Loop_AddRepository_WhileLoopRuns_SavesAndKeepsLoopRunning()
     {
         // Arrange: seed template, agent profile, and two extra providers before navigating
         await Fixture.ConfigStore.SaveTemplateAsync(WellKnownIds.DefaultProjectId, new PipelineJobTemplate
@@ -193,45 +179,23 @@ public sealed class LoopControlTests : E2ETestBase
         {
             await WaitForLoopRunningAsync();
 
-            // Open the add form
-            await Page.ClickAsync("button.btn-add:has-text('Add Template')");
-            await Page.WaitForSelectorAsync("div.provider-form", new() { Timeout = 5_000 });
+            // Add a repository on stored connections
+            var form = new AddPipelinePageObject(Page, BaseUrl);
+            await form.OpenFromPipelinesAsync("Default");
+            await form.UseExistingAsync(AddPipelinePageObject.Repository, "E2E Repo Provider 2");
+            await form.ChooseAsync(AddPipelinePageObject.Tracker, "Another connection");
+            await form.UseExistingAsync(AddPipelinePageObject.Tracker, "E2E Issue Provider 2");
+            await form.ChooseAsync(AddPipelinePageObject.Ci, "None");
+            await form.NameInput.FillAsync("Added While Running");
+            await form.SaveAsync();
 
-            // Type the template name into the first text input in the form
-            var nameInput = Page.Locator("div.provider-form input[type='text']").First;
-            await nameInput.FillAsync("Added While Running");
-
-            // The page reads the loop status every 5 s and renders again. The typed name must survive that.
-            await Page.WaitForResponseAsync(r => r.Url.EndsWith("/api/ui/loop/status", StringComparison.Ordinal), new() { Timeout = 15_000 });
-            await Page.WaitForSettledAsync();
-            var nameValue = await nameInput.InputValueAsync();
-            Assert.Equal("Added While Running", nameValue);
-
-            // Select providers: Nth(1) = Issue Provider, Nth(2) = Repo Provider
-            var issueSelect = Page.Locator("div.provider-form select").Nth(1);
-            await issueSelect.SelectOptionAsync(new SelectOptionValue { Label = "E2E Issue Provider 2" });
-            var repoSelect = Page.Locator("div.provider-form select").Nth(2);
-            await repoSelect.SelectOptionAsync(new SelectOptionValue { Label = "E2E Repo Provider 2" });
-
-            // Save
-            await Page.ClickAsync("div.form-buttons button.btn-save");
-
-            // Assert: new template row appears
+            // Assert: the Pipelines page lists it
+            await codingPage.NavigateAsync();
             await Page.WaitForSelectorAsync("td:has-text('Added While Running')", new() { Timeout = 15_000 });
-
-            // Assert: success message mentions next cycle
-            // TODO: [WARNING] The CSS comma-selector below is passed to Playwright's querySelector
-            // (single-element match). If the first DOM element matching [class*='success'] is a
-            // status badge or feature badge rather than the save-confirmation banner, TextContentAsync
-            // returns the wrong element's text and the "next cycle" assertion fails spuriously.
-            // Replace with the specific selector used by the success-notification element in
-            // AgentCoding.razor (e.g. the same selector used by other E2E success-message assertions).
-            var successMsg = await Page.TextContentAsync(".settings-status.status-success, .inline-status-success, [class*='success']");
-            Assert.Contains("next cycle", successMsg ?? "", StringComparison.OrdinalIgnoreCase);
 
             // Assert: loop is still running
             var stopBtn = Page.Locator("button:has-text('Stop Loop')");
-            Assert.True(await stopBtn.CountAsync() > 0, "Stop Loop should still be visible after adding a template");
+            Assert.True(await stopBtn.CountAsync() > 0, "Stop Loop should still be visible after adding a repository");
 
             // Assert: template was persisted to the config store
             var templates = await Fixture.ConfigStore.LoadAllTemplatesAsync(CancellationToken.None);

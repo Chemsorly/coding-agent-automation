@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using AwesomeAssertions;
+using CodingAgent.Api.IntegrationTests.Connections;
 using CodingAgent.Api.IntegrationTests.Security;
 using CodingAgent.Api.Ui;
 using CodingAgent.Contracts.Auth;
@@ -116,10 +117,13 @@ public sealed class AgentRoutingSettingsEndpointTests : IClassFixture<AgentRouti
 
         await Projects.SaveProjectAsync(new PipelineProject { Id = ProjectId, Name = "Routing" }, Ct);
         await Projects.SaveProjectAsync(new PipelineProject { Id = OtherProjectId, Name = "Other" }, Ct);
-        await Projects.SaveTemplateAsync(ProjectId, new PipelineJobTemplate
+        var template = new PipelineJobTemplate
         {
-            Id = TemplateId, Name = "routing-api", IssueProviderId = "issues-531", RepoProviderId = "repo-531", AgentRoutes = templateRows,
-        }, Ct);
+            Id = TemplateId, Name = "routing-api", IssueProviderId = StoredConnections.IdOf("issues-531"),
+            RepoProviderId = StoredConnections.IdOf("repo-531"), AgentRoutes = templateRows,
+        };
+        await StoredConnections.StoreForAsync(_factory.Services, template);
+        await Projects.SaveTemplateAsync(ProjectId, template, Ct);
         await Projects.SaveTemplateAsync(OtherProjectId, new PipelineJobTemplate
         {
             Id = OtherTemplateId, Name = "other-api", IssueProviderId = "issues-532", RepoProviderId = "repo-532",
@@ -661,7 +665,7 @@ public sealed class AgentRoutingSettingsEndpointTests : IClassFixture<AgentRouti
     private static string Table(string defaultRoute, string rows = "{}") => $"{{\"default\":{defaultRoute},\"byTaskType\":{rows}}}";
 
     private static string TemplateBody(string agentRoutes) =>
-        $"{{\"id\":\"{TemplateId}\",\"name\":\"routing-api\",\"issueProviderId\":\"issues-531\",\"repoProviderId\":\"repo-531\",\"agentRoutes\":{agentRoutes}}}";
+        $"{{\"id\":\"{TemplateId}\",\"name\":\"routing-api\",\"issueProviderId\":\"{StoredConnections.IdOf("issues-531")}\",\"repoProviderId\":\"{StoredConnections.IdOf("repo-531")}\",\"agentRoutes\":{agentRoutes}}}";
 
     public static TheoryData<string, string> HostileBodies
     {

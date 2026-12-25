@@ -50,14 +50,14 @@ internal static class UiSettingsEndpoints
         group.MapPost("/reviewer-configs/reset-to-defaults", ConfigEndpoints.ResetReviewerConfigs);
 
         group.MapGet("/projects", GetProjects);
-        group.MapDelete("/projects/{id}", ConfigEndpoints.DeleteProject);
+        group.MapDelete("/projects/{id}", ConfigEndpoints.DeleteProject).RequireConnectionLock();
 
         group.MapGet("/templates", GetTemplates);
-        group.MapPost("/templates/move", ConfigEndpoints.MoveTemplateFlat);
-        group.MapDelete("/projects/{projectId}/templates/{templateId}", ConfigEndpoints.DeleteTemplate);
+        group.MapPost("/templates/move", ConfigEndpoints.MoveTemplateFlat).RequireConnectionLock();
+        group.MapDelete("/projects/{projectId}/templates/{templateId}", ConfigEndpoints.DeleteTemplate).RequireConnectionLock();
 
         group.MapGet("/export", ConfigEndpoints.ExportConfigAsync);
-        group.MapPost("/import", ConfigEndpoints.ImportConfigAsync).DisableAntiforgery();
+        group.MapPost("/import", ConfigEndpoints.ImportConfigAsync).RequireConnectionLock().DisableAntiforgery();
 
         group.MapGet("/first-run", GetFirstRun);
         group.MapPost("/first-run/dismiss", DismissFirstRunBanner);
@@ -75,9 +75,10 @@ internal static class UiSettingsEndpoints
         var projectAdmin = ui.MapGroup("/settings").RequireAuthorization(UiPolicies.AnyAdmin);
         projectAdmin.MapGet("/pipeline", ConfigEndpoints.GetPipelineConfig);
         projectAdmin.MapGet("/projects/{id}", GetProjectById);
-        projectAdmin.MapPut("/projects", SaveProject);
-        projectAdmin.MapPut("/projects/{projectId}/templates", SaveTemplate);
+        projectAdmin.MapPut("/projects", SaveProject).RequireConnectionLock();
+        projectAdmin.MapPut("/projects/{projectId}/templates", SaveTemplate).RequireConnectionLock();
         projectAdmin.MapUiProjectNotificationEndpoints();
+        projectAdmin.MapUiProjectConnectionEndpoints();
 
         return group;
     }
@@ -251,7 +252,7 @@ internal static class UiSettingsEndpoints
     /// the operator's fields keep their stored values (<see cref="ProjectAdminEdits"/>). Project notification
     /// destinations and template overrides are validated on every save; destination Ids and Hosts are server-set.
     /// </summary>
-    internal static async Task<IResult> SaveProject([FromBody] PipelineProject project, IUserAccess access, IProjectStore store, CancellationToken ct)
+    internal static async Task<IResult> SaveProject([FromBody] PipelineProject project, IUserAccess access, IConfigurationStore store, CancellationToken ct)
     {
         access.DemandAdminister(project.Id);
         var stored = await store.GetProjectByIdAsync(project.Id, ct);
@@ -275,7 +276,7 @@ internal static class UiSettingsEndpoints
             restored = restored with { Notifications = ProjectNotificationsNormalizer.Normalize(notifications) };
         }
 
-        return await ConfigEndpoints.SaveProject(restored, store, ct);
+        return await ConfigEndpoints.SaveProject(restored, store, access, ct);
     }
 
     /// <summary>
@@ -284,9 +285,8 @@ internal static class UiSettingsEndpoints
     /// project's (saving it here would move it here), is 404.
     /// </summary>
     internal static async Task<IResult> SaveTemplate( // NOSONAR S107 — minimal API handler; the parameters are bound by the framework
-        string projectId, [FromBody] PipelineJobTemplate template, IUserAccess access, IProjectStore store,
-        IAgentProfileStore profiles, JobTemplateStore jobTemplates, IDbContextFactory<PipelineDbContext> dbFactory,
-        CredentialPauseStore pauses, UnlistedModelLog unlistedLog, CancellationToken ct)
+        string projectId, [FromBody] PipelineJobTemplate template, IUserAccess access, IConfigurationStore store,
+        TemplateSaveServices services, IDbContextFactory<PipelineDbContext> dbFactory, CredentialPauseStore pauses, CancellationToken ct)
     {
         access.DemandAdminister(projectId);
         var stored = (await store.LoadTemplatesForProjectAsync(projectId, ct)).FirstOrDefault(t => t.Id == template.Id);
@@ -294,7 +294,8 @@ internal static class UiSettingsEndpoints
         {
             if (stored is null)
                 return TypedResults.NotFound();
-            template = ProjectAdminEdits.Apply(stored, template);
+            template = ProjectAdminEdits.Apply(stored, template,
+                Connections.ProjectBindingService.OwnsRepositoryAndTracker(stored, projectId, await ConnectionState.LoadAsync(store, ct)));
         }
 
         // The pages send back the masked template they loaded: every **** keeps the stored value.
@@ -302,7 +303,7 @@ internal static class UiSettingsEndpoints
         if (restored is null)
             return TypedResults.BadRequest(error);
 
-        var result = await ConfigEndpoints.SaveTemplate(projectId, restored, store, profiles, jobTemplates, unlistedLog, ct);
+        var result = await ConfigEndpoints.SaveTemplate(projectId, restored, store, services, access, ct);
         if (result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 })
             await ClearOperatorHoldsAsync(dbFactory, pauses, ct);
         return result;

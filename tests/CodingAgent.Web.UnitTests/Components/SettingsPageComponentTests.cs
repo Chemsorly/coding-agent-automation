@@ -489,7 +489,7 @@ public class SettingsPageComponentTests : BunitContext
         nav.NavigateTo($"http://localhost/settings?section={SettingsNodes.ProvidersRepository}");
 
         // Assert: the displayed section has updated on the same component instance
-        Assert.Contains("+ Add repository", component.Markup);
+        Assert.Contains("+ Add repository connection", component.Markup);
     }
 
     [Fact]
@@ -527,7 +527,7 @@ public class SettingsPageComponentTests : BunitContext
         var nav = Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>();
         nav.NavigateTo($"http://localhost/settings?section={SettingsNodes.ProvidersRepository}");
         var component = Render<Settings>();
-        Assert.Contains("+ Add repository", component.Markup);
+        Assert.Contains("+ Add repository connection", component.Markup);
 
         nav.NavigateTo("http://localhost/settings");
 

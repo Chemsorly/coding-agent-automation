@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using NGitLab;
 using NGitLab.Models;
 using Serilog;
@@ -9,11 +10,16 @@ namespace CodingAgent.Infrastructure.GitLab;
 /// <summary>
 /// Result of a GitLab credential and project validation attempt.
 /// </summary>
+/// <param name="Level">
+/// The access level as GitLab numbers it (20 Reporter, 30 Developer, 40 Maintainer); null when the token has no role, which
+/// also happens for a public project.
+/// </param>
 public record GitLabValidationResult(
     bool Success,
     string? ProjectPath,
     string? AccessLevel,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    int? Level = null);
 
 /// <summary>
 /// Lightweight service for validating GitLab access tokens and project accessibility.
@@ -21,6 +27,16 @@ public record GitLabValidationResult(
 /// </summary>
 public class GitLabValidationService
 {
+    // NGitLab does not know the route that names a token's scopes. No redirects: they would carry the token elsewhere.
+    private static readonly HttpClient Http = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    })
+    {
+        MaxResponseContentBufferSize = 64 * 1024,
+    };
+
     private readonly ILogger _logger = Log.Logger;
 
     /// <summary>
@@ -46,11 +62,7 @@ public class GitLabValidationService
         IGitLabClient client;
         try
         {
-            var options = new RequestOptions(retryCount: 0, retryInterval: TimeSpan.Zero)
-            {
-                UserAgent = "CodingAgentAutomation/1.0"
-            };
-            client = new GitLabClient(apiUrl, accessToken, options);
+            client = CreateClient(apiUrl, accessToken);
         }
         catch (Exception ex)
         {
@@ -61,6 +73,61 @@ public class GitLabValidationService
 
         return await FetchAndMapProjectAsync(client, numericProjectId, apiUrl, ct);
     }
+
+    /// <summary>
+    /// Whether the token's user can push to <paramref name="branch"/>, which the project may protect from the role
+    /// Developer; null when the branch does not exist.
+    /// </summary>
+    public virtual async Task<bool?> CanPushAsync(
+        string apiUrl, string accessToken, string projectId, string branch, CancellationToken ct)
+    {
+        var client = CreateClient(apiUrl, accessToken);
+        try
+        {
+            return await Task.Run(() => client.GetRepository(int.Parse(projectId)).Branches[branch].CanPush, ct);
+        }
+        catch (GitLabException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The scopes of the token itself; null when the server does not tell, as GitLab before 15.5. A refusal or an error of the
+    /// server throws instead: it says nothing about the token.
+    /// </summary>
+    public virtual async Task<IReadOnlyList<string>?> ScopesAsync(string apiUrl, string accessToken, CancellationToken ct)
+    {
+        var server = apiUrl.TrimEnd('/');
+        if (!server.EndsWith("/api/v4", StringComparison.OrdinalIgnoreCase))
+            server += "/api/v4";
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{server}/personal_access_tokens/self");
+        request.Headers.Add("PRIVATE-TOKEN", accessToken);
+        using var response = await Http.SendAsync(request, ct);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError)
+            throw new HttpRequestException($"GitLab answered {(int)response.StatusCode} when asked for the scopes of the token.", null, response.StatusCode);
+        if (response.StatusCode != HttpStatusCode.OK)
+            return null;
+
+        try
+        {
+            using var token = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            return token.RootElement.ValueKind == JsonValueKind.Object
+                && token.RootElement.TryGetProperty("scopes", out var scopes) && scopes.ValueKind == JsonValueKind.Array
+                    ? scopes.EnumerateArray().Select(s => s.ToString()).ToList()
+                    : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private static GitLabClient CreateClient(string apiUrl, string accessToken) =>
+        new(apiUrl, accessToken, new RequestOptions(retryCount: 0, retryInterval: TimeSpan.Zero)
+        {
+            UserAgent = "CodingAgentAutomation/1.0"
+        });
 
     /// <summary>
     /// Validates all input parameters for <see cref="ValidateAsync"/>.
@@ -108,7 +175,8 @@ public class GitLabValidationService
             // because the sync indexer does not accept a token parameter.
             var project = await Task.Run(() => client.Projects[numericProjectId], ct);
 
-            var accessLevel = MapAccessLevel(project);
+            var level = EffectiveLevel(project) ?? await InvitedLevelAsync(client, numericProjectId, ct);
+            var accessLevel = MapAccessLevel(level);
 
             _logger.Information(
                 "GitLab validation succeeded for project {ProjectId} ({ProjectPath}), access: {AccessLevel}",
@@ -118,7 +186,8 @@ public class GitLabValidationService
                 true,
                 project.PathWithNamespace,
                 accessLevel,
-                null);
+                null,
+                level);
         }
         catch (GitLabException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
         {
@@ -167,10 +236,10 @@ public class GitLabValidationService
     }
 
     /// <summary>
-    /// Maps the project's access level to a human-readable string.
+    /// The higher of the token user's project-level and group-level access; null when the project names neither.
     /// GitLab project metadata includes the current user's access level in the Permissions field.
     /// </summary>
-    private static string MapAccessLevel(Project project)
+    private static int? EffectiveLevel(Project project)
     {
         // NGitLab's Project model exposes Permissions with project_access and group_access.
         // Each contains an access_level integer:
@@ -189,14 +258,34 @@ public class GitLabValidationService
                 : groupLevel;
         }
 
-        return effectiveLevel switch
-        {
-            >= 50 => "Owner",
-            >= 40 => "Maintainer",
-            >= 30 => "Developer",
-            >= 20 => "Reporter",
-            >= 10 => "Guest",
-            _ => "Unknown"
-        };
+        return effectiveLevel;
     }
+
+    /// <summary>
+    /// The access level of a token user whose group was invited to the project: the project's own answer names no role then.
+    /// Null when the user is not a member either, as with a public project.
+    /// </summary>
+    private static async Task<int?> InvitedLevelAsync(IGitLabClient client, int projectId, CancellationToken ct)
+    {
+        try
+        {
+            var user = await client.Users.GetCurrentUserAsync(ct);
+            return (await client.Members.GetMemberOfProjectAsync(projectId, user.Id, includeInheritedMembers: true, ct))?.AccessLevel;
+        }
+        catch (GitLabException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Maps an access level to a human-readable string.</summary>
+    private static string MapAccessLevel(int? level) => level switch
+    {
+        >= 50 => "Owner",
+        >= 40 => "Maintainer",
+        >= 30 => "Developer",
+        >= 20 => "Reporter",
+        >= 10 => "Guest",
+        _ => "Unknown"
+    };
 }

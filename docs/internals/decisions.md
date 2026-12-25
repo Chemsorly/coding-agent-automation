@@ -21,7 +21,7 @@ The rules a plausible change could break. Details are in the linked entries.
 - No agent pod receives the master key; each Job gets its own derived key, and an agent can resume only its own run. ([Agent keys](#hmac-key-derivation-for-agent-auth--intentional-simplicity))
 - The browser holds only the session cookie: user tokens stay on the web host, which holds no Kubernetes rights, and every UI HTTP request carries `X-CSRF: 1`. ([BFF](#web-ui-runs-as-webassembly-behind-a-bff), [Separate BFF](#the-bff-stays-a-separate-process-merging-it-into-the-api-was-rejected), [CSRF](#csrf-a-custom-header-on-every-ui-request-whatever-the-method))
 - Agents can't set human-approval labels such as `agent:epic-approved`. ([Gated labels](#agents-cant-set-labels-that-mark-a-human-approval))
-- The web UI requires a signed-in user. A project admin never changes connections, agent labels, the brain or another project, and the Default project takes no project bindings. ([Sign-in](#web-ui-sign-in-one-oidc-provider-roles-in-helm-values-no-user-database), [Project scope](#project-admins-edit-their-projects-behaviour-the-operator-owns-bindings-and-shared-resources))
+- The web UI requires a signed-in user. A project admin never uses or changes a connection of another project, never changes a global one, and never changes agent routes; the Default project takes no project bindings. ([Sign-in](#web-ui-sign-in-one-oidc-provider-roles-in-helm-values-no-user-database), [Project connections](#project-admins-run-their-projects-repositories-and-connections-the-global-admin-owns-what-projects-share))
 - The MCP server only reads, and its credential opens no other endpoint. ([MCP server](#the-mcp-server-is-read-only-and-people-sign-in-to-it-as-themselves))
 - Clones of a project's other repositories are read-only and never reach the diff or a commit. ([Project review](#project-review-one-project-reviewer-per-project-with-read-only-clones-of-the-projects-other-repositories))
 - Only the API reads or writes PostgreSQL. ([Services](#only-the-api-owns-the-database-each-service-has-one-job))
@@ -215,12 +215,12 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** static keys in the first version; registering clients automatically at the identity provider; actions such as dispatch, cancel or approve; settings, secrets or chats in an answer; an authorization server of our own.
 **Revisit when:** someone names a caller that cannot sign in, or an identity provider in use cannot issue tokens for the endpoint.
 
-### Project admins edit their project's behaviour; the operator owns bindings and shared resources
-<!-- 2026-10-04; replaced 2026-10-10 -->
-**Rule:** A role binding is global or for one project, and `admin` may be bound to a project. A project binding decides what a user may do with the project and whose data the user sees: a user with only project bindings sees one project at a time and none of the cross-project pages. Agent Chat on a project needs `operator` there; a chat without a project needs global `operator`. A project admin edits the project's name, description, overrides, steering, secrets, MCP servers and project review, and the behaviour of its repositories; the API keeps every other field as stored, and readers and operators of the project don't see its settings. Only the operator (global `admin`) creates, deletes, enables or moves projects and repositories, and sets the epic tracker, connections, agent labels, brain, CI and the brain switches. The Default project takes no project bindings.
-**Why:** Teams own how the pipeline works on their repositories; the operator owns credentials, agents and what several projects share, such as a brain. Repository settings live on the project's own templates and connections stay with the operator, so a project admin can't reach another project's repositories. The Default project collects repositories that belong to no team. **Accepting:** a project admin can raise their project's timeouts and retries within the settings' ranges and so use more of the shared capacity; what project admins configure runs next to the agent's credentials.
-**Not:** project admins editing connections, agent labels, the brain or the epic tracker; custom roles; an "All projects" view across a user's projects.
-**Revisit when:** teams need to add their own repositories; then connections need a project.
+### Project admins run their project's repositories and connections; the global admin owns what projects share
+<!-- 2026-10-04; replaced 2026-10-10, 2026-12-25 -->
+**Rule:** A role binding is global or for one project, `admin` included; a user with only project bindings sees one project at a time and no cross-project page. A connection (repository, issue tracker, CI, brain) is global, or owned and used by one project. A project admin edits the project's behaviour, adds repositories, selects any global brain, and manages the project's own connections: on servers the Helm values allow, after a check that proves write access. A stored key works only for the target it was entered for. Only the global admin creates, enables or deletes projects, moves repositories, changes a connection's owner, and sets agent routes and the project's brain switches. The Default project takes no project bindings.
+**Why:** Teams bring their repositories without waiting for someone and without sharing keys. **Accepting:** projects separate teams that work together, not tenants: a new repository's code runs next to the agent's credentials without review, every project admin can read every global brain, and a refusal reveals that another project uses a repository.
+**Not:** approval of each repository or brain by the global admin; two brains per repository; custom roles; an "All projects" view across a user's projects.
+**Revisit when:** tenants that must not trust each other share a deployment.
 
 ### CSRF: a custom header on every UI request, whatever the method
 <!-- 2026-10-16 (spec 052) -->
@@ -609,9 +609,9 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** chat pod cost during long outages becomes measurable; then cap reconnection for chat pods.
 
 ### Consolidation scheduling: automatic start after N, without autonomous churn
-<!-- 2026-10-10 -->
-**Rule:** The two consolidation counters and thresholds (0 = off): `AutoBrainConsolidationAfterRuns`, `AutoRefactoringScanAfterClosedIssues`. All default to 0 — nothing starts automatically until an operator sets a threshold. Brain consolidation and refactoring detection can also be started by hand: from the Consolidation page (global operator), or a refactoring scan from its repository page, where an operator on the repository's project may start it.
-**Why:** People forget to run consolidation; the owner wants both to start automatically, but without self-feeding code churn. The refactoring scan never auto-dispatches issues (no `agent:next`), counts only issues it did not create, and is suppressed by backpressure when open proposals are at the limit.
+<!-- 2026-10-10; 2026-12-25 -->
+**Rule:** The two consolidation counters and thresholds (0 = off): `AutoBrainConsolidationAfterRuns`, `AutoRefactoringScanAfterClosedIssues`. All default to 0 — nothing starts automatically until an operator sets a threshold. Both can also be started by hand: from the Consolidation page (global operator), a refactoring scan also from its repository page (operator on the project), and the review of a brain that a project owns also from the project page (admin on the project). The review of a global brain belongs to no project: it runs with the global settings and the global Consolidation route, and only global users see it.
+**Why:** People forget to run consolidation; the owner wants both to start automatically, but without self-feeding code churn. The refactoring scan never auto-dispatches issues (no `agent:next`), counts only issues it did not create, and is suppressed by backpressure when open proposals are at the limit. A review can change every line of a brain, so one project's tools and steering never run in the review of a brain that others use.
 **Accepting:** The refactoring counter counts closed issues updated since the last scan (the tracker filters by update date, not close date).
 **Not:** A fixed timer; counting the scan's own issues; auto-dispatch from automatic scans.
 **Revisit when:** Automatic scans pile up unreviewed issues despite the backpressure.
@@ -669,12 +669,12 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** agents implement a linked issue's scope or reject issues because of a linked one.
 
 ### Brain: runs propose with evidence, a review admits by recurrence, every run gets the skills
-<!-- 2026-10-25 -->
-**Rule:** The brain is plain files in a git repository that several repositories can share. Each implementation run writes one inbox file: up to five candidate lessons and the evidence the pipeline recorded. Only brain consolidation, the review, changes the skill files that every run gets. A cause becomes a repository line when it recurs in two issues or a person raised it, and a shared line when it recurs in two repositories. No person approves a line; the pipeline validates every review before it pushes. The operator can make a brain read-only globally, per project or per template (a template can only switch it on): it is then never written, and runs get a read-only token where the provider allows it.
+<!-- 2026-10-25; 2026-12-25 -->
+**Rule:** The brain is plain files in a git repository that repositories can share. Each implementation run writes one inbox file: up to five lessons and the evidence. Only brain consolidation, the review, changes the skill files that every run gets. A cause becomes a repository line when it recurs in two issues or a person raised it, and a shared line when it recurs in two repositories. No person approves a line; the pipeline validates every review before it pushes. The global admin can make a brain read-only globally or for a project, a project admin for a repository: it is then not written from there, and runs get a read-only token where possible.
 **Why:** When runs appended freely, the store grew to 1 MB, 90% written by agents about themselves. Half of the runs never read it, and known failure causes recurred.
-**Accepting:** run pods hold a write token for the brain, so validation is the guard; repositories that share a brain share their evidence; GitLab and personal access tokens can't be narrowed, so give a read-only brain a token without write access.
+**Accepting:** run pods hold a write token for the brain, so validation is the guard; repositories that share a brain share their evidence; every project admin can select a global brain; GitLab and personal access tokens can't be narrowed, so give each brain its own token.
 **Not:** agents writing knowledge files; regenerating skill files; expiring skill lines by age; a database store; retrieval by a subagent.
-**Revisit when:** teams with different trust share a brain, a wrong shared line reaches runs, or recurrence stops dropping.
+**Revisit when:** some projects, but not all, should share a brain, a wrong shared line reaches runs, or recurrence stops dropping.
 
 ### Prompt architecture: layered composition with non-overridable structural guardrails
 <!-- 2026-07-25 -->
@@ -729,10 +729,10 @@ The rules a plausible change could break. Details are in the linked entries.
 1. Every setting is read by code. A setting nothing reads is removed, not wired up, and its MessagePack key is retired.
 2. Every setting has a field on a settings page and a row in `docs/configuration.md`, except four internal fields that are not settings. Tests enforce both.
 3. A value outside its range is refused when global settings, a project or an import is saved. A stored project override outside its range is skipped with a warning, so it affects only its own setting.
-4. The scopes stay as they are: global settings, project overrides, the pipeline job template (bindings, workflow switches, `BrainReadOnly`, housekeeping limit, and the repository's stack labels, routing rows, secrets, setup steps, steering and blacklist), the repository connection (credentials only) and the agent and quality catalogs. The record is not split, and system settings are not moved to Helm.
+4. The scopes stay as they are: global settings, project overrides, the pipeline job template (bindings, workflow switches, `BrainReadOnly`, housekeeping limit, and the repository's stack labels, routing rows, secrets, setup steps, steering and blacklist), the connections (credentials, and the project that owns them) and the agent and quality catalogs. The record is not split, and system settings are not moved to Helm.
 
 A setting's limits are standard `[Range]` attributes, the one source for the API check, the resolver and the settings pages' input limits.
-**Why:** A 2026-09-27 review found settings that did nothing, working settings without a field, limits that differed between pages, and one bad project override discarding all of the project's overrides. Code review settings now live on one Code Review page. A repository connection belongs to no project and can be shared, so repository settings live on the template, which belongs to one project (2026-10-10).
+**Why:** A 2026-09-27 review found settings that did nothing, working settings without a field, limits that differed between pages, and one bad project override discarding all of the project's overrides. Code review settings now live on one Code Review page. A repository connection can be global and shared, so repository settings live on the template, which belongs to one project.
 **Not:** a settings registry that generates the pages and the docs table (a large UI rewrite that loses the hand-tuned layouts); system settings in Helm (more restarts, no problem solved); project-level agent routing (its trigger is in [Agents are routed per task type](#agents-are-routed-per-task-type-stack-labels-pick-quality-gates-and-reviewers)).
 **Revisit when:** the guard tests or the hand-written pages become the main cost of adding a setting; then generate the pages from the attributes.
 
@@ -751,8 +751,8 @@ A setting's limits are standard `[Range]` attributes, the one source for the API
 **Revisit when:** another nested object becomes overridable; a guard test forces it through the same merge.
 
 ### 1:1:1 template binding: one repo, one tracker per enabled template — intentional constraint
-<!-- 2026-09-30 -->
-**Rule:** Each enabled template is bound to exactly one repository and one issue tracker, and no two enabled templates share either. Disabled templates are exempt. Saving a template enforces this.
+<!-- 2026-09-30; 2026-12-25 -->
+**Rule:** Each enabled template is bound to exactly one repository and one issue tracker, and no two enabled templates share either. Disabled templates are exempt. Saving a template enforces this across all projects, and so does a project admin's change of a connection. A global admin's change is not refused; the Pipelines page lists the conflict.
 **Why:** Issue, template and PR stay one-to-one, so no agent has to decide what to implement where; that is out of scope. Multi-repo work goes through project epics, which dispatch to single-repo templates.
 **Not:** multi-repo templates; shared trackers with multiplexing; no enforcement (duplicate dispatch).
 **Revisit when:** project epics can't serve a multi-repo case; then add a new multi-repo concept instead of relaxing this rule.
@@ -883,9 +883,10 @@ The owner has no preference in these areas. Follow best practice and the surroun
 
 Decisions that no longer hold. Don't bring one back without asking the owner.
 
-- Target user: single operator/power-user — no RBAC for now (2026-07-04, retired 2026-10-05): superseded by [Web UI sign-in](#web-ui-sign-in-one-oidc-provider-roles-in-helm-values-no-user-database) and [Project admins](#project-admins-edit-their-projects-behaviour-the-operator-owns-bindings-and-shared-resources).
+- Target user: single operator/power-user — no RBAC for now (2026-07-04, retired 2026-10-05): superseded by [Web UI sign-in](#web-ui-sign-in-one-oidc-provider-roles-in-helm-values-no-user-database) and [Project admins](#project-admins-run-their-projects-repositories-and-connections-the-global-admin-owns-what-projects-share).
 - Refactoring auto-dispatch with dependency chains: acceptable for simple tasks only (2026-07-25, retired 2026-10-10): superseded by [Refactoring scan issues are independent](#refactoring-scan-issues-are-independent-ordered-work-goes-through-epics).
-- admin is global-only; project bindings scope actions and visibility (2026-10-04, retired 2026-10-10): superseded by [Project admins edit their project's behaviour](#project-admins-edit-their-projects-behaviour-the-operator-owns-bindings-and-shared-resources).
+- admin is global-only; project bindings scope actions and visibility (2026-10-04, retired 2026-10-10): superseded by [Project admins](#project-admins-run-their-projects-repositories-and-connections-the-global-admin-owns-what-projects-share).
+- Connections, stack labels, the brain and the epic tracker are the operator's alone; a project admin edits only behaviour (2026-10-10, retired 2026-12-25): superseded by [Project admins](#project-admins-run-their-projects-repositories-and-connections-the-global-admin-owns-what-projects-share).
 - Agent label routing: layered resolution from provider to global default (2026-07-04, retired 2026-10-21) and Agent profile names its job template; the closest fit picks the profile (2026-10-10, retired 2026-10-21): superseded by [Agents are routed per task type](#agents-are-routed-per-task-type-stack-labels-pick-quality-gates-and-reviewers).
 - The route is pinned when work is created and a route that does not resolve refuses the work (spec 053 D7, 2026-10-21, retired 2026-11-07): superseded by dispatch-time routing in [Agents are routed per task type](#agents-are-routed-per-task-type-stack-labels-pick-quality-gates-and-reviewers).
 - An agent profile can be disabled (2026-10-21, retired 2026-11-07), and Claude Code's auth mode `auto` (retired 2026-11-07): superseded by [A paused credential holds work](#a-paused-credential-holds-work-unless-its-route-row-names-a-fallback) and [Prefer the Claude subscription](#prefer-the-claude-subscription-over-the-api-key).

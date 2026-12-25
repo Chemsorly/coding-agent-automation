@@ -360,7 +360,7 @@ public class BasepathNavigationTests : BunitContext
         var cut = Render<FirstRunBanner>();
 
         // Pre-condition: banner must be visible for the href assertion to be meaningful
-        cut.Markup.Should().Contain("No job templates configured",
+        cut.Markup.Should().Contain("No repository is set up",
             "pre-condition: banner must be visible");
 
         AssertNoAbsoluteInternalHrefs(cut.Markup, nameof(FirstRunBanner));

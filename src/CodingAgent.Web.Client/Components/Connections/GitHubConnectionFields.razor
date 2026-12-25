@@ -1,0 +1,82 @@
+@using CodingAgent.Pipeline
+@inherits ConnectionFieldsBase
+
+@* The fields of a GitHub App connection. The settings forms and the project's forms show the same ones. *@
+<div class="form-group">
+    <label for="@Id(ProviderSettingKeys.ApiUrl)">API URL</label>
+    <input id="@Id(ProviderSettingKeys.ApiUrl)" type="text" value="@Value(ProviderSettingKeys.ApiUrl)" @oninput="e => SetAsync(ProviderSettingKeys.ApiUrl, e.Value)" placeholder="@ProviderSettingKeys.DefaultApiUrl" />
+</div>
+<div class="form-group">
+    <label for="@Id(ProviderSettingKeys.ClientId)"><span class="required">Client ID</span></label>
+    <input id="@Id(ProviderSettingKeys.ClientId)" type="text" value="@Value(ProviderSettingKeys.ClientId)" @oninput="e => SetAsync(ProviderSettingKeys.ClientId, e.Value)" placeholder="Iv1.abc123..." />
+</div>
+<div class="form-group">
+    <label for="@Id(ProviderSettingKeys.InstallationId)"><span class="required">Installation ID</span></label>
+    <input id="@Id(ProviderSettingKeys.InstallationId)" type="text" value="@Value(ProviderSettingKeys.InstallationId)" @oninput="e => SetAsync(ProviderSettingKeys.InstallationId, e.Value)" placeholder="78901234" />
+</div>
+<div class="form-group">
+    <label for="@Id(ProviderSettingKeys.PrivateKeyBase64)">
+        <span class="required">Private Key (.pem file)</span>
+        @if (Value(ProviderSettingKeys.PrivateKeyBase64).Length > 0)
+        {
+            <span class="key-status"><Icon Name="check-circle" Size="14" /> Key loaded</span>
+        }
+    </label>
+    <InputFile id="@Id(ProviderSettingKeys.PrivateKeyBase64)" OnChange="OnKeyFileSelected" accept=".pem" />
+</div>
+@if (Repositories.Count > 0)
+{
+    <div class="form-group">
+        <label for="@Id(ProviderSettingKeys.Repo)"><span class="required">Repository</span></label>
+        <div class="input-with-action">
+            <select id="@Id(ProviderSettingKeys.Repo)" value="@SelectedRepository" @onchange="e => SelectedRepositoryChanged.InvokeAsync(e.Value?.ToString())">
+                <option value="">-- Select Repository --</option>
+                @foreach (var fullName in Repositories.Select(r => r.FullName))
+                {
+                    <option value="@fullName">@fullName</option>
+                }
+            </select>
+            @FetchButton
+        </div>
+    </div>
+}
+else
+{
+    <div class="form-group">
+        <label for="@Id(ProviderSettingKeys.Owner)"><span class="required">Owner</span></label>
+        <input id="@Id(ProviderSettingKeys.Owner)" type="text" value="@Value(ProviderSettingKeys.Owner)" @oninput="e => SetAsync(ProviderSettingKeys.Owner, e.Value)" placeholder="owner" />
+    </div>
+    <div class="form-group">
+        <label for="@Id(ProviderSettingKeys.Repo)"><span class="required">Repository</span></label>
+        <div class="input-with-action">
+            <input id="@Id(ProviderSettingKeys.Repo)" type="text" value="@Value(ProviderSettingKeys.Repo)" @oninput="e => SetAsync(ProviderSettingKeys.Repo, e.Value)" placeholder="repo" />
+            @FetchButton
+        </div>
+    </div>
+}
+@if (ShowBaseBranch)
+{
+    <div class="form-group">
+        <label for="@Id(ProviderSettingKeys.BaseBranch)">Base Branch</label>
+        <input id="@Id(ProviderSettingKeys.BaseBranch)" type="text" value="@Value(ProviderSettingKeys.BaseBranch)" @oninput="e => SetAsync(ProviderSettingKeys.BaseBranch, e.Value)" placeholder="@ProviderSettingKeys.DefaultBaseBranch" />
+    </div>
+}
+
+@code {
+    private const int MaxKeyFileSize = 32 * 1024;
+
+    // Beside the repository, which it fills in.
+    private RenderFragment FetchButton =>
+        @<button type="button" class="btn-edit" @onclick="OnFetchRepositories" disabled="@LoadingRepositories">
+            @(LoadingRepositories ? "Loading..." : "Fetch Repos")
+        </button>;
+
+    private async Task OnKeyFileSelected(InputFileChangeEventArgs e)
+    {
+        if (e.File is not { } file) return;
+        using var stream = file.OpenReadStream(MaxKeyFileSize);
+        using var reader = new StreamReader(stream);
+        var pem = await reader.ReadToEndAsync();
+        await SetAsync(ProviderSettingKeys.PrivateKeyBase64, Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(pem)));
+    }
+}

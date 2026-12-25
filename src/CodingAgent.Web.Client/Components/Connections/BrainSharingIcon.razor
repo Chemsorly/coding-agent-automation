@@ -1,0 +1,10 @@
+@* Who shares what a brain holds, behind the question mark next to the label of the brain choice. *@
+<span class="form-hint-icon" aria-hidden="true" title="@Text" data-testid="brain-sharing-hint">?</span>
+
+@code {
+    /// <summary>Whether the deployment uses projects; without them the text says nothing about them.</summary>
+    [Parameter] public bool ProjectsInUse { get; set; }
+
+    private string Text => (ProjectsInUse ? "Any project can use a global brain, only its own project a project brain. " : "")
+        + "Every repository that uses a brain can read its inbox files and skills. Repositories that must not share this must use separate brains.";
+}

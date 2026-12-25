@@ -23,10 +23,12 @@ internal static class ProjectAdminEdits
 
     /// <summary>
     /// The template to store: <paramref name="stored"/> with the Behaviour card's fields from the edit. Every other
-    /// field (connections, the Binding card, triage and any field added later) keeps its stored value.
+    /// field (connections, the Binding card and any field added later) keeps its stored value. Triage starts work on its
+    /// own, so it is only theirs when the project owns the repository and tracker connection (spec 062 3.3).
     /// </summary>
-    public static PipelineJobTemplate Apply(PipelineJobTemplate stored, PipelineJobTemplate edit) => stored with
+    public static PipelineJobTemplate Apply(PipelineJobTemplate stored, PipelineJobTemplate edit, bool ownsConnections) => stored with
     {
+        TriageEnabled = ownsConnections ? edit.TriageEnabled : stored.TriageEnabled,
         Name = edit.Name,
         ImplementationEnabled = edit.ImplementationEnabled,
         ReviewEnabled = edit.ReviewEnabled,

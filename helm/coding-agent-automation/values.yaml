@@ -244,7 +244,8 @@ auth:
     defaultRole: ""
     # Roles: readonly < operator < admin. A binding names a group or a user; with "projectId" (the
     # project's ID, shown on Settings → Projects → project → Overview) it applies to that project
-    # only. admin on a project edits that project and its repositories' behaviour; global admin
+    # only. admin on a project edits that project, adds repositories to it and manages the connections
+    # it owns; what those repositories contain runs in agent pods (docs/authentication.md). Global admin
     # keeps everything else. The Default project (00000000-0000-0000-0000-000000000000) takes no
     # project bindings.
     bindings: []
@@ -495,6 +496,19 @@ notifications:
   #                                  # events only: [credential.paused, credential.resumed]
   # Events: run.failed, run.needs_refinement, run.pr_ready, plan.ready, triage.needs_you, credential.paused,
   # credential.resumed.
+
+# ── Connections (Spec 062) ───────────────────────────────────────────────────
+
+connections:
+  # Servers that project admins may connect to besides api.github.com and gitlab.com, for example your own GitLab or
+  # GitHub Enterprise. Each entry is a host, or host:port when the port is not 443; the address is always https.
+  # The API sends requests, with the credentials the project admin enters, to these servers and to where they redirect,
+  # so list only servers you trust. Global admins are not limited by this list.
+  allowedServers: []
+  # Example:
+  # allowedServers:
+  #   - gitlab.example.com
+  #   - github.example.com:8443
 
 # ── Pipeline API ─────────────────────────────────────────────────────────────
 

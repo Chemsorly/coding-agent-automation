@@ -2,7 +2,7 @@
 
 <section class="settings-section">
     <h2>External CI</h2>
-    <p class="section-description">How implementation runs wait for external CI. CI runs automatically when a Pipeline Provider is configured on the pipeline job template.</p>
+    <p class="section-description">How implementation runs wait for external CI. CI runs automatically when a CI connection is chosen on the pipeline.</p>
     <SettingsLoadGuard Load="LoadAsync">
     <div class="provider-form">
         <div class="form-group" data-setting="@nameof(PipelineConfiguration.ExternalCiTimeout)">

@@ -11,7 +11,8 @@ namespace CodingAgent.Api.Triage;
 /// What a tracker triage's issue gets when people act on the triage in the app: the feedback comment and
 /// <c>agent:triage</c> for a re-run, a summary comment and <c>agent:done</c> after issues were created, a short
 /// comment and <c>agent:wont-do</c> when it is dismissed. Values people or agents wrote are masked with the
-/// project's secrets (<see cref="TriageSecrets"/>), then sanitized.
+/// project's secrets (<see cref="TriageSecrets"/>), then sanitized. Nothing is written once the tracker left the
+/// triage's project (spec 062): it may be another team's by now.
 /// </summary>
 public class TriageTrackerOperations
 {
@@ -36,6 +37,9 @@ public class TriageTrackerOperations
     /// <summary>Asks the loop for another attempt: the feedback goes on the issue, then <c>agent:triage</c>.</summary>
     public virtual async Task RequestRerunAsync(TriageRecord triage, TriageFeedback feedback, CancellationToken ct)
     {
+        if (!await IsTrackerInProjectAsync(triage, ct))
+            throw new TriageRequestException(StatusCodes.Status409Conflict, "This tracker is no longer in this project.");
+
         var secrets = await TriageSecrets.LoadAsync(_config, _profiles, triage.ProjectId, ct);
         string V(string value) => Clean(value, secrets);
 
@@ -61,6 +65,9 @@ public class TriageTrackerOperations
     /// <summary>Lists the created issues on the triaged issue and ends its triage with <c>agent:done</c>.</summary>
     public virtual async Task ReportCreatedAsync(TriageRecord triage, IReadOnlyList<TriageCreatedIssue> created, CancellationToken ct)
     {
+        if (!await MayWriteAsync(triage, ct))
+            return;
+
         var sb = new StringBuilder();
         sb.AppendLine(TriageConstants.SummaryMarker);
         sb.AppendLine("**Issues created from this triage:**");
@@ -75,10 +82,32 @@ public class TriageTrackerOperations
     /// <summary>Notes on the triaged issue that the triage was dismissed, and sets <c>agent:wont-do</c>.</summary>
     public virtual async Task ReportDismissedAsync(TriageRecord triage, CancellationToken ct)
     {
+        if (!await MayWriteAsync(triage, ct))
+            return;
+
         var secrets = await TriageSecrets.LoadAsync(_config, _profiles, triage.ProjectId, ct);
         var reason = string.IsNullOrWhiteSpace(triage.DismissReason) ? "" : $": {Clean(triage.DismissReason, secrets)}";
         await PostCommentAsync(triage, $"The triage was dismissed in Coding Agent{reason}", critical: false, ct);
         await SwapAsync(triage, AgentLabels.WontDo, ct);
+    }
+
+    /// <summary>Whether a template or the epic tracker of the triage's project still names the tracker of the triage.</summary>
+    private async Task<bool> IsTrackerInProjectAsync(TriageRecord triage, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(triage.ProjectId) || await _config.GetProjectByIdAsync(triage.ProjectId, ct) is not { } project)
+            return false;
+        bool IsTracker(string? id) => string.Equals(id, triage.IssueProviderConfigId, StringComparison.OrdinalIgnoreCase);
+        return IsTracker(project.EpicIssueProviderId)
+            || (await _config.LoadTemplatesForProjectAsync(triage.ProjectId, ct)).Any(t => IsTracker(t.IssueProviderId));
+    }
+
+    private async Task<bool> MayWriteAsync(TriageRecord triage, CancellationToken ct)
+    {
+        if (await IsTrackerInProjectAsync(triage, ct))
+            return true;
+        _logger.Warning("The tracker of triage {TriageId} is no longer in project {ProjectId}; no comment and no label",
+            triage.Id, triage.ProjectId);
+        return false;
     }
 
     private async Task PostCommentAsync(TriageRecord triage, string body, bool critical, CancellationToken ct)

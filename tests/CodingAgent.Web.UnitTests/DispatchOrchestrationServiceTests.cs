@@ -2622,6 +2622,19 @@ public class DispatchOrchestrationService_DistributeAndFinalizeTests
             Times.Once);
     }
 
+    /// <summary>Spec 062 DD3: the tracker may be another team's by now; its loop would start a run on agent:next.</summary>
+    [Fact]
+    public async Task DistributeAndFinalizeAsync_WhenTheJobIsRefused_ChangesNoLabel()
+    {
+        _mockWorkDistributor.Setup(w => w.DistributeAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DistributionResult(false, null, "no longer in this project", Refused: true));
+
+        var outcome = await _service.DistributeAndFinalizeAsync(TestRequest, CancellationToken.None);
+
+        outcome.Should().Be(new DispatchOutcome(false, false, "no longer in this project") { Refused = true });
+        _mockLabelService.VerifyNoOtherCalls();
+    }
+
     // TODO: Add a test that pre-registers a PipelineRun in OrchestratorRunService and asserts it is
     // removed after DistributeAndFinalizeAsync failure. Currently this test only verifies the label
     // swap to agent:next but does not exercise the dangling run-removal branch of RevertFailedDistributionAsync.

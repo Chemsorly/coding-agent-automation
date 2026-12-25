@@ -45,7 +45,7 @@ public sealed class ProviderFailureHandlerTests
     }
 
     private ProviderFailureHandler Handler(Serilog.ILogger? logger = null) =>
-        new(_db, _transitions, _pauses, _lifecycle.Object, new WorkItemStore(_db, Mock.Of<IOrchestratorRunService>()),
+        new(_db, _transitions, _pauses, _lifecycle.Object, new WorkItemStore(_db, Mock.Of<IOrchestratorRunService>(), Connections.JobConnectionCheckTests.AllowsAll(), Connections.JobConnectionCheckTests.FreeLock()),
             _profiles.Object, _time, logger ?? Serilog.Core.Logger.None);
 
     private WorkItemStatusTransitionService StatusService(IProviderFailureHandler? handler) =>
@@ -175,7 +175,7 @@ public sealed class ProviderFailureHandlerTests
             .ThrowsAsync(new TimeoutException("advisory lock timed out"));
         var failingPauses = new CredentialPauseStore(_db, lockFails.Object, _time, Serilog.Core.Logger.None);
         var handler = new ProviderFailureHandler(_db, _transitions, failingPauses, _lifecycle.Object,
-            new WorkItemStore(_db, Mock.Of<IOrchestratorRunService>()), _profiles.Object, _time, Serilog.Core.Logger.None);
+            new WorkItemStore(_db, Mock.Of<IOrchestratorRunService>(), Connections.JobConnectionCheckTests.AllowsAll(), Connections.JobConnectionCheckTests.FreeLock()), _profiles.Object, _time, Serilog.Core.Logger.None);
 
         var handled = await handler.HandleAsync(item.Id, Job, Quota(), CancellationToken.None);
 
@@ -544,7 +544,7 @@ public sealed class ProviderFailureHandlerTests
         var failingPauses = new CredentialPauseStore(_db, lockFails.Object, _time, Serilog.Core.Logger.None);
         var events = new List<LogEvent>();
         var handler = new ProviderFailureHandler(_db, _transitions, failingPauses, _lifecycle.Object,
-            new WorkItemStore(_db, Mock.Of<IOrchestratorRunService>()), _profiles.Object, _time,
+            new WorkItemStore(_db, Mock.Of<IOrchestratorRunService>(), Connections.JobConnectionCheckTests.AllowsAll(), Connections.JobConnectionCheckTests.FreeLock()), _profiles.Object, _time,
             AgentRoutingTestSupport.Logger(events));
         var item = await SeedRunningAsync();
 

@@ -6,7 +6,7 @@ namespace CodingAgent.Web.E2ETests.PageObjects;
 /// <summary>
 /// Page object for the project detail page at <c>/projects/{id}</c>.
 /// Wraps the Overview tab fields exposed by <c>ProjectDetailSection.razor</c> and the
-/// template list rendered in the Templates tab.
+/// Pipelines and Settings tabs.
 /// </summary>
 public sealed class ProjectDetailPage
 {
@@ -48,15 +48,15 @@ public sealed class ProjectDetailPage
     // ── Tab navigation ───────────────────────────────────────────────────
 
     /// <summary>
-    /// Clicks the tab button with the given text. For <c>"Templates"</c>, also waits for
-    /// <c>.template-add-row</c> to confirm the tab content has loaded.
+    /// Clicks the tab button with the given text. For <c>"Pipelines"</c>, also waits for its
+    /// "Add pipeline" link to confirm the tab content has loaded.
     /// </summary>
     public async Task SelectTabAsync(string tabText)
     {
         await _page.ClickAsync($".tab-btn:text-is('{tabText}')");
-        if (tabText == "Templates")
+        if (tabText == "Pipelines")
         {
-            await _page.WaitForSelectorAsync(".template-add-row", new() { Timeout = 10_000 });
+            await _page.WaitForSelectorAsync("[data-testid='add-pipeline']", new() { Timeout = 10_000 });
         }
     }
 
@@ -107,20 +107,14 @@ public sealed class ProjectDetailPage
         await _page.WaitForSelectorAsync(".inline-status-success:has-text('Project overview saved.')", new() { Timeout = 10_000 });
     }
 
-    // ── Templates tab ────────────────────────────────────────────────────
+    // ── Pipelines tab ─────────────────────────────────────────────────
 
     /// <summary>
-    /// Returns the display names of all templates in the list, in DOM order.
-    /// Returns an empty list when the project has no templates (the <c>.template-list</c>
-    /// element is not rendered).
+    /// Returns the names of all pipelines of the project, in DOM order.
     /// </summary>
     public async Task<IReadOnlyList<string>> GetTemplateNamesAsync()
     {
-        var list = _page.Locator(".template-list");
-        if (await list.CountAsync() == 0)
-            return [];
-
-        var names = list.Locator(".template-name");
+        var names = _page.Locator("[data-testid='pipeline-card'] .template-name");
         var count = await names.CountAsync();
         var result = new List<string>(count);
         for (var i = 0; i < count; i++)
@@ -133,12 +127,42 @@ public sealed class ProjectDetailPage
 
     /// <summary>
     /// Moves the template named <paramref name="templateName"/> to the project identified by
-    /// <paramref name="targetProjectId"/> using the move select in the template row.
+    /// <paramref name="targetProjectId"/> using the move select in the pipeline's card.
     /// </summary>
     public async Task MoveTemplateAsync(string templateName, string targetProjectId) =>
         await _page.SelectOptionAsync(
-            $".template-row:has(.template-name:text-is('{templateName}')) select.template-move-select",
+            $".pipeline-card:has(.template-name:text-is('{templateName}')) select.template-move-select",
             targetProjectId);
+
+    /// <summary>Clicks Remove on the pipeline; the question it opens is <see cref="RemoveConfirm"/>.</summary>
+    public Task ClickRemovePipelineAsync(string name) =>
+        _page.ClickAsync($".pipeline-card:has(.template-name:text-is('{name}')) [data-testid='remove-pipeline']");
+
+    public ILocator RemoveConfirm => _page.Locator("[data-testid='remove-pipeline-confirm']");
+
+    /// <summary>The row of a connection on the Pipelines tab.</summary>
+    public ILocator ConnectionRow(string name) =>
+        _page.Locator($"[data-testid='connection-row']:has(strong:text-is('{name}'))");
+
+    /// <summary>Opens the form for a new connection; <paramref name="usedAs"/> is "Repository", "Brain", "Issue tracker" or "CI".</summary>
+    public async Task<ILocator> AddConnectionAsync(string usedAs, string name)
+    {
+        await _page.ClickAsync("button.btn-add:has-text('Add a brain')");
+        var form = _page.Locator("[data-testid='connection-form']");
+        await form.Locator("[data-testid='connection-purpose']").SelectOptionAsync(new SelectOptionValue { Label = usedAs });
+        await form.Locator("[data-testid='connection-name']").FillAsync(name);
+        return form;
+    }
+
+    // ── Settings tab ─────────────────────────────────────────────────────
+
+    /// <summary>Overrides a setting through "Add override" and returns its row.</summary>
+    public async Task<ILocator> AddOverrideAsync(string setting)
+    {
+        await _page.ClickAsync("[data-testid='add-override']");
+        await _page.ClickAsync($"[data-add-setting='{setting}']");
+        return _page.Locator($"[data-setting='{setting}']");
+    }
 
     // ── Notifications tab ────────────────────────────────────────────────
 

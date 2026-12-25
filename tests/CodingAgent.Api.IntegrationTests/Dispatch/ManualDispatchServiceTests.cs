@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using CodingAgent.Api.Browse;
 using CodingAgent.Api.Dispatch;
 using CodingAgent.Api.IntegrationTests.AgentRouting;
+using CodingAgent.Infrastructure.Locking;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
@@ -50,6 +51,9 @@ public class ManualDispatchServiceTests
     public ManualDispatchServiceTests()
     {
         _projects.Setup(p => p.LoadProjectsAsync(It.IsAny<CancellationToken>())).ReturnsAsync([Project]);
+        _projects.Setup(p => p.LoadAllTemplatesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([Template]);
+        _configs.Setup(c => c.LoadProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>())).ReturnsAsync([Repository]);
+        _configs.Setup(c => c.LoadProviderConfigsAsync(ProviderKind.Pipeline, It.IsAny<CancellationToken>())).ReturnsAsync([]);
         _configs.Setup(c => c.GetProviderConfigByIdAsync("ip-1", ProviderKind.Issue, It.IsAny<CancellationToken>())).ReturnsAsync(IssueTracker);
         _configs.Setup(c => c.GetProviderConfigByIdAsync("epic-ip", ProviderKind.Issue, It.IsAny<CancellationToken>())).ReturnsAsync(EpicTracker);
         _configs.Setup(c => c.GetProviderConfigByIdAsync("rp-1", ProviderKind.Repository, It.IsAny<CancellationToken>())).ReturnsAsync(Repository);
@@ -77,7 +81,8 @@ public class ManualDispatchServiceTests
     }
 
     private ManualDispatchService Service(IDependencyChecker? dependencyChecker = null) => new(_projects.Object, _configs.Object, _factory.Object,
-        dependencyChecker ?? _dependencies.Object, _orchestration.Object, AgentRoutingTestSupport.Router(_routingDb));
+        dependencyChecker ?? _dependencies.Object, _orchestration.Object, AgentRoutingTestSupport.Router(_routingDb),
+        new JobConnectionCheck(_projects.Object, _configs.Object, new ConnectionLog(Serilog.Core.Logger.None)));
 
     private static BrowseTemplate Target(PipelineProject? project = null) => new(Template, project ?? Project);
 
@@ -502,6 +507,20 @@ public class ManualDispatchServiceTests
         var act = () => Service().RedispatchRunAsync(FailedRun(), CancellationToken.None);
 
         (await act.Should().ThrowAsync<DispatchRefusedException>()).WithMessage("Issue #42 already has queued or running work.");
+    }
+
+    /// <summary>Spec 062: only a refusal shows its text; other failures can carry database details.</summary>
+    [Theory]
+    [InlineData(true, "no longer in this project")]
+    [InlineData(false, "Could not dispatch — distribution failed.")]
+    public async Task ARefusalAtTheDistribution_ShowsItsText_AnotherFailureTheFixedOne(bool refused, string shown)
+    {
+        _orchestration.Setup(o => o.DistributeAndFinalizeAsync(_prepared, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DispatchOutcome(false, false, "no longer in this project") { Refused = refused });
+
+        var act = () => Service().RedispatchRunAsync(FailedRun(), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<DispatchRefusedException>()).WithMessage(shown);
     }
 
     [Fact]

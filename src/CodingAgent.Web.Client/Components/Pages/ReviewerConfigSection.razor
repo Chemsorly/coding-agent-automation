@@ -84,7 +84,7 @@
             }
 
             <div class="form-group">
-                <label>Display Name *</label>
+                <label><span class="required">Display Name</span></label>
                 <input type="text" @bind="_form.DisplayName" placeholder="e.g. DotNet Reviewers" />
             </div>
             <div class="form-group">
@@ -97,17 +97,17 @@
             </div>
 
             <div class="form-group">
-                <label>Agents *</label>
+                <label><span class="required">Agents</span></label>
                 @for (var i = 0; i < _form.Agents.Count; i++)
                 {
                     var index = i;
                     <div class="reviewer-agent-card">
                         <div class="form-group">
-                            <label>Agent Name *</label>
+                            <label><span class="required">Agent Name</span></label>
                             <input type="text" @bind="_form.Agents[index].Name" placeholder="e.g. Correctness" />
                         </div>
                         <div class="form-group">
-                            <label>Agent Prompt *</label>
+                            <label><span class="required">Agent Prompt</span></label>
                             <textarea @bind="_form.Agents[index].Prompt" rows="3" placeholder="Review the changes for..."></textarea>
                         </div>
                         <button class="btn-delete" style="margin-top: 4px;" @onclick="() => RemoveAgent(index)">Remove</button>

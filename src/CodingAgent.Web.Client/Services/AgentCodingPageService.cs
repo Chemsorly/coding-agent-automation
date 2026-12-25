@@ -50,8 +50,6 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     public IReadOnlyList<PipelineProject> Projects { get; private set; } = [];
     public List<ProviderConfig> IssueProviders { get; private set; } = [];
     public List<ProviderConfig> RepoProviders { get; private set; } = [];
-    public List<ProviderConfig> PipelineProviders { get; private set; } = [];
-    public List<ProviderConfig> BrainProviders { get; private set; } = [];
     public IReadOnlyList<QualityGateConfiguration> QualityGateConfigs { get; private set; } = [];
     public IReadOnlyList<ReviewerConfiguration> ReviewerConfigs { get; private set; } = [];
     /// <summary>Spec 053 req 3.4: per template Id, the route each task type resolves to.</summary>
@@ -102,8 +100,6 @@ public class AgentCodingPageService : DrawerStateAccessorBase
             // (a template without a project is global, so only a global reader gets it) and masks secrets.
             var page = await _uiConfig.GetPipelinesPageAsync(CancellationToken.None);
             IssueProviders = page.IssueProviders.ToList();
-            PipelineProviders = page.PipelineProviders.ToList();
-            BrainProviders = page.RepoProviders.Where(p => p.RepositoryRole == RepositoryRole.Brain).ToList();
             RepoProviders = page.RepoProviders.Where(p => p.RepositoryRole != RepositoryRole.Brain).ToList();
             MaxRetries = page.MaxRetries;
             Projects = page.Projects;
@@ -159,93 +155,6 @@ public class AgentCodingPageService : DrawerStateAccessorBase
         catch (Exception ex) { return (false, $"Failed to save: {ex.Message}"); }
         Templates[idx] = updated;
         return (true, null);
-    }
-
-    public (bool Valid, string? FormError) ValidateAddTemplate(TemplateTableSection.TemplateFormModel form)
-    {
-        if (string.IsNullOrWhiteSpace(form.Name)) return (false, "Name is required.");
-        if (string.IsNullOrEmpty(form.IssueProviderId)) return (false, "Issue Provider is required.");
-        if (string.IsNullOrEmpty(form.RepoProviderId)) return (false, "Repo Provider is required.");
-
-        // A new template is enabled, so it must meet the binding rules the API enforces on save.
-        var candidate = new PipelineJobTemplate
-        {
-            Id = string.Empty,
-            Name = form.Name.Trim(),
-            IssueProviderId = form.IssueProviderId,
-            RepoProviderId = form.RepoProviderId,
-            Enabled = true
-        };
-        var projectId = string.IsNullOrEmpty(form.ProjectId) ? WellKnownIds.DefaultProjectId : form.ProjectId;
-        var conflict = TemplateBindingRules.Validate(candidate, projectId, Templates, Projects);
-        return conflict is null ? (true, null) : (false, conflict);
-    }
-
-    public async Task<(bool Success, string? Error, string? SuccessMessage)> AddTemplateAsync(TemplateTableSection.TemplateFormModel form)
-    {
-        if (await DeniedAsync(AccessRole.Admin) is { } denied) return (false, denied, null);
-        var newTemplate = WithRepositorySettings(new PipelineJobTemplate
-        {
-            Id = Guid.NewGuid().ToString(),
-            Name = form.Name.Trim(),
-            IssueProviderId = form.IssueProviderId,
-            RepoProviderId = form.RepoProviderId,
-            BrainProviderId = string.IsNullOrEmpty(form.BrainProviderId) ? null : form.BrainProviderId,
-            PipelineProviderId = string.IsNullOrEmpty(form.PipelineProviderId) ? null : form.PipelineProviderId,
-            BrainReadOnly = form.BrainReadOnly,
-            ImplementationEnabled = form.ImplementationEnabled,
-            ReviewEnabled = form.ReviewEnabled,
-            DecompositionEnabled = form.DecompositionEnabled,
-            TriageEnabled = form.TriageEnabled,
-            HousekeepingEnabled = form.HousekeepingEnabled,
-            HousekeepingConcurrencyLimit = form.HousekeepingConcurrencyLimit,
-            HousekeepingBranchCleanupEnabled = form.HousekeepingBranchCleanupEnabled,
-            Enabled = true
-        }, form);
-        var targetProjectId = string.IsNullOrEmpty(form.ProjectId) ? WellKnownIds.DefaultProjectId : form.ProjectId;
-        try { await _settings.SaveTemplateAsync(targetProjectId, newTemplate, CancellationToken.None); }
-        catch (Exception ex) { return (false, $"Failed to save: {ex.Message}", null); }
-        Templates.Add(newTemplate);
-        await LoadProjectsAsync();
-        return (true, null, $"Template \"{newTemplate.Name}\" added.");
-    }
-
-    /// <summary>Applies the five repository-settings fields from <paramref name="form"/> to <paramref name="template"/>.</summary>
-    private static PipelineJobTemplate WithRepositorySettings(PipelineJobTemplate template, TemplateTableSection.TemplateFormModel form) => template with
-    {
-        RequiredLabels = form.RequiredLabels is { Count: > 0 } ? form.RequiredLabels : null,
-        Secrets = form.Secrets is { Count: > 0 } ? new Dictionary<string, string>(form.Secrets) : null,
-        SetupSteps = form.SetupSteps is { Count: > 0 } ? form.SetupSteps : null,
-        SteeringContent = !string.IsNullOrEmpty(form.SteeringContent) ? form.SteeringContent : null,
-        BlacklistedPaths = form.BlacklistedPaths is { Count: > 0 } ? form.BlacklistedPaths : null,
-    };
-
-    public async Task<(bool Success, string? Error, string? SuccessMessage)> RemoveTemplateAsync(PipelineJobTemplate template)
-    {
-        if (await DeniedAsync(AccessRole.Admin) is { } denied) return (false, denied, null);
-        var projectId = GetParentProject(template.Id)?.Id ?? WellKnownIds.DefaultProjectId;
-        try { await _settings.DeleteTemplateAsync(projectId, template.Id, CancellationToken.None); }
-        catch (Exception ex) { return (false, $"Failed to delete: {ex.Message}", null); }
-        Templates.RemoveAll(t => t.Id == template.Id);
-        await LoadProjectsAsync();
-        return (true, null, $"Template \"{template.Name}\" removed.");
-    }
-
-    public async Task<(bool Success, string? Error, string? SuccessMessage)> MoveTemplateToProjectAsync(
-        TemplateId templateId, string sourceProjectId, string targetProjectId)
-    {
-        if (await DeniedAsync(AccessRole.Admin) is { } denied) return (false, denied, null);
-        try
-        {
-            var sourceProject = Projects.FirstOrDefault(p => p.Id == sourceProjectId);
-            var targetProject = Projects.FirstOrDefault(p => p.Id == targetProjectId);
-            if (sourceProject == null || targetProject == null) return (true, null, null);
-            // The template's own project is the only membership record, so a move is one call.
-            await _settings.MoveTemplateAsync(sourceProjectId, targetProjectId, templateId.Value, CancellationToken.None);
-            await LoadProjectsAsync();
-            return (true, null, $"Moved \"{Templates.FirstOrDefault(t => t.Id == templateId.Value)?.Name ?? templateId.Value}\" to {targetProject.Name}.");
-        }
-        catch (Exception ex) { return (false, $"Failed to move template: {ex.Message}", null); }
     }
 
     // ── Loop Controls ──
@@ -440,9 +349,6 @@ public class AgentCodingPageService : DrawerStateAccessorBase
 
     /// <summary>Whether the signed-in user may dispatch work of this template (operator on its project).</summary>
     public bool CanDispatch(TemplateId templateId) => _access.CanOperate(GetParentProject(templateId)?.Id);
-
-    private async Task LoadProjectsAsync() =>
-        Projects = (await _uiConfig.GetPipelinesPageAsync(CancellationToken.None)).Projects;
 
     /// <summary>Spec 049 Req 7.3: the denial message, or null when the user holds <paramref name="role"/>.</summary>
     private async Task<string?> DeniedAsync(AccessRole role, string? projectId = null, [CallerMemberName] string action = "")

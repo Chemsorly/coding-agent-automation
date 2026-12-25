@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using MessagePack;
 
 namespace CodingAgent.Pipeline.Models;
@@ -66,4 +67,21 @@ public sealed class ProviderConfig
     /// </summary>
     [Key(10)]
     public string? SteeringContent { get; init; }
+
+    /// <summary>
+    /// The project that owns this connection; null for a global connection. The store fills it from the row's own column,
+    /// and only its insert and its owner change write that column, so a save that does not know the owner cannot change it.
+    /// Agents never get it. (<c>ProjectId</c> is GitLab's project number, <see cref="ProviderSettingKeys.ProjectId"/>.)
+    /// </summary>
+    [IgnoreMember, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OwnerProjectId { get; set; }
+
+    /// <summary>The same connection with another owner; the settings are shared with this instance.</summary>
+    public ProviderConfig WithOwner(string? projectId)
+    {
+        var copy = (ProviderConfig)MemberwiseClone();
+        copy.OwnerProjectId = projectId;
+        return copy;
+    }
 }
+

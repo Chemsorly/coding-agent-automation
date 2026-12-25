@@ -18,4 +18,13 @@ public static class ProjectPageClients
             .ReturnsAsync(new UiPipelinesPage([], templates ?? [], issueProviders ?? [], [], [], [], [], [], new Dictionary<string, IReadOnlyList<UiResolvedRoute>>(), 3));
         return client;
     }
+
+    /// <summary>What the project owns (spec 062); by default a stored project that owns nothing.</summary>
+    public static Mock<IUiProjectConnectionClient> Connections(params ProviderConfig[] owned)
+    {
+        var client = new Mock<IUiProjectConnectionClient>();
+        client.Setup(c => c.GetConnectionsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiProjectConnections(owned.Select(c => new UiProjectConnection(c, [])).ToList(), [], null, [], [], 0));
+        return client;
+    }
 }

@@ -8,7 +8,7 @@
 {
     <div class="first-run-banner" role="alert" aria-live="polite">
         <span class="first-run-banner-message">
-            No job templates configured. Go to <a href="pipelines"><strong>Pipelines → Pipeline Job Templates</strong></a> to set up your first template before the pipeline can dispatch work.
+            No repository is set up. Go to <a href="pipelines"><strong>Pipelines</strong></a> and choose "Add pipeline", so that the pipeline can start work.
         </span>
         <InlineStatus Message="@_errorMessage" IsError="true" OnDismissed="ClearError" />
         <button class="first-run-banner-dismiss" @onclick="DismissAsync" aria-label="Dismiss banner">Dismiss</button>

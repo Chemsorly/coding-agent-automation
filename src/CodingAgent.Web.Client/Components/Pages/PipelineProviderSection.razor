@@ -1,26 +1,30 @@
 @using CodingAgent.Pipeline
 @using CodingAgent.Pipeline.Models
+@using CodingAgent.Web.Components.Connections
 @inherits ProviderSectionBase
 
 <section class="settings-section">
     <h2>CI</h2>
     <p class="section-description">External CI/CD integrations used to validate PRs. The pipeline polls for check status before merging.</p>
-    <div class="provider-list">
-        @foreach (var p in Providers)
-        {
-            <div class="provider-card">
+    <ConnectionGroups Connections="Providers" Projects="Projects" ChosenProjectId="@ChosenProjectId">
+        <Card Context="p">
+            <div class="provider-card" @key="p.Id">
                 <div class="provider-info">
                     <strong>@p.DisplayName</strong>
                     <span class="provider-type">@p.ProviderType</span>
-                    <span class="provider-detail">@p.Settings.GetValueOrDefault(ProviderSettingKeys.Owner, "")/@p.Settings.GetValueOrDefault(ProviderSettingKeys.Repo, "")</span>
+                    <span class="provider-detail">@ConnectionPlace.Full(p)</span>
                 </div>
+                @if (Projects is not null)
+                {
+                    <ConnectionOwnerSelect Connection="p" Projects="Projects" OnChange="owner => OnOwnerChange.InvokeAsync((p, owner))" />
+                }
                 <div class="provider-actions">
                     <button class="btn-edit" @onclick="() => EditProvider(p)">Edit</button>
                     <button class="btn-delete" @onclick="() => { _deletingProviderId = p.Id; _showDeleteConfirm = true; }">Delete</button>
                 </div>
             </div>
-        }
-    </div>
+        </Card>
+    </ConnectionGroups>
 
     @if (_showDeleteConfirm && _deletingProviderId != null)
     {

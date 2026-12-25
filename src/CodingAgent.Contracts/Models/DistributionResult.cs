@@ -18,9 +18,15 @@ namespace CodingAgent.Pipeline.Models;
 /// a <c>Dispatched</c> decision, and emit <c>SkippedAlreadyProcessing</c> instead.
 /// <see cref="Success"/> is <c>true</c> in this case because no label revert is needed.
 /// </param>
+/// <param name="Refused">
+/// When <c>true</c>, the job names a repository or connection its project may no longer use (HTTP 422, spec 062).
+/// <see cref="Success"/> is <c>false</c> and <see cref="ErrorMessage"/> is the text for the user. Callers must not write a
+/// label: the tracker the job names may belong to another project now.
+/// </param>
 public record DistributionResult(
     bool Success,
     string? WorkItemId,
     string? ErrorMessage,
     bool Queued = false,
-    bool AlreadyExists = false);
+    bool AlreadyExists = false,
+    bool Refused = false);

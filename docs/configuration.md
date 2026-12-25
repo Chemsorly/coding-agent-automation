@@ -13,7 +13,7 @@ Each setting has one home:
 | Global settings | Every setting in the [reference](#settings-reference) below: the pipeline's policy defaults, and the loop, retention and delivery settings | Settings → Pipeline defaults, and Settings → System for the loop, issue images, retention and delivery (the model update timeout is under Settings → Agents → Routing → Model lists) |
 | Project | Overrides of the settings marked **Project** in the reference, plus secrets, steering and MCP servers | Settings → Projects → (project) |
 | Pipeline job template | The issue tracker and repository it binds, brain and CI providers, the workflow switches (implementation, review, decomposition, triage, housekeeping), `BrainReadOnly`, the housekeeping limit, and the repository's stack labels, agent routing rows, secrets, setup steps, steering and commit blacklist | Pipelines page |
-| Repository provider | The connection: type, owner and repository, base branch, credentials | Settings → Connections → Repositories |
+| Connection | A repository, issue tracker, CI or brain: type, address, credentials, for a repository or brain the base branch, and the project that owns it. Without an owner it is global (see [Connections of a Project](projects.md#connections-of-a-project)) | Settings → Connections; for a project's own connections also its Pipelines tab |
 | Agents | Agent profiles (job template, tool settings, MCP servers), the global routing table (profile, model and effort per task type, with optional light and fallback fields behind the Routing page's Light models and Fallback routes switches), the UI agent limits (see [Agent Capacity](#agent-capacity)) and the pause of each agent credential (see [Agent Routing — Credentials and Pauses](agent-routing.md#credentials-and-pauses)) | Settings → Agents (the limits under Capacity, the pauses under Credentials; global operators also pause and resume from Fleet) |
 | Quality catalogs | Quality gate configs and reviewer configs, each chosen by the repository's stack labels | Settings → Quality |
 | Notifications | The global message templates (key-value entry `notification-templates`); project destinations and template overrides are part of the project; global destinations are Helm values | Settings → System → Notifications; the project page → Notifications; Helm `notifications.destinations` (see [Notifications](notifications.md)) |
@@ -288,28 +288,47 @@ Per-template controls (on `PipelineJobTemplate`):
 
 Pipeline Job Templates define which provider combination to use when polling for issues. Each template links an issue provider, repository provider, and optional brain/CI providers. Multiple templates enable round-robin polling across repositories.
 
-Templates are managed on the **Pipelines** page (route `/pipelines`; `/agent-coding` still works as an alias). When creating a template via the "+ Add Template" form, the UI shows a preview of the quality gates and reviewers the repository's stack labels pick. The table shows each template's resolved agent routes in one line.
+Templates are managed on the **Pipelines** page (route `/pipelines`; `/agent-coding` still works as an alias). The page calls them pipelines, and **Add pipeline** creates one: a single form for the repository, its issue tracker, CI, brain, stack labels and workflow switches, with new connections or existing ones (see [Adding a Repository](projects.md#adding-a-repository)). Project admins use the same form for their project. The table shows each template's resolved agent routes in one line.
 
-Editing an existing template happens on its **repository page** at `/pipelines/{templateId}`, reachable by clicking the template name or the "Edit" link in the Pipelines table. The repository page splits template configuration into two cards:
+Editing an existing template happens on its **repository page** at `/pipelines/{templateId}`, reachable by clicking the template name in the Pipelines table or "Edit pipeline" on the project's Pipelines tab. The repository page splits template configuration into two cards:
 
-- **Binding card** (global admins only): providers, brain, CI provider, stack labels, enabled, and the repository's agent routing rows (see [Agent Routing — Repository Rows](agent-routing.md#repository-rows)). These are the operator-level settings. Other readers see the resolved route per task type.
+- **Binding card** (project admins and global admins): brain, brain read-only, CI provider, stack labels and enabled. A project admin can switch Enabled and Triage only when the project owns the repository and the tracker connection. The repository's agent routing rows (see [Agent Routing — Repository Rows](agent-routing.md#repository-rows)) are for global admins only; others see the resolved route per task type.
 - **Behaviour card** (editable by project admins and global admins): name, workflow switches, housekeeping, steering instructions, setup steps, secrets (write-only), and commit blacklist.
 
-Changes on the repository page apply from the next poll cycle. A template keeps its id, and with it its run and consolidation history. A template keeps its issue tracker and repository: to use another one, add a new template. **Move to…** changes its project. Templates can be added, edited, moved and removed while the loop runs.
+Changes on the repository page apply from the next poll cycle. A template keeps its id, and with it its run and consolidation history. A template keeps its issue tracker and repository: to use another one, add a new repository. **Move to…** on the project's Pipelines tab (global admin) changes its project; the project connections it uses move with it. Templates can be added, edited, moved and removed while the loop runs.
 
 | Field | Required | Description |
 |-------|----------|-------------|
 | Name | Yes | Display name for the template |
 | Issue Provider | Yes | Which issue tracker to poll for `agent:next` issues. Fixed once the template is saved |
 | Repository Provider | Yes | Which repository to clone and push changes to. Fixed once the template is saved |
-| Brain Provider | No | Brain repository for knowledge persistence. Shown in the Binding card |
-| Pipeline/CI Provider | No | External CI provider for pipeline status checks. Shown in the Binding card |
+| Brain | No | Brain repository for knowledge persistence. Shown in the Binding card |
+| CI | No | External CI provider for pipeline status checks. Shown in the Binding card |
 | ImplementationEnabled | No | Whether this template processes issues for implementation (default: true) |
 | ReviewEnabled | No | Whether this template processes PRs for code review (default: true) |
 | DecompositionEnabled | No | Whether this template processes epics for decomposition (default: false) |
 | TriageEnabled | No | Whether the loop triages `agent:triage` issues of this template's tracker; the project's first triage-enabled template also runs those of the epic tracker (default: false). Operator triages from the Triage page don't need it. See [Triage](triage.md) |
 | HousekeepingEnabled | No | Whether this template manages open agent PRs for branch updates, conflict rework and stale branch cleanup (default: false) |
 | BrainReadOnly | No | When `true`, forces brain read-only mode for this template regardless of global and project-level settings: its runs do not write to the brain, and brain consolidation does not run from it. Shown in the Binding card alongside the brain provider. **One-directional override** — can only be set to `true`; a template cannot re-enable brain writes if the project has disabled them. Default: `false`. |
+
+## Allowed Servers
+
+Project admins can connect to `https://api.github.com` and `https://gitlab.com`. Further servers, such as a self-hosted GitLab or GitHub Enterprise, are listed by the operator in the Helm values:
+
+```yaml
+connections:
+  allowedServers:
+    - gitlab.example.com
+    - github.example.com:8443   # host:port when the port is not 443
+```
+
+- The host, and the port if there is one, must match exactly. There are no wildcards, and an entry with a scheme or a path fails the render. Only `https` addresses are accepted.
+- The API sends requests with the credentials a project admin enters to these servers, and follows where they redirect. List only servers you trust.
+- Any other server is refused before a request leaves the API: "The server '…' is not allowed. Ask a global admin to add it to the allowed servers." The form shows the allowed addresses.
+- Removing a server from the list does not stop connections that already use it. It stops project admins from adding, changing or checking one there.
+- Global admins are not limited by the list.
+
+A server inside the cluster also needs a rule in `agentNetworkPolicy.extraEgress`, because agents clone from it (see [Agent network policy](deployment.md#agent-network-policy)).
 
 ## Environment Variables
 

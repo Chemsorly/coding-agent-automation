@@ -513,6 +513,27 @@ Usage (inside an env: list, indented to 12):
 {{- end }}
 
 {{/*
+Spec 062: the servers project admins may connect to, for the Pipeline API pods only. An entry with a scheme, a path or a
+space would never match an address, so it fails the render.
+
+Usage (inside an env: list, indented to 12):
+  {{- include "coding-agent-automation.allowedServersEnv" . | nindent 12 }}
+*/}}
+{{- define "coding-agent-automation.allowedServersEnv" -}}
+{{- $servers := (.Values.connections | default dict).allowedServers | default list -}}
+{{- if not (kindIs "slice" $servers) }}
+  {{- fail "connections.allowedServers must be a list, for example [gitlab.example.com]." }}
+{{- end }}
+{{- range $i, $server := $servers }}
+{{- if not (regexMatch "^(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?)(:[0-9]{1,5})?$" (toString $server)) }}
+  {{- fail (printf "connections.allowedServers[%d]: '%s' is not a server. Use the host, or host:port, without https:// and without a path, for example gitlab.example.com." $i (toString $server)) }}
+{{- end }}
+- name: Connections__AllowedServers__{{ $i }}
+  value: {{ $server | quote }}
+{{- end }}
+{{- end }}
+
+{{/*
 Where agent pods may send telemetry inside the cluster, as JSON: {"namespace":"<ns>","port":<port>},
 or {} when no rule can be derived. Parsed with regexFind, not the built-in URL parser: the built-in
 parser fails the render on a malformed URL, and a typo in otel.endpoint must not stop an upgrade.

@@ -1,0 +1,141 @@
+@using CodingAgent.Pipeline.CodeReview.Models
+@using CodingAgent.Pipeline.Models
+
+@* The overrides of a project: only what is set stands in the list, and "Add override" offers the rest. Each row renders with
+   data-setting set to the setting's path. Number inputs take their limits from the setting's [Range]; the API rejects a value
+   outside it when the project is saved. *@
+<h3>Overrides</h3>
+<p class="form-hint">Settings this project does not take from the global defaults.</p>
+@{ var overridden = Overridden(); }
+@if (overridden.Count == 0)
+{
+    <div class="monitoring-empty" data-testid="no-overrides">No overrides. This project uses the global defaults.</div>
+}
+else
+{
+    <div class="override-list" data-testid="overrides">
+        @foreach (var item in overridden)
+        {
+            <div class="form-group override-group" data-setting="@item.Setting" @key="item.Setting">
+                <div class="override-header">
+                    <label for="@InputId(item)">@item.Label <span class="override-place">@item.Group</span></label>
+                    <span class="global-default-hint">@(item.Global(Global) is string ? "" : $"Global: {Text(item.Global(Global))}")</span>
+                    @if (CanChange(item))
+                    {
+                        <button type="button" class="btn-revert" aria-label="@($"Remove the override of {item.Label}")" @onclick="() => SetAsync(item, null)">Remove</button>
+                    }
+                </div>
+                @Editor(item)
+                @if (!CanChange(item))
+                {
+                    <span class="form-hint">Only a global admin can change this.</span>
+                }
+            </div>
+        }
+    </div>
+}
+
+@if (_picks)
+{
+    <div class="override-picker" data-testid="override-picker">
+        <div class="form-group override-picker-search">
+            <input type="text" placeholder="Search settings" aria-label="Search settings" @bind="_search" @bind:event="oninput" data-testid="override-search" />
+            <button type="button" class="btn-cancel" @onclick="Close">Cancel</button>
+        </div>
+        @foreach (var group in Offered.GroupBy(o => o.Group))
+        {
+            <h4>@group.Key</h4>
+            @foreach (var item in group)
+            {
+                <button type="button" class="override-option" data-add-setting="@item.Setting" @onclick="() => AddAsync(item)">
+                    <span>@item.Label</span>
+                    <span class="global-default-hint">@Text(item.Global(Global))</span>
+                </button>
+            }
+        }
+        @if (!Offered.Any())
+        {
+            <span class="form-hint">No setting matches.</span>
+        }
+    </div>
+}
+else
+{
+    <button type="button" class="btn-add" @onclick="() => _picks = true" data-testid="add-override">+ Add override</button>
+}
+
+@code {
+    /// <summary>The project with the overrides as they are edited.</summary>
+    [Parameter, EditorRequired] public PipelineProject Project { get; set; } = default!;
+    [Parameter] public EventCallback<PipelineProject> ProjectChanged { get; set; }
+    [Parameter, EditorRequired] public PipelineConfiguration Global { get; set; } = default!;
+    [Parameter] public bool IsGlobalAdmin { get; set; }
+
+    private readonly string _id = $"override-{Guid.NewGuid():N}";
+    private bool _picks;
+    private string _search = "";
+
+    private List<ProjectOverride> Overridden() => ProjectOverrides.All.Where(o => o.Get(Project) is not null).ToList();
+
+    private IEnumerable<ProjectOverride> Offered => ProjectOverrides.All.Where(o => o.Get(Project) is null && CanChange(o)
+        && $"{o.Group} {o.Label}".Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private bool CanChange(ProjectOverride item) => IsGlobalAdmin || !item.GlobalAdminOnly;
+
+    private string InputId(ProjectOverride item) => $"{_id}-{item.Setting}";
+
+    private static string Text(object value) => value switch
+    {
+        bool on => on ? "Enabled" : "Disabled",
+        // A prompt is too long to repeat here.
+        string => "",
+        IReadOnlyList<string> paths => paths.Count == 0 ? "none" : string.Join(", ", paths),
+        _ => value.ToString() ?? "",
+    };
+
+    private Task SetAsync(ProjectOverride item, object? value) => ProjectChanged.InvokeAsync(item.Set(Project, value));
+
+    /// <summary>A new override starts with the global value.</summary>
+    private async Task AddAsync(ProjectOverride item)
+    {
+        Close();
+        await SetAsync(item, item.Global(Global));
+    }
+
+    private void Close() => (_picks, _search) = (false, "");
+
+    private RenderFragment Editor(ProjectOverride item) => __builder =>
+    {
+        var (id, disabled) = (InputId(item), !CanChange(item));
+        switch (item.Get(Project))
+        {
+            case int number:
+                @* An emptied field goes back to its last number: only "Remove" ends the override. *@
+                <input id="@id" type="number" disabled="@disabled" @bind:get="@((int?)number)" @bind:set="v => v is null ? Task.CompletedTask : SetAsync(item, v)" min="@SettingLimits.Min(item.Setting, item.Unit)" max="@SettingLimits.Max(item.Setting, item.Unit)" />
+                break;
+            case bool on:
+                <label class="form-checkbox-inline">
+                    <input id="@id" type="checkbox" disabled="@disabled" @bind:get="on" @bind:set="(bool v) => SetAsync(item, v)" />
+                    @(on ? "Enabled" : "Disabled")
+                </label>
+                break;
+            case FindingSeverity severity:
+                <select id="@id" disabled="@disabled" @bind:get="severity" @bind:set="(FindingSeverity v) => SetAsync(item, v)">
+                    <option value="@FindingSeverity.Critical">Critical</option>
+                    <option value="@FindingSeverity.Warning">Warning</option>
+                    <option value="@FindingSeverity.Suggestion">Suggestion</option>
+                </select>
+                break;
+            case string text:
+                <textarea id="@id" rows="4" disabled="@disabled" @bind:get="text" @bind:set="(string? v) => SetAsync(item, v ?? string.Empty)"></textarea>
+                break;
+            case IReadOnlyList<string> paths:
+                <input id="@id" type="text" disabled="@disabled" @bind:get="@(string.Join(", ", paths))" @bind:set="v => SetAsync(item, PathsOf(v))" />
+                <span class="form-hint">Comma-separated paths excluded from commits.</span>
+                break;
+        }
+    };
+
+    private static IReadOnlyList<string> PathsOf(string? text) =>
+        (text ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+}

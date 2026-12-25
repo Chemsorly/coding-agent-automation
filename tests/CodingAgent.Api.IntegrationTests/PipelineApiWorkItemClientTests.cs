@@ -738,6 +738,24 @@ public sealed class PipelineApiWorkItemClientTests : IAsyncDisposable
             "200 with dispatched:false (no_template) must return PermanentRejection");
     }
 
+    /// <summary>Spec 062: the text of a refused job reaches the caller.</summary>
+    [Fact]
+    public async Task CreateAsync_422_ThrowsWithTheTextAndTheStatus()
+    {
+        _server.Given(Request.Create().WithPath("/api/work-items").UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(422).WithHeader("Content-Type", "application/json").WithBody("\"no longer in this project\""));
+
+        var act = () => _client.CreateAsync(new JobDistributionRequest
+        {
+            IssueIdentifier = new IssueIdentifier("1"), IssueProviderConfigId = "i", RepoProviderConfigId = "r", InitiatedBy = "test",
+            TaskType = WorkItemTaskType.Implementation, TimeoutSeconds = 60
+        });
+
+        var refused = (await act.Should().ThrowAsync<HttpRequestException>()).Which;
+        refused.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        refused.Message.Should().Be("no longer in this project");
+    }
+
     [Fact]
     public async Task DispatchPendingAsync_409_ThrowsHttpRequestException()
     {

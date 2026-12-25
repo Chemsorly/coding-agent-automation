@@ -1,0 +1,215 @@
+@using CodingAgent.Pipeline.Models
+@inject IUiProjectConnectionClient Connections
+@inject IAccessGuard Guard
+@inject CurrentAccess Access
+
+@* Spec 062: the pipelines of a project with the connections each one uses, and below them the connections of the project that
+   are managed on their own. What a pipeline does is set on its own page. *@
+<div class="provider-form">
+    <h3>Pipelines in this project</h3>
+    @if (Project.TemplateIds.Count == 0)
+    {
+        <p class="form-hint">No pipelines yet. A pipeline connects a repository with its issue tracker, CI and brain, so that agents can work on it.</p>
+    }
+    else
+    {
+        <p class="form-hint">Listed by name, which is also the order the loop uses. The first enabled pipeline with decomposition runs this project's epics.</p>
+        @foreach (var id in Project.TemplateIds)
+        {
+            var template = Templates.FirstOrDefault(t => t.Id == id);
+            <section class="pipeline-card" @key="id" data-testid="pipeline-card">
+                <div class="pipeline-card-header">
+                    <a class="template-name" href="@($"pipelines/{id}")">@NameOf(id)</a>
+                    @if (template is { Enabled: false })
+                    {
+                        <span class="badge-disabled-table">disabled</span>
+                    }
+                    <div class="provider-actions">
+                        <a class="btn-edit" href="@($"pipelines/{id}")" data-testid="edit-pipeline">Edit pipeline</a>
+                        @if (Access.IsAdmin && MoveTargets.Count > 0)
+                        {
+                            <select class="template-move-select" aria-label="@($"Move {NameOf(id)} to another project")" @bind:get="NoTarget" @bind:set="target => MoveAsync(id, target)">
+                                <option value="">Move to…</option>
+                                @foreach (var target in MoveTargets)
+                                {
+                                    <option value="@target.Id">@target.Name</option>
+                                }
+                            </select>
+                        }
+                        @if (CanRemove(template))
+                        {
+                            <button type="button" class="btn-delete" data-testid="remove-pipeline" @onclick="() => _removing = id">Remove</button>
+                        }
+                    </div>
+                </div>
+                @if (_removing == id)
+                {
+                    <div class="agent-detail-confirm" data-testid="remove-pipeline-confirm">
+                        <p>Remove "@NameOf(id)"? Agents stop working on it from the next poll cycle. Its runs and its connections stay.</p>
+                        <div class="confirm-buttons">
+                            <button type="button" class="btn-delete" @onclick="RemoveAsync">Remove</button>
+                            <button type="button" class="btn-cancel" @onclick="() => _removing = null">Cancel</button>
+                        </div>
+                    </div>
+                }
+                @if (template is not null)
+                {
+                    @Part("Repository", template.RepoProviderId, SettingsNodes.ProvidersRepository)
+                    @Part("Issue tracker", template.IssueProviderId, SettingsNodes.ProvidersIssue)
+                    @Part("CI", template.PipelineProviderId, SettingsNodes.ProvidersPipeline)
+                    @Part("Brain", template.BrainProviderId, SettingsNodes.ProvidersRepository)
+                }
+            </section>
+        }
+    }
+
+    <div class="form-buttons">
+        <a class="btn-save" href="@($"projects/{Project.Id}/pipelines/new")" data-testid="add-pipeline">Add pipeline</a>
+    </div>
+
+    @if (Page is not null && (!ProjectScope.IsDefault(Project.Id) || Page.Connections.Count > 0))
+    {
+        @Section("Brains of this project", "project-brains", Page.Connections.Where(c => ConnectionPurpose.IsBrain(c.Connection)))
+        @Section("Connections no pipeline uses", "spare-connections", Page.Connections.Where(c => !ConnectionPurpose.IsBrain(c.Connection) && !InAPipeline(c.Connection.Id)))
+        @if (_adds)
+        {
+            <ConnectionAccessForm ProjectId="@Project.Id" AllowedServers="Page.AllowedServers" OnSaved="AddedAsync" OnCancel="() => _adds = false" />
+        }
+        else
+        {
+            <button type="button" class="btn-add" @onclick="() => _adds = true">+ Add a brain or another connection</button>
+        }
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public PipelineProject Project { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<PipelineJobTemplate> Templates { get; set; } = [];
+
+    /// <summary>The connections the project owns and may use; null when they could not be read.</summary>
+    [Parameter, EditorRequired] public UiProjectConnections? Page { get; set; }
+
+    /// <summary>The other connections the user may see, for the names of global ones.</summary>
+    [Parameter] public IReadOnlyList<ProviderConfig> KnownConnections { get; set; } = [];
+
+    /// <summary>The other projects, for the global admin.</summary>
+    [Parameter] public IReadOnlyList<PipelineProject> MoveTargets { get; set; } = [];
+    [Parameter, EditorRequired] public IUiSettingsClient ConfigClient { get; set; } = default!;
+
+    /// <summary>Raised with what was done, after a change was stored.</summary>
+    [Parameter] public EventCallback<string> OnChanged { get; set; }
+    [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
+
+    // Bound, so that the list goes back to "Move to…" after a refused move.
+    private const string NoTarget = "";
+
+    private string? _removing;
+    private bool _adds;
+
+    private string NameOf(string id) => Templates.FirstOrDefault(t => t.Id == id)?.Name ?? $"Unknown ({UiFormatters.Truncate(id, 8)})";
+
+    private UiProjectConnection? Owned(string? connectionId) => Page?.Connections.FirstOrDefault(c => c.Connection.Id == connectionId);
+
+    private bool InAPipeline(string connectionId) => Templates.Where(t => Project.TemplateIds.Contains(t.Id))
+        .Any(t => t.RepoProviderId == connectionId || t.IssueProviderId == connectionId || t.PipelineProviderId == connectionId);
+
+    /// <summary>One connection of a pipeline: with its actions when the project owns it, else its name. A brain has its actions in the list of brains.</summary>
+    private RenderFragment Part(string label, string? connectionId, string settingsSection) => __builder =>
+    {
+        var owned = Owned(connectionId);
+        if (owned is not null && !ConnectionPurpose.IsBrain(owned.Connection))
+        {
+            <ConnectionRow @key="connectionId" ProjectId="@Project.Id" Row="owned" Page="Page!" Part="@label" OnChanged="OnChanged" />
+            return;
+        }
+        <div class="connection-row" data-testid="connection-row">
+            <span class="connection-part">@label</span>
+            @if (string.IsNullOrEmpty(connectionId))
+            {
+                <span class="form-hint">None</span>
+            }
+            else
+            {
+                <div class="provider-info">
+                    <strong>@(owned?.Connection.DisplayName ?? KnownConnections.FirstOrDefault(c => c.Id == connectionId)?.DisplayName ?? $"Unknown ({UiFormatters.Truncate(connectionId, 8)})")</strong>
+                    @if (owned is null && !ProjectScope.IsDefault(Project.Id))
+                    {
+                        <span class="provider-type">Global</span>
+                    }
+                </div>
+                @if (owned is null && Access.IsAdmin)
+                {
+                    <div class="provider-actions">
+                        <a class="btn-edit" href="@($"settings?section={settingsSection}")">Open in Settings</a>
+                    </div>
+                }
+            }
+        </div>
+    };
+
+    private RenderFragment Section(string title, string testId, IEnumerable<UiProjectConnection> connections) => __builder =>
+    {
+        var rows = connections.ToList();
+        if (rows.Count == 0) return;
+        <h3>@title</h3>
+        <div class="pipeline-card" data-testid="@testId">
+            @foreach (var row in rows)
+            {
+                <ConnectionRow @key="row.Connection.Id" ProjectId="@Project.Id" Row="row" Page="Page!" OnChanged="OnChanged" />
+            }
+        </div>
+    };
+
+    private async Task AddedAsync(string done)
+    {
+        _adds = false;
+        await OnChanged.InvokeAsync(done);
+    }
+
+    private bool CanRemove(PipelineJobTemplate? template) =>
+        Access.IsAdmin || (template is not null && Access.CanAdminister(Project.Id) && Owned(template.RepoProviderId) is not null);
+
+    private async Task MoveAsync(string id, string? targetId)
+    {
+        if (string.IsNullOrEmpty(targetId)) return;
+        var target = MoveTargets.FirstOrDefault(p => p.Id == targetId)?.Name;
+        await DoAsync("move", $"Moved \"{NameOf(id)}\" to {target}.", async () =>
+        {
+            await Guard.DemandAsync(AccessRole.Admin, null, "MoveTemplateToProject");
+            await ConfigClient.MoveTemplateAsync(Project.Id, targetId, id, CancellationToken.None);
+        });
+    }
+
+    private async Task RemoveAsync()
+    {
+        if (_removing is not { } id) return;
+        _removing = null;
+        await DoAsync("remove", $"Removed \"{NameOf(id)}\".", async () =>
+        {
+            await Guard.DemandAsync(AccessRole.Admin, Project.Id, "RemovePipeline");
+            if (Access.IsAdmin)
+                await ConfigClient.DeleteTemplateAsync(Project.Id, id, CancellationToken.None);
+            else
+                await Connections.RemoveRepositoryAsync(Project.Id, id);
+        });
+    }
+
+    private async Task DoAsync(string what, string done, Func<Task> change)
+    {
+        try
+        {
+            await change();
+        }
+        catch (AccessDeniedException)
+        {
+            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
+            return;
+        }
+        catch (Exception ex)
+        {
+            await OnShowStatus.InvokeAsync(($"Failed to {what} the pipeline: {ex.Message}", true));
+            return;
+        }
+        await OnChanged.InvokeAsync(done);
+    }
+}

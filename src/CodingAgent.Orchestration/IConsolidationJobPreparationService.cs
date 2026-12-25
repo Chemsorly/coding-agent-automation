@@ -40,6 +40,10 @@ public interface IConsolidationJobPreparationService
     /// </summary>
     /// <param name="type">The consolidation run type (determines whether issues:write is included).</param>
     /// <param name="templateId">Template ID to resolve repo/brain/issue providers from.</param>
+    /// <param name="queued">
+    /// The connections the run was queued with. A brain review works on that brain, whatever the template names now; without
+    /// a template it gets that brain only (spec 062 DD8).
+    /// </param>
     /// <param name="agentConfig">
     /// The agent provider config built from the routed profile and route at claim time (spec 053 DD5), added as
     /// given. When null, no agent provider config is injected.
@@ -53,6 +57,15 @@ public interface IConsolidationJobPreparationService
     Task<ConsolidationJobPreparationResult> PrepareAsync(
         ConsolidationRunType type,
         TemplateId? templateId,
+        QueuedConnections queued,
         ProviderConfig? agentConfig,
         CancellationToken ct);
 }
+
+/// <summary>The repository and brain connection a consolidation was queued with.</summary>
+public sealed record QueuedConnections(string RepoProviderId, string? BrainProviderId)
+{
+    /// <summary>For a run that names none; its template decides.</summary>
+    public static readonly QueuedConnections None = new("", null);
+}
+

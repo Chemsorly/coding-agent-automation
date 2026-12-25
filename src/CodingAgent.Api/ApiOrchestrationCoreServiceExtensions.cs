@@ -176,6 +176,12 @@ internal static class ApiOrchestrationCoreServiceExtensions
         services.AddTransient(sp => new CodingAgent.Infrastructure.GitHub.GitHubValidationService(sp.GetRequiredService<IProviderFactory>()));
         services.AddTransient<CodingAgent.Infrastructure.GitLab.GitLabValidationService>();
 
+        // Spec 062: the servers a project admin may connect to, and the check that a connection has the rights its runs need.
+        services.AddSingleton(Connections.AllowedServers.From(config));
+        services.AddTransient<Connections.IConnectionChecker>(sp => new Connections.ConnectionChecker(
+            sp.GetRequiredService<CodingAgent.Infrastructure.GitHub.GitHubValidationService>(),
+            sp.GetRequiredService<CodingAgent.Infrastructure.GitLab.GitLabValidationService>()));
+
         // ── AgentRegistryService + IAgentRegistryService ────────────────────
         // Use DistributedAgentRegistryService when Redis is available (multi-replica mode);
         // fall back to in-memory AgentRegistryService for local dev without Redis.

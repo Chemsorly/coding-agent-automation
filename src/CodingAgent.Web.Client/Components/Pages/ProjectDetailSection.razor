@@ -1,16 +1,19 @@
 @using CodingAgent.Pipeline.CodeReview.Models
 @using CodingAgent.Pipeline.Models
+@using CodingAgent.Pipeline.Services
 @using CodingAgent.Contracts.Notifications
 @using CodingAgent.Web.Services
+@using CodingAgent.Web.Components.Connections
 @implements IAsyncDisposable
 @inject IUiProviderClient ProviderConfigs
 @inject IUiConfigClient UiConfig
 @inject IAccessGuard Guard
 @inject CurrentAccess Access
+@inject IUiProjectConnectionClient Connections
 
 <section class="settings-section">
     <h2>@(_loaded ? _project.Name : "")</h2>
-    <p class="section-description">Project configuration — overview, template membership, and behavioral settings that override global defaults.</p>
+    <p class="section-description">Overview, pipelines with their connections, and the settings that override the global defaults for this project.</p>
 
     @if (!_loaded)
     {
@@ -27,7 +30,10 @@
     {
     <div class="project-tabs">
         <button class="tab-btn @(IsTab(TabOverview))" @onclick="() => SetTab(TabOverview)">Overview</button>
-        <button class="tab-btn @(IsTab(TabTemplates))" @onclick="() => SetTab(TabTemplates)">Templates</button>
+        @if (_isStored)
+        {
+            <button class="tab-btn @(IsTab(TabPipelines))" @onclick="() => SetTab(TabPipelines)">Pipelines</button>
+        }
         <button class="tab-btn @(IsTab(TabSecrets))" @onclick="() => SetTab(TabSecrets)">Secrets</button>
         <button class="tab-btn @(IsTab(TabSettings))" @onclick="() => SetTab(TabSettings)">Settings</button>
         <button class="tab-btn @(IsTab(TabMcp))" @onclick="() => SetTab(TabMcp)">MCP Servers</button>
@@ -45,9 +51,10 @@
     {
         @RenderOverviewTab()
     }
-    else if (_activeTab == TabTemplates)
+    else if (_activeTab == TabPipelines && _isStored)
     {
-        @RenderTemplatesTab()
+        <ProjectPipelinesTab Project="_project" Templates="_allTemplates" Page="_connections" KnownConnections="_knownConnections" MoveTargets="_allProjects.Where(p => p.Id != _project.Id).ToList()"
+                             ConfigClient="ConfigClient" OnChanged="ShowChangedPipelinesAsync" OnShowStatus="OnShowStatus" />
     }
     else if (_activeTab == TabSecrets)
     {
@@ -83,7 +90,7 @@
     private const string McpHeadersPlaceholder = "Authorization=Bearer mytoken\nX-Org=myorg";
 
     private const string TabOverview = "overview";
-    private const string TabTemplates = "templates";
+    private const string TabPipelines = "pipelines";
     private const string TabSecrets = "secrets";
     private const string TabSettings = "settings";
     private const string TabMcp = "mcp";
@@ -92,6 +99,9 @@
 
     [Parameter, EditorRequired] public string ProjectId { get; set; } = default!;
     [Parameter, EditorRequired] public IUiSettingsClient ConfigClient { get; set; } = default!;
+
+    /// <summary>The tab a link asks for ("pipelines"); without one the page opens on Overview.</summary>
+    [Parameter] public string? InitialTab { get; set; }
     [Parameter] public EventCallback OnProjectSaved { get; set; }
     [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
 
@@ -103,7 +113,16 @@
     private PipelineConfiguration _globalConfig = new();
     private List<ProviderConfig> _issueProviders = new();
     private List<PipelineJobTemplate> _allTemplates = new();
+    // Every connection the user may see, for the names of the global ones.
+    private IReadOnlyList<ProviderConfig> _knownConnections = [];
     private IReadOnlyList<PipelineProject> _allProjects = [];
+
+    // What the project owns and may use (spec 062); null for a project that is not stored yet.
+    private UiProjectConnections? _connections;
+    private bool _isStored;
+    private string? _shownInitialTab;
+
+    private IReadOnlyList<ProviderConfig> OwnedConnections() => _connections?.Connections.Select(c => c.Connection).ToList() ?? [];
 
     // Overview fields
     private string _name = "";
@@ -124,13 +143,9 @@
     // The Settings tab edits the overrides on this copy of the project; saving takes them over (see SaveSettingsAsync).
     private PipelineProject _draft = new() { Id = "", Name = "" };
 
-    // Blacklisted paths (null = inherit global)
-    private string? _blacklistedPathsText;
-
-    // Template management
-    private string? _selectedTemplateToAdd;
-
     private readonly CancellationTokenSource _cts = new();
+    // Taken once: a disposed source gives no token out, and a save that ends after the page was left still asks for it.
+    private CancellationToken _token;
 
     // Secrets management
     private List<SecretRowsEditor.SecretEntry> _secrets = new();
@@ -149,8 +164,17 @@
     private bool _loaded;
     private string? _loadError;
 
+    protected override void OnInitialized() => _token = _cts.Token;
+
     protected override async Task OnParametersSetAsync()
     {
+        // Only a new link switches the tab: the parent also re-renders this section for a status, with the same link.
+        if (InitialTab != _shownInitialTab)
+        {
+            _shownInitialTab = InitialTab;
+            _activeTab = string.IsNullOrEmpty(InitialTab) ? TabOverview : InitialTab;
+        }
+
         if (ProjectId == _loadedProjectId)
             return;
 
@@ -187,31 +211,34 @@
         _cts.Dispose();
     }
 
-    private async Task LoadDataAsync()
+    /// <param name="keepsEdits">Reads only what the Pipelines tab changes, and keeps what the other tabs hold.</param>
+    private async Task LoadDataAsync(bool keepsEdits = false)
     {
         var projectId = ProjectId;
-        var project = await ConfigClient.GetProjectByIdAsync(projectId, CancellationToken.None);
-        _globalConfig = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
+        var project = await ConfigClient.GetProjectByIdAsync(projectId, _token);
+        _globalConfig = await ConfigClient.GetPipelineConfigAsync(_token);
+        // A project admin (#3577) reads no Settings lists; the Pipelines page has the templates and connections they can see.
+        var page = await UiConfig.GetPipelinesPageAsync(_token);
         if (Access.IsAdmin)
         {
-            _issueProviders = (await ProviderConfigs.GetProviderConfigsAsync(ProviderKind.Issue, CancellationToken.None)).ToList();
-            _allTemplates = (await ConfigClient.GetAllTemplatesAsync(CancellationToken.None)).ToList();
-            _allProjects = await ConfigClient.GetProjectsAsync(CancellationToken.None);
+            _issueProviders = (await ProviderConfigs.GetProviderConfigsAsync(ProviderKind.Issue, _token)).ToList();
+            _allTemplates = (await ConfigClient.GetAllTemplatesAsync(_token)).ToList();
+            _allProjects = await ConfigClient.GetProjectsAsync(_token);
         }
         else
         {
-            // A project admin (#3577) reads no Settings lists; the Pipelines page has the templates and trackers they can see.
-            var page = await UiConfig.GetPipelinesPageAsync(CancellationToken.None);
             _issueProviders = page.IssueProviders.ToList();
             _allTemplates = page.Templates.ToList();
         }
+        var connections = project is not null && Access.CanAdminister(projectId)
+            ? await Connections.GetConnectionsAsync(projectId, _token)
+            : null;
 
         // NOTE [WARNING] Superseded loads are detected by project ID only (here and in the catch in OnParametersSetAsync),
         // so switching A->B->A while the first load of A is pending lets both loads of A pass: if the first succeeds and
         // the second then fails, _loadError is set and _loadedProjectId cleared while _loaded stays true, so no error shows
         // and the next same-project parameter set reloads and drops unsaved edits; if the second instead succeeds late, it
-        // overwrites edits made since the first, and ReloadAfterMoveAsync can likewise start a second load of B after a
-        // switch during a pending move. A load generation counter checked at both guards would fix it, but the issue
+        // overwrites edits made since the first. A load generation counter checked at both guards would fix it, but the issue
         // prescribes the ID comparison verbatim.
         // Another project was opened during the reads; its own load fills the page.
         if (projectId != ProjectId)
@@ -219,6 +246,15 @@
 
         // Only now, after the last read and together with the fields below: a save that combined this project with the
         // empty fields of a half-loaded page would remove its stored secrets and MCP servers.
+        _isStored = project is not null;
+        _connections = connections;
+        _knownConnections = [.. page.RepoProviders, .. page.IssueProviders, .. page.PipelineProviders];
+        if (keepsEdits && project is not null)
+        {
+            // Of the project itself, the Pipelines tab only changes which pipelines it has.
+            _project = _project with { TemplateIds = project.TemplateIds };
+            return;
+        }
         // A project that is not stored yet is being created — pre-populate with defaults, don't persist yet.
         _project = project ?? new PipelineProject { Id = projectId, Name = "", Enabled = true };
 
@@ -233,7 +269,6 @@
 
         // Populate settings overrides
         _draft = _project;
-        _blacklistedPathsText = _project.BlacklistedPaths != null ? string.Join(",", _project.BlacklistedPaths) : null;
         _steeringContent = _project.SteeringContent;
 
         // Populate the project review; an empty prompt shows the default one
@@ -248,7 +283,19 @@
         _editingMcpIndex = -1;
         _mcpForm = new();
         _loaded = true;
+
+        // A link can name a tab this project does not have.
+        if (!AvailableTabs().Contains(_activeTab))
+            _activeTab = TabOverview;
     }
+
+    private IReadOnlyList<string> AvailableTabs() =>
+    [
+        TabOverview, TabSecrets, TabSettings, TabMcp,
+        .. _isStored ? [TabPipelines] : Array.Empty<string>(),
+        .. Access.CanAdminister(ProjectId) ? [TabNotifications] : Array.Empty<string>(),
+        .. !IsDefaultProject ? [TabReview] : Array.Empty<string>(),
+    ];
 
     private RenderFragment RenderOverviewTab() => __builder =>
     {
@@ -269,7 +316,7 @@
     private RenderFragment RenderOverviewNameField() => __builder =>
     {
         <div class="form-group">
-            <label>Name</label>
+            <label><span class="required">Name</span></label>
             @if (Access.CanAdminister(ProjectId))
             {
                 <input type="text" @bind="_name" maxlength="128" data-testid="project-name-input" />
@@ -320,22 +367,35 @@
                 <label>Epic Issue Provider</label>
                 <span class="form-hint-icon" aria-hidden="true" title="Optional centralized issue tracker for cross-repo epic decomposition. When set, the loop polls this provider for agent:epic issues.">?</span>
             </div>
-            @if (Access.IsAdmin)
+            <select @bind="_epicIssueProviderId" data-testid="project-epic-provider-select">
+                <option value="">— None —</option>
+                @ConnectionOptions.Render(EpicTrackerOptions(), "issue trackers", ProjectsInUse)
+            </select>
+            @if (!Access.IsAdmin && StoredEpicTrackerIsGlobal)
             {
-                <select @bind="_epicIssueProviderId" data-testid="project-epic-provider-select">
-                    <option value="">— None —</option>
-                    @foreach (var provider in _issueProviders)
-                    {
-                        <option value="@provider.Id">@provider.DisplayName</option>
-                    }
-                </select>
-            }
-            else
-            {
-                <span>@(_issueProviders.FirstOrDefault(p => p.Id == _epicIssueProviderId)?.DisplayName ?? (string.IsNullOrEmpty(_epicIssueProviderId) ? "— None —" : _epicIssueProviderId))</span>
+                <span class="form-hint" data-testid="epic-tracker-warning">Only a global admin can select this global tracker again.</span>
             }
         </div>
     };
+
+    private bool ProjectsInUse => ProjectScope.InUse(_allProjects.Select(p => p.Id).Append(ProjectId), _issueProviders);
+
+    // A project admin gets only what the project owns, and of any other tracker its name.
+    private bool StoredEpicTrackerIsGlobal =>
+        !string.IsNullOrEmpty(_project.EpicIssueProviderId) && OwnedConnections().All(c => c.Id != _project.EpicIssueProviderId);
+
+    /// <summary>The trackers the project owns, for the global admin also the global ones, and the stored one whatever it is.</summary>
+    private List<ConnectionOption> EpicTrackerOptions()
+    {
+        var known = Access.IsAdmin ? _issueProviders : OwnedConnections().Where(c => c.Kind == ProviderKind.Issue);
+        var options = known.Where(c => c.OwnerProjectId is null || ConnectionUseRules.IsOwnedBy(c, ProjectId)).Select(ConnectionOption.Of).ToList();
+        if (_project.EpicIssueProviderId is { Length: > 0 } stored && options.TrueForAll(o => o.Id != stored))
+        {
+            var name = _issueProviders.FirstOrDefault(c => c.Id == stored)?.DisplayName ?? _connections?.EpicTrackerName ?? stored;
+            options.Add(new ConnectionOption(stored, name, false));
+        }
+        return options;
+    }
 
     private RenderFragment RenderOverviewActions() => __builder =>
     {
@@ -345,68 +405,6 @@
                 <button class="btn-save" @onclick="SaveOverviewAsync" data-testid="project-save-overview">Save Overview</button>
             </div>
         }
-    };
-
-    private RenderFragment RenderTemplatesTab() => __builder =>
-    {
-        <div class="provider-form">
-            <h3>Templates in this project</h3>
-            @if (_project.TemplateIds.Count == 0)
-            {
-                <p class="form-hint">No templates assigned to this project.</p>
-            }
-            else
-            {
-                <p class="form-hint">Listed by name, which is also the order the loop uses. The first enabled template with decomposition runs this project's epics.</p>
-                <div class="template-list">
-                    @for (var i = 0; i < _project.TemplateIds.Count; i++)
-                    {
-                        @RenderTemplateRow(i)
-                    }
-                </div>
-            }
-
-            @if (Access.IsAdmin)
-            {
-                <div class="template-add-row">
-                    <select @bind="_selectedTemplateToAdd">
-                        <option value="">— Select template to add —</option>
-                        @foreach (var template in GetAvailableTemplates())
-                        {
-                            <option value="@template.Id">@template.Name</option>
-                        }
-                    </select>
-                    <button class="btn-save" disabled="@(string.IsNullOrEmpty(_selectedTemplateToAdd))" @onclick="AddTemplate">Add</button>
-                </div>
-            }
-        </div>
-    };
-
-    private RenderFragment RenderTemplateRow(int index) => __builder =>
-    {
-        var templateId = _project.TemplateIds[index];
-        var template = _allTemplates.FirstOrDefault(t => t.Id == templateId);
-        var displayName = template?.Name ?? $"Unknown ({templateId[..8]}...)";
-
-        <div class="template-row">
-            <span class="template-name">@displayName</span>
-            @if (Access.IsAdmin)
-            {
-                <div class="template-actions">
-                    <select class="template-move-select" @onchange="e => MoveTemplateToProject(templateId, e.Value?.ToString())">
-                        <option value="">Move to…</option>
-                        @foreach (var proj in _allProjects.Where(p => p.Id != _project.Id))
-                        {
-                            <option value="@proj.Id">@proj.Name</option>
-                        }
-                    </select>
-                    @if (_project.Id != WellKnownIds.DefaultProjectId)
-                    {
-                        <button class="btn-icon btn-icon-danger" @onclick="() => RemoveTemplate(index)" title="Remove from project (moves to Default)">✕</button>
-                    }
-                </div>
-            }
-        </div>
     };
 
     private RenderFragment RenderSecretsTab() => __builder =>
@@ -513,90 +511,13 @@
     private RenderFragment RenderSettingsTab() => __builder =>
     {
         <div class="provider-form">
-            <p class="form-hint">Override global defaults for this project. Fields set to "Using global default" inherit from the global pipeline configuration.</p>
-
-            <h3>Retries &amp; Timeouts</h3>
-            @RenderIntOverride("Max Retries", nameof(PipelineConfiguration.MaxRetries), () => _draft.MaxRetries, v => _draft = _draft with { MaxRetries = v }, _globalConfig.MaxRetries)
-            @RenderIntOverride("Max Analysis Retries", nameof(PipelineConfiguration.MaxAnalysisRetries), () => _draft.MaxAnalysisRetries, v => _draft = _draft with { MaxAnalysisRetries = v }, _globalConfig.MaxAnalysisRetries)
-            @RenderIntOverride("Agent Timeout (minutes)", nameof(PipelineConfiguration.AgentTimeout), () => Minutes(_draft.AgentTimeout), v => _draft = _draft with { AgentTimeout = FromMinutes(v) }, (int)_globalConfig.AgentTimeout.TotalMinutes, SettingUnit.Minutes)
-            @RenderIntOverride("Max Infrastructure Retries", nameof(PipelineConfiguration.MaxInfrastructureRetries), () => _draft.MaxInfrastructureRetries, v => _draft = _draft with { MaxInfrastructureRetries = v }, _globalConfig.MaxInfrastructureRetries)
-            @RenderIntOverride("Stall Warning Interval (seconds)", nameof(PipelineConfiguration.StallWarningInterval), () => Seconds(_draft.StallWarningInterval), v => _draft = _draft with { StallWarningInterval = FromSeconds(v) }, (int)_globalConfig.StallWarningInterval.TotalSeconds, SettingUnit.Seconds)
-            @RenderIntOverride("Feedback Timeout (seconds)", nameof(PipelineConfiguration.FeedbackTimeoutSeconds), () => _draft.FeedbackTimeoutSeconds, v => _draft = _draft with { FeedbackTimeoutSeconds = v }, _globalConfig.FeedbackTimeoutSeconds)
-
-            <h3>Analysis</h3>
-            @RenderBoolOverride("Baseline Health Check Enabled", nameof(PipelineConfiguration.BaselineHealthCheckEnabled), () => _draft.BaselineHealthCheckEnabled, v => _draft = _draft with { BaselineHealthCheckEnabled = v }, _globalConfig.BaselineHealthCheckEnabled)
-            @RenderBoolOverride("Analysis Review Enabled", nameof(PipelineConfiguration.AnalysisReviewEnabled), () => _draft.AnalysisReviewEnabled, v => _draft = _draft with { AnalysisReviewEnabled = v }, _globalConfig.AnalysisReviewEnabled)
-            @RenderIntOverride("Analysis Refresh After Commits", nameof(PipelineConfiguration.AnalysisCommitThreshold), () => _draft.AnalysisCommitThreshold, v => _draft = _draft with { AnalysisCommitThreshold = v }, _globalConfig.AnalysisCommitThreshold)
-
-            <h3>External CI</h3>
-            @RenderIntOverride("CI Timeout (minutes)", nameof(PipelineConfiguration.ExternalCiTimeout), () => Minutes(_draft.ExternalCiTimeout), v => _draft = _draft with { ExternalCiTimeout = FromMinutes(v) }, (int)_globalConfig.ExternalCiTimeout.TotalMinutes, SettingUnit.Minutes)
-            @RenderIntOverride("CI Poll Interval (seconds)", nameof(PipelineConfiguration.ExternalCiPollInterval), () => Seconds(_draft.ExternalCiPollInterval), v => _draft = _draft with { ExternalCiPollInterval = FromSeconds(v) }, (int)_globalConfig.ExternalCiPollInterval.TotalSeconds, SettingUnit.Seconds)
-            @RenderIntOverride("CI Not Started Timeout (minutes)", nameof(PipelineConfiguration.CiNotStartedTimeout), () => Minutes(_draft.CiNotStartedTimeout), v => _draft = _draft with { CiNotStartedTimeout = FromMinutes(v) }, (int)_globalConfig.CiNotStartedTimeout.TotalMinutes, SettingUnit.Minutes)
-            @RenderIntOverride("CI Not Started Max Retries", nameof(PipelineConfiguration.CiNotStartedMaxRetries), () => _draft.CiNotStartedMaxRetries, v => _draft = _draft with { CiNotStartedMaxRetries = v }, _globalConfig.CiNotStartedMaxRetries)
-            @RenderIntOverride("CI Re-Polls After Branch Moves", nameof(PipelineConfiguration.CiCancelledMoveMaxRetries), () => _draft.CiCancelledMoveMaxRetries, v => _draft = _draft with { CiCancelledMoveMaxRetries = v }, _globalConfig.CiCancelledMoveMaxRetries)
-
-            <h3>Code Review</h3>
-            @RenderIntOverride("Review Iterations in Implementation Runs (0 = off)", "CodeReview.MaxIterations", () => _draft.CodeReview?.MaxIterations, v => SetCodeReview(o => o with { MaxIterations = v }), _globalConfig.CodeReview.MaxIterations)
-            @RenderStringOverride("Fix Prompt", "CodeReview.FixPrompt", () => _draft.CodeReview?.FixPrompt, v => SetCodeReview(o => o with { FixPrompt = v }), _globalConfig.CodeReview.FixPrompt ?? "")
-            @RenderBoolOverride("Acceptance Criteria Check", nameof(PipelineConfiguration.AcceptanceCriteriaEnabled), () => _draft.AcceptanceCriteriaEnabled, v => _draft = _draft with { AcceptanceCriteriaEnabled = v }, _globalConfig.AcceptanceCriteriaEnabled)
-            @RenderBoolOverride("Inline Comments on PR Reviews", "CodeReview.InlineComments.Enabled", () => _draft.CodeReview?.InlineComments?.Enabled, v => SetInlineComments(o => o with { Enabled = v }), _globalConfig.CodeReview.InlineComments.Enabled)
-            @RenderSeverityOverride("Minimum Severity for Inline Comments", "CodeReview.InlineComments.SeverityThreshold", () => _draft.CodeReview?.InlineComments?.SeverityThreshold, v => SetInlineComments(o => o with { SeverityThreshold = v }), _globalConfig.CodeReview.InlineComments.SeverityThreshold)
-            @RenderIntOverride("Max Inline Comments per Review", "CodeReview.InlineComments.MaxInlineComments", () => _draft.CodeReview?.InlineComments?.MaxInlineComments, v => SetInlineComments(o => o with { MaxInlineComments = v }), _globalConfig.CodeReview.InlineComments.MaxInlineComments)
-            @RenderBoolOverride("Prioritize Inline Comments by Severity", "CodeReview.InlineComments.OrderBySeverity", () => _draft.CodeReview?.InlineComments?.OrderBySeverity, v => SetInlineComments(o => o with { OrderBySeverity = v }), _globalConfig.CodeReview.InlineComments.OrderBySeverity)
-            @RenderIntOverride("Format Correction Retries", "CodeReview.InlineComments.MaxRetries", () => _draft.CodeReview?.InlineComments?.MaxRetries, v => SetInlineComments(o => o with { MaxRetries = v }), _globalConfig.CodeReview.InlineComments.MaxRetries)
-
-            <h3>Decomposition</h3>
-            @RenderIntOverride("Max Sub-Issues Per Epic", nameof(PipelineConfiguration.MaxDecompositionSubIssues), () => _draft.MaxDecompositionSubIssues, v => _draft = _draft with { MaxDecompositionSubIssues = v }, _globalConfig.MaxDecompositionSubIssues)
-            @RenderIntOverride("Max Files Per Sub-Issue", nameof(PipelineConfiguration.MaxDecompositionSubIssueFiles), () => _draft.MaxDecompositionSubIssueFiles, v => _draft = _draft with { MaxDecompositionSubIssueFiles = v }, _globalConfig.MaxDecompositionSubIssueFiles)
-            @RenderIntOverride("Max Open Issues for Context", nameof(PipelineConfiguration.MaxOpenIssuesForContext), () => _draft.MaxOpenIssuesForContext, v => _draft = _draft with { MaxOpenIssuesForContext = v }, _globalConfig.MaxOpenIssuesForContext)
-
-            <h3>Consolidation</h3>
-            @RenderIntOverride("Max Refactoring Proposals", nameof(PipelineConfiguration.MaxRefactoringProposals), () => _draft.MaxRefactoringProposals, v => _draft = _draft with { MaxRefactoringProposals = v }, _globalConfig.MaxRefactoringProposals)
-            @RenderBoolOverride("Refactoring Review Enabled", nameof(PipelineConfiguration.RefactoringReviewEnabled), () => _draft.RefactoringReviewEnabled, v => _draft = _draft with { RefactoringReviewEnabled = v }, _globalConfig.RefactoringReviewEnabled)
-            @if (Access.IsAdmin)
-            {
-                @RenderBoolOverride("Brain Consolidation Review Enabled", nameof(PipelineConfiguration.BrainConsolidationReviewEnabled), () => _draft.BrainConsolidationReviewEnabled, v => _draft = _draft with { BrainConsolidationReviewEnabled = v }, _globalConfig.BrainConsolidationReviewEnabled)
-                @RenderBoolOverride("Brain Read-Only", nameof(PipelineConfiguration.BrainReadOnly), () => _draft.BrainReadOnly, v => _draft = _draft with { BrainReadOnly = v }, _globalConfig.BrainReadOnly)
-            }
-
-            <h3>Triage</h3>
-            @RenderBoolOverride("Triage Review Enabled", nameof(PipelineConfiguration.TriageReviewEnabled), () => _draft.TriageReviewEnabled, v => _draft = _draft with { TriageReviewEnabled = v }, _globalConfig.TriageReviewEnabled)
-
-            <h3>Prompts</h3>
-            @RenderStringOverride("Analysis Prompt", nameof(PipelineConfiguration.AnalysisPrompt), () => _draft.AnalysisPrompt, v => _draft = _draft with { AnalysisPrompt = v }, _globalConfig.AnalysisPrompt)
-            @RenderStringOverride("Implementation Prompt", nameof(PipelineConfiguration.ImplementationPrompt), () => _draft.ImplementationPrompt, v => _draft = _draft with { ImplementationPrompt = v }, _globalConfig.ImplementationPrompt)
-            @RenderStringOverride("Analysis Review Prompt", nameof(PipelineConfiguration.AnalysisReviewPrompt), () => _draft.AnalysisReviewPrompt, v => _draft = _draft with { AnalysisReviewPrompt = v }, _globalConfig.AnalysisReviewPrompt)
-            @RenderStringOverride("Analysis Refinement Prompt", nameof(PipelineConfiguration.AnalysisRefinementPrompt), () => _draft.AnalysisRefinementPrompt, v => _draft = _draft with { AnalysisRefinementPrompt = v }, _globalConfig.AnalysisRefinementPrompt)
+            <ProjectOverridesEditor Project="_draft" ProjectChanged="p => _draft = p" Global="_globalConfig" IsGlobalAdmin="Access.IsAdmin" />
 
             <h3>Steering</h3>
             <div class="form-group">
                 <label>Steering Instructions</label>
                 <p class="form-hint">These instructions are provided to every agent working on issues in this project. Use them for cross-cutting rules like code style, build commands, tool preferences, or quality expectations.</p>
                 <textarea @bind="_steeringContent" rows="15" placeholder="@SteeringPlaceholder"></textarea>
-            </div>
-
-            <h3>Commit Blacklist</h3>
-            <div class="form-group override-group" data-setting="@nameof(PipelineConfiguration.BlacklistedPaths)">
-                <div class="override-header">
-                    <label>Blacklisted Paths</label>
-                    @if (_blacklistedPathsText is not null)
-                    {
-                        <button class="btn-revert" @onclick="() => _blacklistedPathsText = null">Reset to global</button>
-                    }
-                    else
-                    {
-                        <button class="btn-override" @onclick="OverrideBlacklistedPaths">Override</button>
-                    }
-                </div>
-                @if (_blacklistedPathsText is not null)
-                {
-                    <input type="text" @bind="_blacklistedPathsText" />
-                    <span class="form-hint">Comma-separated paths excluded from commits. Overrides global blacklist for this project.</span>
-                }
-                else
-                {
-                    <span class="global-default-hint">Using global default: @string.Join(", ", _globalConfig.BlacklistedPaths)</span>
-                }
             </div>
 
             <div class="pipeline-form-actions">
@@ -608,218 +529,17 @@
         </div>
     };
 
-    // Each override renders with data-setting set to the setting's path; a test checks the tab offers every project-overridable setting.
-    // Number inputs take their limits from the setting's [Range]; the API rejects a value outside it when the project is saved.
-    private RenderFragment RenderIntOverride(string label, string setting, Func<int?> getter, Action<int?> setter, int globalDefault, SettingUnit unit = SettingUnit.None) => __builder =>
-    {
-        var value = getter();
-        <div class="form-group override-group" data-setting="@setting">
-            <div class="override-header">
-                <label>@label</label>
-                @if (value.HasValue)
-                {
-                    <button class="btn-revert" @onclick="() => { setter(null); }">Reset to global</button>
-                }
-                else
-                {
-                    <button class="btn-override" @onclick="() => { setter(globalDefault); }">Override</button>
-                }
-            </div>
-            @if (value.HasValue)
-            {
-                <input type="number" value="@value.Value" @onchange="e => setter(int.TryParse(e.Value?.ToString(), out var v) ? v : null)" min="@SettingLimits.Min(setting, unit)" max="@SettingLimits.Max(setting, unit)" />
-            }
-            else
-            {
-                <span class="global-default-hint">Using global default: @globalDefault</span>
-            }
-        </div>
-    };
-
-    private RenderFragment RenderSeverityOverride(string label, string setting, Func<FindingSeverity?> getter, Action<FindingSeverity?> setter, FindingSeverity globalDefault) => __builder =>
-    {
-        var value = getter();
-        <div class="form-group override-group" data-setting="@setting">
-            <div class="override-header">
-                <label>@label</label>
-                @if (value.HasValue)
-                {
-                    <button class="btn-revert" @onclick="() => { setter(null); }">Reset to global</button>
-                }
-                else
-                {
-                    <button class="btn-override" @onclick="() => { setter(globalDefault); }">Override</button>
-                }
-            </div>
-            @if (value.HasValue)
-            {
-                <select value="@value.Value" @onchange="e => setter(Enum.TryParse<FindingSeverity>(e.Value?.ToString(), out var v) ? v : null)">
-                    <option value="@FindingSeverity.Critical">Critical</option>
-                    <option value="@FindingSeverity.Warning">Warning</option>
-                    <option value="@FindingSeverity.Suggestion">Suggestion</option>
-                </select>
-            }
-            else
-            {
-                <span class="global-default-hint">Using global default: @globalDefault</span>
-            }
-        </div>
-    };
-
-    private RenderFragment RenderBoolOverride(string label, string setting, Func<bool?> getter, Action<bool?> setter, bool globalDefault) => __builder =>
-    {
-        var value = getter();
-        <div class="form-group override-group" data-setting="@setting">
-            <div class="override-header">
-                <label>@label</label>
-                @if (value.HasValue)
-                {
-                    <button class="btn-revert" @onclick="() => { setter(null); }">Reset to global</button>
-                }
-                else
-                {
-                    <button class="btn-override" @onclick="() => { setter(globalDefault); }">Override</button>
-                }
-            </div>
-            @if (value.HasValue)
-            {
-                <label class="form-checkbox-inline">
-                    <input type="checkbox" checked="@value.Value" @onchange="e => setter((bool?)e.Value)" />
-                    @(value.Value ? "Enabled" : "Disabled")
-                </label>
-            }
-            else
-            {
-                <span class="global-default-hint">Using global default: @(globalDefault ? "Enabled" : "Disabled")</span>
-            }
-        </div>
-    };
-
-    private RenderFragment RenderStringOverride(string label, string setting, Func<string?> getter, Action<string?> setter, string globalDefault) => __builder =>
-    {
-        var value = getter();
-        <div class="form-group override-group" data-setting="@setting">
-            <div class="override-header">
-                <label>@label</label>
-                @if (value is not null)
-                {
-                    <button class="btn-revert" @onclick="() => { setter(null); }">Reset to global</button>
-                }
-                else
-                {
-                    <button class="btn-override" @onclick="() => { setter(globalDefault); }">Override</button>
-                }
-            </div>
-            @if (value is not null)
-            {
-                <textarea @bind="value" @bind:after="() => setter(value)" rows="4"></textarea>
-            }
-            else
-            {
-                <span class="global-default-hint">Using global default (click Override to customize)</span>
-            }
-        </div>
-    };
-
-    private IEnumerable<PipelineJobTemplate> GetAvailableTemplates()
-    {
-        var currentProjectIds = _project.TemplateIds.ToHashSet();
-        return _allTemplates.Where(t => !currentProjectIds.Contains(t.Id));
-    }
-
-    private async Task AddTemplate()
-    {
-        if (string.IsNullOrEmpty(_selectedTemplateToAdd)) return;
-
-        // Find source project that currently owns this template
-        var sourceProject = _allProjects.FirstOrDefault(p => p.TemplateIds.Contains(_selectedTemplateToAdd));
-        if (sourceProject is null)
-        {
-            await OnShowStatus.InvokeAsync(("Template not found in any project.", true));
-            return;
-        }
-
-        try
-        {
-            await Guard.DemandAsync(AccessRole.Admin, null, "AddTemplate");
-            await ConfigClient.MoveTemplateAsync(sourceProject.Id, _project.Id, _selectedTemplateToAdd, _cts.Token);
-            _selectedTemplateToAdd = null;
-            await ReloadAfterMoveAsync("Template added to project.");
-        }
-        catch (AccessDeniedException)
-        {
-            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
-        }
-        catch (OperationCanceledException)
-        {
-            // TODO: Re-throwing OperationCanceledException from a Blazor event handler propagates through
-            // the renderer's event dispatch path. On Blazor Server this tears down the SignalR circuit;
-            // on WASM it surfaces as an unhandled JS exception. Neither produces a visible UI error.
-            // The correct pattern for routine cancellation (user navigating away) is to swallow this
-            // silently (or log it) rather than re-throw. Fix by replacing `throw` with a silent return
-            // or a log-only call.
-            throw;
-        }
-        catch (Exception ex)
-        {
-            await OnShowStatus.InvokeAsync(($"Failed to add template: {ex.Message}", true));
-        }
-    }
-
-    private async Task RemoveTemplate(int index)
-    {
-        var templateId = _project.TemplateIds[index];
-
-        try
-        {
-            await Guard.DemandAsync(AccessRole.Admin, null, "RemoveTemplate");
-            await ConfigClient.MoveTemplateAsync(_project.Id, WellKnownIds.DefaultProjectId, templateId, _cts.Token);
-            await ReloadAfterMoveAsync("Template moved to Default project.");
-        }
-        catch (AccessDeniedException)
-        {
-            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            await OnShowStatus.InvokeAsync(($"Failed to remove template: {ex.Message}", true));
-        }
-    }
-
-    private async Task MoveTemplateToProject(string templateId, string? targetProjectId)
-    {
-        if (string.IsNullOrEmpty(targetProjectId)) return;
-
-        try
-        {
-            await Guard.DemandAsync(AccessRole.Admin, null, "MoveTemplateToProject");
-            await ConfigClient.MoveTemplateAsync(_project.Id, targetProjectId, templateId, CancellationToken.None);
-            await ReloadAfterMoveAsync("Template moved to another project.");
-        }
-        catch (AccessDeniedException)
-        {
-            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
-        }
-        catch (Exception ex)
-        {
-            await OnShowStatus.InvokeAsync(($"Failed to move template: {ex.Message}", true));
-        }
-    }
-
     /// <summary>
-    /// Reads the page again after a template was moved. The move is stored, so a failed read is not reported as a failed
-    /// move: the page keeps the project and the edits it shows, and the message says that they may be old.
+    /// Reads the pipelines and connections again after one of them was changed. That is stored, so a failed read is not
+    /// reported as a failure of it: the page keeps what it shows, and the message says that it may be old.
     /// </summary>
-    private async Task ReloadAfterMoveAsync(string done)
+    private async Task ShowChangedPipelinesAsync(string done)
     {
         try
         {
-            await LoadDataAsync();
+            await LoadDataAsync(keepsEdits: true);
         }
+        catch (OperationCanceledException) when (_token.IsCancellationRequested) { /* The project was left. */ }
         catch (Exception ex)
         {
             await OnShowStatus.InvokeAsync(($"{done} The page could not be reloaded and may show old data: {ex.Message}", true));
@@ -827,6 +547,32 @@
         }
 
         await OnProjectSaved.InvokeAsync();
+        await OnShowStatus.InvokeAsync((done, false));
+    }
+
+    /// <summary>
+    /// Reports a stored project. The first save of a new one brings its Pipelines tab; only its connections are read for
+    /// that, because reading the whole page again would drop what the other tabs hold.
+    /// </summary>
+    private async Task ShowSavedAsync(string done)
+    {
+        await OnProjectSaved.InvokeAsync();
+        if (!_isStored)
+        {
+            var projectId = _project.Id;
+            try
+            {
+                var connections = await Connections.GetConnectionsAsync(projectId, _token);
+                // Another project was opened meanwhile; its own load fills the page.
+                if (projectId == ProjectId)
+                    (_connections, _isStored) = (connections, true);
+            }
+            catch (Exception ex)
+            {
+                await OnShowStatus.InvokeAsync(($"{done} Reload the page to add pipelines: {ex.Message}", true));
+                return;
+            }
+        }
         await OnShowStatus.InvokeAsync((done, false));
     }
 
@@ -845,6 +591,11 @@
             // Preserve operator-only fields when the caller is a project admin (not a global admin).
             if (!Access.IsAdmin)
             {
+                // The project save keeps the stored epic tracker, so a project admin changes it on its own route. First,
+                // because it can be refused, and then nothing of the page is stored.
+                if (!string.Equals(_epicIssueProviderId ?? "", _project.EpicIssueProviderId ?? "", StringComparison.Ordinal))
+                    await Connections.SetEpicTrackerAsync(ProjectId, string.IsNullOrEmpty(_epicIssueProviderId) ? null : _epicIssueProviderId);
+
                 var stored = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None);
                 if (stored is null)
                 {
@@ -871,8 +622,7 @@
 
             _project = toSave;
             await ConfigClient.SaveProjectAsync(_project, CancellationToken.None);
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Project overview saved.", false));
+            await ShowSavedAsync("Project overview saved.");
         }
         catch (AccessDeniedException)
         {
@@ -915,8 +665,7 @@
 
             _project = toSave;
             await ConfigClient.SaveProjectAsync(_project, CancellationToken.None);
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Project secrets saved.", false));
+            await ShowSavedAsync("Project secrets saved.");
         }
         catch (AccessDeniedException)
         {
@@ -967,8 +716,7 @@
             await ConfigClient.SaveProjectAsync(updated, CancellationToken.None);
             _project = updated;
             _draft = _draft with { ProjectReviewEnabled = updated.ProjectReviewEnabled, ProjectReviewers = updated.ProjectReviewers };
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Project review saved.", false));
+            await ShowSavedAsync("Project review saved.");
         }
         catch (AccessDeniedException)
         {
@@ -1001,7 +749,7 @@
                 ProjectReviewEnabled = _project.ProjectReviewEnabled,
                 ProjectReviewers = _project.ProjectReviewers,
                 TemplateIds = _project.TemplateIds,
-                BlacklistedPaths = ParseBlacklistedPaths(_blacklistedPathsText),
+                BlacklistedPaths = _draft.BlacklistedPaths is { Count: > 0 } paths ? paths : null,
                 SteeringContent = string.IsNullOrWhiteSpace(_steeringContent) ? null : _steeringContent.Trim()
             };
 
@@ -1027,8 +775,7 @@
             await ConfigClient.SaveProjectAsync(updated, CancellationToken.None);
             _project = updated;
             _draft = updated;
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Project settings saved.", false));
+            await ShowSavedAsync("Project settings saved.");
         }
         catch (AccessDeniedException)
         {
@@ -1038,27 +785,6 @@
         {
             await OnShowStatus.InvokeAsync(($"Failed to save: {ex.Message}", true));
         }
-    }
-
-    private static int? Minutes(TimeSpan? value) => value.HasValue ? (int)value.Value.TotalMinutes : null;
-    private static int? Seconds(TimeSpan? value) => value.HasValue ? (int)value.Value.TotalSeconds : null;
-    private static TimeSpan? FromMinutes(int? value) => value.HasValue ? TimeSpan.FromMinutes(value.Value) : null;
-    private static TimeSpan? FromSeconds(int? value) => value.HasValue ? TimeSpan.FromSeconds(value.Value) : null;
-
-    /// <summary>Changes the draft's code review overrides; overrides with nothing set become null (inherit everything).</summary>
-    private void SetCodeReview(Func<CodeReviewOverrides, CodeReviewOverrides> change)
-    {
-        var next = change(_draft.CodeReview ?? new CodeReviewOverrides());
-        var empty = next.FixPrompt is null && next.MaxIterations is null && next.InlineComments is null;
-        _draft = _draft with { CodeReview = empty ? null : next };
-    }
-
-    private void SetInlineComments(Func<InlineCommentOverrides, InlineCommentOverrides> change)
-    {
-        var next = change(_draft.CodeReview?.InlineComments ?? new InlineCommentOverrides());
-        var empty = next.Enabled is null && next.MaxInlineComments is null && next.MaxRetries is null
-            && next.OrderBySeverity is null && next.SeverityThreshold is null;
-        SetCodeReview(o => o with { InlineComments = empty ? null : next });
     }
 
     // --- Secrets management ---
@@ -1079,20 +805,6 @@
         foreach (var secret in _secrets.Where(s => !string.IsNullOrWhiteSpace(s.Key)))
             dict[secret.Key] = secret.Value;
         return dict.Count > 0 ? dict : null;
-    }
-
-    private static IReadOnlyList<string>? ParseBlacklistedPaths(string? input)
-    {
-        if (input is null) return null;
-        var paths = input.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Where(p => !string.IsNullOrWhiteSpace(p))
-            .ToList();
-        return paths.Count > 0 ? paths : null;
-    }
-
-    private void OverrideBlacklistedPaths()
-    {
-        _blacklistedPathsText = string.Join(",", _globalConfig.BlacklistedPaths);
     }
 
     // ── MCP Servers tab ───────────────────────────────────────────────────────
@@ -1169,7 +881,7 @@
             <div class="provider-form" style="margin-top: 8px;">
                 <h4 style="margin-top: 0;">@(_editingMcpIndex >= 0 ? "Edit" : "Add") MCP Server</h4>
                 <div class="form-group">
-                    <label>Name *</label>
+                    <label><span class="required">Name</span></label>
                     <input type="text" @bind="_mcpForm.Name" placeholder="e.g. context7" />
                 </div>
                 <div class="form-group">
@@ -1183,7 +895,7 @@
                 @if (McpServerForms.IsUrlBased(_mcpForm.Type))
                 {
                     <div class="form-group">
-                        <label>URL *</label>
+                        <label><span class="required">URL</span></label>
                         <input type="text" @bind="_mcpForm.Url" placeholder="e.g. https://mcp.context7.com/mcp" />
                     </div>
                     <div class="form-group">
@@ -1194,7 +906,7 @@
                 else
                 {
                     <div class="form-group">
-                        <label>Command *</label>
+                        <label><span class="required">Command</span></label>
                         <input type="text" @bind="_mcpForm.Command" placeholder="e.g. uvx" />
                     </div>
                     <div class="form-group">
@@ -1295,8 +1007,7 @@
 
             _project = toSave;
             await ConfigClient.SaveProjectAsync(_project, CancellationToken.None);
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Project MCP servers saved.", false));
+            await ShowSavedAsync("Project MCP servers saved.");
         }
         catch (AccessDeniedException)
         {
@@ -1332,8 +1043,7 @@
             await ConfigClient.SaveProjectAsync(toSave, CancellationToken.None);
             _project = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None) ?? toSave;
             _draft = _draft with { Notifications = _project.Notifications };
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Project notifications saved.", false));
+            await ShowSavedAsync("Project notifications saved.");
         }
         catch (AccessDeniedException)
         {

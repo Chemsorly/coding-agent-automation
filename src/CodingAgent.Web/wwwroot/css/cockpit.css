@@ -379,7 +379,8 @@
 .cockpit-page-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .badge-project { font-size: 12.5px; font-weight: 500; color: var(--text-muted); }
 .cockpit-page-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; max-width: 60%; }
-.settings-readonly-row { display: flex; align-items: center; gap: 8px; }
+.settings-readonly-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.settings-readonly-row > :is(a, .form-checkbox-inline) { flex: none; white-space: nowrap; }
 
 .cockpit-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .cockpit-filter-toggle {
@@ -616,8 +617,9 @@
 .cockpit .work-table .btn-cancel-small:hover { border-color: var(--error); background: var(--error); color: #fff; }
 
 /* Pipelines templates: template and provider names are long repo slugs — wrap them instead. */
-.cockpit .template-table td:nth-child(-n+5) { white-space: normal; overflow-wrap: break-word; min-width: 112px; }
+.cockpit .template-table td:nth-child(-n+2) { white-space: normal; overflow-wrap: break-word; min-width: 112px; }
 .cockpit .template-table tr:not(.feature-config-row) > :is(th, td) { padding-left: 7px; padding-right: 7px; }
+.cockpit .project-group-link { margin-left: auto; font-size: 0.8rem; }
 .cockpit .template-table .feature-badge-bar { flex-wrap: wrap; }
 
 /* Routing editor (RouteTable on Settings → Routing and the repository Binding card): each select was as wide
@@ -752,6 +754,27 @@
 .cockpit .notifications-section > .monitoring-empty + h3 { margin-top: 20px; }
 .cockpit .notifications-section > h3 + .form-hint { margin-top: 4px; }
 .cockpit .notifications-section > .notification-template-editor + .form-buttons { margin-top: 16px; }
+
+/* One field per row: the label on the left, its control and hints on the right, and a line between the rows. */
+.cockpit .form-rows > .form-group {
+    display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: center; gap: 6px 20px;
+    margin: 0; padding: 12px 0; border-top: 1px solid var(--border);
+}
+.cockpit .form-rows > .form-group > * { grid-column: 2; }
+.cockpit .form-rows > .form-group:not(.form-checkbox) > :first-child { grid-column: 1; margin: 0; }
+.cockpit .form-rows > .form-group > .feature-badge { justify-self: start; }
+.cockpit .form-rows > .cockpit-card-header + .form-group,
+.cockpit .cockpit-card-header + .form-rows > .form-group:first-child { padding-top: 0; border-top: 0; }
+.cockpit .choice-cards + .form-rows { margin-top: 14px; }
+.cockpit .form-rows + .form-hint { margin: 0 0 12px; }
+.cockpit .form-rows > .form-hint + .form-group,
+.cockpit .form-rows > .setup-steps-section + .form-group { margin-top: 12px; }
+.cockpit .provider-form > .form-rows + .form-rows { margin-top: -10px; }
+.cockpit .form-rows > .form-group + .form-buttons { margin: 0; padding-top: 14px; border-top: 1px solid var(--border); }
+@media (max-width: 768px) {
+    .cockpit .form-rows > .form-group { grid-template-columns: minmax(0, 1fr); }
+    .cockpit .form-rows > .form-group > * { grid-column: 1; }
+}
 
 /* Cards are as wide as the window; single-line controls stretched to 1300px at 1885px. Text areas keep
    the full width for prompts. */

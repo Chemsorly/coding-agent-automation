@@ -65,7 +65,7 @@ public sealed class SettingsPage
         await ClickAddProviderAsync();
     }
 
-    /// <summary>Navigates to the Repository section and clicks the "+ Add repository" button.</summary>
+    /// <summary>Navigates to the Repository section and clicks the "+ Add repository connection" button.</summary>
     public async Task ClickAddRepoProviderAsync()
     {
         await SelectTreeNodeAsync("Repositories");

@@ -134,4 +134,5 @@ public sealed record RequeueTarget(
     string IssueIdentifier,
     string IssueProviderConfigId,
     string? RepoProviderConfigId,
-    string? AgentId);
+    string? AgentId,
+    bool RestoreQueueLabel = true);
