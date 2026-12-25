@@ -100,8 +100,8 @@ public sealed class RepositoryPageSaveTests : E2ETestBase
         // Wait for brain-sharing-hint to appear (conditional rendering after BrainProviderId is set)
         await Page.WaitForSelectorAsync("[data-testid='brain-sharing-hint']", new() { Timeout = 5_000 });
 
-        // Check Brain Repository Read-Only
-        await Page.GetByLabel("Brain Repository Read-Only").CheckAsync();
+        // Check Brain read-only
+        await Page.GetByLabel("Brain read-only").CheckAsync();
 
         // Select pipeline provider
         var pipelineGroup = bindingCard.Locator(".form-group").Filter(
