@@ -1,0 +1,279 @@
+@using CodingAgent.Pipeline.Models
+@using CodingAgent.Pipeline.Services
+@inject IUiProjectConnectionClient Connections
+@inject IUiConsolidationClient Consolidation
+@inject CurrentAccess Access
+
+@* Spec 062 5.1: the connections a project owns, for its admins. *@
+<div class="provider-form">
+    <h3>Project connections</h3>
+    <p class="form-hint">Only this project can use these connections. To connect a new repository with its tracker and CI, use <a href="@($"projects/{ProjectId}/repositories/new")">Add repository</a>.</p>
+
+    @if (Page.Connections.Count == 0)
+    {
+        <div class="monitoring-empty">No connections yet.</div>
+    }
+    @foreach (var group in Groups())
+    {
+        <h4 class="connection-group">@group.Title</h4>
+        <div class="provider-list" data-testid="@group.TestId">
+            @foreach (var row in group.Rows)
+            {
+                @Row(row)
+            }
+        </div>
+    }
+
+    @if (_deleting is not null)
+    {
+        <div class="agent-detail-confirm" data-testid="delete-connection-confirm">
+            <p>Delete the connection "@_deleting.DisplayName"?</p>
+            <div class="confirm-buttons">
+                <button type="button" class="btn-delete" @onclick="DeleteAsync">Delete</button>
+                <button type="button" class="btn-cancel" @onclick="() => _deleting = null">Cancel</button>
+            </div>
+        </div>
+    }
+
+    @if (_draft is not null)
+    {
+        @Form(_draft)
+    }
+    else
+    {
+        <button type="button" class="btn-add" @onclick="Add">+ Add connection</button>
+    }
+</div>
+
+@code {
+    /// <summary>What a connection is for: the four groups of the tab, and the choice when one is added.</summary>
+    private sealed record Purpose(string Id, string Title, string Label, ProviderKind Kind, RepositoryRole Role);
+
+    private static readonly Purpose[] Purposes =
+    [
+        new("repository", "Repository connections", "Repository", ProviderKind.Repository, RepositoryRole.Work),
+        new("brain", "Brains", "Brain", ProviderKind.Repository, RepositoryRole.Brain),
+        new("tracker", "Issue trackers", "Issue tracker", ProviderKind.Issue, RepositoryRole.Work),
+        new("ci", "CI", "CI", ProviderKind.Pipeline, RepositoryRole.Work),
+    ];
+
+    [Parameter, EditorRequired] public string ProjectId { get; set; } = "";
+    [Parameter, EditorRequired] public UiProjectConnections Page { get; set; } = default!;
+
+    /// <summary>Raised with what was done, after a connection was stored or deleted.</summary>
+    [Parameter] public EventCallback<string> OnChanged { get; set; }
+    [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
+
+    // The form: a new connection while _editing is null.
+    private ConnectionDraft? _draft;
+    private ProviderConfig? _editing;
+    private Purpose _purpose = Purposes[0];
+    private string _name = "";
+    private string? _formError;
+    private bool _saving;
+
+    private ProviderConfig? _deleting;
+    // One request per row at a time, and the last answer below its row.
+    private readonly HashSet<string> _busy = [];
+    private readonly Dictionary<string, (string Message, bool IsError)> _answers = [];
+
+    private IEnumerable<(string Title, string TestId, List<UiProjectConnection> Rows)> Groups() => Purposes
+        .Select(p => (p.Title, $"connections-{p.Id}", Page.Connections.Where(c => PurposeOf(c.Connection) == p).ToList()))
+        .Where(g => g.Item3.Count > 0);
+
+    private static Purpose PurposeOf(ProviderConfig c) => Purposes.First(p => p.Kind == c.Kind && p.Role == c.RepositoryRole);
+
+    private RenderFragment Row(UiProjectConnection row) => __builder =>
+    {
+        var connection = row.Connection;
+        var busy = _busy.Contains(connection.Id);
+        <div class="provider-card" @key="connection.Id" data-testid="connection-row">
+            <div class="provider-info">
+                <strong>@connection.DisplayName</strong>
+                <span class="provider-type">@connection.ProviderType</span>
+                <span class="provider-detail">@ConnectionPlace.Full(connection)</span>
+                <span class="form-hint" data-testid="connection-uses">@(row.Uses.Count == 0 ? "Not used" : $"Used by {string.Join(", ", row.Uses)}")</span>
+                @if (IsBrain(connection))
+                {
+                    <span class="form-hint" data-testid="brain-review">@ReviewText</span>
+                }
+            </div>
+            <div class="provider-actions">
+                @if (IsBrain(connection))
+                {
+                    <button type="button" class="btn-edit" disabled="@(busy || row.ReviewTemplateId is null)" title="@row.ReviewUnavailable" @onclick="() => ReviewAsync(row)">Review now</button>
+                }
+                @if (connection.Kind == ProviderKind.Issue)
+                {
+                    <button type="button" class="btn-edit" disabled="@busy" @onclick="() => CreateLabelsAsync(connection)">Create labels</button>
+                }
+                <button type="button" class="btn-edit" disabled="@busy" @onclick="() => CheckAsync(connection)">Check</button>
+                <button type="button" class="btn-edit" disabled="@busy" @onclick="() => Edit(connection)">Edit</button>
+                <button type="button" class="btn-delete" disabled="@(busy || row.Uses.Count > 0)" title="@(row.Uses.Count > 0 ? $"In use: {string.Join(", ", row.Uses)}" : null)"
+                        @onclick="() => _deleting = connection">Delete</button>
+            </div>
+            @if (_answers.TryGetValue(connection.Id, out var answer))
+            {
+                <div class="settings-status connection-answer @(answer.IsError ? "status-error" : "status-success")" role="status">@answer.Message</div>
+            }
+        </div>
+    };
+
+    private RenderFragment Form(ConnectionDraft draft) => __builder =>
+    {
+        <div class="provider-form" data-testid="connection-form">
+            <h4>@(_editing is null ? "Add connection" : $"Edit \"{_editing.DisplayName}\"")</h4>
+            <div class="connection-fields">
+                @if (_editing is null)
+                {
+                    <div class="form-group">
+                        <label for="connection-purpose">Used as</label>
+                        <select id="connection-purpose" value="@_purpose.Id" @onchange="ChangePurpose" data-testid="connection-purpose">
+                            @foreach (var purpose in Purposes)
+                            {
+                                <option value="@purpose.Id">@purpose.Label</option>
+                            }
+                        </select>
+                    </div>
+                }
+                <div class="form-group">
+                    <label for="connection-name">Name</label>
+                    <input id="connection-name" type="text" maxlength="128" @bind="_name" @bind:event="oninput" data-testid="connection-name" />
+                </div>
+            </div>
+            <ConnectionPartEditor @key="_editing" Draft="draft" DraftChanged="d => _draft = d" Kind="_purpose.Kind" Role="_purpose.Role"
+                AllowedServers="Access.IsAdmin ? null : Page.AllowedServers" FetchRepositories="c => Connections.ListRepositoriesAsync(ProjectId, c)" />
+            @if (_editing is not null)
+            {
+                <p class="form-hint">A stored credential only works for the repository it was entered for. To point the connection elsewhere, enter the credentials again.</p>
+            }
+            @if (_formError is not null)
+            {
+                <div class="settings-status status-error" role="alert" data-testid="connection-form-error">@_formError</div>
+            }
+            <div class="form-buttons">
+                <button type="button" class="btn-save" disabled="@_saving" @onclick="SaveAsync">@(_saving ? "Checking..." : "Save")</button>
+                <button type="button" class="btn-cancel" disabled="@_saving" @onclick="CloseForm">Cancel</button>
+            </div>
+        </div>
+    };
+
+    private string ReviewText => Page.BrainReviewAfterRuns switch
+    {
+        0 => "Automatic review is off",
+        1 => "Reviewed automatically after 1 run",
+        var n => $"Reviewed automatically after {n} runs",
+    };
+
+    private static bool IsBrain(ProviderConfig c) => c is { Kind: ProviderKind.Repository, RepositoryRole: RepositoryRole.Brain };
+
+    // ── The form ────────────────────────────────────────────────────────
+
+    private void Add()
+    {
+        (_editing, _purpose, _name, _formError) = (null, Purposes[0], "", null);
+        _draft = NewDraft();
+    }
+
+    private void Edit(ProviderConfig connection)
+    {
+        (_editing, _purpose, _name, _formError) = (connection, PurposeOf(connection), connection.DisplayName, null);
+        _draft = ConnectionDraft.Of(connection);
+        _answers.Remove(connection.Id);
+    }
+
+    private void CloseForm() => (_draft, _editing, _formError) = (null, null, null);
+
+    private ConnectionDraft NewDraft() => ConnectionDraft.New(ConnectionProviderTypes.All.First(t => t.Kinds.Contains(_purpose.Kind)), _purpose.Kind);
+
+    private void ChangePurpose(ChangeEventArgs e)
+    {
+        var before = _purpose.Kind;
+        _purpose = Purposes.First(p => p.Id == e.Value?.ToString());
+        // Only a repository has a base branch; what else was entered stays while the kind does.
+        if (_purpose.Kind != before)
+            _draft = NewDraft();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_draft is null || _saving) return;
+        var (editing, config) = (_editing, _draft.ToConfig(_purpose.Kind, _purpose.Role, _name));
+        _formError = ConnectionDraftRules.Validate(config);
+        if (_formError is not null) return;
+
+        _saving = true;
+        try
+        {
+            if (editing is null)
+                await Connections.AddConnectionAsync(ProjectId, config);
+            else
+                await Connections.ChangeConnectionAsync(ProjectId, editing.Id, config);
+        }
+        catch (Exception ex)
+        {
+            _formError = ex.Message;
+            return;
+        }
+        finally
+        {
+            _saving = false;
+        }
+        CloseForm();
+        await OnChanged.InvokeAsync($"Connection \"{_name.Trim()}\" saved.");
+    }
+
+    // ── The rows ────────────────────────────────────────────────────────
+
+    private Task CheckAsync(ProviderConfig connection) => AskAsync(connection.Id, async () =>
+    {
+        // The masked credentials go back as they came; the API knows the stored ones.
+        var draft = ConnectionDraft.Of(connection).ToConfig(connection.Kind, connection.RepositoryRole, connection.DisplayName);
+        var check = await Connections.CheckConnectionAsync(ProjectId, connection.Id, draft);
+        return (check.Message, !check.Success);
+    });
+
+    private Task CreateLabelsAsync(ProviderConfig connection) => AskAsync(connection.Id, async () =>
+        await Connections.EnsureAgentLabelsAsync(ProjectId, connection.Id)
+            ? ("The agent labels exist.", false)
+            : ("Some agent labels could not be created. Check the permissions of the app or token.", true));
+
+    private Task ReviewAsync(UiProjectConnection row) => AskAsync(row.Connection.Id, async () =>
+        (await Consolidation.TriggerAsync(ConsolidationRunType.BrainConsolidation, row.ReviewTemplateId, autoDispatch: false), false));
+
+    private async Task AskAsync(string connectionId, Func<Task<(string Message, bool IsError)>> ask)
+    {
+        if (!_busy.Add(connectionId)) return;
+        _answers.Remove(connectionId);
+        try
+        {
+            _answers[connectionId] = await ask();
+        }
+        catch (Exception ex)
+        {
+            _answers[connectionId] = (ex.Message, true);
+        }
+        finally
+        {
+            _busy.Remove(connectionId);
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        if (_deleting is not { } connection) return;
+        _deleting = null;
+        try
+        {
+            await Connections.DeleteConnectionAsync(ProjectId, connection.Id);
+        }
+        catch (Exception ex)
+        {
+            await OnShowStatus.InvokeAsync((ex.Message, true));
+            return;
+        }
+        if (_editing?.Id == connection.Id)
+            CloseForm();
+        await OnChanged.InvokeAsync($"Connection \"{connection.DisplayName}\" deleted.");
+    }
+}

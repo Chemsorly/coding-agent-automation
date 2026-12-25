@@ -246,6 +246,8 @@ select option { background: var(--surface); color: var(--text); }
 @media (max-width: 768px) { .provider-form-row { flex-direction: column; } .provider-help { flex: none; } }
 /* The fields of one connection side by side where there is room (Add repository, a project's Connections tab). */
 .connection-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px 16px; align-items: start; }
+.connection-group { margin: 8px 0 0; font-size: 0.85rem; font-weight: 600; color: var(--text); }
+.provider-card .connection-answer { flex: 1 0 100%; }
 /* A radio choice with a line of explanation, and a row of plain switches. */
 .choice-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
 .choice-card { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); cursor: pointer; }

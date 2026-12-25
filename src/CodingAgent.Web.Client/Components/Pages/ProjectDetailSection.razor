@@ -33,6 +33,10 @@
         {
             <button class="tab-btn @(IsTab(TabRepositories))" @onclick="() => SetTab(TabRepositories)">Repositories</button>
         }
+        @if (HasConnectionsTab)
+        {
+            <button class="tab-btn @(IsTab(TabConnections))" @onclick="() => SetTab(TabConnections)">Connections</button>
+        }
         <button class="tab-btn @(IsTab(TabSecrets))" @onclick="() => SetTab(TabSecrets)">Secrets</button>
         <button class="tab-btn @(IsTab(TabSettings))" @onclick="() => SetTab(TabSettings)">Settings</button>
         <button class="tab-btn @(IsTab(TabMcp))" @onclick="() => SetTab(TabMcp)">MCP Servers</button>
@@ -54,6 +58,10 @@
     {
         <ProjectRepositoriesTab Project="_project" Templates="_allTemplates" MoveTargets="_allProjects.Where(p => p.Id != _project.Id).ToList()"
                                 OwnedConnections="OwnedConnections" ConfigClient="ConfigClient" OnChanged="ReloadAfterMoveAsync" OnShowStatus="OnShowStatus" />
+    }
+    else if (_activeTab == TabConnections && HasConnectionsTab)
+    {
+        <ProjectConnectionsTab ProjectId="@_project.Id" Page="_connections!" OnChanged="ReloadAfterMoveAsync" OnShowStatus="OnShowStatus" />
     }
     else if (_activeTab == TabSecrets)
     {
@@ -90,6 +98,7 @@
 
     private const string TabOverview = "overview";
     private const string TabRepositories = "repositories";
+    private const string TabConnections = "connections";
     private const string TabSecrets = "secrets";
     private const string TabSettings = "settings";
     private const string TabMcp = "mcp";
@@ -118,6 +127,9 @@
     private UiProjectConnections? _connections;
     private bool _isStored;
     private string? _shownInitialTab;
+
+    // Default belongs to no team, so its tab shows only while something it owns has to be managed.
+    private bool HasConnectionsTab => _connections is not null && (!IsDefaultProject || _connections.Connections.Count > 0);
 
     private IReadOnlyList<ProviderConfig> OwnedConnections => _connections?.Connections.Select(c => c.Connection).ToList() ?? [];
 
@@ -273,7 +285,20 @@
         _editingMcpIndex = -1;
         _mcpForm = new();
         _loaded = true;
+
+        // A link can name a tab this project does not have, and Default loses its Connections tab with its last connection.
+        if (!AvailableTabs.Contains(_activeTab))
+            _activeTab = TabOverview;
     }
+
+    private IReadOnlyList<string> AvailableTabs =>
+    [
+        TabOverview, TabSecrets, TabSettings, TabMcp,
+        .. _isStored ? [TabRepositories] : Array.Empty<string>(),
+        .. HasConnectionsTab ? [TabConnections] : Array.Empty<string>(),
+        .. Access.CanAdminister(ProjectId) ? [TabNotifications] : Array.Empty<string>(),
+        .. !IsDefaultProject ? [TabReview] : Array.Empty<string>(),
+    ];
 
     private RenderFragment RenderOverviewTab() => __builder =>
     {
@@ -685,8 +710,8 @@
     };
 
     /// <summary>
-    /// Reads the page again after a repository was moved or removed. That is stored, so a failed read is not reported as a
-    /// failure of it: the page keeps the project and the edits it shows, and the message says that they may be old.
+    /// Reads the page again after a repository or a connection was changed. That is stored, so a failed read is not reported
+    /// as a failure of it: the page keeps the project and the edits it shows, and the message says that they may be old.
     /// </summary>
     private async Task ReloadAfterMoveAsync(string done)
     {
