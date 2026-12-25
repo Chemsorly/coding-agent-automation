@@ -1,10 +1,12 @@
 using CodingAgent.Contracts.Ui;
 using CodingAgent.Infrastructure.GitHub;
 using CodingAgent.Infrastructure.GitLab;
+using CodingAgent.Infrastructure.Locking;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace CodingAgent.Api.Ui;
@@ -39,16 +41,22 @@ internal static class UiProviderEndpoints
     /// <summary>
     /// PUT …/provider-configs — saves the draft. With <paramref name="copyFrom"/>, a new config takes
     /// its masked credentials from that stored provider (Settings creates the related issue,
-    /// repository and pipeline providers of a repository this way); the URL rule applies to it too.
+    /// repository and pipeline providers of a repository this way); the URL rule applies to it too, and the new config
+    /// gets that provider's owner, whatever the body says. The owner of a stored config never changes here.
     /// </summary>
     internal static async Task<IResult> SaveProviderConfig(
-        [FromBody] ProviderConfig draft, IProviderConfigStore store, CancellationToken ct,
+        [FromBody] ProviderConfig draft, IConfigurationStore store, IUserAccess access, ConnectionLog log, CancellationToken ct,
         string? copyFrom = null, ProviderKind? copyFromKind = null)
     {
-        var stored = await store.GetProviderConfigByIdAsync(draft.Id, draft.Kind, ct);
-        if (stored is null && copyFrom is not null && copyFromKind is { } sourceKind)
-            stored = await store.GetProviderConfigByIdAsync(copyFrom, sourceKind, ct);
+        var current = await store.GetProviderConfigByIdAsync(draft.Id, draft.Kind, ct);
+        var source = current is null && copyFrom is not null && copyFromKind is { } sourceKind
+            ? await store.GetProviderConfigByIdAsync(copyFrom, sourceKind, ct)
+            : null;
+        draft = draft.WithOwner((current ?? source ?? draft).OwnerProjectId);
+        if (await OwnerOrRoleRefusalAsync(draft, current, store, ct) is { } refused)
+            return TypedResults.BadRequest(refused);
 
+        var stored = current ?? source;
         var (config, error) = UiSecretMask.Restore(draft, stored);
         if (config is null) return TypedResults.BadRequest(error);
 
@@ -86,7 +94,29 @@ internal static class UiProviderEndpoints
             }
         }
 
-        return await ConfigEndpoints.SaveProviderConfig(config, store, ct);
+        var result = await ConfigEndpoints.SaveProviderConfig(config, store, ct);
+        if (result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 })
+        {
+            log.Change(config, current is null ? ConnectionLog.Added : ConnectionLog.Changed,
+                UiNotificationEndpoints.CurrentUser(access), config.OwnerProjectId);
+        }
+        return result;
+    }
+
+    /// <summary>A new connection's owner must exist, and a repository in use does not become a brain, nor the reverse.</summary>
+    private static async Task<string?> OwnerOrRoleRefusalAsync(
+        ProviderConfig draft, ProviderConfig? current, IConfigurationStore store, CancellationToken ct)
+    {
+        if (current is null)
+        {
+            return draft.OwnerProjectId is { Length: > 0 } owner && await store.GetProjectByIdAsync(owner, ct) is null
+                ? $"Project {owner} does not exist."
+                : null;
+        }
+        if (current.RepositoryRole == draft.RepositoryRole)
+            return null;
+        var uses = ConnectionReferences.Find(draft.Id, await store.LoadAllTemplatesAsync(ct), await store.LoadProjectsAsync(ct));
+        return uses.Count == 0 ? null : ConnectionReferences.RoleRefusalText(current.DisplayName, uses);
     }
 
     /// <summary>POST …/check — the credentials (and, when given, the repository or project) work.</summary>

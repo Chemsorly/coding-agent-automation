@@ -354,7 +354,8 @@ public static class ConfigEndpoints
     /// </summary>
     internal static async Task<IResult> SaveProject(
         [FromBody] PipelineProject project,
-        IProjectStore store,
+        IConfigurationStore store,
+        Ui.IUserAccess access,
         CancellationToken ct)
     {
         var errors = PipelineSettingsValidator.ValidateOverrides(project);
@@ -364,7 +365,27 @@ public static class ConfigEndpoints
         if (InvalidSecretName(project.Secrets) is { } invalid)
             return TypedResults.BadRequest(invalid);
 
+        if (await ChangedEpicTrackerRefusalAsync(project, store, access, ct) is { } refused)
+            return TypedResults.BadRequest(refused);
+
         return await SaveAsync(() => store.SaveProjectAsync(project, ct));
+    }
+
+    /// <summary>
+    /// Why the project cannot have the epic tracker it names (spec 062), or null. Checked only when it changes, so an old
+    /// missing or duplicate tracker does not block saving the rest of the project.
+    /// </summary>
+    private static async Task<string?> ChangedEpicTrackerRefusalAsync(
+        PipelineProject project, IConfigurationStore store, Ui.IUserAccess access, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(project.EpicIssueProviderId))
+            return null;
+        var state = await ConnectionState.LoadAsync(store, ct);
+        if (string.Equals(state.Project(project.Id)?.EpicIssueProviderId, project.EpicIssueProviderId, StringComparison.OrdinalIgnoreCase))
+            return null;
+        return ConnectionUseRules.Refusal(
+                ConnectionField.EpicTracker, project.EpicIssueProviderId, project.Id, state.Connections, state.NamesFor(access))
+            ?? EpicTrackerRules.EpicTrackerRefusal(project.EpicIssueProviderId, project.Id, state.Projects, state.Connections);
     }
 
     internal static async Task<IResult> DeleteProject(
@@ -405,24 +426,24 @@ public static class ConfigEndpoints
         string projectId,
         [FromBody] PipelineJobTemplate template,
         IConfigurationStore store,
-        IAgentProfileStore profiles,
-        JobTemplateStore jobTemplates,
-        Ui.UnlistedModelLog unlistedLog,
+        TemplateSaveServices services,
+        Ui.IUserAccess access,
         CancellationToken ct)
     {
-        if (await store.GetProjectByIdAsync(projectId, ct) is not { } project)
+        var state = await ConnectionState.LoadAsync(store, ct);
+        if (state.Project(projectId) is not { } project)
             return TypedResults.NotFound($"Project {projectId} does not exist.");
 
         // Spec 053 req 10.4: a template of another project is not saved through this one (templates/move moves it).
-        var stored = (await store.LoadAllTemplatesAsync(ct)).FirstOrDefault(t => t.Id == template.Id);
+        var stored = state.Templates.FirstOrDefault(t => t.Id == template.Id);
         if (stored is not null && !project.TemplateIds.Contains(template.Id))
             return TypedResults.NotFound($"Template {template.Id} is not in project {projectId}.");
 
         // Spec 053 req 3.5: repository rows follow the rules of the global rows.
         var bodyNamesRoutes = template.AgentRoutes is not null;
-        var allProfiles = await profiles.LoadAgentProfilesAsync(ct);
+        var allProfiles = await services.Profiles.LoadAgentProfilesAsync(ct);
         var routeErrors = AgentRouteValidator.ValidateTemplateRoutes(
-            template.AgentRoutes, allProfiles, jobTemplates.ToolsByKey());
+            template.AgentRoutes, allProfiles, services.JobTemplates.ToolsByKey());
         if (routeErrors.Count > 0)
             return TypedResults.BadRequest(string.Join("\n", routeErrors));
 
@@ -431,9 +452,12 @@ public static class ConfigEndpoints
         if (template.AgentRoutes is null && stored?.AgentRoutes is not null)
             template = template with { AgentRoutes = stored.AgentRoutes };
 
-        var conflict = await FindTemplateConflictAsync(template, projectId, store, ct);
-        if (conflict is not null)
-            return TypedResults.BadRequest(conflict);
+        // Spec 062: only connections that exist, fit their field and are global or the project's own.
+        var refused = ConnectionUseRules.TemplateRefusal(
+                template, stored, projectId, project.Id, state.Connections, state.NamesFor(access))
+            ?? TemplateBindingRules.Validate(template, project.Id, state.Templates, state.Projects, [.. state.Connections.Values]);
+        if (refused is not null)
+            return TypedResults.BadRequest(refused);
 
         if (InvalidSecretOrSetupStep(template) is { } invalid)
             return TypedResults.BadRequest(invalid);
@@ -443,8 +467,8 @@ public static class ConfigEndpoints
         if (bodyNamesRoutes && result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 })
         {
             var saved = template;
-            await unlistedLog.LogAsync(
-                (toolOf, lists) => AgentModelLists.Unlisted(saved.AgentRoutes, toolOf, lists), allProfiles, jobTemplates,
+            await services.UnlistedLog.LogAsync(
+                (toolOf, lists) => AgentModelLists.Unlisted(saved.AgentRoutes, toolOf, lists), allProfiles, services.JobTemplates,
                 saved.Id, ct);
         }
         return result;
@@ -513,11 +537,8 @@ public static class ConfigEndpoints
     private static async Task<string?> FindTemplateConflictAsync(
         PipelineJobTemplate template, string projectId, IConfigurationStore store, CancellationToken ct)
     {
-        var templates = await store.LoadAllTemplatesAsync(ct);
-        var projects = await store.LoadProjectsAsync(ct);
-        var issueConnections = await store.LoadProviderConfigsAsync(ProviderKind.Issue, ct);
-        var repositoryConnections = await store.LoadProviderConfigsAsync(ProviderKind.Repository, ct);
-        return TemplateBindingRules.Validate(template, projectId, templates, projects, [.. issueConnections, .. repositoryConnections]);
+        var state = await ConnectionState.LoadAsync(store, ct);
+        return TemplateBindingRules.Validate(template, projectId, state.Templates, state.Projects, [.. state.Connections.Values]);
     }
 
     // ── Config import/export ───────────────────────────────────────────────
@@ -1292,6 +1313,9 @@ public sealed class ImportExportResult
     public bool Success { get; init; }
     public required string Message { get; init; }
 }
+
+/// <summary>What a template save needs besides the store, as one service.</summary>
+internal sealed record TemplateSaveServices(IAgentProfileStore Profiles, JobTemplateStore JobTemplates, Ui.UnlistedModelLog UnlistedLog);
 
 /// <summary>Request body for POST /api/ui/settings/templates/move.</summary>
 public sealed class MoveTemplateFlatRequest

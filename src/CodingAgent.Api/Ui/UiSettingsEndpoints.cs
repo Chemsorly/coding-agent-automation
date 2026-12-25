@@ -251,7 +251,7 @@ internal static class UiSettingsEndpoints
     /// the operator's fields keep their stored values (<see cref="ProjectAdminEdits"/>). Project notification
     /// destinations and template overrides are validated on every save; destination Ids and Hosts are server-set.
     /// </summary>
-    internal static async Task<IResult> SaveProject([FromBody] PipelineProject project, IUserAccess access, IProjectStore store, CancellationToken ct)
+    internal static async Task<IResult> SaveProject([FromBody] PipelineProject project, IUserAccess access, IConfigurationStore store, CancellationToken ct)
     {
         access.DemandAdminister(project.Id);
         var stored = await store.GetProjectByIdAsync(project.Id, ct);
@@ -275,7 +275,7 @@ internal static class UiSettingsEndpoints
             restored = restored with { Notifications = ProjectNotificationsNormalizer.Normalize(notifications) };
         }
 
-        return await ConfigEndpoints.SaveProject(restored, store, ct);
+        return await ConfigEndpoints.SaveProject(restored, store, access, ct);
     }
 
     /// <summary>
@@ -285,8 +285,7 @@ internal static class UiSettingsEndpoints
     /// </summary>
     internal static async Task<IResult> SaveTemplate( // NOSONAR S107 — minimal API handler; the parameters are bound by the framework
         string projectId, [FromBody] PipelineJobTemplate template, IUserAccess access, IConfigurationStore store,
-        IAgentProfileStore profiles, JobTemplateStore jobTemplates, IDbContextFactory<PipelineDbContext> dbFactory,
-        CredentialPauseStore pauses, UnlistedModelLog unlistedLog, CancellationToken ct)
+        TemplateSaveServices services, IDbContextFactory<PipelineDbContext> dbFactory, CredentialPauseStore pauses, CancellationToken ct)
     {
         access.DemandAdminister(projectId);
         var stored = (await store.LoadTemplatesForProjectAsync(projectId, ct)).FirstOrDefault(t => t.Id == template.Id);
@@ -302,7 +301,7 @@ internal static class UiSettingsEndpoints
         if (restored is null)
             return TypedResults.BadRequest(error);
 
-        var result = await ConfigEndpoints.SaveTemplate(projectId, restored, store, profiles, jobTemplates, unlistedLog, ct);
+        var result = await ConfigEndpoints.SaveTemplate(projectId, restored, store, services, access, ct);
         if (result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 })
             await ClearOperatorHoldsAsync(dbFactory, pauses, ct);
         return result;

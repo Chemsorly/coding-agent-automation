@@ -37,4 +37,11 @@ public static class ConnectionReferences
         ArgumentNullException.ThrowIfNull(uses);
         return $"Connection '{connectionName}' cannot be deleted while it is in use: {string.Join(", ", uses)}. Remove these uses first.";
     }
+
+    /// <summary>The refusal to make a repository connection a brain, or the reverse, while <paramref name="uses"/> name it.</summary>
+    public static string RoleRefusalText(string connectionName, IReadOnlyList<string> uses)
+    {
+        ArgumentNullException.ThrowIfNull(uses);
+        return $"\"{connectionName}\" keeps its role while it is in use: {string.Join(", ", uses)}.";
+    }
 }
