@@ -24,6 +24,7 @@ public sealed class ConnectionLockRouteTests(ApiWebApplicationFactory factory)
     private static readonly string[] LockedRoutes =
     [
         "DELETE /api/ui/settings/projects/{id}",
+        "DELETE /api/ui/settings/projects/{projectId}/connections/{connectionId}",
         "DELETE /api/ui/settings/projects/{projectId}/templates/{templateId}",
         "DELETE /api/ui/settings/provider-configs/{id}",
         "POST /api/config/import",

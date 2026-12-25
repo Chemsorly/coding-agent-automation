@@ -24,6 +24,16 @@ internal sealed record ConnectionState(
 
     public PipelineProject? Project(string? id) => Projects.FirstOrDefault(p => ConnectionUseRules.SameProject(p.Id, id));
 
+    /// <summary>
+    /// The ID as the connection is stored, null for none. Jobs and the scope of a brain review compare IDs as text, so a
+    /// template or project must not store another spelling of it.
+    /// </summary>
+    public string? StoredId(string? id) => string.IsNullOrEmpty(id) ? null : Connections.GetValueOrDefault(id)?.Id ?? id;
+
+    /// <summary>These rows with <paramref name="connection"/> in place of the stored one with its ID.</summary>
+    public ConnectionState With(ProviderConfig connection) =>
+        this with { Connections = ConnectionUseRules.ById(Connections.Values, [connection]) };
+
     /// <summary>The project whose template it is; null for a template that is not stored.</summary>
     public PipelineProject? ProjectOf(string templateId) =>
         Projects.FirstOrDefault(p => p.TemplateIds.Contains(templateId, StringComparer.OrdinalIgnoreCase));

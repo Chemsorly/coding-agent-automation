@@ -83,6 +83,9 @@ public static class ApiDispatchServiceExtensions
             Log.Logger));
         services.AddSingleton(sp => new Ui.UnlistedModelLog(sp.GetRequiredService<AgentModelListStore>(), Log.Logger));
         services.AddSingleton<TemplateSaveServices>();
+        // Spec 062: the connections a project owns, on the pages of its admins.
+        services.AddTransient<Connections.ConnectionProof>();
+        services.AddTransient<Connections.ProjectConnectionService>();
         // Spec 056: the pause of each agent credential, written under its own advisory lock.
         services.AddSingleton(sp => new CredentialPauseStore(
             sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<PipelineDbContext>>(),

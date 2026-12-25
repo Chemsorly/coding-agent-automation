@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using CodingAgent.Api.Connections;
 using CodingAgent.Api.IntegrationTests.Security;
 using CodingAgent.Contracts.Auth;
+using CodingAgent.Infrastructure.GitHub;
 using CodingAgent.Infrastructure.Locking;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
@@ -35,6 +37,13 @@ public sealed class ConnectionsApiFactory : ApiWebApplicationFactory, ILogEventS
     /// <summary>Every tracker, repository and CI client the host asks for; none is configured unless a test does.</summary>
     public Mock<IProviderFactory> Providers { get; } = new();
 
+    /// <summary>The server the Helm values list besides the two public ones.</summary>
+    public const string ListedServer = "git.example.com";
+
+    public FakeConnectionChecker Checker { get; } = new();
+
+    public FakeGitHubApp GitHub { get; } = new();
+
     /// <summary>Lets every tracker accept labels, and returns the list of those the host adds from now on.</summary>
     public IReadOnlyList<string> TracksLabels()
     {
@@ -51,6 +60,9 @@ public sealed class ConnectionsApiFactory : ApiWebApplicationFactory, ILogEventS
         services.Replace(ServiceDescriptor.Singleton(
             new ConnectionLog(new Serilog.LoggerConfiguration().WriteTo.Sink(this).CreateLogger())));
         services.Replace(ServiceDescriptor.Singleton(Providers.Object));
+        services.Replace(ServiceDescriptor.Singleton<IConnectionChecker>(Checker));
+        services.Replace(ServiceDescriptor.Singleton<GitHubValidationService>(GitHub));
+        services.Replace(ServiceDescriptor.Singleton(new AllowedServers([ListedServer])));
     }
 
     // ── Users ───────────────────────────────────────────────────────────

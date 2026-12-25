@@ -54,6 +54,20 @@ public class TemplateBindingRulesTests
     }
 
     [Theory]
+    [InlineData("issues-2", "repo-1", "This repository is already connected in another project. Ask a global admin.")]
+    [InlineData("issues-1", "repo-2", "This issue tracker is already connected in another project. Ask a global admin.")]
+    public void Validate_ATemplateTheUserCannotRead_IsNotNamed(string issue, string repo, string expected)
+    {
+        var existing = Template("t1", "Api", "issues-1", "repo-1");
+        var candidate = Template("t2", "Web", issue, repo);
+        string? Validate(Func<string, bool>? mayName) =>
+            TemplateBindingRules.Validate(candidate, ProjectB, [existing], [Project(ProjectA, "t1"), Project(ProjectB)], [], mayName);
+
+        Validate(id => id != "t1").Should().Be(expected);
+        Validate(id => id == "t1").Should().Contain("\"Api\"");
+    }
+
+    [Theory]
     [InlineData("Api")]
     [InlineData(" api ")]
     public void Validate_NameOfAnotherEnabledTemplateInTheSameProject_IsRefused(string name)

@@ -472,7 +472,9 @@ public static class ConfigEndpoints
         // Spec 062: only connections that exist, fit their field and are global or the project's own.
         var refused = ConnectionUseRules.TemplateRefusal(
                 template, stored, projectId, project.Id, state.Connections, state.NamesFor(access))
-            ?? TemplateBindingRules.Validate(template, project.Id, state.Templates, state.Projects, [.. state.Connections.Values]);
+            ?? TemplateBindingRules.Validate(
+                template, project.Id, state.Templates, state.Projects, [.. state.Connections.Values],
+                Connections.ProjectConnectionRules.MayName(state, access));
         if (refused is not null)
             return TypedResults.BadRequest(refused);
 

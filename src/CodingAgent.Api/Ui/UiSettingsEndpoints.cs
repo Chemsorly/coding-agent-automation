@@ -78,6 +78,7 @@ internal static class UiSettingsEndpoints
         projectAdmin.MapPut("/projects", SaveProject).RequireConnectionLock();
         projectAdmin.MapPut("/projects/{projectId}/templates", SaveTemplate).RequireConnectionLock();
         projectAdmin.MapUiProjectNotificationEndpoints();
+        projectAdmin.MapUiProjectConnectionEndpoints();
 
         return group;
     }

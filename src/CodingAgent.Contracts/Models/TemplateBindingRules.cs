@@ -24,12 +24,17 @@ public static class TemplateBindingRules
     /// The issue and repository connections the templates name. A template whose connection is missing here is compared by
     /// the connection's ID.
     /// </param>
+    /// <param name="mayNameTemplate">
+    /// Whether the reason may name the template with this ID. The rules hold across projects, but a project admin does not
+    /// learn what another project is called or connects. Null: every template.
+    /// </param>
     public static string? Validate(
         PipelineJobTemplate template,
         string projectId,
         IReadOnlyCollection<PipelineJobTemplate> allTemplates,
         IReadOnlyCollection<PipelineProject> projects,
-        IReadOnlyCollection<ProviderConfig> connections)
+        IReadOnlyCollection<ProviderConfig> connections,
+        Func<string, bool>? mayNameTemplate = null)
     {
         if (string.IsNullOrWhiteSpace(template.Name))
             return "A template needs a name.";
@@ -48,13 +53,17 @@ public static class TemplateBindingRules
 
         var sameRepo = others.FirstOrDefault(t => SameTarget(t.RepoProviderId, template.RepoProviderId, targets));
         if (sameRepo is not null)
-            return $"The repository is already used by the enabled template \"{sameRepo.Name}\". " +
-                "A repository belongs to one enabled template.";
+            return mayNameTemplate?.Invoke(sameRepo.Id) == false
+                ? "This repository is already connected in another project. Ask a global admin."
+                : $"The repository is already used by the enabled template \"{sameRepo.Name}\". " +
+                    "A repository belongs to one enabled template.";
 
         var sameTracker = others.FirstOrDefault(t => SameTarget(t.IssueProviderId, template.IssueProviderId, targets));
         if (sameTracker is not null)
-            return $"The issue tracker is already used by the enabled template \"{sameTracker.Name}\". " +
-                "An issue tracker belongs to one enabled template.";
+            return mayNameTemplate?.Invoke(sameTracker.Id) == false
+                ? "This issue tracker is already connected in another project. Ask a global admin."
+                : $"The issue tracker is already used by the enabled template \"{sameTracker.Name}\". " +
+                    "An issue tracker belongs to one enabled template.";
 
         var memberIds = projects.FirstOrDefault(p => p.Id == projectId)?.TemplateIds ?? [];
         var sameName = others.FirstOrDefault(t => memberIds.Contains(t.Id) && SameName(t.Name, template.Name));

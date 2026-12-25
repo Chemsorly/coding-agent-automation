@@ -62,9 +62,9 @@ public static class ConnectionDraftRules
     /// <summary>
     /// <paramref name="connection"/> in the spelling it is stored in: values trimmed, the address as
     /// <see cref="ConnectionAddress.ToStore"/> writes it, numbers without leading zeros, and the default address and base
-    /// branch written out.
+    /// branch written out. With <paramref name="id"/>, under that ID.
     /// </summary>
-    public static ProviderConfig ToStore(ProviderConfig connection)
+    public static ProviderConfig ToStore(ProviderConfig connection, string? id = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         var settings = connection.Settings.ToDictionary(s => s.Key, s => Spelled(s.Key, s.Value), StringComparer.Ordinal);
@@ -74,11 +74,11 @@ public static class ConnectionDraftRules
             settings[ProviderSettingKeys.BaseBranch] = ProviderSettingKeys.DefaultBaseBranch;
         return new ProviderConfig
         {
-            Id = connection.Id,
+            Id = id ?? connection.Id,
             Kind = connection.Kind,
             ProviderType = connection.ProviderType,
             RepositoryRole = connection.RepositoryRole,
-            DisplayName = connection.DisplayName.Trim(),
+            DisplayName = connection.DisplayName?.Trim() ?? "",
             Settings = settings,
             OwnerProjectId = connection.OwnerProjectId,
         };

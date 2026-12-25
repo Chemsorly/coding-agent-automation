@@ -196,8 +196,11 @@ internal static class UiProviderEndpoints
         [FromBody] ProviderConfig draft, IProviderConfigStore store, GitHubValidationService gitHub, CancellationToken ct)
     {
         var (config, error) = await ResolveAsync(draft, store, ct);
-        if (config is null)
-            return TypedResults.BadRequest(error);
+        return config is null ? TypedResults.BadRequest(error) : await ListRepositoriesAsync(config, gitHub, ct);
+    }
+
+    internal static async Task<IResult> ListRepositoriesAsync(ProviderConfig config, GitHubValidationService gitHub, CancellationToken ct)
+    {
         if (!TryGetInstallationId(config, out var installationId))
             return TypedResults.BadRequest(InstallationIdMessage);
 

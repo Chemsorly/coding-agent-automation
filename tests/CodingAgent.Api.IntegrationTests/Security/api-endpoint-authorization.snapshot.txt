@@ -71,6 +71,13 @@ GET /api/ui/settings/projects -> Ui: Ui.Admin, Ui.AnyAccess
 PUT /api/ui/settings/projects -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 DELETE /api/ui/settings/projects/{id} -> Ui: Ui.Admin, Ui.AnyAccess
 GET /api/ui/settings/projects/{id} -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+GET /api/ui/settings/projects/{projectId}/connections -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+POST /api/ui/settings/projects/{projectId}/connections -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+POST /api/ui/settings/projects/{projectId}/connections/check -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+POST /api/ui/settings/projects/{projectId}/connections/repositories -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+DELETE /api/ui/settings/projects/{projectId}/connections/{connectionId} -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+PUT /api/ui/settings/projects/{projectId}/connections/{connectionId} -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+POST /api/ui/settings/projects/{projectId}/connections/{connectionId}/agent-labels -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 GET /api/ui/settings/projects/{projectId}/notifications/status -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 POST /api/ui/settings/projects/{projectId}/notifications/test -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 PUT /api/ui/settings/projects/{projectId}/templates -> Ui: Ui.AnyAccess, Ui.AnyAdmin
