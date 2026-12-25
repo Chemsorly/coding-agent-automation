@@ -1,4 +1,3 @@
-using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Api.Dispatch;
 using CodingAgent.Infrastructure.Persistence;
@@ -6,7 +5,6 @@ using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline.Models;
-using CodingAgent.Web.TestUtilities;
 using k8s.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -23,7 +21,7 @@ namespace CodingAgent.Pipeline.UnitTests.Services;
 /// <list type="bullet">
 /// <item><description>Kiro agent with an empty PVC pool returns before loading the WorkItem.</description></item>
 /// <item><description>WorkItem not in expected status: releases PVC and creates no Job.</description></item>
-/// <item><description>Project-secret loading throws: rethrows and releases PVC.</description></item>
+/// <item><description>WorkItem load throws: rethrows and releases PVC.</description></item>
 /// <item><description>Concurrency conflict on the <c>K8sJobName</c> pre-write: releases PVC and creates no Job.</description></item>
 /// <item><description>Other <c>DbUpdateException</c> on the pre-write: rethrows and releases PVC.</description></item>
 /// <item><description>Concurrency conflict on the <c>Dispatched</c> write: swallows and skips success callback.</description></item>
@@ -65,7 +63,7 @@ public sealed class DispatchLifecycleServiceAbortPathTests
         => _k8s.Setup(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new V1Job { Metadata = new V1ObjectMeta { Name = "caa-test", Uid = "job-uid" } });
 
-    private async Task<WorkItemEntity> SeedWorkItemAsync(WorkItemStatus status, Guid? projectId = null)
+    private async Task<WorkItemEntity> SeedWorkItemAsync(WorkItemStatus status)
     {
         var entity = new WorkItemEntity
         {
@@ -77,8 +75,7 @@ public sealed class DispatchLifecycleServiceAbortPathTests
             Status = status,
             TimeoutSeconds = 3600,
             CreatedAt = DateTimeOffset.UtcNow,
-            Payload = "{}",
-            ProjectId = projectId
+            Payload = "{}"
         };
         // TODO [WARNING]: Each seeding context is a fresh instance isolated from the 'db' passed to
         // BuildContext, so the overridden SaveChangesAsync call-counter here is independent.
@@ -133,20 +130,20 @@ public sealed class DispatchLifecycleServiceAbortPathTests
     // ── Test 1: empty PVC pool ───────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// When the kiro PVC pool is empty, the lifecycle returns before touching the database and
-    /// before loading project secrets. The seeded project has malformed Settings JSON, so reaching
-    /// the secret load would throw — the test fails if the PVC gate stops returning early.
+    /// When the kiro PVC pool is empty, the lifecycle returns before touching the database.
+    /// The context is already disposed, so reaching the WorkItem load would throw — the test fails
+    /// if the PVC gate stops returning early.
     /// Pins: <c>if (isKiroAgent &amp;&amp; claimedPvc is null) return;</c>.
     /// </summary>
     [Fact]
     public async Task ExecuteDispatchLifecycleAsync_KiroAgentAndEmptyPvcPool_ReturnsBeforeLoadingWorkItem()
     {
-        // Arrange: a ProjectId that would make the secret load throw if it were reached.
-        var projectId = await ProjectTestData.SeedProjectAsync(new FaultInjectingDbContextFactory(_options), "{ not valid json");
-        var entity = await SeedWorkItemAsync(WorkItemStatus.Pending, projectId);
+        // Arrange
+        var entity = await SeedWorkItemAsync(WorkItemStatus.Pending);
         var pvcs = new List<string>();
 
-        await using var db = new FaultInjectingPipelineDbContext(_options);
+        var db = new FaultInjectingPipelineDbContext(_options);
+        await db.DisposeAsync();
         using var service = CreateService();
 
         Func<Task> act = () => service.ExecuteDispatchLifecycleAsync(
@@ -169,17 +166,15 @@ public sealed class DispatchLifecycleServiceAbortPathTests
 
     /// <summary>
     /// When the loaded WorkItem is not Pending (e.g. already Dispatched by another process), the
-    /// lifecycle releases the claimed PVC and returns without loading project secrets or creating a
-    /// Job. The malformed Settings JSON proves the load is never reached.
+    /// lifecycle releases the claimed PVC and returns without creating a Job.
     /// Pins: the <c>workItem.Status != WorkItemStatus.Pending</c> guard and its
     /// <c>ReleaseClaimedPvc</c> call.
     /// </summary>
     [Fact]
     public async Task ExecuteDispatchLifecycleAsync_WorkItemNotInExpectedStatus_ReleasesPvcAndCreatesNoJob()
     {
-        // Arrange: seed a Dispatched item linked to a project whose secrets cannot be parsed.
-        var projectId = await ProjectTestData.SeedProjectAsync(new FaultInjectingDbContextFactory(_options), "{ not valid json");
-        var entity = await SeedWorkItemAsync(WorkItemStatus.Dispatched, projectId);
+        // Arrange
+        var entity = await SeedWorkItemAsync(WorkItemStatus.Dispatched);
         var pvcs = new List<string> { "pvc-0" };
 
         await using var db = new FaultInjectingPipelineDbContext(_options);
@@ -200,22 +195,22 @@ public sealed class DispatchLifecycleServiceAbortPathTests
         reloaded.K8sJobName.Should().BeNull();
     }
 
-    // ── Test 3: project-secret loading throws ───────────────────────────────────────────────────
+    // ── Test 3: WorkItem load throws ──────────────────────────────────────────────────────────
 
     /// <summary>
-    /// When loading the WorkItem's project secrets throws (here: malformed Settings JSON),
+    /// When loading the WorkItem throws (here: the context is disposed),
     /// the exception propagates to the caller and the claimed PVC is returned to the available pool.
-    /// Pins: <c>catch { ReleaseClaimedPvc(...); throw; }</c> around the WorkItem load and secret load.
+    /// Pins: <c>catch { ReleaseClaimedPvc(...); throw; }</c> around the WorkItem load.
     /// </summary>
     [Fact]
-    public async Task ExecuteDispatchLifecycleAsync_ProjectSecretsLoadThrows_RethrowsAndReleasesPvc()
+    public async Task ExecuteDispatchLifecycleAsync_WorkItemLoadThrows_RethrowsAndReleasesPvc()
     {
         // Arrange
-        var projectId = await ProjectTestData.SeedProjectAsync(new FaultInjectingDbContextFactory(_options), "{ not valid json");
-        var entity = await SeedWorkItemAsync(WorkItemStatus.Pending, projectId);
+        var entity = await SeedWorkItemAsync(WorkItemStatus.Pending);
         var pvcs = new List<string> { "pvc-0" };
 
-        await using var db = new FaultInjectingPipelineDbContext(_options);
+        var db = new FaultInjectingPipelineDbContext(_options);
+        await db.DisposeAsync();
         using var service = CreateService();
 
         Func<Task> act = () => service.ExecuteDispatchLifecycleAsync(
@@ -223,9 +218,9 @@ public sealed class DispatchLifecycleServiceAbortPathTests
             onDispatchSuccess: null,
             CancellationToken.None);
 
-        // Act & Assert: JsonReaderException derives from JsonException — do not pin the exact type.
-        await act.Should().ThrowAsync<JsonException>(
-            "the project-secret load exception must propagate to the caller");
+        // Act & Assert
+        await act.Should().ThrowAsync<ObjectDisposedException>(
+            "the load exception must propagate to the caller");
         VerifyNoJobCreated();
         pvcs.Should().Equal(new[] { "pvc-0" }, "the claimed PVC must be returned to the pool on exception");
         var reloaded = await ReloadAsync(entity.Id);

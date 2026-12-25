@@ -1,4 +1,3 @@
-using System.Text.Json;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
@@ -15,7 +14,7 @@ namespace CodingAgent.Api.Dispatch;
 
 /// <summary>
 /// Shared K8s Job dispatch lifecycle extracted from DispatchService.
-/// Handles: PVC selection, WorkItem load, pre-write, K8s Job creation, secret creation,
+/// Handles: PVC selection, WorkItem load, pre-write, creation of the K8s Job and its agent key Secret,
 /// race detection, status transition to Dispatched, and metric recording.
 /// Used by DispatchService for regular (non-consolidation) items.
 /// </summary>
@@ -88,8 +87,10 @@ internal sealed class DispatchLifecycleService : IDisposable
 
     /// <summary>
     /// Shared dispatch lifecycle for WorkItems.
-    /// Handles: PVC selection, WorkItem load, project-secret loading, pre-write, K8s Job creation,
-    /// secret creation, race detection, status transition to Dispatched, and metric recording.
+    /// Handles: PVC selection, WorkItem load, pre-write, creation of the K8s Job and its agent key Secret,
+    /// race detection, status transition to Dispatched, and metric recording.
+    /// Project secrets are not part of the Job: the agent gets them with its assignment
+    /// (<see cref="AssignmentEnricher"/>).
     /// Once the K8s Job is created, the remaining steps ignore <c>ct</c>, so a cancelled request cannot leave a running Job behind a Pending WorkItem.
     /// </summary>
     /// <param name="onDispatchSuccess">
@@ -116,10 +117,9 @@ internal sealed class DispatchLifecycleService : IDisposable
         if (isKiroAgent && claimedPvc is null)
             return;
 
-        // Load the full WorkItem and its project secrets. A throwing secret load releases the
-        // claimed PVC like any other failure before the Job exists.
+        // Load the full WorkItem. A throwing load releases the claimed PVC like any other failure
+        // before the Job exists.
         WorkItemEntity? workItem;
-        Dictionary<string, string>? projectSecrets = null;
         try
         {
             workItem = await db.WorkItems.FindAsync([item.Id], ct);
@@ -130,9 +130,6 @@ internal sealed class DispatchLifecycleService : IDisposable
                 ReleaseClaimedPvc(claimedPvc, availablePvcs);
                 return;
             }
-
-            if (workItem.ProjectId.HasValue)
-                projectSecrets = await LoadProjectSecretsAsync(db, workItem.ProjectId.Value.ToString(), ct);
         }
         catch
         {
@@ -167,7 +164,7 @@ internal sealed class DispatchLifecycleService : IDisposable
         }
 
         // Create K8s Job via JobSpecBuilder, together with its agent key Secret
-        var (jobCreated, jobUid) = await CreateK8sJobAsync(db, new K8sJobCreationContext(item, workItem, template, jobName, claimedPvc, availablePvcs, projectSecrets, logPrefix), ct);
+        var jobCreated = await CreateK8sJobAsync(db, new K8sJobCreationContext(item, workItem, template, jobName, claimedPvc, availablePvcs, logPrefix), ct);
         if (!jobCreated)
             return;
 
@@ -175,9 +172,6 @@ internal sealed class DispatchLifecycleService : IDisposable
         // dispatch without the caller's token: a cancellation now would leave the WorkItem Pending
         // while its Job runs, and the agent's Pending → Running transition would be rejected.
         var afterJobCt = CancellationToken.None;
-
-        // Create per-job K8s Secret if project has secrets
-        await CreateJobSecretIfNeededAsync(jobName, jobUid, item.Id, projectSecrets, logPrefix, afterJobCt);
 
         // Update to Dispatched — clear change tracker first to get fresh state
         // (avoids stale entity if another service modified the item during K8s API call)
@@ -289,40 +283,6 @@ internal sealed class DispatchLifecycleService : IDisposable
         _log.Warning("DispatchLifecycleService: WorkItem {WorkItemId} failed: {Error}", workItemId, errorMessage);
     }
 
-    /// <summary>
-    /// Loads project secrets from the project's Settings JSON.
-    /// </summary>
-    public static async Task<Dictionary<string, string>?> LoadProjectSecretsAsync(
-        PipelineDbContext db, string projectId, CancellationToken ct)
-    {
-        if (!Guid.TryParse(projectId, out var projGuid))
-            return null;
-
-        var settingsJson = await db.Projects
-            .AsNoTracking()
-            .Where(p => p.Id == projGuid)
-            .Select(p => p.Settings)
-            .FirstOrDefaultAsync(ct);
-
-        if (settingsJson is null)
-            return null;
-
-        // Read Secrets from the Settings JSONB — stored under a "Secrets" property
-        using var project = JsonDocument.Parse(settingsJson);
-        if (project.RootElement.TryGetProperty("Secrets", out var secretsElement) &&
-            secretsElement.ValueKind == JsonValueKind.Object)
-        {
-            var result = new Dictionary<string, string>();
-            foreach (var prop in secretsElement.EnumerateObject())
-            {
-                result[prop.Name] = prop.Value.GetString() ?? "";
-            }
-            return result.Count > 0 ? result : null;
-        }
-
-        return null;
-    }
-
     // ── K8s Job Creation ────────────────────────────────────────────────
 
     /// <summary>
@@ -336,7 +296,6 @@ internal sealed class DispatchLifecycleService : IDisposable
         string JobName,
         string? ClaimedPvc,
         List<string> AvailablePvcs,
-        Dictionary<string, string>? ProjectSecrets,
         string LogPrefix);
 
     /// <summary>
@@ -345,10 +304,8 @@ internal sealed class DispatchLifecycleService : IDisposable
     /// (idempotent). Any failure — a missing master key, a Job that cannot be created, or a key
     /// Secret that cannot be created — releases the PVC, fails the WorkItem and returns false; a Job
     /// whose key Secret could not be created is deleted, because its pod could never authenticate.
-    /// On success also returns the Job's UID (null when it could not be read), so the caller can
-    /// make the Job own the project-secrets Secret without reading the Job again.
     /// </summary>
-    private async Task<(bool Created, string? JobUid)> CreateK8sJobAsync(
+    private async Task<bool> CreateK8sJobAsync(
         PipelineDbContext db,
         K8sJobCreationContext ctx,
         CancellationToken ct)
@@ -361,7 +318,7 @@ internal sealed class DispatchLifecycleService : IDisposable
             _log.Error("DispatchLifecycleService: AGENT_API_KEY is not configured — cannot issue an agent key for Job {JobName} ({LogPrefix}WorkItem {WorkItemId})",
                 ctx.JobName, ctx.LogPrefix, ctx.Item.Id);
             await HandleJobCreationFailureAsync(db, ctx, "AGENT_API_KEY is not configured on the API, so no agent key can be issued", ct);
-            return (false, null);
+            return false;
         }
 
         try
@@ -379,7 +336,6 @@ internal sealed class DispatchLifecycleService : IDisposable
                 Namespace = _options.Namespace,
                 OpencodeConfigSecretName = _options.OpencodeConfigSecretName,
                 ClaudeAuthSecretName = _options.ClaudeAuthSecretName,
-                ProjectSecrets = ctx.ProjectSecrets,
                 TraceParent = ctx.WorkItem.TraceParent
             };
             var job = JobSpecBuilder.Build(ctx.Template, buildCtx);
@@ -394,16 +350,15 @@ internal sealed class DispatchLifecycleService : IDisposable
         {
             _log.Error(ex, "DispatchLifecycleService: failed to create K8s Job {JobName} for {LogPrefix}WorkItem {WorkItemId}", ctx.JobName, ctx.LogPrefix, ctx.Item.Id);
             await HandleJobCreationFailureAsync(db, ctx, $"K8s Job creation failed: {ex.Message}", ct);
-            return (false, null);
+            return false;
         }
 
         // The key Secret is created after the Job so that the Job owns it and Kubernetes deletes it
         // with the Job. A pod that starts before the Secret exists waits in CreateContainerConfigError
         // and the kubelet retries until the Secret appears.
-        string? jobUid = null;
         try
         {
-            jobUid = await GetJobUidAsync(ctx.JobName, ct);
+            var jobUid = await GetJobUidAsync(ctx.JobName, ct);
             if (string.IsNullOrEmpty(jobUid))
                 _log.Warning("DispatchLifecycleService: creating agent key Secret for Job {JobName} without OwnerReference — secret will not be auto-GC'd",
                     ctx.JobName);
@@ -429,10 +384,10 @@ internal sealed class DispatchLifecycleService : IDisposable
                 _kubeClient, ctx.JobName, _options.Namespace, _log,
                 "DispatchLifecycleService: agent key Secret failure rollback", CancellationToken.None);
             await HandleJobCreationFailureAsync(db, ctx, $"Agent key Secret creation failed: {ex.Message}", ct);
-            return (false, null);
+            return false;
         }
 
-        return (true, jobUid);
+        return true;
     }
 
     /// <summary>
@@ -457,36 +412,6 @@ internal sealed class DispatchLifecycleService : IDisposable
             _log.Warning(failEx,
                 "DispatchLifecycleService: FailWorkItemAsync threw for WorkItem {WorkItemId} after K8s Job creation failure — item remains Pending for reconciliation",
                 ctx.Item.Id);
-        }
-    }
-
-    /// <summary>
-    /// Creates a per-job K8s Secret if the project has secrets. Handles 409 Conflict (idempotent)
-    /// and treats all other failures as non-fatal warnings.
-    /// </summary>
-    private async Task CreateJobSecretIfNeededAsync(
-        string jobName,
-        string? jobUid,
-        Guid workItemId,
-        Dictionary<string, string>? projectSecrets,
-        string logPrefix,
-        CancellationToken ct)
-    {
-        if (projectSecrets is null || projectSecrets.Count == 0)
-            return;
-
-        try
-        {
-            await CreateJobSecretAsync(jobName, jobUid, workItemId, projectSecrets, ct);
-        }
-        catch (HttpOperationException httpEx) when (httpEx.Response.StatusCode == System.Net.HttpStatusCode.Conflict)
-        {
-            // Secret already exists — idempotent
-        }
-        catch (Exception ex)
-        {
-            _log.Warning(ex, "DispatchLifecycleService: failed to create project-secrets K8s Secret for {LogPrefix}Job {JobName}", logPrefix, jobName);
-            // Non-fatal: job can still run without project secrets in degraded mode
         }
     }
 
@@ -544,45 +469,6 @@ internal sealed class DispatchLifecycleService : IDisposable
 
     private static TimeSpan ResolveDelay(TimeSpan configured)
         => TestRetryDelayOverride ?? configured;
-
-    private async Task CreateJobSecretAsync(
-        string jobName, string? jobUid, Guid workItemId, Dictionary<string, string> secrets, CancellationToken ct)
-    {
-        var secretName = $"caa-secrets-{workItemId.ToString("N")[..8]}";
-
-        List<V1OwnerReference>? ownerReferences = null;
-        if (!string.IsNullOrEmpty(jobUid))
-        {
-            ownerReferences =
-            [
-                new V1OwnerReference
-                {
-                    ApiVersion = "batch/v1",
-                    Kind = "Job",
-                    Name = jobName,
-                    Uid = jobUid
-                }
-            ];
-        }
-        else
-        {
-            Log.Warning("DispatchLifecycleService: creating K8s Secret {SecretName} for Job {JobName} without OwnerReference — secret will not be auto-GC'd",
-                secretName, jobName);
-        }
-
-        var secret = new V1Secret
-        {
-            Metadata = new V1ObjectMeta
-            {
-                Name = secretName,
-                NamespaceProperty = _options.Namespace,
-                OwnerReferences = ownerReferences
-            },
-            StringData = secrets
-        };
-
-        await _kubeClient.CreateSecretAsync(secret, _options.Namespace, ct);
-    }
 
     /// <summary>
     /// Attempts to read the UID of the specified K8s Job, retrying up to 3 times on exceptions

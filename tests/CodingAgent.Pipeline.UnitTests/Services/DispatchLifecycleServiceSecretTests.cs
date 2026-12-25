@@ -1,39 +1,35 @@
-using System.Net;
 using AwesomeAssertions;
 using CodingAgent.Api.Dispatch;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
+using CodingAgent.Infrastructure.Persistence.Stores;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline.Models;
-using CodingAgent.Web.TestUtilities;
 using k8s.Autorest;
 using k8s.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Moq;
-using Serilog;
-using Serilog.Events;
 
 namespace CodingAgent.Pipeline.UnitTests.Services;
 
 /// <summary>
-/// Unit tests for <see cref="DispatchLifecycleService.CreateJobSecretAsync"/> and
-/// <see cref="DispatchLifecycleService.GetJobUidAsync"/> via
-/// <see cref="DispatchLifecycleService.ExecuteDispatchLifecycleAsync"/>, and for the
-/// project-secret loading the lifecycle performs when the WorkItem has a ProjectId.
+/// Unit tests for the Secret that <see cref="DispatchLifecycleService.ExecuteDispatchLifecycleAsync"/>
+/// creates for a Job: the Job owns the agent key Secret when its UID can be read, and project secrets
+/// never go into a Secret or volume of the Job.
 ///
 /// <para>
 /// Issue #2666: <c>GetJobUidAsync</c> silently returned <see langword="null"/> on any exception,
-/// and <c>CreateJobSecretAsync</c> used <c>?? ""</c>, producing an invalid Kubernetes
+/// and the Secret was created with <c>?? ""</c>, producing an invalid Kubernetes
 /// <see cref="V1OwnerReference"/> with an empty UID. Kubernetes ignores such references,
 /// causing the Secret to leak permanently when the Job is deleted.
 /// </para>
 ///
 /// <para>
 /// Fix: <c>GetJobUidAsync</c> now retries up to 3 times with bounded backoff and logs a warning
-/// on exhaustion. <c>CreateJobSecretAsync</c> omits <c>OwnerReferences</c> entirely when the UID
+/// on exhaustion. The Secret omits <c>OwnerReferences</c> entirely when the UID
 /// is unavailable, rather than writing an empty string.
 /// </para>
 /// </summary>
@@ -41,13 +37,6 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
 {
     private readonly string _dbName = $"secret-test-{Guid.NewGuid():N}";
     private readonly IDbContextFactory<PipelineDbContext> _dbFactory;
-
-    // Project secrets seeded into Projects.Settings and read by LoadProjectSecretsAsync.
-    private static readonly Dictionary<string, string> TestSecrets = new()
-    {
-        ["API_KEY"] = "test-api-key",
-        ["DB_PASS"] = "test-db-pass"
-    };
 
     public DispatchLifecycleServiceSecretTests()
     {
@@ -71,7 +60,7 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
 
     // ── Helpers ─────────────────────────────────────────────────────────────────────────────────
 
-    private DispatchLifecycleService CreateService(IKubernetesJobClient k8sClient, Serilog.ILogger? logger = null)
+    private DispatchLifecycleService CreateService(IKubernetesJobClient k8sClient)
     {
         var transitionSvc = new WorkItemTransitionService(
             _dbFactory,
@@ -85,7 +74,7 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
             AgentServiceAccountName = "sa",
             KiroPvcPool = ["pvc-0"]
         };
-        return new DispatchLifecycleService(k8sClient, transitionSvc, opts, logger);
+        return new DispatchLifecycleService(k8sClient, transitionSvc, opts);
     }
 
     /// <summary>
@@ -134,17 +123,14 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
         };
 
     /// <summary>
-    /// Runs the dispatch lifecycle for <paramref name="entity"/>. The project secrets (when any)
-    /// are loaded by the lifecycle from the Projects table — callers seed them with
-    /// <see cref="ProjectTestData.SeedProjectWithSecretsAsync"/> and pass the project id to
-    /// <see cref="SeedPendingWorkItemAsync"/>.
+    /// Runs the dispatch lifecycle for <paramref name="entity"/>.
     /// </summary>
     private async Task RunDispatchAsync(
-        WorkItemEntity entity, IKubernetesJobClient k8sClient, Serilog.ILogger? logger = null)
+        WorkItemEntity entity, IKubernetesJobClient k8sClient)
     {
         await using var db = await _dbFactory.CreateDbContextAsync();
 
-        var service = CreateService(k8sClient, logger);
+        var service = CreateService(k8sClient);
         using var _ = service; // ensure Dispose is called
 
         var ctx = new DispatchLifecycleContext(
@@ -161,39 +147,12 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
             CancellationToken.None);
     }
 
-    private async Task<WorkItemEntity> ReloadAsync(Guid id)
-    {
-        await using var db = await _dbFactory.CreateDbContextAsync();
-        return await db.WorkItems.AsNoTracking().SingleAsync(w => w.Id == id);
-    }
-
-    /// <summary>
-    /// Builds a strict <see cref="IKubernetesJobClient"/> mock whose Job/secret calls all succeed on
-    /// the first attempt, capturing every created <see cref="V1Secret"/> into
-    /// <paramref name="createdSecrets"/> so tests can assert on the secret contents.
-    /// </summary>
-    private static Mock<IKubernetesJobClient> BuildSucceedingK8sMock(List<V1Secret> createdSecrets)
-    {
-        var k8sMock = new Mock<IKubernetesJobClient>(MockBehavior.Strict);
-        k8sMock
-            .Setup(k => k.CreateJobAsync(It.IsAny<V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        k8sMock
-            .Setup(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new V1Job { Metadata = new V1ObjectMeta { Name = "caa-test", Uid = "job-uid" } });
-        k8sMock
-            .Setup(k => k.CreateSecretAsync(It.IsAny<V1Secret>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Callback<V1Secret, string, CancellationToken>((s, _, _) => createdSecrets.Add(s))
-            .Returns(Task.CompletedTask);
-        return k8sMock;
-    }
-
-    private static V1Secret GetProjectSecret(List<V1Secret> createdSecrets)
+    private static V1Secret GetAgentKeySecret(List<V1Secret> createdSecrets)
     {
         createdSecrets.Should().ContainSingle(
-            s => s.Metadata.Name.StartsWith("caa-secrets-", StringComparison.Ordinal),
-            "exactly one project-secrets Secret must be created");
-        return createdSecrets.Single(s => s.Metadata.Name.StartsWith("caa-secrets-", StringComparison.Ordinal));
+            s => s.Metadata.Name.StartsWith("caa-key-", StringComparison.Ordinal),
+            "exactly one agent key Secret must be created");
+        return createdSecrets.Single(s => s.Metadata.Name.StartsWith("caa-key-", StringComparison.Ordinal));
     }
 
     // ── Test 1: retry succeeds on second attempt ────────────────────────────────────────────────
@@ -206,8 +165,7 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
     public async Task GetJobUidAsync_RetriesOnException_AndReturnsUidOnSecondAttempt()
     {
         // Arrange
-        var projectId = await ProjectTestData.SeedProjectWithSecretsAsync(_dbFactory, TestSecrets);
-        var entity = await SeedPendingWorkItemAsync(projectId);
+        var entity = await SeedPendingWorkItemAsync();
 
         var k8sMock = new Mock<IKubernetesJobClient>(MockBehavior.Strict);
         k8sMock
@@ -248,7 +206,7 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
             "ReadJobAsync must be called twice: once throwing, once returning the UID");
 
         // Assert: secret created with the correct OwnerReference UID
-        var capturedSecret = GetProjectSecret(createdSecrets);
+        var capturedSecret = GetAgentKeySecret(createdSecrets);
         capturedSecret.Metadata.OwnerReferences.Should().HaveCount(1,
             "exactly one OwnerReference must be set when the UID is successfully obtained");
         capturedSecret.Metadata.OwnerReferences![0].Uid.Should().Be("retry-uid-value",
@@ -265,8 +223,7 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
     public async Task GetJobUidAsync_ExhaustsRetries_SecretCreatedWithoutOwnerReference_NeverWithEmptyUid()
     {
         // Arrange
-        var projectId = await ProjectTestData.SeedProjectWithSecretsAsync(_dbFactory, TestSecrets);
-        var entity = await SeedPendingWorkItemAsync(projectId);
+        var entity = await SeedPendingWorkItemAsync();
 
         var k8sMock = new Mock<IKubernetesJobClient>(MockBehavior.Strict);
         k8sMock
@@ -301,15 +258,14 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
             Times.Exactly(3),
             "ReadJobAsync must be called 3 times — one initial attempt plus two retries");
 
-        // Assert: the project-secrets Secret was still created (degraded mode — job can run without
-        // OwnerReference). The Job's agent key Secret is created too, from the same UID read.
+        // Assert: the Secret was still created (the Job can run without the OwnerReference).
         k8sMock.Verify(
             k => k.CreateSecretAsync(
-                It.Is<V1Secret>(s => s.Metadata.Name.StartsWith("caa-secrets-")), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+                It.Is<V1Secret>(s => s.Metadata.Name.StartsWith("caa-key-")), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Once,
             "CreateSecretAsync must still be called even when UID is unavailable");
 
-        var capturedSecret = GetProjectSecret(createdSecrets);
+        var capturedSecret = GetAgentKeySecret(createdSecrets);
 
         // The core fix: OwnerReferences must be null (or empty), never containing an empty UID.
         var ownerRefs = capturedSecret.Metadata.OwnerReferences;
@@ -332,8 +288,7 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
     public async Task GetJobUidAsync_ReturnsNullUid_SecretCreatedWithoutOwnerReference_ReadJobCalledOnce()
     {
         // Arrange
-        var projectId = await ProjectTestData.SeedProjectWithSecretsAsync(_dbFactory, TestSecrets);
-        var entity = await SeedPendingWorkItemAsync(projectId);
+        var entity = await SeedPendingWorkItemAsync();
 
         var k8sMock = new Mock<IKubernetesJobClient>(MockBehavior.Strict);
         k8sMock
@@ -361,7 +316,7 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
             "a null-UID success response must not trigger a retry");
 
         // Assert: secret created without OwnerReference
-        var capturedSecret = GetProjectSecret(createdSecrets);
+        var capturedSecret = GetAgentKeySecret(createdSecrets);
         var ownerRefs = capturedSecret.Metadata.OwnerReferences;
         var hasEmptyUid = ownerRefs?.Any(r => string.IsNullOrEmpty(r.Uid)) ?? false;
         hasEmptyUid.Should().BeFalse("OwnerReference.Uid must never be set to an empty string");
@@ -380,8 +335,7 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
     public async Task GetJobUidAsync_ReturnsValidUid_SecretCreatedWithCorrectOwnerReference_ReadJobCalledOnce()
     {
         // Arrange
-        var projectId = await ProjectTestData.SeedProjectWithSecretsAsync(_dbFactory, TestSecrets);
-        var entity = await SeedPendingWorkItemAsync(projectId);
+        var entity = await SeedPendingWorkItemAsync();
         const string expectedUid = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
 
         var k8sMock = new Mock<IKubernetesJobClient>(MockBehavior.Strict);
@@ -412,7 +366,7 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
             "ReadJobAsync must be called exactly once when it succeeds on the first attempt");
 
         // Assert: secret created with correct OwnerReference
-        var capturedSecret = GetProjectSecret(createdSecrets);
+        var capturedSecret = GetAgentKeySecret(createdSecrets);
         capturedSecret.Metadata.OwnerReferences.Should().HaveCount(1,
             "exactly one OwnerReference must be present when the UID is available");
         var ownerRef = capturedSecret.Metadata.OwnerReferences![0];
@@ -421,151 +375,53 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
         ownerRef.ApiVersion.Should().Be("batch/v1");
     }
 
-    // ── Test 5: WorkItem with ProjectId that has secrets ────────────────────────────────────────
+    // ── Test 5: project secrets stay out of the Job ────────────────────────────────────────────────
 
     /// <summary>
-    /// The lifecycle loads the WorkItem's project secrets from the Projects table and passes exactly
-    /// those secrets to the project-secrets <see cref="V1Secret"/>. Pins the inline
-    /// <c>LoadProjectSecretsAsync(db, workItem.ProjectId.Value.ToString(), ct)</c> call that replaced
-    /// the former caller-supplied preparation delegate.
+    /// The agent gets the project's secrets with its assignment (<c>AssignmentEnricher</c>). The dispatch puts
+    /// no second copy into a Secret or a volume of the pod.
     /// </summary>
     [Fact]
-    public async Task ExecuteDispatchLifecycleAsync_WorkItemWithProjectSecrets_CreatesProjectSecretWithExactSecrets()
+    public async Task ExecuteDispatchLifecycleAsync_ProjectWithSecrets_PutsNoneOfThemIntoTheJob()
     {
-        // Arrange: a project row with a Secrets object in its Settings JSON.
-        var expectedSecrets = new Dictionary<string, string>
-        {
-            ["MY_KEY"] = "my_value",
-            ["DB_PASS"] = "s3cr3t"
-        };
-        var projectId = await ProjectTestData.SeedProjectWithSecretsAsync(_dbFactory, expectedSecrets);
-        var entity = await SeedPendingWorkItemAsync(projectId);
-
-        var createdSecrets = new List<V1Secret>();
-        var k8sMock = BuildSucceedingK8sMock(createdSecrets);
-
-        // Act
-        await RunDispatchAsync(entity, k8sMock.Object);
-
-        // Assert: exactly the project's secrets land on the project-secrets Secret.
-        var projectSecret = GetProjectSecret(createdSecrets);
-        projectSecret.Metadata.Name.Should().Be(
-            $"caa-secrets-{entity.Id.ToString("N")[..8]}",
-            "the project-secrets Secret must be scoped to the WorkItem");
-        projectSecret.StringData.Should().NotBeNull();
-        projectSecret.StringData.Should().HaveCount(expectedSecrets.Count,
-            "no extra or missing keys may be written to the project-secrets Secret");
-        foreach (var (key, value) in expectedSecrets)
-            projectSecret.StringData[key].Should().Be(value, $"the project's {key} value must be passed through verbatim");
-
-        (await ReloadAsync(entity.Id)).Status.Should().Be(WorkItemStatus.Dispatched);
-    }
-
-    // ── Test 6: null ProjectId → no project-secrets Secret ──────────────────────────────────────
-
-    /// <summary>
-    /// When the WorkItem has no ProjectId, the lifecycle never loads project secrets and creates no
-    /// project-secrets Secret. A project with secrets exists in the database as a positive control:
-    /// the loader must not fall back to any project when the WorkItem is not linked to one.
-    /// </summary>
-    [Fact]
-    public async Task ExecuteDispatchLifecycleAsync_WorkItemWithNullProjectId_CreatesNoProjectSecret()
-    {
-        // Arrange: a project with secrets exists, but the WorkItem is not linked to it.
-        await ProjectTestData.SeedProjectWithSecretsAsync(_dbFactory, TestSecrets);
-        var entity = await SeedPendingWorkItemAsync(projectId: null);
-
-        var createdSecrets = new List<V1Secret>();
-        var k8sMock = BuildSucceedingK8sMock(createdSecrets);
-
-        // Act
-        await RunDispatchAsync(entity, k8sMock.Object);
-
-        // Assert: only the Job's agent key Secret was created, and no project-secret value leaked in.
-        createdSecrets.Should().ContainSingle()
-            .Which.Metadata.Name.Should().StartWith("caa-key-", "the only Secret must be the Job's agent key");
-        createdSecrets
-            .SelectMany(s => s.StringData.Values)
-            .Should().NotContain(TestSecrets["API_KEY"],
-                "a WorkItem without a ProjectId must not receive any project's secrets");
-
-        (await ReloadAsync(entity.Id)).Status.Should().Be(WorkItemStatus.Dispatched);
-    }
-
-    // ── Test 7: ProjectId with no project row → no project-secrets Secret ───────────────────────
-
-    /// <summary>
-    /// When the WorkItem's ProjectId points at a project that does not exist, the load returns null
-    /// (the <c>FirstOrDefaultAsync</c> → <c>settingsJson is null</c> exit path) and no
-    /// project-secrets Secret is created. Dispatch still succeeds.
-    /// </summary>
-    [Fact]
-    public async Task ExecuteDispatchLifecycleAsync_WorkItemWithProjectIdAndNoProjectRow_CreatesNoProjectSecret()
-    {
-        // Arrange: ProjectId points at a GUID with no Projects row.
-        var entity = await SeedPendingWorkItemAsync(Guid.NewGuid());
-
-        var createdSecrets = new List<V1Secret>();
-        var k8sMock = BuildSucceedingK8sMock(createdSecrets);
-
-        // Act
-        await RunDispatchAsync(entity, k8sMock.Object);
-
-        // Assert: a missing project row is not a failure — only the agent key Secret is created.
-        createdSecrets.Should().ContainSingle()
-            .Which.Metadata.Name.Should().StartWith("caa-key-", "a missing project row must not create a project-secrets Secret");
-
-        (await ReloadAsync(entity.Id)).Status.Should().Be(WorkItemStatus.Dispatched);
-    }
-
-    // ── Test 8: the project-secrets Secret cannot be created ────────────────────────────────────
-
-    /// <summary>
-    /// A project-secrets Secret that cannot be created does not stop the dispatch. One that already
-    /// exists (409) is expected and logs no warning; any other answer logs one.
-    /// </summary>
-    [Theory]
-    [InlineData(HttpStatusCode.Conflict, 0)]
-    [InlineData(HttpStatusCode.InternalServerError, 1)]
-    public async Task ExecuteDispatchLifecycleAsync_ProjectSecretCreationFails_StillDispatchesAndWarnsUnlessItExists(
-        HttpStatusCode response, int expectedWarnings)
-    {
-        // Arrange: the agent key Secret succeeds, only the project-secrets Secret fails.
-        var projectId = await ProjectTestData.SeedProjectWithSecretsAsync(_dbFactory, TestSecrets);
-        var entity = await SeedPendingWorkItemAsync(projectId);
-
-        var k8sMock = BuildSucceedingK8sMock([]);
-        k8sMock
-            .Setup(k => k.CreateSecretAsync(
-                It.Is<V1Secret>(s => s.Metadata.Name.StartsWith("caa-secrets-", StringComparison.Ordinal)),
-                It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpOperationException("create failed")
+        // Arrange: the project is saved through the real store, so its settings have the production format.
+        var projectId = Guid.NewGuid();
+        await new PostgresConfigurationStore(_dbFactory).SaveProjectAsync(
+            new PipelineProject
             {
-                Response = new HttpResponseMessageWrapper(new HttpResponseMessage(response), "")
-            });
+                Id = projectId.ToString(),
+                Name = "Saved project",
+                Secrets = new Dictionary<string, string> { ["DB_PASS"] = "s3cr3t" }
+            },
+            CancellationToken.None);
+        var entity = await SeedPendingWorkItemAsync(projectId);
 
-        var sink = new CaptureSink();
-        using var logger = new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(sink).CreateLogger();
+        V1Job? createdJob = null;
+        var createdSecrets = new List<V1Secret>();
+        var k8sMock = new Mock<IKubernetesJobClient>(MockBehavior.Strict);
+        k8sMock
+            .Setup(k => k.CreateJobAsync(It.IsAny<V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<V1Job, string, CancellationToken>((j, _, _) => createdJob = j)
+            .Returns(Task.CompletedTask);
+        k8sMock
+            .Setup(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new V1Job { Metadata = new V1ObjectMeta { Name = "caa-test", Uid = "job-uid" } });
+        k8sMock
+            .Setup(k => k.CreateSecretAsync(It.IsAny<V1Secret>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<V1Secret, string, CancellationToken>((s, _, _) => createdSecrets.Add(s))
+            .Returns(Task.CompletedTask);
 
         // Act
-        await RunDispatchAsync(entity, k8sMock.Object, logger);
+        await RunDispatchAsync(entity, k8sMock.Object);
 
         // Assert
-        k8sMock.Verify(
-            k => k.CreateSecretAsync(
-                It.Is<V1Secret>(s => s.Metadata.Name.StartsWith("caa-secrets-", StringComparison.Ordinal)),
-                It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            Times.Once);
-        k8sMock.Verify(
-            k => k.DeleteJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            Times.Never);
-        (await ReloadAsync(entity.Id)).Status.Should().Be(WorkItemStatus.Dispatched);
-
-        var warnings = sink.Events.Where(e => e.Level >= LogEventLevel.Warning).ToList();
-        warnings.Should().HaveCount(expectedWarnings);
-        warnings.Count(e => e.MessageTemplate.Text.Contains(
-                "failed to create project-secrets K8s Secret", StringComparison.Ordinal))
-            .Should().Be(expectedWarnings);
+        createdSecrets.Should().ContainSingle("the Job needs only its agent key Secret")
+            .Which.Metadata.Name.Should().StartWith("caa-key-");
+        createdJob.Should().NotBeNull();
+        k8s.KubernetesJson.Serialize(createdJob!).Should().NotContain("DB_PASS").And.NotContain("s3cr3t")
+            .And.NotContain("project-secrets");
+        await using var db = await _dbFactory.CreateDbContextAsync();
+        (await db.WorkItems.AsNoTracking().SingleAsync(w => w.Id == entity.Id)).Status.Should().Be(WorkItemStatus.Dispatched);
     }
 
     // ── Test infrastructure ──────────────────────────────────────────────────────────────────────
