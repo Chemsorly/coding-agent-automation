@@ -56,6 +56,7 @@ public static class ConfigEndpoints
         // ── Config import/export — OperatorApiKey Tier 2 (agent pods cannot overwrite config)
         group.MapGet("/export", ExportConfigAsync);
         group.MapPost("/import", ImportConfigAsync)
+            .RequireConnectionLock()
             .DisableAntiforgery();
 
         // ── Pipeline config ─────────────────────────────────────────────

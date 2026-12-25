@@ -21,8 +21,8 @@ internal static class UiProviderEndpoints
     public static RouteGroupBuilder MapUiProviderEndpoints(this RouteGroupBuilder settings)
     {
         settings.MapGet("/provider-configs", GetProviderConfigs);
-        settings.MapPut("/provider-configs", SaveProviderConfig);
-        settings.MapDelete("/provider-configs/{id}", ConfigEndpoints.DeleteProviderConfig);
+        settings.MapPut("/provider-configs", SaveProviderConfig).RequireConnectionLock();
+        settings.MapDelete("/provider-configs/{id}", ConfigEndpoints.DeleteProviderConfig).RequireConnectionLock();
 
         settings.MapPost("/provider-configs/check", Check);
         settings.MapPost("/provider-configs/actions-access", CheckActionsAccess);

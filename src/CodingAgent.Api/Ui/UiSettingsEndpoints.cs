@@ -50,14 +50,14 @@ internal static class UiSettingsEndpoints
         group.MapPost("/reviewer-configs/reset-to-defaults", ConfigEndpoints.ResetReviewerConfigs);
 
         group.MapGet("/projects", GetProjects);
-        group.MapDelete("/projects/{id}", ConfigEndpoints.DeleteProject);
+        group.MapDelete("/projects/{id}", ConfigEndpoints.DeleteProject).RequireConnectionLock();
 
         group.MapGet("/templates", GetTemplates);
-        group.MapPost("/templates/move", ConfigEndpoints.MoveTemplateFlat);
-        group.MapDelete("/projects/{projectId}/templates/{templateId}", ConfigEndpoints.DeleteTemplate);
+        group.MapPost("/templates/move", ConfigEndpoints.MoveTemplateFlat).RequireConnectionLock();
+        group.MapDelete("/projects/{projectId}/templates/{templateId}", ConfigEndpoints.DeleteTemplate).RequireConnectionLock();
 
         group.MapGet("/export", ConfigEndpoints.ExportConfigAsync);
-        group.MapPost("/import", ConfigEndpoints.ImportConfigAsync).DisableAntiforgery();
+        group.MapPost("/import", ConfigEndpoints.ImportConfigAsync).RequireConnectionLock().DisableAntiforgery();
 
         group.MapGet("/first-run", GetFirstRun);
         group.MapPost("/first-run/dismiss", DismissFirstRunBanner);
@@ -75,8 +75,8 @@ internal static class UiSettingsEndpoints
         var projectAdmin = ui.MapGroup("/settings").RequireAuthorization(UiPolicies.AnyAdmin);
         projectAdmin.MapGet("/pipeline", ConfigEndpoints.GetPipelineConfig);
         projectAdmin.MapGet("/projects/{id}", GetProjectById);
-        projectAdmin.MapPut("/projects", SaveProject);
-        projectAdmin.MapPut("/projects/{projectId}/templates", SaveTemplate);
+        projectAdmin.MapPut("/projects", SaveProject).RequireConnectionLock();
+        projectAdmin.MapPut("/projects/{projectId}/templates", SaveTemplate).RequireConnectionLock();
         projectAdmin.MapUiProjectNotificationEndpoints();
 
         return group;
