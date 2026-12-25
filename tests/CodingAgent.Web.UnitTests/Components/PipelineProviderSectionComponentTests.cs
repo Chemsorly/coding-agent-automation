@@ -221,11 +221,6 @@ public class PipelineProviderSectionComponentTests : BunitContext
     [Fact]
     public async Task PipelineProviderSection_DeleteFails_ShowsErrorViaOnShowStatus()
     {
-        // TODO: Add a test asserting the behaviour when OnDelete throws OperationCanceledException.
-        // PipelineProviderSection.ConfirmDeleteAsync is currently missing catch (OperationCanceledException) { }
-        // (see TODO in the production code), so the current behaviour is that OnShowStatus IS invoked
-        // for cancellations — inconsistent with AgentProviderSection and IssueProviderSection. A test
-        // here would pin the current behaviour and flag it if the production TODO is ever resolved.
         // TODO: Add assertions that after a failed delete: (a) the confirm overlay is no longer
         // visible (_showDeleteConfirm == false), and (b) the provider card is still rendered in
         // the component markup (provider was not incorrectly removed from the UI on failure).
