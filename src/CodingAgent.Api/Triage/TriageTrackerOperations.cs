@@ -55,7 +55,7 @@ public class TriageTrackerOperations
 
         await PostCommentAsync(triage, sb.ToString(), critical: true, ct);
         // Strict: if the label is not set, no attempt runs, and the caller must say so
-        await _labels.SwapLabelAsync(triage.IssueProviderConfigId!, triage.IssueIdentifier!, AgentLabels.Triage, LabelTargetKind.Issue, ct);
+        await _labels.SwapLabelStrictAsync(triage.IssueProviderConfigId!, triage.IssueIdentifier!, AgentLabels.Triage, LabelTargetKind.Issue, ct);
     }
 
     /// <summary>Lists the created issues on the triaged issue and ends its triage with <c>agent:done</c>.</summary>
