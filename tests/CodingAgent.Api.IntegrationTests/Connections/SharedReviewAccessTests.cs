@@ -6,9 +6,13 @@ using CodingAgent.AgentGateway;
 using CodingAgent.Api.Dispatch;
 using CodingAgent.Api.IntegrationTests.Security;
 using CodingAgent.Contracts.Auth;
+using CodingAgent.Contracts.Ui;
+using CodingAgent.Infrastructure.Locking;
+using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace CodingAgent.Api.IntegrationTests.Connections;
 
@@ -59,6 +63,76 @@ public sealed class SharedReviewAccessTests(ConnectionsApiFactory api)
         (await CanWatchLogAsync(runId, TestUserTokens.Global(AccessRole.ReadOnly))).Should().BeTrue();
         (await api.ClientFor(TestUserTokens.Global(AccessRole.ReadOnly)).PostAsync(Cancel(runId), null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await api.ClientFor(TestUserTokens.Global(AccessRole.Operator)).PostAsync(Cancel(runId), null)).IsSuccessStatusCode.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("project admin", true, HttpStatusCode.OK)]
+    [InlineData("project admin", false, HttpStatusCode.Forbidden)]
+    [InlineData("project operator", true, HttpStatusCode.Forbidden)]
+    [InlineData("admin of another project", true, HttpStatusCode.Forbidden)]
+    [InlineData("global operator", true, HttpStatusCode.OK)]
+    [InlineData("global operator", false, HttpStatusCode.OK)]
+    public async Task AReview_IsStartedByAdminsOfTheProjectThatOwnsTheBrain_OrByGlobalOperators(string who, bool isOwned, HttpStatusCode expected)
+    {
+        var project = await api.ProjectAsync();
+        var brain = await api.ConnectionAsync(ProviderKind.Repository, isOwned ? project : null, RepositoryRole.Brain);
+        var template = await api.TemplateAsync(project, brain: brain.Id);
+        var client = who switch
+        {
+            "project admin" => api.ProjectAdmin(project),
+            "project operator" => api.ClientFor(TestUserTokens.Scoped(project, AccessRole.Operator)),
+            "admin of another project" => api.ProjectAdmin(await api.ProjectAsync()),
+            _ => api.ClientFor(TestUserTokens.Global(AccessRole.Operator)),
+        };
+
+        var response = await client.PostAsJsonAsync("/api/ui/consolidation/runs",
+            new UiConsolidationTriggerRequest(ConsolidationRunType.BrainConsolidation, template.Id, AutoDispatch: false), PipelineJsonOptions.Default);
+
+        response.StatusCode.Should().Be(expected);
+        await using var db = api.CreateDbContext();
+        (await db.WorkItems.CountAsync(w => w.IssueIdentifier == $"BrainConsolidation:{brain.Id}")).Should().Be(expected == HttpStatusCode.OK ? 1 : 0);
+    }
+
+    /// <summary>
+    /// A project admin can save another brain on the template at the same moment. Under the connection lock the review starts
+    /// with the brain that was checked; a global operator may review every brain and waits for nothing.
+    /// </summary>
+    [Fact]
+    public async Task AProjectAdminsReview_StartsUnderTheConnectionLock()
+    {
+        await using var host = api.WithWebHostBuilder(builder => Microsoft.AspNetCore.TestHost.WebHostBuilderExtensions.ConfigureTestServices(
+            builder, services => services.Replace(ServiceDescriptor.Singleton(sp => new ConnectionLock(
+                sp.GetRequiredService<IDistributedLockProvider>(), TimeProvider.System, TimeSpan.FromMilliseconds(50))))));
+        var project = await api.ProjectAsync();
+        var brain = await api.ConnectionAsync(ProviderKind.Repository, project, RepositoryRole.Brain);
+        var template = await api.TemplateAsync(project, brain: brain.Id);
+        async Task<HttpStatusCode> StartAsync(AccessGrant grant)
+        {
+            var client = host.CreateClient();
+            client.DefaultRequestHeaders.Authorization = new("Bearer", TestUserTokens.For(grant));
+            return (await client.PostAsJsonAsync("/api/ui/consolidation/runs",
+                new UiConsolidationTriggerRequest(ConsolidationRunType.BrainConsolidation, template.Id, AutoDispatch: false), PipelineJsonOptions.Default)).StatusCode;
+        }
+
+        await using (await host.Services.GetRequiredService<IDistributedLockProvider>().AcquireAsync(ConnectionLock.LockName))
+        {
+            (await StartAsync(TestUserTokens.Scoped(project, AccessRole.Admin))).Should().Be(HttpStatusCode.Conflict);
+            await using var db = api.CreateDbContext();
+            (await db.WorkItems.CountAsync(w => w.IssueIdentifier == $"BrainConsolidation:{brain.Id}")).Should().Be(0);
+            (await StartAsync(TestUserTokens.Global(AccessRole.Operator))).Should().Be(HttpStatusCode.OK);
+        }
+    }
+
+    [Fact]
+    public async Task ABrainOfAnotherProject_IsNotReviewedThroughAnOwnTemplate()
+    {
+        var project = await api.ProjectAsync();
+        var theirs = await api.ConnectionAsync(ProviderKind.Repository, await api.ProjectAsync(), RepositoryRole.Brain);
+        var template = await api.TemplateAsync(project, brain: theirs.Id);
+
+        (await api.ProjectAdmin(project).PostAsJsonAsync("/api/ui/consolidation/runs",
+                new UiConsolidationTriggerRequest(ConsolidationRunType.BrainConsolidation, template.Id, AutoDispatch: false), PipelineJsonOptions.Default))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]

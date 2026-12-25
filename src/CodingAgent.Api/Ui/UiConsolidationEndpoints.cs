@@ -1,16 +1,20 @@
 using CodingAgent.Api.Consolidation;
 using CodingAgent.Api.Dispatch;
+using CodingAgent.Contracts.Auth;
 using CodingAgent.Contracts.Ui;
+using CodingAgent.Infrastructure.Locking;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 
 namespace CodingAgent.Api.Ui;
 
 /// <summary>
 /// Spec 051 2.4b: the Consolidation page. Consolidation works across projects (a brain can serve
 /// several), so reading needs global read and triggering needs global operator, except a refactoring
-/// scan of one template, which an operator of the template's project may start (decisions.md,
-/// consolidation scheduling). The page lists runs through <c>/api/ui/runs</c> and cancels a queued one
+/// scan of one template, which an operator of the template's project may start, and the review of a brain that the
+/// template's project owns, which an admin of that project may start (decisions.md, consolidation scheduling). The page
+/// lists runs through <c>/api/ui/runs</c> and cancels a queued one
 /// through <c>/api/ui/work-items/{id}/cancel</c>.
 /// </summary>
 internal static class UiConsolidationEndpoints
@@ -38,19 +42,24 @@ internal static class UiConsolidationEndpoints
 
     /// <summary>POST /api/ui/consolidation/runs — 200 carries the message to show; a refusal answers 409 with the reason.</summary>
     internal static async Task<IResult> Trigger(
-        UiConsolidationTriggerRequest request, IUserAccess access, IProjectStore projects, ConsolidationPageService page, CancellationToken ct)
+        UiConsolidationTriggerRequest request, IUserAccess access, IConfigurationStore store, ConsolidationPageService page,
+        ConnectionLock connectionLock, CancellationToken ct)
     {
-        var projectId = await RefactoringScanProjectIdAsync(request, projects, ct);
-        if (projectId is null)
-        {
-            if (!access.CanOperate(null))
-                throw new UiAccessDeniedException(StatusCodes.Status403Forbidden);
-        }
-        else
-        {
+        var projectId = await RefactoringScanProjectIdAsync(request, store, ct);
+        if (projectId is not null)
             access.DemandOperate(projectId);
+        else if (!access.CanOperate(null))
+        {
+            // Under the lock, so that the template cannot get another brain between this check and the start.
+            return await connectionLock.RunAsync(async () => await IsReviewOfOwnBrainAsync(request, access, store, ct)
+                ? await StartAsync(request, page, ct)
+                : throw new UiAccessDeniedException(StatusCodes.Status403Forbidden), ct);
         }
+        return await StartAsync(request, page, ct);
+    }
 
+    private static async Task<IResult> StartAsync(UiConsolidationTriggerRequest request, ConsolidationPageService page, CancellationToken ct)
+    {
         try
         {
             return TypedResults.Ok(await page.TriggerAsync(request, ct));
@@ -59,6 +68,22 @@ internal static class UiConsolidationEndpoints
         {
             return TypedResults.Json(ex.Message, statusCode: StatusCodes.Status409Conflict);
         }
+    }
+
+    /// <summary>
+    /// Whether the user is admin of the template's project and that project owns the brain (spec 062 D15). A review can
+    /// change every line of a brain, so an operator of the project is not enough; a global brain belongs to everybody.
+    /// </summary>
+    private static async Task<bool> IsReviewOfOwnBrainAsync(
+        UiConsolidationTriggerRequest request, IUserAccess access, IConfigurationStore store, CancellationToken ct)
+    {
+        if (request.Type != ConsolidationRunType.BrainConsolidation || string.IsNullOrEmpty(request.TemplateId))
+            return false;
+        var state = await ConnectionState.LoadAsync(store, ct);
+        var brainId = state.Templates.FirstOrDefault(t => t.Id == request.TemplateId)?.BrainProviderId;
+        return brainId is not null && state.ProjectOf(request.TemplateId) is { } project
+            && access.Grant.RoleFor(project.Id) >= AccessRole.Admin
+            && ConnectionUseRules.IsOwnedBy(state.Connections.GetValueOrDefault(brainId), project.Id);
     }
 
     /// <summary>
