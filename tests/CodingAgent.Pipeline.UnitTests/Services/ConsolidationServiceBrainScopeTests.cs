@@ -207,12 +207,27 @@ public sealed class ConsolidationServiceBrainScopeTests
     {
         _liveConfig = _liveConfig with { BrainReadOnly = true };
         _project = _project with { BrainReadOnly = false };
+        TheBrainBelongsTo(_project.Id);
         var sut = CreateSut();
 
         var run = await sut.TriggerAsync(ConsolidationRunType.BrainConsolidation, new TemplateId(TemplateA.Id), CancellationToken.None);
 
         run.Should().NotBeNull();
         _requests.Should().ContainSingle();
+    }
+
+    /// <summary>Its review runs with the global settings, so it could not push, and its failure would pause the automatic ones.</summary>
+    [Fact]
+    public async Task TriggerAsync_ProjectReenablesBrainWrites_ASharedBrainIsStillRejected()
+    {
+        _liveConfig = _liveConfig with { BrainReadOnly = true };
+        _project = _project with { BrainReadOnly = false };
+        TheBrainBelongsTo(null);
+
+        var run = await CreateSut().TriggerAsync(ConsolidationRunType.BrainConsolidation, new TemplateId(TemplateA.Id), CancellationToken.None);
+
+        run.Should().BeNull();
+        _requests.Should().BeEmpty();
     }
 
     [Fact]

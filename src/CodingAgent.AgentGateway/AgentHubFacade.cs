@@ -229,24 +229,8 @@ public sealed class AgentHubFacade : IAgentHubFacade
 
         try
         {
-            // Step 1: obtain repoProviderId and projectId.
-            // Fast path — in-memory run (SignalR / same process).
-            string? repoProviderId = null;
-            string? projectId = null;
-
-            var run = _runService.GetRun(jobId.Value);
-            if (run is not null)
-            {
-                repoProviderId = run.RepoProviderConfigId;
-                projectId = run.ProjectId;
-            }
-            else if (_transitionStore is not null && Guid.TryParse(jobId.Value, out var workItemId))
-            {
-                // Fallback — K8s mode where the run may not be in this process's memory.
-                var record = await _transitionStore.GetWorkItemRunRecordAsync(workItemId, ct);
-                repoProviderId = record?.RepoProviderConfigId;
-                projectId = ProjectIds.Normalize(record?.ProjectId);
-            }
+            // Step 1: what the job works on, and for whom.
+            var (repoProviderId, projectId, isBrainReview) = await ReadBrainScopeAsync(jobId, ct);
 
             if (string.IsNullOrEmpty(repoProviderId))
                 return true; // fail closed — no repo, can't resolve template
@@ -255,6 +239,12 @@ public sealed class AgentHubFacade : IAgentHubFacade
             PipelineProject? project = null;
             if (!string.IsNullOrEmpty(projectId) && _projectStore is not null)
                 project = await _projectStore.GetProjectByIdAsync(projectId, ct);
+
+            // Spec 062 DD8: a brain review does not read a template's switch, which was checked when it was queued. The
+            // agent asks before its first git operation, so a switch changed meanwhile would fail the review, and a failed
+            // one pauses the automatic reviews. The global setting and the project's lock still count.
+            if (isBrainReview)
+                return PipelineConfigurationResolver.ApplyProjectOverrides(await _pipelineConfigStore.LoadPipelineConfigAsync(ct), project).BrainReadOnly;
 
             // Step 3: resolve BrainReadOnly via the full config chain.
             // LoadAllTemplatesAsync comes from IProjectStore (which _projectStore implements)
@@ -293,6 +283,23 @@ public sealed class AgentHubFacade : IAgentHubFacade
                 jobId.Value);
             return true; // fail closed
         }
+    }
+
+    /// <summary>
+    /// The repository, project and kind of a job: from the in-memory run, or from its work item when this replica holds none.
+    /// A consolidation run rebuilt after a restart lacks its kind, so there the work item says it.
+    /// </summary>
+    private async Task<(string? RepoProviderId, string? ProjectId, bool IsBrainReview)> ReadBrainScopeAsync(JobId jobId, CancellationToken ct)
+    {
+        var run = _runService.GetRun(jobId.Value);
+        if (run is not null && (run.RunType != PipelineRunType.Consolidation || run.ConsolidationType is not null))
+            return (run.RepoProviderConfigId, run.ProjectId, run.ConsolidationType == ConsolidationRunType.BrainConsolidation);
+
+        var record = _transitionStore is not null && Guid.TryParse(jobId.Value, out var workItemId)
+            ? await _transitionStore.GetWorkItemRunRecordAsync(workItemId, ct)
+            : null;
+        return (run?.RepoProviderConfigId ?? record?.RepoProviderConfigId, run?.ProjectId ?? ProjectIds.Normalize(record?.ProjectId),
+            record?.ConsolidationRunType == ConsolidationRunType.BrainConsolidation);
     }
 
     // ── History ─────────────────────────────────────────────────────────

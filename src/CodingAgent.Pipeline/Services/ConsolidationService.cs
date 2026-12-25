@@ -163,9 +163,14 @@ public sealed class ConsolidationService : IConsolidationService
         var globalConfig = _pipelineConfigStore is not null
             ? await _pipelineConfigStore.LoadPipelineConfigAsync(ct)
             : _config;
-        // Brain consolidation writes to the brain, so it does not run from a template whose brain is read-only.
+        var sharedBrain = type == ConsolidationRunType.BrainConsolidation && !string.IsNullOrEmpty(brainProviderId)
+            ? await SharedBrainNameAsync(brainProviderId, projectId, ct)
+            : null;
+
+        // Brain consolidation writes to the brain, so it does not run from a template whose brain is read-only. A shared
+        // brain's review runs with the global settings, so a project cannot lift the global lock for it.
         if (type == ConsolidationRunType.BrainConsolidation && template is not null
-            && ConsolidationTemplateFilter.IsBrainReadOnly(template, project, globalConfig))
+            && (ConsolidationTemplateFilter.IsBrainReadOnly(template, project, globalConfig) || (sharedBrain is not null && globalConfig.BrainReadOnly)))
         {
             _logger.Warning(
                 "Consolidation run rejected: the brain of template {TemplateName} is read-only, so brain consolidation does not run from it",
@@ -173,9 +178,8 @@ public sealed class ConsolidationService : IConsolidationService
             return null;
         }
 
-        if (type == ConsolidationRunType.BrainConsolidation && !string.IsNullOrEmpty(brainProviderId)
-            && await SharedBrainNameAsync(brainProviderId, projectId, ct) is { } brainName)
-            return SharedBrainScope(brainName, repoProviderId, brainProviderId, globalConfig);
+        if (sharedBrain is not null)
+            return SharedBrainScope(sharedBrain, repoProviderId, brainProviderId!, globalConfig);
 
         return new ConsolidationScope(
             TemplateIdValue: templateIdValue,

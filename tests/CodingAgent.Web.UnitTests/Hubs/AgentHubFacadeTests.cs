@@ -576,6 +576,73 @@ public sealed class AgentHubFacadeTests
             s => s.GetWorkItemRunRecordAsync(jobId, It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    // ── A brain review (spec 062 DD8) ─────────────────────────────────────────
+
+    /// <summary>The template's switch was turned on after the review was queued; <paramref name="projectLock"/> is the project's setting.</summary>
+    private AgentHubFacade FacadeForAReview(Guid jobId, string? projectId, bool? projectLock, bool globalReadOnly = false)
+    {
+        var records = new Mock<IWorkItemTransitionStore>();
+        records.Setup(s => s.GetWorkItemRunRecordAsync(jobId, It.IsAny<CancellationToken>())).ReturnsAsync(new WorkItemRunRecord
+        {
+            TaskType = WorkItemTaskType.Consolidation, ConsolidationRunType = ConsolidationRunType.BrainConsolidation,
+            IssueIdentifier = "BrainConsolidation:brain", IssueProviderConfigId = "consolidation", RepoProviderConfigId = "repo-1",
+            ProjectId = projectId is null ? null : Guid.Parse(projectId)
+        });
+        var settings = new Mock<IPipelineConfigStore>();
+        settings.Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new PipelineConfiguration { BrainReadOnly = globalReadOnly });
+        var projects = new Mock<IProjectStore>();
+        projects.Setup(s => s.LoadAllTemplatesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
+            [new PipelineJobTemplate { Id = "t1", Name = "Api", RepoProviderId = "repo-1", IssueProviderId = "issue-1", BrainReadOnly = true }]);
+        projects.Setup(s => s.GetProjectByIdAsync(It.IsAny<ProjectId>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((ProjectId id, CancellationToken _) => new PipelineProject { Id = id.Value, Name = "Shop", BrainReadOnly = projectLock });
+        return new AgentHubFacade(new AgentHubFacadeDependencies(
+            _registry, _runService, _mockHistory.Object, _mockConfigStore.Object, _mockProviderFactory.Object, _facadeLogger,
+            TransitionStore: records.Object, ProjectStore: projects.Object, PipelineConfigStore: settings.Object));
+    }
+
+    private void AddReviewRun(Guid jobId, string? projectId, ConsolidationRunType? kind)
+    {
+        var run = new PipelineRun
+        {
+            RunId = jobId.ToString(), IssueIdentifier = "BrainConsolidation:brain", IssueTitle = "Review", IssueProviderConfigId = "consolidation",
+            RepoProviderConfigId = "repo-1", RunType = PipelineRunType.Consolidation
+        };
+        run.ProjectId = projectId;
+        run.ConsolidationType = kind;
+        _runService.AddRun(run);
+    }
+
+    private const string ReviewProject = "0a620000-0000-4000-8000-00000000000a";
+
+    [Theory]
+    [InlineData(null, null, false, false)]
+    [InlineData(ReviewProject, null, false, false)]
+    [InlineData(ReviewProject, true, false, true)]
+    [InlineData(ReviewProject, false, true, false)]
+    [InlineData(null, null, true, true)]
+    public async Task ABrainReview_FollowsTheGlobalSettingAndItsProjectsLock_NotTheTemplatesSwitch(
+        string? projectId, bool? projectLock, bool globalReadOnly, bool readOnly)
+    {
+        var jobId = Guid.NewGuid();
+        AddReviewRun(jobId, projectId, ConsolidationRunType.BrainConsolidation);
+
+        (await FacadeForAReview(jobId, projectId, projectLock, globalReadOnly).ResolveBrainReadOnlyAsync(new JobId(jobId.ToString()), CancellationToken.None))
+            .Should().Be(readOnly);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABrainReview_IsRecognizedByItsWorkItem_AfterARestart(bool runWasRebuilt)
+    {
+        var jobId = Guid.NewGuid();
+        if (runWasRebuilt)
+            AddReviewRun(jobId, projectId: null, kind: null);
+
+        (await FacadeForAReview(jobId, projectId: null, projectLock: null).ResolveBrainReadOnlyAsync(new JobId(jobId.ToString()), CancellationToken.None))
+            .Should().BeFalse("the template's switch does not count for a review");
+    }
+
     /// <summary>
     /// K8s mode: when the TransitionStore returns null (no work item found), the method fails
     /// closed and returns true.
