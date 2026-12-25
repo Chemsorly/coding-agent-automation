@@ -128,7 +128,7 @@ Sign-in is OIDC (Keycloak, Entra ID) or a local admin, with read-only, operator 
 - **Kubernetes cluster** ≥ 1.25 (k3s, Docker Desktop, Rancher Desktop or a managed cluster), **kubectl** and **Helm** ≥ 3.12
 - **PostgreSQL** — reachable from the cluster
 - **Redis** — only for more than one Pipeline API replica (the default is two); otherwise install with `api.replicas=1`
-- **Issue tracker / repository access** — a GitHub App (Issues, Contents, Pull Requests) or a GitLab access token
+- **Issue tracker / repository access** — a GitHub App (Issues, Contents, Pull Requests; for housekeeping in a private repository also read access to Checks and Commit statuses) or a GitLab access token
 - **Agent credentials** — for at least one agent tool: a Claude subscription token or API key, an OpenCode provider config, or Kiro credential volumes (see [Deployment](docs/deployment.md#credential-pool-initialization))
 
 ### Deploy with Helm

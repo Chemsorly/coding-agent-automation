@@ -281,8 +281,8 @@ public sealed class HousekeepingService : IHousekeepingService
             },
             ct);
 
-        // ── Step 6b: Select and trigger eligible branch updates ───────────────
-        await SelectAndTriggerBranchUpdatesAsync(new BranchUpdateSweep
+        // ── Step 6b: Find the PRs whose required checks failed ────────────────
+        var pipelineSweep = new BranchUpdateSweep
         {
             Sorted = sorted,
             InFlight = inFlight,
@@ -296,24 +296,33 @@ public sealed class HousekeepingService : IHousekeepingService
             TriggerCooldown = triggerCooldown,
             Now = now,
             PrOrigin = PipelineTelemetry.HousekeepingPrOrigins.Pipeline
-        });
-
-        // ── Step 6c: Update human PRs with whatever slots pipeline PRs left free ──
-        await SelectAndTriggerBranchUpdatesAsync(new BranchUpdateSweep
+        };
+        var humanSweep = pipelineSweep with
         {
             Sorted = OrderCandidates(humanPrs, repoProviderId, triggerCooldown, now),
             InFlight = humanInFlight,
             MergeabilityMap = humanMergeability,
-            ActiveRunBranches = activeRunBranches,
-            ActiveRunBranchesUnavailable = activeRunBranchesUnavailable,
-            RepoProvider = repoProvider,
-            RepoProviderId = repoProviderId,
-            RepoTag = repoTag,
             Limit = limit - inFlight.Count,
-            TriggerCooldown = triggerCooldown,
-            Now = now,
             PrOrigin = PipelineTelemetry.HousekeepingPrOrigins.Human
-        });
+        };
+        var failedPrs = await FindFailedPrsAsync(pipelineSweep, ct);
+        failedPrs.UnionWith(await FindFailedPrsAsync(humanSweep, ct));
+
+        // ── Step 6c: Update pipeline PRs, then human PRs with whatever slots those left free. PRs whose required
+        // checks failed come last, in the second round: merging the base branch rarely repairs them. ──
+        foreach (var isFailedRound in new[] { false, true })
+        {
+            await SelectAndTriggerBranchUpdatesAsync(pipelineSweep with
+            {
+                Sorted = pipelineSweep.Sorted.Where(pr => failedPrs.Contains(pr.Number) == isFailedRound).ToList(),
+                Limit = limit - humanInFlight.Count
+            });
+            await SelectAndTriggerBranchUpdatesAsync(humanSweep with
+            {
+                Sorted = humanSweep.Sorted.Where(pr => failedPrs.Contains(pr.Number) == isFailedRound).ToList(),
+                Limit = limit - inFlight.Count
+            });
+        }
 
         // ── Step 7: Stale branch cleanup ──────────────────────────────────────
         await _staleBranchCleaner.RunIfDueAsync(
@@ -697,6 +706,45 @@ public sealed class HousekeepingService : IHousekeepingService
         public required TimeSpan TriggerCooldown { get; init; }
         public required DateTimeOffset Now { get; init; }
         public required string PrOrigin { get; init; }
+    }
+
+    /// <summary>
+    /// The PRs of the sweep that are due for a branch update although a required check failed on their head commit.
+    /// A PR whose checks cannot be read is not among them, so it keeps its place.
+    /// </summary>
+    private async Task<HashSet<int>> FindFailedPrsAsync(BranchUpdateSweep sweep, CancellationToken ct)
+    {
+        var failedPrs = new HashSet<int>();
+
+        // Without a free slot no branch is updated in this cycle, so the order does not matter.
+        if (sweep.InFlight.Count >= sweep.Limit)
+            return failedPrs;
+
+        var duePrs = sweep.Sorted.Where(pr =>
+            !pr.IsDraft
+            && sweep.MergeabilityMap[pr.Number] == PrMergeabilityStatus.Behind
+            && sweep.Now - _lastTriggeredAt.GetValueOrDefault((sweep.RepoProviderId, pr.Number), DateTimeOffset.MinValue) >= sweep.TriggerCooldown);
+        foreach (var prNumber in duePrs.Select(pr => pr.Number))
+        {
+            try
+            {
+                if (await sweep.RepoProvider.HasFailedRequiredCheckAsync(prNumber, ct))
+                    failedPrs.Add(prNumber);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                _logger.Warning(ex,
+                    "HousekeepingService: could not read the required checks of PR #{PrNumber} in repo {RepoId} — it keeps its place in the update order",
+                    prNumber, sweep.RepoProviderId);
+            }
+        }
+
+        if (failedPrs.Count > 0)
+            _logger.Debug(
+                "HousekeepingService: required checks failed on PR(s) {PrNumbers} in repo {RepoId} — their branches are updated after all others",
+                failedPrs, sweep.RepoProviderId);
+
+        return failedPrs;
     }
 
     /// <summary>
