@@ -1,0 +1,74 @@
+@using CodingAgent.Pipeline.Models
+@using CodingAgent.Pipeline.Services
+
+@* Who manages a connection and which projects may use it. The choice is asked about before it is saved. *@
+<label class="connection-scope">
+    <span>Scope</span>
+    <select @bind:get="Shown" @bind:set="Ask" disabled="@_saving" aria-label="@($"Scope of {Connection.DisplayName}")" data-testid="connection-scope">
+        <option value="">Global</option>
+        @foreach (var project in Projects.Where(p => !ProjectScope.IsDefault(p.Id) || IsOwner(p)))
+        {
+            <option value="@project.Id">@project.Name</option>
+        }
+        @if (Connection.OwnerProjectId is { } gone && !Projects.Any(IsOwner))
+        {
+            <option value="@gone">Unknown project</option>
+        }
+    </select>
+</label>
+@if (_asked is not null)
+{
+    <div class="agent-detail-confirm connection-scope-confirm" data-testid="scope-confirm">
+        <p>@Question(_asked)</p>
+        <div class="confirm-buttons">
+            <button class="btn-save" @onclick="ConfirmAsync" disabled="@_saving">Change scope</button>
+            <button class="btn-cancel" @onclick="() => _asked = null" disabled="@_saving">Cancel</button>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public ProviderConfig Connection { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<PipelineProject> Projects { get; set; } = [];
+
+    /// <summary>The project that shall own the connection; null makes it global.</summary>
+    [Parameter] public EventCallback<string?> OnChange { get; set; }
+
+    // The chosen owner while the question is open; an empty text stands for global, as in the select.
+    private string? _asked;
+    private bool _saving;
+
+    private string Stored => Projects.FirstOrDefault(IsOwner)?.Id ?? Connection.OwnerProjectId ?? string.Empty;
+
+    private string Shown => _asked ?? Stored;
+
+    private bool IsOwner(PipelineProject project) => ConnectionUseRules.SameProject(project.Id, Connection.OwnerProjectId);
+
+    private void Ask(string? owner) => _asked = owner == Stored ? null : owner;
+
+    private string Question(string owner)
+    {
+        if (owner.Length > 0)
+        {
+            var project = Projects.FirstOrDefault(p => p.Id == owner)?.Name ?? owner;
+            return $"The admins of \"{project}\" can then change and delete \"{Connection.DisplayName}\". Other projects can no longer use it.";
+        }
+        var manage = $"Only global admins can then manage \"{Connection.DisplayName}\".";
+        return Connection is { Kind: ProviderKind.Repository, RepositoryRole: RepositoryRole.Brain }
+            ? $"{manage} Every project can then select this brain and read what it holds."
+            : manage;
+    }
+
+    private async Task ConfirmAsync()
+    {
+        _saving = true;
+        try
+        {
+            await OnChange.InvokeAsync(_asked is { Length: > 0 } owner ? owner : null);
+        }
+        finally
+        {
+            (_saving, _asked) = (false, null);
+        }
+    }
+}

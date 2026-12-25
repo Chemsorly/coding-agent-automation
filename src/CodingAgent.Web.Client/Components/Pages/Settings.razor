@@ -31,7 +31,7 @@
             <ProjectsListSection
                 ConfigClient="SettingsClient"
                 OnNavigateToProject="NavigateToProjectDetail"
-                OnProjectsChanged="RefreshTreeNavProjects"
+                OnProjectsChanged="OnProjectsChangedAsync"
                 OnShowStatus="s => ShowStatus(s.Message, s.IsError)" />
             break;
         case SettingsNodes.ProvidersIssue:
@@ -39,6 +39,8 @@
                 Providers="_issueProviders"
                 ProviderClient="ProviderClient"
                 OnDelete="id => DeleteProvider(id, ProviderKind.Issue)"
+                Projects="ScopeProjects"
+                OnOwnerChange="SetOwnerAsync"
                 OnSaved="OnIssueProviderSaved"
                 OnShowStatus="s => ShowStatus(s.Message, s.IsError)" />
             break;
@@ -47,6 +49,8 @@
                 Providers="_repoProviders"
                 ProviderClient="ProviderClient"
                 OnDelete="id => DeleteProvider(id, ProviderKind.Repository)"
+                Projects="ScopeProjects"
+                OnOwnerChange="SetOwnerAsync"
                 OnSaved="OnGitHubProviderSaved"
                 OnShowStatus="s => ShowStatus(s.Message, s.IsError)" />
             break;
@@ -55,6 +59,8 @@
                 Providers="_pipelineProviders"
                 ProviderClient="ProviderClient"
                 OnDelete="id => DeleteProvider(id, ProviderKind.Pipeline)"
+                Projects="ScopeProjects"
+                OnOwnerChange="SetOwnerAsync"
                 OnSaved="OnGitHubProviderSaved"
                 OnShowStatus="s => ShowStatus(s.Message, s.IsError)" />
             break;
@@ -171,6 +177,11 @@
     private List<ProviderConfig> _issueProviders = new();
     private List<ProviderConfig> _repoProviders = new();
     private List<ProviderConfig> _pipelineProviders = new();
+    private IReadOnlyList<PipelineProject> _projects = [];
+
+    // Without projects the sections say nothing about global and project connections.
+    private IReadOnlyList<PipelineProject>? ScopeProjects =>
+        ProjectScope.InUse(_projects.Select(p => p.Id), [.. _issueProviders, .. _repoProviders, .. _pipelineProviders]) ? _projects : null;
 
     private string? _statusMessage;
     private bool _isError;
@@ -212,6 +223,7 @@
             _issueProviders = (await ProviderClient.GetProviderConfigsAsync(ProviderKind.Issue, _cts.Token)).ToList();
             _repoProviders = (await ProviderClient.GetProviderConfigsAsync(ProviderKind.Repository, _cts.Token)).ToList();
             _pipelineProviders = (await ProviderClient.GetProviderConfigsAsync(ProviderKind.Pipeline, _cts.Token)).ToList();
+            _projects = await SettingsClient.GetProjectsAsync(_cts.Token);
         }
         catch (OperationCanceledException) { /* Expected on cancellation. */ }
         catch (Exception ex)
@@ -272,6 +284,21 @@
         }
     }
 
+    private async Task SetOwnerAsync((ProviderConfig Connection, string? ProjectId) change)
+    {
+        try
+        {
+            await ProviderClient.SetOwnerAsync([change.Connection.Id], change.ProjectId, _cts.Token);
+            await LoadAllData();
+            ShowStatus($"Scope of \"{change.Connection.DisplayName}\" changed.");
+        }
+        catch (OperationCanceledException) { /* Expected on cancellation. */ }
+        catch (Exception ex)
+        {
+            ShowStatus($"Failed to change the scope: {ex.Message}", isError: true);
+        }
+    }
+
     private void ShowStatus(string message, bool isError = false)
     {
         _statusMessage = message;
@@ -310,7 +337,13 @@
     // The project page renders its own tree, which loads the project list afresh.
     private void NavigateToProjectDetail(string projectId) => NavigationManager.NavigateTo($"projects/{projectId}");
 
-    private Task RefreshTreeNavProjects() => _shell?.RefreshProjectsAsync() ?? Task.CompletedTask;
+    // The connections of a deleted project belong to Default now, so they are loaded again too.
+    private async Task OnProjectsChangedAsync()
+    {
+        if (_shell is not null)
+            await _shell.RefreshProjectsAsync();
+        await LoadAllData();
+    }
 
     public async ValueTask DisposeAsync()
     {

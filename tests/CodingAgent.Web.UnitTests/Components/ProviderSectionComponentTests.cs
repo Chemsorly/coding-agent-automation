@@ -40,7 +40,7 @@ public class ProviderSectionComponentTests : BunitContext
             .Add(s => s.Providers, new List<ProviderConfig>())
             .Add(s => s.ProviderClient, _mockStore.Object));
 
-        Assert.Contains("+ Add repository", cut.Markup);
+        Assert.Contains("+ Add repository connection", cut.Markup);
     }
 
     [Fact]
@@ -196,7 +196,7 @@ public class ProviderSectionComponentTests : BunitContext
         var addButton = cut.Find(".btn-add");
         addButton.Click();
 
-        Assert.DoesNotContain("+ Add repository", cut.Markup);
+        Assert.DoesNotContain("+ Add repository connection", cut.Markup);
     }
 
     [Fact]
@@ -210,7 +210,7 @@ public class ProviderSectionComponentTests : BunitContext
         Assert.Contains("Display Name", cut.Markup);
 
         cut.Find(".btn-cancel").Click();
-        Assert.Contains("+ Add repository", cut.Markup);
+        Assert.Contains("+ Add repository connection", cut.Markup);
     }
 
     [Fact]

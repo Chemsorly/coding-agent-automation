@@ -1,5 +1,6 @@
 @using CodingAgent.Pipeline
 @using CodingAgent.Pipeline.Models
+@using CodingAgent.Web.Components.Connections
 @inherits ProviderSectionBase
 
 <section class="settings-section">
@@ -8,13 +9,17 @@
     <div class="provider-list">
         @foreach (var p in Providers)
         {
-            <div class="provider-card">
+            <div class="provider-card" @key="p.Id">
                 <div class="provider-info">
                     <strong>@p.DisplayName</strong>
                     <span class="provider-type">@p.ProviderType</span>
                     <span class="provider-detail">@p.Settings.GetValueOrDefault(ProviderSettingKeys.Owner, "")/@p.Settings.GetValueOrDefault(ProviderSettingKeys.Repo, "") → @p.Settings.GetValueOrDefault(ProviderSettingKeys.BaseBranch, ProviderSettingKeys.DefaultBaseBranch)</span>
                     <span class="provider-type">@p.RepositoryRole</span>
                 </div>
+                @if (Projects is not null)
+                {
+                    <ConnectionOwnerSelect Connection="p" Projects="Projects" OnChange="owner => OnOwnerChange.InvokeAsync((p, owner))" />
+                }
                 <div class="provider-actions">
                     <button class="btn-edit" @onclick="() => EditProvider(p)">Edit</button>
                     <button class="btn-delete" @onclick="() => { _deletingProviderId = p.Id; _showDeleteConfirm = true; }">Delete</button>
@@ -111,6 +116,7 @@
                     <ul>
                         <li><strong>Contents: Read &amp; write</strong> — clone, push branches, commit</li>
                         <li><strong>Pull requests: Read &amp; write</strong> — create PRs</li>
+                        <li><strong>Actions: Read</strong> — read the results of workflow runs</li>
                     </ul>
                     <p class="help-heading">Fields:</p>
                     <ul>
@@ -127,7 +133,7 @@
     }
     else
     {
-        <button class="btn-add" @onclick="ShowAddForm">+ Add repository</button>
+        <button class="btn-add" @onclick="ShowAddForm">+ Add repository connection</button>
     }
 </section>
 

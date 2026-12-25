@@ -1,5 +1,6 @@
 @using CodingAgent.Pipeline
 @using CodingAgent.Pipeline.Models
+@using CodingAgent.Web.Components.Connections
 @inherits ProviderSectionBase
 
 <section class="settings-section">
@@ -8,12 +9,16 @@
     <div class="provider-list">
         @foreach (var p in Providers)
         {
-            <div class="provider-card">
+            <div class="provider-card" @key="p.Id">
                 <div class="provider-info">
                     <strong>@p.DisplayName</strong>
                     <span class="provider-type">@p.ProviderType</span>
                     <span class="provider-detail">@p.Settings.GetValueOrDefault(ProviderSettingKeys.Owner, "")/@p.Settings.GetValueOrDefault(ProviderSettingKeys.Repo, "")</span>
                 </div>
+                @if (Projects is not null)
+                {
+                    <ConnectionOwnerSelect Connection="p" Projects="Projects" OnChange="owner => OnOwnerChange.InvokeAsync((p, owner))" />
+                }
                 <div class="provider-actions">
                     <button class="btn-edit" @onclick="() => EditProvider(p)">Edit</button>
                     <button class="btn-delete" @onclick="() => { _deletingProviderId = p.Id; _showDeleteConfirm = true; }">Delete</button>

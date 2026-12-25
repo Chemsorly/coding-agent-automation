@@ -24,6 +24,12 @@ public abstract class ProviderSectionBase : ComponentBase, IAsyncDisposable
     [Parameter] public EventCallback<ProviderConfig> OnSaved { get; set; }
     [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
 
+    /// <summary>The projects a connection can belong to. Null shows no Scope: the deployment uses no projects (spec 062 1.8).</summary>
+    [Parameter] public IReadOnlyList<PipelineProject>? Projects { get; set; }
+
+    /// <summary>Gives a connection to a project, or makes it global with null.</summary>
+    [Parameter] public EventCallback<(ProviderConfig Connection, string? ProjectId)> OnOwnerChange { get; set; }
+
     private readonly CancellationTokenSource _cts = new();
     // The connections with a save still running, by ID; null stands for a new connection, which has none yet.
     private readonly HashSet<string?> _pendingSaves = [];
