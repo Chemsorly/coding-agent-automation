@@ -599,6 +599,86 @@ public class BrainConsolidationExecutorTests
     }
 
     [Fact]
+    public async Task ArchiveStep_MovesV1FilesToArchive_AndCommitsBeforeTheAgent()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var job = CreateJob();
+        var workspacePath = Path.Combine(Path.GetTempPath(), job.JobId);
+        var v1Files = new Dictionary<string, string>
+        {
+            ["general/SKILL.md"] = "# General\nA v1 general lesson.\n",
+            ["notes/old.md"] = "# Notes\nA v1 note outside the v2 layout.\n",
+        };
+        const string markedSkillPath = "projects/app/SKILL.md";
+        var markedSkill = $"{BrainLayout.SkillMarker}\n- [2+] For retries, back off (#1, #2).\n";
+
+        // An older archive copy is already at one target: the move has to overwrite it.
+        var trackedFiles = new Dictionary<string, string>(v1Files)
+        {
+            [markedSkillPath] = markedSkill,
+            [$"{BrainLayout.ArchiveV1Directory}/notes/old.md"] = "A stale archive copy.\n",
+        };
+
+        // Only recorded here and asserted after the run: the archive step would swallow a failed assertion.
+        var archivedAtCommit = false;
+        var events = await ArrangeArchiveRunAsync(workspacePath, trackedFiles, onArchiveCommit: () =>
+            archivedAtCommit = v1Files.All(file =>
+                !File.Exists(FullPath(workspacePath, file.Key))
+                && File.ReadAllText(FullPath(workspacePath, $"{BrainLayout.ArchiveV1Directory}/{file.Key}")) == file.Value));
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.Success.Should().BeTrue();
+        foreach (var (path, content) in v1Files)
+        {
+            File.ReadAllText(FullPath(workspacePath, $"{BrainLayout.ArchiveV1Directory}/{path}")).Should().Be(content);
+            File.Exists(FullPath(workspacePath, path)).Should().BeFalse($"{path} was moved to the archive");
+        }
+        File.ReadAllText(FullPath(workspacePath, markedSkillPath)).Should().Be(markedSkill);
+        File.Exists(FullPath(workspacePath, $"{BrainLayout.ArchiveV1Directory}/{markedSkillPath}")).Should().BeFalse();
+
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            (WorkspacePath)workspacePath, BrainLayout.ArchiveCommitMessage, It.IsAny<CancellationToken>()), Times.Once);
+        // The agent runs twice: the review itself and its diff summary.
+        events.Should().Equal(
+            BrainLayout.ArchiveCommitMessage, AgentCall, AgentCall, BrainLayout.ReviewCommitMessage(job.JobId));
+        archivedAtCommit.Should().BeTrue("the archive commit must contain the moves");
+    }
+
+    [Fact]
+    public async Task ArchiveStep_NothingToArchive_DoesNotMakeTheArchiveCommit()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var job = CreateJob();
+        var workspacePath = Path.Combine(Path.GetTempPath(), job.JobId);
+        var events = await ArrangeArchiveRunAsync(workspacePath, new Dictionary<string, string>
+        {
+            ["projects/app/SKILL.md"] = $"{BrainLayout.SkillMarker}\n- [2+] For retries, back off (#1, #2).\n",
+        });
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.Success.Should().BeTrue();
+        // The archive step ran to its end, so the missing commit is its decision and not an early failure.
+        File.ReadAllText(FullPath(workspacePath, BrainLayout.ReadmePath)).Should().Be(BrainReadmeTemplate.Text);
+        _mockLogger.Verify(l => l.Warning(
+            It.IsAny<Exception>(),
+            It.Is<string>(t => t.Contains("Brain archive step failed")),
+            It.IsAny<string>()),
+            Times.Never);
+
+        _mockBrainProvider.Verify(x => x.CommitAllAsync(
+            It.IsAny<WorkspacePath>(), BrainLayout.ArchiveCommitMessage, It.IsAny<CancellationToken>()), Times.Never);
+        events.Should().Equal(AgentCall, AgentCall, BrainLayout.ReviewCommitMessage(job.JobId));
+    }
+
+    [Fact]
     public async Task WhenReviewIsRefused_DoesNotCommitOrPush_AndReturnsFailed()
     {
         // Arrange
@@ -779,6 +859,47 @@ public class BrainConsolidationExecutorTests
             It.Is<string>(t => t.Contains("reviewed inbox files")),
             It.Is<int>(count => count == reviewed.Length),
             It.IsAny<string>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ReviewAccepted_UndeletableInboxFile_WarnsDeletesTheRestAndSucceeds()
+    {
+        // Arrange
+        var executor = CreateExecutor();
+        var older = BrainLayout.InboxFileName(new DateOnly(2026, 12, 1), "deletable");
+        var newer = BrainLayout.InboxFileName(new DateOnly(2026, 12, 2), "undeletable");
+        var (job, workspacePath, _) = await ArrangeSkillFileReviewAsync([older, newer]);
+        // No changes to validate, so the review passes.
+        _mockBrainUpdateService
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
+            .Returns(new List<BrainPathChange>());
+
+        // The inbox is deleted newest first, so the newer file fails before the older one has its turn.
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback(() =>
+            {
+                // A directory in the file's place makes File.Delete throw on every platform and for every user.
+                var undeletable = FullPath(workspacePath, newer);
+                if (!File.Exists(undeletable)) return; // The agent is called more than once.
+                File.Delete(undeletable);
+                Directory.CreateDirectory(undeletable);
+            })
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+
+        // Act
+        var result = await executor.ExecuteAsync(job, _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        // Assert
+        result.Success.Should().BeTrue();
+        Directory.Exists(FullPath(workspacePath, newer)).Should().BeTrue("the newer inbox file could not be deleted");
+        File.Exists(FullPath(workspacePath, older)).Should().BeFalse("one failed delete must not stop the others");
+        _mockLogger.Verify(l => l.Warning(
+            It.Is<Exception>(e => e is UnauthorizedAccessException),
+            It.Is<string>(t => t.Contains("Failed to delete reviewed inbox file")),
+            newer,
+            job.JobId),
+            Times.Once);
     }
 
     [Fact]
@@ -1181,6 +1302,64 @@ public class BrainConsolidationExecutorTests
     }
 
     private const string RepairHeader = "## Brain Review Repair";
+
+    private const string AgentCall = "agent";
+
+    private static string FullPath(string workspacePath, string relativePath) =>
+        Path.Combine(workspacePath, relativePath.Replace('/', Path.DirectorySeparatorChar));
+
+    /// <summary>
+    /// Writes <paramref name="trackedFiles"/> into the workspace as the content of the cloned brain and arranges a
+    /// review that passes. Returns the commit messages and agent calls in the order they happen.
+    /// </summary>
+    private async Task<List<string>> ArrangeArchiveRunAsync(
+        string workspacePath, Dictionary<string, string> trackedFiles, Action? onArchiveCommit = null)
+    {
+        var allFiles = new Dictionary<string, string>(trackedFiles)
+        {
+            [AgentWorkspacePaths.BrainReviewSummaryFilePath] = "{}",
+        };
+        foreach (var (relativePath, content) in allFiles)
+        {
+            var full = FullPath(workspacePath, relativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+            await File.WriteAllTextAsync(full, content);
+        }
+
+        var events = new List<string>();
+        _mockBrainProvider.Setup(x => x.BaseBranch).Returns("main");
+        _mockBrainProvider
+            .Setup(x => x.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        _mockBrainProvider
+            .Setup(x => x.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<WorkspacePath, string, CancellationToken>((_, message, _) =>
+            {
+                events.Add(message);
+                if (message == BrainLayout.ArchiveCommitMessage) onArchiveCommit?.Invoke();
+            })
+            .Returns(Task.CompletedTask);
+        _mockBrainProvider
+            .Setup(x => x.PushBranchAsync(It.IsAny<WorkspacePath>(), (BranchName)"main", It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback(() => events.Add(AgentCall))
+            .ReturnsAsync(new AgentResult { ExitCode = 0, OutputLines = [] });
+
+        _mockBrainUpdateService
+            .Setup(x => x.GetWorkingTreeChanges(It.IsAny<string>(), It.IsAny<string>()))
+            .Returns(new List<BrainPathChange>());
+        _mockBrainUpdateService
+            .Setup(x => x.ListTrackedFilesAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(trackedFiles.Keys.ToList());
+        _mockBrainUpdateService
+            .Setup(x => x.GetSkillCommitsSinceLastReview(It.IsAny<string>()))
+            .Returns((IReadOnlyList<BrainCommitInfo>)[]);
+
+        return events;
+    }
 
     private async Task<(ConsolidationJobMessage job, string workspacePath, List<string> prompts)>
         ArrangeSkillFileReviewAsync(IReadOnlyList<string>? reviewedInbox = null)

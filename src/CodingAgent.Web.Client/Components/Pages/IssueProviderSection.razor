@@ -1,7 +1,6 @@
 @using CodingAgent.Pipeline
-@using CodingAgent.Pipeline.Interfaces
 @using CodingAgent.Pipeline.Models
-@implements IAsyncDisposable
+@inherits ProviderSectionBase
 
 <section class="settings-section">
     <h2>Issue trackers</h2>
@@ -111,30 +110,13 @@
 </section>
 
 @code {
-    [Parameter, EditorRequired] public List<ProviderConfig> Providers { get; set; } = new();
-    // Spec 051 2.1c: the API checks and saves providers with the stored credentials; this section only holds them masked.
-    [Parameter, EditorRequired] public IUiProviderClient ProviderClient { get; set; } = default!; // NOSONAR S8970 — Razor compiler generates #nullable disable; ! is required here to satisfy C# nullable analysis
-    [Parameter] public EventCallback<string> OnDelete { get; set; }
-    [Parameter] public EventCallback<ProviderConfig> OnSaved { get; set; }
-    [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
-
-    private readonly CancellationTokenSource _cts = new();
-    private bool _showForm;
-    private bool _showDeleteConfirm;
-    private string? _deletingProviderId;
-    private ProviderConfig? _editingProvider;
-    private IssueProviderForm _form = new();
-    private List<(string FullName, string Owner, string Name)> _availableRepos = new();
-    private string _selectedRepo = "";
-    private bool _loadingRepos;
-    private string? _validationMessage;
-    private bool _validationSuccess;
-    private bool _saving;
     private string? _initializingProviderId;
     private string? _initializeStatusProviderId;
     private string? _initializeStatus;
     private string? _initializeIconName;
     private bool _initializeIsError;
+
+    protected override ProviderKind Kind => ProviderKind.Issue;
 
     private async Task InitializeRepository(ProviderConfig config)
     {
@@ -142,16 +124,16 @@
         _initializeStatusProviderId = config.Id;
         _initializeStatus = null;
         _initializeIconName = null;
-        if (!_cts.IsCancellationRequested) StateHasChanged();
+        if (!ComponentToken.IsCancellationRequested) StateHasChanged();
 
         try
         {
-            var (labelsOk, message) = await ProviderClient.InitializeAsync(config, _cts.Token);
+            var (labelsOk, message) = await ProviderClient.InitializeAsync(config, ComponentToken);
             _initializeStatus = message;
             _initializeIconName = labelsOk ? "check-circle" : "alert-triangle";
             _initializeIsError = !labelsOk;
         }
-        catch (OperationCanceledException) { /* Component disposed while loading; nothing to update. */ }
+        catch (OperationCanceledException) when (ComponentToken.IsCancellationRequested) { /* The section was left. */ }
         catch (Exception ex)
         {
             _initializeStatus = $"Initialization failed: {ex.Message}";
@@ -161,297 +143,7 @@
         finally
         {
             _initializingProviderId = null;
-            if (!_cts.IsCancellationRequested) StateHasChanged();
+            if (!ComponentToken.IsCancellationRequested) StateHasChanged();
         }
-    }
-
-    private async Task ConfirmDeleteAsync()
-    {
-        var id = _deletingProviderId!;
-        _showDeleteConfirm = false;
-        _deletingProviderId = null;
-        try
-        {
-            await OnDelete.InvokeAsync(id);
-        }
-        catch (OperationCanceledException) { /* user navigation — swallow */ }
-        catch (Exception ex)
-        {
-            await OnShowStatus.InvokeAsync(($"Failed to delete: {ex.Message}", true));
-        }
-    }
-
-    private void ShowAddForm()
-    {
-        _editingProvider = null;
-        _form = new IssueProviderForm();
-        _availableRepos.Clear();
-        _selectedRepo = "";
-        _validationMessage = null;
-        _showForm = true;
-    }
-
-    private void EditProvider(ProviderConfig p)
-    {
-        _editingProvider = p;
-        _form = new IssueProviderForm
-        {
-            ProviderType = p.ProviderType,
-            DisplayName = p.DisplayName,
-            ApiUrl = p.Settings.GetValueOrDefault(ProviderSettingKeys.ApiUrl, ""),
-            ClientId = p.Settings.GetValueOrDefault(ProviderSettingKeys.ClientId, ""),
-            InstallationId = p.Settings.GetValueOrDefault(ProviderSettingKeys.InstallationId, ""),
-            PrivateKeyBase64 = p.Settings.GetValueOrDefault(ProviderSettingKeys.PrivateKeyBase64, ""),
-            Owner = p.Settings.GetValueOrDefault(ProviderSettingKeys.Owner, ""),
-            Repo = p.Settings.GetValueOrDefault(ProviderSettingKeys.Repo, ""),
-            GitLabApiUrl = p.Settings.GetValueOrDefault(ProviderSettingKeys.ApiUrl, ProviderSettingKeys.DefaultGitLabApiUrl),
-            GitLabAccessToken = p.Settings.GetValueOrDefault(ProviderSettingKeys.AccessToken, ""),
-            GitLabProjectId = p.Settings.GetValueOrDefault(ProviderSettingKeys.ProjectId, "")
-        };
-        _showForm = true;
-    }
-
-    private async Task SaveProvider()
-    {
-        if (string.IsNullOrWhiteSpace(_form.DisplayName))
-        {
-            _validationMessage = "Display Name is required.";
-            _validationSuccess = false;
-            return;
-        }
-
-        if (!string.IsNullOrEmpty(_selectedRepo))
-        {
-            var selected = _availableRepos.FirstOrDefault(r => r.FullName == _selectedRepo);
-            if (selected != default)
-            {
-                _form.Owner = selected.Owner;
-                _form.Repo = selected.Name;
-            }
-        }
-
-        if (string.IsNullOrWhiteSpace(_form.Owner) || string.IsNullOrWhiteSpace(_form.Repo))
-        {
-            _validationMessage = "Owner and Repository are required.";
-            _validationSuccess = false;
-            return;
-        }
-
-        _saving = true;
-        _validationMessage = "Validating GitHub App credentials...";
-        _validationSuccess = true;
-
-        if (!long.TryParse(_form.InstallationId, out _))
-        {
-            _validationMessage = "Installation ID must be a valid number.";
-            _validationSuccess = false;
-            _saving = false;
-            return;
-        }
-
-        try
-        {
-            var config = GitHubConfig();
-            var (success, message) = await ProviderClient.CheckAsync(config, _cts.Token);
-
-            if (!success)
-            {
-                _validationMessage = message;
-                _validationSuccess = false;
-                _saving = false;
-                return;
-            }
-
-            await ProviderClient.SaveProviderConfigAsync(config, _cts.Token);
-            _showForm = false;
-            _availableRepos.Clear();
-            _validationMessage = null;
-            await OnSaved.InvokeAsync(config);
-        }
-        catch (OperationCanceledException) { /* Expected on cancellation. */ }
-        catch (Exception ex)
-        {
-            _validationMessage = $"Failed to save: {ex.Message}";
-            _validationSuccess = false;
-        }
-        finally
-        {
-            _saving = false;
-        }
-    }
-
-    /// <summary>The GitHub form as a provider config; a masked private key is filled in by the API.</summary>
-    private ProviderConfig GitHubConfig() => new()
-    {
-        Id = _editingProvider?.Id ?? Guid.NewGuid().ToString(),
-        Kind = ProviderKind.Issue,
-        ProviderType = _form.ProviderType,
-        DisplayName = _form.DisplayName,
-        Settings = new Dictionary<string, string>
-        {
-            [ProviderSettingKeys.ApiUrl] = _form.ApiUrl,
-            [ProviderSettingKeys.ClientId] = _form.ClientId,
-            [ProviderSettingKeys.InstallationId] = _form.InstallationId,
-            [ProviderSettingKeys.PrivateKeyBase64] = _form.PrivateKeyBase64,
-            [ProviderSettingKeys.Owner] = _form.Owner,
-            [ProviderSettingKeys.Repo] = _form.Repo
-        }
-    };
-
-    private void CancelForm()
-    {
-        _showForm = false;
-        _availableRepos.Clear();
-        _validationMessage = null;
-    }
-
-    private async Task FetchRepos()
-    {
-        if (string.IsNullOrWhiteSpace(_form.ClientId) || string.IsNullOrWhiteSpace(_form.InstallationId)
-            || string.IsNullOrWhiteSpace(_form.PrivateKeyBase64))
-        {
-            _validationMessage = "Enter Client ID, Installation ID, and Private Key first.";
-            _validationSuccess = false;
-            return;
-        }
-
-        if (!long.TryParse(_form.InstallationId, out _))
-        {
-            _validationMessage = "Installation ID must be a valid number.";
-            _validationSuccess = false;
-            return;
-        }
-
-        _loadingRepos = true;
-        _validationMessage = null;
-
-        try
-        {
-            var repos = await ProviderClient.ListRepositoriesAsync(GitHubConfig(), _cts.Token);
-            _availableRepos = repos.Select(r => (r.FullName, r.Owner, r.Name)).ToList();
-            _validationMessage = $"Credentials valid — {repos.Count} repositories found";
-            _validationSuccess = true;
-        }
-        catch (OperationCanceledException) { /* Expected on cancellation. */ }
-        catch (InvalidOperationException ex)
-        {
-            // The API refused: the credentials do not work. Its reason says why.
-            _validationMessage = ex.Message;
-            _validationSuccess = false;
-        }
-        catch (Exception ex)
-        {
-            _validationMessage = $"Failed to fetch repositories: {ex.Message}";
-            _validationSuccess = false;
-        }
-        finally
-        {
-            _loadingRepos = false;
-        }
-    }
-
-    private sealed class IssueProviderForm
-    {
-        public string ProviderType { get; set; } = "GitHub";
-        public string DisplayName { get; set; } = "";
-        public string ApiUrl { get; set; } = ProviderSettingKeys.DefaultApiUrl;
-        public string ClientId { get; set; } = "";
-        public string InstallationId { get; set; } = "";
-        public string PrivateKeyBase64 { get; set; } = "";
-        public string Owner { get; set; } = "";
-        public string Repo { get; set; } = "";
-        // GitLab-specific fields
-        public string GitLabApiUrl { get; set; } = ProviderSettingKeys.DefaultGitLabApiUrl;
-        public string GitLabAccessToken { get; set; } = "";
-        public string GitLabProjectId { get; set; } = "";
-    }
-
-    private void OnProviderTypeChanged(string newType)
-    {
-        _form.ProviderType = newType;
-        _validationMessage = null;
-    }
-
-    private async Task SaveGitLabProvider()
-    {
-        if (string.IsNullOrWhiteSpace(_form.DisplayName))
-        {
-            _validationMessage = "Display Name is required.";
-            _validationSuccess = false;
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(_form.GitLabAccessToken))
-        {
-            _validationMessage = "Access Token is required.";
-            _validationSuccess = false;
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(_form.GitLabProjectId))
-        {
-            _validationMessage = "Project ID is required.";
-            _validationSuccess = false;
-            return;
-        }
-
-        _saving = true;
-        _validationMessage = "Validating GitLab credentials...";
-        _validationSuccess = true;
-
-        try
-        {
-            var apiUrl = string.IsNullOrWhiteSpace(_form.GitLabApiUrl)
-                ? ProviderSettingKeys.DefaultGitLabApiUrl
-                : _form.GitLabApiUrl;
-
-            var config = new ProviderConfig
-            {
-                Id = _editingProvider?.Id ?? Guid.NewGuid().ToString(),
-                Kind = ProviderKind.Issue,
-                ProviderType = "GitLab",
-                DisplayName = _form.DisplayName,
-                Settings = new Dictionary<string, string>
-                {
-                    [ProviderSettingKeys.ApiUrl] = apiUrl,
-                    [ProviderSettingKeys.AccessToken] = _form.GitLabAccessToken,
-                    [ProviderSettingKeys.ProjectId] = _form.GitLabProjectId
-                }
-            };
-
-            var (success, message) = await ProviderClient.CheckAsync(config, _cts.Token);
-            if (!success)
-            {
-                _validationMessage = message;
-                _validationSuccess = false;
-                _saving = false;
-                return;
-            }
-
-            // TODO(#1775): Add Icon component to child form components — emoji was removed but no visual indicator replaces it (#912)
-            _validationMessage = message;
-            _validationSuccess = true;
-
-            await ProviderClient.SaveProviderConfigAsync(config, _cts.Token);
-            _showForm = false;
-            _validationMessage = null;
-            await OnSaved.InvokeAsync(config);
-        }
-        catch (OperationCanceledException) { /* Expected on cancellation. */ }
-        catch (Exception ex)
-        {
-            _validationMessage = $"Failed to save: {ex.Message}";
-            _validationSuccess = false;
-        }
-        finally
-        {
-            _saving = false;
-        }
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        await _cts.CancelAsync();
-        _cts.Dispose();
     }
 }
