@@ -257,7 +257,7 @@ public sealed class AddPipelineFormTests : BunitContext
     {
         var hint = Show().Find("[data-testid=own-brain-hint]");
 
-        hint.TextContent.Should().Be("Your own brain: add it under Connections first.");
+        hint.TextContent.Should().Be("Your own brain: add it on the Pipelines tab of the project first.");
         hint.QuerySelector("a")!.GetAttribute("href").Should().Be($"projects/{Shop}?tab=pipelines");
     }
 
