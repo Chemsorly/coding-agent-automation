@@ -231,6 +231,25 @@ public class ConnectionScopeTests : BunitContext
         page.WaitForAssertion(() => page.Find("[data-testid=settings-for-all] a").GetAttribute("href").Should().Be($"projects/{Shop}?tab=settings"));
     }
 
+    /// <summary>Names of projects are not unique, and one can be called like a fixed group.</summary>
+    [Theory]
+    [InlineData("Payments", "Global: ", "Payments: Connection a", "Payments: Connection b", "Unknown project: Connection d")]
+    [InlineData("Global", "Global: ", "Global: Connection a", "Payments: Connection b", "Unknown project: Connection d")]
+    [InlineData("Unknown project", "Global: ", "Payments: Connection b", "Unknown project: Connection a", "Unknown project: Connection d")]
+    public void GroupsOfTheSameName_StandNextToEachOther(string shopIsCalled, params string[] groups)
+    {
+        _projects = [new() { Id = Shop, Name = shopIsCalled }, new() { Id = Payments, Name = "Payments" }];
+        _stored[ProviderKind.Issue].AddRange(
+            [Connection("a", ProviderKind.Issue, Shop), Connection("b", ProviderKind.Issue, Payments), Connection("d", ProviderKind.Issue, Gone)]);
+
+        var page = RenderSection(SettingsNodes.ProvidersIssue);
+
+        page.WaitForAssertion(() => Groups(page).Should().Equal(groups));
+        // Blazor compares the keys when the list is rendered again.
+        Services.GetRequiredService<CockpitState>().SetProject(Shop, shopIsCalled);
+        page.WaitForAssertion(() => Groups(page).Should().Equal($"{shopIsCalled}: Connection a", "Global: ", "Unknown project: Connection d"));
+    }
+
     [Fact]
     public void AProjectWithoutConnections_SaysSo()
     {

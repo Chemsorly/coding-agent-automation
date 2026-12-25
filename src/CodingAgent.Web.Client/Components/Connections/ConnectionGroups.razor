@@ -10,7 +10,7 @@ else
 {
     @foreach (var group in Groups())
     {
-        <div class="connection-group" data-testid="connection-group" @key="group.Name">
+        <div class="connection-group" data-testid="connection-group" @key="group.Key">
             <h3>@group.Name <span class="form-hint">@group.Hint</span></h3>
             @if (group.Connections.Count == 0)
             {
@@ -32,14 +32,15 @@ else
 
     [Parameter, EditorRequired] public RenderFragment<ProviderConfig> Card { get; set; } = default!;
 
-    private sealed record Group(string Name, string Hint, List<ProviderConfig> Connections);
+    /// <param name="Key">Tells the groups apart; names are not unique, and a project can be called "Global".</param>
+    private sealed record Group(string Key, string Name, string Hint, List<ProviderConfig> Connections);
 
     private List<Group> Groups()
     {
         var chosen = Projects!.FirstOrDefault(p => ConnectionUseRules.SameProject(p.Id, ChosenProjectId));
-        var global = new Group("Global", "Every project can use these.", Connections.Where(c => c.OwnerProjectId is null).ToList());
+        var global = new Group("global", "Global", "Every project can use these.", Connections.Where(c => c.OwnerProjectId is null).ToList());
         // No project page shows a connection whose project is gone, so it is always listed here.
-        var unknown = new Group("Unknown project", "The project no longer exists. Nobody can use these until they get another scope.",
+        var unknown = new Group("unknown", "Unknown project", "The project no longer exists. Nobody can use these until they get another scope.",
             Connections.Where(c => c.OwnerProjectId is { } owner && !Projects!.Any(p => ConnectionUseRules.SameProject(p.Id, owner))).ToList());
         List<Group> groups = chosen is null
             ? [global, .. Projects!.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Select(OfProject).Where(g => g.Connections.Count > 0)]
@@ -49,6 +50,6 @@ else
         return groups;
     }
 
-    private Group OfProject(PipelineProject project) => new(project.Name, "Only this project can use these.",
+    private Group OfProject(PipelineProject project) => new(project.Id, project.Name, "Only this project can use these.",
         Connections.Where(c => c.OwnerProjectId is { } owner && ConnectionUseRules.SameProject(owner, project.Id)).ToList());
 }

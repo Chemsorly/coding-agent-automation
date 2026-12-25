@@ -539,6 +539,32 @@
         await OnShowStatus.InvokeAsync((done, false));
     }
 
+    /// <summary>
+    /// Reports a stored project. The first save of a new one brings its Pipelines tab; only its connections are read for
+    /// that, because reading the whole page again would drop what the other tabs hold.
+    /// </summary>
+    private async Task ShowSavedAsync(string done)
+    {
+        await OnProjectSaved.InvokeAsync();
+        if (!_isStored)
+        {
+            var projectId = _project.Id;
+            try
+            {
+                var connections = await Connections.GetConnectionsAsync(projectId, CancellationToken.None);
+                // Another project was opened meanwhile; its own load fills the page.
+                if (projectId == ProjectId)
+                    (_connections, _isStored) = (connections, true);
+            }
+            catch (Exception ex)
+            {
+                await OnShowStatus.InvokeAsync(($"{done} Reload the page to add pipelines: {ex.Message}", true));
+                return;
+            }
+        }
+        await OnShowStatus.InvokeAsync((done, false));
+    }
+
     private async Task SaveOverviewAsync()
     {
         try
@@ -585,8 +611,7 @@
 
             _project = toSave;
             await ConfigClient.SaveProjectAsync(_project, CancellationToken.None);
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Project overview saved.", false));
+            await ShowSavedAsync("Project overview saved.");
         }
         catch (AccessDeniedException)
         {
@@ -629,8 +654,7 @@
 
             _project = toSave;
             await ConfigClient.SaveProjectAsync(_project, CancellationToken.None);
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Project secrets saved.", false));
+            await ShowSavedAsync("Project secrets saved.");
         }
         catch (AccessDeniedException)
         {
@@ -681,8 +705,7 @@
             await ConfigClient.SaveProjectAsync(updated, CancellationToken.None);
             _project = updated;
             _draft = _draft with { ProjectReviewEnabled = updated.ProjectReviewEnabled, ProjectReviewers = updated.ProjectReviewers };
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Project review saved.", false));
+            await ShowSavedAsync("Project review saved.");
         }
         catch (AccessDeniedException)
         {
@@ -741,8 +764,7 @@
             await ConfigClient.SaveProjectAsync(updated, CancellationToken.None);
             _project = updated;
             _draft = updated;
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Project settings saved.", false));
+            await ShowSavedAsync("Project settings saved.");
         }
         catch (AccessDeniedException)
         {
@@ -974,8 +996,7 @@
 
             _project = toSave;
             await ConfigClient.SaveProjectAsync(_project, CancellationToken.None);
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Project MCP servers saved.", false));
+            await ShowSavedAsync("Project MCP servers saved.");
         }
         catch (AccessDeniedException)
         {
@@ -1011,8 +1032,7 @@
             await ConfigClient.SaveProjectAsync(toSave, CancellationToken.None);
             _project = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None) ?? toSave;
             _draft = _draft with { Notifications = _project.Notifications };
-            await OnProjectSaved.InvokeAsync();
-            await OnShowStatus.InvokeAsync(("Project notifications saved.", false));
+            await ShowSavedAsync("Project notifications saved.");
         }
         catch (AccessDeniedException)
         {

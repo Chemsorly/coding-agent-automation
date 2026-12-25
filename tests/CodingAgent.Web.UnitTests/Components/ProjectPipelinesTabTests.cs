@@ -191,6 +191,47 @@ public sealed class ProjectPipelinesTabTests : BunitContext
         Tabs(ShowPage(null)).Should().NotContain("Pipelines");
     }
 
+    private static async Task SaveOverviewAsync(IRenderedComponent<ProjectDetailSection> cut)
+    {
+        cut.Find("[data-testid=project-name-input]").Change("Web shop");
+        await cut.FindAll("button.btn-save").Single(b => b.TextContent.Trim() == "Save Overview").ClickAsync(new());
+    }
+
+    [Fact]
+    public async Task TheFirstSaveOfANewProject_BringsTheTab_AndKeepsWhatOtherTabsHold()
+    {
+        var cut = ShowPage(null);
+        cut.FindAll(".tab-btn").First(b => b.TextContent == "Settings").Click();
+        cut.Find(".provider-form textarea").Change("Use tabs");
+        cut.FindAll(".tab-btn").First(b => b.TextContent == "Overview").Click();
+
+        await SaveOverviewAsync(cut);
+
+        Tabs(cut).Should().Contain("Pipelines");
+        _statuses.Should().Equal(("Project overview saved.", false));
+        cut.FindAll(".tab-btn").First(b => b.TextContent == "Settings").Click();
+        cut.Find(".provider-form textarea").GetAttribute("value").Should().Be("Use tabs");
+        cut.FindAll(".tab-btn").First(b => b.TextContent == "Pipelines").Click();
+        cut.Find("[data-testid=add-pipeline]").GetAttribute("href").Should().Be($"projects/{Shop}/pipelines/new");
+        cut.FindAll("button.btn-add").Should().ContainSingle("the project can add its own connections");
+
+        cut.FindAll(".tab-btn").First(b => b.TextContent == "Overview").Click();
+        await SaveOverviewAsync(cut);
+        _connections.Verify(c => c.GetConnectionsAsync(Shop, It.IsAny<CancellationToken>()), Times.Once, "a later save changes no connections");
+    }
+
+    [Fact]
+    public async Task ANewProjectWhoseConnectionsCannotBeRead_IsStillSaved()
+    {
+        _connections.Setup(c => c.GetConnectionsAsync(Shop, It.IsAny<CancellationToken>())).ThrowsAsync(new HttpRequestException("no connection"));
+        var cut = ShowPage(null);
+
+        await SaveOverviewAsync(cut);
+
+        _statuses.Should().Equal(("Project overview saved. Reload the page to add pipelines: no connection", true));
+        Tabs(cut).Should().NotContain("Pipelines");
+    }
+
     [Fact]
     public void ALink_OpensTheTab_AndAStatusDoesNotSwitchBack()
     {
