@@ -12,7 +12,7 @@
     }
     else
     {
-        var bindingConflicts = TemplateBindingRules.FindConflicts(Templates, Projects);
+        var bindingConflicts = TemplateBindingRules.FindConflicts(Templates, Projects, [.. IssueProviders, .. RepoProviders]);
         @if (bindingConflicts.Count > 0)
         {
             <div class="pipeline-warning-banner" role="status">

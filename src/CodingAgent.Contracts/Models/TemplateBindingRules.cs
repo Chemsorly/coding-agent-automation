@@ -3,8 +3,8 @@ namespace CodingAgent.Pipeline.Models;
 /// <summary>
 /// The rules a template must meet when it is saved or moved into a project. Among enabled templates:
 /// <list type="bullet">
-/// <item>a repository belongs to one template;</item>
-/// <item>an issue tracker belongs to one template;</item>
+/// <item>a repository belongs to one template, whichever connection names it;</item>
+/// <item>an issue tracker belongs to one template, whichever connection names it;</item>
 /// <item>a name is unique within its project, because the name is how a project epic routes its sub-issues.</item>
 /// </list>
 /// Disabled templates are not checked, so one of two conflicting templates can always be switched off.
@@ -20,11 +20,16 @@ public static class TemplateBindingRules
     /// </summary>
     /// <param name="allTemplates">Every saved template, in any project. May contain the template itself.</param>
     /// <param name="projects">Every project, with its <see cref="PipelineProject.TemplateIds"/>.</param>
+    /// <param name="connections">
+    /// The issue and repository connections the templates name. A template whose connection is missing here is compared by
+    /// the connection's ID.
+    /// </param>
     public static string? Validate(
         PipelineJobTemplate template,
         string projectId,
         IReadOnlyCollection<PipelineJobTemplate> allTemplates,
-        IReadOnlyCollection<PipelineProject> projects)
+        IReadOnlyCollection<PipelineProject> projects,
+        IReadOnlyCollection<ProviderConfig> connections)
     {
         if (string.IsNullOrWhiteSpace(template.Name))
             return "A template needs a name.";
@@ -39,13 +44,14 @@ public static class TemplateBindingRules
             return null;
 
         var others = allTemplates.Where(t => t.Enabled && t.Id != template.Id).ToList();
+        var targets = TargetsById(connections);
 
-        var sameRepo = others.FirstOrDefault(t => SameBinding(t.RepoProviderId, template.RepoProviderId));
+        var sameRepo = others.FirstOrDefault(t => SameTarget(t.RepoProviderId, template.RepoProviderId, targets));
         if (sameRepo is not null)
             return $"The repository is already used by the enabled template \"{sameRepo.Name}\". " +
                 "A repository belongs to one enabled template.";
 
-        var sameTracker = others.FirstOrDefault(t => SameBinding(t.IssueProviderId, template.IssueProviderId));
+        var sameTracker = others.FirstOrDefault(t => SameTarget(t.IssueProviderId, template.IssueProviderId, targets));
         if (sameTracker is not null)
             return $"The issue tracker is already used by the enabled template \"{sameTracker.Name}\". " +
                 "An issue tracker belongs to one enabled template.";
@@ -63,18 +69,24 @@ public static class TemplateBindingRules
     /// Returns one message per group of enabled templates that break the rules, for templates saved
     /// before the rules were enforced.
     /// </summary>
+    /// <param name="connections">
+    /// The issue and repository connections the templates name. A template whose connection is missing here is compared by
+    /// the connection's ID.
+    /// </param>
     public static IReadOnlyList<string> FindConflicts(
         IReadOnlyCollection<PipelineJobTemplate> allTemplates,
-        IReadOnlyCollection<PipelineProject> projects)
+        IReadOnlyCollection<PipelineProject> projects,
+        IReadOnlyCollection<ProviderConfig> connections)
     {
         var enabled = allTemplates.Where(t => t.Enabled).ToList();
+        var targets = TargetsById(connections);
         var conflicts = new List<string>();
 
         AddConflicts(conflicts,
-            enabled.Where(t => !string.IsNullOrEmpty(t.RepoProviderId)).GroupBy(t => t.RepoProviderId, StringComparer.Ordinal),
+            enabled.Where(t => !string.IsNullOrEmpty(t.RepoProviderId)).GroupBy(t => Target(t.RepoProviderId, targets), StringComparer.Ordinal),
             "use the same repository");
         AddConflicts(conflicts,
-            enabled.Where(t => !string.IsNullOrEmpty(t.IssueProviderId)).GroupBy(t => t.IssueProviderId, StringComparer.Ordinal),
+            enabled.Where(t => !string.IsNullOrEmpty(t.IssueProviderId)).GroupBy(t => Target(t.IssueProviderId, targets), StringComparer.Ordinal),
             "use the same issue tracker");
 
         foreach (var project in projects)
@@ -99,8 +111,23 @@ public static class TemplateBindingRules
         }
     }
 
-    private static bool SameBinding(string? existing, string? candidate) =>
-        !string.IsNullOrEmpty(candidate) && string.Equals(existing, candidate, StringComparison.Ordinal);
+    private static Dictionary<string, string> TargetsById(IReadOnlyCollection<ProviderConfig> connections)
+    {
+        var targets = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var connection in connections)
+        {
+            if (ConnectionTarget.KeyOf(connection) is { } key)
+                targets[connection.Id] = key;
+        }
+        return targets;
+    }
+
+    private static string Target(string connectionId, Dictionary<string, string> targets) =>
+        targets.GetValueOrDefault(connectionId, connectionId);
+
+    private static bool SameTarget(string? existing, string? candidate, Dictionary<string, string> targets) =>
+        !string.IsNullOrEmpty(existing) && !string.IsNullOrEmpty(candidate)
+        && string.Equals(Target(existing, targets), Target(candidate, targets), StringComparison.Ordinal);
 
     private static bool SameName(string existing, string candidate) =>
         string.Equals(existing.Trim(), candidate.Trim(), StringComparison.OrdinalIgnoreCase);

@@ -177,7 +177,7 @@ public class AgentCodingPageService : DrawerStateAccessorBase
             Enabled = true
         };
         var projectId = string.IsNullOrEmpty(form.ProjectId) ? WellKnownIds.DefaultProjectId : form.ProjectId;
-        var conflict = TemplateBindingRules.Validate(candidate, projectId, Templates, Projects);
+        var conflict = TemplateBindingRules.Validate(candidate, projectId, Templates, Projects, [.. IssueProviders, .. RepoProviders]);
         return conflict is null ? (true, null) : (false, conflict);
     }
 

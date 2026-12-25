@@ -8,6 +8,7 @@ using CodingAgent.Web.Components.Pages;
 using CodingAgent.Orchestration.Health;
 using CodingAgent.Orchestration.Registry;
 using CodingAgent.Pipeline.Interfaces;
+using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.Services;
 using CodingAgent.Web.TestUtilities;
@@ -190,6 +191,23 @@ public class AgentCodingPageServiceTests
     {
         _service.Templates.Add(MakeTemplate());
         var form = new TemplateTableSection.TemplateFormModel { Name = "New", IssueProviderId = "ip-2", RepoProviderId = "rp-1" };
+
+        var (valid, formError) = _service.ValidateAddTemplate(form);
+
+        Assert.False(valid);
+        Assert.Contains("repository is already used", formError);
+    }
+
+    [Fact]
+    public void ValidateAddTemplate_RejectsTheRepositoryOfAnEnabledTemplate_ThroughAnotherConnection()
+    {
+        _service.Templates.Add(MakeTemplate());
+        _service.RepoProviders.AddRange(new[] { "rp-1", "rp-2" }.Select(id => new ProviderConfig
+        {
+            Id = id, DisplayName = id, Kind = ProviderKind.Repository, ProviderType = ProviderTypes.GitHub,
+            Settings = new Dictionary<string, string> { [ProviderSettingKeys.Owner] = "acme", [ProviderSettingKeys.Repo] = "api" }
+        }));
+        var form = new TemplateTableSection.TemplateFormModel { Name = "New", IssueProviderId = "ip-2", RepoProviderId = "rp-2" };
 
         var (valid, formError) = _service.ValidateAddTemplate(form);
 

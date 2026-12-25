@@ -371,7 +371,7 @@ public static class ConfigEndpoints
 
     internal static Task<IResult> MoveTemplateFlat(
         [FromBody] MoveTemplateFlatRequest request,
-        IProjectStore store,
+        IConfigurationStore store,
         CancellationToken ct)
         => MoveTemplateToProjectAsync(request.SourceProjectId, request.TargetProjectId, request.TemplateId, store, ct);
 
@@ -395,7 +395,7 @@ public static class ConfigEndpoints
     internal static async Task<IResult> SaveTemplate(
         string projectId,
         [FromBody] PipelineJobTemplate template,
-        IProjectStore store,
+        IConfigurationStore store,
         IAgentProfileStore profiles,
         JobTemplateStore jobTemplates,
         Ui.UnlistedModelLog unlistedLog,
@@ -480,7 +480,7 @@ public static class ConfigEndpoints
         string sourceProjectId,
         string targetProjectId,
         string templateId,
-        IProjectStore store,
+        IConfigurationStore store,
         CancellationToken ct)
     {
         if (await store.GetProjectByIdAsync(targetProjectId, ct) is null)
@@ -502,11 +502,13 @@ public static class ConfigEndpoints
     /// Why the template cannot be saved into the project (<see cref="TemplateBindingRules"/>), or <c>null</c>.
     /// </summary>
     private static async Task<string?> FindTemplateConflictAsync(
-        PipelineJobTemplate template, string projectId, IProjectStore store, CancellationToken ct)
+        PipelineJobTemplate template, string projectId, IConfigurationStore store, CancellationToken ct)
     {
         var templates = await store.LoadAllTemplatesAsync(ct);
         var projects = await store.LoadProjectsAsync(ct);
-        return TemplateBindingRules.Validate(template, projectId, templates, projects);
+        var issueConnections = await store.LoadProviderConfigsAsync(ProviderKind.Issue, ct);
+        var repositoryConnections = await store.LoadProviderConfigsAsync(ProviderKind.Repository, ct);
+        return TemplateBindingRules.Validate(template, projectId, templates, projects, [.. issueConnections, .. repositoryConnections]);
     }
 
     // ── Config import/export ───────────────────────────────────────────────

@@ -284,7 +284,7 @@ internal static class UiSettingsEndpoints
     /// project's (saving it here would move it here), is 404.
     /// </summary>
     internal static async Task<IResult> SaveTemplate( // NOSONAR S107 — minimal API handler; the parameters are bound by the framework
-        string projectId, [FromBody] PipelineJobTemplate template, IUserAccess access, IProjectStore store,
+        string projectId, [FromBody] PipelineJobTemplate template, IUserAccess access, IConfigurationStore store,
         IAgentProfileStore profiles, JobTemplateStore jobTemplates, IDbContextFactory<PipelineDbContext> dbFactory,
         CredentialPauseStore pauses, UnlistedModelLog unlistedLog, CancellationToken ct)
     {

@@ -222,7 +222,8 @@ public class RepositoryPageService : DrawerStateAccessorBase
         if (Template is null || Project is null) return (false, TemplateNotFoundMessage, null);
 
         var updated = ApplyBindingEdit(Template, form);
-        var conflict = TemplateBindingRules.Validate(updated, Project.Id, AllTemplates.ToList(), AllProjects.ToList());
+        var conflict = TemplateBindingRules.Validate(
+            updated, Project.Id, AllTemplates.ToList(), AllProjects.ToList(), [.. IssueProviders, .. RepoProviders]);
         if (conflict is not null) return (false, conflict, null);
 
         try { await _settings.SaveTemplateAsync(Project.Id, WithoutRoutes(updated), CancellationToken.None); }
@@ -258,7 +259,8 @@ public class RepositoryPageService : DrawerStateAccessorBase
         if (string.IsNullOrWhiteSpace(form.Name)) return (false, "Name is required.", null);
 
         var updated = ApplyBehaviourEdit(Template, form);
-        var conflict = TemplateBindingRules.Validate(updated, Project.Id, AllTemplates.ToList(), AllProjects.ToList());
+        var conflict = TemplateBindingRules.Validate(
+            updated, Project.Id, AllTemplates.ToList(), AllProjects.ToList(), [.. IssueProviders, .. RepoProviders]);
         if (conflict is not null) return (false, conflict, null);
 
         try { await _settings.SaveTemplateAsync(Project.Id, WithoutRoutes(updated), CancellationToken.None); }

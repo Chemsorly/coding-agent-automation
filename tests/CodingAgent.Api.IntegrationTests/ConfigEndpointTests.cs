@@ -1407,6 +1407,33 @@ public sealed class ConfigEndpointTests
     }
 
     [Fact]
+    public async Task SaveTemplate_RepositoryThroughAnotherConnection_Returns400WithTheReason()
+    {
+        var projectId = await CreateProjectAsync("Binding rules, two connections");
+        var repository = $"api-{Guid.NewGuid():N}";
+        var first = await PutRepositoryConnectionAsync(repository);
+        var second = await PutRepositoryConnectionAsync(repository);
+        (await PutTemplateAsync(projectId, NewTemplate("First", first))).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await PutTemplateAsync(projectId, NewTemplate("Second", second));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("repository").And.Contain("First");
+    }
+
+    private async Task<string> PutRepositoryConnectionAsync(string repository)
+    {
+        var connection = new ProviderConfig
+        {
+            Id = Guid.NewGuid().ToString(), DisplayName = repository, Kind = ProviderKind.Repository, ProviderType = ProviderTypes.GitHub,
+            Settings = new Dictionary<string, string> { [ProviderSettingKeys.Owner] = "acme", [ProviderSettingKeys.Repo] = repository }
+        };
+        (await _admin.PutAsJsonAsync("/api/ui/settings/provider-configs", connection, PipelineJsonOptions.Default))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        return connection.Id;
+    }
+
+    [Fact]
     public async Task SaveTemplate_DisabledDuplicate_IsAccepted()
     {
         var projectId = await CreateProjectAsync("Disabled duplicate");

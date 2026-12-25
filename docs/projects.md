@@ -129,11 +129,11 @@ Every template belongs to exactly one project. There is no "unassigned" state. T
 
 A template binds one repository to one implementation tracker. Among **enabled** templates:
 
-- a repository belongs to one template;
-- an issue tracker belongs to one template;
+- a repository belongs to one template, whichever connection names it: two connections to the same repository count as one;
+- an issue tracker belongs to one template, in the same way;
 - a name is unique within its project, ignoring case, because a project epic routes each sub-issue by template name.
 
-Saving or moving an enabled template that breaks a rule is refused with the reason. Disabled templates are not checked, so one of two conflicting templates can always be switched off. A project's epic tracker may also be the tracker of one of its templates.
+Saving or moving an enabled template that breaks a rule is refused with the reason. Disabled templates are not checked, so one of two conflicting templates can always be switched off. Changing a connection is not refused; if it then names the repository or tracker of another template, the **Pipelines** page lists the conflict. A project's epic tracker may also be the tracker of one of its templates.
 
 A saved template keeps its repository and issue tracker. **Edit** on the Pipelines page — or clicking the template name or the "Edit" link — navigates to the template's **repository page** (`/pipelines/{templateId}`), which holds everything about one repository split into two cards: the **Binding card** (what the operator decides: providers, brain, labels, enabled) and the **Behaviour card** (how the pipeline works: name, workflow switches, steering, setup steps, secrets, blacklist). Changes made on the repository page take effect from the next poll cycle. The template keeps its id and therefore its run and consolidation history. To bind another repository or tracker, add a new template.
 
