@@ -224,7 +224,9 @@ public static class WorkItemQueryEndpoints
                 w.K8sJobName,
                 w.TimeoutSeconds,
                 w.Payload,
-                w.ProjectId
+                w.ProjectId,
+                w.IssueProviderConfigId,
+                w.TaskType
             })
             .ToListAsync(ct);
 
@@ -250,7 +252,9 @@ public static class WorkItemQueryEndpoints
                 IssueTitle = issueTitle,
                 IssueUrl = issueUrl,
                 InitiatedBy = initiatedBy,
-                ProjectId = w.ProjectId
+                ProjectId = w.ProjectId,
+                IssueProviderConfigId = w.IssueProviderConfigId,
+                TaskType = w.TaskType
             };
             // NOTE [WARNING]: ct is available and used in the SQL phase (ToListAsync(ct)) but is not
             // propagated to this in-memory LINQ loop. Under normal payload sizes this is harmless because

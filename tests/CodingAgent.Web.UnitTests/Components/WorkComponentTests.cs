@@ -432,7 +432,9 @@ public class WorkComponentTests : BunitContext
         TimeoutSeconds = 3600,
         IssueTitle = issueTitle,
         IssueUrl = issueUrl,
-        InitiatedBy = initiatedBy
+        InitiatedBy = initiatedBy,
+        IssueProviderConfigId = "github",
+        TaskType = WorkItemTaskType.Implementation
     };
 
     // ── In-flight title display (issue #2335) ─────────────────────────────────
@@ -877,7 +879,7 @@ public class WorkComponentTests : BunitContext
     private void SetupBacklogProvider(IReadOnlyList<IssueSummary> issues, bool isTruncated = false)
     {
         var backlog = issues
-            .Select(i => new BacklogIssue(i.Identifier, i.Title, i.Url, !(i.Labels ?? []).Any(s_notReadyLabels.Contains), [], i.Labels, i.LabelColors))
+            .Select(i => new BacklogIssue(i.Identifier, i.Title, i.Url, !(i.Labels ?? []).Any(s_notReadyLabels.Contains), [], i.Labels, i.LabelColors, IssueProviderConfigId: "github"))
             .ToList();
         _mockBrowse
             .Setup(b => b.GetBacklogAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -1214,6 +1216,64 @@ public class WorkComponentTests : BunitContext
             "header count must exclude the issue that has a Pending WorkItem from the ready count");
         headerSpan.TextContent.Should().Contain("2 open",
             "both issues should still be counted as open");
+    }
+
+    public static TheoryData<string, WorkItemTaskType> WorkOnSomethingElse => new()
+    {
+        // The same number in another tracker is another issue
+        { "gitlab", WorkItemTaskType.Implementation },
+        // A review's number is a pull request, which GitLab numbers apart from the issues
+        { "github", WorkItemTaskType.Review },
+    };
+
+    [Theory]
+    [MemberData(nameof(WorkOnSomethingElse))]
+    public async Task BacklogCard_WorkOnSomethingElseWithTheSameNumber_LeavesTheIssueReady(string tracker, WorkItemTaskType taskType)
+    {
+        SetupBacklogProvider(new[]
+        {
+            new IssueSummary { Identifier = "42", Title = "Ready issue", Labels = Array.Empty<string>(), Description = "", Url = null },
+        });
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakeActiveItem(Guid.NewGuid(), "42") with { IssueProviderConfigId = tracker, TaskType = taskType }]);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { IssueProviderConfigId = tracker, TaskType = taskType }]);
+
+        var cut = Render<Work>();
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+
+        FindBacklogChip(cut).TextContent.Trim().Should().Be("Ready");
+        cut.FindAll(".cockpit-card-header span")[^1].TextContent.Should().Be("1 ready · 1 open");
+    }
+
+    // Only reviews are left out: an epic with a decomposition run is still being worked on.
+    [Theory]
+    [InlineData(true, "Running")]
+    [InlineData(false, "Queued")]
+    public async Task BacklogCard_DecompositionOfTheSameIssue_MarksTheIssue(bool isActive, string expectedChip)
+    {
+        SetupBacklogProvider(new[]
+        {
+            new IssueSummary { Identifier = "42", Title = "Epic", Labels = Array.Empty<string>(), Description = "", Url = null },
+        });
+        _mockLists
+            .Setup(c => c.GetActiveAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(isActive
+                ? [MakeActiveItem(Guid.NewGuid(), "42") with { TaskType = WorkItemTaskType.Decomposition }]
+                : []);
+        _mockLists
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(isActive
+                ? []
+                : [MakePendingItem(Guid.NewGuid()) with { TaskType = WorkItemTaskType.Decomposition }]);
+
+        var cut = Render<Work>();
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+
+        FindBacklogChip(cut).TextContent.Trim().Should().Be(expectedChip);
+        cut.FindAll(".cockpit-card-header span")[^1].TextContent.Should().Be("0 ready · 1 open");
     }
 
     // ── In-flight sort order (issue #4203) ────────────────────────────────────
