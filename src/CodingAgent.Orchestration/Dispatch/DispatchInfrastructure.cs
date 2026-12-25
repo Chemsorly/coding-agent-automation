@@ -67,27 +67,6 @@ public class DispatchInfrastructure
         Resolution = null!;
     }
 
-    /// <summary>
-    /// Builds a synthetic <see cref="IssueDetail"/> and <see cref="ParsedIssue"/> from metadata
-    /// (e.g., PR title/description or epic title). Used by review and decomposition dispatch paths
-    /// which don't have a real issue to fetch from the provider.
-    /// </summary>
-    internal static (IssueDetail IssueDetail, ParsedIssue ParsedIssue) BuildSyntheticIssueContext(
-        string identifier, string title, string? description)
-    {
-        var desc = description ?? string.Empty;
-        var issueDetail = new IssueDetail
-        {
-            Identifier = identifier,
-            Title = title,
-            Description = desc,
-            Labels = Array.Empty<string>(),
-            IsAuthorVerified = false
-        };
-        var parsedIssue = new IssueDescriptionParser().Parse(desc);
-        return (issueDetail, parsedIssue);
-    }
-
     // ── Provider Config Building (inlined from ProviderConfigBuilder) ──────────────
 
     /// <summary>
