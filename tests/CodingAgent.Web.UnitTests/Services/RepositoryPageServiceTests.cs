@@ -44,6 +44,8 @@ public class RepositoryPageServiceTests
     private readonly Mock<IUiConfigClient> _configClient = new();
     private readonly Mock<IUiSettingsClient> _settings = new();
     private readonly Mock<IUiConsolidationClient> _consolidation = new();
+    private readonly Mock<IUiProjectConnectionClient> _connections = new();
+    private readonly Mock<IUiProviderClient> _providers = new();
     private readonly Mock<IIssueDrawerService> _issueDrawer = new();
     private readonly Mock<IPrReviewDrawerService> _prDrawer = new();
     private readonly Mock<IEpicDrawerService> _epicDrawer = new();
@@ -73,9 +75,7 @@ public class RepositoryPageServiceTests
     {
         var (access, guard) = TestAccess.Create(grant ?? TestAccess.Global(AccessRole.Admin));
         return new RepositoryPageService(
-            _configClient.Object,
-            _settings.Object,
-            _consolidation.Object,
+            new RepositoryPageClients(_configClient.Object, _settings.Object, _consolidation.Object, _connections.Object, _providers.Object),
             new DispatchDrawers(_issueDrawer.Object, _prDrawer.Object, _epicDrawer.Object),
             access,
             guard);
@@ -764,18 +764,20 @@ public class RepositoryPageServiceTests
     }
 
     [Fact]
-    public async Task SaveBindingAsync_ProjectAdmin_ReturnsDenied()
+    public async Task SaveBindingAsync_ProjectAdmin_UsesTheirOwnRoute()
     {
-        // Access audit: SaveBindingAsync uses DeniedGlobalAdminAsync (null project ID), so a
-        // project-scoped admin must be refused even though they have Admin on the project.
+        // Access audit: the settings save takes every field, so it stays the global admin's (spec 062 DD4). The binding
+        // route takes only what a project admin may change, and on global connections the switch keeps its value.
         SetupPage();
         var svc = CreateService(TestAccess.Scoped((ProjectId, AccessRole.Admin)));
         await svc.InitializeAsync(TemplateId);
 
-        var (success, error, _) = await svc.SaveBindingAsync(new RepositoryPageService.BindingFormModel());
+        var (success, error, _) = await svc.SaveBindingAsync(new RepositoryPageService.BindingFormModel { Enabled = false });
 
-        Assert.False(success);
-        Assert.Equal("You don't have permission to do this", error);
+        Assert.True(success, error);
+        _connections.Verify(c => c.SaveBindingAsync(ProjectId, TemplateId,
+            new UiRepositoryBinding(null, false, null, null, true), It.IsAny<CancellationToken>()), Times.Once);
+        _settings.Verify(s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

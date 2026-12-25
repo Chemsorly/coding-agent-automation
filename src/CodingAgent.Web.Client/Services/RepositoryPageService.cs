@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using CodingAgent.Contracts.Ui;
 using CodingAgent.Web.Auth;
+using CodingAgent.Web.Components.Connections;
 using CodingAgent.Web.Components.Pages;
 using CodingAgent.Web.Components.Shared;
 using CodingAgent.Web.Ui;
@@ -10,6 +11,11 @@ using CodingAgent.Pipeline.Services;
 
 namespace CodingAgent.Web.Services;
 
+/// <summary>The API clients of the repository page.</summary>
+public sealed record RepositoryPageClients(
+    IUiConfigClient Config, IUiSettingsClient Settings, IUiConsolidationClient Consolidation,
+    IUiProjectConnectionClient Connections, IUiProviderClient Providers);
+
 /// <summary>
 /// Coordinator for the RepositoryPage — owns template load, per-card save (Binding and Behaviour),
 /// and forwards drawer operations to the focused drawer services.
@@ -18,10 +24,13 @@ namespace CodingAgent.Web.Services;
 public class RepositoryPageService : DrawerStateAccessorBase
 {
     private const string TemplateNotFoundMessage = "Template not found.";
+    private const string BindingSavedMessage = "Binding saved. Changes apply from the next poll cycle.";
 
     private readonly IUiConfigClient _uiConfig;
     private readonly IUiSettingsClient _settings;
     private readonly IUiConsolidationClient _consolidation;
+    private readonly IUiProjectConnectionClient _projectConnections;
+    private readonly IUiProviderClient _providers;
     private readonly IIssueDrawerService _issueDrawerService;
     private readonly IPrReviewDrawerService _prReviewDrawerService;
     private readonly IEpicDrawerService _epicDrawerService;
@@ -29,16 +38,17 @@ public class RepositoryPageService : DrawerStateAccessorBase
     private readonly IAccessGuard _guard;
 
     public RepositoryPageService(
-        IUiConfigClient uiConfig,
-        IUiSettingsClient settings,
-        IUiConsolidationClient consolidation,
+        RepositoryPageClients clients,
         DispatchDrawers drawers,
         CurrentAccess access,
         IAccessGuard guard) : base(drawers)
     {
-        _uiConfig = uiConfig;
-        _settings = settings;
-        _consolidation = consolidation;
+        ArgumentNullException.ThrowIfNull(clients);
+        _uiConfig = clients.Config;
+        _settings = clients.Settings;
+        _consolidation = clients.Consolidation;
+        _projectConnections = clients.Connections;
+        _providers = clients.Providers;
         _issueDrawerService = drawers.Issue;
         _prReviewDrawerService = drawers.PrReview;
         _epicDrawerService = drawers.Epic;
@@ -106,6 +116,9 @@ public class RepositoryPageService : DrawerStateAccessorBase
             {
                 Project = page.Projects.FirstOrDefault(p => p.TemplateIds.Contains(templateId));
                 Routes = page.Routes.TryGetValue(templateId, out var routes) ? routes : [];
+                Connections = Project is not null && _access.CanAdminister(Project.Id)
+                    ? await _projectConnections.GetConnectionsAsync(Project.Id)
+                    : null;
                 if (_access.IsAdmin)
                     await LoadRoutingPageAsync();
             }
@@ -132,6 +145,80 @@ public class RepositoryPageService : DrawerStateAccessorBase
 
     /// <summary>Spec 049: the user may dispatch only when they are an operator on the template's project.</summary>
     public bool CanDispatch() => _access.CanOperate(Project?.Id);
+
+    // ── Connections of the project (spec 062) ──
+
+    /// <summary>What the project owns and may use; null for whoever does not administer it.</summary>
+    public UiProjectConnections? Connections { get; private set; }
+
+    /// <summary>Whether the page speaks of global and project connections.</summary>
+    public bool ProjectsInUse => ProjectScope.InUse(
+        AllProjects.Select(p => p.Id), [.. RepoProviders, .. BrainProviders, .. IssueProviders, .. PipelineProviders]);
+
+    /// <summary>
+    /// The user decides whether agents work on the repository on their own (Enabled, Triage): the global admin always, a
+    /// project admin when the project owns the repository and the tracker connection.
+    /// </summary>
+    public bool CanSwitchWork => _access.IsAdmin
+        || (_access.CanAdminister(Project?.Id) && IsOwn(NamedConnection(Template?.RepoProviderId)) && IsOwn(NamedConnection(Template?.IssueProviderId)));
+
+    /// <summary>Every global brain and those of this project.</summary>
+    public IReadOnlyList<ConnectionOption> BrainOptions => Options(
+        BrainProviders, c => c is { Kind: ProviderKind.Repository, RepositoryRole: RepositoryRole.Brain },
+        Connections?.GlobalBrains ?? [], Template?.BrainProviderId);
+
+    /// <summary>The CI connections of this project, and the global ones for the global admin.</summary>
+    public IReadOnlyList<ConnectionOption> CiOptions => Options(
+        PipelineProviders, c => c.Kind == ProviderKind.Pipeline, [], Template?.PipelineProviderId);
+
+    /// <summary>A project admin who leaves this CI connection cannot choose it again.</summary>
+    public bool LeavesGlobalCiForGood => !_access.IsAdmin && NamedConnection(Template?.PipelineProviderId) is { OwnerProjectId: null };
+
+    /// <summary>The page of the project's connections, while it has no brain of its own; null when there is nothing to suggest.</summary>
+    public string? OwnBrainLink => Project is null || ProjectScope.IsDefault(Project.Id) || BrainOptions.Any(b => b.IsProjects)
+        ? null
+        : $"projects/{Project.Id}?tab=connections";
+
+    /// <summary>The global connections of this repository, which "Let the project manage this repository" hands over; empty when it is not offered.</summary>
+    public IReadOnlyList<ProviderConfig> ToHandOver =>
+        _access.IsAdmin && ProjectsInUse && Project is not null && !ProjectScope.IsDefault(Project.Id) && Template is not null
+            ? new[] { Template.RepoProviderId, Template.IssueProviderId, Template.PipelineProviderId }
+                .Select(NamedConnection).OfType<ProviderConfig>().Where(c => c.OwnerProjectId is null).ToList()
+            : [];
+
+    /// <summary>Gives the repository, tracker and CI connection to the project; all of them or none.</summary>
+    public async Task<(bool Success, string? Error, string? SuccessMessage)> HandOverAsync()
+    {
+        if (await DeniedGlobalAdminAsync() is { } denied) return (false, denied, null);
+        if (Template is null || Project is null) return (false, TemplateNotFoundMessage, null);
+        try { await _providers.SetOwnerAsync(ToHandOver.Select(c => c.Id).ToList(), Project.Id); }
+        catch (Exception ex) { return (false, ex.Message, null); }
+        var name = Project.Name;
+        var reload = await InitializeAsync(Template.Id);
+        return reload is null ? (true, null, $"The admins of \"{name}\" manage this repository now.") : (false, reload, null);
+    }
+
+    private bool IsOwn(ProviderConfig? connection) => ConnectionUseRules.IsOwnedBy(connection, Project?.Id);
+
+    /// <summary>A connection the page got because a template names it, or because the user is the global admin.</summary>
+    private ProviderConfig? NamedConnection(string? id) => string.IsNullOrEmpty(id)
+        ? null
+        : new[] { RepoProviders, BrainProviders, IssueProviders, PipelineProviders }.SelectMany(l => l).FirstOrDefault(c => c.Id == id);
+
+    private List<ConnectionOption> Options(
+        List<ProviderConfig> known, Func<ProviderConfig, bool> fits, IReadOnlyList<UiConnectionName> globalNames, string? storedId)
+    {
+        var options = _access.IsAdmin
+            ? known.Where(c => c.OwnerProjectId is null || IsOwn(c)).Select(ConnectionOption.Of).ToList()
+            : [
+                .. globalNames.Select(n => new ConnectionOption(n.Id, n.Name, false)),
+                .. (Connections?.Connections ?? []).Select(c => c.Connection).Where(fits).Select(ConnectionOption.Of),
+            ];
+        // What is stored stays selectable, also a global CI connection and one that no longer exists.
+        if (!string.IsNullOrEmpty(storedId) && options.TrueForAll(o => o.Id != storedId))
+            options.Add(new ConnectionOption(storedId, NamedConnection(storedId)?.DisplayName ?? $"Unknown ({UiFormatters.Truncate(storedId, 12)})", false));
+        return options;
+    }
 
     // ── Repository web URL ──
 
@@ -213,11 +300,14 @@ public class RepositoryPageService : DrawerStateAccessorBase
 
     // ── Save operations ──
 
-    /// <summary>Saves only the Binding fields of the template (brain, CI provider, labels, enabled).</summary>
+    /// <summary>
+    /// Saves only the Binding fields of the template (brain, CI provider, labels, enabled). A project admin has a route of
+    /// their own, which takes only what they may change.
+    /// </summary>
     public async Task<(bool Success, string? Error, string? SuccessMessage)> SaveBindingAsync(
         BindingFormModel form)
     {
-        // Binding card is global-admin-only: pass null to enforce a global (non-project-scoped) check.
+        if (!_access.IsAdmin) return await SaveBindingOfProjectAsync(form);
         if (await DeniedGlobalAdminAsync() is { } denied) return (false, denied, null);
         if (Template is null || Project is null) return (false, TemplateNotFoundMessage, null);
 
@@ -229,7 +319,23 @@ public class RepositoryPageService : DrawerStateAccessorBase
         try { await _settings.SaveTemplateAsync(Project.Id, WithoutRoutes(updated), CancellationToken.None); }
         catch (Exception ex) { return (false, $"Failed to save: {ex.Message}", null); }
         Template = updated;
-        return (true, null, $"Binding saved. Changes apply from the next poll cycle.");
+        return (true, null, BindingSavedMessage);
+    }
+
+    private async Task<(bool Success, string? Error, string? SuccessMessage)> SaveBindingOfProjectAsync(BindingFormModel form)
+    {
+        if (await DeniedAsync(AccessRole.Admin) is { } denied) return (false, denied, null);
+        if (Template is null || Project is null) return (false, TemplateNotFoundMessage, null);
+
+        var updated = ApplyBindingEdit(Template, form) with { Enabled = CanSwitchWork ? form.Enabled : Template.Enabled };
+        try
+        {
+            await _projectConnections.SaveBindingAsync(Project.Id, Template.Id, new UiRepositoryBinding(
+                updated.BrainProviderId, updated.BrainReadOnly, updated.PipelineProviderId, updated.RequiredLabels, updated.Enabled));
+        }
+        catch (Exception ex) { return (false, $"Failed to save: {ex.Message}", null); }
+        Template = updated;
+        return (true, null, BindingSavedMessage);
     }
 
     /// <summary>

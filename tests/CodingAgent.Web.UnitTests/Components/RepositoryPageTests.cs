@@ -21,6 +21,9 @@ public partial class RepositoryPageTests : BunitContext
     private const string TestProjectId = "proj-1";
     private const string TestTemplateId = "tmpl-1";
 
+    private readonly Mock<IUiProjectConnectionClient> _connections = new();
+    private readonly Mock<IUiProviderClient> _providers = new();
+
     private static readonly PipelineJobTemplate DefaultTemplate = new()
     {
         Id = TestTemplateId,
@@ -87,6 +90,9 @@ public partial class RepositoryPageTests : BunitContext
         Services.AddSingleton(configClient.Object);
         Services.AddSingleton(settingsClient.Object);
         Services.AddSingleton((consolidationClient ?? SetupConsolidationClient()).Object);
+        Services.AddSingleton(_connections.Object);
+        Services.AddSingleton(_providers.Object);
+        Services.AddScoped<RepositoryPageClients>();
         Services.AddSingleton(CodingAgent.Web.UnitTests.TestUtilities.UiAgentClientStub.With().Object);
 
         // Minimal dispatch drawer mocks
@@ -137,7 +143,7 @@ public partial class RepositoryPageTests : BunitContext
         var bindingCard = cut.Find("[data-testid='binding-card']");
         Assert.NotNull(bindingCard.QuerySelector("select")); // provider selects
         Assert.NotNull(bindingCard.QuerySelector("button.btn-save")); // Save button
-        Assert.DoesNotContain("Managed by the operator", bindingCard.TextContent);
+        Assert.DoesNotContain("Managed by the global admin", bindingCard.TextContent);
     }
 
     [Fact]
@@ -164,9 +170,9 @@ public partial class RepositoryPageTests : BunitContext
 
         var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
 
-        // Non-admin sees read-only binding card with "Managed by the operator"
+        // Non-admin sees read-only binding card with "Managed by the global admin"
         var bindingCard = cut.Find("[data-testid='binding-card']");
-        Assert.Contains("Managed by the operator", bindingCard.TextContent);
+        Assert.Contains("Managed by the global admin", bindingCard.TextContent);
         Assert.Null(bindingCard.QuerySelector("button.btn-save")); // No Save button
 
         // NOTE: The Behaviour card is not checked for read-only state here.
@@ -499,7 +505,7 @@ public partial class RepositoryPageTests : BunitContext
         var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
 
         cut.FindAll("[data-testid='binding-card'] a")
-            .Where(a => a.TextContent.Contains("Connection"))
+            .Where(a => a.TextContent.Contains("Connection ›"))
             .Select(a => a.GetAttribute("href"))
             .Should().BeSubsetOf([
                 $"/settings?section={SettingsNodes.ProvidersRepository}",
@@ -509,9 +515,9 @@ public partial class RepositoryPageTests : BunitContext
     }
 
     [Fact]
-    public void ProjectAdmin_CanEditBehaviourCard_ButNotBindingCard()
+    public void ProjectAdmin_CanEditBothCards_ButNotTheRouting()
     {
-        // A project admin can edit the Behaviour card but not the Binding card.
+        // A project admin edits both cards; the agent routing and, on global connections, the switch stay the global admin's.
         Services.AddTestAccess(TestAccess.Scoped((TestProjectId, AccessRole.Admin)));
         var configClient = SetupConfigClient(MakePage());
         RegisterServices(configClient, SetupSettingsClient());
@@ -523,10 +529,11 @@ public partial class RepositoryPageTests : BunitContext
         Assert.NotNull(behaviourCard.QuerySelector("input[type='text']")); // Name input
         Assert.NotNull(behaviourCard.QuerySelector("button.btn-save")); // Save button
 
-        // Binding card: project admin sees read-only "Managed by the operator"
+        // Binding card: what only the global admin changes says so
         var bindingCard = cut.Find("[data-testid='binding-card']");
-        Assert.Contains("Managed by the operator", bindingCard.TextContent);
-        Assert.Null(bindingCard.QuerySelector("button.btn-save")); // No binding save button
+        Assert.Contains("Managed by the global admin", bindingCard.TextContent);
+        Assert.NotNull(bindingCard.QuerySelector("button.btn-save"));
+        Assert.Empty(cut.FindAll("[data-testid=binding-routing]")); // No routing editor
     }
 
     [Fact]
