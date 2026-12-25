@@ -621,10 +621,6 @@ public class ProviderSectionComponentTests : BunitContext
     [Fact]
     public async Task RepoSection_DeleteFails_ShowsErrorViaOnShowStatus()
     {
-        // TODO: Add a test asserting that OperationCanceledException from OnDelete does NOT invoke
-        // OnShowStatus (i.e., cancellation is silently suppressed). RepoProviderSection currently
-        // catches all exceptions before OperationCanceledException — a regression that surfaces
-        // cancellation errors to the user would not be caught by the existing tests.
         // TODO: Add assertions that after a failed delete: (a) the confirm overlay is no longer
         // visible (_showDeleteConfirm == false), and (b) the provider card is still rendered in
         // the component markup (provider was not incorrectly removed from the UI on failure).
@@ -666,10 +662,6 @@ public class ProviderSectionComponentTests : BunitContext
     [Fact]
     public async Task IssueSection_DeleteFails_ShowsErrorViaOnShowStatus()
     {
-        // TODO: Add a test asserting that OperationCanceledException from OnDelete does NOT invoke
-        // OnShowStatus (i.e., cancellation is silently suppressed per the catch (OperationCanceledException) { }
-        // guard in IssueProviderSection.ConfirmDeleteAsync). A regression that surfaces cancellation
-        // errors to the user would not be caught by the existing tests.
         // TODO: Add assertions that after a failed delete: (a) the confirm overlay is no longer
         // visible (_showDeleteConfirm == false), and (b) the provider card is still rendered in
         // the component markup (provider was not incorrectly removed from the UI on failure).

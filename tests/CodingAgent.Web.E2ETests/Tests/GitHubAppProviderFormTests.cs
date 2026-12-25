@@ -191,7 +191,7 @@ public sealed class GitHubAppProviderFormTests : E2ETestBase
         // Click Fetch Repos
         await Page.Locator("div.provider-form button.btn-edit").ClickAsync();
 
-        // The success message contains the repo count (FetchRepos success path in IssueProviderSection)
+        // The success message contains the repo count (FetchRepos success path in ProviderSectionBase)
         await Assertions.Expect(Message).ToContainTextAsync("Credentials valid — 1 repositories found");
         await Assertions.Expect(Message).ToHaveClassAsync(new System.Text.RegularExpressions.Regex("status-success"));
 
@@ -294,7 +294,7 @@ public sealed class GitHubAppProviderFormTests : E2ETestBase
     /// Stubs the check to fail with "App not installed" and verifies the form stays open with no provider saved.
     ///
     /// Mutation-check target: changing <c>if (!success)</c> to <c>if (false)</c> in
-    /// <c>IssueProviderSection.razor SaveProvider</c> would allow the save to proceed, making the
+    /// <c>ProviderSectionBase.CheckAndSaveAsync</c> would allow the save to proceed, making the
     /// store assertion fail.
     /// </summary>
     [Fact]
