@@ -590,6 +590,7 @@ public static class ConfigEndpoints
                 DisplayName = e.DisplayName,
                 ProviderType = e.ProviderType,
                 Enabled = e.Enabled,
+                ProjectId = e.ProjectId,
                 Configuration = e.Configuration
             }).ToListAsync(ct),
             AgentProfiles = await db.AgentProfiles.AsNoTracking().Select(e => new NamedConfigDto
@@ -1052,6 +1053,7 @@ public static class ConfigEndpoints
                 DisplayName = p.DisplayName,
                 ProviderType = p.ProviderType,
                 Enabled = p.Enabled,
+                ProjectId = p.ProjectId,
                 Configuration = p.Configuration
             });
         }
@@ -1293,6 +1295,9 @@ public sealed record ProviderConfigDto
     public string DisplayName { get; init; } = "";
     public string ProviderType { get; init; } = "";
     public bool Enabled { get; init; }
+
+    /// <summary>The project that owns the connection (spec 062); null, or missing in an older bundle, means a global one.</summary>
+    public Guid? ProjectId { get; init; }
     public string? Configuration { get; init; }
 }
 
