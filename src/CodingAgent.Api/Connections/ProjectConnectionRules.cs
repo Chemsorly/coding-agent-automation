@@ -76,10 +76,10 @@ internal sealed record ProjectConnectionRules(ConnectionState State, PipelinePro
             if (refusal is not null)
                 return refusal;
         }
-        return IsSame(Project.EpicIssueProviderId, changed.Id)
-            ? EpicTrackerRules.EpicTrackerRefusal(
-                changed.Id, Project.Id, after.Projects, after.Connections, Access.IsGlobalAdmin ? null : after.Templates)
-            : null;
+        if (!IsSame(Project.EpicIssueProviderId, changed.Id))
+            return null;
+        return EpicTrackerRules.EpicTrackerRefusal(
+            changed.Id, Project.Id, after.Projects, after.Connections, Access.IsGlobalAdmin ? null : after.Templates);
 
         string? EpicsRefusal(PipelineJobTemplate template) => Access.IsGlobalAdmin || !IsSame(template.IssueProviderId, changed.Id)
             ? null
