@@ -242,27 +242,18 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
         var entity = await db.ProviderConfigs
             .FirstOrDefaultAsync(e => e.Id == guid, ct);
 
-        var jsonDoc = SerializeToJson(config);
-
         if (entity is null)
         {
-            entity = new ProviderConfigEntity
-            {
-                Id = guid,
-                Kind = config.Kind,
-                DisplayName = config.DisplayName,
-                ProviderType = config.ProviderType,
-                Enabled = true,
-                Configuration = jsonDoc
-            };
-            db.ProviderConfigs.Add(entity);
+            db.ProviderConfigs.Add(NewProviderConfigEntity(guid, config));
         }
         else
         {
-            entity.Kind = config.Kind;
+            if (entity.Kind != config.Kind)
+                throw new ArgumentException("A connection keeps its kind.");
+            // The owner stays as it is: callers of this save do not know it (IConnectionStore changes it).
             entity.DisplayName = config.DisplayName;
             entity.ProviderType = config.ProviderType;
-            entity.Configuration = jsonDoc;
+            entity.Configuration = SerializeProviderConfig(config);
         }
 
         await db.SaveChangesAsync(ct);
@@ -856,8 +847,32 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
     private static ProviderConfig? DeserializeProviderConfig(ProviderConfigEntity entity)
     {
         if (entity.Configuration is null) return null;
-        return JsonSerializer.Deserialize<ProviderConfig>(entity.Configuration, JsonOptions);
+        var config = JsonSerializer.Deserialize<ProviderConfig>(entity.Configuration, JsonOptions);
+        // The column is the only record of the owner.
+        config?.OwnerProjectId = entity.ProjectId?.ToString();
+        return config;
     }
+
+    /// <summary>The row of a new connection, with the owner <paramref name="config"/> names.</summary>
+    internal static ProviderConfigEntity NewProviderConfigEntity(Guid id, ProviderConfig config)
+    {
+        Guid? owner = null;
+        if (config.OwnerProjectId is { } ownerText)
+            owner = Guid.TryParse(ownerText, out var parsed) ? parsed : throw new ArgumentException($"Invalid project ID: {ownerText}");
+        return new ProviderConfigEntity
+        {
+            Id = id,
+            Kind = config.Kind,
+            DisplayName = config.DisplayName,
+            ProviderType = config.ProviderType,
+            Enabled = true,
+            ProjectId = owner,
+            Configuration = SerializeProviderConfig(config)
+        };
+    }
+
+    /// <summary>The JSON of a connection, without its owner, so that no second, old value of it is stored.</summary>
+    private static string SerializeProviderConfig(ProviderConfig config) => SerializeToJson(config.WithOwner(null));
 
     private static PipelineProject? DeserializeProject(ProjectEntity entity, ILookup<Guid, string> membership)
     {

@@ -81,6 +81,7 @@ internal static class UiProviderEndpoints
                     Settings = config.Settings,
                     SetupSteps = null,
                     SteeringContent = null,
+                    OwnerProjectId = config.OwnerProjectId,
                 };
             }
         }

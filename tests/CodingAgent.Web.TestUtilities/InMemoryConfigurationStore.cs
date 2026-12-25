@@ -132,8 +132,12 @@ public sealed class InMemoryConfigurationStore : IConfigurationStore, IAgentProf
 
     public Task SaveProviderConfigAsync(ProviderConfig config, CancellationToken ct)
     {
+        // As in the database store: a save of a stored connection keeps its kind and its owner.
+        var stored = _providerConfigs.FirstOrDefault(c => c.Id == config.Id);
+        if (stored is not null && stored.Kind != config.Kind)
+            throw new ArgumentException("A connection keeps its kind.");
         _providerConfigs.RemoveAll(c => c.Id == config.Id);
-        _providerConfigs.Add(config);
+        _providerConfigs.Add(stored is null ? config : config.WithOwner(stored.OwnerProjectId));
         return Task.CompletedTask;
     }
 

@@ -258,9 +258,19 @@ public sealed class UiProviderEndpointTests(ProviderChecksApiFactory factory)
                 nameof(ProviderConfig.BlacklistedPaths), nameof(ProviderConfig.DisplayName), nameof(ProviderConfig.Id),
                 nameof(ProviderConfig.Kind), nameof(ProviderConfig.ProviderType), nameof(ProviderConfig.RepositoryRole),
                 nameof(ProviderConfig.RequiredLabels), nameof(ProviderConfig.Secrets), nameof(ProviderConfig.Settings),
-                nameof(ProviderConfig.SetupSteps), nameof(ProviderConfig.SteeringContent),
+                nameof(ProviderConfig.SetupSteps), nameof(ProviderConfig.SteeringContent), nameof(ProviderConfig.OwnerProjectId),
             ],
             "UiSecretMask.Copy copies these; a new ProviderConfig property must be added there, or reads and saves drop it");
+    }
+
+    [Fact]
+    public void EveryCopyForTheBrowser_CarriesTheOwner()
+    {
+        var owned = GitHubIssue().WithOwner(UsingProjectId);
+
+        UiSecretMask.Redact(owned).OwnerProjectId.Should().Be(UsingProjectId);
+        ConfigEndpoints.RedactProviderConfig(owned).OwnerProjectId.Should().Be(UsingProjectId);
+        UiSecretMask.Restore(owned, owned).Restored!.OwnerProjectId.Should().Be(UsingProjectId);
     }
 
     // ── Saves ───────────────────────────────────────────────────────────

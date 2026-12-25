@@ -1186,7 +1186,7 @@ public static class ConfigEndpoints
     /// Key names are preserved; values are always masked.
     /// PUT accepts real values; GET never returns them.
     /// </summary>
-    private static ProviderConfig RedactProviderConfig(ProviderConfig config)
+    internal static ProviderConfig RedactProviderConfig(ProviderConfig config)
     {
         var redactedSettings = config.Settings is { Count: > 0 }
             ? config.Settings.ToDictionary(kv => kv.Key, _ => "****")
@@ -1209,7 +1209,8 @@ public static class ConfigEndpoints
             Secrets = redactedSecrets,
             Settings = redactedSettings,
             SetupSteps = config.SetupSteps,
-            SteeringContent = config.SteeringContent
+            SteeringContent = config.SteeringContent,
+            OwnerProjectId = config.OwnerProjectId
         };
     }
 }
