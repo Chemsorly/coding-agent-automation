@@ -126,6 +126,7 @@ public sealed class ProjectRepositoriesTabTests : BunitContext
         await cut.FindAll(".template-move-select")[0].ChangeAsync(new() { Value = Payments });
 
         _done.Should().ContainSingle("nothing moved the second time");
+        cut.FindAll(".template-move-select")[0].GetAttribute("value").Should().BeEmpty("the repository is still here");
         _statuses.Should().Equal(("Failed to move the repository: The connection \"Brain\" moves with this repository, but is also used by template \"Web\" (brain).", true));
     }
 

@@ -70,6 +70,19 @@ public sealed class ConnectionPartEditorTests : BunitContext
     [InlineData(ProviderKind.Pipeline, false)]
     public void OnlyARepository_HasABaseBranch(ProviderKind kind, bool shown) => Labels(Show(kind)).Contains("Base Branch").Should().Be(shown);
 
+    [Theory]
+    [InlineData(ProviderTypes.GitHub)]
+    [InlineData(ProviderTypes.GitLab)]
+    public void EveryLabel_BelongsToItsField(string type)
+    {
+        _draft = ConnectionDraft.New(ConnectionProviderTypes.Find(type)!, ProviderKind.Repository);
+
+        var groups = Show().FindAll(".form-group");
+
+        groups.Select(g => g.QuerySelector("label")!.GetAttribute("for")).Should().OnlyHaveUniqueItems()
+            .And.Equal(groups.Select(g => g.QuerySelector("input, select")!.Id)).And.NotContainNulls();
+    }
+
     [Fact]
     public void WhatIsTyped_ChangesOnlyThatSetting()
     {

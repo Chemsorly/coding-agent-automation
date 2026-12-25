@@ -26,7 +26,7 @@
                     <div class="template-actions">
                         @if (Access.IsAdmin && MoveTargets.Count > 0)
                         {
-                            <select class="template-move-select" aria-label="@($"Move {NameOf(id)} to another project")" @onchange="e => MoveAsync(id, e.Value?.ToString())">
+                            <select class="template-move-select" aria-label="@($"Move {NameOf(id)} to another project")" @bind:get="NoTarget" @bind:set="target => MoveAsync(id, target)">
                                 <option value="">Move to…</option>
                                 @foreach (var target in MoveTargets)
                                 {
@@ -74,6 +74,9 @@
     /// <summary>Raised with what was done, after a move or a removal was stored.</summary>
     [Parameter] public EventCallback<string> OnChanged { get; set; }
     [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
+
+    // Bound, so that the list goes back to "Move to…" after a refused move.
+    private const string NoTarget = "";
 
     private string? _removing;
 

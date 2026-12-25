@@ -94,6 +94,9 @@ public sealed class RecordingGitLabValidation : GitLabValidationService
 
     public override Task<bool?> CanPushAsync(string apiUrl, string accessToken, string projectId, string branch, CancellationToken ct) =>
         Task.FromResult<bool?>(true);
+
+    public override Task<IReadOnlyList<string>?> ScopesAsync(string apiUrl, string accessToken, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>?>(["api"]);
 }
 
 /// <summary>

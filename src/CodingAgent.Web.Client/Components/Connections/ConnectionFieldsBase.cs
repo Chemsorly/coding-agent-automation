@@ -29,6 +29,11 @@ public abstract class ConnectionFieldsBase : ComponentBase
 
     [Parameter] public EventCallback OnFetchRepositories { get; set; }
 
+    private readonly string _id = $"field-{Guid.NewGuid():N}";
+
+    /// <summary>The ID that ties the label of a setting to its input.</summary>
+    protected string Id(string key) => $"{_id}-{key}";
+
     protected string Value(string key) => Settings.GetValueOrDefault(key) ?? "";
 
     protected Task SetAsync(string key, object? value) =>

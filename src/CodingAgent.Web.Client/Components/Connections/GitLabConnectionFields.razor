@@ -3,21 +3,21 @@
 
 @* The fields of a GitLab connection. The settings forms and the project's forms show the same ones. *@
 <div class="form-group">
-    <label>API URL</label>
-    <input type="text" value="@Value(ProviderSettingKeys.ApiUrl)" @oninput="e => SetAsync(ProviderSettingKeys.ApiUrl, e.Value)" placeholder="@ProviderSettingKeys.DefaultGitLabApiUrl" />
+    <label for="@Id(ProviderSettingKeys.ApiUrl)">API URL</label>
+    <input id="@Id(ProviderSettingKeys.ApiUrl)" type="text" value="@Value(ProviderSettingKeys.ApiUrl)" @oninput="e => SetAsync(ProviderSettingKeys.ApiUrl, e.Value)" placeholder="@ProviderSettingKeys.DefaultGitLabApiUrl" />
 </div>
 <div class="form-group">
-    <label>Access Token</label>
-    <input type="password" value="@Value(ProviderSettingKeys.AccessToken)" @oninput="e => SetAsync(ProviderSettingKeys.AccessToken, e.Value)" placeholder="glpat-xxxxxxxxxxxxxxxxxxxx" autocomplete="off" />
+    <label for="@Id(ProviderSettingKeys.AccessToken)">Access Token</label>
+    <input id="@Id(ProviderSettingKeys.AccessToken)" type="password" value="@Value(ProviderSettingKeys.AccessToken)" @oninput="e => SetAsync(ProviderSettingKeys.AccessToken, e.Value)" placeholder="glpat-xxxxxxxxxxxxxxxxxxxx" autocomplete="off" />
 </div>
 <div class="form-group">
-    <label>Project ID</label>
-    <input type="text" value="@Value(ProviderSettingKeys.ProjectId)" @oninput="e => SetAsync(ProviderSettingKeys.ProjectId, e.Value)" placeholder="12345" />
+    <label for="@Id(ProviderSettingKeys.ProjectId)">Project ID</label>
+    <input id="@Id(ProviderSettingKeys.ProjectId)" type="text" value="@Value(ProviderSettingKeys.ProjectId)" @oninput="e => SetAsync(ProviderSettingKeys.ProjectId, e.Value)" placeholder="12345" />
 </div>
 @if (ShowBaseBranch)
 {
     <div class="form-group">
-        <label>Base Branch</label>
-        <input type="text" value="@Value(ProviderSettingKeys.BaseBranch)" @oninput="e => SetAsync(ProviderSettingKeys.BaseBranch, e.Value)" placeholder="@ProviderSettingKeys.DefaultBaseBranch" />
+        <label for="@Id(ProviderSettingKeys.BaseBranch)">Base Branch</label>
+        <input id="@Id(ProviderSettingKeys.BaseBranch)" type="text" value="@Value(ProviderSettingKeys.BaseBranch)" @oninput="e => SetAsync(ProviderSettingKeys.BaseBranch, e.Value)" placeholder="@ProviderSettingKeys.DefaultBaseBranch" />
     </div>
 }

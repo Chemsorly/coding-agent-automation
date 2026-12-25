@@ -246,6 +246,8 @@ select option { background: var(--surface); color: var(--text); }
 @media (max-width: 768px) { .provider-form-row { flex-direction: column; } .provider-help { flex: none; } }
 /* The fields of one connection side by side where there is room (Add repository, a project's Connections tab). */
 .connection-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px 16px; align-items: start; }
+.choice-cards + .connection-fields, .connection-fields + .connection-fields { margin-top: 12px; }
+.connection-fields + .form-hint, .connection-fields + .settings-status { margin-top: 8px; }
 .connection-group { margin: 8px 0 0; font-size: 0.85rem; font-weight: 600; color: var(--text); }
 .provider-card .connection-answer { flex: 1 0 100%; }
 /* Settings, Connections: the same width in every row, so that the scopes stand in one column before the buttons. */
@@ -267,6 +269,7 @@ select option { background: var(--surface); color: var(--text); }
 .form-row > .form-group-lg { flex: 3; }
 @media (max-width: 768px) { .form-row { flex-direction: column; } }
 .form-group { display: flex; flex-direction: column; gap: 4px; }
+.form-group > .feature-badge { align-self: flex-start; }
 .form-group label { font-size: 0.8rem; color: var(--text-muted); font-weight: 500; }
 .form-group input, .form-group select {
     padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius);
@@ -1386,8 +1389,8 @@ select option { background: var(--surface); color: var(--text); }
 }
 
 /* ═══ Project Detail Section ═══ */
-.project-tabs { display: flex; gap: 0; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
-.project-tabs .tab-btn { padding: 8px 16px; background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-muted); font-size: 0.85rem; font-weight: 500; cursor: pointer; transition: color 0.15s, border-color 0.15s; }
+.project-tabs { display: flex; flex-wrap: wrap; gap: 0; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+.project-tabs .tab-btn { padding: 8px 14px; white-space: nowrap; background: none; border: none; border-bottom: 2px solid transparent; color: var(--text-muted); font-size: 0.85rem; font-weight: 500; cursor: pointer; transition: color 0.15s, border-color 0.15s; }
 .project-tabs .tab-btn:hover { color: var(--text); }
 .project-tabs .tab-btn.active { color: var(--accent-light); border-bottom-color: var(--accent); }
 

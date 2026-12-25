@@ -13,7 +13,7 @@
 
 <section class="settings-section">
     <h2>@(_loaded ? _project.Name : "")</h2>
-    <p class="section-description">Overview, repositories, connections, and the settings that override the global defaults for this project.</p>
+    <p class="section-description">Overview, repositories,@(HasConnectionsTab ? " connections," : "") and the settings that override the global defaults for this project.</p>
 
     @if (!_loaded)
     {

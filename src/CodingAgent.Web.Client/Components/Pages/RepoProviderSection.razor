@@ -13,7 +13,7 @@
                 <div class="provider-info">
                     <strong>@p.DisplayName</strong>
                     <span class="provider-type">@p.ProviderType</span>
-                    <span class="provider-detail">@p.Settings.GetValueOrDefault(ProviderSettingKeys.Owner, "")/@p.Settings.GetValueOrDefault(ProviderSettingKeys.Repo, "") → @p.Settings.GetValueOrDefault(ProviderSettingKeys.BaseBranch, ProviderSettingKeys.DefaultBaseBranch)</span>
+                    <span class="provider-detail">@ConnectionPlace.Full(p)</span>
                     <span class="provider-type">@p.RepositoryRole</span>
                 </div>
                 @if (Projects is not null)

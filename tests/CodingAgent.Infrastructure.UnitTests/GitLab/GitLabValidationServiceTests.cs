@@ -47,6 +47,34 @@ public class GitLabValidationServiceTests : IAsyncDisposable
     #region Rights (spec 062)
 
     [Theory]
+    [InlineData("")]
+    [InlineData("/")]
+    [InlineData("/api/v4")]
+    public async Task ScopesAsync_AsksForTheTokenItself(string suffix)
+    {
+        _server.Given(Request.Create().WithPath("/api/v4/personal_access_tokens/self").WithHeader("PRIVATE-TOKEN", "token").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json")
+                .WithBody("""{"id":1,"name":"t","scopes":["read_api","write_repository"]}"""));
+
+        (await _sut.ScopesAsync(BaseUrl + suffix, "token", CancellationToken.None)).Should().Equal("read_api", "write_repository");
+    }
+
+    [Theory]
+    [InlineData(404, "{}")]
+    [InlineData(302, "")]
+    [InlineData(200, "<html>sign in</html>")]
+    [InlineData(200, "[]")]
+    [InlineData(200, "{\"id\":1}")]
+    public async Task ScopesAsync_AServerThatDoesNotTell_IsNull(int status, string body)
+    {
+        _server.Given(Request.Create().WithPath("/api/v4/personal_access_tokens/self").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(status).WithHeader("Location", BaseUrl + "/elsewhere").WithBody(body));
+
+        (await _sut.ScopesAsync(BaseUrl, "token", CancellationToken.None)).Should().BeNull();
+        _server.LogEntries.Should().ContainSingle("the token must not follow a redirect");
+    }
+
+    [Theory]
     [InlineData(30, null, 30)]
     [InlineData(20, 40, 40)]
     [InlineData(null, 30, 30)]

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using NGitLab;
 using NGitLab.Models;
 using Serilog;
@@ -26,6 +27,16 @@ public record GitLabValidationResult(
 /// </summary>
 public class GitLabValidationService
 {
+    // NGitLab does not know the route that names a token's scopes. No redirects: they would carry the token elsewhere.
+    private static readonly HttpClient Http = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    })
+    {
+        MaxResponseContentBufferSize = 64 * 1024,
+    };
+
     private readonly ILogger _logger = Log.Logger;
 
     /// <summary>
@@ -76,6 +87,32 @@ public class GitLabValidationService
             return await Task.Run(() => client.GetRepository(int.Parse(projectId)).Branches[branch].CanPush, ct);
         }
         catch (GitLabException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The scopes of the token itself; null when the server does not tell, as GitLab before 15.5.</summary>
+    public virtual async Task<IReadOnlyList<string>?> ScopesAsync(string apiUrl, string accessToken, CancellationToken ct)
+    {
+        var server = apiUrl.TrimEnd('/');
+        if (!server.EndsWith("/api/v4", StringComparison.OrdinalIgnoreCase))
+            server += "/api/v4";
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{server}/personal_access_tokens/self");
+        request.Headers.Add("PRIVATE-TOKEN", accessToken);
+        using var response = await Http.SendAsync(request, ct);
+        if (response.StatusCode != HttpStatusCode.OK)
+            return null;
+
+        try
+        {
+            using var token = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            return token.RootElement.ValueKind == JsonValueKind.Object
+                && token.RootElement.TryGetProperty("scopes", out var scopes) && scopes.ValueKind == JsonValueKind.Array
+                    ? scopes.EnumerateArray().Select(s => s.ToString()).ToList()
+                    : null;
+        }
+        catch (JsonException)
         {
             return null;
         }

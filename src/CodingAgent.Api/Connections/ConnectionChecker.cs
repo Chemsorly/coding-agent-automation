@@ -106,8 +106,10 @@ internal sealed class ConnectionChecker(
             var role = needed == Developer ? "Developer" : "Reporter";
             return (works, $"The token needs at least the role {role} in {result.ProjectPath}.");
         }
-        if (connection is not { Kind: ProviderKind.Repository, RepositoryRole: RepositoryRole.Brain })
-            return (works, null);
+        // A token of the right person can still be too narrow: the role says nothing about its scopes.
+        var missing = await MissingAsync(async () => MissingScope(connection.Kind, await gitLab.ScopesAsync(apiUrl, token, ct)));
+        if (missing is not null || connection is not { Kind: ProviderKind.Repository, RepositoryRole: RepositoryRole.Brain })
+            return (works, missing);
 
         var branch = Setting(connection, ProviderSettingKeys.BaseBranch) is { Length: > 0 } name ? name : ProviderSettingKeys.DefaultBaseBranch;
         return (works, await MissingAsync(async () => await gitLab.CanPushAsync(apiUrl, token, projectId, branch, ct) switch
@@ -116,6 +118,15 @@ internal sealed class ConnectionChecker(
             false => $"The token cannot push to the branch {branch} of this project.",
             null => $"The branch {branch} does not exist in this project.",
         }));
+    }
+
+    private static string? MissingScope(ProviderKind kind, IReadOnlyList<string>? scopes)
+    {
+        if (scopes is null || scopes.Contains("api"))
+            return null;
+        if (kind != ProviderKind.Pipeline)
+            return "The token needs the scope api.";
+        return scopes.Contains("read_api") ? null : "The token needs the scope read_api.";
     }
 
     /// <summary>A lookup that fails proves nothing: it counts as missing rights, with its reason.</summary>

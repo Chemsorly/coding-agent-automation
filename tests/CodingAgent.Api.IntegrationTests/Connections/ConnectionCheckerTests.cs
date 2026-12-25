@@ -44,6 +44,7 @@ public class ConnectionCheckerTests
     {
         public int? Level { get; set; } = 40;
         public bool? CanPush { get; set; } = true;
+        public IReadOnlyList<string>? Scopes { get; set; } = ["api"];
         public string? AskedBranch { get; private set; }
         public string? AskedServer { get; private set; }
 
@@ -60,6 +61,8 @@ public class ConnectionCheckerTests
             AskedBranch = branch;
             return Task.FromResult(CanPush);
         }
+
+        public override Task<IReadOnlyList<string>?> ScopesAsync(string apiUrl, string accessToken, CancellationToken ct) => Task.FromResult(Scopes);
     }
 
     private Task<UiProviderCheck> CheckAsync(ProviderConfig connection, bool mustProveAccess = true, TimeSpan? limit = null) =>
@@ -186,6 +189,25 @@ public class ConnectionCheckerTests
         _gitLab.CanPush = null;
         (await CheckAsync(GitLab(role: RepositoryRole.Brain, branch: branch)))
             .Should().Be(new UiProviderCheck(false, $"The branch {asked} does not exist in this project."));
+    }
+
+    [Theory]
+    [InlineData(ProviderKind.Repository, "api", null)]
+    [InlineData(ProviderKind.Repository, "read_api,write_repository", "The token needs the scope api.")]
+    [InlineData(ProviderKind.Issue, "read_api", "The token needs the scope api.")]
+    [InlineData(ProviderKind.Pipeline, "read_api", null)]
+    [InlineData(ProviderKind.Pipeline, "api", null)]
+    [InlineData(ProviderKind.Pipeline, "read_repository", "The token needs the scope read_api.")]
+    [InlineData(ProviderKind.Repository, null, null)] // an older GitLab does not tell
+    public async Task GitLab_NeedsAScopePerKind(ProviderKind kind, string? scopes, string? missing)
+    {
+        _gitLab.Scopes = scopes?.Split(',');
+
+        var check = await CheckAsync(GitLab(kind));
+
+        check.Success.Should().Be(missing is null);
+        if (missing is not null)
+            check.Message.Should().Be(missing);
     }
 
     [Fact]

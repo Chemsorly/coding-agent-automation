@@ -1,6 +1,8 @@
 @using CodingAgent.Pipeline.Models
 
 @* A stored connection, or the fields of a new one. *@
+@if (Connections.Count > 0)
+{
 <div class="connection-fields">
     <div class="form-group">
         <label for="@_connectionId">Connection</label>
@@ -11,6 +13,7 @@
         </select>
     </div>
 </div>
+}
 @if (State.ExistingId.Length == 0)
 {
     <ConnectionPartEditor Draft="State.Draft" DraftChanged="d => StateChanged.InvokeAsync(State with { Draft = d })" Kind="Kind"

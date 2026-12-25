@@ -64,6 +64,23 @@ public class ConnectionScopeTests : BunitContext
         Scopes(page)[0].GetAttribute("aria-label").Should().Be("Scope of Connection a");
     }
 
+    [Theory]
+    [InlineData(ProviderKind.Issue, SettingsNodes.ProvidersIssue, "gitlab.com · project 42")]
+    [InlineData(ProviderKind.Repository, SettingsNodes.ProvidersRepository, "gitlab.com · project 42 → main")]
+    [InlineData(ProviderKind.Pipeline, SettingsNodes.ProvidersPipeline, "gitlab.com · project 42")]
+    public void AGitLabConnection_NamesItsServerAndProject(ProviderKind kind, string section, string place)
+    {
+        _stored[kind].Add(new()
+        {
+            Id = "a", Kind = kind, ProviderType = ProviderTypes.GitLab, DisplayName = "a",
+            Settings = new() { [ProviderSettingKeys.ProjectId] = "42" },
+        });
+
+        var page = RenderSection(section);
+
+        page.WaitForAssertion(() => page.Find(".provider-detail").TextContent.Should().Be(place));
+    }
+
     [Fact]
     public void AGoneOwner_IsAnUnknownProject_AndDefaultIsListedOnlyWhileItOwnsTheConnection()
     {
