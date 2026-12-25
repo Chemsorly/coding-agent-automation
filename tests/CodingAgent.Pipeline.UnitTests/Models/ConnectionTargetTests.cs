@@ -59,6 +59,35 @@ public class ConnectionTargetTests
         ConnectionTarget.KeyOf(GitLab(apiUrl: "https://gitlab.example.com/api/v4")).Should().Be(key);
     }
 
+    [Theory]
+    [InlineData("https://gitlab.example.com:443")]
+    [InlineData("https://GITLAB.example.com")]
+    [InlineData("https://gitlab.example.com./")]
+    [InlineData("http://gitlab.example.com/api/v4/")]
+    public void KeyOf_GitLab_AnotherSpellingOfTheServer_IsEqual(string apiUrl) =>
+        ConnectionTarget.KeyOf(GitLab(apiUrl: apiUrl)).Should().Be(ConnectionTarget.KeyOf(GitLab(apiUrl: "https://gitlab.example.com")));
+
+    [Fact]
+    public void KeyOf_GitHubEnterprise_WithAndWithoutTheApiPath_IsEqual() =>
+        ConnectionTarget.KeyOf(GitHub(apiUrl: "https://github.example.com/api/v3"))
+            .Should().Be(ConnectionTarget.KeyOf(GitHub(apiUrl: "https://github.example.com")));
+
+    [Fact]
+    public void KeyOf_GitLab_UnderAPathOfItsOwn_IsAnotherServer() =>
+        ConnectionTarget.KeyOf(GitLab(apiUrl: "https://example.com/gitlab")).Should().NotBe(ConnectionTarget.KeyOf(GitLab(apiUrl: "https://example.com")));
+
+    [Fact]
+    public void KeyOf_AnAddressThatCannotBeRead_IsComparedAsText()
+    {
+        var key = ConnectionTarget.KeyOf(GitLab(apiUrl: "not a url"));
+
+        key.Should().Be(ConnectionTarget.KeyOf(GitLab(apiUrl: "Not a URL"))).And.NotBe(ConnectionTarget.KeyOf(GitLab()));
+    }
+
+    [Fact]
+    public void KeyOf_GitLab_ProjectIdWithLeadingZeros_IsTheSameProject() =>
+        ConnectionTarget.KeyOf(GitLab(projectId: "042")).Should().Be(ConnectionTarget.KeyOf(GitLab(projectId: "42")));
+
     [Fact]
     public void KeyOf_WithoutATarget_IsNull()
     {
