@@ -289,6 +289,7 @@
         Guid? WorkItemId,
         ConsolidationRunType Type,
         string? TemplateId,
+        string? BrainId,
         string? TemplateName,
         DateTimeOffset StartedAt,
         string Status,
@@ -428,6 +429,7 @@
                 WorkItemId: item.Id,
                 Type: item.ConsolidationType ?? ConsolidationRunType.BrainConsolidation,
                 TemplateId: item.ConsolidationTemplateId,
+                BrainId: BrainInKey(item.IssueIdentifier),
                 TemplateName: item.ConsolidationTemplateName,
                 StartedAt: item.CreatedAt,
                 Status: QueuedStatus,
@@ -448,6 +450,7 @@
                 WorkItemId: run.WorkItemId,
                 Type: run.ConsolidationType ?? ConsolidationRunType.BrainConsolidation,
                 TemplateId: run.ConsolidationTemplateId,
+                BrainId: run.BrainProviderConfigId,
                 TemplateName: run.ConsolidationTemplateName,
                 StartedAt: run.StartedAtOffset,
                 Status: GetStatusDisplay(run),
@@ -472,7 +475,7 @@
             foreach (var type in new[] { ConsolidationRunType.BrainConsolidation, ConsolidationRunType.RefactoringDetection })
             {
                 var scoped = rows
-                    .Where(r => r.Type == type && IsSameScope(type, r.TemplateId, templateId))
+                    .Where(r => r.Type == type && IsSameScope(r, templateId))
                     .ToList();
                 _lastRuns[(type, templateId)] =
                     scoped.Where(r => r.Queued).MaxBy(r => r.StartedAt)
@@ -484,21 +487,19 @@
     }
 
     /// <summary>
-    /// Whether a run (or queued item) of <paramref name="type"/> on <paramref name="runTemplateId"/> worked on
-    /// what the template's consolidation of the same type works on: the same brain for brain consolidation,
-    /// the same template otherwise.
+    /// Whether a run (or queued item) worked on what the template's consolidation of the same type works on: the same
+    /// brain for brain consolidation, the same template otherwise. The review of a global brain names no template.
     /// </summary>
-    private bool IsSameScope(ConsolidationRunType type, string? runTemplateId, string? templateId)
-    {
-        if (runTemplateId == templateId)
-            return true;
+    private bool IsSameScope(HistoryRow row, string? templateId) => row.Type == ConsolidationRunType.BrainConsolidation
+        ? templateId is not null && row.BrainId is not null
+            && _brainByTemplate.TryGetValue(templateId, out var brain) && string.Equals(brain, row.BrainId, StringComparison.Ordinal)
+        : row.TemplateId == templateId;
 
-        return type == ConsolidationRunType.BrainConsolidation
-            && templateId is not null
-            && runTemplateId is not null
-            && _brainByTemplate.TryGetValue(templateId, out var brain)
-            && _brainByTemplate.TryGetValue(runTemplateId, out var runBrain)
-            && string.Equals(brain, runBrain, StringComparison.Ordinal);
+    /// <summary>The brain in the key of a queued review, "BrainConsolidation:{brain}"; null for another key.</summary>
+    private static string? BrainInKey(string key)
+    {
+        const string prefix = nameof(ConsolidationRunType.BrainConsolidation) + ":";
+        return key.StartsWith(prefix, StringComparison.Ordinal) ? key[prefix.Length..] : null;
     }
 
     private async Task OpenRefactoringModal(string templateId, string templateName)
@@ -597,7 +598,7 @@
         return _historyRows.Any(r =>
             (r.Active || r.Queued) &&
             r.Type == type &&
-            IsSameScope(type, r.TemplateId, templateId));
+            IsSameScope(r, templateId));
     }
 
     private async Task CancelQueuedRun(HistoryRow row)

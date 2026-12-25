@@ -366,4 +366,34 @@ public sealed class ConsolidationPageServiceTests
 
         message.Should().Be("Brain Consolidation queued — waiting for an idle agent.");
     }
+
+    /// <summary>
+    /// Spec 062 DD8: the review of a global brain runs on the global route, so the message names why that one waits, not the
+    /// route of the template whose button was clicked.
+    /// </summary>
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("t1", false)]
+    public async Task Trigger_PreviewsTheRouteOfTheRunItself(string? templateOfTheRun, bool waits)
+    {
+        var template = Template("t1") with
+        {
+            AgentRoutes = new Dictionary<WorkItemTaskType, AgentRoute>
+            {
+                [WorkItemTaskType.Consolidation] = AgentRoutingTestData.Route()
+            }
+        };
+        var consolidation = new Mock<IConsolidationService>();
+        consolidation.Setup(c => c.TriggerAsync(
+                It.IsAny<ConsolidationRunType>(), It.IsAny<TemplateId?>(), It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<RefactoringScanFocus>()))
+            .ReturnsAsync(new ConsolidationTriggerResult(
+                "run", ConsolidationRunType.BrainConsolidation, templateOfTheRun, "Team brain", null, null, DateTimeOffset.UtcNow, null));
+        // Without a global route only the template's own row can run.
+        var service = BuildService(new Mock<ConsolidationStalenessService>(), new PipelineConfiguration(),
+            [Project("p", templateIds: ["t1"])], [template], consolidation.Object, CodingAgent.Pipeline.Models.AgentRouting.Empty);
+
+        var message = await service.TriggerAsync(new UiConsolidationTriggerRequest(ConsolidationRunType.BrainConsolidation, "t1", false), CancellationToken.None);
+
+        message.Contains("It waits", StringComparison.Ordinal).Should().Be(waits, message);
+    }
 }

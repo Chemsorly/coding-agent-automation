@@ -245,7 +245,8 @@ internal sealed class ConsolidationPageService(
         var run = await consolidation.TriggerAsync(request.Type, templateId, ct, request.AutoDispatch, request.RefactoringFocus);
         if (run is not null)
         {
-            var waits = await WaitTextAsync(request.TemplateId, ct);
+            // The review of a global brain has no template, so it waits on the global route, not on the requested one's.
+            var waits = await WaitTextAsync(run.TemplateId, ct);
             return waits is null
                 ? $"{FormatRunType(request.Type)} queued — waiting for an idle agent."
                 : $"{FormatRunType(request.Type)} queued. It waits: {waits}";
