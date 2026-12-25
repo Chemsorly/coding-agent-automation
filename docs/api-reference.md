@@ -810,7 +810,7 @@ The provider operations of the Settings page run in the API:
 |---|---|
 | `GET /provider-configs?kind=` | The provider configs of a kind, masked. |
 | `PUT /provider-configs` | Saves the config. A config of kind `Agent` is refused with `400`: the tool settings are on the agent profile. With `?copyFrom={id}&copyFromKind={kind}`, a new config takes its `****` credentials from that stored provider. Settings creates a repository's related issue, repository and pipeline providers this way. |
-| `DELETE /provider-configs/{id}?kind=` | Deletes the config. |
+| `DELETE /provider-configs/{id}?kind=` | Deletes the config. A config that a template (repository, issue tracker, brain or CI) or a project (epic tracker) uses is refused with `400`, naming each use. |
 | `POST /provider-configs/check` | Checks the GitHub App or GitLab credentials in the posted form, and the repository or project when one is named. Returns `{ success, message }`. |
 | `POST /provider-configs/actions-access` | Whether the GitHub App can read the repository's workflow runs, as `{ success, message }`. |
 | `POST /provider-configs/repositories` | The repositories the GitHub App installation can access, as `[{ fullName, owner, name }]`. Returns `400` with the reason when the credentials fail. |

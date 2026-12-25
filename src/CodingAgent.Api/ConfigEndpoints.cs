@@ -149,8 +149,16 @@ public static class ConfigEndpoints
         string id,
         ProviderKind kind,
         IProviderConfigStore store,
+        IProjectStore projects,
         CancellationToken ct)
     {
+        var uses = ConnectionReferences.Find(id, await projects.LoadAllTemplatesAsync(ct), await projects.LoadProjectsAsync(ct));
+        if (uses.Count > 0)
+        {
+            var name = (await store.GetProviderConfigByIdAsync(id, kind, ct))?.DisplayName ?? id;
+            return TypedResults.BadRequest(ConnectionReferences.RefusalText(name, uses));
+        }
+
         await store.DeleteProviderConfigAsync(id, kind, ct);
         return TypedResults.Ok();
     }

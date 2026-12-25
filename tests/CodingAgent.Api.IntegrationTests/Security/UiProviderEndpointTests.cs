@@ -338,6 +338,59 @@ public sealed class UiProviderEndpointTests(ProviderChecksApiFactory factory)
         (await StoredAsync(NewId, ProviderKind.Pipeline)).Should().BeNull();
     }
 
+    // ── Deleting a connection in use (#5074) ─────────────────────────────
+
+    private const string UsingProjectId = "8b000000-0000-0000-0000-0000000000b1";
+    private const string UsingTemplateId = "8b000000-0000-0000-0000-0000000000b2";
+
+    [Fact]
+    public async Task Delete_AConnectionATemplateUses_IsRefused_WithTheUse_AndKeepsIt()
+    {
+        await SeedAsync(GitHubIssue());
+        var projects = factory.Services.GetRequiredService<IProjectStore>();
+        await projects.SaveProjectAsync(new PipelineProject { Id = UsingProjectId, Name = "Delete rules" }, CancellationToken.None);
+        await projects.SaveTemplateAsync(UsingProjectId, new PipelineJobTemplate
+        {
+            Id = UsingTemplateId, Name = "Webapp", IssueProviderId = IssueId, RepoProviderId = "unused-repository", Enabled = false
+        }, CancellationToken.None);
+
+        try
+        {
+            await AssertDeleteIsRefusedAsync("template \"Webapp\" (issue tracker)");
+        }
+        finally
+        {
+            await projects.DeleteTemplateAsync(UsingProjectId, new TemplateId(UsingTemplateId), CancellationToken.None);
+            await projects.DeleteProjectAsync(UsingProjectId, CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Delete_AConnectionThatIsAnEpicTracker_IsRefused_WithTheUse_AndKeepsIt()
+    {
+        await SeedAsync(GitHubIssue());
+        var projects = factory.Services.GetRequiredService<IProjectStore>();
+        await projects.SaveProjectAsync(
+            new PipelineProject { Id = UsingProjectId, Name = "Epics", EpicIssueProviderId = IssueId }, CancellationToken.None);
+
+        try
+        {
+            await AssertDeleteIsRefusedAsync("project \"Epics\" (epic tracker)");
+        }
+        finally
+        {
+            await projects.DeleteProjectAsync(UsingProjectId, CancellationToken.None);
+        }
+    }
+
+    private async Task AssertDeleteIsRefusedAsync(string use)
+    {
+        var act = () => Providers().DeleteProviderConfigAsync(IssueId, ProviderKind.Issue);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("'Issues'").And.Contain(use);
+        (await StoredAsync(IssueId, ProviderKind.Issue)).Should().NotBeNull();
+    }
+
     // ── Checks ──────────────────────────────────────────────────────────
 
     [Fact]

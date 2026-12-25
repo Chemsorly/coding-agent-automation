@@ -72,35 +72,31 @@ public sealed class SettingsProviderCrudTests : E2ETestBase
         Assert.NotNull(renamedConfig);
         Assert.Equal(originalId, renamedConfig.Id);
 
-        // Seed a template that references this provider so we can observe orphan behavior
+        // A template uses this provider
         await Fixture.ConfigStore.SaveTemplateAsync(WellKnownIds.DefaultProjectId, new PipelineJobTemplate
         {
-            Id = "template-orphan-test",
-            Name = "Orphan Template",
+            Id = "template-using-it",
+            Name = "Webshop",
             IssueProviderId = originalId,
             RepoProviderId = "repo-e2e",
             Enabled = true
         }, CancellationToken.None);
 
-        // Act: Delete the provider
+        // Act: Delete the provider while the template uses it
         await page.ClickDeleteProviderAsync("My GitLab Issues Renamed");
 
-        // Assert: removed from UI
+        // Assert: refused, naming the use, and nothing is gone (#5074)
+        Assert.True(await page.IsStatusMessageVisibleAsync("template \"Webshop\" (issue tracker)"), "Expected the refusal to name the template");
+        Assert.Contains("My GitLab Issues Renamed", await page.GetProviderNamesAsync());
+
+        // Act: Delete it after the template is gone
+        await Fixture.ConfigStore.DeleteTemplateAsync(WellKnownIds.DefaultProjectId, "template-using-it", CancellationToken.None);
+        await page.ClickDeleteProviderAsync("My GitLab Issues Renamed");
+
+        // Assert: removed, and the pre-seeded provider is still present
         var afterDelete = await page.GetProviderNamesAsync();
         Assert.DoesNotContain("My GitLab Issues Renamed", afterDelete);
-
-        // Assert: pre-seeded provider still present
         Assert.Contains("E2E Issue Provider", afterDelete);
-
-        // Assert: template still exists pointing at the (now-deleted) provider ID.
-        // BUG: deleting a provider does not cascade to templates — the template is
-        // silently orphaned with no UI warning. This test PINS the current (broken) behavior.
-        // Filed as a known gap: the template section should warn when a referenced provider
-        // is missing. See issue tracker for follow-up.
-        var templates = await Fixture.ConfigStore.LoadAllTemplatesAsync(CancellationToken.None);
-        var orphanTemplate = templates.FirstOrDefault(t => t.Id == "template-orphan-test");
-        Assert.NotNull(orphanTemplate);
-        Assert.Equal(originalId, orphanTemplate.IssueProviderId); // still pointing at deleted ID
     }
 
     // ── Scenario 2: Repository provider CRUD ───────────────────────────
