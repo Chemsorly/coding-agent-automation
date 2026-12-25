@@ -33,8 +33,6 @@ public class TemplateTableSectionLiveRefreshTests : BunitContext
             .Add(s => s.Projects, new List<PipelineProject> { new() { Id = "proj-live-1", Name = "Project", TemplateIds = [TemplateId] } })
             .Add(s => s.IssueProviders, [new ProviderConfig { Id = "ip-live-1", DisplayName = "Issues", Kind = ProviderKind.Issue, ProviderType = "GitHub" }])
             .Add(s => s.RepoProviders, [new ProviderConfig { Id = RepoProviderId, DisplayName = "Repo", Kind = ProviderKind.Repository, ProviderType = "GitHub" }])
-            .Add(s => s.BrainProviders, [])
-            .Add(s => s.PipelineProviders, [])
             .Add(s => s.IsLoopActive, isLoopActive)
             .Add(s => s.RecentlyToggled, new HashSet<string>())
             .Add(s => s.TemplateStatuses, new Dictionary<string, ConfigStatusSnapshot>

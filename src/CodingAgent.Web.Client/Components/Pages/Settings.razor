@@ -12,11 +12,18 @@
 @inject IUiModelListClient ModelListClient
 @inject NotificationService NotificationService
 @inject NavigationManager NavigationManager
+@inject CockpitState State
 
 <PageTitle>Settings - Coding Agent</PageTitle>
 
 <SettingsShell @ref="_shell" SelectedNode="@_selectedNode">
     <InlineStatus Message="@_statusMessage" IsError="@_isError" OnDismissed="ClearStatus" />
+    @if (State.SelectedProjectId.Length > 0 && !ListsConnections)
+    {
+        <p class="section-description" data-testid="settings-for-all">
+            These settings apply to every project. <a href="@($"projects/{State.SelectedProjectId}?tab=settings")">Settings of @State.SelectedProjectName</a>
+        </p>
+    }
     @if (SettingsTreeNav.IsPipelineDefault(_selectedNode))
     {
         @* Code-defined setting paths, not user input, so the rules go in unescaped. *@
@@ -40,6 +47,7 @@
                 ProviderClient="ProviderClient"
                 OnDelete="id => DeleteProvider(id, ProviderKind.Issue)"
                 Projects="ScopeProjects"
+                ChosenProjectId="@State.SelectedProjectId"
                 OnOwnerChange="SetOwnerAsync"
                 OnSaved="OnIssueProviderSaved"
                 OnShowStatus="s => ShowStatus(s.Message, s.IsError)" />
@@ -50,6 +58,7 @@
                 ProviderClient="ProviderClient"
                 OnDelete="id => DeleteProvider(id, ProviderKind.Repository)"
                 Projects="ScopeProjects"
+                ChosenProjectId="@State.SelectedProjectId"
                 OnOwnerChange="SetOwnerAsync"
                 OnSaved="OnGitHubProviderSaved"
                 OnShowStatus="s => ShowStatus(s.Message, s.IsError)" />
@@ -60,6 +69,7 @@
                 ProviderClient="ProviderClient"
                 OnDelete="id => DeleteProvider(id, ProviderKind.Pipeline)"
                 Projects="ScopeProjects"
+                ChosenProjectId="@State.SelectedProjectId"
                 OnOwnerChange="SetOwnerAsync"
                 OnSaved="OnGitHubProviderSaved"
                 OnShowStatus="s => ShowStatus(s.Message, s.IsError)" />
@@ -183,6 +193,8 @@
     private IReadOnlyList<PipelineProject>? ScopeProjects =>
         ProjectScope.InUse(_projects.Select(p => p.Id), [.. _issueProviders, .. _repoProviders, .. _pipelineProviders]) ? _projects : null;
 
+    private bool ListsConnections => _selectedNode is SettingsNodes.ProvidersIssue or SettingsNodes.ProvidersRepository or SettingsNodes.ProvidersPipeline;
+
     private string? _statusMessage;
     private bool _isError;
 
@@ -190,8 +202,11 @@
     {
         // Select before the first await so a deep link never flashes the default section.
         SelectNodeFromQuery();
+        State.OnProjectChanged += RenderForTheChosenProject;
         await LoadAllData();
     }
+
+    private void RenderForTheChosenProject() => _ = InvokeAsync(StateHasChanged);
 
     protected override Task OnParametersSetAsync()
     {
@@ -347,6 +362,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        State.OnProjectChanged -= RenderForTheChosenProject;
         if (_toastCts is not null) await _toastCts.CancelAsync();
         _toastCts?.Dispose();
         await _cts.CancelAsync();

@@ -7,6 +7,7 @@ using CodingAgent.Web.Components.Pages;
 using CodingAgent.Web.Services;
 using CodingAgent.Web.Ui;
 using CodingAgent.Web.UnitTests.Auth;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 
@@ -85,6 +86,23 @@ public sealed class RepositoryPageBindingTests : BunitContext
     private static Task SaveAsync(IRenderedComponent<RepositoryPage> cut) =>
         cut.FindAll("[data-testid=binding-card] button.btn-save").First(b => b.TextContent == "Save").ClickAsync(new());
 
+    [Fact]
+    public void AnotherProjectAtTheTop_LeavesForItsPipelines()
+    {
+        Show(GlobalAdmin);
+        var state = Services.GetRequiredService<CockpitState>();
+        var nav = Services.GetRequiredService<NavigationManager>();
+        var here = nav.Uri;
+
+        state.SetProject(Shop, "Web shop");
+        nav.Uri.Should().Be(here, "the pipeline is one of this project");
+        state.SetProject("", null);
+        nav.Uri.Should().Be(here, "all projects include this one");
+        state.SetProject(Other, "Payments");
+
+        nav.Uri.Should().EndWith("/pipelines");
+    }
+
     // ── Project admin ───────────────────────────────────────────────────
 
     [Fact]
@@ -95,7 +113,7 @@ public sealed class RepositoryPageBindingTests : BunitContext
         Options(cut, "binding-brain").Should().Equal(("Global brains", "Name of g1"), ("Global brains", "Name of g2"), ("Project brains", "Name of b1"));
         Options(cut, "binding-ci").Should().Equal(("Global CI connections", "Name of c1"), ("Project CI connections", "Name of c2"));
         cut.Find("[data-testid=binding-ci-warning]").TextContent.Should().Be("Only a global admin can select this global CI connection again.");
-        cut.Find("[data-testid=brain-sharing-hint]").TextContent.Should().StartWith("This is a global brain, any project can use it.");
+        cut.Find("[data-testid=brain-sharing-hint]").GetAttribute("title").Should().StartWith("Any project can use a global brain, only its own project a project brain.");
         cut.Find("[data-testid=stack-labels-hint]").TextContent.Should().EndWith("In use here: dotnet, node.");
         cut.FindAll("[data-testid=binding-card] a").Should().NotContain(a => a.GetAttribute("href")!.Contains("/settings"), "Settings are the global admin's");
         cut.FindAll("[data-testid=hand-over]").Should().BeEmpty();
@@ -114,7 +132,6 @@ public sealed class RepositoryPageBindingTests : BunitContext
         cut.Find("[data-testid=triage-readonly]").Should().NotBeNull();
 
         cut.Find("[data-testid=binding-brain]").Change("b1");
-        cut.Find("[data-testid=brain-sharing-hint]").TextContent.Should().StartWith("This is a project brain, only this project can use it.");
         cut.Find("[data-testid=binding-ci]").Change("");
         cut.Find("[data-testid=binding-stack-labels]").Change("node, dotnet");
         await SaveAsync(cut);
@@ -226,7 +243,7 @@ public sealed class RepositoryPageBindingTests : BunitContext
         var cut = Show(GlobalAdmin, project: WellKnownIds.DefaultProjectId, isOnlyProject: true);
 
         cut.FindAll("optgroup, [data-testid=hand-over], [data-testid=own-brain-hint]").Should().BeEmpty();
-        cut.Find("[data-testid=brain-sharing-hint]").TextContent.Should().StartWith("Every repository that uses this brain");
+        cut.Find("[data-testid=brain-sharing-hint]").GetAttribute("title").Should().StartWith("Every repository that uses a brain");
         cut.Find("[data-testid=binding-card]").TextContent.ToLowerInvariant().Should().NotContain("global brain").And.NotContain("project brain");
     }
 }

@@ -33,7 +33,7 @@
                     {
                         <a href="@($"projects/{_project.Id}?tab=pipelines")">@_project.Name</a>
                         <span class="cockpit-breadcrumb-sep">›</span>
-                        <span>Repositories</span>
+                        <span>Pipelines</span>
                         <span class="cockpit-breadcrumb-sep">›</span>
                         <span>Add</span>
                     }
@@ -78,8 +78,17 @@
     private bool _projectsInUse;
     private UiAddedRepository? _added;
 
-    protected override async Task OnInitializedAsync()
+    private string? _loadedProjectId;
+
+    protected override async Task OnParametersSetAsync()
     {
+        // The switcher at the top can open the form of another project on this same page.
+        if (_loadedProjectId == ProjectId)
+            return;
+        _loadedProjectId = ProjectId;
+        _isLoading = true;
+        _loadError = null;
+        (_project, _page, _globalConnections, _added) = (null, null, null, null);
         try
         {
             await Access.InitializeAsync();

@@ -114,11 +114,6 @@ public sealed class LoopControlTests : E2ETestBase
         var codingPage = new AgentCodingPage(Page, BaseUrl);
         await codingPage.NavigateAsync();
 
-        // Assert: Remove button is visible before loop starts
-        var removeBtnBefore = Page.Locator("button.btn-delete:has-text('Remove')");
-        var removeCountBefore = await removeBtnBefore.CountAsync();
-        Assert.True(removeCountBefore > 0, "Remove button should be visible when loop is not active");
-
         // Act: start the loop
         await Page.ClickAsync("button:has-text('Start Loop')");
 
@@ -126,15 +121,6 @@ public sealed class LoopControlTests : E2ETestBase
         {
             // Start only records the request; wait until the Scheduler has started the loop.
             await WaitForLoopRunningAsync();
-
-            // Assert: all template action buttons remain visible while the loop is active
-            var removeBtn = Page.Locator("button.btn-delete:has-text('Remove')");
-            await removeBtn.First.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5_000 });
-            Assert.True(await removeBtn.CountAsync() > 0, "Remove button should be visible while loop is active");
-
-            var editBtn = Page.Locator("a.btn-edit:has-text('Edit')");
-            await editBtn.First.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5_000 });
-            Assert.True(await editBtn.CountAsync() > 0, "Edit link should be visible while loop is active");
 
             var addBtn = Page.Locator("button.btn-add:has-text('Add pipeline')");
             await addBtn.WaitForAsync(new() { State = WaitForSelectorState.Visible, Timeout = 5_000 });

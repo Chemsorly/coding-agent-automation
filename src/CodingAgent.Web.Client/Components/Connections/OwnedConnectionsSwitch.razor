@@ -3,13 +3,16 @@
 {
     <label class="form-checkbox-inline connections-switch">
         <input type="checkbox" @bind:get="Shown" @bind:set="v => ShownChanged.InvokeAsync(v)" data-testid="show-project-connections" />
-        Also show connections of projects (@Count)
+        Also show connections of @(OfOthers ? "other projects" : "projects") (@Count)
     </label>
 }
 
 @code {
-    /// <summary>How many connections of projects there are.</summary>
+    /// <summary>How many connections the list keeps back.</summary>
     [Parameter, EditorRequired] public int Count { get; set; }
+
+    /// <summary>A project is chosen at the top, and the list already holds its connections.</summary>
+    [Parameter] public bool OfOthers { get; set; }
 
     [Parameter] public bool Shown { get; set; }
     [Parameter] public EventCallback<bool> ShownChanged { get; set; }

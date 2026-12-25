@@ -6,7 +6,7 @@ using Microsoft.Playwright;
 namespace CodingAgent.Web.E2ETests.Tests;
 
 /// <summary>
-/// Adding and removing repositories on the Pipelines page: what the form "Add pipeline" refuses, and that a saved
+/// Adding pipelines on the Pipelines page: what the form "Add pipeline" refuses, and that a saved
 /// repository appears in the table. The rights and the projects are in <see cref="ProjectConnectionsTests"/>.
 /// </summary>
 [Trait("Category", "E2E")]
@@ -89,60 +89,5 @@ public sealed class TemplateValidationTests : E2ETestBase
         await form.ChooseAsync(AddPipelinePageObject.Tracker, "Another connection");
         await form.UseExistingAsync(AddPipelinePageObject.Tracker, "E2E Issue Provider");
         await form.ChooseAsync(AddPipelinePageObject.Ci, "None");
-    }
-
-    [Fact]
-    public async Task RemoveTemplate_ConfirmDialog_RemovesFromTable()
-    {
-        // Arrange: seed a template
-        await Fixture.ConfigStore.SaveTemplateAsync(WellKnownIds.DefaultProjectId, new PipelineJobTemplate
-        {
-            Id = "template-to-remove",
-            Name = "Template To Remove",
-            IssueProviderId = "issue-e2e",
-            RepoProviderId = "repo-e2e",
-            Enabled = true
-        }, CancellationToken.None);
-
-        // Act: navigate
-        var codingPage = new AgentCodingPage(Page, BaseUrl);
-        await codingPage.NavigateAsync();
-
-        // Verify template is in the table
-        var tableText = await Page.TextContentAsync(".monitoring-table");
-        Assert.Contains("Template To Remove", tableText);
-
-        // Click Remove button
-        await Page.ClickAsync("button.btn-delete:has-text('Remove')");
-
-        // Wait for confirmation dialog to appear
-        await Page.WaitForSelectorAsync(".agent-detail-confirm", new() { Timeout = 5_000 });
-
-        // Assert: confirmation dialog appears
-        var confirmDialog = Page.Locator(".agent-detail-confirm");
-        var confirmCount = await confirmDialog.CountAsync();
-        Assert.True(confirmCount > 0, "Confirmation dialog should appear after clicking Remove");
-
-        var confirmText = await confirmDialog.TextContentAsync();
-        Assert.Contains("Template To Remove", confirmText);
-
-        // Act: confirm removal
-        await Page.ClickAsync(".confirm-buttons button.btn-delete:has-text('Remove')");
-
-        // Wait for confirmation dialog to disappear and success message to appear
-        await Page.WaitForSelectorAsync(".agent-detail-confirm", new() { State = WaitForSelectorState.Hidden, Timeout = 5_000 });
-
-        // Assert: template is removed — either the table no longer contains it, or the table is gone entirely (0 templates)
-        var tableExists = await Page.Locator(".monitoring-table").CountAsync();
-        if (tableExists > 0)
-        {
-            var tableTextAfter = await Page.TextContentAsync(".monitoring-table");
-            Assert.DoesNotContain("Template To Remove", tableTextAfter);
-        }
-        // If table doesn't exist, the template was the only one and removal succeeded
-
-        // Assert: success message appears
-        var successMsg = await Page.QuerySelectorAsync(".settings-status.status-success");
-        Assert.NotNull(successMsg);
     }
 }

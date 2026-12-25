@@ -52,9 +52,21 @@ public sealed class AddPipelinePageTests : BunitContext
         var cut = Show(TestAccess.Scoped((Shop, AccessRole.Admin)), Shop, new UiProject(Shop, "Web shop", true));
 
         cut.Find("[data-testid=add-pipeline-sub]").TextContent.Should().Be("Connects a repository to the project Web shop, so agents can work on its issues.");
-        string.Join(" ", cut.Find(".cockpit-breadcrumb").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Should().Be("Web shop › Repositories › Add");
+        string.Join(" ", cut.Find(".cockpit-breadcrumb").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Should().Be("Web shop › Pipelines › Add");
         cut.FindComponent<AddPipelineForm>().Instance.GlobalConnections.Should().BeNull();
         _providers.Verify(c => c.GetProviderConfigsAsync(It.IsAny<ProviderKind>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public void AnotherProjectAtTheTop_ShowsItsForm()
+    {
+        const string payments = "0a620000-0000-4000-8000-00000000000b";
+        var cut = Show(TestAccess.Global(AccessRole.Admin), Shop, new UiProject(Shop, "Web shop", true), new UiProject(payments, "Payments", true));
+
+        cut.Render(p => p.Add(x => x.ProjectId, payments));
+
+        cut.WaitForAssertion(() => cut.Find("[data-testid=add-pipeline-sub]").TextContent.Should().Contain("the project Payments"));
+        cut.FindComponent<AddPipelineForm>().Instance.ProjectId.Should().Be(payments);
     }
 
     [Fact]

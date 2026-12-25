@@ -225,8 +225,8 @@ public sealed class AddPipelineFormTests : BunitContext
         cut.Find("[data-testid=repository-brain]").Change("g1");
 
         cut.FindAll("optgroup").Should().BeEmpty();
-        cut.Find("[data-testid=brain-sharing-hint]").TextContent.Should().Be(
-            "Every repository that uses this brain can read its inbox files and skills. Repositories that must not share this must use separate brains.");
+        cut.Find("[data-testid=brain-sharing-hint]").GetAttribute("title").Should().Be(
+            "Every repository that uses a brain can read its inbox files and skills. Repositories that must not share this must use separate brains.");
         cut.Markup.ToLowerInvariant().Should().NotContain("global").And.NotContain("project brain").And.NotContain("web shop");
         Part(cut, "tracker").TextContent.Should().Contain("Other provider, or one that already exists");
     }
@@ -241,9 +241,8 @@ public sealed class AddPipelineFormTests : BunitContext
         cut.FindAll("[data-testid=repository-brain-read-only]").Should().BeEmpty();
 
         cut.Find("[data-testid=repository-brain]").Change("g1");
-        cut.Find("[data-testid=brain-sharing-hint]").TextContent.Should().StartWith("This is a global brain, any project can use it. Every repository");
         cut.Find("[data-testid=repository-brain]").Change("b1");
-        cut.Find("[data-testid=brain-sharing-hint]").TextContent.Should().StartWith("This is a project brain, only this project can use it. Every repository");
+        cut.Find("[data-testid=brain-sharing-hint]").GetAttribute("title").Should().StartWith("Any project can use a global brain, only its own project a project brain. Every repository");
         cut.Find("[data-testid=repository-brain-read-only]").Change(true);
         EnterGitHub(cut);
         Save(cut);

@@ -62,20 +62,17 @@
 
             <TemplateTableSection @ref="_templateTable" Templates="_templates" Projects="_projects" CanEdit="Access.IsAdmin"
                 IssueProviders="_issueProviders" RepoProviders="_repoProviders"
-                BrainProviders="_brainProviders" PipelineProviders="_pipelineProviders"
                 IsLoopActive="_loop.IsLoopActive" RecentlyToggled="_recentlyToggled"
                 TemplateStatuses="_loop.TemplateStatuses"
                 QualityGateConfigs="_qualityGateConfigs" ReviewerConfigs="_reviewerConfigs"
                 Routes="_routes"
-                ShowDeleteConfirm="_showDeleteConfirm" DeletingTemplate="_deletingTemplate"
                 OnToggleEnabled="ToggleTemplateEnabled" OnToggleImplementation="ToggleImplementationEnabled"
                 OnToggleReview="ToggleReviewEnabled" OnToggleDecomposition="ToggleDecompositionEnabled"
                 OnToggleTriage="ToggleTriageEnabled"
                 OnToggleHousekeeping="ToggleHousekeepingEnabled"
                 OnToggleBranchCleanup="ToggleBranchCleanupEnabled"
-                OnConfirmRemove="ConfirmRemoveTemplate" OnMoveTemplate="MoveTemplateToProject"
                 AddTargets="_projects.Where(p => Access.CanAdminister(p.Id)).ToList()" OnAddPipeline="OpenAddPipeline"
-                OnRemoveTemplate="RemoveTemplate" OnCancelDelete="CancelDelete" />
+                ChosenProjectId="@State.SelectedProjectId" />
 
             <!-- ═══ Loop Controls ═══ -->
             @if (Access.HasGlobalRead)
@@ -121,7 +118,7 @@
                 <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
                     <select value="@_manualDispatchTemplateId" @onchange="OnTemplateChanged" class="dispatch-template-select" data-testid="template-select" aria-label="Pipeline template">
                         <option value="">-- Select Template --</option>
-                        @foreach (var t in _templates.Where(t => t.Enabled))
+                        @foreach (var t in DispatchableTemplates)
                         {
                             <option value="@t.Id">@t.Name</option>
                         }

@@ -290,12 +290,12 @@ Pipeline Job Templates define which provider combination to use when polling for
 
 Templates are managed on the **Pipelines** page (route `/pipelines`; `/agent-coding` still works as an alias). The page calls them pipelines, and **Add pipeline** creates one: a single form for the repository, its issue tracker, CI, brain, stack labels and workflow switches, with new connections or existing ones (see [Adding a Repository](projects.md#adding-a-repository)). Project admins use the same form for their project. The table shows each template's resolved agent routes in one line.
 
-Editing an existing template happens on its **repository page** at `/pipelines/{templateId}`, reachable by clicking the template name or the "Edit" link in the Pipelines table. The repository page splits template configuration into two cards:
+Editing an existing template happens on its **repository page** at `/pipelines/{templateId}`, reachable by clicking the template name in the Pipelines table or "Edit pipeline" on the project's Pipelines tab. The repository page splits template configuration into two cards:
 
 - **Binding card** (project admins and global admins): brain, brain read-only, CI provider, stack labels and enabled. A project admin can switch Enabled and Triage only when the project owns the repository and the tracker connection. The repository's agent routing rows (see [Agent Routing — Repository Rows](agent-routing.md#repository-rows)) are for global admins only; others see the resolved route per task type.
 - **Behaviour card** (editable by project admins and global admins): name, workflow switches, housekeeping, steering instructions, setup steps, secrets (write-only), and commit blacklist.
 
-Changes on the repository page apply from the next poll cycle. A template keeps its id, and with it its run and consolidation history. A template keeps its issue tracker and repository: to use another one, add a new repository. **Move to…** (global admin) changes its project; the project connections it uses move with it. Templates can be added, edited, moved and removed while the loop runs.
+Changes on the repository page apply from the next poll cycle. A template keeps its id, and with it its run and consolidation history. A template keeps its issue tracker and repository: to use another one, add a new repository. **Move to…** on the project's Pipelines tab (global admin) changes its project; the project connections it uses move with it. Templates can be added, edited, moved and removed while the loop runs.
 
 | Field | Required | Description |
 |-------|----------|-------------|

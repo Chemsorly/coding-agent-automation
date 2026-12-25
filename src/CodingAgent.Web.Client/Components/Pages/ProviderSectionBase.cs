@@ -34,14 +34,17 @@ public abstract class ProviderSectionBase : ComponentBase, IAsyncDisposable
     /// <summary>The user also wants to see the connections that belong to a project.</summary>
     protected bool ShowsOwned { get; set; }
 
-    /// <summary>The global connections, and on request those of the projects.</summary>
-    protected IEnumerable<ProviderConfig> Listed => ShowsOwned ? Providers : Providers.Where(p => !IsManagedByAProject(p));
+    /// <summary>The project chosen at the top; its connections are listed with the global ones. Empty for all projects.</summary>
+    [Parameter] public string ChosenProjectId { get; set; } = "";
 
-    protected int OwnedCount => Providers.Count(IsManagedByAProject);
+    /// <summary>The global connections and those of the chosen project, and on request those of the other projects.</summary>
+    protected IEnumerable<ProviderConfig> Listed => ShowsOwned ? Providers : Providers.Where(p => !IsKeptBack(p));
+
+    protected int KeptBackCount => Providers.Count(IsKeptBack);
 
     // A connection whose project is gone has no other page, so it stays in the list.
-    private bool IsManagedByAProject(ProviderConfig connection) =>
-        connection.OwnerProjectId is { } owner && Projects?.Any(p => ConnectionUseRules.SameProject(p.Id, owner)) == true;
+    private bool IsKeptBack(ProviderConfig connection) =>
+        connection.OwnerProjectId is { } owner && !ConnectionUseRules.SameProject(owner, ChosenProjectId) && Projects?.Any(p => ConnectionUseRules.SameProject(p.Id, owner)) == true;
 
     private readonly CancellationTokenSource _cts = new();
     // The connections with a save still running, by ID; null stands for a new connection, which has none yet.

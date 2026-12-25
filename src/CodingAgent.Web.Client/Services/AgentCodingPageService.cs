@@ -50,8 +50,6 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     public IReadOnlyList<PipelineProject> Projects { get; private set; } = [];
     public List<ProviderConfig> IssueProviders { get; private set; } = [];
     public List<ProviderConfig> RepoProviders { get; private set; } = [];
-    public List<ProviderConfig> PipelineProviders { get; private set; } = [];
-    public List<ProviderConfig> BrainProviders { get; private set; } = [];
     public IReadOnlyList<QualityGateConfiguration> QualityGateConfigs { get; private set; } = [];
     public IReadOnlyList<ReviewerConfiguration> ReviewerConfigs { get; private set; } = [];
     /// <summary>Spec 053 req 3.4: per template Id, the route each task type resolves to.</summary>
@@ -102,8 +100,6 @@ public class AgentCodingPageService : DrawerStateAccessorBase
             // (a template without a project is global, so only a global reader gets it) and masks secrets.
             var page = await _uiConfig.GetPipelinesPageAsync(CancellationToken.None);
             IssueProviders = page.IssueProviders.ToList();
-            PipelineProviders = page.PipelineProviders.ToList();
-            BrainProviders = page.RepoProviders.Where(p => p.RepositoryRole == RepositoryRole.Brain).ToList();
             RepoProviders = page.RepoProviders.Where(p => p.RepositoryRole != RepositoryRole.Brain).ToList();
             MaxRetries = page.MaxRetries;
             Projects = page.Projects;
@@ -159,34 +155,6 @@ public class AgentCodingPageService : DrawerStateAccessorBase
         catch (Exception ex) { return (false, $"Failed to save: {ex.Message}"); }
         Templates[idx] = updated;
         return (true, null);
-    }
-
-    public async Task<(bool Success, string? Error, string? SuccessMessage)> RemoveTemplateAsync(PipelineJobTemplate template)
-    {
-        if (await DeniedAsync(AccessRole.Admin) is { } denied) return (false, denied, null);
-        var projectId = GetParentProject(template.Id)?.Id ?? WellKnownIds.DefaultProjectId;
-        try { await _settings.DeleteTemplateAsync(projectId, template.Id, CancellationToken.None); }
-        catch (Exception ex) { return (false, $"Failed to delete: {ex.Message}", null); }
-        Templates.RemoveAll(t => t.Id == template.Id);
-        await LoadProjectsAsync();
-        return (true, null, $"Template \"{template.Name}\" removed.");
-    }
-
-    public async Task<(bool Success, string? Error, string? SuccessMessage)> MoveTemplateToProjectAsync(
-        TemplateId templateId, string sourceProjectId, string targetProjectId)
-    {
-        if (await DeniedAsync(AccessRole.Admin) is { } denied) return (false, denied, null);
-        try
-        {
-            var sourceProject = Projects.FirstOrDefault(p => p.Id == sourceProjectId);
-            var targetProject = Projects.FirstOrDefault(p => p.Id == targetProjectId);
-            if (sourceProject == null || targetProject == null) return (true, null, null);
-            // The template's own project is the only membership record, so a move is one call.
-            await _settings.MoveTemplateAsync(sourceProjectId, targetProjectId, templateId.Value, CancellationToken.None);
-            await LoadProjectsAsync();
-            return (true, null, $"Moved \"{Templates.FirstOrDefault(t => t.Id == templateId.Value)?.Name ?? templateId.Value}\" to {targetProject.Name}.");
-        }
-        catch (Exception ex) { return (false, $"Failed to move template: {ex.Message}", null); }
     }
 
     // ── Loop Controls ──

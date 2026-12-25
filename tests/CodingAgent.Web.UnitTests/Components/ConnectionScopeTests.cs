@@ -211,6 +211,26 @@ public class ConnectionScopeTests : BunitContext
     }
 
     [Fact]
+    public void TheProjectAtTheTop_ListsItsConnectionsToo_AndSaysWhichSettingsAreForAll()
+    {
+        _stored[ProviderKind.Issue].AddRange(
+            [Connection("a", ProviderKind.Issue), Connection("b", ProviderKind.Issue, Shop), Connection("c", ProviderKind.Issue, Payments)]);
+        var state = Services.GetRequiredService<CockpitState>();
+        var page = RenderSection(SettingsNodes.ProvidersIssue);
+        page.WaitForAssertion(() => Scopes(page).Select(Chosen).Should().Equal("Global"));
+
+        state.SetProject(Shop, "Web shop");
+
+        page.WaitForAssertion(() => Scopes(page).Select(Chosen).Should().Equal("Global", "Web shop"));
+        page.Find(".connections-switch").TextContent.Trim().Should().Be("Also show connections of other projects (1)");
+        page.FindAll("[data-testid=settings-for-all]").Should().BeEmpty();
+
+        Services.GetRequiredService<NavigationManager>().NavigateTo($"settings?section={SettingsNodes.Projects}");
+
+        page.WaitForAssertion(() => page.Find("[data-testid=settings-for-all] a").GetAttribute("href").Should().Be($"projects/{Shop}?tab=settings"));
+    }
+
+    [Fact]
     public void AConnectionWhoseProjectIsGone_StaysInTheList()
     {
         // No project page shows it, so hiding it would leave it to nobody.

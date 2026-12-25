@@ -176,6 +176,73 @@ public class AgentCodingPageComponentTests : BunitContext
             .Returns(_mockRepoProvider.Object);
     }
 
+    // ── The project chosen at the top ────────────────────────────────────────
+
+    private CockpitState SeedTwoProjects()
+    {
+        _mockProjectStore.Setup(s => s.LoadProjectsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<PipelineProject>
+        {
+            new() { Id = "shop", Name = "Web shop", Enabled = true, TemplateIds = ["t-1"] },
+            new() { Id = "pay", Name = "Payments", Enabled = true, TemplateIds = ["t-2"] },
+            new() { Id = "empty", Name = "Mobile apps", Enabled = true, TemplateIds = [] },
+        });
+        _mockProjectStore.Setup(s => s.LoadAllTemplatesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<PipelineJobTemplate>
+        {
+            new() { Id = "t-1", Name = "storefront", IssueProviderId = "ip-1", RepoProviderId = "rp-1", Enabled = true },
+            new() { Id = "t-2", Name = "ledger", IssueProviderId = "ip-1", RepoProviderId = "rp-1", Enabled = true },
+        });
+        return Services.GetRequiredService<CockpitState>();
+    }
+
+    private static IEnumerable<string> Listed(IRenderedComponent<AgentCoding> page) =>
+        page.FindAll(".template-table tbody tr td:first-child a").Select(a => a.TextContent);
+
+    private static IEnumerable<string> Dispatchable(IRenderedComponent<AgentCoding> page) =>
+        page.FindAll("[data-testid=template-select] option").Skip(1).Select(o => o.TextContent);
+
+    [Fact]
+    public void AnotherProjectAtTheTop_ListsItsPipelinesOnly()
+    {
+        var state = SeedTwoProjects();
+        var page = Render<AgentCoding>();
+        Listed(page).Should().Equal("ledger", "storefront");
+
+        state.SetProject("shop", "Web shop");
+        page.WaitForAssertion(() => Listed(page).Should().Equal("storefront"));
+        Dispatchable(page).Should().Equal("storefront");
+
+        state.SetProject("empty", "Mobile apps");
+        page.WaitForAssertion(() => page.Find("[data-testid=no-pipelines-in-project]").TextContent.Should().Be("No pipelines in Mobile apps yet."));
+
+        state.SetProject("", null);
+        page.WaitForAssertion(() => Listed(page).Should().Equal("ledger", "storefront"));
+    }
+
+    [Fact]
+    public void ThePipelineChosenForDispatch_IsDroppedWithItsProject()
+    {
+        var state = SeedTwoProjects();
+        var page = Render<AgentCoding>();
+        page.Find("[data-testid=template-select]").Change("t-2");
+
+        state.SetProject("pay", "Payments");
+        page.WaitForAssertion(() => page.Find("[data-testid=template-select]").GetAttribute("value").Should().Be("t-2"));
+        state.SetProject("shop", "Web shop");
+
+        page.WaitForAssertion(() => page.Find("[data-testid=template-select]").GetAttribute("value").Should().BeNullOrEmpty());
+    }
+
+    [Fact]
+    public void AddPipeline_OpensTheFormOfTheChosenProject()
+    {
+        SeedTwoProjects().SetProject("pay", "Payments");
+        var page = Render<AgentCoding>();
+
+        page.Find(".btn-add").Click();
+
+        Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri.Should().EndWith("/projects/pay/pipelines/new");
+    }
+
     [Fact]
     public void AgentCoding_RendersPageHeader()
     {
@@ -192,8 +259,6 @@ public class AgentCodingPageComponentTests : BunitContext
 
         Assert.Contains("Pipelines by project", component.Markup);
         Assert.Contains("DotNet Repo", component.Markup);
-        Assert.Contains("GitHub Issues", component.Markup);
-        Assert.Contains("GitHub Repo", component.Markup);
     }
 
     [Fact]
@@ -416,14 +481,6 @@ public class AgentCodingPageComponentTests : BunitContext
     }
 
     [Fact]
-    public void AgentCoding_TemplateTable_ShowsRemoveButton()
-    {
-        var component = Render<AgentCoding>();
-
-        Assert.Contains("Remove", component.Markup);
-    }
-
-    [Fact]
     public void AgentCoding_TemplateTable_ShowsProviderWarning_WhenProviderMissing()
     {
         _mockStore.Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
@@ -639,20 +696,6 @@ public class AgentCodingPageComponentTests : BunitContext
         Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri.Should().EndWith($"/projects/{WellKnownIds.DefaultProjectId}/pipelines/new");
     }
 
-    /// <summary>The running loop reads the repositories in each cycle, so a change is said to apply from the next one.</summary>
-    [Fact]
-    public async Task AgentCoding_RemoveTemplate_WhileLoopRuns_ShowsNextCycleMessage()
-    {
-        _loop.Status = FakeUiLoopClient.Running;
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(() => component.Find("button.btn-delete").Click());
-        component.Find(".agent-detail-confirm p").TextContent.Should().EndWith("Agents stop working on it. Its runs and its connections stay.");
-        await component.InvokeAsync(() => component.Find(".agent-detail-confirm .btn-delete").Click());
-
-        component.Markup.Should().Contain("The running loop applies it from its next cycle.");
-    }
-
     [Fact]
     public async Task AgentCoding_ToggleTemplateEnabled_CallsService()
     {
@@ -729,23 +772,6 @@ public class AgentCodingPageComponentTests : BunitContext
         _mockSettings.Verify(c => c.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [Fact]
-    public async Task AgentCoding_RemoveTemplate_Success_RemovesFromList()
-    {
-        _mockSettings.Setup(c => c.DeleteTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var template = pageService.Templates.First();
-            var (success, error, message) = await pageService.RemoveTemplateAsync(template);
-            Assert.True(success, error);
-        });
-    }
-
     // ── Start/Stop Loop ──────────────────────────────────────────────────────
 
     [Fact]
@@ -804,31 +830,6 @@ public class AgentCodingPageComponentTests : BunitContext
 
     // ── Template Not Found (ConfirmRemoveTemplate) ───────────────────────────
 
-    [Fact]
-    public async Task AgentCoding_ConfirmRemoveTemplate_ShowsDeleteConfirm()
-    {
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        // Simulate what ConfirmRemoveTemplate does via component invocation
-        await component.InvokeAsync(() =>
-        {
-            var agentCoding = component.Instance;
-            var method = typeof(AgentCoding).GetMethod(
-                "ConfirmRemoveTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            if (method is not null)
-            {
-                var template = pageService.Templates.FirstOrDefault();
-                if (template is not null)
-                    method.Invoke(agentCoding, [template]);
-            }
-        });
-
-        // After confirming, delete confirm should show in markup
-        Assert.Contains("Remove", component.Markup);
-    }
-
     // ── HandleGlobalEscape ────────────────────────────────────────────────────
 
     [Fact]
@@ -852,36 +853,6 @@ public class AgentCodingPageComponentTests : BunitContext
     }
 
     // ── CancelDelete ──────────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task AgentCoding_CancelDelete_HidesDeleteConfirm()
-    {
-        var component = Render<AgentCoding>();
-
-        // Show confirm dialog first via reflection
-        await component.InvokeAsync(() =>
-        {
-            var agentCoding = component.Instance;
-            var method = typeof(AgentCoding).GetMethod(
-                "ConfirmRemoveTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var pageService = Services.GetRequiredService<AgentCodingPageService>();
-            var template = pageService.Templates.FirstOrDefault();
-            if (method is not null && template is not null)
-                method.Invoke(agentCoding, [template]);
-        });
-
-        // Now cancel via reflection
-        await component.InvokeAsync(() =>
-        {
-            var method = typeof(AgentCoding).GetMethod(
-                "CancelDelete",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            method?.Invoke(component.Instance, null);
-        });
-
-        Assert.NotNull(component.Markup);
-    }
 
     [Fact]
     public void AgentCoding_ErrorMessage_HasDismissButton()
@@ -1079,45 +1050,6 @@ public class AgentCodingPageComponentTests : BunitContext
             It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
-    [Fact]
-    public async Task AgentCoding_RemoveTemplate_WhenConfirmed_CallsDelete()
-    {
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        await component.InvokeAsync(async () =>
-        {
-            // Set _deletingTemplate
-            var field = typeof(AgentCoding).GetField("_deletingTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            field!.SetValue(component.Instance, pageService.Templates.First());
-
-            var method = typeof(AgentCoding).GetMethod("RemoveTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        _mockSettings.Verify(c => c.DeleteTemplateAsync(
-            It.IsAny<ProjectId>(), It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task AgentCoding_RemoveTemplate_WhenNullTemplate_DoesNothing()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            // Leave _deletingTemplate null
-            var method = typeof(AgentCoding).GetMethod("RemoveTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        _mockSettings.Verify(s => s.DeleteTemplateAsync(
-            It.IsAny<ProjectId>(), It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
     // ── DismissAgentSummary / DismissError ───────────────────────────────────
 
     [Fact]
@@ -1181,47 +1113,6 @@ public class AgentCodingPageComponentTests : BunitContext
     }
 
     // ── MoveTemplateToProject ────────────────────────────────────────────────
-
-    [Fact]
-    public async Task AgentCoding_MoveTemplateToProject_CallsPageService()
-    {
-        _mockSettings.Setup(c => c.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("MoveTemplateToProject",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var templateId = (TemplateId)"t-1";
-            await (Task)method!.Invoke(component.Instance, [(templateId, WellKnownIds.DefaultProjectId, WellKnownIds.DefaultProjectId)])!;
-        });
-
-        // Moving to same project is a no-op — just verify no exception
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task MoveTemplateToProject_WhenServiceFails_SetsError()
-    {
-        _mockSettings.Setup(c => c.MoveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<ProjectId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("move failed"));
-
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("MoveTemplateToProject",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance,
-                [((TemplateId)"t-1", WellKnownIds.DefaultProjectId, "other-project")])!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
 
     // ── Dispose ──────────────────────────────────────────────────────────────
 
@@ -1769,29 +1660,6 @@ public class AgentCodingPageComponentTests : BunitContext
     }
 
     // ── RemoveTemplate — failure path ─────────────────────────────────────────
-
-    [Fact]
-    public async Task RemoveTemplate_WhenServiceFails_SetsError()
-    {
-        _mockSettings.Setup(c => c.DeleteTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("delete failed"));
-
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var field = typeof(AgentCoding).GetField("_deletingTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            field!.SetValue(component.Instance, pageService.Templates.First());
-
-            var method = typeof(AgentCoding).GetMethod("RemoveTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
 
     [Fact]
     public void ManualDispatch_BrowseIssuesHasBtnSave_BrowseEpicsAndPrsHaveBtnEdit()

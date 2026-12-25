@@ -144,23 +144,6 @@ public sealed class TemplateTableSectionHelper
         await ProjectGroup(projectName).Locator($"tr:has-text('{templateName}')").CountAsync() > 0;
 
     /// <summary>
-    /// Clicks "Move to…" for <paramref name="templateName"/>, selects
-    /// <paramref name="targetProjectName"/> from the popup, and waits until the menu is hidden.
-    ///
-    /// <para>
-    /// The menu closes (and this method returns) before the server-side move is persisted.
-    /// Callers that assert on the new group membership must poll with
-    /// <see cref="IsTemplateInGroupAsync"/> after this call.
-    /// </para>
-    /// </summary>
-    public async Task MoveTemplateAsync(string templateName, string targetProjectName)
-    {
-        await _page.ClickAsync($"tr:has-text('{templateName}') button:has-text('Move to\u2026')");
-        await _page.ClickAsync($".move-to-option:has-text('{targetProjectName}')");
-        await _page.WaitForSelectorAsync(".move-to-menu", new() { State = WaitForSelectorState.Hidden, Timeout = 10_000 });
-    }
-
-    /// <summary>
     /// Returns a locator for the epic-decomposition indicator span inside the project group
     /// header for <paramref name="projectName"/>.
     /// </summary>

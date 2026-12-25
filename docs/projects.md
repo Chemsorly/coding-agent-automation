@@ -175,13 +175,13 @@ Saving or moving an enabled template that breaks a rule is refused with the reas
 
 A project's epic tracker may also be the tracker of one of its own templates. Two projects cannot have the same epic tracker, also not through two connections, and a project admin cannot use a tracker that another project already uses.
 
-A saved template keeps its repository and issue tracker. **Edit** on the Pipelines page — or clicking the template name or the "Edit" link — navigates to the template's **repository page** (`/pipelines/{templateId}`), which holds everything about one repository split into two cards: the **Binding card** (what the repository uses: connections, brain, labels, enabled) and the **Behaviour card** (how the pipeline works: name, workflow switches, steering, setup steps, secrets, blacklist). Changes made on the repository page take effect from the next poll cycle. The template keeps its id and therefore its run and consolidation history. To bind another repository or tracker, add a new repository.
+A saved template keeps its repository and issue tracker. Clicking the template name on the Pipelines page, or "Edit pipeline" on the project's Pipelines tab, opens the template's **repository page** (`/pipelines/{templateId}`), which holds everything about one repository split into two cards: the **Binding card** (what the repository uses: connections, brain, labels, enabled) and the **Behaviour card** (how the pipeline works: name, workflow switches, steering, setup steps, secrets, blacklist). Changes made on the repository page take effect from the next poll cycle. The template keeps its id and therefore its run and consolidation history. To bind another repository or tracker, add a new repository.
 
 Templates saved before these rules were enforced keep working. The **Pipelines** page lists any conflicts above the template table, and an enabled template that is part of one cannot be saved until the conflict is fixed, for example by disabling, moving or removing the other template.
 
 ### Moving Templates Between Projects
 
-Templates can be moved between projects with the "Move to…" action, available in two places: each template row on the **Pipelines** page, and the project's **Repositories** tab. Only the global admin can move one. When a template moves:
+Templates can be moved between projects with the "Move to…" action, on the project's **Pipelines** tab. Only the global admin can move one. When a template moves:
 
 - Its project changes, so it leaves the source project's list and appears in the destination project's list
 - The project connections it uses move with it; global connections stay global
@@ -339,6 +339,10 @@ Projects are managed in two places depending on your role:
 - **Global admins** manage projects in the **Settings** page under the "Projects" group. The Settings page shows the project list, lets you create and delete projects, and allows project nodes in the navigation tree which link to the project's own page.
 - **Project admins** set up and manage their project on its own page at `/projects/{id}`: repositories, connections, overrides, secrets and more. This page is also reachable from the "Project settings" link in the sidebar navigation (shown when a project is selected and the user is `admin` on it) and from the project nodes in the Settings tree.
 
+### Project Switcher
+
+The switcher at the top chooses one project or "All projects". The lists of Overview, Work, Runs, Triage, Attention, Insights, Knowledge and Pipelines then show that project only. On a project page, choosing another project opens the same tab of that project; opening the page of another project moves the switcher along, unless it is on "All projects". In Settings, the connection lists add the connections of the chosen project to the global ones; the other sections apply to every project and link to the settings of the chosen one. Fleet and Consolidation always span all projects.
+
 ### Project Page
 
 The project page at `/projects/{id}` requires `admin` on the project. It has seven tabs; a link can open one with `?tab=`, for example `/projects/{id}?tab=pipelines`. Access to each tab's controls depends on the role:
@@ -361,7 +365,7 @@ The API checks every save, so a request sent around the page changes no more tha
 
 An epic tracker that the global admin set stays until it is changed. A project admin who changes it cannot select it again; the page says so first.
 
-The **Pipelines** page groups templates by project with project name headers. Everyone who administers the selected project has an **Add pipeline** button there. Each template row has a "Move to…" action for the global admin. The template name and the "Edit" link in each row navigate to the template's **repository page** (`/pipelines/{templateId}`). Projects with `EpicIssueProviderId` set show a puzzle icon (tooltip "Cross-repo epic decomposition configured").
+The **Pipelines** page groups templates by project with project name headers. Everyone who administers the selected project has an **Add pipeline** button there. The page is for running pipelines: switches, loop status and manual dispatch. "Set up connections" in a project's header opens the project's Pipelines tab, where a pipeline is moved or removed and its connections are managed. The template name in each row opens the template's **repository page** (`/pipelines/{templateId}`). Projects with `EpicIssueProviderId` set show a puzzle icon (tooltip "Cross-repo epic decomposition configured").
 
 ### Adding a Repository
 
@@ -379,7 +383,7 @@ A repository that a project admin adds is worked on at once, with the global age
 
 ### Repository Page
 
-Each pipeline job template has its own repository page at `/pipelines/{templateId}`, reachable by clicking the template name or the "Edit" link on the Pipelines page. The page is split into two cards:
+Each pipeline job template has its own repository page at `/pipelines/{templateId}`, reachable by clicking the template name on the Pipelines page or "Edit pipeline" on the project's Pipelines tab. The page is split into two cards:
 
 **Binding card** — what the repository uses. Editable by `admin` on the template's project (or a global admin), except where noted; others see the values read-only. Contains:
 - Repository and issue tracker (display-only once saved). "Connection ›" leads to where the connection is edited: the project that owns it, or Settings

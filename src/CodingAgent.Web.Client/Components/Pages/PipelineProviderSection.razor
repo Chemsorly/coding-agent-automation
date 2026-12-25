@@ -6,7 +6,7 @@
 <section class="settings-section">
     <h2>CI</h2>
     <p class="section-description">External CI/CD integrations used to validate PRs. The pipeline polls for check status before merging.</p>
-    <OwnedConnectionsSwitch Count="OwnedCount" @bind-Shown="ShowsOwned" />
+    <OwnedConnectionsSwitch Count="KeptBackCount" OfOthers="ChosenProjectId.Length > 0" @bind-Shown="ShowsOwned" />
     <div class="provider-list">
         @foreach (var p in Listed)
         {

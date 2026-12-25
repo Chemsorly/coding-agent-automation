@@ -40,7 +40,7 @@ public sealed class ProjectTemplateRemoveTests : E2ETestBase
 
         await page.ClickRemovePipelineAsync(RepositoryName);
         await Assertions.Expect(page.RemoveConfirm).ToContainTextAsync(
-            $"Remove \"{RepositoryName}\"? Agents stop working on it. Its runs and its connections stay.");
+            $"Remove \"{RepositoryName}\"? Agents stop working on it from the next poll cycle. Its runs and its connections stay.");
         await page.RemoveConfirm.Locator("button.btn-delete").ClickAsync();
 
         await Assertions.Expect(page.Status).ToContainTextAsync($"Removed \"{RepositoryName}\".");

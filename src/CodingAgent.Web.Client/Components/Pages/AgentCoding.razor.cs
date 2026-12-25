@@ -20,6 +20,7 @@ public partial class AgentCoding : IDisposable
     [Inject] private AgentCodingPageService PageService { get; set; } = default!;
     [Inject] private IJSRuntime JS { get; set; } = default!;
     [Inject] private NavigationManager Navigation { get; set; } = default!;
+    [Inject] private CockpitState State { get; set; } = default!;
     [Inject] private CurrentAccess Access { get; set; } = default!;
     [CascadingParameter] private CockpitLayout? Layout { get; set; }
 
@@ -43,8 +44,6 @@ public partial class AgentCoding : IDisposable
 
     // Template Table UI State
     private TemplateTableSection? _templateTable;
-    private bool _showDeleteConfirm;
-    private PipelineJobTemplate? _deletingTemplate;
     private HashSet<string> _recentlyToggled = new();
     private UndoSnackbar _undoSnackbar = default!;
 
@@ -75,8 +74,6 @@ public partial class AgentCoding : IDisposable
     private IReadOnlyList<PipelineProject> _projects => PageService.Projects;
     private List<ProviderConfig> _issueProviders => PageService.IssueProviders;
     private List<ProviderConfig> _repoProviders => PageService.RepoProviders;
-    private List<ProviderConfig> _brainProviders => PageService.BrainProviders;
-    private List<ProviderConfig> _pipelineProviders => PageService.PipelineProviders;
     private IReadOnlyList<QualityGateConfiguration> _qualityGateConfigs => PageService.QualityGateConfigs;
     private IReadOnlyList<ReviewerConfiguration> _reviewerConfigs => PageService.ReviewerConfigs;
     private IReadOnlyDictionary<string, IReadOnlyList<UiResolvedRoute>> _routes => PageService.Routes;
@@ -117,8 +114,20 @@ public partial class AgentCoding : IDisposable
             await PersistLastTemplateAsync(_manualDispatchTemplateId);
     }
 
+    /// <summary>The enabled pipelines of the project chosen at the top, or of all projects.</summary>
+    private IEnumerable<PipelineJobTemplate> DispatchableTemplates => _templates.Where(t => t.Enabled
+        && (State.SelectedProjectId.Length == 0 || _projects.Any(p => p.Id == State.SelectedProjectId && p.TemplateIds.Contains(t.Id))));
+
+    private void ShowTheChosenProject()
+    {
+        if (!DispatchableTemplates.Any(t => t.Id == _manualDispatchTemplateId))
+            _manualDispatchTemplateId = "";
+        _ = InvokeAsync(StateHasChanged);
+    }
+
     protected override async Task OnInitializedAsync()
     {
+        State.OnProjectChanged += ShowTheChosenProject;
         if (Layout is not null)
             Layout.OnEscapePressed += HandleGlobalEscape;
 
@@ -140,7 +149,7 @@ public partial class AgentCoding : IDisposable
         // Avoids a required manual pick when exactly one enabled template is configured.
         if (string.IsNullOrEmpty(_manualDispatchTemplateId))
         {
-            var enabled = _templates.Where(t => t.Enabled).ToList();
+            var enabled = DispatchableTemplates.ToList();
             if (enabled.Count == 1)
             {
                 _manualDispatchTemplateId = enabled[0].Id;
@@ -173,7 +182,7 @@ public partial class AgentCoding : IDisposable
         try
         {
             var stored = await JS.InvokeAsync<string?>("localStorageGet", TemplateStorageKey);
-            if (!string.IsNullOrEmpty(stored) && _templates.Any(t => t.Id == stored && t.Enabled))
+            if (!string.IsNullOrEmpty(stored) && DispatchableTemplates.Any(t => t.Id == stored))
                 _manualDispatchTemplateId = stored;
         }
         catch (JSDisconnectedException) { /* page torn down, skip */ }
@@ -207,9 +216,6 @@ public partial class AgentCoding : IDisposable
     // ── Template Table Callbacks ──
 
     private void OpenAddPipeline(string projectId) => Navigation.NavigateTo($"projects/{projectId}/pipelines/new");
-
-    private void CancelDelete() => _showDeleteConfirm = false;
-    private void ConfirmRemoveTemplate(PipelineJobTemplate template) { _deletingTemplate = template; _showDeleteConfirm = true; }
 
     private async Task ToggleTemplateEnabled((PipelineJobTemplate template, bool enabled) args)
     {
@@ -322,27 +328,6 @@ public partial class AgentCoding : IDisposable
             await InvokeAsync(StateHasChanged);
         });
     }
-
-    private async Task RemoveTemplate()
-    {
-        if (_deletingTemplate == null) return;
-        var (success, error, successMessage) = await PageService.RemoveTemplateAsync(_deletingTemplate);
-        if (!success) { _errorMessage = error; return; }
-        _showDeleteConfirm = false;
-        _successMessage = WithLoopNote(successMessage);
-        _deletingTemplate = null;
-        _ = ClearSuccessAfterDelay();
-    }
-
-    private async Task MoveTemplateToProject((TemplateId TemplateId, string SourceProjectId, string TargetProjectId) args)
-    {
-        var (success, error, successMessage) = await PageService.MoveTemplateToProjectAsync(args.TemplateId, args.SourceProjectId, args.TargetProjectId);
-        if (!success) { _errorMessage = error; return; }
-        if (successMessage != null) { _successMessage = WithLoopNote(successMessage); _ = ClearSuccessAfterDelay(); }
-    }
-
-    private string? WithLoopNote(string? message) =>
-        message is not null && _loop.IsLoopActive ? $"{message} The running loop applies it from its next cycle." : message;
 
     // ── Loop Controls ──
 
@@ -678,6 +663,7 @@ public partial class AgentCoding : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        State.OnProjectChanged -= ShowTheChosenProject;
         if (disposing && Layout is not null)
             Layout.OnEscapePressed -= HandleGlobalEscape;
     }

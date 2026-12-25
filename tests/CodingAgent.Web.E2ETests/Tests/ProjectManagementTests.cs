@@ -157,7 +157,7 @@ public sealed class ProjectManagementTests : E2ETestBase
     // ── Test 3 ────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task MoveTemplate_FromPipelinesPage_RegroupsUnderTargetProject()
+    public async Task MoveTemplate_RegroupsThePipelinesPage()
     {
         // Seed the target project
         await Fixture.ConfigStore.SaveProjectAsync(new PipelineProject
@@ -178,9 +178,13 @@ public sealed class ProjectManagementTests : E2ETestBase
         await WaitUntilAsync(async () => await helper.IsTemplateInGroupAsync("E2E Move Template", "Default"));
 
         // Move it to the target project
-        await helper.MoveTemplateAsync("E2E Move Template", "E2E Move Target");
+        var detail = new ProjectDetailPage(Page, BaseUrl);
+        await detail.NavigateAsync(WellKnownIds.DefaultProjectId);
+        await detail.SelectTabAsync("Pipelines");
+        await detail.MoveTemplateAsync("E2E Move Template", MoveTargetProjectId);
+        await Assertions.Expect(detail.Status).ToContainTextAsync("Moved \"E2E Move Template\" to E2E Move Target.");
+        await helper.NavigateAsync();
 
-        // Poll until the template appears in the target group (menu close ≠ move persisted)
         await WaitUntilAsync(
             async () => await helper.IsTemplateInGroupAsync("E2E Move Template", "E2E Move Target"),
             timeout: TimeSpan.FromSeconds(10),

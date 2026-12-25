@@ -118,7 +118,7 @@ public sealed class ProjectPipelinesTabTests : BunitContext
         var cut = Show(ProjectAdmin);
 
         cut.Find("[data-testid=remove-pipeline]").Click();
-        cut.Find("[data-testid=remove-pipeline-confirm] p").TextContent.Should().Be("Remove \"Api\"? Agents stop working on it. Its runs and its connections stay.");
+        cut.Find("[data-testid=remove-pipeline-confirm] p").TextContent.Should().Be("Remove \"Api\"? Agents stop working on it from the next poll cycle. Its runs and its connections stay.");
         cut.Find("[data-testid=remove-pipeline-confirm] .btn-cancel").Click();
         cut.FindAll("[data-testid=remove-pipeline-confirm]").Should().BeEmpty();
         _connections.Verify(c => c.RemoveRepositoryAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);

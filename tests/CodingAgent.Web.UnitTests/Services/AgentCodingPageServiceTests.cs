@@ -175,81 +175,6 @@ public class AgentCodingPageServiceTests
         Assert.Equal("Failed to save: disk full", error);
     }
 
-    [Fact]
-    public async Task RemoveTemplateAsync_RemovesAndReloadsProjects()
-    {
-        var template = MakeTemplate("t-1", "Removable");
-        _service.Templates.Add(template);
-        _mockSettings.Setup(s => s.DeleteTemplateAsync(It.IsAny<ProjectId>(), new TemplateId("t-1"), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        _mockConfigClient.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Array.Empty<PipelineProject>());
-
-        var (success, error, msg) = await _service.RemoveTemplateAsync(template);
-
-        Assert.True(success);
-        Assert.Empty(_service.Templates);
-        Assert.Contains("Removable", msg);
-    }
-
-    [Fact]
-    public async Task MoveTemplateToProjectAsync_MovesTemplateAndReloadsProjects()
-    {
-        var sourceProject = new PipelineProject { Id = "proj-src", Name = "Source", TemplateIds = new List<string> { "t-1", "t-2" } };
-        var targetProject = new PipelineProject { Id = "proj-tgt", Name = "Target", TemplateIds = new List<string>() };
-
-        SetupMinimalInitialize(
-            projects: new List<PipelineProject> { sourceProject, targetProject },
-            templates: new List<PipelineJobTemplate> { MakeTemplate("t-1", "My Template"), MakeTemplate("t-2", "Other") });
-        await _service.InitializeAsync();
-
-        _mockSettings.Setup(s => s.MoveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<ProjectId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        _mockConfigClient.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<PipelineProject> { sourceProject, targetProject });
-
-        var (success, error, msg) = await _service.MoveTemplateToProjectAsync("t-1", "proj-src", "proj-tgt");
-
-        Assert.True(success);
-        Assert.Null(error);
-        Assert.Contains("My Template", msg);
-        Assert.Contains("Target", msg);
-
-        // The template's own project is the only membership record: one move, no project saves (#3143).
-        _mockSettings.Verify(s => s.MoveTemplateAsync(
-            It.Is<ProjectId>(p => p.Value == "proj-src"), It.Is<ProjectId>(p => p.Value == "proj-tgt"), "t-1", It.IsAny<CancellationToken>()),
-            Times.Once);
-    }
-
-    [Fact]
-    public async Task MoveTemplateToProjectAsync_RefusedByTheApi_ReturnsTheReason()
-    {
-        var sourceProject = new PipelineProject { Id = "proj-src", Name = "Source", TemplateIds = new List<string> { "t-1" } };
-        var targetProject = new PipelineProject { Id = "proj-tgt", Name = "Target", TemplateIds = new List<string>() };
-        SetupMinimalInitialize(
-            projects: new List<PipelineProject> { sourceProject, targetProject },
-            templates: new List<PipelineJobTemplate> { MakeTemplate("t-1", "My Template") });
-        await _service.InitializeAsync();
-        _mockSettings.Setup(s => s.MoveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<ProjectId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("The project already has an enabled template named \"My Template\"."));
-
-        var (success, error, _) = await _service.MoveTemplateToProjectAsync("t-1", "proj-src", "proj-tgt");
-
-        Assert.False(success);
-        Assert.Contains("already has an enabled template", error);
-    }
-
-    [Fact]
-    public async Task MoveTemplateToProjectAsync_ReturnsSuccess_WhenSourceOrTargetProjectNotFound()
-    {
-        var (success, error, msg) = await _service.MoveTemplateToProjectAsync("t-1", "proj-src", "proj-tgt");
-
-        Assert.True(success);
-        Assert.Null(error);
-        Assert.Null(msg);
-        _mockSettings.Verify(s => s.MoveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<ProjectId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
     // ── Loop Controls ──
     // Spec 051 D11: each command only records the request through /api/ui/loop.
 
@@ -607,14 +532,9 @@ public class AgentCodingPageServiceTests
         var template = service.Templates[0];
 
         var toggle = await service.ToggleTemplateEnabledAsync(template, false);
-        var remove = await service.RemoveTemplateAsync(template);
-        var move = await service.MoveTemplateToProjectAsync("t-p", AccessProjectP, AccessProjectQ);
 
         toggle.Should().Be((false, AccessDeniedException.UserMessage));
-        remove.Error.Should().Be(AccessDeniedException.UserMessage);
-        move.Error.Should().Be(AccessDeniedException.UserMessage);
         _mockSettings.Verify(c => c.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.Never);
-        _mockSettings.Verify(c => c.DeleteTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]

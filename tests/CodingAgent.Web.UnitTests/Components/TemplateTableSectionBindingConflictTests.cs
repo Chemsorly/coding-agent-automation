@@ -41,8 +41,6 @@ public class TemplateTableSectionBindingConflictTests : BunitContext
             })
             .Add(s => s.IssueProviders, [])
             .Add(s => s.RepoProviders, repoProviders)
-            .Add(s => s.BrainProviders, [])
-            .Add(s => s.PipelineProviders, [])
             .Add(s => s.IsLoopActive, false)
             .Add(s => s.RecentlyToggled, new HashSet<string>())
             .Add(s => s.TemplateStatuses, new Dictionary<string, ConfigStatusSnapshot>())

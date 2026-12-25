@@ -45,7 +45,7 @@
                 @if (_removing == id)
                 {
                     <div class="agent-detail-confirm" data-testid="remove-pipeline-confirm">
-                        <p>Remove "@NameOf(id)"? Agents stop working on it. Its runs and its connections stay.</p>
+                        <p>Remove "@NameOf(id)"? Agents stop working on it from the next poll cycle. Its runs and its connections stay.</p>
                         <div class="confirm-buttons">
                             <button type="button" class="btn-delete" @onclick="RemoveAsync">Remove</button>
                             <button type="button" class="btn-cancel" @onclick="() => _removing = null">Cancel</button>

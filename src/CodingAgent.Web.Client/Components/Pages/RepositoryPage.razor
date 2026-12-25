@@ -8,6 +8,8 @@
 @using CodingAgent.Web.Components.Connections
 @inject RepositoryPageService PageService
 @inject CurrentAccess Access
+@inject CockpitState State
+@inject NavigationManager Nav
 
 <PageTitle>@(_template?.Name ?? "Repository") - Coding Agent</PageTitle>
 
@@ -154,27 +156,24 @@ else
                     @if (Access.CanAdminister(project?.Id))
                     {
                         <div class="form-group">
-                            <label>Brain (optional)</label>
+                            <label>Brain (optional) <BrainSharingIcon ProjectsInUse="PageService.ProjectsInUse" /></label>
                             <div class="settings-readonly-row">
                                 <select @bind="_bindingForm.BrainProviderId" data-testid="binding-brain">
                                     <option value="">— None —</option>
                                     @ConnectionOptions.Render(PageService.BrainOptions, "brains", PageService.ProjectsInUse)
                                 </select>
                                 @ConnectionLink(PageService.BrainProviders, _bindingForm.BrainProviderId, SettingsNodes.ProvidersRepository)
+                                @if (!string.IsNullOrEmpty(_bindingForm.BrainProviderId))
+                                {
+                                    <label class="form-checkbox-inline">
+                                        <input type="checkbox" @bind="_bindingForm.BrainReadOnly" />
+                                        Brain read-only
+                                        <span class="form-hint-icon" aria-hidden="true" title="When enabled, runs get the brain skills but write no inbox file.">?</span>
+                                    </label>
+                                }
                             </div>
                         </div>
-                        <BrainHint Selected="PageService.BrainOptions.FirstOrDefault(b => b.Id == _bindingForm.BrainProviderId)"
-                            ProjectsInUse="PageService.ProjectsInUse" OwnBrainLink="@PageService.OwnBrainLink" />
-                        @if (!string.IsNullOrEmpty(_bindingForm.BrainProviderId))
-                        {
-                            <div class="form-group form-checkbox">
-                                <label>
-                                    <input type="checkbox" @bind="_bindingForm.BrainReadOnly" />
-                                    Brain read-only
-                                    <span class="form-hint-icon" aria-hidden="true" title="When enabled, runs get the brain skills but write no inbox file.">?</span>
-                                </label>
-                            </div>
-                        }
+                        <BrainHint ProjectsInUse="PageService.ProjectsInUse" OwnBrainLink="@PageService.OwnBrainLink" />
                         <div class="form-group">
                             <label>CI (optional)</label>
                             <div class="settings-readonly-row">
@@ -609,6 +608,7 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        State.OnProjectChanged += LeaveForTheChosenProject;
         _loadError = await PageService.InitializeAsync(TemplateId);
         _isLoading = false;
 
@@ -991,5 +991,13 @@ else
         return UiFormatters.Truncate(providerId, 12);
     }
 
-    public void Dispose() { /* Drawers are scoped and disposed by DI */ }
+    // Another project was chosen at the top: this pipeline is not one of its own, so the list of that project opens.
+    private void LeaveForTheChosenProject()
+    {
+        if (State.SelectedProjectId.Length > 0 && PageService.Project is { } own && own.Id != State.SelectedProjectId)
+            Nav.NavigateTo("pipelines");
+    }
+
+    // Drawers are scoped and disposed by DI.
+    public void Dispose() => State.OnProjectChanged -= LeaveForTheChosenProject;
 }
