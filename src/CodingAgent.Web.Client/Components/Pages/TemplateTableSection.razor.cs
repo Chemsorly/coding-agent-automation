@@ -15,17 +15,14 @@ public partial class TemplateTableSection
 
     /// <summary>
     /// Spec 049: whether the signed-in user may change template configuration (global admin). When
-    /// false the toggles, edit/remove/move and add controls are not rendered. The page service
+    /// false the toggles are not rendered. The page service
     /// enforces the same rule on the server.
     /// </summary>
     [Parameter] public bool CanEdit { get; set; } = true;
-    // TODO: IssueProviders, RepoProviders, BrainProviders, and PipelineProviders should be IReadOnlyList<ProviderConfig>
+    // TODO: IssueProviders and RepoProviders should be IReadOnlyList<ProviderConfig>
     // to prevent child components from accidentally mutating parent state (same rationale as Templates/RecentlyToggled).
-    // Update GetProviderDisplayName and GetLabelPreview signatures at the same time to avoid a compile error.
     [Parameter, EditorRequired] public List<ProviderConfig> IssueProviders { get; set; } = [];
     [Parameter, EditorRequired] public List<ProviderConfig> RepoProviders { get; set; } = [];
-    [Parameter, EditorRequired] public List<ProviderConfig> BrainProviders { get; set; } = [];
-    [Parameter, EditorRequired] public List<ProviderConfig> PipelineProviders { get; set; } = [];
     [Parameter, EditorRequired] public bool IsLoopActive { get; set; }
     [Parameter, EditorRequired] public IReadOnlySet<string> RecentlyToggled { get; set; } = new HashSet<string>();
     [Parameter, EditorRequired] public IReadOnlyDictionary<string, ConfigStatusSnapshot> TemplateStatuses { get; set; } = new Dictionary<string, ConfigStatusSnapshot>();
@@ -34,12 +31,6 @@ public partial class TemplateTableSection
     /// <summary>Spec 053 req 3.4: per template Id, the route each task type resolves to.</summary>
     [Parameter, EditorRequired] public IReadOnlyDictionary<string, IReadOnlyList<UiResolvedRoute>> Routes { get; set; } = new Dictionary<string, IReadOnlyList<UiResolvedRoute>>();
 
-    [Parameter] public bool ShowAddForm { get; set; }
-    [Parameter] public TemplateFormModel AddForm { get; set; } = new();
-    [Parameter] public string? FormError { get; set; }
-    [Parameter] public bool ShowDeleteConfirm { get; set; }
-    [Parameter] public PipelineJobTemplate? DeletingTemplate { get; set; }
-
     [Parameter] public EventCallback<(PipelineJobTemplate, bool)> OnToggleEnabled { get; set; }
     [Parameter] public EventCallback<(PipelineJobTemplate, bool)> OnToggleImplementation { get; set; }
     [Parameter] public EventCallback<(PipelineJobTemplate, bool)> OnToggleReview { get; set; }
@@ -47,23 +38,35 @@ public partial class TemplateTableSection
     [Parameter] public EventCallback<(PipelineJobTemplate, bool)> OnToggleTriage { get; set; }
     [Parameter] public EventCallback<(PipelineJobTemplate, bool)> OnToggleHousekeeping { get; set; }
     [Parameter] public EventCallback<(PipelineJobTemplate, bool)> OnToggleBranchCleanup { get; set; }
-    [Parameter] public EventCallback<PipelineJobTemplate> OnConfirmRemove { get; set; }
-    [Parameter] public EventCallback<(TemplateId TemplateId, string SourceProjectId, string TargetProjectId)> OnMoveTemplate { get; set; }
-    [Parameter] public EventCallback OnShowAddForm { get; set; }
-    [Parameter] public EventCallback OnAddTemplate { get; set; }
-    [Parameter] public EventCallback OnCancelAdd { get; set; }
-    [Parameter] public EventCallback OnRemoveTemplate { get; set; }
-    [Parameter] public EventCallback OnCancelDelete { get; set; }
+    /// <summary>The projects the user administers and so may add a pipeline to.</summary>
+    [Parameter] public IReadOnlyList<PipelineProject> AddTargets { get; set; } = [];
 
-    private string? _moveMenuTemplateId;
+    /// <summary>Opens the "Add pipeline" form of the project with this ID.</summary>
+    [Parameter] public EventCallback<string> OnAddPipeline { get; set; }
+
+    /// <summary>The project chosen at the top, whose pipelines alone are listed; empty lists all.</summary>
+    [Parameter] public string ChosenProjectId { get; set; } = "";
+
+    private PipelineProject? ChosenProject => Projects.FirstOrDefault(p => p.Id == ChosenProjectId);
+
     private string? _expandedPreviewTemplateId;
     private string? _expandedFeaturesTemplateId;
+    private bool _choosesProject;
+    private string _addTargetId = "";
 
-    // Number of columns: 9 with the Actions column (admins), 8 without it.
-    private int _columnCount => CanEdit ? 9 : 8;
-
-    private void ToggleMoveMenu(string? templateId) =>
-        _moveMenuTemplateId = _moveMenuTemplateId == templateId ? null : templateId;
+    /// <summary>Opens the form, after the choice of the project when there are several. The onboarding list calls it too.</summary>
+    public async Task AddPipelineAsync()
+    {
+        if (AddTargets.Count == 0) return;
+        var chosen = AddTargets.FirstOrDefault(p => p.Id == ChosenProjectId);
+        _addTargetId = (chosen ?? AddTargets[0]).Id;
+        if (AddTargets.Count == 1 || chosen is not null)
+        {
+            await OnAddPipeline.InvokeAsync(_addTargetId);
+            return;
+        }
+        _choosesProject = true;
+    }
 
     private void ToggleLabelPreview(string templateId) =>
         _expandedPreviewTemplateId = _expandedPreviewTemplateId == templateId ? null : templateId;
@@ -73,12 +76,6 @@ public partial class TemplateTableSection
 
     private void ToggleFeatureExpand(string templateId) =>
         _expandedFeaturesTemplateId = _expandedFeaturesTemplateId == templateId ? null : templateId;
-
-    private async Task MoveTemplate(TemplateId templateId, string sourceProjectId, string targetProjectId)
-    {
-        _moveMenuTemplateId = null;
-        await OnMoveTemplate.InvokeAsync((templateId, sourceProjectId, targetProjectId));
-    }
 
     private ConfigStatusSnapshot? GetTemplateStatus(TemplateId templateId)
     {
@@ -90,19 +87,12 @@ public partial class TemplateTableSection
         !IssueProviders.Any(p => p.Id == template.IssueProviderId)
         || !RepoProviders.Any(p => p.Id == template.RepoProviderId);
 
-    // TODO: Update parameter type to IReadOnlyList<ProviderConfig> when the [Parameter] properties above are converted.
-    private static string GetProviderDisplayName(string providerId, List<ProviderConfig> providers)
-    {
-        var provider = providers.FirstOrDefault(p => p.Id == providerId);
-        return provider?.DisplayName ?? UiFormatters.Truncate(providerId, 12);
-    }
-
     private List<ProjectTemplateGroup> GetTemplatesByProject()
     {
         var groups = new List<ProjectTemplateGroup>();
         var templateLookup = Templates.ToDictionary(t => t.Id);
 
-        foreach (var project in Projects.OrderBy(p => p.Name, StringComparer.Ordinal))
+        foreach (var project in Projects.Where(p => ChosenProject is null || p == ChosenProject).OrderBy(p => p.Name, StringComparer.Ordinal))
         {
             var projectTemplates = project.TemplateIds
                 .Where(id => templateLookup.ContainsKey(id))
@@ -150,24 +140,10 @@ public partial class TemplateTableSection
         }
     }
 
+    /// <summary>The repository settings that <see cref="RepositorySettingsEditor"/> edits.</summary>
     public class TemplateFormModel
     {
         public string Name { get; set; } = "";
-        public string ProjectId { get; set; } = "";
-        public string IssueProviderId { get; set; } = "";
-        public string RepoProviderId { get; set; } = "";
-        public string BrainProviderId { get; set; } = "";
-        public string PipelineProviderId { get; set; } = "";
-        public bool HousekeepingEnabled { get; set; } = false;
-        public int? HousekeepingConcurrencyLimit { get; set; } = null;
-        public bool HousekeepingBranchCleanupEnabled { get; set; } = false;
-        public bool BrainReadOnly { get; set; }
-        public bool ImplementationEnabled { get; set; } = true;
-        public bool ReviewEnabled { get; set; } = true;
-        public bool DecompositionEnabled { get; set; }
-        public bool TriageEnabled { get; set; }
-
-        // ── Repository settings (moved from ProviderConfig) ───────────────
         public IReadOnlyList<string>? RequiredLabels { get; set; }
         public Dictionary<string, string>? Secrets { get; set; }
         public IReadOnlyList<SetupStep>? SetupSteps { get; set; }

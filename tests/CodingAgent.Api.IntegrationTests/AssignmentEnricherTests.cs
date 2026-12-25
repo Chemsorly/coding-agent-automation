@@ -179,6 +179,7 @@ public sealed class AssignmentEnricherTests
         mock.Setup(s => s.PrepareAsync(
                 It.IsAny<ConsolidationRunType>(),
                 It.IsAny<TemplateId?>(),
+                It.IsAny<QueuedConnections>(),
                 It.IsAny<ProviderConfig?>(),
                 It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException(
@@ -1120,7 +1121,7 @@ public sealed class AssignmentEnricherTests
     {
         var preparer = new Mock<IConsolidationJobPreparationService>();
         preparer.Setup(s => s.PrepareAsync(
-                It.IsAny<ConsolidationRunType>(), It.IsAny<TemplateId?>(), It.IsAny<ProviderConfig?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<ConsolidationRunType>(), It.IsAny<TemplateId?>(), It.IsAny<QueuedConnections>(), It.IsAny<ProviderConfig?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(result ?? MakeConsolidationPreparationResult());
         return new Setup
         {
@@ -1138,7 +1139,7 @@ public sealed class AssignmentEnricherTests
     private static (ConsolidationRunType Type, TemplateId? TemplateId, ProviderConfig? AgentConfig) PrepareCall(Setup setup)
     {
         var call = setup.Preparer.Invocations.Should().ContainSingle().Subject;
-        return ((ConsolidationRunType)call.Arguments[0], (TemplateId?)call.Arguments[1], (ProviderConfig?)call.Arguments[2]);
+        return ((ConsolidationRunType)call.Arguments[0], (TemplateId?)call.Arguments[1], (ProviderConfig?)call.Arguments[3]);
     }
 
     private static PipelineRunSummary MakeConsolidationRunSummary(string scopeKey, DateTimeOffset completedAt) => new()
@@ -1161,6 +1162,32 @@ public sealed class AssignmentEnricherTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PagedResult<PipelineRunSummary> { Items = successfulConsolidations, Page = 1, PageSize = 100, HasMore = false });
         return history;
+    }
+
+    /// <summary>
+    /// Spec 062 DD8: the review of a shared brain is queued without project and template, and then nothing of a project
+    /// reaches it. Its brain is the queued one, whatever a template names now.
+    /// </summary>
+    [Fact]
+    public async Task EnrichAsync_AReviewWithoutProjectAndTemplate_GetsNoToolsSteeringOrSecretsOfAProject()
+    {
+        var identity = MakeConsolidationIdentity() with
+        {
+            ProjectId = null, ConsolidationTemplateId = null, RepoProviderConfigId = "rp-queued", BrainProviderConfigId = "brain-queued"
+        };
+        var profileServer = new McpServerConfig { Name = "from-profile" };
+        var setup = ConsolidationSetup(profiles: [MakeProfile(mcpServers: [profileServer])]);
+        var enricher = setup.Build();
+
+        // The project a request without one gets (WorkItemAgentEndpoints.BuildMinimalProject).
+        var result = Enriched(await enricher.EnrichAsync(identity, new PipelineProject { Id = "", Name = "" }, CancellationToken.None));
+        var message = await enricher.InjectProjectSecretsAsync(
+            CodingAgent.Orchestration.Dispatch.JobAssignmentMessageFactory.BuildJobAssignmentMessage(Guid.NewGuid(), result), result, CancellationToken.None);
+
+        setup.Preparer.Invocations.Single().Arguments[2].Should().Be(new QueuedConnections("rp-queued", "brain-queued"));
+        result.McpServers.Should().ContainSingle().Which.Name.Should().Be("from-profile");
+        result.ProjectSteeringContent.Should().BeNull();
+        message.ProjectSecrets.Should().BeNullOrEmpty();
     }
 
     [Fact]
@@ -1396,7 +1423,7 @@ public sealed class AssignmentEnricherTests
     {
         var preparer = new Mock<IConsolidationJobPreparationService>();
         preparer.Setup(s => s.PrepareAsync(
-                It.IsAny<ConsolidationRunType>(), It.IsAny<TemplateId?>(), It.IsAny<ProviderConfig?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<ConsolidationRunType>(), It.IsAny<TemplateId?>(), It.IsAny<QueuedConnections>(), It.IsAny<ProviderConfig?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(MakeConsolidationPreparationResult());
         return new Setup
         {

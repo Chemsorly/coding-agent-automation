@@ -23,4 +23,10 @@ public record DispatchOutcome(bool Success, bool Queued, string? ErrorMessage)
     /// Callers must not count this as a processed dispatch or consume budget.
     /// </summary>
     public bool AlreadyExists { get; init; } = false;
+
+    /// <summary>
+    /// When <c>true</c>, the job was refused (<see cref="DistributionResult.Refused"/>): no label was changed, and
+    /// <see cref="ErrorMessage"/> may be shown to the user.
+    /// </summary>
+    public bool Refused { get; init; }
 }

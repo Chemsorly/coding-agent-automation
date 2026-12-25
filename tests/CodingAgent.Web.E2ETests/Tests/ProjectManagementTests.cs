@@ -157,7 +157,7 @@ public sealed class ProjectManagementTests : E2ETestBase
     // ── Test 3 ────────────────────────────────────────────────────────────
 
     [Fact]
-    public async Task MoveTemplate_FromPipelinesPage_RegroupsUnderTargetProject()
+    public async Task MoveTemplate_RegroupsThePipelinesPage()
     {
         // Seed the target project
         await Fixture.ConfigStore.SaveProjectAsync(new PipelineProject
@@ -178,9 +178,13 @@ public sealed class ProjectManagementTests : E2ETestBase
         await WaitUntilAsync(async () => await helper.IsTemplateInGroupAsync("E2E Move Template", "Default"));
 
         // Move it to the target project
-        await helper.MoveTemplateAsync("E2E Move Template", "E2E Move Target");
+        var detail = new ProjectDetailPage(Page, BaseUrl);
+        await detail.NavigateAsync(WellKnownIds.DefaultProjectId);
+        await detail.SelectTabAsync("Pipelines");
+        await detail.MoveTemplateAsync("E2E Move Template", MoveTargetProjectId);
+        await Assertions.Expect(detail.Status).ToContainTextAsync("Moved \"E2E Move Template\" to E2E Move Target.");
+        await helper.NavigateAsync();
 
-        // Poll until the template appears in the target group (menu close ≠ move persisted)
         await WaitUntilAsync(
             async () => await helper.IsTemplateInGroupAsync("E2E Move Template", "E2E Move Target"),
             timeout: TimeSpan.FromSeconds(10),
@@ -214,7 +218,7 @@ public sealed class ProjectManagementTests : E2ETestBase
 
         var detailPage = new ProjectDetailPage(Page, BaseUrl);
         await detailPage.NavigateAsync(OrderProjectId);
-        await detailPage.SelectTabAsync("Templates");
+        await detailPage.SelectTabAsync("Pipelines");
 
         // Names must be sorted case-insensitively: alpha < Bravo < Charlie
         var names = await detailPage.GetTemplateNamesAsync();
@@ -251,10 +255,10 @@ public sealed class ProjectManagementTests : E2ETestBase
         }, CancellationToken.None);
         await SeedTemplateAsync(ClashTargetProjectId, "e2e-clash-dst", "alpha");
 
-        // Open source project's Templates tab
+        // Open source project's Pipelines tab
         var detailPage = new ProjectDetailPage(Page, BaseUrl);
         await detailPage.NavigateAsync(ClashSourceProjectId);
-        await detailPage.SelectTabAsync("Templates");
+        await detailPage.SelectTabAsync("Pipelines");
 
         // Attempt to move — the API should refuse (duplicate name in target)
         await detailPage.MoveTemplateAsync("alpha", ClashTargetProjectId);
@@ -265,7 +269,7 @@ public sealed class ProjectManagementTests : E2ETestBase
         // Verify the exact error message in the status span
         var errorText = await Page.Locator(".inline-status-error span").InnerTextAsync();
         Assert.Equal(
-            "Failed to move template: The project already has an enabled template named \"alpha\". Template names are unique within a project.",
+            "Failed to move the pipeline: The project already has an enabled template named \"alpha\". Template names are unique within a project.",
             errorText);
 
         // Source project must still have "alpha"
@@ -299,7 +303,7 @@ public sealed class ProjectManagementTests : E2ETestBase
         var confirmPanel = await Page.WaitForSelectorAsync("[data-testid='project-delete-confirm']",
             new() { Timeout = 10_000 });
         var confirmText = await confirmPanel!.TextContentAsync();
-        Assert.Contains("Its templates move to the Default project.", confirmText);
+        Assert.Contains("Its repositories and connections move to the Default project.", confirmText);
 
         // Click the confirm Delete button
         await Page.ClickAsync("[data-testid='project-delete-confirm-button']");
@@ -316,7 +320,7 @@ public sealed class ProjectManagementTests : E2ETestBase
         // Templates must now be in the Default project
         var detailPage = new ProjectDetailPage(Page, BaseUrl);
         await detailPage.NavigateAsync(WellKnownIds.DefaultProjectId);
-        await detailPage.SelectTabAsync("Templates");
+        await detailPage.SelectTabAsync("Pipelines");
 
         var defaultNames = await detailPage.GetTemplateNamesAsync();
         Assert.Contains("E2E Delete One", defaultNames);

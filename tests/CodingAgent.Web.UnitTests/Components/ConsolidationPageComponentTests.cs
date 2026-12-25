@@ -57,7 +57,7 @@ public class ConsolidationPageComponentTests : BunitContext
             : [new PipelineProject { Id = WellKnownIds.DefaultProjectId, Name = "Default", TemplateIds = allTemplates.Select(t => t.Id).ToList(), Enabled = true }]);
 
         _mockConsolidationClient.Setup(s => s.GetOverviewAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => ConsolidationPageService.BuildOverview(allProjects, allTemplates, config));
+            .ReturnsAsync(() => ConsolidationPageService.BuildOverview(allProjects, allTemplates, config, []));
         _mockConsolidationClient.Setup(s => s.GetRefactoringScanSettingsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string templateId, CancellationToken _) => ConsolidationPageService.BuildRefactoringScanSettings(
                 config, allProjects.FirstOrDefault(p => p.TemplateIds.Contains(templateId))));
@@ -115,10 +115,12 @@ public class ConsolidationPageComponentTests : BunitContext
         string? summary = "3 files modified",
         DateTimeOffset? completedAt = null,
         DateTimeOffset? startedAt = null,
-        bool running = false) => new()
+        bool running = false,
+        string brainId = "brain-1") => new()
         {
             RunId = Guid.NewGuid().ToString(),
             IssueIdentifier = $"{type}:{(templateId ?? "global")}",
+            BrainProviderConfigId = brainId,
             IssueTitle = templateName ?? type.ToString(),
             RunType = PipelineRunType.Consolidation,
             ConsolidationType = type,
@@ -302,7 +304,7 @@ public class ConsolidationPageComponentTests : BunitContext
         };
         var runs = new List<PipelineRunSummary>
         {
-            CreateConsolidationRun(ConsolidationRunType.BrainConsolidation, "t1", "Repo A", running: true)
+            CreateConsolidationRun(ConsolidationRunType.BrainConsolidation, "t1", "Repo A", running: true, brainId: "brain-shared")
         };
         RegisterServices(templates: templates, runHistory: runs);
 
@@ -324,7 +326,7 @@ public class ConsolidationPageComponentTests : BunitContext
         };
         var runs = new List<PipelineRunSummary>
         {
-            CreateConsolidationRun(ConsolidationRunType.BrainConsolidation, "t1", "Repo A", PipelineStep.Completed)
+            CreateConsolidationRun(ConsolidationRunType.BrainConsolidation, "t1", "Repo A", PipelineStep.Completed, brainId: "brain-shared")
         };
         RegisterServices(templates: templates, runHistory: runs);
 
@@ -334,6 +336,27 @@ public class ConsolidationPageComponentTests : BunitContext
             .Single(r => r.TextContent.Contains("Brain Consolidation:"));
         Assert.Contains("Succeeded", brainRowB.TextContent);
         Assert.DoesNotContain("Never run", brainRowB.TextContent);
+    }
+
+    /// <summary>Spec 062: the review of a global brain has no template; it is still every card's that shares the brain.</summary>
+    [Fact]
+    public void TheReviewOfAGlobalBrain_IsShownOnEveryCardOfThatBrain_AndByTheBrainsName()
+    {
+        var templates = new List<PipelineJobTemplate>
+        {
+            CreateTemplate(id: "t1", name: "Repo A", brainProviderId: "brain-shared"),
+            CreateTemplate(id: "t2", name: "Repo B", brainProviderId: "brain-shared", repoProviderId: "repo-2", issueProviderId: "issue-2"),
+            CreateTemplate(id: "t3", name: "Repo C", brainProviderId: "brain-other", repoProviderId: "repo-3", issueProviderId: "issue-3")
+        };
+        RegisterServices(templates: templates, runHistory:
+            [CreateConsolidationRun(ConsolidationRunType.BrainConsolidation, null, "Team brain", running: true, brainId: "brain-shared")]);
+
+        var cut = Render<Consolidation>();
+
+        Assert.True(BrainButton(cut, "Repo A").HasAttribute("disabled"));
+        Assert.True(BrainButton(cut, "Repo B").HasAttribute("disabled"));
+        Assert.False(BrainButton(cut, "Repo C").HasAttribute("disabled"));
+        Assert.Contains("Team brain", cut.Find(".monitoring-table tbody tr").TextContent);
     }
 
     [Fact]
@@ -1488,6 +1511,7 @@ public class ConsolidationPageComponentTests : BunitContext
         var service = new ConsolidationPageService(
             mockProjectStore.Object,
             mockConfigStore.Object,
+            Mock.Of<IProviderConfigStore>(c => c.LoadProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()) == Task.FromResult<IReadOnlyList<ProviderConfig>>(new List<ProviderConfig>())),
             new Mock<IConsolidationService>().Object,
             mockStaleness.Object,
             new CodingAgent.Api.Dispatch.DispatchRouter(

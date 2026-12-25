@@ -47,8 +47,6 @@ public class TemplateTableSectionAccessibilityTests : BunitContext
             .Add(s => s.Projects, new[] { project })
             .Add(s => s.IssueProviders, new List<ProviderConfig>())
             .Add(s => s.RepoProviders, new List<ProviderConfig>())
-            .Add(s => s.BrainProviders, new List<ProviderConfig>())
-            .Add(s => s.PipelineProviders, new List<ProviderConfig>())
             .Add(s => s.IsLoopActive, false)
             .Add(s => s.RecentlyToggled, new HashSet<string>())
             .Add(s => s.TemplateStatuses, new Dictionary<string, ConfigStatusSnapshot>())

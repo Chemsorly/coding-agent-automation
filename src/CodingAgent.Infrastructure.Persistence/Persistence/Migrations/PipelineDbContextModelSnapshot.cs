@@ -312,6 +312,9 @@ partial class PipelineDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("Kind")
                     .HasColumnType("integer");
 
+                b.Property<Guid?>("ProjectId")
+                    .HasColumnType("uuid");
+
                 b.Property<string>("ProviderType")
                     .IsRequired()
                     .HasColumnType("text");

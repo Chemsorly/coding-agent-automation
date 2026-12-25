@@ -270,8 +270,7 @@ public sealed class ProjectSettingsUiToAssignmentTests : E2ETestBase
         await projectPage.SelectTabAsync("Settings");
         await Page.WaitForSelectorAsync("button:has-text('Save Settings')", new() { Timeout = 10_000 });
 
-        var maxRetriesGroup = Page.Locator("[data-setting='MaxRetries']");
-        await maxRetriesGroup.Locator("button.btn-override").ClickAsync();
+        var maxRetriesGroup = await projectPage.AddOverrideAsync("MaxRetries");
         var numberInput = maxRetriesGroup.Locator("input[type='number']");
         await numberInput.WaitForAsync(new() { Timeout = 5_000 });
         await numberInput.FillAsync("5");
@@ -303,10 +302,7 @@ public sealed class ProjectSettingsUiToAssignmentTests : E2ETestBase
 
         var maxRetriesGroup2 = Page.Locator("[data-setting='MaxRetries']");
         await maxRetriesGroup2.Locator("button.btn-revert").ClickAsync();
-        var hint = maxRetriesGroup2.Locator(".global-default-hint");
-        await hint.WaitForAsync(new() { Timeout = 5_000 });
-        var hintText = await hint.TextContentAsync();
-        Assert.Contains("Using global default: 3", hintText ?? "", StringComparison.Ordinal);
+        await Assertions.Expect(maxRetriesGroup2).ToHaveCountAsync(0);
 
         await Page.ClickAsync("button:has-text('Save Settings')");
         await Page.WaitForSelectorAsync(
@@ -337,8 +333,7 @@ public sealed class ProjectSettingsUiToAssignmentTests : E2ETestBase
         await projectPage.SelectTabAsync("Settings");
         await Page.WaitForSelectorAsync("button:has-text('Save Settings')", new() { Timeout = 10_000 });
 
-        var maxIterGroup = Page.Locator("[data-setting='CodeReview.MaxIterations']");
-        await maxIterGroup.Locator("button.btn-override").ClickAsync();
+        var maxIterGroup = await projectPage.AddOverrideAsync("CodeReview.MaxIterations");
         var numberInput = maxIterGroup.Locator("input[type='number']");
         await numberInput.WaitForAsync(new() { Timeout = 5_000 });
         await numberInput.FillAsync("2");

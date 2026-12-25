@@ -297,7 +297,10 @@
         // in process, so OnAfterRenderAsync(firstRender) ran before the projects above had loaded and
         // skipped the restore; without prerendering, JS already works during initialization.
         if (!_noReadableProject)
+        {
             await RestoreSavedProjectScopeAsync();
+            await FollowOpenProjectAsync();
+        }
 
         _accessReady = true;
         if (!_noReadableProject)
@@ -323,11 +326,37 @@
         if (!IsSelectable(id))
             return;
         var name = _projects.FirstOrDefault(p => p.Id == id)?.Name;
+        await SelectProjectAsync(id, name);
+
+        // The page of a project shows the project chosen here; its tab stays.
+        if (id.Length > 0 && OpenProjectId is { } open && open != id)
+            Nav.NavigateTo(Nav.ToBaseRelativePath(Nav.Uri).Replace(open, id, StringComparison.Ordinal));
+    }
+
+    /// <summary>Selects a project the user may read and remembers it in the browser.</summary>
+    private async Task SelectProjectAsync(string id, string? name)
+    {
         State.SetProject(id, name);
         try { await JS.InvokeVoidAsync("localStorageSet", "cockpit.selectedProjectId", id); }
         catch (JSDisconnectedException) { /* Page torn down: nothing left to update. */ }
         catch (JSException) { /* Browser-side failure is non-fatal here. */ }
         catch (InvalidOperationException) { /* JS interop unavailable: nothing to update. */ }
+    }
+
+    /// <summary>The project whose page is open (<c>projects/{id}</c> and the pages below it), else null.</summary>
+    private string? OpenProjectId =>
+        Nav.ToBaseRelativePath(Nav.Uri).Split('?', '#')[0].Split('/') is ["projects", { Length: > 0 } id, ..] ? id : null;
+
+    /// <summary>
+    /// A link to the page of another project moves the switcher along, so that both name the same project. "All projects"
+    /// stays: it includes the one that opens.
+    /// </summary>
+    private Task FollowOpenProjectAsync()
+    {
+        if (State.SelectedProjectId.Length == 0 || OpenProjectId is not { } open || open == State.SelectedProjectId)
+            return Task.CompletedTask;
+        var project = _projects.FirstOrDefault(p => p.Id == open);
+        return project is null ? Task.CompletedTask : SelectProjectAsync(project.Id, project.Name);
     }
 
     /// <summary>How often the top-bar Attention count is recomputed while the layout is alive.</summary>
@@ -437,6 +466,7 @@
         }
 
         _ = RefreshCredentialsAsync();
+        _ = FollowOpenProjectAsync();
 
         var path = PathOf(e.Location);
         if (path != _lastPath || e.IsNavigationIntercepted)

@@ -67,7 +67,7 @@ public partial class PageLayoutCssTests
     [Fact]
     public void ThePipelinesTable_FitsItsCard()
     {
-        Declarations("cockpit.css", ".cockpit .template-table td:nth-child(-n+5)")
+        Declarations("cockpit.css", ".cockpit .template-table td:nth-child(-n+2)")
             .Should().Contain("min-width", "112px");
     }
 

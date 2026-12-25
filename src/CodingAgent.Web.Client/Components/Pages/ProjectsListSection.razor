@@ -2,7 +2,7 @@
 
 <section class="settings-section">
     <h2>Projects</h2>
-    <p class="section-description">Manage pipeline projects. Each project groups pipeline job templates and can override global pipeline settings.</p>
+    <p class="section-description">Manage pipeline projects. Each project groups pipelines and can override global pipeline settings.</p>
 
     @if (_projects.Count == 0)
     {
@@ -82,7 +82,7 @@
     @if (_confirmingDelete is not null)
     {
         <div class="agent-detail-confirm" style="margin-top: 12px;" data-testid="project-delete-confirm">
-            <p>Delete project "<strong>@_confirmingDelete.Name</strong>"? This action cannot be undone. Its templates move to the Default project.</p>
+            <p>Delete project "<strong>@_confirmingDelete.Name</strong>"? This action cannot be undone. Its repositories and connections move to the Default project.</p>
             <div class="confirm-buttons">
                 <button class="btn-delete" @onclick="ExecuteDeleteAsync" data-testid="project-delete-confirm-button">Delete</button>
                 <button class="btn-cancel" @onclick="CancelDelete">Cancel</button>

@@ -42,3 +42,13 @@ features:
       PullRequestSummary, ReviewDispatchRequest, JobDistributionRequest, WorkItemEntityBuilder.BuildMinimalPayload
       (explicit allow-list), JobAssignmentMessageFactory, PipelineExecutionContextBuilder, PipelineRun and its
       Redis hash. Missing reads false.
+
+  - id: F-025
+    name: Owner project of a connection
+    field: ProviderConfig.OwnerProjectId
+    propagation_risk: true
+    notes: >
+      The project that owns a connection; null means global. Stored in the column ProviderConfigs.ProjectId, not in the
+      configuration JSON, and set on the model when a row is read. Every place that rebuilds a ProviderConfig (masking,
+      redaction, form resolution) must copy it, or a project connection reads as global. A save keeps the stored owner;
+      only the owner operation, moves, project deletes and the import write it.

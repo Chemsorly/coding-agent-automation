@@ -13,7 +13,7 @@ using Moq;
 namespace CodingAgent.Web.UnitTests.Components;
 
 /// <summary>
-/// Every setting has a field on a settings page, and every setting a project can override has a field on the project's
+/// Every setting has a field on a settings page, and every setting a project can override can be added on the project's
 /// Settings tab. Fields mark the setting they edit with <c>data-setting</c>; a setting added without a field, or a field
 /// left behind for a removed setting, fails here.
 /// </summary>
@@ -86,6 +86,7 @@ public class SettingsCoverageTests : BunitContext
         Services.AddSingleton(Mock.Of<IUiProviderClient>(c =>
             c.GetProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()) == Task.FromResult<IReadOnlyList<ProviderConfig>>(new List<ProviderConfig>())));
         Services.AddSingleton(ProjectPageClients.UiConfig().Object);
+        Services.AddSingleton(ProjectPageClients.Connections().Object);
         _configClient.Setup(c => c.GetAllTemplatesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<PipelineJobTemplate>());
         _configClient.Setup(c => c.GetProjectsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<PipelineProject> { project });
         // Global admin needed so all settings fields (including BrainReadOnly, BrainConsolidationReviewEnabled)
@@ -97,7 +98,8 @@ public class SettingsCoverageTests : BunitContext
             .Add(s => s.ConfigClient, _configClient.Object));
         cut.FindAll(".tab-btn").Single(b => b.TextContent.Trim() == "Settings").Click();
 
-        var offered = SettingsOn(cut);
+        cut.Find("[data-testid=add-override]").Click();
+        var offered = cut.FindAll("[data-add-setting]").Select(e => e.GetAttribute("data-add-setting")!).ToList();
 
         offered.Should().BeEquivalentTo(PipelineSettingsValidator.ProjectOverridablePaths(),
             "the project Settings tab offers exactly the settings a project can override");

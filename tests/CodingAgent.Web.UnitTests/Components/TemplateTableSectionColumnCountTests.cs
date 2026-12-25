@@ -11,10 +11,8 @@ using Serilog;
 namespace CodingAgent.Web.UnitTests.Components;
 
 /// <summary>
-/// Tests for TemplateTableSection column count logic (issue #3558).
-/// _columnCount must be 9 for admins (Actions column visible)
-/// and 8 for others (Actions column hidden), ensuring colspan values
-/// on feature-config and label-preview rows stay in sync with the header.
+/// The table on the Pipelines page is for running pipelines: which connections one has, and moving or removing it, is on the
+/// project's Pipelines tab. Everyone sees the same columns, and the rows below a pipeline span them.
 /// </summary>
 public class TemplateTableSectionColumnCountTests : BunitContext
 {
@@ -64,8 +62,6 @@ public class TemplateTableSectionColumnCountTests : BunitContext
             .Add(s => s.Projects, new List<PipelineProject> { DefaultProject })
             .Add(s => s.IssueProviders, IssueProviders)
             .Add(s => s.RepoProviders, RepoProviders)
-            .Add(s => s.BrainProviders, [])
-            .Add(s => s.PipelineProviders, [])
             .Add(s => s.IsLoopActive, isLoopActive)
             .Add(s => s.CanEdit, canEdit)
             .Add(s => s.RecentlyToggled, new HashSet<string>())
@@ -74,33 +70,7 @@ public class TemplateTableSectionColumnCountTests : BunitContext
             .Add(s => s.ReviewerConfigs, []));
 
     [Fact]
-    public void WhenAdmin_ActionsColumnHeaderIsPresent_WhileLoopRuns()
-    {
-        var cut = RenderSection(isLoopActive: true, canEdit: true);
-
-        var headers = cut.FindAll("thead th")
-            .Select(th => th.TextContent.Trim())
-            .ToList();
-
-        headers.Should().Contain("Actions",
-            "the Actions column must appear in the header for admins regardless of loop state");
-    }
-
-    [Fact]
-    public void WhenNotAdmin_ActionsColumnHeaderIsAbsent()
-    {
-        var cut = RenderSection(isLoopActive: false, canEdit: false);
-
-        var headers = cut.FindAll("thead th")
-            .Select(th => th.TextContent.Trim())
-            .ToList();
-
-        headers.Should().NotContain("Actions",
-            "the Actions column must be hidden from the header for non-admins");
-    }
-
-    [Fact]
-    public async Task WhenAdmin_FeatureConfigRowColspanIsNine_WhileLoopRuns()
+    public async Task TheFeatureRow_SpansTheTable()
     {
         var cut = RenderSection(isLoopActive: true, canEdit: true);
 
@@ -111,33 +81,28 @@ public class TemplateTableSectionColumnCountTests : BunitContext
         var featureRow = cut.Find("tr.feature-config-row");
         var td = featureRow.QuerySelector("td[colspan]");
         td.Should().NotBeNull("the feature-config row must contain a colspan td");
-        td!.GetAttribute("colspan").Should().Be("9",
-            "admins have the 9-column layout (including Actions) which must be reflected in the colspan");
+        td!.GetAttribute("colspan").Should().Be(cut.FindAll("thead th").Count.ToString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void EveryoneSeesTheSameColumns_WithoutActions(bool canEdit)
+    {
+        var cut = RenderSection(isLoopActive: true, canEdit);
+
+        cut.FindAll("thead th").Select(th => th.TextContent.Trim()).Should().Equal("Name", "Features", "Enabled", "Status");
+        cut.FindAll("tbody .btn-edit, tbody .btn-delete").Should().BeEmpty();
     }
 
     [Fact]
-    public void ProviderCells_DoNotHaveMonospaceStyling()
+    public void WhoeverAdministersAProject_GetsTheLinkToItsConnections()
     {
-        var cut = RenderSection(isLoopActive: false, canEdit: true);
+        var cut = RenderSection(isLoopActive: false);
+        cut.FindAll("[data-testid=set-up-link]").Should().BeEmpty();
 
-        // Issue and Repo provider <td> elements must not carry monitoring-mono (issue #4201).
-        // Brain and CI cells never had the class; this test locks in consistency across all four.
-        cut.FindAll("td.monitoring-mono").Should().BeEmpty(
-            "provider cells must use the normal UI font, not the monospace class");
+        cut.Render(p => p.Add(s => s.AddTargets, [DefaultProject]));
+
+        cut.Find("[data-testid=set-up-link]").GetAttribute("href").Should().Be($"projects/{DefaultProject.Id}?tab=pipelines");
     }
-
-    // Note: WhenNotAdmin_LabelPreviewRowColspanIsEight was specified in issue #3558 but cannot be
-    // implemented with the current test setup. The label preview button is only rendered when
-    // LabelResolver.ResolveRequiredLabels returns Labels.Count > 0, which requires label config in
-    // PipelineConfiguration. The default test setup has an empty PipelineConfiguration, so the
-    // preview button is never rendered and ToggleLabelPreview cannot be invoked. Additionally,
-    // with CanEdit=false the feature-config-row is also not rendered (@if (isExpanded && CanEdit)).
-    // This test is therefore omitted; the colspan=8 path for non-admins is covered indirectly by
-    // WhenNotAdmin_ActionsColumnHeaderIsAbsent and by the _columnCount expression (CanEdit ? 9 : 8).
-    // TODO: [WARNING] No test currently verifies that a rendered td[colspan] attribute equals "8" for
-    // non-admins. WhenNotAdmin_ActionsColumnHeaderIsAbsent only checks header presence, and the
-    // _columnCount expression cannot be tested by reading source code — only rendered output counts.
-    // If _columnCount logic were inverted (CanEdit ? 8 : 9), no test would catch it. Consider adding
-    // a test that renders with CanEdit=false and asserts the colspan on any rendered colspan td is "8"
-    // (e.g. opening a row that uses _columnCount without requiring CanEdit or label config).
 }

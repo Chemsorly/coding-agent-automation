@@ -100,9 +100,6 @@
     private bool _relatedModalIsError;
     private bool _relatedModalSaving;
 
-    private static readonly string[] SharedGitHubSettingKeys = [ProviderSettingKeys.ApiUrl, ProviderSettingKeys.ClientId, ProviderSettingKeys.InstallationId, ProviderSettingKeys.PrivateKeyBase64, ProviderSettingKeys.Owner, ProviderSettingKeys.Repo];
-    private static readonly string[] SharedGitLabSettingKeys = [ProviderSettingKeys.ApiUrl, ProviderSettingKeys.AccessToken, ProviderSettingKeys.ProjectId];
-
     public void ShowConfigureLabels(ProviderConfig config)
     {
         _configureLabelsProviderConfig = config;
@@ -115,7 +112,7 @@
 
     public void ShowRelatedProviders(ProviderConfig savedConfig)
     {
-        if (savedConfig.ProviderType != "GitHub" && savedConfig.ProviderType != "GitLab") return;
+        if (ConnectionProviderTypes.Find(savedConfig.ProviderType) is not { } providerType) return;
 
         _relatedModalProviderType = savedConfig.ProviderType;
         _relatedModalSource = (savedConfig.Id, savedConfig.Kind);
@@ -131,8 +128,7 @@
             : savedConfig.Settings.GetValueOrDefault(ProviderSettingKeys.Repo, "");
         _relatedModalBaseBranch = "main";
 
-        var sharedKeys = savedConfig.ProviderType == "GitLab" ? SharedGitLabSettingKeys : SharedGitHubSettingKeys;
-        _relatedModalSharedSettings = sharedKeys
+        _relatedModalSharedSettings = providerType.SharedSettings
             .Where(k => savedConfig.Settings.ContainsKey(k))
             .ToDictionary(k => k, k => savedConfig.Settings[k]);
         _relatedModalStatus = null;

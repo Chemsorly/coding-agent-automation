@@ -1,0 +1,43 @@
+@using CodingAgent.Pipeline.Models
+
+@* A stored connection, or the fields of a new one. *@
+@if (Connections.Count > 0)
+{
+<div class="form-rows">
+    <div class="form-group">
+        <label for="@_connectionId">Connection</label>
+        <select id="@_connectionId" value="@State.ExistingId" @onchange="e => StateChanged.InvokeAsync(State with { ExistingId = e.Value?.ToString() ?? string.Empty })"
+                data-testid="connection-existing">
+            <option value="">New connection</option>
+            @ConnectionOptions.Render(Connections.Select(ConnectionOption.Of), Noun, Grouped)
+        </select>
+    </div>
+</div>
+}
+@if (State.ExistingId.Length == 0)
+{
+    <ConnectionPartEditor Draft="State.Draft" DraftChanged="d => StateChanged.InvokeAsync(State with { Draft = d })" Kind="Kind"
+        AlsoServes="AlsoServes" AllowedServers="AllowedServers" FetchRepositories="FetchRepositories" />
+}
+else if (Connections.FirstOrDefault(c => c.Id == State.ExistingId) is { } existing)
+{
+    <p class="form-hint monitoring-mono" data-testid="connection-existing-place">@existing.ProviderType · @ConnectionPlace.Full(existing)</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public RepositoryPartState State { get; set; } = default!;
+    [Parameter] public EventCallback<RepositoryPartState> StateChanged { get; set; }
+    [Parameter, EditorRequired] public ProviderKind Kind { get; set; }
+
+    /// <summary>The stored connections of this kind the user may use here.</summary>
+    [Parameter] public IReadOnlyList<ProviderConfig> Connections { get; set; } = [];
+
+    /// <summary>What the list holds, in the plural: "issue trackers".</summary>
+    [Parameter, EditorRequired] public string Noun { get; set; } = "";
+    [Parameter] public bool Grouped { get; set; }
+    [Parameter] public IReadOnlyList<ProviderKind> AlsoServes { get; set; } = [];
+    [Parameter] public IReadOnlyList<string>? AllowedServers { get; set; }
+    [Parameter] public Func<ProviderConfig, Task<IReadOnlyList<UiRepository>>>? FetchRepositories { get; set; }
+
+    private readonly string _connectionId = $"connection-{Guid.NewGuid():N}";
+}

@@ -4,6 +4,7 @@ using CodingAgent.Contracts.Ui;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Kubernetes;
 using CodingAgent.Orchestration;
+using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
@@ -19,6 +20,7 @@ namespace CodingAgent.Api.Consolidation;
 internal sealed class ConsolidationPageService(
     IProjectStore projects,
     IPipelineConfigStore configStore,
+    IProviderConfigStore connections,
     IConsolidationService consolidation,
     ConsolidationStalenessService staleness,
     DispatchRouter router)
@@ -30,17 +32,18 @@ internal sealed class ConsolidationPageService(
         var allProjects = await projects.LoadProjectsAsync(ct);
         var allTemplates = await projects.LoadAllTemplatesAsync(ct);
         var config = await configStore.LoadPipelineConfigAsync(ct);
-        return BuildOverview(allProjects, allTemplates, config);
+        return BuildOverview(allProjects, allTemplates, config, await connections.LoadProviderConfigsAsync(ProviderKind.Repository, ct));
     }
 
     /// <summary>
-    /// The page's cards: the enabled templates of enabled projects, by project name. A template's brain
-    /// is read-only by its own flag or by the global setting with its project's override.
+    /// The page's cards: the enabled templates of enabled projects, by project name. Whether the review of a template's brain
+    /// is locked is the rule of the trigger (<see cref="ConsolidationTemplateFilter.IsBrainReviewLocked"/>).
     /// </summary>
     internal static UiConsolidationOverview BuildOverview(
         IReadOnlyList<PipelineProject> allProjects,
         IReadOnlyList<PipelineJobTemplate> allTemplates,
-        PipelineConfiguration config)
+        PipelineConfiguration config,
+        IReadOnlyList<ProviderConfig> repositories)
     {
         var cards = BuildEnabledTemplatePairs(allProjects, allTemplates)
             .Select(x =>
@@ -51,7 +54,7 @@ internal sealed class ConsolidationPageService(
                     x.Template.Name,
                     supportsBrain,
                     ConsolidationTemplateFilter.SupportsRefactoringDetection(x.Template),
-                    supportsBrain && ConsolidationTemplateFilter.IsBrainReadOnly(x.Template, x.Project, config));
+                    supportsBrain && IsReviewLocked(x.Project, x.Template, config, repositories));
             })
             .ToList();
 
@@ -61,6 +64,10 @@ internal sealed class ConsolidationPageService(
 
         return new UiConsolidationOverview(cards, brains);
     }
+
+    private static bool IsReviewLocked(
+        PipelineProject project, PipelineJobTemplate template, PipelineConfiguration config, IReadOnlyList<ProviderConfig> repositories) =>
+        ConsolidationTemplateFilter.IsBrainReviewLocked(template, project, config, repositories.TryGetProviderConfig(template.BrainProviderId ?? ""));
 
     /// <summary>
     /// The enabled templates of enabled projects, in project-name then template-id order. Shared by
@@ -142,6 +149,7 @@ internal sealed class ConsolidationPageService(
         Dictionary<string, UiAutoCounter> brainCounters,
         CancellationToken ct)
     {
+        var repositories = await connections.LoadProviderConfigsAsync(ProviderKind.Repository, ct);
         // Templates that share a brain share the count — compute it once per brain id.
         // NOTE [WARNING]: If CountBrainRunsSinceLastConsolidationAsync succeeds for a brain id
         // (populating seenBrainCounts) but a later template sharing that brain throws in
@@ -152,7 +160,7 @@ internal sealed class ConsolidationPageService(
         var seenBrainCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var (_, template) in enabledPairs.Where(x =>
             ConsolidationTemplateFilter.SupportsBrainConsolidation(x.Template) &&
-            !ConsolidationTemplateFilter.IsBrainReadOnly(x.Template, x.Project, config)))
+            !IsReviewLocked(x.Project, x.Template, config, repositories)))
         {
             await AddBrainCounterForTemplateAsync(
                 template, config.AutoBrainConsolidationAfterRuns, seenBrainCounts, brainCounters, ct);
@@ -245,7 +253,8 @@ internal sealed class ConsolidationPageService(
         var run = await consolidation.TriggerAsync(request.Type, templateId, ct, request.AutoDispatch, request.RefactoringFocus);
         if (run is not null)
         {
-            var waits = await WaitTextAsync(request.TemplateId, ct);
+            // The review of a global brain has no template, so it waits on the global route, not on the requested one's.
+            var waits = await WaitTextAsync(run.TemplateId, ct);
             return waits is null
                 ? $"{FormatRunType(request.Type)} queued — waiting for an idle agent."
                 : $"{FormatRunType(request.Type)} queued. It waits: {waits}";

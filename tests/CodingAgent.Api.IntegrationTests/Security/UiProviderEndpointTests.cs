@@ -74,6 +74,11 @@ public sealed class RecordingGitHubValidation : GitHubValidationService
         Keys.Add(privateKeyBase64);
         return Task.FromResult((true, "✅ Actions access verified — 3 workflow run(s) found"));
     }
+
+    public override Task<GitHubRepositoryAccess?> FindRepositoryAccessAsync(
+        string apiUrl, string clientId, long installationId, string privateKeyBase64, string owner, string repo, CancellationToken ct) =>
+        Task.FromResult<GitHubRepositoryAccess?>(
+            new GitHubRepositoryAccess(installationId, $"{owner}/{repo}", "write", "write", "write", "read"));
 }
 
 /// <summary>Accepts every token; records the tokens it was given.</summary>
@@ -84,8 +89,14 @@ public sealed class RecordingGitLabValidation : GitLabValidationService
     public override Task<GitLabValidationResult> ValidateAsync(string apiUrl, string accessToken, string projectId, CancellationToken ct)
     {
         Tokens.Add(accessToken);
-        return Task.FromResult(new GitLabValidationResult(true, $"group/project-{projectId}", "Maintainer", null));
+        return Task.FromResult(new GitLabValidationResult(true, $"group/project-{projectId}", "Maintainer", null, Level: 40));
     }
+
+    public override Task<bool?> CanPushAsync(string apiUrl, string accessToken, string projectId, string branch, CancellationToken ct) =>
+        Task.FromResult<bool?>(true);
+
+    public override Task<IReadOnlyList<string>?> ScopesAsync(string apiUrl, string accessToken, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>?>(["api"]);
 }
 
 /// <summary>
@@ -258,9 +269,19 @@ public sealed class UiProviderEndpointTests(ProviderChecksApiFactory factory)
                 nameof(ProviderConfig.BlacklistedPaths), nameof(ProviderConfig.DisplayName), nameof(ProviderConfig.Id),
                 nameof(ProviderConfig.Kind), nameof(ProviderConfig.ProviderType), nameof(ProviderConfig.RepositoryRole),
                 nameof(ProviderConfig.RequiredLabels), nameof(ProviderConfig.Secrets), nameof(ProviderConfig.Settings),
-                nameof(ProviderConfig.SetupSteps), nameof(ProviderConfig.SteeringContent),
+                nameof(ProviderConfig.SetupSteps), nameof(ProviderConfig.SteeringContent), nameof(ProviderConfig.OwnerProjectId),
             ],
             "UiSecretMask.Copy copies these; a new ProviderConfig property must be added there, or reads and saves drop it");
+    }
+
+    [Fact]
+    public void EveryCopyForTheBrowser_CarriesTheOwner()
+    {
+        var owned = GitHubIssue().WithOwner(UsingProjectId);
+
+        UiSecretMask.Redact(owned).OwnerProjectId.Should().Be(UsingProjectId);
+        ConfigEndpoints.RedactProviderConfig(owned).OwnerProjectId.Should().Be(UsingProjectId);
+        UiSecretMask.Restore(owned, owned).Restored!.OwnerProjectId.Should().Be(UsingProjectId);
     }
 
     // ── Saves ───────────────────────────────────────────────────────────
@@ -336,6 +357,59 @@ public sealed class UiProviderEndpointTests(ProviderChecksApiFactory factory)
         }
 
         (await StoredAsync(NewId, ProviderKind.Pipeline)).Should().BeNull();
+    }
+
+    // ── Deleting a connection in use (#5074) ─────────────────────────────
+
+    private const string UsingProjectId = "8b000000-0000-0000-0000-0000000000b1";
+    private const string UsingTemplateId = "8b000000-0000-0000-0000-0000000000b2";
+
+    [Fact]
+    public async Task Delete_AConnectionATemplateUses_IsRefused_WithTheUse_AndKeepsIt()
+    {
+        await SeedAsync(GitHubIssue());
+        var projects = factory.Services.GetRequiredService<IProjectStore>();
+        await projects.SaveProjectAsync(new PipelineProject { Id = UsingProjectId, Name = "Delete rules" }, CancellationToken.None);
+        await projects.SaveTemplateAsync(UsingProjectId, new PipelineJobTemplate
+        {
+            Id = UsingTemplateId, Name = "Webapp", IssueProviderId = IssueId, RepoProviderId = "unused-repository", Enabled = false
+        }, CancellationToken.None);
+
+        try
+        {
+            await AssertDeleteIsRefusedAsync("template \"Webapp\" (issue tracker)");
+        }
+        finally
+        {
+            await projects.DeleteTemplateAsync(UsingProjectId, new TemplateId(UsingTemplateId), CancellationToken.None);
+            await projects.DeleteProjectAsync(UsingProjectId, CancellationToken.None);
+        }
+    }
+
+    [Fact]
+    public async Task Delete_AConnectionThatIsAnEpicTracker_IsRefused_WithTheUse_AndKeepsIt()
+    {
+        await SeedAsync(GitHubIssue());
+        var projects = factory.Services.GetRequiredService<IProjectStore>();
+        await projects.SaveProjectAsync(
+            new PipelineProject { Id = UsingProjectId, Name = "Epics", EpicIssueProviderId = IssueId }, CancellationToken.None);
+
+        try
+        {
+            await AssertDeleteIsRefusedAsync("project \"Epics\" (epic tracker)");
+        }
+        finally
+        {
+            await projects.DeleteProjectAsync(UsingProjectId, CancellationToken.None);
+        }
+    }
+
+    private async Task AssertDeleteIsRefusedAsync(string use)
+    {
+        var act = () => Providers().DeleteProviderConfigAsync(IssueId, ProviderKind.Issue);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).Which.Message.Should().Contain("'Issues'").And.Contain(use);
+        (await StoredAsync(IssueId, ProviderKind.Issue)).Should().NotBeNull();
     }
 
     // ── Checks ──────────────────────────────────────────────────────────

@@ -701,4 +701,14 @@ public class MessageSerializationPropertyTests
 
         deserialized.BrainOutcome.Should().BeNull("null BrainOutcome must survive round-trip as null");
     }
+
+    /// <summary>Spec 062 DD1: the owner is not part of the wire format, so agents of any release read the same bytes.</summary>
+    [Fact]
+    public void ProviderConfig_WithAnOwner_IsTheSameMessagePack()
+    {
+        var global = new ProviderConfig { Id = "c1", Kind = ProviderKind.Issue, ProviderType = ProviderTypes.GitHub, DisplayName = "Issues" };
+
+        MessagePackSerializer.Serialize(global.WithOwner("0a620000-0000-4000-8000-000000000001"), MsgPackOptions)
+            .Should().Equal(MessagePackSerializer.Serialize(global, MsgPackOptions));
+    }
 }

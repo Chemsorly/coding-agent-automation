@@ -89,13 +89,25 @@ internal sealed class PipelineApiWorkItemClient : IPipelineApiWorkItemClient
 
     public async Task<Guid> CreateAsync(JobDistributionRequest request, CancellationToken ct = default)
     {
-        var req = new HttpRequestMessage(HttpMethod.Post, "/api/work-items");
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/api/work-items");
         if (!string.IsNullOrEmpty(request.RunId))
             req.Headers.Add("X-Idempotency-Key", request.RunId);
         req.Content = JsonContent.Create(request, options: PipelineJsonOptions.Default);
-        var response = await _http.SendAsync(req, ct);
+        using var response = await _http.SendAsync(req, ct);
+        // Spec 062: the API refused the job and says why; EnsureSuccessStatusCode would drop the text.
+        if (response.StatusCode == System.Net.HttpStatusCode.UnprocessableEntity)
+            await ThrowWithTextAsync(response, ct);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<Guid>(cancellationToken: ct);
+
+    }
+
+    /// <summary>Throws with the text of the answer when it has one; without, the caller's status check throws.</summary>
+    private static async Task ThrowWithTextAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        var body = await response.Content.ReadAsStringAsync(ct);
+        if (body.Length > 1 && body[0] == '"')
+            throw new HttpRequestException(System.Text.Json.JsonSerializer.Deserialize<string>(body), null, response.StatusCode);
     }
 
     public async Task<IReadOnlyList<ActiveWorkItemDto>> GetActiveAsync(int olderThanSeconds, string? projectId = null, CancellationToken ct = default)

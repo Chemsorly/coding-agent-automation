@@ -271,12 +271,12 @@
     /// </summary>
     private List<PipelineRunSummary> _filteredRuns = [];
 
-    /// <summary>Pager suffix describing how many of the current page's runs survive the client-side filters.</summary>
+    /// <summary>Pager suffix: how many of the current page's runs survive the client-side filters. Empty after a failed load.</summary>
     private string PagerSummary
     {
         get
         {
-            if (_result is not { Items.Count: > 0 }) return "";
+            if (_error is not null || _result is not { Items.Count: > 0 }) return "";
             return _filteredRuns.Count != _result.Items.Count
                 ? $" · {_filteredRuns.Count} of {_result.Items.Count} on this page"
                 : $" · {_filteredRuns.Count} shown";
@@ -340,16 +340,20 @@
     protected override void OnInitialized()
     {
         State.OnProjectChanged += HandleProjectChanged;
+        // Also read here: a load started during the first request can render before the parameter callback below runs.
+        ReadSortFromQuery();
+    }
 
-        // TODO: Sort state is read from query params here in OnInitialized, but [SupplyParameterFromQuery]
-        // params are re-supplied on every navigation. If the user navigates to the same page with different
-        // ?sort= query params (e.g. browser back/forward), OnParametersSet fires but the sort state is
-        // never re-read from SortFromQuery/SortDirFromQuery, leaving sort state stale.
-        // Move this query-param parsing to OnParametersSet to handle same-component re-navigation correctly.
+    // The address can change while the page stays open: a click on "Runs" in the navigation drops the sort parameters.
+    protected override void OnParametersSet()
+    {
+        ReadSortFromQuery();
+        _filteredRuns = FilteredSortedRuns().ToList();
+    }
 
-        // Read sort state from query params
-        if (Enum.TryParse<SortColumn>(SortFromQuery, ignoreCase: true, out var col))
-            _sortColumn = col;
+    private void ReadSortFromQuery()
+    {
+        _sortColumn = Enum.TryParse<SortColumn>(SortFromQuery, ignoreCase: true, out var column) ? column : SortColumn.When;
         _sortAsc = string.Equals(SortDirFromQuery, "asc", StringComparison.OrdinalIgnoreCase);
     }
 
@@ -408,12 +412,6 @@
         {
             // A superseded load leaves the spinner to the newer one.
             if (version == _loadVersion) _loading = false;
-            // TODO: If GetRunHistoryAsync throws (non-cancellation), _result retains its previous
-            // value. On the first load _result is null and _filteredRuns correctly becomes [].
-            // On subsequent failed refreshes, _filteredRuns is recomputed from the stale _result,
-            // which means the pager count and table rows will reflect the previous successful load
-            // rather than clearly indicating an error state. This is not a regression, but the
-            // pager count now also reads from _filteredRuns, so the inconsistency is more visible.
             _filteredRuns = FilteredSortedRuns().ToList();
         }
     }

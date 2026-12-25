@@ -14,7 +14,7 @@
     <div class="cockpit-page-header">
         <div class="cockpit-page-titles">
             <h1>Pipelines</h1>
-            <span class="cockpit-page-sub">Pipeline templates and loop configuration</span>
+            <span class="cockpit-page-sub">Pipelines and loop configuration</span>
         </div>
     </div>
 
@@ -55,31 +55,24 @@
             @if (Access.IsAdmin)
             {
                 <OnboardingChecklist
-                    HasIssueProvider="@(_issueProviders.Count > 0)"
-                    HasRepoProvider="@(_repoProviders.Count > 0)"
-                    HasProject="@(_projects.Count > 0)"
                     HasTemplate="@(_templates.Count > 0)"
                     IsLoopActive="_loop.IsLoopActive"
-                    OnAddTemplate="ShowAddForm" />
+                    OnAddPipeline="() => _templateTable?.AddPipelineAsync() ?? Task.CompletedTask" />
             }
 
-            <TemplateTableSection Templates="_templates" Projects="_projects" CanEdit="Access.IsAdmin"
+            <TemplateTableSection @ref="_templateTable" Templates="_templates" Projects="_projects" CanEdit="Access.IsAdmin"
                 IssueProviders="_issueProviders" RepoProviders="_repoProviders"
-                BrainProviders="_brainProviders" PipelineProviders="_pipelineProviders"
                 IsLoopActive="_loop.IsLoopActive" RecentlyToggled="_recentlyToggled"
                 TemplateStatuses="_loop.TemplateStatuses"
                 QualityGateConfigs="_qualityGateConfigs" ReviewerConfigs="_reviewerConfigs"
                 Routes="_routes"
-                ShowAddForm="_showAddForm" AddForm="_addForm" FormError="@_formError"
-                ShowDeleteConfirm="_showDeleteConfirm" DeletingTemplate="_deletingTemplate"
                 OnToggleEnabled="ToggleTemplateEnabled" OnToggleImplementation="ToggleImplementationEnabled"
                 OnToggleReview="ToggleReviewEnabled" OnToggleDecomposition="ToggleDecompositionEnabled"
                 OnToggleTriage="ToggleTriageEnabled"
                 OnToggleHousekeeping="ToggleHousekeepingEnabled"
                 OnToggleBranchCleanup="ToggleBranchCleanupEnabled"
-                OnConfirmRemove="ConfirmRemoveTemplate" OnMoveTemplate="MoveTemplateToProject"
-                OnShowAddForm="ShowAddForm" OnAddTemplate="AddTemplate"
-                OnCancelAdd="CancelAddForm" OnRemoveTemplate="RemoveTemplate" OnCancelDelete="CancelDelete" />
+                AddTargets="_projects.Where(p => Access.CanAdminister(p.Id)).ToList()" OnAddPipeline="OpenAddPipeline"
+                ChosenProjectId="@State.SelectedProjectId" />
 
             <!-- ═══ Loop Controls ═══ -->
             @if (Access.HasGlobalRead)
@@ -125,7 +118,7 @@
                 <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
                     <select value="@_manualDispatchTemplateId" @onchange="OnTemplateChanged" class="dispatch-template-select" data-testid="template-select" aria-label="Pipeline template">
                         <option value="">-- Select Template --</option>
-                        @foreach (var t in _templates.Where(t => t.Enabled))
+                        @foreach (var t in DispatchableTemplates)
                         {
                             <option value="@t.Id">@t.Name</option>
                         }

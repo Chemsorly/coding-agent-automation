@@ -90,6 +90,14 @@ public sealed class KubernetesWorkDistributor : IWorkDistributor
                     request.IssueIdentifier);
             return new DistributionResult(true, null, null, Queued: true, AlreadyExists: true);
         }
+        catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.UnprocessableEntity)
+        {
+            // 422 = the job names a repository or connection its project may no longer use; the API logged the Warning.
+            if (_logger.IsEnabled(LogLevel.Information))
+                _logger.LogInformation( // NOSONAR S6667 — expected 422; the message says so
+                    "The API refused the work item for issue {IssueIdentifier}: {RefusalText}", request.IssueIdentifier, ex.Message);
+            return new DistributionResult(false, null, ex.Message, Refused: true);
+        }
         catch (HttpRequestException ex)
         {
             if (_logger.IsEnabled(LogLevel.Information))

@@ -1,6 +1,7 @@
 using CodingAgent.Contracts.Ui;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 using CodingAgent.Web.Ui;
 using Microsoft.AspNetCore.Components;
 
@@ -23,6 +24,15 @@ public abstract class ProviderSectionBase : ComponentBase, IAsyncDisposable
     [Parameter] public EventCallback<string> OnDelete { get; set; }
     [Parameter] public EventCallback<ProviderConfig> OnSaved { get; set; }
     [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
+
+    /// <summary>The projects a connection can belong to. Null shows no Scope: the deployment uses no projects (spec 062 1.8).</summary>
+    [Parameter] public IReadOnlyList<PipelineProject>? Projects { get; set; }
+
+    /// <summary>Gives a connection to a project, or makes it global with null.</summary>
+    [Parameter] public EventCallback<(ProviderConfig Connection, string? ProjectId)> OnOwnerChange { get; set; }
+
+    /// <summary>The project chosen at the top; its connections are listed with the global ones. Empty for all projects.</summary>
+    [Parameter] public string ChosenProjectId { get; set; } = "";
 
     private readonly CancellationTokenSource _cts = new();
     // The connections with a save still running, by ID; null stands for a new connection, which has none yet.

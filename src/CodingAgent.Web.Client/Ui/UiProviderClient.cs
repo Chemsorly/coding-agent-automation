@@ -22,6 +22,9 @@ public interface IUiProviderClient
 
     Task DeleteProviderConfigAsync(string id, ProviderKind kind, CancellationToken ct = default);
 
+    /// <summary>Gives the connections to a project, or makes them global with null; all of them or none (spec 062).</summary>
+    Task SetOwnerAsync(IReadOnlyList<string> connectionIds, string? projectId, CancellationToken ct = default);
+
     /// <summary>Whether the credentials work, and the repository or project when the draft names one.</summary>
     Task<UiProviderCheck> CheckAsync(ProviderConfig draft, CancellationToken ct = default);
 
@@ -56,6 +59,10 @@ public sealed class UiProviderClient(HttpClient http, IUiAccessTokenSource token
 
     public Task DeleteProviderConfigAsync(string id, ProviderKind kind, CancellationToken ct = default) =>
         SendAsync(HttpMethod.Delete, $"{Providers}/{Uri.EscapeDataString(id)}?kind={kind}", ct);
+
+    public Task SetOwnerAsync(IReadOnlyList<string> connectionIds, string? projectId, CancellationToken ct = default) =>
+        SendJsonAsync(HttpMethod.Put, $"{Providers}/owner", new UiConnectionOwnerRequest(connectionIds, projectId),
+            UiJsonContext.Default.UiConnectionOwnerRequest, ct);
 
     public Task<UiProviderCheck> CheckAsync(ProviderConfig draft, CancellationToken ct = default) =>
         PostDraftAsync("check", draft, UiJsonContext.Default.UiProviderCheck, ct);

@@ -1,19 +1,23 @@
 @using CodingAgent.Pipeline
 @using CodingAgent.Pipeline.Models
+@using CodingAgent.Web.Components.Connections
 @inherits ProviderSectionBase
 
 <section class="settings-section">
     <h2>Issue trackers</h2>
     <p class="section-description">Connect to issue trackers to fetch work items labeled <code>agent:next</code> for pipeline processing.</p>
-    <div class="provider-list">
-        @foreach (var p in Providers)
-        {
-            <div class="provider-card">
+    <ConnectionGroups Connections="Providers" Projects="Projects" ChosenProjectId="@ChosenProjectId">
+        <Card Context="p">
+            <div class="provider-card" @key="p.Id">
                 <div class="provider-info">
                     <strong>@p.DisplayName</strong>
                     <span class="provider-type">@p.ProviderType</span>
-                    <span class="provider-detail">@p.Settings.GetValueOrDefault(ProviderSettingKeys.Owner, "")/@p.Settings.GetValueOrDefault(ProviderSettingKeys.Repo, "")</span>
+                    <span class="provider-detail">@ConnectionPlace.Full(p)</span>
                 </div>
+                @if (Projects is not null)
+                {
+                    <ConnectionOwnerSelect Connection="p" Projects="Projects" OnChange="owner => OnOwnerChange.InvokeAsync((p, owner))" />
+                }
                 <div class="provider-actions">
                     <button class="btn-initialize" @onclick="() => InitializeRepository(p)"
                             disabled="@(_initializingProviderId != null)">
@@ -27,8 +31,8 @@
                     <div class="settings-status @(_initializeIsError ? "status-error" : "status-success")">@if (_initializeIconName is not null) {<Icon Name="@_initializeIconName" />} @_initializeStatus</div>
                 }
             </div>
-        }
-    </div>
+        </Card>
+    </ConnectionGroups>
 
     @if (_showDeleteConfirm && _deletingProviderId != null)
     {

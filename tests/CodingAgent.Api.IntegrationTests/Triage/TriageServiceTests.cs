@@ -43,6 +43,7 @@ public sealed class TriageServiceTests
     private readonly Mock<IProviderFactory> _providers = new();
     private readonly Mock<IIssueProvider> _issues = new();
     private readonly Dictionary<Guid, TriageRecord> _records = [];
+    private readonly AgentRoutingTestSupport.SemaphoreLockProvider _locks = new();
 
     public TriageServiceTests()
     {
@@ -75,7 +76,7 @@ public sealed class TriageServiceTests
 
     private TriageService Service() => new(
         new Factory(_db), _store.Object, _config.Object, _runs.Object, _tracker.Object,
-        AgentRoutingTestSupport.Router(new Factory(_db)), Serilog.Log.Logger);
+        AgentRoutingTestSupport.Router(new Factory(_db)), new ConnectionLock(_locks, TimeProvider.System, TimeSpan.FromMilliseconds(50)), Serilog.Log.Logger);
 
     private TriageIssueCreator Creator() => new(
         _store.Object, _config.Object, NoProfiles(), _providers.Object, new NoLocks(), _tracker.Object, Serilog.Log.Logger);
@@ -190,6 +191,34 @@ public sealed class TriageServiceTests
         feedback.Answers.Should().ContainSingle().Which.Answer.Should().Be("Mornings");
         await using var db = new Factory(_db).CreateDbContext();
         (await db.WorkItems.CountAsync()).Should().Be(2);
+    }
+
+    /// <summary>
+    /// Spec 062 DD3: a triage takes its repositories from the project and inserts its job under the connection lock, so a
+    /// repository cannot move to another project in between.
+    /// </summary>
+    [Fact]
+    public async Task WhileAChangeOfConnectionsIsSaved_NoTriageStarts_AndNoneIsRunAgain()
+    {
+        var created = await Service().CreateAsync(Request(), CancellationToken.None);
+        await CompleteAllWorkItemsAsync();
+        _records[created.Record.Id] = created.Record;
+        var create = () => Service().CreateAsync(Request(), CancellationToken.None);
+        var rerun = () => Service().RerunAsync(created.Record.Id, new RerunTriageRequest { Author = "ben" }, CancellationToken.None);
+
+        await using (await _locks.AcquireAsync(ConnectionLock.LockName))
+        {
+            foreach (var act in new[] { create, rerun })
+            {
+                var refused = (await act.Should().ThrowAsync<TriageRequestException>()).Which;
+                (refused.StatusCode, refused.Message).Should().Be((409, "Another change is being saved. Try again."));
+            }
+        }
+
+        await using var db = new Factory(_db).CreateDbContext();
+        (await db.WorkItems.CountAsync()).Should().Be(1);
+        (await db.Triages.CountAsync()).Should().Be(1);
+        (await rerun()).Record.Attempts.Should().HaveCount(2);
     }
 
     [Fact]

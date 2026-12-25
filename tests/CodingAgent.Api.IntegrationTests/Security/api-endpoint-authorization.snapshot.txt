@@ -71,8 +71,19 @@ GET /api/ui/settings/projects -> Ui: Ui.Admin, Ui.AnyAccess
 PUT /api/ui/settings/projects -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 DELETE /api/ui/settings/projects/{id} -> Ui: Ui.Admin, Ui.AnyAccess
 GET /api/ui/settings/projects/{id} -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+GET /api/ui/settings/projects/{projectId}/connections -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+POST /api/ui/settings/projects/{projectId}/connections -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+POST /api/ui/settings/projects/{projectId}/connections/check -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+POST /api/ui/settings/projects/{projectId}/connections/repositories -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+DELETE /api/ui/settings/projects/{projectId}/connections/{connectionId} -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+PUT /api/ui/settings/projects/{projectId}/connections/{connectionId} -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+POST /api/ui/settings/projects/{projectId}/connections/{connectionId}/agent-labels -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+PUT /api/ui/settings/projects/{projectId}/epic-tracker -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 GET /api/ui/settings/projects/{projectId}/notifications/status -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 POST /api/ui/settings/projects/{projectId}/notifications/test -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+POST /api/ui/settings/projects/{projectId}/repositories -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+DELETE /api/ui/settings/projects/{projectId}/repositories/{templateId} -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+PUT /api/ui/settings/projects/{projectId}/repositories/{templateId}/binding -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 PUT /api/ui/settings/projects/{projectId}/templates -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 DELETE /api/ui/settings/projects/{projectId}/templates/{templateId} -> Ui: Ui.Admin, Ui.AnyAccess
 GET /api/ui/settings/provider-configs -> Ui: Ui.Admin, Ui.AnyAccess
@@ -80,6 +91,7 @@ PUT /api/ui/settings/provider-configs -> Ui: Ui.Admin, Ui.AnyAccess
 POST /api/ui/settings/provider-configs/actions-access -> Ui: Ui.Admin, Ui.AnyAccess
 POST /api/ui/settings/provider-configs/check -> Ui: Ui.Admin, Ui.AnyAccess
 POST /api/ui/settings/provider-configs/initialize -> Ui: Ui.Admin, Ui.AnyAccess
+PUT /api/ui/settings/provider-configs/owner -> Ui: Ui.Admin, Ui.AnyAccess
 POST /api/ui/settings/provider-configs/repositories -> Ui: Ui.Admin, Ui.AnyAccess
 DELETE /api/ui/settings/provider-configs/{id} -> Ui: Ui.Admin, Ui.AnyAccess
 GET /api/ui/settings/provider-configs/{id}/agent-labels -> Ui: Ui.Admin, Ui.AnyAccess

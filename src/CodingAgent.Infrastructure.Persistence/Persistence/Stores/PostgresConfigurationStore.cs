@@ -242,27 +242,18 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
         var entity = await db.ProviderConfigs
             .FirstOrDefaultAsync(e => e.Id == guid, ct);
 
-        var jsonDoc = SerializeToJson(config);
-
         if (entity is null)
         {
-            entity = new ProviderConfigEntity
-            {
-                Id = guid,
-                Kind = config.Kind,
-                DisplayName = config.DisplayName,
-                ProviderType = config.ProviderType,
-                Enabled = true,
-                Configuration = jsonDoc
-            };
-            db.ProviderConfigs.Add(entity);
+            db.ProviderConfigs.Add(NewProviderConfigEntity(guid, config));
         }
         else
         {
-            entity.Kind = config.Kind;
+            if (entity.Kind != config.Kind)
+                throw new ArgumentException("A connection keeps its kind.");
+            // The owner stays as it is: callers of this save do not know it (IConnectionStore changes it).
             entity.DisplayName = config.DisplayName;
             entity.ProviderType = config.ProviderType;
-            entity.Configuration = jsonDoc;
+            entity.Configuration = SerializeProviderConfig(config);
         }
 
         await db.SaveChangesAsync(ct);
@@ -652,6 +643,11 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
                     templates.Count, guid);
             }
 
+            // Spec 062 7.3: its connections go there too; they never become global on their own.
+            var connections = await db.ProviderConfigs.Where(c => c.ProjectId == guid).ToListAsync(ct);
+            foreach (var connection in connections)
+                connection.ProjectId = defaultGuid;
+
             // Spec 059 req 9.2: the project's last-delivery rows go with it, in the same save.
             var deliveryKeyPrefix = NotificationDeliveryStatusStore.ProjectKeyPrefix(guid);
             db.KeyValueStore.RemoveRange(db.KeyValueStore.Where(kv => kv.Key.StartsWith(deliveryKeyPrefix)));
@@ -659,6 +655,7 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             db.Projects.Remove(entity);
             await db.SaveChangesAsync(ct);
             InvalidateProjectCaches();
+            InvalidateProviderCaches(connections);
         }
         finally
         {
@@ -737,24 +734,15 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             var entity = await db.PipelineJobTemplates
                 .FirstOrDefaultAsync(e => e.Id == templateGuid, ct);
 
-            var jsonDoc = SerializeToJson(template);
-
             if (entity is null)
             {
-                entity = new PipelineJobTemplateEntity
-                {
-                    Id = templateGuid,
-                    ProjectId = projectGuid,
-                    Name = template.Name,
-                    Configuration = jsonDoc
-                };
-                db.PipelineJobTemplates.Add(entity);
+                db.PipelineJobTemplates.Add(NewTemplateEntity(templateGuid, projectGuid, template));
             }
             else
             {
                 entity.ProjectId = projectGuid;
                 entity.Name = template.Name;
-                entity.Configuration = jsonDoc;
+                entity.Configuration = SerializeToJson(template);
             }
 
             await db.SaveChangesAsync(ct);
@@ -818,9 +806,19 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             if (entity is null)
                 return;
 
+            // Spec 062 7.1: the connections it uses that belong to the project it leaves move with it.
+            var connectionIds = ConnectionIdsOf(DeserializeFromEntity<PipelineJobTemplate>(entity.Configuration));
+            var source = entity.ProjectId;
+            var moving = await db.ProviderConfigs
+                .Where(c => c.ProjectId == source && connectionIds.Contains(c.Id))
+                .ToListAsync(ct);
+            foreach (var connection in moving)
+                connection.ProjectId = targetGuid;
+
             entity.ProjectId = targetGuid;
             await db.SaveChangesAsync(ct);
             InvalidateProjectCaches();
+            InvalidateProviderCaches(moving);
         }
         finally
         {
@@ -856,8 +854,45 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
     private static ProviderConfig? DeserializeProviderConfig(ProviderConfigEntity entity)
     {
         if (entity.Configuration is null) return null;
-        return JsonSerializer.Deserialize<ProviderConfig>(entity.Configuration, JsonOptions);
+        var config = JsonSerializer.Deserialize<ProviderConfig>(entity.Configuration, JsonOptions);
+        // The column is the only record of the owner.
+        config?.OwnerProjectId = entity.ProjectId?.ToString();
+        return config;
     }
+
+    /// <summary>The row of a new connection, with the owner <paramref name="config"/> names.</summary>
+    internal static ProviderConfigEntity NewProviderConfigEntity(Guid id, ProviderConfig config)
+    {
+        Guid? owner = null;
+        if (config.OwnerProjectId is { } ownerText)
+            owner = Guid.TryParse(ownerText, out var parsed) ? parsed : throw new ArgumentException($"Invalid project ID: {ownerText}");
+        return new ProviderConfigEntity
+        {
+            Id = id,
+            Kind = config.Kind,
+            DisplayName = config.DisplayName,
+            ProviderType = config.ProviderType,
+            Enabled = true,
+            ProjectId = owner,
+            Configuration = SerializeProviderConfig(config)
+        };
+    }
+
+    private static List<Guid> ConnectionIdsOf(PipelineJobTemplate? template) =>
+        new[] { template?.RepoProviderId, template?.IssueProviderId, template?.BrainProviderId, template?.PipelineProviderId }
+            .Select(id => Guid.TryParse(id, out var guid) ? guid : (Guid?)null).OfType<Guid>().Distinct().ToList();
+
+    /// <summary>The row of a new template.</summary>
+    internal static PipelineJobTemplateEntity NewTemplateEntity(Guid id, Guid projectId, PipelineJobTemplate template) => new()
+    {
+        Id = id,
+        ProjectId = projectId,
+        Name = template.Name,
+        Configuration = SerializeToJson(template)
+    };
+
+    /// <summary>The JSON of a connection, without its owner, so that no second, old value of it is stored.</summary>
+    private static string SerializeProviderConfig(ProviderConfig config) => SerializeToJson(config.WithOwner(null));
 
     private static PipelineProject? DeserializeProject(ProjectEntity entity, ILookup<Guid, string> membership)
     {
@@ -910,6 +945,12 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
     private void InvalidateProviderCache(ProviderKind kind)
     {
         _cache.Remove(ProviderCachePrefix + (int)kind);
+    }
+
+    private void InvalidateProviderCaches(IEnumerable<ProviderConfigEntity> changed)
+    {
+        foreach (var kind in changed.Select(c => c.Kind).Distinct())
+            InvalidateProviderCache(kind);
     }
 
     private void InvalidateProjectCaches()

@@ -42,7 +42,7 @@ public sealed class GitHubAppProviderFormTests : E2ETestBase
     /// GitHub App form inputs all use @bind:event="oninput" so FillAsync fires the binding immediately.
     /// </summary>
     private Task FillAsync(string label, string value) =>
-        Page.Locator($"div.provider-form div.form-group:has(label:text-is('{label}')) input").FillAsync(value);
+        Page.Locator($"div.provider-form {FormFields.Group(label)} input").FillAsync(value);
 
     /// <summary>The validation message element inside the provider form.</summary>
     private ILocator Message => Page.Locator("div.provider-form .settings-status").First;
@@ -196,7 +196,7 @@ public sealed class GitHubAppProviderFormTests : E2ETestBase
         await Assertions.Expect(Message).ToHaveClassAsync(new System.Text.RegularExpressions.Regex("status-success"));
 
         // Select the returned repo from the dropdown that appears after a successful fetch
-        await Page.Locator("div.provider-form div.form-group:has(label:text-is('Repository')) select")
+        await Page.Locator($"div.provider-form {FormFields.Group("Repository")} select")
             .SelectOptionAsync("e2e-org/e2e-repo");
 
         // Save
@@ -364,7 +364,7 @@ public sealed class GitHubAppProviderFormTests : E2ETestBase
 
         // The Display Name input keeps its value (form stayed open)
         await Assertions.Expect(
-            Page.Locator("div.provider-form div.form-group:has(label:text-is('Display Name')) input"))
+            Page.Locator($"div.provider-form {FormFields.Group("Display Name")} input"))
             .ToHaveValueAsync(displayName);
     }
 

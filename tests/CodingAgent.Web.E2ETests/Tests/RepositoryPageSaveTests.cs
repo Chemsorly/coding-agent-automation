@@ -92,20 +92,20 @@ public sealed class RepositoryPageSaveTests : E2ETestBase
 
         var bindingCard = Page.Locator("[data-testid='binding-card']");
 
-        // Select brain provider — use the form-group containing the "Brain Provider" label
+        // Select brain provider — use the form-group containing the "Brain (optional)" label
         var brainGroup = bindingCard.Locator(".form-group").Filter(
-            new LocatorFilterOptions { Has = Page.Locator("label", new PageLocatorOptions()).Filter(new LocatorFilterOptions { HasText = "Brain Provider (optional)" }) });
+            new LocatorFilterOptions { Has = Page.Locator("label", new PageLocatorOptions()).Filter(new LocatorFilterOptions { HasText = "Brain (optional)" }) });
         await brainGroup.Locator("select").SelectOptionAsync("brain-u03");
 
         // Wait for brain-sharing-hint to appear (conditional rendering after BrainProviderId is set)
         await Page.WaitForSelectorAsync("[data-testid='brain-sharing-hint']", new() { Timeout = 5_000 });
 
-        // Check Brain Repository Read-Only
-        await Page.GetByLabel("Brain Repository Read-Only").CheckAsync();
+        // Check Brain read-only
+        await Page.GetByLabel("Brain read-only").CheckAsync();
 
         // Select pipeline provider
         var pipelineGroup = bindingCard.Locator(".form-group").Filter(
-            new LocatorFilterOptions { Has = Page.Locator("label", new PageLocatorOptions()).Filter(new LocatorFilterOptions { HasText = "Pipeline/CI Provider (optional)" }) });
+            new LocatorFilterOptions { Has = Page.Locator("label", new PageLocatorOptions()).Filter(new LocatorFilterOptions { HasText = "CI (optional)" }) });
         await pipelineGroup.Locator("select").SelectOptionAsync("pipeline-u03");
 
         // Fill stack labels and press Tab (field uses @onchange)
@@ -141,11 +141,11 @@ public sealed class RepositoryPageSaveTests : E2ETestBase
         // Assert brain and pipeline selects show saved values
         var bindingCard2 = Page.Locator("[data-testid='binding-card']");
         var brainGroup2 = bindingCard2.Locator(".form-group").Filter(
-            new LocatorFilterOptions { Has = Page.Locator("label", new PageLocatorOptions()).Filter(new LocatorFilterOptions { HasText = "Brain Provider (optional)" }) });
+            new LocatorFilterOptions { Has = Page.Locator("label", new PageLocatorOptions()).Filter(new LocatorFilterOptions { HasText = "Brain (optional)" }) });
         Assert.Equal("brain-u03", await brainGroup2.Locator("select").InputValueAsync());
 
         var pipelineGroup2 = bindingCard2.Locator(".form-group").Filter(
-            new LocatorFilterOptions { Has = Page.Locator("label", new PageLocatorOptions()).Filter(new LocatorFilterOptions { HasText = "Pipeline/CI Provider (optional)" }) });
+            new LocatorFilterOptions { Has = Page.Locator("label", new PageLocatorOptions()).Filter(new LocatorFilterOptions { HasText = "CI (optional)" }) });
         Assert.Equal("pipeline-u03", await pipelineGroup2.Locator("select").InputValueAsync());
 
         // Assert stack labels value

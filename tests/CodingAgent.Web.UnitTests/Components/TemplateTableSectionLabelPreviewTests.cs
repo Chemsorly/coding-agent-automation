@@ -39,8 +39,6 @@ public class TemplateTableSectionLabelPreviewTests : BunitContext
             })
             .Add(s => s.IssueProviders, [new ProviderConfig { Id = "ip-prev-1", DisplayName = "Issues", Kind = ProviderKind.Issue, ProviderType = "GitHub" }])
             .Add(s => s.RepoProviders, [new ProviderConfig { Id = RepoProviderId, DisplayName = "Repo", Kind = ProviderKind.Repository, ProviderType = "GitHub" }])
-            .Add(s => s.BrainProviders, [])
-            .Add(s => s.PipelineProviders, [])
             .Add(s => s.IsLoopActive, false)
             .Add(s => s.RecentlyToggled, new HashSet<string>())
             .Add(s => s.TemplateStatuses, new Dictionary<string, ConfigStatusSnapshot>())

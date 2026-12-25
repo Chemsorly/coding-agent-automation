@@ -26,12 +26,13 @@ else
     @* Global admins reach this page from the Settings tree, so it keeps the tree; a project admin sees the project alone. *@
     <SettingsShell @ref="_shell"
                    Title="@(Access.IsAdmin ? "Settings" : "Project settings")"
-                   Subtitle="@(Access.IsAdmin ? SettingsShell.SettingsSubtitle : "Templates, overrides and integrations of this project")"
+                   Subtitle="@(Access.IsAdmin ? SettingsShell.SettingsSubtitle : "Pipelines, connections and settings of this project")"
                    ShowTree="Access.IsAdmin"
                    SelectedNode="@SettingsNodes.ForProject(ProjectId)">
         <InlineStatus Message="@_statusMessage" IsError="@_isError" OnDismissed="ClearStatus" />
         <ProjectDetailSection
             ProjectId="@ProjectId"
+            InitialTab="@Tab"
             ConfigClient="ConfigClient"
             OnProjectSaved="HandleProjectSaved"
             OnShowStatus="HandleShowStatus" />
@@ -40,6 +41,8 @@ else
 
 @code {
     [Parameter] public string ProjectId { get; set; } = default!;
+
+    [SupplyParameterFromQuery(Name = "tab")] public string? Tab { get; set; }
 
     private string? _statusMessage;
     private bool _isError;

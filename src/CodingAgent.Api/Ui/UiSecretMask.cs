@@ -220,6 +220,7 @@ internal static class UiSecretMask
         Settings = settings,
         SetupSteps = config.SetupSteps,
         SteeringContent = config.SteeringContent,
+        OwnerProjectId = config.OwnerProjectId,
     };
 
     private static Dictionary<string, string> RestoreValues(
