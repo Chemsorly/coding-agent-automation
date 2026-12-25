@@ -48,6 +48,14 @@ public interface IPullRequestHousekeepingProvider : IAsyncDisposable
             $"{GetType().Name} does not support UpdatePullRequestBranchAsync.");
 
     /// <summary>
+    /// Whether a required check failed on the head commit of the pull request. <c>false</c> when the required checks
+    /// passed, still run or were cancelled, and when the provider cannot tell which checks are required.
+    /// Default returns false (for providers that do not implement it).
+    /// </summary>
+    Task<bool> HasFailedRequiredCheckAsync(int prNumber, CancellationToken ct)
+        => Task.FromResult(false);
+
+    /// <summary>
     /// Extracts linked issue references from a pull request. Provider-dependent.
     /// Returns issue identifiers (e.g., "42", "PROJ-123"). Default returns empty.
     /// </summary>

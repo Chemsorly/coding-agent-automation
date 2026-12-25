@@ -58,6 +58,54 @@ public partial class GitHubRepositoryProvider
             prNumber, Owner, Repo);
     }
 
+    private const string HeadCommitChecksQuery =
+        "query($owner: String!, $repo: String!, $number: Int!) { repository(owner: $owner, name: $repo) { pullRequest(number: $number) { commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { ... on CheckRun { name startedAt conclusion isRequired(pullRequestNumber: $number) } ... on StatusContext { context state isRequired(pullRequestNumber: $number) } } } } } } } } } }";
+
+    /// <inheritdoc />
+    public async Task<bool> HasFailedRequiredCheckAsync(int prNumber, CancellationToken ct)
+    {
+        var graphqlBody = JsonSerializer.Serialize(new
+        {
+            query = HeadCommitChecksQuery,
+            variables = new { owner = Owner, repo = Repo, number = prNumber }
+        });
+        var response = await ExecuteWithResilienceAsync(
+            client => client.Connection.Post<object>(
+                DeriveGraphQlUri(), graphqlBody, "application/json", "application/json",
+                cancellationToken: ct),
+            "HasFailedRequiredCheck", ct, isGraphQL: true);
+        ThrowIfGraphQlErrors(response.HttpResponse.Body, "statusCheckRollup");
+
+        using var document = JsonDocument.Parse((string)response.HttpResponse.Body);
+        var rollup = document.RootElement.GetProperty("data").GetProperty("repository").GetProperty("pullRequest")
+            .GetProperty("commits").GetProperty("nodes")[0].GetProperty("commit").GetProperty("statusCheckRollup");
+
+        // The rollup is null as long as no check has been reported for the commit.
+        return rollup.ValueKind != JsonValueKind.Null
+               && HasFailedRequiredCheck(rollup.GetProperty("contexts").GetProperty("nodes"));
+    }
+
+    /// <summary>
+    /// Whether a required check failed. The other checks do not block the merge, so they are ignored. A commit can hold
+    /// several runs of one check (a re-run, a second event); only the latest one counts.
+    /// </summary>
+    private static bool HasFailedRequiredCheck(JsonElement checks)
+    {
+        var required = checks.EnumerateArray().Where(check => check.GetProperty("isRequired").GetBoolean()).ToList();
+
+        // A run without a start time is queued, so it is the latest one. A run has no conclusion until it is finished.
+        var runs = required
+            .Where(check => check.TryGetProperty("name", out _))
+            .GroupBy(run => run.GetProperty("name").GetString())
+            .Select(sameName => sameName.MaxBy(run => run.GetProperty("startedAt").GetString() ?? "9", StringComparer.Ordinal))
+            .Select(run => run.GetProperty("conclusion").GetString());
+        var statuses = required
+            .Where(check => check.TryGetProperty("context", out _))
+            .Select(status => status.GetProperty("state").GetString());
+
+        return runs.Concat(statuses).Any(result => result is "FAILURE" or "ERROR" or "TIMED_OUT" or "STARTUP_FAILURE");
+    }
+
     // ── Branch cleanup (spec 040) ─────────────────────────────────────────────
 
     /// <inheritdoc />
