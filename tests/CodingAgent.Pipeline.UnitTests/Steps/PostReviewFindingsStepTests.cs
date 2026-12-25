@@ -5,7 +5,9 @@ using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using CodingAgent.Pipeline.Services.Steps;
+using CodingAgent.Pipeline.UnitTests.Services;
 using Moq;
+using Serilog.Events;
 
 namespace CodingAgent.Pipeline.UnitTests.Steps;
 
@@ -18,8 +20,12 @@ public class PostReviewFindingsStepTests : IDisposable
 {
     private readonly Mock<IPipelineCallbacks> _callbacks = new();
     private readonly Mock<IRepositoryProvider> _repoProvider = new();
-    private readonly Serilog.ILogger _logger = new Serilog.LoggerConfiguration().CreateLogger();
+    private readonly CaptureSink _sink = new();
+    private readonly Serilog.ILogger _logger;
     private readonly List<CancellationTokenSource> _tokenSources = new();
+
+    public PostReviewFindingsStepTests() =>
+        _logger = new Serilog.LoggerConfiguration().WriteTo.Sink(_sink).CreateLogger();
 
     private PipelineStepContext BuildContext(PipelineRun run)
     {
@@ -390,6 +396,113 @@ public class PostReviewFindingsStepTests : IDisposable
         capturedTypes[1].Should().Be(PullRequestReviewType.Comment,
             "own-PR restriction should cause downgrade from RequestChanges to Comment");
     }
+
+    // ─── Collapsing old reviews ───────────────────────────────────────────────
+
+    private const string SupersededBody =
+        "<!-- agent:pr-review-superseded -->\n<details>\n<summary>⏳ Superseded by newer review (click to expand)</summary>\n\n" +
+        "_This review has been superseded by a newer run below._\n\n</details>";
+
+    private static PipelineRun BuildReviewRunWithWarning()
+    {
+        var run = new PipelineRun
+        {
+            RunId = "test-run",
+            IssueIdentifier = "42",
+            IssueTitle = "Test PR",
+            IssueProviderConfigId = "ip",
+            RepoProviderConfigId = "rp",
+            StartedAt = DateTime.UtcNow,
+            RunType = PipelineRunType.Review,
+            CodeReviewAgentsRun = new[] { "StyleBot" }
+        };
+        run.SetCodeReviewCounts(0, 1, 0);
+        run.CodeReviewAgentFindings["StyleBot"] = "[WARNING] Naming issues";
+        return run;
+    }
+
+    private void VerifyNewReviewPosted(Times times) =>
+        _repoProvider.Verify(r => r.SubmitPullRequestReviewAsync(
+            42, It.IsAny<string>(), PullRequestReviewType.RequestChanges, It.IsAny<CancellationToken>()), times);
+
+    [Theory]
+    [InlineData(20)]
+    [InlineData(21)]
+    public async Task ExecuteAsync_ManyOldReviews_CollapsesAtMostTwentyAndPostsTheNewOne(int oldReviews)
+    {
+        // A review stays findable until it is collapsed, as on a real provider.
+        var open = Enumerable.Range(101, oldReviews).Select(i => (long)i).ToList();
+        var updates = new List<(long Id, string Body)>();
+        _repoProvider.Setup(r => r.FindExistingReviewCommentAsync(42, CommentMarkers.PrReview, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => open.Count > 0 ? open[0] : null);
+        _repoProvider.Setup(r => r.UpdateReviewCommentAsync(
+                42, It.IsAny<long>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<int, long, string, CancellationToken>((_, id, body, _) =>
+            {
+                open.Remove(id);
+                updates.Add((id, body));
+            })
+            .Returns(Task.CompletedTask);
+
+        await new PostReviewFindingsStep().ExecuteAsync(BuildContext(BuildReviewRunWithWarning()), CancellationToken.None);
+
+        updates.Select(u => u.Id).Should().Equal(Enumerable.Range(101, 20).Select(i => (long)i));
+        updates.Should().OnlyContain(u => u.Body == SupersededBody);
+        open.Should().Equal(Enumerable.Range(121, oldReviews - 20).Select(i => (long)i));
+        _repoProvider.Verify(r => r.FindExistingReviewCommentAsync(
+            42, CommentMarkers.PrReview, It.IsAny<CancellationToken>()), Times.Exactly(21));
+        VerifyNewReviewPosted(Times.Once());
+
+        // With exactly 20 the warning is logged too, although none remain, so only the case with a leftover asserts it.
+        if (oldReviews > 20)
+        {
+            _sink.Events.Should().ContainSingle(e => e.Level == LogEventLevel.Warning
+                && e.MessageTemplate.Text.Contains("Reached max collapse iterations", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]  // looking for the old review fails
+    [InlineData(false)] // updating it fails
+    public async Task ExecuteAsync_CollapsingFails_StillPostsTheNewReview(bool lookupFails)
+    {
+        var failure = new HttpRequestException("502 Bad Gateway");
+        var lookup = _repoProvider.Setup(r => r.FindExistingReviewCommentAsync(
+            42, CommentMarkers.PrReview, It.IsAny<CancellationToken>()));
+        if (lookupFails)
+            lookup.ThrowsAsync(failure);
+        else
+            lookup.ReturnsAsync(101L);
+        _repoProvider.Setup(r => r.UpdateReviewCommentAsync(
+                42, It.IsAny<long>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(failure);
+        var run = BuildReviewRunWithWarning();
+
+        var result = await new PostReviewFindingsStep().ExecuteAsync(BuildContext(run), CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        run.FailureReason.Should().BeNull();
+        _repoProvider.Verify(r => r.UpdateReviewCommentAsync(
+            42, 101L, It.IsAny<string>(), It.IsAny<CancellationToken>()), lookupFails ? Times.Never() : Times.Once());
+        VerifyNewReviewPosted(Times.Once());
+        _sink.Events.Should().ContainSingle(e => e.Level == LogEventLevel.Warning && e.Exception == failure);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_CancelledWhileCollapsing_LeavesTheStepWithoutPostingAReview()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        _repoProvider.Setup(r => r.FindExistingReviewCommentAsync(42, CommentMarkers.PrReview, cts.Token))
+            .ThrowsAsync(new OperationCanceledException(cts.Token));
+        var context = BuildContext(BuildReviewRunWithWarning());
+
+        var act = () => new PostReviewFindingsStep().ExecuteAsync(context, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        VerifyNewReviewPosted(Times.Never());
+    }
+
     public void Dispose()
     {
         foreach (var cts in _tokenSources)
