@@ -182,15 +182,18 @@ public sealed class ProjectConnectionRouteTests(ConnectionsApiFactory api)
         var epics = await api.ConnectionAsync(ProviderKind.Issue, name: "Roadmap");
         var template = await api.TemplateAsync(project, repo, brain: globalBrain.Id);
         await api.Store.SaveProjectAsync((await api.Store.GetProjectByIdAsync(project, default))! with { EpicIssueProviderId = epics.Id }, default);
-        var gate = new QualityGateConfiguration { Id = Guid.NewGuid().ToString(), DisplayName = "Gate name", MatchLabels = ["zz-gate", "zz-shared"] };
-        var reviewer = new ReviewerConfiguration { Id = Guid.NewGuid().ToString(), DisplayName = "Reviewer name", MatchLabels = ["ZZ-shared", "zz-review"], Agents = [] };
+        var gate = new QualityGateConfiguration { Id = Guid.NewGuid().ToString(), DisplayName = "Gate name", MatchLabels = ["zz-gate", "zz-shared"], TestCommand = "hidden-command" };
+        var off = new QualityGateConfiguration { Id = Guid.NewGuid().ToString(), DisplayName = "Gate that is off", MatchLabels = ["zz-off"], Enabled = false };
+        var reviewer = new ReviewerConfiguration { Id = Guid.NewGuid().ToString(), DisplayName = "Reviewer name", MatchLabels = ["ZZ-shared", "zz-review"], Agents = [new ReviewAgent { Name = "Agent", Prompt = "hidden-prompt" }] };
         await api.Store.SaveQualityGateConfigAsync(gate, default);
+        await api.Store.SaveQualityGateConfigAsync(off, default);
         await api.Store.SaveReviewerConfigAsync(reviewer, default);
         await api.Store.UpdatePipelineConfigAsync(c => c with { AutoBrainConsolidationAfterRuns = 7 }, default);
 
         var response = await api.ProjectAdmin(project).GetAsync($"/api/ui/settings{Path(project)}");
         // The other tests of the collection share the store.
         await api.Store.DeleteQualityGateConfigAsync(gate.Id, default);
+        await api.Store.DeleteQualityGateConfigAsync(off.Id, default);
         await api.Store.DeleteReviewerConfigAsync(reviewer.Id, default);
         await api.Store.UpdatePipelineConfigAsync(c => c with { AutoBrainConsolidationAfterRuns = 0 }, default);
         var page = await ReadAsync<UiProjectConnections>(response);
@@ -203,9 +206,11 @@ public sealed class ProjectConnectionRouteTests(ConnectionsApiFactory api)
         page.EpicTrackerName.Should().Be("Roadmap");
         page.AllowedServers.Should().Equal("https://api.github.com", "https://gitlab.com", "https://git.example.com");
         page.StackLabels.Where(l => l.StartsWith("zz-", StringComparison.OrdinalIgnoreCase)).Should().Equal("zz-gate", "zz-review", "zz-shared");
+        page.QualityGates.Should().ContainEquivalentOf(new UiLabelTarget(gate.DisplayName, gate.MatchLabels)).And.NotContain(g => g.Name == off.DisplayName);
+        page.Reviewers.Should().ContainEquivalentOf(new UiLabelTarget(reviewer.DisplayName, reviewer.MatchLabels));
         page.BrainReviewAfterRuns.Should().Be(7);
         var text = await response.Content.ReadAsStringAsync();
-        foreach (var hidden in new[] { foreign.Id, "Payments", "Global code", "stored-key", "Gate name", "Reviewer name", RepoOf(globalBrain) })
+        foreach (var hidden in new[] { foreign.Id, "Payments", "Global code", "stored-key", "hidden-command", "hidden-prompt", RepoOf(globalBrain) })
             text.Should().NotContain(hidden);
     }
 

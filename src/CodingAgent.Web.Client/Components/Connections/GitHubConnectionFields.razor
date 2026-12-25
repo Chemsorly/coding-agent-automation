@@ -15,29 +15,29 @@
     <input id="@Id(ProviderSettingKeys.InstallationId)" type="text" value="@Value(ProviderSettingKeys.InstallationId)" @oninput="e => SetAsync(ProviderSettingKeys.InstallationId, e.Value)" placeholder="78901234" />
 </div>
 <div class="form-group">
-    <label for="@Id(ProviderSettingKeys.PrivateKeyBase64)">Private Key (.pem file)</label>
-    <InputFile id="@Id(ProviderSettingKeys.PrivateKeyBase64)" OnChange="OnKeyFileSelected" accept=".pem" />
-    <div class="input-with-action" style="margin-top: 0.5rem;">
+    <label for="@Id(ProviderSettingKeys.PrivateKeyBase64)">
+        Private Key (.pem file)
         @if (Value(ProviderSettingKeys.PrivateKeyBase64).Length > 0)
         {
             <span class="key-status"><Icon Name="check-circle" Size="14" /> Key loaded</span>
         }
-        <button type="button" class="btn-edit" @onclick="OnFetchRepositories" disabled="@LoadingRepositories">
-            @(LoadingRepositories ? "Loading..." : "Fetch Repos")
-        </button>
-    </div>
+    </label>
+    <InputFile id="@Id(ProviderSettingKeys.PrivateKeyBase64)" OnChange="OnKeyFileSelected" accept=".pem" />
 </div>
 @if (Repositories.Count > 0)
 {
     <div class="form-group">
         <label for="@Id(ProviderSettingKeys.Repo)">Repository</label>
-        <select id="@Id(ProviderSettingKeys.Repo)" value="@SelectedRepository" @onchange="e => SelectedRepositoryChanged.InvokeAsync(e.Value?.ToString())">
-            <option value="">-- Select Repository --</option>
-            @foreach (var fullName in Repositories.Select(r => r.FullName))
-            {
-                <option value="@fullName">@fullName</option>
-            }
-        </select>
+        <div class="input-with-action">
+            <select id="@Id(ProviderSettingKeys.Repo)" value="@SelectedRepository" @onchange="e => SelectedRepositoryChanged.InvokeAsync(e.Value?.ToString())">
+                <option value="">-- Select Repository --</option>
+                @foreach (var fullName in Repositories.Select(r => r.FullName))
+                {
+                    <option value="@fullName">@fullName</option>
+                }
+            </select>
+            @FetchButton
+        </div>
     </div>
 }
 else
@@ -48,7 +48,10 @@ else
     </div>
     <div class="form-group">
         <label for="@Id(ProviderSettingKeys.Repo)">Repository</label>
-        <input id="@Id(ProviderSettingKeys.Repo)" type="text" value="@Value(ProviderSettingKeys.Repo)" @oninput="e => SetAsync(ProviderSettingKeys.Repo, e.Value)" placeholder="repo" />
+        <div class="input-with-action">
+            <input id="@Id(ProviderSettingKeys.Repo)" type="text" value="@Value(ProviderSettingKeys.Repo)" @oninput="e => SetAsync(ProviderSettingKeys.Repo, e.Value)" placeholder="repo" />
+            @FetchButton
+        </div>
     </div>
 }
 @if (ShowBaseBranch)
@@ -61,6 +64,12 @@ else
 
 @code {
     private const int MaxKeyFileSize = 32 * 1024;
+
+    // Beside the repository, which it fills in.
+    private RenderFragment FetchButton =>
+        @<button type="button" class="btn-edit" @onclick="OnFetchRepositories" disabled="@LoadingRepositories">
+            @(LoadingRepositories ? "Loading..." : "Fetch Repos")
+        </button>;
 
     private async Task OnKeyFileSelected(InputFileChangeEventArgs e)
     {

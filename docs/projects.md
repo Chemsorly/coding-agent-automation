@@ -370,7 +370,7 @@ The **Pipelines** page groups templates by project with project name headers. Ev
 
 1. **Repository, issue tracker and CI** — each part is a new connection or one that exists. Issue tracker and CI start as "Same as repository", which copies its credentials. They can also be on another provider, and CI can be "None: agents run only the local checks". Each part lists the permissions its app or token needs. When tracker and repository are on different providers, issues are not closed automatically when the change is merged.
 2. **Create the agent labels in the tracker** — on by default. If that fails, the repository is added all the same and the page says so; "Create labels" on the Connections tab repeats it.
-3. **Name, brain, stack labels and workflow switches** — the brain is optional: a global one, one of the project, or none. Everything else is set on the repository page.
+3. **Settings: display name, stack labels, brain and workflow switches** — while you type stack labels, the form shows which quality gates and reviewers they pick; a project admin sees their names here, not what they run. The brain is optional: a global one, one of the project, or none. Everything else is set on the repository page.
 
 Saving checks every new connection and shows the result at its part. Either everything is stored or nothing.
 

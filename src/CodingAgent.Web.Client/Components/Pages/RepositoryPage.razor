@@ -216,8 +216,8 @@ else
                         }
                         else if (!Access.IsAdmin)
                         {
-                            @* A project admin cannot read the quality gates and reviewers, only the labels they match. *@
-                            <StackLabelsHint Labels="PageService.Connections?.StackLabels ?? []" />
+                            @* A project admin cannot read what the quality gates and reviewers run, only their names and labels. *@
+                            <StackLabelsPreview Page="PageService.Connections" Labels="_bindingForm.RequiredLabels ?? []" />
                         }
                         @if (PageService.CanSwitchWork)
                         {

@@ -25,7 +25,7 @@ public sealed class TemplateValidationTests : E2ETestBase
         await form.SubmitAsync();
 
         await Assertions.Expect(form.Part(AddRepositoryPageObject.Repository).Locator("[data-testid='part-error']")).ToBeVisibleAsync();
-        await Assertions.Expect(form.Error.Filter(new() { HasText = "Name is required." })).ToBeVisibleAsync();
+        await Assertions.Expect(form.Error.Filter(new() { HasText = "Display Name is required." })).ToBeVisibleAsync();
         Assert.DoesNotContain(_requests, r => r.StartsWith("POST", StringComparison.Ordinal) && r.EndsWith("/repositories", StringComparison.Ordinal));
     }
 

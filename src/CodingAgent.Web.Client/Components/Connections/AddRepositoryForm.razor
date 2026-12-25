@@ -64,39 +64,44 @@
 </section>
 
 <section class="settings-section" data-testid="part-work">
-    <div class="cockpit-card-header"><h2>How agents work on it</h2></div>
+    <div class="cockpit-card-header"><h2>Settings</h2></div>
     <div class="connection-fields">
         <div class="form-group">
-            <label for="repository-name">Name</label>
+            <label for="repository-name">Display name</label>
             <input id="repository-name" type="text" value="@Name" @oninput="@(e => _name = e.Value?.ToString() ?? "")" data-testid="repository-name" />
         </div>
         <div class="form-group">
             <label for="repository-labels">Stack labels</label>
-            <input id="repository-labels" type="text" @bind="_labels" placeholder="e.g. dotnet, node" data-testid="repository-labels" />
+            <input id="repository-labels" type="text" @bind="_labels" @bind:event="oninput" placeholder="e.g. dotnet, node" data-testid="repository-labels" />
+            <StackLabelsPreview Page="Page" Labels="StackLabels" />
+        </div>
+        <div>
+            <div class="form-group">
+                <label for="repository-brain">Brain</label>
+                <select id="repository-brain" @bind="_brainId" data-testid="repository-brain">
+                    <option value="">None</option>
+                    @ConnectionOptions.Render(Brains, "brains", ProjectsInUse)
+                </select>
+            </div>
+            <BrainHint Selected="Brains.FirstOrDefault(b => b.Id == _brainId)" ProjectsInUse="ProjectsInUse"
+                OwnBrainLink="@(ProjectScope.IsDefault(ProjectId) || Brains.Any(b => b.IsProjects) ? null : $"projects/{ProjectId}?tab=connections")" />
+            @if (_brainId.Length > 0)
+            {
+                <div class="form-group form-checkbox">
+                    <label><input type="checkbox" @bind="_brainReadOnly" data-testid="repository-brain-read-only" /> Read only: runs use the brain but add nothing to it</label>
+                </div>
+            }
         </div>
     </div>
-    <StackLabelsHint Labels="Page.StackLabels" />
-    <div class="form-group">
-        <label for="repository-brain">Brain</label>
-        <select id="repository-brain" @bind="_brainId" data-testid="repository-brain">
-            <option value="">None</option>
-            @ConnectionOptions.Render(Brains, "brains", ProjectsInUse)
-        </select>
-    </div>
-    <BrainHint Selected="Brains.FirstOrDefault(b => b.Id == _brainId)" ProjectsInUse="ProjectsInUse"
-        OwnBrainLink="@(ProjectScope.IsDefault(ProjectId) || Brains.Any(b => b.IsProjects) ? null : $"projects/{ProjectId}?tab=connections")" />
-    @if (_brainId.Length > 0)
-    {
-        <div class="form-group form-checkbox">
-            <label><input type="checkbox" @bind="_brainReadOnly" data-testid="repository-brain-read-only" /> Read only: runs use the brain but add nothing to it</label>
+    <div role="group" aria-labelledby="repository-workflows">
+        <span id="repository-workflows" class="field-label">Workflows</span>
+        <div class="choice-switches">
+            <label><input type="checkbox" @bind="_implementation" /> Implementation</label>
+            <label><input type="checkbox" @bind="_review" /> PR review</label>
+            <label><input type="checkbox" @bind="_decomposition" /> Decomposition</label>
+            <label><input type="checkbox" @bind="_triage" /> Triage</label>
+            <label><input type="checkbox" @bind="_housekeeping" /> Housekeeping</label>
         </div>
-    }
-    <div class="choice-switches">
-        <label><input type="checkbox" @bind="_implementation" /> Implementation</label>
-        <label><input type="checkbox" @bind="_review" /> PR review</label>
-        <label><input type="checkbox" @bind="_decomposition" /> Decomposition</label>
-        <label><input type="checkbox" @bind="_triage" /> Triage</label>
-        <label><input type="checkbox" @bind="_housekeeping" /> Housekeeping</label>
     </div>
 </section>
 
@@ -186,6 +191,8 @@
         .. _ci.Mode == RepositoryPartMode.SameAsRepository ? [ProviderKind.Pipeline] : Array.Empty<ProviderKind>(),
     ];
 
+    private string[] StackLabels => _labels.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
     private string Name => _name ?? Chosen(_repository, ProviderKind.Repository)?.DisplayName ?? _repository.Draft.Value(ProviderSettingKeys.Repo);
 
     private void ChangeRepository(RepositoryPartState state)
@@ -215,7 +222,7 @@
         CheckEntered(UiRepositoryPart.IssueTracker, _tracker, ProviderKind.Issue);
         CheckEntered(UiRepositoryPart.Ci, _ci, ProviderKind.Pipeline);
         if (string.IsNullOrWhiteSpace(Name))
-            _error = "Name is required.";
+            _error = "Display Name is required.";
         if (_error is not null || _partErrors.Count > 0)
             return;
 
@@ -230,7 +237,7 @@
                 Ci = _ci.ToRequest(ProviderKind.Pipeline),
                 BrainId = _brainId.Length == 0 ? null : _brainId,
                 BrainReadOnly = _brainId.Length > 0 && _brainReadOnly,
-                StackLabels = _labels.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+                StackLabels = StackLabels,
                 ImplementationEnabled = _implementation,
                 ReviewEnabled = _review,
                 DecompositionEnabled = _decomposition,

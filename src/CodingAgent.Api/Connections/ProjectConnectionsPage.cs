@@ -8,7 +8,7 @@ namespace CodingAgent.Api.Connections;
 
 /// <summary>
 /// Reads the Connections tab of a project. A global brain shows its ID and name only, and of the quality gates and reviewers
-/// only the labels, because project admins cannot read either.
+/// only the name and labels, because project admins cannot read what they run.
 /// </summary>
 internal static class ProjectConnectionsPage
 {
@@ -20,8 +20,13 @@ internal static class ProjectConnectionsPage
         if (state.Project(projectId) is not { } project)
             return null;
         var config = await store.LoadPipelineConfigAsync(ct);
-        var gates = await store.LoadQualityGateConfigsAsync(ct);
-        var reviewers = await store.LoadReviewerConfigsAsync(ct);
+        // All that are switched on, in the order they run: the form shows which of them the entered labels pick.
+        var gates = (await store.LoadQualityGateConfigsAsync(ct)).Where(g => g.Enabled)
+            .OrderBy(g => g.ExecutionOrder).ThenBy(g => g.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new UiLabelTarget(g.DisplayName, g.MatchLabels)).ToList();
+        var reviewers = (await store.LoadReviewerConfigsAsync(ct)).Where(r => r.Enabled)
+            .OrderBy(r => r.ExecutionOrder).ThenBy(r => r.DisplayName, StringComparer.OrdinalIgnoreCase)
+            .Select(r => new UiLabelTarget(r.DisplayName, r.MatchLabels)).ToList();
         var rules = new ProjectConnectionRules(state, project, access);
         return new UiProjectConnections(
             state.Connections.Values.Where(c => ConnectionUseRules.IsOwnedBy(c, project.Id))
@@ -33,9 +38,13 @@ internal static class ProjectConnectionsPage
                 .Select(c => new UiConnectionName(c.Id, c.DisplayName)).ToList(),
             EpicTrackerName(project, state),
             allowedServers,
-            gates.SelectMany(g => g.MatchLabels).Concat(reviewers.SelectMany(r => r.MatchLabels))
+            gates.Concat(reviewers).SelectMany(t => t.Labels)
                 .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList(),
-            Math.Max(0, config.AutoBrainConsolidationAfterRuns));
+            Math.Max(0, config.AutoBrainConsolidationAfterRuns))
+        {
+            QualityGates = gates,
+            Reviewers = reviewers,
+        };
     }
 
     private static UiProjectConnection Row(ProviderConfig connection, ProjectConnectionRules rules, PipelineConfiguration config)

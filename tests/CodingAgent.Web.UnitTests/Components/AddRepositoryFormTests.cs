@@ -25,7 +25,11 @@ public sealed class AddRepositoryFormTests : BunitContext
 
     private static UiProjectConnections PageWith(params ProviderConfig[] owned) => new(
         owned.Select(c => new UiProjectConnection(c, [])).ToList(), [new UiConnectionName("g1", "Global brain 1")], null,
-        ["https://api.github.com", "https://gitlab.com"], ["dotnet", "node"], 0);
+        ["https://api.github.com", "https://gitlab.com"], ["dotnet", "node"], 0)
+    {
+        QualityGates = [new(".NET gate", ["dotnet"]), new("Node gate", ["node", "npm"])],
+        Reviewers = [new("Default Reviewers", []), new(".NET Reviewers", ["DotNet"])],
+    };
 
     private IRenderedComponent<AddRepositoryForm> Show(
         UiProjectConnections? page = null, IReadOnlyList<ProviderConfig>? global = null, bool projectsInUse = true, string projectId = Shop, Exception? refusal = null) =>
@@ -258,12 +262,30 @@ public sealed class AddRepositoryFormTests : BunitContext
     }
 
     [Fact]
+    public void WhatTheStackLabelsPick_ShowsWhileTyping()
+    {
+        var cut = Show();
+        string[] Picked(string kind) => cut.FindAll($"[data-testid=picked-{kind}] .label-preview-item").Select(e => e.TextContent.Trim()).ToArray();
+
+        Picked("gates").Should().BeEmpty();
+        cut.Find("[data-testid=picked-gates]").TextContent.Should().Contain("none");
+        Picked("reviewers").Should().Equal(["Default Reviewers"], "it matches no label, so it always applies");
+
+        cut.Find("[data-testid=repository-labels]").Input("DOTNET");
+        Picked("gates").Should().Equal(".NET gate");
+        Picked("reviewers").Should().Equal("Default Reviewers", ".NET Reviewers");
+
+        cut.Find("[data-testid=repository-labels]").Input("npm, dotnet");
+        Picked("gates").Should().Equal(".NET gate", "Node gate");
+    }
+
+    [Fact]
     public void LabelsAndSwitches_AreSent()
     {
         var cut = Show();
         cut.Find("[data-testid=stack-labels-hint]").TextContent.Should().Be("Labels pick the quality gates and reviewers. In use here: dotnet, node.");
         EnterGitHub(cut);
-        cut.Find("[data-testid=repository-labels]").Change(" dotnet, node ,");
+        cut.Find("[data-testid=repository-labels]").Input(" dotnet, node ,");
         foreach (var box in cut.FindAll(".choice-switches input").Select((e, i) => (e, i)).ToList())
             cut.FindAll(".choice-switches input")[box.i].Change(box.i % 2 == 1);
         cut.Find("[data-testid=create-labels]").Change(false);
@@ -288,7 +310,7 @@ public sealed class AddRepositoryFormTests : BunitContext
         Part(cut, "repository").QuerySelector("[data-testid=part-error]")!.TextContent.Should().Be("Client ID is required.");
         Part(cut, "ci").QuerySelector("[data-testid=part-error]")!.TextContent.Should().Be("Client ID is required.");
         Part(cut, "tracker").QuerySelector("[data-testid=part-error]").Should().BeNull();
-        cut.Find("[data-testid=add-repository-error]").TextContent.Should().Be("Name is required.");
+        cut.Find("[data-testid=add-repository-error]").TextContent.Should().Be("Display Name is required.");
     }
 
     [Fact]

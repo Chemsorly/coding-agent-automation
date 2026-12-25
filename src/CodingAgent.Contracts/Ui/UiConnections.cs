@@ -20,7 +20,17 @@ public sealed record UiProjectConnections(
     string? EpicTrackerName,
     IReadOnlyList<string> AllowedServers,
     IReadOnlyList<string> StackLabels,
-    int BrainReviewAfterRuns);
+    int BrainReviewAfterRuns)
+{
+    /// <summary>The enabled quality gates in the order they run, so that a form can show which ones stack labels pick.</summary>
+    public IReadOnlyList<UiLabelTarget> QualityGates { get; init; } = [];
+
+    /// <summary>The enabled reviewers in the order they run.</summary>
+    public IReadOnlyList<UiLabelTarget> Reviewers { get; init; } = [];
+}
+
+/// <summary>A quality gate or reviewer by its name and the labels it matches; without labels it always applies.</summary>
+public sealed record UiLabelTarget(string Name, IReadOnlyList<string> Labels);
 
 /// <summary>One owned connection and what uses it.</summary>
 /// <param name="Uses">The repositories and the epic tracker that use it, as <c>template "Api" (repository)</c>.</param>
