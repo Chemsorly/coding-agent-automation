@@ -116,6 +116,8 @@ public static class ApiDispatchServiceExtensions
             sp.GetRequiredService<IOrchestratorRunService>(),
             sp.GetService<TimeProvider>() ?? TimeProvider.System,
             Log.Logger));
+        services.AddSingleton(_ => new ConnectionLog(Log.Logger));
+        services.AddSingleton<CodingAgent.Api.Dispatch.JobConnectionCheck>();
         services.AddSingleton<CodingAgent.Api.Dispatch.WorkItemStore>();
         services.AddSingleton<IWorkDistributor, CodingAgent.Api.Dispatch.ApiWorkDistributor>();
         // Spec 056 DD11: a run that hits its credential's quota is ended, the credential paused, the work queued again.

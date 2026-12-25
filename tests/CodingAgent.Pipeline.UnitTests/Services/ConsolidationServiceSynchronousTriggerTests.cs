@@ -273,6 +273,22 @@ public sealed class ConsolidationServiceSynchronousTriggerTests
             && e.RenderMessage().Contains("transient dispatch failure"));
     }
 
+    /// <summary>Spec 062: a refusal is not transient; triggering again changes nothing.</summary>
+    [Fact]
+    public async Task TriggerAsync_Refused_LogsTheReason_NotATransientFailure()
+    {
+        _mockWorkDistributor
+            .Setup(d => d.DistributeAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DistributionResult(false, null, "no longer in this project", Refused: true));
+        var sink = new CapturingSink();
+        var sut = CreateSut(logger: new LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(sink).CreateLogger());
+
+        (await sut.TriggerAsync(ConsolidationRunType.BrainConsolidation, new TemplateId(Template.Id), CancellationToken.None)).Should().BeNull();
+
+        sink.Events.Where(e => e.Level == LogEventLevel.Warning).Should().ContainSingle()
+            .Which.RenderMessage().Should().Contain("was refused").And.Contain("no longer in this project").And.NotContain("transient");
+    }
+
     /// <summary>Serilog sink that captures log events for assertion.</summary>
     private sealed class CapturingSink : ILogEventSink
     {

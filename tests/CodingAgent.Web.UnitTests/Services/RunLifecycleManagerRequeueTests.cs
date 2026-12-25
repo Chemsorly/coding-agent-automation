@@ -115,6 +115,27 @@ public sealed class RunLifecycleManagerRequeueTests
         _history.Verify(h => h.AddRunToHistoryAsync(It.IsAny<PipelineRun>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    /// <summary>
+    /// Spec 062 DD3: the job was refused because its repository went to another project. That project's loop would start a run
+    /// on a queue label, whether the run is still known or not.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhenTheJobWasRefused_ShouldSwapNoLabel_AndStillEndTheRun(bool runIsKnown)
+    {
+        if (runIsKnown)
+            AddRun("run-refused", PipelineRunType.Implementation);
+
+        await _sut.RequeueRunAsync(new RunId("run-refused"), "Not queued again",
+            Target(PipelineRunType.Implementation) with { RestoreQueueLabel = false }, CancellationToken.None);
+
+        _labels.Verify(l => l.SwapLabelAsync(It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), It.IsAny<string>(),
+            It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()), Times.Never);
+        _history.Verify(h => h.AddRunToHistoryAsync(It.IsAny<PipelineRun>(), It.IsAny<CancellationToken>()), Times.Exactly(runIsKnown ? 1 : 0));
+        _jobs.Verify(j => j.TryDeleteJobForRunAsync(new RunId("run-refused"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
     [Fact]
     public async Task WhenAgentIsBusyOnTheRun_ShouldClearItsActiveJob()
     {

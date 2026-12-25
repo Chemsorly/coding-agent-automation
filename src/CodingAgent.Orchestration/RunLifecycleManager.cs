@@ -170,7 +170,7 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
         }
 
         // The issue goes back to its queue (spec 056 req 6.3), never to agent:error; consolidation has no label.
-        if (QueueLabels.For(run?.RunType ?? target.RunType) is { } queueLabel)
+        if (target.RestoreQueueLabel && QueueLabels.For(run?.RunType ?? target.RunType) is { } queueLabel)
         {
             if (run is not null)
             {

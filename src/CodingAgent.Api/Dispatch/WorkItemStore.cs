@@ -21,6 +21,9 @@ internal enum WorkItemCreateOutcome
 
     /// <summary>Another live work item exists for the same issue and issue provider.</summary>
     LiveItemExists,
+
+    /// <summary>The job names a repository or connection its project may no longer use (<see cref="JobConnectionCheck"/>).</summary>
+    Refused,
 }
 
 /// <summary>
@@ -61,7 +64,8 @@ internal sealed record WorkItemCreateOptions(
 /// </summary>
 internal sealed class WorkItemStore(
     IDbContextFactory<PipelineDbContext> dbFactory,
-    IOrchestratorRunService runService)
+    IOrchestratorRunService runService,
+    JobConnectionCheck connections)
 {
     /// <summary>
     /// Inserts the request as a Pending work item and shows its run in the UI at once. The work item's ID is the
@@ -86,12 +90,17 @@ internal sealed class WorkItemStore(
             if (await db.WorkItems.AnyAsync(w => w.Id == workItemId, ct))
                 return (WorkItemCreateOutcome.AlreadyCreated, workItemId);
 
-            // 2. No route at creation (spec 056 DD1): the dispatcher routes every Pending item.
+            // 2. Every job is created here, so this is where one that knows old connections is stopped (spec 062 DD3).
+            // Before the live check: a refusal must not read as a duplicate, which restores a label.
+            if (await connections.IsRefusedAsync(request, ct))
+                return (WorkItemCreateOutcome.Refused, workItemId);
+
+            // 3. No route at creation (spec 056 DD1): the dispatcher routes every Pending item.
             request = request with { Route = null, ResolvedProfileId = null, AgentSelector = "" };
             var entity = WorkItemEntityBuilder.BuildWorkItemEntity(request, workItemId);
             options?.ApplyTo(entity);
 
-            // 3. A live item for the same issue and provider (the partial unique index's predicate).
+            // 4. A live item for the same issue and provider (the partial unique index's predicate).
             var activeStatuses = PipelineConstants.ActiveWorkItemStatuses;
             if (await db.WorkItems.AnyAsync(
                     w => w.IssueIdentifier == entity.IssueIdentifier

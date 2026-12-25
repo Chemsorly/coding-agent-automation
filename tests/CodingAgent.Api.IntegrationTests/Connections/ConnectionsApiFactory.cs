@@ -9,6 +9,7 @@ using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Moq;
 using Serilog.Core;
 using Serilog.Events;
 
@@ -31,9 +32,26 @@ public sealed class ConnectionsApiFactory : ApiWebApplicationFactory, ILogEventS
     public IReadOnlyList<string> LinesWith(string text) =>
         _events.Select(e => e.RenderMessage()).Where(line => line.Contains(text, StringComparison.Ordinal)).ToList();
 
-    protected override void ConfigureTestServices(IServiceCollection services) =>
+    /// <summary>Every tracker, repository and CI client the host asks for; none is configured unless a test does.</summary>
+    public Mock<IProviderFactory> Providers { get; } = new();
+
+    /// <summary>Lets every tracker accept labels, and returns the list of those the host adds from now on.</summary>
+    public IReadOnlyList<string> TracksLabels()
+    {
+        var added = new List<string>();
+        var tracker = new Mock<IIssueProvider>();
+        tracker.Setup(t => t.AddLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback((IssueIdentifier _, string label, CancellationToken _) => added.Add(label)).Returns(Task.CompletedTask);
+        Providers.Setup(p => p.CreateIssueProvider(It.IsAny<ProviderConfig>())).Returns(tracker.Object);
+        return added;
+    }
+
+    protected override void ConfigureTestServices(IServiceCollection services)
+    {
         services.Replace(ServiceDescriptor.Singleton(
             new ConnectionLog(new Serilog.LoggerConfiguration().WriteTo.Sink(this).CreateLogger())));
+        services.Replace(ServiceDescriptor.Singleton(Providers.Object));
+    }
 
     // ── Users ───────────────────────────────────────────────────────────
 

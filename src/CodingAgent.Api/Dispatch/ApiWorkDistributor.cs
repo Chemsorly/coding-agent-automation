@@ -34,6 +34,8 @@ internal sealed class ApiWorkDistributor(
                         request.IssueIdentifier);
                 return new DistributionResult(true, null, null, Queued: true, AlreadyExists: true);
             }
+            if (outcome == WorkItemCreateOutcome.Refused)
+                return new DistributionResult(false, null, JobConnectionCheck.RefusalText, Refused: true);
 
             if (logger.IsEnabled(LogLevel.Information))
                 logger.LogInformation("WorkItem {WorkItemId} enqueued as Pending for issue {IssueIdentifier}",

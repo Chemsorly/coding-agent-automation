@@ -25,7 +25,8 @@ internal sealed class ManualDispatchService(
     IProviderFactory providerFactory,
     IDependencyChecker dependencyChecker,
     IDispatchOrchestrationService orchestration,
-    DispatchRouter router)
+    DispatchRouter router,
+    JobConnectionCheck connectionCheck)
 {
     private const string ProvidersGone = "Template references providers that no longer exist.";
 
@@ -39,6 +40,10 @@ internal sealed class ManualDispatchService(
         var trackerConfig = await providerConfigs.GetProviderConfigByIdAsync(template.IssueProviderId, ProviderKind.Issue, ct);
         if (trackerConfig is null || !await ExistsAsync(template.RepoProviderId, ProviderKind.Repository, ct))
             throw new DispatchRefusedException(ProvidersGone);
+        // Before the tracker is asked or a blocking label is changed: both may be another project's by now (spec 062).
+        await RefuseOldConnectionsAsync(JobScope.For(
+            issueIdentifier, target.Project?.Id, template.RepoProviderId,
+            template.IssueProviderId, template.BrainProviderId, template.PipelineProviderId), mustBeInProject: false, ct);
 
         await using var tracker = providerFactory.CreateIssueProvider(trackerConfig);
         var issue = await LoadIssueAsync(tracker, issueIdentifier, ct);
@@ -155,6 +160,11 @@ internal sealed class ManualDispatchService(
     {
         if (!CanRedispatch(run))
             throw new DispatchRefusedException("Only a failed, cancelled or conflicted implementation run can be re-dispatched.");
+        // Before the preparation, which reads the issue with the tracker's key. The project stored on the run counts, also
+        // when it is deleted.
+        await RefuseOldConnectionsAsync(JobScope.For(
+            run.IssueIdentifier, run.ProjectId, run.RepoProviderConfigId,
+            run.IssueProviderConfigId, run.BrainProviderConfigId, run.PipelineProviderConfigId), mustBeInProject: true, ct);
 
         var projectId = ProjectIds.Normalize(run.ProjectId);
         var project = projectId is null
@@ -237,8 +247,15 @@ internal sealed class ManualDispatchService(
         // The in-process distributor only enqueues, so a successful dispatch is always "queued".
         var outcome = await orchestration.DistributeAndFinalizeAsync(request, ct);
         if (!outcome.Success)
-            throw new DispatchRefusedException(distributionFailed);
+            // The text of other failures can carry database details, so those keep the fixed one.
+            throw new DispatchRefusedException(outcome.Refused ? outcome.ErrorMessage! : distributionFailed);
         return outcome;
+    }
+
+    private async Task RefuseOldConnectionsAsync(JobScope job, bool mustBeInProject, CancellationToken ct)
+    {
+        if (await connectionCheck.IsRefusedAsync(job, mustBeInProject, ct))
+            throw new DispatchRefusedException(JobConnectionCheck.RefusalText);
     }
 
     /// <summary>

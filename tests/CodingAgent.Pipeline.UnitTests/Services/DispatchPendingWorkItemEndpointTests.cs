@@ -1928,7 +1928,7 @@ public sealed class UniqueViolationIdempotentRetryTests
         var runService = CreateRunService();
         var templateStore = CreateTemplateStore();
         await AgentRoutingTestData.SeedRoutingAsync(dbFactory);
-        var store = new WorkItemStore(dbFactory, runService);
+        var store = new WorkItemStore(dbFactory, runService, TestJobConnectionChecks.AllowsAll());
         var runId = Guid.NewGuid().ToString();
         var request = MakeRequest(runId: runId);
 
@@ -1987,7 +1987,7 @@ public sealed class UniqueViolationIdempotentRetryTests
         // The router reads the routing table from its own, working database.
         var routingDb = CreateDbFactory();
         await AgentRoutingTestData.SeedRoutingAsync(routingDb);
-        var store = new WorkItemStore(dbFactory, runService);
+        var store = new WorkItemStore(dbFactory, runService, TestJobConnectionChecks.AllowsAll());
         var request = MakeRequest(runId: runId);
 
         // Act

@@ -278,6 +278,13 @@ public sealed class ConsolidationService : IConsolidationService
         if (result.Success)
             return result;
 
+        if (result.Refused)
+        {
+            _logger.Warning("ConsolidationService: {Type}/{TemplateId} was refused: {Error}",
+                type, templateIdValue ?? GlobalScopeName, result.ErrorMessage);
+            return null;
+        }
+
         // The enqueue failed; the caller can trigger again.
         _logger.Warning(
             "ConsolidationService: transient dispatch failure for {Type}/{TemplateId}: {Error}. " +

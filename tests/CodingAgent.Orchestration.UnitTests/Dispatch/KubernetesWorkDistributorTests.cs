@@ -158,6 +158,17 @@ public sealed class KubernetesWorkDistributorTests
         VerifyInformationLogged(logger);
     }
 
+    /// <summary>Spec 062: a job on a repository of another project is neither queued nor a duplicate.</summary>
+    [Fact]
+    public async Task DistributeAsync_When422_ReturnsRefusedWithTheText()
+    {
+        _client.Setup(c => c.CreateAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("no longer in this project", null, System.Net.HttpStatusCode.UnprocessableEntity));
+
+        (await _sut.DistributeAsync(MakeRequest(), CancellationToken.None))
+            .Should().Be(new DistributionResult(false, null, "no longer in this project", Refused: true));
+    }
+
     [Fact]
     public async Task DistributeAsync_When409Conflict_WithEnabledLogger_LogsAlreadyQueued()
     {

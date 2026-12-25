@@ -75,6 +75,8 @@ public static class WorkItemDispatchEndpoints
         return outcome switch
         {
             WorkItemCreateOutcome.LiveItemExists => DispatchWorkItemService.HandleUniqueViolationFallback(),
+            // Not 409, which the Scheduler reads as "already queued".
+            WorkItemCreateOutcome.Refused => TypedResults.UnprocessableEntity(JobConnectionCheck.RefusalText),
             _ => TypedResults.Created($"/api/work-items/{workItemId}", workItemId),
         };
     }

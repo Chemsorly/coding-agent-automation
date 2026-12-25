@@ -57,7 +57,7 @@ public sealed class CreateWorkItemRoutingTests
         JobDistributionRequest request, IOrchestratorRunService runService) =>
         WorkItemDispatchEndpoints.CreateWorkItem(
             request,
-            new WorkItemStore(CreateDbFactory(), runService),
+            new WorkItemStore(CreateDbFactory(), runService, TestJobConnectionChecks.AllowsAll()),
             CancellationToken.None);
 
     private async Task<int> CountWorkItemsAsync()

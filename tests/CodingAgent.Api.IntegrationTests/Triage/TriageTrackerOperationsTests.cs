@@ -72,6 +72,50 @@ public sealed class TriageTrackerOperationsTests
 
     private TriageTrackerOperations Operations() => new(_config.Object, _profiles.Object, _providers.Object, _labels.Object, Serilog.Log.Logger);
 
+    // ── The tracker left the project (spec 062 7.5) ──────────────────────────
+
+    /// <summary>The repository moved: no template of the project names the tracker any more.</summary>
+    private void TheTrackerLeftTheProject() =>
+        _config.Setup(c => c.LoadTemplatesForProjectAsync(Project.Id, It.IsAny<CancellationToken>())).ReturnsAsync(
+            [new PipelineJobTemplate { Id = "t-other", Name = "other", RepoProviderId = "rp-other", IssueProviderId = "tracker-2" }]);
+
+    [Fact]
+    public async Task ARerun_OnATrackerThatLeftTheProject_Is409_AndWritesNothing()
+    {
+        TheTrackerLeftTheProject();
+
+        var act = () => Operations().RequestRerunAsync(Tracker(), Feedback("f"), CancellationToken.None);
+
+        var refused = (await act.Should().ThrowAsync<TriageRequestException>()).Which;
+        refused.StatusCode.Should().Be(409);
+        refused.Message.Should().Be("This tracker is no longer in this project.");
+        _comments.Should().BeEmpty();
+        _labels.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task DismissingAndCreatingIssues_OnATrackerThatLeftTheProject_WriteNoCommentAndNoLabel()
+    {
+        TheTrackerLeftTheProject();
+
+        await Operations().ReportDismissedAsync(Tracker(), CancellationToken.None);
+        await Operations().ReportCreatedAsync(Tracker(), [Created("api", "12", null)], CancellationToken.None);
+
+        _comments.Should().BeEmpty();
+        _labels.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task TheEpicTrackerOfTheProject_IsStillInIt()
+    {
+        TheTrackerLeftTheProject();
+        _config.Setup(c => c.GetProjectByIdAsync(Project.Id, It.IsAny<CancellationToken>())).ReturnsAsync(Project with { EpicIssueProviderId = "tracker-1" });
+
+        await Operations().ReportDismissedAsync(Tracker(), CancellationToken.None);
+
+        _comments.Should().ContainSingle();
+    }
+
     // ── Re-run ───────────────────────────────────────────────────────────────
 
     [Fact]
