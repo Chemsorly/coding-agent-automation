@@ -9,7 +9,7 @@ namespace CodingAgent.Web.TestUtilities;
 /// unit, integration and E2E test projects.
 /// Pre-seeded with default pipeline config and provider configs via <see cref="SeedDefaults"/>.
 /// </summary>
-public sealed class InMemoryConfigurationStore : IConfigurationStore, IAgentProfileStore
+public sealed class InMemoryConfigurationStore : IConfigurationStore, IAgentProfileStore, IConnectionStore
 {
     private PipelineConfiguration _pipelineConfig = new()
     {
@@ -144,6 +144,28 @@ public sealed class InMemoryConfigurationStore : IConfigurationStore, IAgentProf
     public Task DeleteProviderConfigAsync(string id, ProviderKind kind, CancellationToken ct)
     {
         _providerConfigs.RemoveAll(c => c.Id == id && c.Kind == kind);
+        return Task.CompletedTask;
+    }
+
+    public Task AddAsync(
+        IReadOnlyList<ProviderConfig> connections, PipelineJobTemplate? template, string? templateProjectId, CancellationToken ct)
+    {
+        // All or nothing, as in the database store.
+        if (connections.Any(c => _providerConfigs.Exists(stored => stored.Id == c.Id)))
+            throw new InvalidOperationException("A connection with this ID exists.");
+        if (template is not null && !_projects.Exists(p => p.Id == templateProjectId))
+            throw new ArgumentException($"Project {templateProjectId} does not exist.");
+        _providerConfigs.AddRange(connections);
+        return template is null ? Task.CompletedTask : SaveTemplateAsync(templateProjectId!, template, ct);
+    }
+
+    public Task SetOwnerAsync(IReadOnlyCollection<string> connectionIds, string? projectId, CancellationToken ct)
+    {
+        for (var i = 0; i < _providerConfigs.Count; i++)
+        {
+            if (connectionIds.Contains(_providerConfigs[i].Id))
+                _providerConfigs[i] = _providerConfigs[i].WithOwner(projectId);
+        }
         return Task.CompletedTask;
     }
 

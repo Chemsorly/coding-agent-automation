@@ -163,6 +163,7 @@ public sealed class ApiE2EWebApplicationFactory : WebApplicationFactory<ApiHostM
             ReplaceSingleton<IConfigurationStore>(services, _configStore);
             ReplaceSingleton<IPipelineConfigStore>(services, _configStore);
             ReplaceSingleton<IProviderConfigStore>(services, _configStore);
+            ReplaceSingleton<IConnectionStore>(services, _configStore);
             ReplaceSingleton<IAgentProfileStore>(services, _configStore);
             ReplaceSingleton<IQualityGateConfigStore>(services, _configStore);
             ReplaceSingleton<IReviewerConfigStore>(services, _configStore);

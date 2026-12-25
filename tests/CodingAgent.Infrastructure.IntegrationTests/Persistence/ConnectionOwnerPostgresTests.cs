@@ -54,6 +54,81 @@ public sealed class ConnectionOwnerPostgresTests(WorkItemPostgresFixture fixture
         stored.OwnerProjectId.Should().BeNull();
     }
 
+    // ── Several rows in one save ────────────────────────────────────────
+
+    private ConnectionStore Connections() => new(fixture.CreateReplica().Factory);
+
+    private async Task<Guid> ProjectAsync()
+    {
+        var id = Guid.NewGuid();
+        await Store().SaveProjectAsync(new PipelineProject { Id = id.ToString(), Name = $"Project {id:N}" }, CancellationToken.None);
+        return id;
+    }
+
+    private static PipelineJobTemplate Template(ProviderConfig repo, ProviderConfig issues, string? id = null) =>
+        new() { Id = id ?? Guid.NewGuid().ToString(), Name = "Api", RepoProviderId = repo.Id, IssueProviderId = issues.Id };
+
+    private async Task<List<Guid>> StoredAsync(params ProviderConfig[] connections)
+    {
+        var ids = connections.Select(c => Guid.Parse(c.Id)).ToList();
+        await using var db = fixture.CreateDbContext();
+        return await db.ProviderConfigs.Where(c => ids.Contains(c.Id)).Select(c => c.Id).ToListAsync();
+    }
+
+    [Fact]
+    public async Task ThreeConnectionsAndATemplate_AreStoredTogether_EachWithItsOwner()
+    {
+        if (fixture.IsDockerUnavailable) return;
+        var project = await ProjectAsync();
+        var repo = Connection(Guid.NewGuid(), project);
+        var issues = Connection(Guid.NewGuid(), project, kind: ProviderKind.Issue);
+        var ci = Connection(Guid.NewGuid(), null, kind: ProviderKind.Pipeline);
+        var template = Template(repo, issues) with { PipelineProviderId = ci.Id };
+
+        await Connections().AddAsync([repo, issues, ci], template, project.ToString(), CancellationToken.None);
+
+        (await Store().GetProviderConfigByIdAsync(repo.Id, ProviderKind.Repository, CancellationToken.None))!.OwnerProjectId.Should().Be(project.ToString());
+        (await Store().GetProviderConfigByIdAsync(issues.Id, ProviderKind.Issue, CancellationToken.None))!.OwnerProjectId.Should().Be(project.ToString());
+        (await Store().GetProviderConfigByIdAsync(ci.Id, ProviderKind.Pipeline, CancellationToken.None))!.OwnerProjectId.Should().BeNull();
+        (await Store().LoadTemplatesForProjectAsync(project.ToString(), CancellationToken.None)).Should().ContainSingle().Which.Should().BeEquivalentTo(template);
+    }
+
+    [Fact]
+    public async Task ATemplateThatCannotBeStored_LeavesNoConnection()
+    {
+        if (fixture.IsDockerUnavailable) return;
+        var project = await ProjectAsync();
+        var (repo, issues) = (Connection(Guid.NewGuid(), project), Connection(Guid.NewGuid(), project, kind: ProviderKind.Issue));
+        var existing = Template(Connection(Guid.NewGuid(), null), Connection(Guid.NewGuid(), null));
+        await Store().SaveTemplateAsync(project.ToString(), existing, CancellationToken.None);
+
+        var sameId = () => Connections().AddAsync([repo, issues], Template(repo, issues, existing.Id), project.ToString(), CancellationToken.None);
+        var noProject = () => Connections().AddAsync([repo, issues], Template(repo, issues), Guid.NewGuid().ToString(), CancellationToken.None);
+
+        await sameId.Should().ThrowAsync<DbUpdateException>();
+        await noProject.Should().ThrowAsync<ArgumentException>().WithMessage("Project * does not exist.");
+        (await StoredAsync(repo, issues)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task TheOwnerOfSeveralConnections_ChangesTogether_AndNothingElseDoes()
+    {
+        if (fixture.IsDockerUnavailable) return;
+        var project = await ProjectAsync();
+        var (repo, issues, other) = (Connection(Guid.NewGuid(), null), Connection(Guid.NewGuid(), null, "Tracker", ProviderKind.Issue), Connection(Guid.NewGuid(), null));
+        await Connections().AddAsync([repo, issues, other], null, null, CancellationToken.None);
+
+        await Connections().SetOwnerAsync([repo.Id, issues.Id], project.ToString(), CancellationToken.None);
+
+        var storedIssues = await Store().GetProviderConfigByIdAsync(issues.Id, ProviderKind.Issue, CancellationToken.None);
+        storedIssues.Should().BeEquivalentTo(issues.WithOwner(project.ToString()));
+        (await Store().GetProviderConfigByIdAsync(repo.Id, ProviderKind.Repository, CancellationToken.None))!.OwnerProjectId.Should().Be(project.ToString());
+        (await Store().GetProviderConfigByIdAsync(other.Id, ProviderKind.Repository, CancellationToken.None))!.OwnerProjectId.Should().BeNull();
+
+        await Connections().SetOwnerAsync([issues.Id], null, CancellationToken.None);
+        (await Store().GetProviderConfigByIdAsync(issues.Id, ProviderKind.Issue, CancellationToken.None))!.OwnerProjectId.Should().BeNull();
+    }
+
     [Fact]
     public async Task TheOwner_IsInTheColumn_AndNotInTheJson()
     {

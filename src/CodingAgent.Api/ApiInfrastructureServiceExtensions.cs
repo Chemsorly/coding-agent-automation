@@ -85,6 +85,7 @@ public static class ApiInfrastructureServiceExtensions
         // Cache is disabled via a negative TTL sentinel so two API replicas don't serve stale config.
         // With caching disabled, LoadPipelineConfigAsync always reads from the database, and
         // SavePipelineConfigAsync / UpdatePipelineConfigAsync do not populate the in-memory cache.
+        services.AddSingleton<IConnectionStore, ConnectionStore>();
         services.AddSingleton<IConfigurationStore>(sp =>
             new PostgresConfigurationStore(
                 sp.GetRequiredService<IDbContextFactory<PipelineDbContext>>(),

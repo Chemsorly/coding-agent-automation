@@ -728,24 +728,15 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             var entity = await db.PipelineJobTemplates
                 .FirstOrDefaultAsync(e => e.Id == templateGuid, ct);
 
-            var jsonDoc = SerializeToJson(template);
-
             if (entity is null)
             {
-                entity = new PipelineJobTemplateEntity
-                {
-                    Id = templateGuid,
-                    ProjectId = projectGuid,
-                    Name = template.Name,
-                    Configuration = jsonDoc
-                };
-                db.PipelineJobTemplates.Add(entity);
+                db.PipelineJobTemplates.Add(NewTemplateEntity(templateGuid, projectGuid, template));
             }
             else
             {
                 entity.ProjectId = projectGuid;
                 entity.Name = template.Name;
-                entity.Configuration = jsonDoc;
+                entity.Configuration = SerializeToJson(template);
             }
 
             await db.SaveChangesAsync(ct);
@@ -870,6 +861,15 @@ public sealed class PostgresConfigurationStore : IConfigurationStore, IAgentProf
             Configuration = SerializeProviderConfig(config)
         };
     }
+
+    /// <summary>The row of a new template.</summary>
+    internal static PipelineJobTemplateEntity NewTemplateEntity(Guid id, Guid projectId, PipelineJobTemplate template) => new()
+    {
+        Id = id,
+        ProjectId = projectId,
+        Name = template.Name,
+        Configuration = SerializeToJson(template)
+    };
 
     /// <summary>The JSON of a connection, without its owner, so that no second, old value of it is stored.</summary>
     private static string SerializeProviderConfig(ProviderConfig config) => SerializeToJson(config.WithOwner(null));
