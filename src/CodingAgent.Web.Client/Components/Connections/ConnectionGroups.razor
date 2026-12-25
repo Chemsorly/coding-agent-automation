@@ -1,0 +1,54 @@
+@using CodingAgent.Pipeline.Models
+@using CodingAgent.Pipeline.Services
+
+@* The connections of one kind, grouped by who can use them. A project chosen at the top comes first and leaves out the other projects. *@
+@if (Projects is null)
+{
+    <div class="provider-list">@foreach (var connection in Connections) { @Card(connection) }</div>
+}
+else
+{
+    @foreach (var group in Groups())
+    {
+        <div class="connection-group" data-testid="connection-group" @key="group.Name">
+            <h3>@group.Name <span class="form-hint">@group.Hint</span></h3>
+            @if (group.Connections.Count == 0)
+            {
+                <p class="form-hint">None.</p>
+            }
+            <div class="provider-list">@foreach (var connection in group.Connections) { @Card(connection) }</div>
+        </div>
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ProviderConfig> Connections { get; set; } = [];
+
+    /// <summary>The projects a connection can belong to. Null shows one list without groups: the deployment uses no projects.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<PipelineProject>? Projects { get; set; }
+
+    /// <summary>The project chosen at the top; empty shows the connections of every project.</summary>
+    [Parameter] public string ChosenProjectId { get; set; } = "";
+
+    [Parameter, EditorRequired] public RenderFragment<ProviderConfig> Card { get; set; } = default!;
+
+    private sealed record Group(string Name, string Hint, List<ProviderConfig> Connections);
+
+    private List<Group> Groups()
+    {
+        var chosen = Projects!.FirstOrDefault(p => ConnectionUseRules.SameProject(p.Id, ChosenProjectId));
+        var global = new Group("Global", "Every project can use these.", Connections.Where(c => c.OwnerProjectId is null).ToList());
+        // No project page shows a connection whose project is gone, so it is always listed here.
+        var unknown = new Group("Unknown project", "The project no longer exists. Nobody can use these until they get another scope.",
+            Connections.Where(c => c.OwnerProjectId is { } owner && !Projects!.Any(p => ConnectionUseRules.SameProject(p.Id, owner))).ToList());
+        List<Group> groups = chosen is null
+            ? [global, .. Projects!.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).Select(OfProject).Where(g => g.Connections.Count > 0)]
+            : [OfProject(chosen), global];
+        if (unknown.Connections.Count > 0)
+            groups.Add(unknown);
+        return groups;
+    }
+
+    private Group OfProject(PipelineProject project) => new(project.Name, "Only this project can use these.",
+        Connections.Where(c => c.OwnerProjectId is { } owner && ConnectionUseRules.SameProject(owner, project.Id)).ToList());
+}

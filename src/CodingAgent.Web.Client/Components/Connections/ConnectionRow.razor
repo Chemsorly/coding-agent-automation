@@ -32,7 +32,7 @@
             <button type="button" class="btn-edit" disabled="@_busy" @onclick="CreateLabelsAsync">Create labels</button>
         }
         <button type="button" class="btn-edit" disabled="@_busy" @onclick="CheckAsync">Check</button>
-        <button type="button" class="btn-edit" disabled="@(_busy || _edits)" @onclick="Edit">Edit access</button>
+        <button type="button" class="btn-edit" disabled="@(_busy || _edits)" @onclick="Edit">Edit</button>
         @if (Part is null)
         {
             <button type="button" class="btn-delete" disabled="@(_busy || Row.Uses.Count > 0)" title="@(Row.Uses.Count > 0 ? $"In use: {string.Join(", ", Row.Uses)}" : null)"

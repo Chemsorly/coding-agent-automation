@@ -91,10 +91,10 @@ public sealed class ProjectOwnedConnectionsTests : BunitContext
     {
         string[] Actions(UiProjectConnection row) => Show(PageWith(row)).FindAll(".provider-actions button").Select(b => b.TextContent).ToArray();
 
-        Actions(Row("r", ProviderKind.Repository)).Should().Equal("Check", "Edit access", "Delete");
-        Actions(Row("b", ProviderKind.Repository, RepositoryRole.Brain)).Should().Equal("Review now", "Check", "Edit access", "Delete");
-        Actions(Row("t", ProviderKind.Issue)).Should().Equal("Create labels", "Check", "Edit access", "Delete");
-        Actions(Row("c", ProviderKind.Pipeline)).Should().Equal("Check", "Edit access", "Delete");
+        Actions(Row("r", ProviderKind.Repository)).Should().Equal("Check", "Edit", "Delete");
+        Actions(Row("b", ProviderKind.Repository, RepositoryRole.Brain)).Should().Equal("Review now", "Check", "Edit", "Delete");
+        Actions(Row("t", ProviderKind.Issue)).Should().Equal("Create labels", "Check", "Edit", "Delete");
+        Actions(Row("c", ProviderKind.Pipeline)).Should().Equal("Check", "Edit", "Delete");
     }
 
     // ── Delete ──────────────────────────────────────────────────────────
@@ -239,8 +239,8 @@ public sealed class ProjectOwnedConnectionsTests : BunitContext
             .Callback((string _, string _, ProviderConfig d, CancellationToken _) => sent = d).ReturnsAsync(new UiSavedConnection("issues", ""));
         var cut = Show(PageWith(Row("issues", ProviderKind.Issue)));
 
-        Button(cut, "Edit access").Click();
-        cut.Find("[data-testid=connection-form] h4").TextContent.Should().Be("Edit access of \"issues\"");
+        Button(cut, "Edit").Click();
+        cut.Find("[data-testid=connection-form] h4").TextContent.Should().Be("Edit \"issues\"");
         cut.FindAll("[data-testid=connection-purpose]").Should().BeEmpty("a connection keeps its kind");
         cut.Find("[data-testid=connection-name]").Input("Tracker");
         await Button(cut, "Save").ClickAsync(new());
@@ -256,7 +256,7 @@ public sealed class ProjectOwnedConnectionsTests : BunitContext
         _client.Setup(c => c.ChangeConnectionAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("Enter the credentials again. A stored credential only works for the repository it was entered for."));
         var cut = Show(PageWith(Row("issues", ProviderKind.Issue)));
-        Button(cut, "Edit access").Click();
+        Button(cut, "Edit").Click();
         Field(cut, "Repository").Input("");
         await Button(cut, "Save").ClickAsync(new());
         cut.Find("[data-testid=connection-form-error]").TextContent.Should().Be("Repository is required.");
@@ -276,7 +276,7 @@ public sealed class ProjectOwnedConnectionsTests : BunitContext
         AngleSharp.Dom.IElement RowOf(string name) => cut.FindAll("[data-testid=connection-row]").Single(r => r.QuerySelector("strong")!.TextContent == name);
 
         foreach (var name in new[] { "storefront", "old-shop" })
-            RowOf(name).QuerySelectorAll("button").Single(b => b.TextContent == "Edit access").Click();
+            RowOf(name).QuerySelectorAll("button").Single(b => b.TextContent == "Edit").Click();
 
         foreach (var name in new[] { "storefront", "old-shop" })
             RowOf(name).QuerySelector("[data-testid=connection-name]")!.GetAttribute("value").Should().Be(name);

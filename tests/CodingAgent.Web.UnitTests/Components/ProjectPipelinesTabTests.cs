@@ -75,7 +75,7 @@ public sealed class ProjectPipelinesTabTests : BunitContext
 
         Rows(cut).Should().BeEquivalentTo(new string[][]
         {
-            ["Repository", "Own", "GitHub", "Check", "Edit access"],
+            ["Repository", "Own", "GitHub", "Check", "Edit"],
             ["Issue tracker", "Shared issues", "Global"],
             ["CI", "None"],
             ["Brain", "Team brain"],

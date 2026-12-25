@@ -491,7 +491,7 @@ public partial class RepositoryPageTests : BunitContext
         var cut = Render<RepositoryPage>(p => p.Add(x => x.TemplateId, TestTemplateId));
 
         var field = cut.Find("[data-testid='binding-card']").TextContent;
-        field.Should().Contain("Stack labels").And.Contain("pick quality gates and reviewers, for example dotnet, dotnet10");
+        field.Should().Contain("Stack labels").And.Contain("Comma-separated. They pick the quality gates and reviewers.");
         cut.FindAll("[data-testid='binding-no-labels-note']").Should().BeEmpty();
     }
 

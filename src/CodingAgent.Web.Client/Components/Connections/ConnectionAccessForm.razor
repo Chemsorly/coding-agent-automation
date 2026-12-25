@@ -5,8 +5,8 @@
 
 @* Name, address and credentials of one connection a project owns. What a pipeline does with it is on the pipeline's page. *@
 <div class="provider-form" data-testid="connection-form">
-    <h4>@(Connection is null ? "Add connection" : $"Edit access of \"{Connection.DisplayName}\"")</h4>
-    <div class="connection-fields">
+    <h4>@(Connection is null ? "Add connection" : $"Edit \"{Connection.DisplayName}\"")</h4>
+    <div class="form-rows">
         @if (Connection is null)
         {
             <div class="form-group">

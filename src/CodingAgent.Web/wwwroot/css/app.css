@@ -245,10 +245,6 @@ select option { background: var(--surface); color: var(--text); }
 .provider-help a:hover { text-decoration: underline; }
 .provider-help .help-tip { margin-top: 10px; padding: 8px; background: var(--bg); border-radius: var(--radius); border-left: 3px solid var(--accent); }
 @media (max-width: 768px) { .provider-form-row { flex-direction: column; } .provider-help { flex: none; } }
-/* The fields of one connection side by side where there is room (Add pipeline, a project's Pipelines tab). */
-.connection-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px 16px; align-items: start; }
-.choice-cards + .connection-fields, .connection-fields + .connection-fields { margin-top: 12px; }
-.connection-fields + .form-hint, .connection-fields + .settings-status { margin-top: 8px; }
 .pipeline-card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .pipeline-card-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; }
 .pipeline-card-header .template-name { flex: 0 1 auto; font-size: 0.9rem; font-weight: 600; overflow-wrap: anywhere; }
@@ -260,9 +256,12 @@ select option { background: var(--surface); color: var(--text); }
 .connection-row .provider-actions > * { padding: 4px 10px; font-size: 0.75rem; text-decoration: none; }
 .connection-part { flex: 0 0 96px; color: var(--text-muted); font-size: 0.8rem; }
 .connection-answer { flex: 1 0 100%; min-width: 0; }
-.connections-switch { margin-bottom: 8px; }
+.connection-group + .connection-group { margin-top: 20px; }
+.connection-group > h3 { margin: 0 0 8px; }
+.connection-group > h3 > .form-hint { margin-left: 6px; font-weight: 400; }
 /* Settings, Connections: the same width in every row, so that the scopes stand in one column before the buttons. */
 .connection-scope { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 0.78rem; color: var(--text-muted); }
+.provider-card:has(> .connection-scope) > .provider-info { flex: 1 1 300px; flex-wrap: wrap; }
 .connection-scope select { width: 160px; }
 .connection-scope ~ .provider-actions { margin-left: 0; }
 .connection-scope-confirm { order: 1; flex: 1 0 100%; margin-top: 0; }
@@ -274,7 +273,6 @@ select option { background: var(--surface); color: var(--text); }
 .choice-card input { margin-top: 3px; width: 16px; height: 16px; flex: none; }
 .choice-card strong { display: block; font-size: 0.85rem; font-weight: 600; }
 .field-label { display: block; margin-bottom: 6px; }
-.connection-fields + [role="group"] { margin-top: 16px; }
 .stack-labels-preview { display: grid; gap: 6px; margin-top: 4px; }
 .choice-switches { display: flex; flex-wrap: wrap; gap: 8px 20px; }
 .choice-switches label { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 0.85rem; cursor: pointer; }

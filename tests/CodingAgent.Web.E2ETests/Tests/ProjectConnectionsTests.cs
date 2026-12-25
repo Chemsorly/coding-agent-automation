@@ -168,8 +168,6 @@ public sealed class ProjectConnectionsTests : E2ETestBase
         foreach (var (section, connection) in new[] { ("Repositories", "storefront-repo"), ("Issue trackers", "storefront-issues") })
         {
             await settings.SelectTreeNodeAsync(section);
-            await Assertions.Expect(Card(connection)).ToHaveCountAsync(0); // Settings lists the global ones first
-            await Page.CheckAsync("[data-testid='show-project-connections']");
             await Assertions.Expect(Card(connection).Locator("[data-testid='connection-scope']")).ToHaveValueAsync(Payments);
         }
     }

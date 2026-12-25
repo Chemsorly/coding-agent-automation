@@ -10,13 +10,13 @@
         AlsoServes="CopiedKinds" />
     @if (AsksWhoManages)
     {
-        <div class="form-group">
+        <div class="form-rows"><div class="form-group">
             <label for="managed-by">Managed by</label>
             <select id="managed-by" value="@(_managedByProject ? "project" : "global")" @onchange="@(e => _managedByProject = e.Value?.ToString() == "project")" data-testid="managed-by">
                 <option value="global">Global admin</option>
                 <option value="project">@ProjectName</option>
             </select>
-        </div>
+        </div></div>
     }
     @PartError(UiRepositoryPart.Repository)
 </section>
@@ -65,7 +65,7 @@
 
 <section class="settings-section" data-testid="part-work">
     <div class="cockpit-card-header"><h2>Settings</h2></div>
-    <div class="connection-fields">
+    <div class="form-rows">
         <div class="form-group">
             <label for="repository-name">Display name</label>
             <input id="repository-name" type="text" value="@Name" @oninput="@(e => _name = e.Value?.ToString() ?? "")" data-testid="repository-name" />
@@ -75,36 +75,34 @@
             <input id="repository-labels" type="text" @bind="_labels" @bind:event="oninput" placeholder="e.g. dotnet, node" data-testid="repository-labels" />
             <StackLabelsPreview Page="Page" Labels="StackLabels" />
         </div>
-        <div>
-            <div class="form-group">
-                <label for="repository-brain">Brain <BrainSharingIcon ProjectsInUse="ProjectsInUse" /></label>
-                <div class="settings-readonly-row">
-                    <select id="repository-brain" @bind="_brainId" data-testid="repository-brain">
-                        <option value="">None</option>
-                        @ConnectionOptions.Render(Brains, "brains", ProjectsInUse)
-                    </select>
-                    @if (_brainId.Length > 0)
-                    {
-                        <label class="form-checkbox-inline">
-                            <input type="checkbox" @bind="_brainReadOnly" data-testid="repository-brain-read-only" />
-                            Brain read-only
-                            <span class="form-hint-icon" aria-hidden="true" title="When enabled, runs get the brain skills but write no inbox file.">?</span>
-                        </label>
-                    }
-                </div>
+        <div class="form-group">
+            <label for="repository-brain">Brain <BrainSharingIcon ProjectsInUse="ProjectsInUse" /></label>
+            <div class="settings-readonly-row">
+                <select id="repository-brain" @bind="_brainId" data-testid="repository-brain">
+                    <option value="">None</option>
+                    @ConnectionOptions.Render(Brains, "brains", ProjectsInUse)
+                </select>
+                @if (_brainId.Length > 0)
+                {
+                    <label class="form-checkbox-inline">
+                        <input type="checkbox" @bind="_brainReadOnly" data-testid="repository-brain-read-only" />
+                        Brain read-only
+                        <span class="form-hint-icon" aria-hidden="true" title="When enabled, runs get the brain skills but write no inbox file.">?</span>
+                    </label>
+                }
             </div>
             <BrainHint ProjectsInUse="ProjectsInUse"
                 OwnBrainLink="@(ProjectScope.IsDefault(ProjectId) || Brains.Any(b => b.IsProjects) ? null : $"projects/{ProjectId}?tab=pipelines")" />
         </div>
-    </div>
-    <div role="group" aria-labelledby="repository-workflows">
-        <span id="repository-workflows" class="field-label">Workflows</span>
-        <div class="choice-switches">
-            <label><input type="checkbox" @bind="_implementation" /> Implementation</label>
-            <label><input type="checkbox" @bind="_review" /> PR review</label>
-            <label><input type="checkbox" @bind="_decomposition" /> Decomposition</label>
-            <label><input type="checkbox" @bind="_triage" /> Triage</label>
-            <label><input type="checkbox" @bind="_housekeeping" /> Housekeeping</label>
+        <div class="form-group" role="group" aria-labelledby="repository-workflows">
+            <span id="repository-workflows" class="field-label">Workflows</span>
+            <div class="choice-switches">
+                <label><input type="checkbox" @bind="_implementation" /> Implementation</label>
+                <label><input type="checkbox" @bind="_review" /> PR review</label>
+                <label><input type="checkbox" @bind="_decomposition" /> Decomposition</label>
+                <label><input type="checkbox" @bind="_triage" /> Triage</label>
+                <label><input type="checkbox" @bind="_housekeeping" /> Housekeeping</label>
+            </div>
         </div>
     </div>
 </section>

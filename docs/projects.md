@@ -151,7 +151,7 @@ The global admin is not limited to the listed servers, and a missing right is on
 **Changing the owner (global admin).** Two places change it:
 
 - On the repository page, **Let the project manage this repository** gives the repository, issue tracker and CI connection to the project in one step.
-- In Settings → Connections, the **Scope** of each connection is "Global" or a project. The column appears once there is a second project or a connection with an owner. The lists hold the global connections; "Also show connections of projects" adds the others. A connection whose project no longer exists is always listed.
+- In Settings → Connections, the **Scope** of each connection is "Global" or a project. The column appears once there is a second project or a connection with an owner. The lists are grouped: the global connections, then those of each project. With a project chosen at the top, its connections come first, then the global ones, and those of other projects are left out. A connection whose project no longer exists is always listed, under "Unknown project".
 
 Giving a connection to a project is refused while another project, or a queued or running job outside that project, uses it. The refusal names the uses, and nothing changes. Making a brain global shows it to everybody: every project can then select it and read what it holds. A connection whose project no longer exists shows "Unknown project" and can be used by nobody until it gets another owner.
 
@@ -341,7 +341,7 @@ Projects are managed in two places depending on your role:
 
 ### Project Switcher
 
-The switcher at the top chooses one project or "All projects". The lists of Overview, Work, Runs, Triage, Attention, Insights, Knowledge and Pipelines then show that project only. On a project page, choosing another project opens the same tab of that project; opening the page of another project moves the switcher along, unless it is on "All projects". In Settings, the connection lists add the connections of the chosen project to the global ones; the other sections apply to every project and link to the settings of the chosen one. Fleet and Consolidation always span all projects.
+The switcher at the top chooses one project or "All projects". The lists of Overview, Work, Runs, Triage, Attention, Insights, Knowledge and Pipelines then show that project only. On a project page, choosing another project opens the same tab of that project; opening the page of another project moves the switcher along, unless it is on "All projects". In Settings, the connection lists show the connections of the chosen project and the global ones; the other sections apply to every project and link to the settings of the chosen one. Fleet and Consolidation always span all projects.
 
 ### Project Page
 
@@ -353,7 +353,7 @@ The project page at `/projects/{id}` requires `admin` on the project. It has sev
 | **Secrets** | Edit secrets — Save button | — |
 | **Settings** | Steering instructions; the overrides: the list holds only what the project overrides, **Add override** offers every other setting with its global value, and "Remove" goes back to it — Save button | Overriding Brain Consolidation Review Enabled and Brain Read-Only |
 | **MCP Servers** | Add/edit/remove MCP servers — Save button | — |
-| **Pipelines** | Each pipeline with its repository, issue tracker, CI and brain. Add a pipeline; "Edit pipeline" opens its [page](#repository-page); remove one whose repository connection the project owns. For the connections the project owns: "Edit access" (name, address and credentials), check, create the agent labels of a tracker. Below: the project's brains (start a review, delete) and the connections no pipeline uses | Move a pipeline, remove any; change the owner of a connection (in Settings → Connections) |
+| **Pipelines** | Each pipeline with its repository, issue tracker, CI and brain. Add a pipeline; "Edit pipeline" opens its [page](#repository-page); remove one whose repository connection the project owns. For the connections the project owns: "Edit" (name, address and credentials), check, create the agent labels of a tracker. Below: the project's brains (start a review, delete) and the connections no pipeline uses | Move a pipeline, remove any; change the owner of a connection (in Settings → Connections) |
 | **Notifications** | Add, edit, test and remove Teams or Discord destinations and the project's message templates — Save button | — |
 | **Project Review** | Edit reviewer instructions — Save button | — |
 

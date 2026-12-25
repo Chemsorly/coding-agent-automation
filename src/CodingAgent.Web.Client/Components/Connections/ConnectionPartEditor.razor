@@ -3,7 +3,7 @@
 
 @* The provider choice, the fields of the chosen provider and the permissions its credentials need. It does not know any
    provider by name: a provider type brings its entry in ConnectionProviderTypes, its fields and its permission text. *@
-<div class="connection-fields" data-testid="connection-part">
+<div class="form-rows" data-testid="connection-part">
     <div class="form-group">
         <label for="@_providerId">Provider</label>
         <select id="@_providerId" value="@Draft.ProviderType" @onchange="ChangeProviderAsync" data-testid="connection-provider">

@@ -6,10 +6,8 @@
 <section class="settings-section">
     <h2>CI</h2>
     <p class="section-description">External CI/CD integrations used to validate PRs. The pipeline polls for check status before merging.</p>
-    <OwnedConnectionsSwitch Count="KeptBackCount" OfOthers="ChosenProjectId.Length > 0" @bind-Shown="ShowsOwned" />
-    <div class="provider-list">
-        @foreach (var p in Listed)
-        {
+    <ConnectionGroups Connections="Providers" Projects="Projects" ChosenProjectId="@ChosenProjectId">
+        <Card Context="p">
             <div class="provider-card" @key="p.Id">
                 <div class="provider-info">
                     <strong>@p.DisplayName</strong>
@@ -25,8 +23,8 @@
                     <button class="btn-delete" @onclick="() => { _deletingProviderId = p.Id; _showDeleteConfirm = true; }">Delete</button>
                 </div>
             </div>
-        }
-    </div>
+        </Card>
+    </ConnectionGroups>
 
     @if (_showDeleteConfirm && _deletingProviderId != null)
     {

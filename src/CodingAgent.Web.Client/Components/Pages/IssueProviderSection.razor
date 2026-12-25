@@ -6,10 +6,8 @@
 <section class="settings-section">
     <h2>Issue trackers</h2>
     <p class="section-description">Connect to issue trackers to fetch work items labeled <code>agent:next</code> for pipeline processing.</p>
-    <OwnedConnectionsSwitch Count="KeptBackCount" OfOthers="ChosenProjectId.Length > 0" @bind-Shown="ShowsOwned" />
-    <div class="provider-list">
-        @foreach (var p in Listed)
-        {
+    <ConnectionGroups Connections="Providers" Projects="Projects" ChosenProjectId="@ChosenProjectId">
+        <Card Context="p">
             <div class="provider-card" @key="p.Id">
                 <div class="provider-info">
                     <strong>@p.DisplayName</strong>
@@ -33,8 +31,8 @@
                     <div class="settings-status @(_initializeIsError ? "status-error" : "status-success")">@if (_initializeIconName is not null) {<Icon Name="@_initializeIconName" />} @_initializeStatus</div>
                 }
             </div>
-        }
-    </div>
+        </Card>
+    </ConnectionGroups>
 
     @if (_showDeleteConfirm && _deletingProviderId != null)
     {

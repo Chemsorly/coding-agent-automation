@@ -8,7 +8,7 @@ using Moq;
 
 namespace CodingAgent.Web.UnitTests.Components;
 
-/// <summary>Settings → Connections lists the global connections; those of a project are managed on its page and shown here on request.</summary>
+/// <summary>Every section of Settings → Connections groups its connections by who can use them.</summary>
 public sealed class ProviderSectionOwnedTests : BunitContext
 {
     private const string Shop = "0a620000-0000-4000-8000-00000000000a";
@@ -16,7 +16,7 @@ public sealed class ProviderSectionOwnedTests : BunitContext
     private static ProviderConfig Connection(string name, ProviderKind kind, string? owner = null) =>
         new() { Id = name, Kind = kind, ProviderType = ProviderTypes.GitHub, DisplayName = name, OwnerProjectId = owner };
 
-    private void ShowsTheProjectsOnRequest<TSection>(ProviderKind kind) where TSection : ProviderSectionBase
+    private void GroupsByOwner<TSection>(ProviderKind kind) where TSection : ProviderSectionBase
     {
         Services.AddTestAccess(TestAccess.Global(AccessRole.Admin));
         IRenderedComponent<TSection> Show(params ProviderConfig[] all) => Render<TSection>(p => p.Add(s => s.Providers, [.. all])
@@ -24,15 +24,11 @@ public sealed class ProviderSectionOwnedTests : BunitContext
         static string[] Names(IRenderedComponent<TSection> cut) => cut.FindAll(".provider-card strong").Select(s => s.TextContent).ToArray();
 
         var cut = Show(Connection("shared", kind), Connection("shop", kind, Shop));
-        Names(cut).Should().Equal("shared");
-        cut.Find(".connections-switch").TextContent.Trim().Should().Be("Also show connections of projects (1)");
-        cut.Find("[data-testid=show-project-connections]").Change(true);
+        cut.FindAll("[data-testid=connection-group] h3").Select(h => h.FirstChild!.TextContent.Trim()).Should().Equal("Global", "Web shop");
         Names(cut).Should().Equal("shared", "shop");
-
-        Show(Connection("shared", kind)).FindAll(".connections-switch").Should().BeEmpty("no project owns one");
     }
 
-    [Fact] public void IssueTrackers() => ShowsTheProjectsOnRequest<IssueProviderSection>(ProviderKind.Issue);
-    [Fact] public void Repositories() => ShowsTheProjectsOnRequest<RepoProviderSection>(ProviderKind.Repository);
-    [Fact] public void Ci() => ShowsTheProjectsOnRequest<PipelineProviderSection>(ProviderKind.Pipeline);
+    [Fact] public void IssueTrackers() => GroupsByOwner<IssueProviderSection>(ProviderKind.Issue);
+    [Fact] public void Repositories() => GroupsByOwner<RepoProviderSection>(ProviderKind.Repository);
+    [Fact] public void Ci() => GroupsByOwner<PipelineProviderSection>(ProviderKind.Pipeline);
 }

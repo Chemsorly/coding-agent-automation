@@ -755,6 +755,27 @@
 .cockpit .notifications-section > h3 + .form-hint { margin-top: 4px; }
 .cockpit .notifications-section > .notification-template-editor + .form-buttons { margin-top: 16px; }
 
+/* One field per row: the label on the left, its control and hints on the right, and a line between the rows. */
+.cockpit .form-rows > .form-group {
+    display: grid; grid-template-columns: 180px minmax(0, 1fr); align-items: center; gap: 6px 20px;
+    margin: 0; padding: 12px 0; border-top: 1px solid var(--border);
+}
+.cockpit .form-rows > .form-group > * { grid-column: 2; }
+.cockpit .form-rows > .form-group:not(.form-checkbox) > :first-child { grid-column: 1; margin: 0; }
+.cockpit .form-rows > .form-group > .feature-badge { justify-self: start; }
+.cockpit .form-rows > .cockpit-card-header + .form-group,
+.cockpit .cockpit-card-header + .form-rows > .form-group:first-child { padding-top: 0; border-top: 0; }
+.cockpit .choice-cards + .form-rows { margin-top: 14px; }
+.cockpit .form-rows + .form-hint { margin: 0 0 12px; }
+.cockpit .form-rows > .form-hint + .form-group,
+.cockpit .form-rows > .setup-steps-section + .form-group { margin-top: 12px; }
+.cockpit .provider-form > .form-rows + .form-rows { margin-top: -10px; }
+.cockpit .form-rows > .form-group + .form-buttons { margin: 0; padding-top: 14px; border-top: 1px solid var(--border); }
+@media (max-width: 768px) {
+    .cockpit .form-rows > .form-group { grid-template-columns: minmax(0, 1fr); }
+    .cockpit .form-rows > .form-group > * { grid-column: 1; }
+}
+
 /* Cards are as wide as the window; single-line controls stretched to 1300px at 1885px. Text areas keep
    the full width for prompts. */
 .cockpit .settings-section .form-group > :is(input:not([type="checkbox"], [type="radio"]), select),

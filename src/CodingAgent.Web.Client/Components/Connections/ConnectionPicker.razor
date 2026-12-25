@@ -3,7 +3,7 @@
 @* A stored connection, or the fields of a new one. *@
 @if (Connections.Count > 0)
 {
-<div class="connection-fields">
+<div class="form-rows">
     <div class="form-group">
         <label for="@_connectionId">Connection</label>
         <select id="@_connectionId" value="@State.ExistingId" @onchange="e => StateChanged.InvokeAsync(State with { ExistingId = e.Value?.ToString() ?? string.Empty })"

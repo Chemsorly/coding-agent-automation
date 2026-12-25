@@ -121,7 +121,7 @@ else
             <div class="agent-main">
 
                 @* ═══ Binding card ═══ *@
-                <section class="settings-section" data-testid="binding-card">
+                <section class="settings-section form-rows" data-testid="binding-card">
                     <div class="cockpit-card-header">
                         <h2><Icon Name="link" Size="16" /> Binding</h2>
                     </div>
@@ -172,8 +172,8 @@ else
                                     </label>
                                 }
                             </div>
+                            <BrainHint ProjectsInUse="PageService.ProjectsInUse" OwnBrainLink="@PageService.OwnBrainLink" />
                         </div>
-                        <BrainHint ProjectsInUse="PageService.ProjectsInUse" OwnBrainLink="@PageService.OwnBrainLink" />
                         <div class="form-group">
                             <label>CI (optional)</label>
                             <div class="settings-readonly-row">
@@ -183,33 +183,38 @@ else
                                 </select>
                                 @ConnectionLink(PageService.PipelineProviders, _bindingForm.PipelineProviderId, SettingsNodes.ProvidersPipeline)
                             </div>
+                            @if (PageService.LeavesGlobalCiForGood)
+                            {
+                                <p class="form-hint" data-testid="binding-ci-warning">Only a global admin can select this global CI connection again.</p>
+                            }
                         </div>
-                        @if (PageService.LeavesGlobalCiForGood)
-                        {
-                            <p class="form-hint" data-testid="binding-ci-warning">Only a global admin can select this global CI connection again.</p>
-                        }
                         <div class="form-group">
-                            <label>Stack labels <span class="form-hint">(comma-separated · pick quality gates and reviewers, for example dotnet, dotnet10)</span></label>
+                            <label>Stack labels</label>
                             <input type="text" data-testid="binding-stack-labels" value="@_bindingLabelsText" @onchange="OnBindingLabelsChanged"
                                    placeholder="e.g. dotnet, dotnet10" />
+                            @if (Access.IsAdmin)
+                            {
+                                <span class="form-hint">Comma-separated. They pick the quality gates and reviewers.</span>
+                            }
                             @if (_bindingForm.RequiredLabels is not { Count: > 0 })
                             {
                                 <span class="form-hint" data-testid="binding-no-labels-note">@NoStackLabelsNote</span>
                             }
+                            @if (Access.IsAdmin && _labelPreview is { Labels.Count: > 0 })
+                            {
+                                <LabelPreviewInline Preview="_labelPreview" />
+                            }
+                            else if (!Access.IsAdmin)
+                            {
+                                @* A project admin cannot read what the quality gates and reviewers run, only their names and labels. *@
+                                <StackLabelsPreview Page="PageService.Connections" Labels="_bindingForm.RequiredLabels ?? []" />
+                            }
                         </div>
-                        @if (Access.IsAdmin && _labelPreview is { Labels.Count: > 0 })
-                        {
-                            <LabelPreviewInline Preview="_labelPreview" />
-                        }
-                        else if (!Access.IsAdmin)
-                        {
-                            @* A project admin cannot read what the quality gates and reviewers run, only their names and labels. *@
-                            <StackLabelsPreview Page="PageService.Connections" Labels="_bindingForm.RequiredLabels ?? []" />
-                        }
                         @if (PageService.CanSwitchWork)
                         {
-                            <div class="form-group form-checkbox">
-                                <label>
+                            <div class="form-group">
+                                <label>Status</label>
+                                <label class="form-checkbox-inline">
                                     <input type="checkbox" @bind="_bindingForm.Enabled" aria-label="@($"Enable {template.Name}")" />
                                     Enabled
                                 </label>
@@ -303,7 +308,7 @@ else
                 </section>
 
                 @* ═══ Behaviour card ═══ *@
-                <section class="settings-section" data-testid="behaviour-card">
+                <section class="settings-section form-rows" data-testid="behaviour-card">
                     <div class="cockpit-card-header">
                         <h2><Icon Name="settings" Size="16" /> Behaviour</h2>
                     </div>
