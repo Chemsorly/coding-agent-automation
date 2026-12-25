@@ -89,7 +89,7 @@ public sealed class AddPipelinePageObject(IPage page, string baseUrl)
     }
 
     private static ILocator FieldOf(ILocator scope, string label) =>
-        scope.Locator($"[data-testid='connection-part'] .form-group:has(label:text-is('{label}')) input");
+        scope.Locator($"[data-testid='connection-part'] {FormFields.Group(label)} input");
 
     // ── Save ─────────────────────────────────────────────────────────────
 
