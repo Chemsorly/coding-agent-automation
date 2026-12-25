@@ -556,6 +556,7 @@ public class AssignmentEnricher
         var preparation = await _consolidationPreparer.PrepareAsync(
             runType,
             templateId,
+            new QueuedConnections(identity.RepoProviderConfigId, identity.BrainProviderConfigId),
             claim.AgentConfig,
             ct);
 
@@ -743,6 +744,7 @@ public class AssignmentEnricher
         public Task<ConsolidationJobPreparationResult> PrepareAsync(
             ConsolidationRunType type,
             TemplateId? templateId,
+            QueuedConnections queued,
             ProviderConfig? agentConfig,
             CancellationToken ct)
             => throw new InvalidOperationException(

@@ -60,9 +60,11 @@ public sealed class ConsolidationJobPreparationService : IConsolidationJobPrepar
     public async Task<ConsolidationJobPreparationResult> PrepareAsync(
         ConsolidationRunType type,
         TemplateId? templateId,
+        QueuedConnections queued,
         ProviderConfig? agentConfig,
         CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(queued);
         var rawConfigs = new List<ProviderConfig>();
         if (agentConfig is not null)
             rawConfigs.Add(agentConfig);
@@ -74,8 +76,20 @@ public sealed class ConsolidationJobPreparationService : IConsolidationJobPrepar
         if (templateId is not null)
         {
             var template = await ResolveTemplateAsync(templateId.Value, ct);
+            // The brain may have been switched while the review waited; the review was allowed for the queued one.
+            if (template is not null && type == ConsolidationRunType.BrainConsolidation && !string.IsNullOrEmpty(queued.BrainProviderId))
+                template = template with { BrainProviderId = queued.BrainProviderId };
             if (template is not null)
                 (repoProviderId, brainProviderId) = await ResolveTemplateProviderConfigsAsync(rawConfigs, template, type, ct);
+        }
+        else if (type == ConsolidationRunType.BrainConsolidation && !string.IsNullOrEmpty(queued.BrainProviderId))
+        {
+            // The review of a shared brain: no repository connection, so its credentials do not matter. The ID stays in the
+            // result, because the token refresh refuses an empty one.
+            (repoProviderId, brainProviderId) = (queued.RepoProviderId, queued.BrainProviderId);
+            var brain = await _providerConfigStore.GetProviderConfigByIdAsync(brainProviderId, ProviderKind.Repository, ct);
+            if (brain is not null)
+                rawConfigs.Add(brain);
         }
 
         // Resolve the pipeline configuration BEFORE vending tokens so that BrainReadOnly is known
