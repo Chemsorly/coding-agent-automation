@@ -1,4 +1,5 @@
 @using CodingAgent.Pipeline.Models
+@implements IDisposable
 @inject IUiProjectConnectionClient Connections
 @inject IUiConsolidationClient Consolidation
 
@@ -78,7 +79,16 @@
     private bool _asksDelete;
     private (string Message, bool IsError)? _answer;
 
+    // Stops a check, which can take half a minute, when the row is gone. What changes something ends as started.
+    private readonly CancellationTokenSource _cts = new();
+
     private ProviderConfig Connection => Row.Connection;
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
 
     private string ReviewText => Page.BrainReviewAfterRuns switch
     {
@@ -99,7 +109,7 @@
     {
         // The masked credentials go back as they came; the API knows the stored ones.
         var draft = ConnectionDraft.Of(Connection).ToConfig(Connection.Kind, Connection.RepositoryRole, Connection.DisplayName);
-        var check = await Connections.CheckConnectionAsync(ProjectId, Connection.Id, draft);
+        var check = await Connections.CheckConnectionAsync(ProjectId, Connection.Id, draft, _cts.Token);
         return (check.Message, !check.Success);
     });
 

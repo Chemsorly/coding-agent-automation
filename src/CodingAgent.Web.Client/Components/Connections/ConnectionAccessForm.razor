@@ -1,5 +1,6 @@
 @using CodingAgent.Pipeline.Services
 @using CodingAgent.Pipeline.Models
+@implements IDisposable
 @inject IUiProjectConnectionClient Connections
 @inject CurrentAccess Access
 
@@ -24,8 +25,9 @@
             <input id="@($"{_id}-name")" type="text" maxlength="128" @bind="_name" @bind:event="oninput" data-testid="connection-name" />
         </div>
     </div>
-    <ConnectionPartEditor Draft="_draft" DraftChanged="d => _draft = d" Kind="_purpose.Kind" Role="_purpose.Role"
-        AllowedServers="Access.IsAdmin ? null : AllowedServers" FetchRepositories="c => Connections.ListRepositoriesAsync(ProjectId, c)" />
+    @* Another kind starts with an empty draft, so what the editor read with the old credentials goes too. *@
+    <ConnectionPartEditor @key="_purpose.Kind" Draft="_draft" DraftChanged="d => _draft = d" Kind="_purpose.Kind" Role="_purpose.Role"
+        AllowedServers="Access.IsAdmin ? null : AllowedServers" FetchRepositories="c => Connections.ListRepositoriesAsync(ProjectId, c, _cts.Token)" />
     @if (Connection is not null)
     {
         <p class="form-hint">A stored credential only works for the repository it was entered for. To point the connection elsewhere, enter the credentials again.</p>
@@ -61,6 +63,9 @@
     private string? _error;
     private bool _saving;
 
+    // Stops reading the repositories when the form is closed. A save ends as started and reports itself to the page.
+    private readonly CancellationTokenSource _cts = new();
+
     protected override void OnInitialized()
     {
         if (Connection is null)
@@ -69,6 +74,12 @@
             return;
         }
         (_purpose, _name, _draft) = (ConnectionPurpose.Of(Connection), Connection.DisplayName, ConnectionDraft.Of(Connection));
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
     }
 
     private ConnectionDraft NewDraft() => ConnectionDraft.New(ConnectionProviderTypes.All.First(t => t.Kinds.Contains(_purpose.Kind)), _purpose.Kind);

@@ -134,7 +134,10 @@ internal static class UiProviderEndpoints
         var owner = state.Project(request.ProjectId);
         if (request.ProjectId is not null && owner is null)
             return TypedResults.BadRequest($"Project {request.ProjectId} does not exist.");
-        if (request.ConnectionIds.FirstOrDefault(id => id is null || !state.Connections.ContainsKey(id)) is { } missing)
+        // A JSON body can hold a null here, whatever the type says.
+        if (request.ConnectionIds.Any(id => id is null))
+            return TypedResults.BadRequest("A connection is named without its ID.");
+        if (request.ConnectionIds.FirstOrDefault(id => !state.Connections.ContainsKey(id)) is { } missing)
             return TypedResults.BadRequest($"Connection {missing} does not exist.");
 
         var changing = request.ConnectionIds.Distinct(StringComparer.OrdinalIgnoreCase).Select(id => state.Connections[id])

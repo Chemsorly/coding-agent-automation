@@ -102,6 +102,10 @@ public sealed class AutoConsolidationServiceTests
         _configClient.Setup(c => c.GetAllTemplatesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync([TemplateBp1, TemplateBp1B, TemplateRefactoring]);
 
+        // Default: every brain is global
+        _configClient.Setup(c => c.GetProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+
         // Default leader = true
         _leaderGate.SetupGet(g => g.IsLeader).Returns(true);
     }
@@ -210,6 +214,30 @@ public sealed class AutoConsolidationServiceTests
             c => c.TriggerAutomaticAsync(ConsolidationRunType.BrainConsolidation, It.IsAny<TemplateId?>(), It.IsAny<CancellationToken>()),
             Times.Never,
             "read-only brain templates should be excluded from automatic brain consolidation");
+    }
+
+    /// <summary>The trigger refuses the review of a shared brain here; asking again at every check would only fill the log.</summary>
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(WellKnownIds.DefaultProjectId, true)]
+    public async Task RunOnce_AProjectThatLiftsTheGlobalLock_StartsOnlyTheReviewOfItsOwnBrain(string? owner, bool starts)
+    {
+        _configClient.Setup(c => c.GetProjectsAsync(It.IsAny<CancellationToken>())).ReturnsAsync([DefaultProject with { BrainReadOnly = false }]);
+        _configClient.Setup(c => c.GetProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>())).ReturnsAsync(
+        [
+            new ProviderConfig
+            {
+                Id = "bp-auto-1", Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = "Brain", RepositoryRole = RepositoryRole.Brain,
+                OwnerProjectId = owner
+            }
+        ]);
+        _staleness.Setup(s => s.CountBrainRunsSinceLastConsolidationAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(10);
+
+        await CreateSut(new PipelineConfiguration { AutoBrainConsolidationAfterRuns = 5, BrainReadOnly = true }).RunOnceAsync(CancellationToken.None);
+
+        _consolidation.Verify(
+            c => c.TriggerAutomaticAsync(ConsolidationRunType.BrainConsolidation, It.IsAny<TemplateId?>(), It.IsAny<CancellationToken>()),
+            starts ? Times.Once : Times.Never);
     }
 
     [Fact]

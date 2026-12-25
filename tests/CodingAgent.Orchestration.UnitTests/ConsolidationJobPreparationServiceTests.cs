@@ -254,10 +254,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", QueuedConnections.None, AgentConfig("agent-cfg"), CancellationToken.None);
 
         capturedConfigs.Should().NotBeNull();
-        // Should contain agent + repo (no brain, no issue for BrainConsolidation)
-        capturedConfigs!.Should().HaveCount(2);
-        capturedConfigs.Any(c => c.Kind == ProviderKind.Agent).Should().BeTrue();
-        capturedConfigs.Any(c => c.Kind == ProviderKind.Repository && c.Id == "rp-1").Should().BeTrue();
+        capturedConfigs!.Select(c => c.Id).Should().Equal(["agent-cfg"], "a brain consolidation gets no connection to the repository");
     }
 
     [Fact]
@@ -292,9 +289,7 @@ public sealed class ConsolidationJobPreparationServiceTests
         await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", QueuedConnections.None, AgentConfig("agent-cfg"), CancellationToken.None);
 
         capturedConfigs.Should().NotBeNull();
-        // agent + repo + brain
-        capturedConfigs!.Should().HaveCount(3);
-        capturedConfigs.Count(c => c.Kind == ProviderKind.Repository).Should().Be(2);
+        capturedConfigs!.Select(c => c.Id).Should().Equal(["agent-cfg", "bp-1"], "a brain consolidation gets no connection to the repository");
     }
 
     [Fact]
@@ -367,6 +362,8 @@ public sealed class ConsolidationJobPreparationServiceTests
         _mockConfigStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()))
             .ReturnsAsync(new List<ProviderConfig> { repoConfig });
 
+        _mockConfigStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+
         string? capturedRepoId = null;
         _mockTokenVending.Setup(t => t.PrepareAgentConfigsAsync(
                 It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(),
@@ -376,7 +373,7 @@ public sealed class ConsolidationJobPreparationServiceTests
             .ReturnsAsync(new List<ProviderConfig>());
 
         var svc = CreateService();
-        await svc.PrepareAsync(ConsolidationRunType.BrainConsolidation, "t1", QueuedConnections.None, null, CancellationToken.None);
+        await svc.PrepareAsync(ConsolidationRunType.RefactoringDetection, "t1", QueuedConnections.None, null, CancellationToken.None);
 
         capturedRepoId.Should().Be("rp-1");
     }
@@ -1048,7 +1045,24 @@ public sealed class ConsolidationJobPreparationServiceTests
             ConsolidationRunType.BrainConsolidation, "t1", new QueuedConnections("rp-1", "own-brain"), null, CancellationToken.None);
 
         result.BrainProviderConfigId.Should().Be("own-brain");
-        result.ProviderConfigs.Select(c => c.Id).Should().Equal("rp-1", "own-brain");
+        result.ProviderConfigs.Select(c => c.Id).Should().Equal("own-brain");
+    }
+
+    /// <summary>The review does not block a move of the repository, so by the claim it can be another team's.</summary>
+    [Fact]
+    public async Task TheReviewOfAProjectsBrain_NeverGetsTheRepository_NorAsksForItsToken()
+    {
+        Stored(Repository("rp-1"), Repository("own-brain", RepositoryRole.Brain));
+        _mockProjectStore.Setup(s => s.LoadAllTemplatesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
+            [new PipelineJobTemplate { Id = "t1", Name = "Api", RepoProviderId = "rp-1", IssueProviderId = "ip-1", BrainProviderId = "own-brain" }]);
+
+        var result = await CreateService().PrepareAsync(
+            ConsolidationRunType.BrainConsolidation, "t1", new QueuedConnections("rp-1", "own-brain"), AgentConfig("agent-cfg"), CancellationToken.None);
+
+        result.RepoProviderConfigId.Should().Be("rp-1", "the token refresh refuses an empty ID");
+        _mockTokenVending.Verify(t => t.PrepareAgentConfigsAsync(
+            It.Is<IReadOnlyList<ProviderConfig>>(configs => configs.Select(c => c.Id).SequenceEqual(new[] { "agent-cfg", "own-brain" })),
+            "rp-1", RepositoryTokenScope.Read, It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()), Times.Once);
     }
 
     [Fact]

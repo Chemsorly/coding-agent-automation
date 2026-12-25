@@ -38,6 +38,11 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
     public async Task<TokenRefreshResponse> RefreshTokenAsync(string jobId, ProviderKind providerKind, CancellationToken ct, bool includeIssuePermission = false)
     {
         var (repoId, brainId) = await ResolveProviderConfigIdsAsync(jobId, ct);
+        if (providerKind != ProviderKind.Brain && await IsBrainReviewAsync(jobId, ct))
+        {
+            _logger.Warning("Token refresh for job {JobId} refused: a brain review gets no {ProviderKind} token", jobId, providerKind);
+            throw new HubException($"Job {jobId} is a brain review and gets a token for its brain only.");
+        }
 
         // Use IsNullOrEmpty guards to safely convert raw strings to ProviderConfigId?.
         // Directly casting a null or empty string via (ProviderConfigId?) would invoke the implicit
@@ -102,6 +107,20 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
 
         _logger.Warning("Token refresh for job {JobId}: the run type is unknown; the token reads only", jobId);
         return RepositoryTokenScope.Read;
+    }
+
+    /// <summary>
+    /// Whether the job reviews a brain. Its work item names a repository only so that the refresh finds its IDs. The review
+    /// reads what the runs of several repositories wrote, so text in there must not be able to get it a repository's token.
+    /// </summary>
+    private async Task<bool> IsBrainReviewAsync(string jobId, CancellationToken ct)
+    {
+        var run = _facade.GetRun(jobId);
+        if (run is not null && run.RunType != PipelineRunType.Consolidation)
+            return false;
+        // A run rebuilt after a restart lacks its kind; the work item's record has it.
+        var kind = run?.ConsolidationType ?? (await _facade.GetWorkItemRunRecordAsync(new JobId(jobId), ct))?.ConsolidationRunType;
+        return kind == ConsolidationRunType.BrainConsolidation;
     }
 
     private async Task<(string? repoId, string? brainId)> ResolveProviderConfigIdsAsync(

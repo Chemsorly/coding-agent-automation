@@ -36,6 +36,7 @@ public static class TemplateBindingRules
         IReadOnlyCollection<ProviderConfig> connections,
         Func<string, bool>? mayNameTemplate = null)
     {
+        ArgumentNullException.ThrowIfNull(connections);
         if (string.IsNullOrWhiteSpace(template.Name))
             return "A template needs a name.";
 
@@ -87,6 +88,7 @@ public static class TemplateBindingRules
         IReadOnlyCollection<PipelineProject> projects,
         IReadOnlyCollection<ProviderConfig> connections)
     {
+        ArgumentNullException.ThrowIfNull(connections);
         var enabled = allTemplates.Where(t => t.Enabled).ToList();
         var targets = TargetsById(connections);
         var conflicts = new List<string>();

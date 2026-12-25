@@ -163,14 +163,13 @@ public sealed class ConsolidationService : IConsolidationService
         var globalConfig = _pipelineConfigStore is not null
             ? await _pipelineConfigStore.LoadPipelineConfigAsync(ct)
             : _config;
-        var sharedBrain = type == ConsolidationRunType.BrainConsolidation && !string.IsNullOrEmpty(brainProviderId)
-            ? await SharedBrainNameAsync(brainProviderId, projectId, ct)
+        var brain = type == ConsolidationRunType.BrainConsolidation && !string.IsNullOrEmpty(brainProviderId) && _providerConfigStore is not null
+            ? await _providerConfigStore.GetProviderConfigByIdAsync(brainProviderId, ProviderKind.Repository, ct)
             : null;
 
-        // Brain consolidation writes to the brain, so it does not run from a template whose brain is read-only. A shared
-        // brain's review runs with the global settings, so a project cannot lift the global lock for it.
+        // Brain consolidation writes to the brain, so it does not run from a template whose brain is read-only.
         if (type == ConsolidationRunType.BrainConsolidation && template is not null
-            && (ConsolidationTemplateFilter.IsBrainReadOnly(template, project, globalConfig) || (sharedBrain is not null && globalConfig.BrainReadOnly)))
+            && ConsolidationTemplateFilter.IsBrainReviewLocked(template, project, globalConfig, brain))
         {
             _logger.Warning(
                 "Consolidation run rejected: the brain of template {TemplateName} is read-only, so brain consolidation does not run from it",
@@ -178,8 +177,8 @@ public sealed class ConsolidationService : IConsolidationService
             return null;
         }
 
-        if (sharedBrain is not null)
-            return SharedBrainScope(sharedBrain, repoProviderId, brainProviderId!, globalConfig);
+        if (type == ConsolidationRunType.BrainConsolidation && !string.IsNullOrEmpty(brainProviderId) && !ConnectionUseRules.IsOwnedBy(brain, projectId))
+            return SharedBrainScope(brain?.DisplayName ?? brainProviderId, repoProviderId, brainProviderId, globalConfig);
 
         return new ConsolidationScope(
             TemplateIdValue: templateIdValue,
@@ -190,15 +189,6 @@ public sealed class ConsolidationService : IConsolidationService
             BrainProviderId: brainProviderId,
             RunName: template?.Name,
             Config: PipelineConfigurationResolver.ApplyProjectOverrides(globalConfig, project));
-    }
-
-    /// <summary>The name of a brain that <paramref name="projectId"/> does not own (its ID when the connection is missing), else null.</summary>
-    private async Task<string?> SharedBrainNameAsync(string brainProviderId, string? projectId, CancellationToken ct)
-    {
-        var brain = _providerConfigStore is null
-            ? null
-            : await _providerConfigStore.GetProviderConfigByIdAsync(brainProviderId, ProviderKind.Repository, ct);
-        return ConnectionUseRules.IsOwnedBy(brain, projectId) ? null : brain?.DisplayName ?? brainProviderId;
     }
 
     /// <summary>

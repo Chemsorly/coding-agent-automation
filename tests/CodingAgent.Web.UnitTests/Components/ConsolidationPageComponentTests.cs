@@ -57,7 +57,7 @@ public class ConsolidationPageComponentTests : BunitContext
             : [new PipelineProject { Id = WellKnownIds.DefaultProjectId, Name = "Default", TemplateIds = allTemplates.Select(t => t.Id).ToList(), Enabled = true }]);
 
         _mockConsolidationClient.Setup(s => s.GetOverviewAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => ConsolidationPageService.BuildOverview(allProjects, allTemplates, config));
+            .ReturnsAsync(() => ConsolidationPageService.BuildOverview(allProjects, allTemplates, config, []));
         _mockConsolidationClient.Setup(s => s.GetRefactoringScanSettingsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string templateId, CancellationToken _) => ConsolidationPageService.BuildRefactoringScanSettings(
                 config, allProjects.FirstOrDefault(p => p.TemplateIds.Contains(templateId))));
@@ -1511,6 +1511,7 @@ public class ConsolidationPageComponentTests : BunitContext
         var service = new ConsolidationPageService(
             mockProjectStore.Object,
             mockConfigStore.Object,
+            Mock.Of<IProviderConfigStore>(c => c.LoadProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()) == Task.FromResult<IReadOnlyList<ProviderConfig>>(new List<ProviderConfig>())),
             new Mock<IConsolidationService>().Object,
             mockStaleness.Object,
             new CodingAgent.Api.Dispatch.DispatchRouter(

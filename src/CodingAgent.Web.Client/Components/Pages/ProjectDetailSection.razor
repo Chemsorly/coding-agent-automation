@@ -54,7 +54,7 @@
     else if (_activeTab == TabPipelines && _isStored)
     {
         <ProjectPipelinesTab Project="_project" Templates="_allTemplates" Page="_connections" KnownConnections="_knownConnections" MoveTargets="_allProjects.Where(p => p.Id != _project.Id).ToList()"
-                             ConfigClient="ConfigClient" OnChanged="ReloadAfterMoveAsync" OnShowStatus="OnShowStatus" />
+                             ConfigClient="ConfigClient" OnChanged="ShowChangedPipelinesAsync" OnShowStatus="OnShowStatus" />
     }
     else if (_activeTab == TabSecrets)
     {
@@ -144,6 +144,8 @@
     private PipelineProject _draft = new() { Id = "", Name = "" };
 
     private readonly CancellationTokenSource _cts = new();
+    // Taken once: a disposed source gives no token out, and a save that ends after the page was left still asks for it.
+    private CancellationToken _token;
 
     // Secrets management
     private List<SecretRowsEditor.SecretEntry> _secrets = new();
@@ -161,6 +163,8 @@
     // The tabs are shown only for a completely loaded project: a save combines _project with the fields of its tab.
     private bool _loaded;
     private string? _loadError;
+
+    protected override void OnInitialized() => _token = _cts.Token;
 
     protected override async Task OnParametersSetAsync()
     {
@@ -207,18 +211,19 @@
         _cts.Dispose();
     }
 
-    private async Task LoadDataAsync()
+    /// <param name="keepsEdits">Reads only what the Pipelines tab changes, and keeps what the other tabs hold.</param>
+    private async Task LoadDataAsync(bool keepsEdits = false)
     {
         var projectId = ProjectId;
-        var project = await ConfigClient.GetProjectByIdAsync(projectId, CancellationToken.None);
-        _globalConfig = await ConfigClient.GetPipelineConfigAsync(CancellationToken.None);
+        var project = await ConfigClient.GetProjectByIdAsync(projectId, _token);
+        _globalConfig = await ConfigClient.GetPipelineConfigAsync(_token);
         // A project admin (#3577) reads no Settings lists; the Pipelines page has the templates and connections they can see.
-        var page = await UiConfig.GetPipelinesPageAsync(CancellationToken.None);
+        var page = await UiConfig.GetPipelinesPageAsync(_token);
         if (Access.IsAdmin)
         {
-            _issueProviders = (await ProviderConfigs.GetProviderConfigsAsync(ProviderKind.Issue, CancellationToken.None)).ToList();
-            _allTemplates = (await ConfigClient.GetAllTemplatesAsync(CancellationToken.None)).ToList();
-            _allProjects = await ConfigClient.GetProjectsAsync(CancellationToken.None);
+            _issueProviders = (await ProviderConfigs.GetProviderConfigsAsync(ProviderKind.Issue, _token)).ToList();
+            _allTemplates = (await ConfigClient.GetAllTemplatesAsync(_token)).ToList();
+            _allProjects = await ConfigClient.GetProjectsAsync(_token);
         }
         else
         {
@@ -226,15 +231,14 @@
             _allTemplates = page.Templates.ToList();
         }
         var connections = project is not null && Access.CanAdminister(projectId)
-            ? await Connections.GetConnectionsAsync(projectId, CancellationToken.None)
+            ? await Connections.GetConnectionsAsync(projectId, _token)
             : null;
 
         // NOTE [WARNING] Superseded loads are detected by project ID only (here and in the catch in OnParametersSetAsync),
         // so switching A->B->A while the first load of A is pending lets both loads of A pass: if the first succeeds and
         // the second then fails, _loadError is set and _loadedProjectId cleared while _loaded stays true, so no error shows
         // and the next same-project parameter set reloads and drops unsaved edits; if the second instead succeeds late, it
-        // overwrites edits made since the first, and ReloadAfterMoveAsync can likewise start a second load of B after a
-        // switch during a pending move. A load generation counter checked at both guards would fix it, but the issue
+        // overwrites edits made since the first. A load generation counter checked at both guards would fix it, but the issue
         // prescribes the ID comparison verbatim.
         // Another project was opened during the reads; its own load fills the page.
         if (projectId != ProjectId)
@@ -242,11 +246,17 @@
 
         // Only now, after the last read and together with the fields below: a save that combined this project with the
         // empty fields of a half-loaded page would remove its stored secrets and MCP servers.
-        // A project that is not stored yet is being created — pre-populate with defaults, don't persist yet.
-        _project = project ?? new PipelineProject { Id = projectId, Name = "", Enabled = true };
         _isStored = project is not null;
         _connections = connections;
         _knownConnections = [.. page.RepoProviders, .. page.IssueProviders, .. page.PipelineProviders];
+        if (keepsEdits && project is not null)
+        {
+            // Of the project itself, the Pipelines tab only changes which pipelines it has.
+            _project = _project with { TemplateIds = project.TemplateIds };
+            return;
+        }
+        // A project that is not stored yet is being created — pre-populate with defaults, don't persist yet.
+        _project = project ?? new PipelineProject { Id = projectId, Name = "", Enabled = true };
 
         // Populate overview fields
         _name = _project.Name;
@@ -520,15 +530,16 @@
     };
 
     /// <summary>
-    /// Reads the page again after a repository or a connection was changed. That is stored, so a failed read is not reported
-    /// as a failure of it: the page keeps the project and the edits it shows, and the message says that they may be old.
+    /// Reads the pipelines and connections again after one of them was changed. That is stored, so a failed read is not
+    /// reported as a failure of it: the page keeps what it shows, and the message says that it may be old.
     /// </summary>
-    private async Task ReloadAfterMoveAsync(string done)
+    private async Task ShowChangedPipelinesAsync(string done)
     {
         try
         {
-            await LoadDataAsync();
+            await LoadDataAsync(keepsEdits: true);
         }
+        catch (OperationCanceledException) when (_token.IsCancellationRequested) { /* The project was left. */ }
         catch (Exception ex)
         {
             await OnShowStatus.InvokeAsync(($"{done} The page could not be reloaded and may show old data: {ex.Message}", true));
@@ -551,7 +562,7 @@
             var projectId = _project.Id;
             try
             {
-                var connections = await Connections.GetConnectionsAsync(projectId, CancellationToken.None);
+                var connections = await Connections.GetConnectionsAsync(projectId, _token);
                 // Another project was opened meanwhile; its own load fills the page.
                 if (projectId == ProjectId)
                     (_connections, _isStored) = (connections, true);

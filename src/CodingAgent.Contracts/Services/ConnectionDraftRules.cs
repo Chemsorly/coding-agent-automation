@@ -53,6 +53,9 @@ public static class ConnectionDraftRules
 
         if (draft.Settings.Keys.FirstOrDefault(key => !type.Settings.Contains(key)) is { } unknown)
             return $"{type.Label} connections have no setting \"{Shorten(unknown)}\".";
+        // A JSON body can hold a null here, whatever the type says. Also for a setting this call does not judge: storing trims them all.
+        if (type.Settings.FirstOrDefault(key => draft.Settings.TryGetValue(key, out var value) && value is null) is { } empty)
+            return $"{Labels.GetValueOrDefault(empty, empty)} is required.";
         return type.Settings
             .Where(key => namesRepository || !IsRepositoryName(key))
             .Select(key => SettingRefusal(key, draft.Settings))
@@ -123,8 +126,7 @@ public static class ConnectionDraftRules
         var isOptional = OptionalSettings.Contains(key);
         if (!settings.TryGetValue(key, out var value))
             return isOptional ? null : $"{label} is required.";
-        // A JSON body can hold a null here, whatever the type says.
-        if (value is null || (!isOptional && string.IsNullOrWhiteSpace(value)))
+        if (!isOptional && string.IsNullOrWhiteSpace(value))
             return $"{label} is required.";
         var max = MaxLength(key);
         if (value.Length > max)

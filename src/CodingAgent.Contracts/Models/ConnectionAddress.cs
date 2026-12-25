@@ -16,6 +16,7 @@ public static class ConnectionAddress
     /// </summary>
     public static string ServerOf(string providerType, string? address)
     {
+        ArgumentNullException.ThrowIfNull(providerType);
         var text = OrDefault(providerType, address);
         return Parse(text) is { } uri ? HostAndPort(uri) + OwnPath(providerType, uri) : text;
     }
@@ -26,6 +27,7 @@ public static class ConnectionAddress
     /// </summary>
     public static string ToStore(string providerType, string? address)
     {
+        ArgumentNullException.ThrowIfNull(providerType);
         var text = OrDefault(providerType, address);
         if (Parse(text) is not { } uri)
             return text;
@@ -37,6 +39,8 @@ public static class ConnectionAddress
     /// <summary>The path in <paramref name="address"/> besides the provider's own API path; empty when there is none.</summary>
     public static string OwnPath(string providerType, Uri address)
     {
+        ArgumentNullException.ThrowIfNull(providerType);
+        ArgumentNullException.ThrowIfNull(address);
         var path = address.AbsolutePath.TrimEnd('/');
         var apiPath = IsGitHub(providerType) ? GitHubApiPath : GitLabApiPath;
         return path.EndsWith(apiPath, StringComparison.OrdinalIgnoreCase) ? path[..^apiPath.Length].TrimEnd('/') : path;
@@ -45,6 +49,7 @@ public static class ConnectionAddress
     /// <summary>The host as DNS spells it, and the port when it is not the default of the scheme.</summary>
     public static string HostAndPort(Uri address)
     {
+        ArgumentNullException.ThrowIfNull(address);
         var host = address.HostNameType == UriHostNameType.Dns ? address.IdnHost : address.Host;
         host = host.TrimEnd('.').ToLowerInvariant();
         return address.IsDefaultPort ? host : $"{host}:{address.Port}";

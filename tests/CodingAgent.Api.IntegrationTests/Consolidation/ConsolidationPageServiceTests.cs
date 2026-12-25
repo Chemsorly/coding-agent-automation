@@ -40,6 +40,11 @@ public sealed class ConsolidationPageServiceTests
         TemplateIds = templateIds,
     };
 
+    private static ProviderConfig Brain(string? owner, string id = "brain-1") => new()
+    {
+        Id = id, Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = id, RepositoryRole = RepositoryRole.Brain, OwnerProjectId = owner
+    };
+
     [Fact]
     public void Overview_ListsTheEnabledTemplatesOfEnabledProjects_ByProjectName()
     {
@@ -51,7 +56,7 @@ public sealed class ConsolidationPageServiceTests
         };
         var templates = new[] { Template("z1"), Template("a1"), Template("a2", enabled: false), Template("o1") };
 
-        var overview = ConsolidationPageService.BuildOverview(projects, templates, new PipelineConfiguration());
+        var overview = ConsolidationPageService.BuildOverview(projects, templates, new PipelineConfiguration(), []);
 
         overview.Templates.Select(t => t.Id).Should().Equal("a1", "z1");
     }
@@ -62,7 +67,7 @@ public sealed class ConsolidationPageServiceTests
         var projects = new[] { Project("alpha", templateIds: ["full", "no-brain", "no-issues"]) };
         var templates = new[] { Template("full"), Template("no-brain", brain: null), Template("no-issues", issues: null) };
 
-        var overview = ConsolidationPageService.BuildOverview(projects, templates, new PipelineConfiguration());
+        var overview = ConsolidationPageService.BuildOverview(projects, templates, new PipelineConfiguration(), []);
 
         overview.Templates.Should().Equal(
             new UiConsolidationTemplate("full", "full-name", true, true, false),
@@ -81,7 +86,7 @@ public sealed class ConsolidationPageServiceTests
         var templates = new[] { Template("own-flag", brainReadOnly: true), Template("global"), Template("project-writes") };
         var readOnlyGlobally = new PipelineConfiguration { BrainReadOnly = true };
 
-        var overview = ConsolidationPageService.BuildOverview(projects, templates, readOnlyGlobally);
+        var overview = ConsolidationPageService.BuildOverview(projects, templates, readOnlyGlobally, [Brain("beta-id")]);
 
         overview.Templates.ToDictionary(t => t.Id, t => t.BrainReadOnly).Should().BeEquivalentTo(new Dictionary<string, bool>
         {
@@ -91,12 +96,25 @@ public sealed class ConsolidationPageServiceTests
         });
     }
 
+    /// <summary>The trigger refuses this review, so the page must not offer it.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public void Overview_AProjectThatLiftsTheGlobalLock_DoesNotLiftItForASharedBrain(bool readOnlyGlobally, bool locked)
+    {
+        var projects = new[] { Project("beta", brainReadOnly: false, templateIds: ["t1"]) };
+        var config = new PipelineConfiguration { BrainReadOnly = readOnlyGlobally };
+
+        ConsolidationPageService.BuildOverview(projects, [Template("t1")], config, [Brain(null)]).Templates.Single().BrainReadOnly.Should().Be(locked);
+        ConsolidationPageService.BuildOverview(projects, [Template("t1")], config, []).Templates.Single().BrainReadOnly.Should().Be(locked);
+    }
+
     [Fact]
     public void Overview_MapsEveryTemplateWithABrain()
     {
         var templates = new[] { Template("enabled"), Template("disabled", enabled: false, brain: "brain-2"), Template("brainless", brain: null) };
 
-        var overview = ConsolidationPageService.BuildOverview([], templates, new PipelineConfiguration());
+        var overview = ConsolidationPageService.BuildOverview([], templates, new PipelineConfiguration(), []);
 
         overview.BrainProviderByTemplate.Should().BeEquivalentTo(new Dictionary<string, string>
         {
@@ -136,8 +154,14 @@ public sealed class ConsolidationPageServiceTests
         PipelineProject[] projects,
         PipelineJobTemplate[] templates,
         IConsolidationService? consolidation = null,
-        CodingAgent.Pipeline.Models.AgentRouting? routing = null)
+        CodingAgent.Pipeline.Models.AgentRouting? routing = null,
+        params ProviderConfig[] repositories)
     {
+        var mockConnections = new Mock<IProviderConfigStore>();
+        mockConnections
+            .Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(repositories);
+
         var mockConfigStore = new Mock<IPipelineConfigStore>();
         mockConfigStore
             .Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
@@ -156,6 +180,7 @@ public sealed class ConsolidationPageServiceTests
         return new ConsolidationPageService(
             mockProjectStore.Object,
             mockConfigStore.Object,
+            mockConnections.Object,
             consolidation ?? new Mock<IConsolidationService>().Object,
             mockStaleness.Object,
             AgentRoutingTestSupport.Router(db, profiles: [AgentRoutingTestData.Profile()], templates: templates.ToList()));
@@ -179,6 +204,21 @@ public sealed class ConsolidationPageServiceTests
         var result = await service.GetAutoCountersAsync(CancellationToken.None);
 
         result.RefactoringCounters["t1"].Should().Be(new UiAutoCounter(4, 10, "auto paused: the last run failed"));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("beta-id", true)]
+    public async Task GetAutoCounters_ABrainWhoseReviewIsLocked_HasNoCounter(string? owner, bool hasCounter)
+    {
+        var config = new PipelineConfiguration { AutoBrainConsolidationAfterRuns = 5, BrainReadOnly = true };
+        var mockStaleness = new Mock<ConsolidationStalenessService>();
+        mockStaleness.Setup(s => s.CountBrainRunsSinceLastConsolidationAsync("brain-1", It.IsAny<CancellationToken>())).ReturnsAsync(9);
+
+        var result = await BuildService(mockStaleness, config, [Project("beta", brainReadOnly: false, templateIds: ["t1"])], [Template("t1")],
+            repositories: Brain(owner)).GetAutoCountersAsync(CancellationToken.None);
+
+        result.BrainCounters.ContainsKey("t1").Should().Be(hasCounter);
     }
 
     [Fact]

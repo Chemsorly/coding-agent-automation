@@ -13,9 +13,9 @@ internal static class JobConnections
         job is { TaskType: WorkItemTaskType.Consolidation, ConsolidationRunType: ConsolidationRunType.BrainConsolidation };
 
     /// <summary>
-    /// The connection IDs <paramref name="job"/> runs with. A brain review works on the brain only; the repository it carries
-    /// is there for the token refresh. The repositories a triage or a project epic lists do not count: that list is rebuilt
-    /// when the job is claimed.
+    /// The connection IDs <paramref name="job"/> runs with. A brain review works on the brain only: it carries the ID of a
+    /// repository because the token refresh refuses an empty one, but gets no connection to it and no token. The repositories
+    /// a triage or a project epic lists do not count: that list is rebuilt when the job is claimed.
     /// </summary>
     public static IReadOnlyList<string> Of(JobDistributionRequest job)
     {

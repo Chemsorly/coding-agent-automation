@@ -60,13 +60,94 @@ public sealed class AddPipelinePageTests : BunitContext
     [Fact]
     public void AnotherProjectAtTheTop_ShowsItsForm()
     {
-        const string payments = "0a620000-0000-4000-8000-00000000000b";
-        var cut = Show(TestAccess.Global(AccessRole.Admin), Shop, new UiProject(Shop, "Web shop", true), new UiProject(payments, "Payments", true));
+        var cut = Show(TestAccess.Global(AccessRole.Admin), Shop, new UiProject(Shop, "Web shop", true), new UiProject(Payments, "Payments", true));
 
-        cut.Render(p => p.Add(x => x.ProjectId, payments));
+        cut.Render(p => p.Add(x => x.ProjectId, Payments));
 
         cut.WaitForAssertion(() => cut.Find("[data-testid=add-pipeline-sub]").TextContent.Should().Contain("the project Payments"));
-        cut.FindComponent<AddPipelineForm>().Instance.ProjectId.Should().Be(payments);
+        cut.FindComponent<AddPipelineForm>().Instance.ProjectId.Should().Be(Payments);
+    }
+
+    private const string Payments = "0a620000-0000-4000-8000-00000000000b";
+
+    /// <summary>The answer for the first project arrives after the second one is shown, as a result or as a failure.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ALateAnswerForTheProjectBefore_ChangesNothing(bool succeeds)
+    {
+        var cut = Show(TestAccess.Global(AccessRole.Admin), Default, new UiProject(Shop, "Web shop", true), new UiProject(Payments, "Payments", true));
+        var late = new TaskCompletionSource<UiProjectConnections?>();
+        _connections.Setup(c => c.GetConnectionsAsync(Shop, It.IsAny<CancellationToken>())).Returns(late.Task);
+        _connections.Setup(c => c.GetConnectionsAsync(Payments, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiProjectConnections([], [new UiConnectionName("g1", "Brain for Payments")], null, [], [], 0));
+        cut.Render(p => p.Add(x => x.ProjectId, Shop));
+        cut.Render(p => p.Add(x => x.ProjectId, Payments));
+
+        await cut.InvokeAsync(() =>
+        {
+            if (succeeds)
+                late.SetResult(new UiProjectConnections([], [new UiConnectionName("g2", "Brain for the shop")], null, [], [], 0));
+            else
+                late.SetException(new HttpRequestException("no connection"));
+        });
+
+        cut.FindAll("[data-testid=add-pipeline-load-error]").Should().BeEmpty();
+        var form = cut.FindComponent<AddPipelineForm>().Instance;
+        form.ProjectId.Should().Be(Payments);
+        form.Page.GlobalBrains.Select(b => b.Name).Should().Equal("Brain for Payments");
+    }
+
+    [Fact]
+    public async Task WhileTheNewProjectLoads_AnAnswerForTheOneBefore_DoesNotEndTheLoading()
+    {
+        var cut = Show(TestAccess.Global(AccessRole.Admin), Default, new UiProject(Shop, "Web shop", true), new UiProject(Payments, "Payments", true));
+        var first = new TaskCompletionSource<UiProjectConnections?>();
+        _connections.Setup(c => c.GetConnectionsAsync(Shop, It.IsAny<CancellationToken>())).Returns(first.Task);
+        _connections.Setup(c => c.GetConnectionsAsync(Payments, It.IsAny<CancellationToken>())).Returns(new TaskCompletionSource<UiProjectConnections?>().Task);
+        cut.Render(p => p.Add(x => x.ProjectId, Shop));
+        cut.Render(p => p.Add(x => x.ProjectId, Payments));
+
+        await cut.InvokeAsync(() => first.SetResult(new UiProjectConnections([], [], null, [], [], 0)));
+
+        cut.Markup.Should().Contain("Loading…");
+    }
+
+    /// <summary>The checks before a save can take half a minute; whoever went elsewhere meanwhile must not be pulled back.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhoLeftWhileTheRepositoryWasChecked_IsNotLedToItsPage(bool leavesThePage)
+    {
+        var cut = Show(TestAccess.Global(AccessRole.Admin), Shop, new UiProject(Shop, "Web shop", true), new UiProject(Payments, "Payments", true));
+        var added = new TaskCompletionSource<UiAddedRepository>();
+        _connections.Setup(c => c.AddRepositoryAsync(Shop, It.IsAny<UiAddRepositoryRequest>(), It.IsAny<CancellationToken>())).Returns(added.Task);
+        var adding = AddAsync(cut);
+        var here = Location;
+
+        if (leavesThePage)
+            await DisposeComponentsAsync();
+        else
+            cut.Render(p => p.Add(x => x.ProjectId, Payments));
+        added.SetResult(new UiAddedRepository("t1", null));
+        await adding;
+
+        Location.Should().Be(here);
+    }
+
+    [Fact]
+    public async Task LeavingThePage_EndsItsReads()
+    {
+        var token = CancellationToken.None;
+        var cut = Show(TestAccess.Global(AccessRole.Admin), Default, new UiProject(Shop, "Web shop", true));
+        _connections.Setup(c => c.GetConnectionsAsync(Shop, It.IsAny<CancellationToken>()))
+            .Callback((string _, CancellationToken t) => token = t).Returns(new TaskCompletionSource<UiProjectConnections?>().Task);
+        cut.Render(p => p.Add(x => x.ProjectId, Shop));
+        token.IsCancellationRequested.Should().BeFalse();
+
+        await DisposeComponentsAsync();
+
+        token.IsCancellationRequested.Should().BeTrue();
     }
 
     [Fact]

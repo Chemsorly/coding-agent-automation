@@ -256,6 +256,91 @@ public sealed class ProjectPipelinesTabTests : BunitContext
         _statuses.Should().Equal(("Moved \"Api\" to Payments.", false));
     }
 
+    /// <summary>Every change on the tab reads the page again, so that must not drop what the user typed on another tab.</summary>
+    [Fact]
+    public async Task AChangeOnTheTab_KeepsUnsavedEditsOfTheOtherTabs()
+    {
+        var cut = ShowPage(Project with { Description = "Stored" });
+        void Open(string tab) => cut.FindAll(".tab-btn").First(b => b.TextContent == tab).Click();
+        cut.Find("[data-testid=project-description-input]").Change("Typed");
+        Open("Settings");
+        cut.Find(".provider-form textarea").Change("Use tabs");
+        Open("Pipelines");
+        var renamed = new ProviderConfig { Id = "r-own", Kind = ProviderKind.Repository, ProviderType = ProviderTypes.GitHub, DisplayName = "Renamed", OwnerProjectId = Shop };
+        _connections.Setup(c => c.GetConnectionsAsync(Shop, It.IsAny<CancellationToken>())).ReturnsAsync(new UiProjectConnections([new(renamed, [])], [], null, [], [], 0));
+        _settings.Setup(c => c.GetProjectByIdAsync(Shop, It.IsAny<CancellationToken>())).ReturnsAsync(Project with { Description = "Stored", TemplateIds = ["t1"] });
+
+        await cut.FindAll(".template-move-select")[1].ChangeAsync(new() { Value = Payments });
+
+        cut.FindAll("a.template-name").Select(a => a.TextContent).Should().Equal("Api");
+        cut.Find("[data-testid=connection-row] strong").TextContent.Should().Be("Renamed");
+        Open("Settings");
+        cut.Find(".provider-form textarea").GetAttribute("value").Should().Be("Use tabs");
+        Open("Overview");
+        cut.Find("[data-testid=project-description-input]").GetAttribute("value").Should().Be("Typed");
+
+        // What is saved now combines the typed text with the pipelines as they are after the change.
+        await SaveOverviewAsync(cut);
+        _settings.Verify(c => c.SaveProjectAsync(
+            It.Is<PipelineProject>(p => p.Description == "Typed" && p.TemplateIds.SequenceEqual(new[] { "t1" })), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // ── A row and its form ──────────────────────────────────────────────
+
+    [Fact]
+    public async Task LeavingTheTab_EndsACheck_ButNotASave()
+    {
+        CancellationToken check = default, save = default;
+        _connections.Setup(c => c.CheckConnectionAsync(Shop, "r-own", It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, string? _, ProviderConfig _, CancellationToken t) => check = t).Returns(new TaskCompletionSource<UiProviderCheck>().Task);
+        _connections.Setup(c => c.AddConnectionAsync(Shop, It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, ProviderConfig _, CancellationToken t) => save = t).Returns(new TaskCompletionSource<UiSavedConnection>().Task);
+        var cut = Show(ProjectAdmin);
+
+        _ = cut.FindAll("[data-testid=connection-row] button").First(b => b.TextContent == "Check").ClickAsync(new());
+        cut.FindAll("button.btn-add").Single().Click();
+        cut.Find("[data-testid=connection-provider]").Change(ProviderTypes.GitLab);
+        cut.Find("[data-testid=connection-name]").Input("Team");
+        void Enter(string label, string value) => cut.FindAll("[data-testid=connection-part] .form-group")
+            .Single(g => g.QuerySelector("label")!.TextContent.Trim() == label).QuerySelector("input")!.Input(value);
+        Enter("Access Token", "glpat");
+        Enter("Project ID", "42");
+        _ = cut.Find("[data-testid=connection-form] .btn-save").ClickAsync(new());
+        _connections.Verify(c => c.AddConnectionAsync(Shop, It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>()), Times.Once, cut.Markup);
+        check.IsCancellationRequested.Should().BeFalse();
+
+        await DisposeComponentsAsync();
+
+        check.IsCancellationRequested.Should().BeTrue();
+        save.IsCancellationRequested.Should().BeFalse("the user started the save, and it reports itself to the page");
+    }
+
+    /// <summary>Another kind starts with an empty draft, so the repositories the old credentials reached must not be offered.</summary>
+    [Fact]
+    public async Task AnotherUse_ForgetsTheFetchedRepositories_AlsoThoseStillOnTheirWay()
+    {
+        _connections.Setup(c => c.ListRepositoriesAsync(Shop, It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new UiRepository("acme/api", "acme", "api")]);
+        var cut = Show(ProjectAdmin);
+        cut.FindAll("button.btn-add").Single().Click();
+        AngleSharp.Dom.IElement Fetch() => cut.FindAll("[data-testid=connection-form] button").First(b => b.TextContent.Contains("Fetch"));
+        void UseAs(string label) => cut.Find("[data-testid=connection-purpose]").Change(
+            cut.FindAll("[data-testid=connection-purpose] option").First(o => o.TextContent == label).GetAttribute("value"));
+        await Fetch().ClickAsync(new());
+        cut.Markup.Should().Contain("1 repositories found");
+
+        UseAs("Issue tracker");
+        cut.Markup.Should().NotContain("repositories found").And.NotContain("acme/api");
+
+        var late = new TaskCompletionSource<IReadOnlyList<UiRepository>>();
+        _connections.Setup(c => c.ListRepositoriesAsync(Shop, It.IsAny<ProviderConfig>(), It.IsAny<CancellationToken>())).Returns(late.Task);
+        var fetching = Fetch().ClickAsync(new());
+        UseAs("CI");
+        late.SetResult([new UiRepository("acme/api", "acme", "api")]);
+        await fetching;
+        cut.Markup.Should().NotContain("repositories found").And.NotContain("acme/api");
+    }
+
     [Fact]
     public void SeveralProjects_AreAskedForOnThePipelinesPage()
     {

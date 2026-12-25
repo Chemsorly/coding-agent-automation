@@ -56,6 +56,22 @@ public sealed class ConnectionOwnerRouteTests(ConnectionsApiFactory api)
     }
 
     [Fact]
+    public async Task ANullAmongTheIds_IsRefused_AndNothingChangesHands()
+    {
+        var project = await api.ProjectAsync();
+        var connection = await api.ConnectionAsync(ProviderKind.Repository);
+
+        foreach (var ids in new string?[][] { [null], [null, "does-not-exist"], [connection.Id, null] })
+        {
+            var response = await api.Admin.PutAsync(Path, new UiConnectionOwnerRequest(ids!, project));
+
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            (await response.Content.ReadAsStringAsync()).Should().Contain("without its ID");
+        }
+        (await OwnerOfAsync(connection)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task OneConnectionAnotherProjectUses_IsNamed_AndNoneChangesHands()
     {
         var (project, other) = (await api.ProjectAsync(), await api.ProjectAsync("Payments"));

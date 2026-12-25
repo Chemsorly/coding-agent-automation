@@ -30,7 +30,7 @@ public sealed class AgentTokenRefreshServiceScopeTests
 
     private AgentTokenRefreshService CreateService() => new(_facade.Object, _tokenVending.Object, new Mock<ILogger>().Object);
 
-    private void SetupRun(PipelineRunType runType, ConsolidationRunType? consolidationType = null) =>
+    private void SetupRun(PipelineRunType runType, ConsolidationRunType? consolidationType = null, string? brainId = null) =>
         _facade.Setup(f => f.GetRun(Job)).Returns(new PipelineRun
         {
             RunId = Job,
@@ -38,6 +38,7 @@ public sealed class AgentTokenRefreshServiceScopeTests
             IssueTitle = "Test",
             IssueProviderConfigId = "issue-1",
             RepoProviderConfigId = "repo-1",
+            BrainProviderConfigId = brainId,
             RunType = runType,
             ConsolidationType = consolidationType
         });
@@ -78,7 +79,6 @@ public sealed class AgentTokenRefreshServiceScopeTests
     [InlineData(PipelineRunType.Decomposition, null, RepositoryTokenScope.Read)]
     [InlineData(PipelineRunType.Triage, null, RepositoryTokenScope.Read)]
     [InlineData(PipelineRunType.Consolidation, ConsolidationRunType.RefactoringDetection, RepositoryTokenScope.ReadAndIssues)]
-    [InlineData(PipelineRunType.Consolidation, ConsolidationRunType.BrainConsolidation, RepositoryTokenScope.Read)]
     public async Task RefreshTokenAsync_RepositoryToken_ShouldHaveTheRunTypesScope(
         PipelineRunType runType, ConsolidationRunType? consolidationType, RepositoryTokenScope expected)
     {
@@ -111,7 +111,6 @@ public sealed class AgentTokenRefreshServiceScopeTests
     [InlineData(WorkItemTaskType.Decomposition, null, RepositoryTokenScope.Read)]
     [InlineData(WorkItemTaskType.Triage, null, RepositoryTokenScope.Read)]
     [InlineData(WorkItemTaskType.Consolidation, ConsolidationRunType.RefactoringDetection, RepositoryTokenScope.ReadAndIssues)]
-    [InlineData(WorkItemTaskType.Consolidation, ConsolidationRunType.BrainConsolidation, RepositoryTokenScope.Read)]
     public async Task RefreshTokenAsync_WithoutAnInMemoryRun_ShouldTakeTheScopeFromTheStoredWorkItem(
         WorkItemTaskType taskType, ConsolidationRunType? consolidationType, RepositoryTokenScope expected)
     {
@@ -163,6 +162,70 @@ public sealed class AgentTokenRefreshServiceScopeTests
         _tokenVending.Verify(
             t => t.GenerateAgentTokenAsync(It.IsAny<ProviderConfig>(), It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>()),
             Times.Never);
+    }
+
+    // ── A brain review gets a token for its brain only ───────────────────
+
+    public static TheoryData<string, ProviderKind, bool> ReviewRequests()
+    {
+        var data = new TheoryData<string, ProviderKind, bool>();
+        foreach (var source in new[] { "run", "rebuilt run", "work item" })
+        {
+            foreach (var kind in new[] { ProviderKind.Repository, ProviderKind.Pipeline, ProviderKind.Issue })
+            {
+                data.Add(source, kind, false);
+                data.Add(source, kind, true);
+            }
+        }
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(ReviewRequests))]
+    public async Task RefreshTokenAsync_ForABrainReview_ShouldVendNoTokenButItsBrains(string source, ProviderKind kind, bool isGitLab)
+    {
+        SetupReview(source);
+        if (isGitLab)
+        {
+            // A GitLab token cannot be narrowed: it would go out as it is stored.
+            _facade.Setup(f => f.GetProviderConfigByIdAsync("repo-1", ProviderKind.Repository, It.IsAny<CancellationToken>())).ReturnsAsync(
+                new ProviderConfig
+                {
+                    Id = "repo-1", Kind = ProviderKind.Repository, ProviderType = "GitLab", DisplayName = "repo-1",
+                    Settings = new Dictionary<string, string> { [ProviderSettingKeys.AccessToken] = "glpat-repo" }
+                });
+        }
+
+        var act = () => CreateService().RefreshTokenAsync(Job, kind, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<Microsoft.AspNetCore.SignalR.HubException>()).WithMessage("*brain review*");
+        _tokenVending.VerifyNoOtherCalls();
+    }
+
+    [Theory]
+    [InlineData("run")]
+    [InlineData("rebuilt run")]
+    [InlineData("work item")]
+    public async Task RefreshTokenAsync_ForABrainReview_ShouldVendTheBrainsToken(string source)
+    {
+        SetupReview(source);
+        var brain = GitHubAppConfig("brain-1");
+        _facade.Setup(f => f.GetProviderConfigByIdAsync("brain-1", ProviderKind.Repository, It.IsAny<CancellationToken>())).ReturnsAsync(brain);
+
+        (await CreateService().RefreshTokenAsync(Job, ProviderKind.Brain, CancellationToken.None)).Token.Should().Be("ghs_token");
+
+        _tokenVending.Verify(t => t.GenerateAgentTokenAsync(brain, RepositoryTokenScope.Push, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private void SetupReview(string source)
+    {
+        if (source == "work item")
+            SetupWorkItemOnly(WorkItemTaskType.Consolidation, ConsolidationRunType.BrainConsolidation);
+        else
+            SetupRun(PipelineRunType.Consolidation, source == "run" ? ConsolidationRunType.BrainConsolidation : null, "brain-1");
+        if (source == "rebuilt run")
+            SetupRecord(WorkItemTaskType.Consolidation, ConsolidationRunType.BrainConsolidation);
+        _facade.Setup(f => f.GetWorkItemProviderConfigIdsAsync(Job, It.IsAny<CancellationToken>())).ReturnsAsync(("repo-1", "brain-1"));
     }
 
     // ── CI token and other kinds ─────────────────────────────────────────

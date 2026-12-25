@@ -90,7 +90,9 @@ internal sealed class WorkItemStore(
             if (await db.WorkItems.AnyAsync(w => w.Id == workItemId, ct))
                 return (WorkItemCreateOutcome.AlreadyCreated, workItemId);
 
-            // 2. Every job is created here, so this is where one that knows old connections is stopped (spec 062 DD3).
+            // 2. This is where a job that knows old connections is stopped (spec 062 DD3). Only an operator's triage does not
+            // come through here; it takes its repositories from the project right before. Not under the connection lock, or
+            // every new job would wait for imports and saves: a move saved between this check and the insert is not noticed.
             // Before the live check: a refusal must not read as a duplicate, which restores a label.
             if (await connections.IsRefusedAsync(request, ct))
                 return (WorkItemCreateOutcome.Refused, workItemId);

@@ -123,6 +123,7 @@ public sealed class ConnectionSecurityTests(ConnectionsApiFactory api)
         "null", "[]", "{}", "\"text\"",
         """{"kind":"Repository","providerType":"GitHub","displayName":null,"settings":null}""",
         """{"kind":"Repository","providerType":"GitHub","displayName":"x","settings":{"apiUrl":null,"owner":null}}""",
+        """{"kind":"Repository","providerType":"GitHub","displayName":"x","settings":{"clientId":"Iv1.x","installationId":"1","privateKeyBase64":"a2V5","owner":null,"repo":null}}""",
         """{"kind":"NoSuchKind","providerType":"GitHub","displayName":"x","settings":{}}""",
         """{"kind":"Repository","providerType":null,"displayName":"x","settings":{"repo":"..","owner":"a/../b","installationId":"99999999999999999999999"}}""",
         """{"connectionId":"not-a-guid","draft":null}""",
@@ -139,7 +140,11 @@ public sealed class ConnectionSecurityTests(ConnectionsApiFactory api)
     {
         var project = await api.ProjectAsync();
         var connection = await api.ConnectionAsync(ProviderKind.Repository, project);
-        var template = await api.TemplateAsync(project, connection, await api.ConnectionAsync(ProviderKind.Issue, project));
+        var tracker = await api.ConnectionAsync(ProviderKind.Issue, project);
+        var template = await api.TemplateAsync(project, connection, tracker);
+        await api.Store.SaveProjectAsync((await api.Store.GetProjectByIdAsync(project, default))! with { EpicIssueProviderId = tracker.Id }, default);
+        var before = (await api.Store.LoadAllTemplatesAsync(default)).Single(t => t.Id == template.Id);
+        before.Enabled.Should().BeTrue();
         var url = $"/api/ui/settings{Path(project, route)}".Replace("{connection}", connection.Id).Replace("{template}", template.Id);
         var veryLong = new string('x', 100_000);
         var bodies = HostileBodies.Append(
@@ -156,6 +161,9 @@ public sealed class ConnectionSecurityTests(ConnectionsApiFactory api)
         }
 
         (await api.StoredAsync(connection.Id)).Should().BeEquivalentTo(connection);
-        (await api.Store.GetProjectByIdAsync(project, default))!.TemplateIds.Should().Equal(template.Id);
+        (await api.Store.LoadAllTemplatesAsync(default)).Single(t => t.Id == template.Id).Should().BeEquivalentTo(before);
+        var after = (await api.Store.GetProjectByIdAsync(project, default))!;
+        after.TemplateIds.Should().Equal(template.Id);
+        after.EpicIssueProviderId.Should().Be(tracker.Id);
     }
 }

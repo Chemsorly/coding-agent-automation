@@ -1,6 +1,7 @@
 @page "/projects/{ProjectId}/pipelines/new"
 @attribute [Authorize(Policy = AccessPolicies.AnyAccess)]
 @layout CockpitLayout
+@implements IDisposable
 @using CodingAgent.Pipeline.Models
 @using CodingAgent.Web.Components.Connections
 @inject CurrentAccess Access
@@ -62,7 +63,7 @@
         else
         {
             <AddPipelineForm ProjectId="@_project.Id" ProjectName="@_project.Name" Page="_page" GlobalConnections="_globalConnections" ProjectsInUse="_projectsInUse"
-                FetchRepositories="draft => Connections.ListRepositoriesAsync(_project.Id, draft)" Add="AddAsync" OnCancel="Leave" />
+                FetchRepositories="draft => Connections.ListRepositoriesAsync(_project.Id, draft, _cts.Token)" Add="AddAsync" OnCancel="Leave" />
         }
     }
 </div>
@@ -80,49 +81,73 @@
 
     private string? _loadedProjectId;
 
+    // Counts the loads, because the switcher at the top can open the form of another project on this same page.
+    private int _load;
+
+    // Stops the reads when the page is left. Adding a repository ends as started.
+    private readonly CancellationTokenSource _cts = new();
+
     protected override async Task OnParametersSetAsync()
     {
-        // The switcher at the top can open the form of another project on this same page.
         if (_loadedProjectId == ProjectId)
             return;
-        _loadedProjectId = ProjectId;
+        var projectId = _loadedProjectId = ProjectId;
+        var load = ++_load;
         _isLoading = true;
         _loadError = null;
         (_project, _page, _globalConnections, _added) = (null, null, null, null);
+        Loaded? loaded = null;
+        string? error = null;
         try
         {
             await Access.InitializeAsync();
-            if (Access.CanAdminister(ProjectId))
-                await LoadAsync();
+            if (Access.CanAdminister(projectId))
+                loaded = await LoadAsync(projectId);
         }
         catch (Exception ex)
         {
-            _loadError = $"Failed to load the connections: {ex.Message}";
+            error = $"Failed to load the connections: {ex.Message}";
         }
-        finally
-        {
-            _isLoading = false;
-        }
+        // Another project was opened meanwhile; its own load decides what is shown.
+        if (load != _load)
+            return;
+        (_project, _page, _globalConnections, _projectsInUse) = loaded ?? new Loaded(null, null, null, false);
+        _loadError = error;
+        _isLoading = false;
     }
 
-    private async Task LoadAsync()
+    public void Dispose()
     {
-        var projects = await ConfigClient.GetProjectsAsync();
-        _project = projects.FirstOrDefault(p => p.Id == ProjectId);
-        _page = await Connections.GetConnectionsAsync(ProjectId);
-        var seen = _page?.Connections.Select(c => c.Connection).ToList() ?? [];
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+
+    private sealed record Loaded(UiProject? Project, UiProjectConnections? Page, List<ProviderConfig>? GlobalConnections, bool ProjectsInUse);
+
+    private async Task<Loaded> LoadAsync(string projectId)
+    {
+        var token = _cts.Token;
+        var projects = await ConfigClient.GetProjectsAsync(token);
+        var page = await Connections.GetConnectionsAsync(projectId, token);
+        var seen = page?.Connections.Select(c => c.Connection).ToList() ?? [];
         if (Access.IsAdmin)
         {
             foreach (var kind in new[] { ProviderKind.Repository, ProviderKind.Issue, ProviderKind.Pipeline })
-                seen.AddRange(await Providers.GetProviderConfigsAsync(kind));
-            _globalConnections = seen.Where(c => c.OwnerProjectId is null).ToList();
+                seen.AddRange(await Providers.GetProviderConfigsAsync(kind, token));
         }
-        _projectsInUse = ProjectScope.InUse(projects.Select(p => p.Id), seen);
+        return new Loaded(
+            projects.FirstOrDefault(p => p.Id == projectId), page,
+            Access.IsAdmin ? seen.Where(c => c.OwnerProjectId is null).ToList() : null,
+            ProjectScope.InUse(projects.Select(p => p.Id), seen));
     }
 
     private async Task AddAsync(UiAddRepositoryRequest request)
     {
+        var load = _load;
         var added = await Connections.AddRepositoryAsync(ProjectId, request);
+        // The user went elsewhere while the connections were checked, and stays there.
+        if (load != _load || _cts.IsCancellationRequested)
+            return;
         if (added.Note is null)
             Nav.NavigateTo($"pipelines/{added.TemplateId}");
         else

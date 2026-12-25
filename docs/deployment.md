@@ -61,7 +61,8 @@ Each token holds only what its run does with the repository. The API picks the s
 |---|---|---|
 | Implementation (rework included): pushes its branch, opens and updates its pull request | `contents: write`, `pull_requests: write`, `actions: read` | `contents: read`, `actions: read` |
 | PR review: posts its review | `contents: read`, `pull_requests: write` | `contents: read` |
-| Decomposition, triage, brain consolidation: clone only | `contents: read` | `contents: read` |
+| Decomposition, triage: clone only | `contents: read` | `contents: read` |
+| Brain consolidation: works on the brain only | — | — |
 | Refactoring scan: clones and creates its issues | `contents: read`, `issues: write` | — |
 
 A run's brain keeps `contents: write`, `pull_requests: write` and `actions: read` unless the brain is read-only (then `contents: read`). The other repositories a run only clones get `contents: read`. A run whose type the API cannot tell gets `contents: read`. The GitHub App installation still needs the widest of these permissions. GitLab and personal access tokens cannot be narrowed: the agent gets the stored token.

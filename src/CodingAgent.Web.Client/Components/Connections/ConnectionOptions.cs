@@ -21,24 +21,28 @@ public sealed record ConnectionOption(string Id, string Name, bool IsProjects)
 public static class ConnectionOptions
 {
     /// <param name="noun">What the group holds, in the plural: "brains", "CI connections".</param>
-    public static RenderFragment Render(IEnumerable<ConnectionOption> options, string noun, bool grouped) => builder =>
+    public static RenderFragment Render(IEnumerable<ConnectionOption> options, string noun, bool grouped)
     {
-        var sorted = options.OrderBy(o => o.Name, StringComparer.OrdinalIgnoreCase).ToList();
-        if (!grouped)
+        ArgumentNullException.ThrowIfNull(options);
+        return builder =>
         {
-            RenderOptions(builder, sorted);
-            return;
-        }
-        foreach (var (label, isProjects) in new[] { ($"Global {noun}", false), ($"Project {noun}", true) })
-        {
-            var group = sorted.Where(o => o.IsProjects == isProjects).ToList();
-            if (group.Count == 0) continue;
-            builder.OpenElement(0, "optgroup");
-            builder.AddAttribute(1, "label", label);
-            RenderOptions(builder, group);
-            builder.CloseElement();
-        }
-    };
+            var sorted = options.OrderBy(o => o.Name, StringComparer.OrdinalIgnoreCase).ToList();
+            if (!grouped)
+            {
+                RenderOptions(builder, sorted);
+                return;
+            }
+            foreach (var (label, isProjects) in new[] { ($"Global {noun}", false), ($"Project {noun}", true) })
+            {
+                var group = sorted.Where(o => o.IsProjects == isProjects).ToList();
+                if (group.Count == 0) continue;
+                builder.OpenElement(0, "optgroup");
+                builder.AddAttribute(1, "label", label);
+                RenderOptions(builder, group);
+                builder.CloseElement();
+            }
+        };
+    }
 
     private static void RenderOptions(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder, List<ConnectionOption> options)
     {

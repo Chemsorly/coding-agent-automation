@@ -840,9 +840,9 @@ Under `/api/ui/settings/projects/{projectId}`, for `admin` on the project. The o
 | `POST /connections/repositories` | The repositories a GitHub App installation can access, for entered credentials only. |
 | `POST /connections/{connectionId}/agent-labels` | Creates the agent labels on an owned issue tracker. Returns `true` or `false`. |
 | `POST /repositories` | Adds a repository with its connections, all or nothing. `repository`, `issueTracker` and `ci` (null for none) each hold exactly one of `existingId`, `sameAsRepository` and `draft`; the rest is `name`, `brainId`, `brainReadOnly`, `stackLabels`, the workflow switches, `createLabels` and, for a global admin, `managedByProject`. Returns `{ templateId, note }`; `note` says when the labels could not be created. A refusal is `400` with `{ part, message }`, where `part` is `Repository`, `IssueTracker`, `Ci` or null. |
-| `PUT /repositories/{templateId}/binding` | `{ brainId, brainReadOnly, ciId, stackLabels, enabled }`. `enabled` counts only when the project owns the repository and the tracker connection; otherwise the stored value stays. |
+| `PUT /repositories/{templateId}/binding` | `{ brainId, brainReadOnly, ciId, stackLabels, enabled }`. `enabled` counts only when the project owns the repository and the tracker connection; otherwise the stored value stays. A body without one of the fields is refused with `400`. |
 | `DELETE /repositories/{templateId}` | Removes a repository whose repository connection the project owns (`400` otherwise); its connections stay. The global admin removes any repository with `DELETE /projects/{projectId}/templates/{templateId}`. |
-| `PUT /epic-tracker` | `{ connectionId }`: a tracker the project owns, or null for none. |
+| `PUT /epic-tracker` | `{ connectionId }`: a tracker the project owns, or null for none; the field is required. |
 
 Saving and checking refuse with `400` and the reason:
 

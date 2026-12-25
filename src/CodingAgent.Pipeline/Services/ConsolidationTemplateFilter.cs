@@ -38,6 +38,17 @@ public static class ConsolidationTemplateFilter
     }
 
     /// <summary>
+    /// Whether the review of the template's brain is refused because the brain is read-only: for the template's runs or, when
+    /// the project does not own the brain, by the global setting alone. The review of a shared brain runs with the global
+    /// settings, so a project cannot lift the global lock for it.
+    /// </summary>
+    /// <param name="brain">The connection of the template's brain; a missing one counts as shared.</param>
+    public static bool IsBrainReviewLocked(
+        PipelineJobTemplate template, PipelineProject? project, PipelineConfiguration globalConfig, ProviderConfig? brain) =>
+        IsBrainReadOnly(template, project, globalConfig)
+        || (globalConfig.BrainReadOnly && !ConnectionUseRules.IsOwnedBy(brain, project?.Id));
+
+    /// <summary>
     /// Returns <c>true</c> if the template has both a repo provider and an issue provider configured,
     /// which are required for refactoring detection (clone repo + create issues).
     /// </summary>

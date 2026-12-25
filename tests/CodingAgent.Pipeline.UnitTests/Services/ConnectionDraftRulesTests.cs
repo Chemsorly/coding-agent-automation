@@ -164,6 +164,20 @@ public class ConnectionDraftRulesTests
         ConnectionDraftRules.Validate(draft, namesRepository: false).Should().Be("Installation ID must be a number.");
     }
 
+    /// <summary>A JSON body can hold a null for any setting, and storing trims all of them, also those a list does not need.</summary>
+    [Theory]
+    [InlineData(ProviderSettingKeys.Owner, "Owner is required.")]
+    [InlineData(ProviderSettingKeys.Repo, "Repository is required.")]
+    [InlineData(ProviderSettingKeys.BaseBranch, "Base Branch is required.")]
+    public void ANullSetting_IsRefused_AlsoWhenTheDraftOnlyListsRepositories(string key, string expected)
+    {
+        var settings = GitHubSettings();
+        settings[key] = null!;
+
+        ConnectionDraftRules.Validate(Draft(settings), namesRepository: false).Should().Be(expected);
+        ConnectionDraftRules.Validate(Draft(settings)).Should().Be(expected);
+    }
+
     [Fact]
     public void ToStore_WritesOneSpelling()
     {

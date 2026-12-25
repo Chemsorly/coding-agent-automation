@@ -92,7 +92,10 @@ public class GitLabValidationService
         }
     }
 
-    /// <summary>The scopes of the token itself; null when the server does not tell, as GitLab before 15.5.</summary>
+    /// <summary>
+    /// The scopes of the token itself; null when the server does not tell, as GitLab before 15.5. A refusal or an error of the
+    /// server throws instead: it says nothing about the token.
+    /// </summary>
     public virtual async Task<IReadOnlyList<string>?> ScopesAsync(string apiUrl, string accessToken, CancellationToken ct)
     {
         var server = apiUrl.TrimEnd('/');
@@ -101,6 +104,8 @@ public class GitLabValidationService
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{server}/personal_access_tokens/self");
         request.Headers.Add("PRIVATE-TOKEN", accessToken);
         using var response = await Http.SendAsync(request, ct);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests or >= HttpStatusCode.InternalServerError)
+            throw new HttpRequestException($"GitLab answered {(int)response.StatusCode} when asked for the scopes of the token.", null, response.StatusCode);
         if (response.StatusCode != HttpStatusCode.OK)
             return null;
 
@@ -170,7 +175,7 @@ public class GitLabValidationService
             // because the sync indexer does not accept a token parameter.
             var project = await Task.Run(() => client.Projects[numericProjectId], ct);
 
-            var level = EffectiveLevel(project);
+            var level = EffectiveLevel(project) ?? await InvitedLevelAsync(client, numericProjectId, ct);
             var accessLevel = MapAccessLevel(level);
 
             _logger.Information(
@@ -254,6 +259,23 @@ public class GitLabValidationService
         }
 
         return effectiveLevel;
+    }
+
+    /// <summary>
+    /// The access level of a token user whose group was invited to the project: the project's own answer names no role then.
+    /// Null when the user is not a member either, as with a public project.
+    /// </summary>
+    private static async Task<int?> InvitedLevelAsync(IGitLabClient client, int projectId, CancellationToken ct)
+    {
+        try
+        {
+            var user = await client.Users.GetCurrentUserAsync(ct);
+            return (await client.Members.GetMemberOfProjectAsync(projectId, user.Id, includeInheritedMembers: true, ct))?.AccessLevel;
+        }
+        catch (GitLabException ex) when (ex.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden)
+        {
+            return null;
+        }
     }
 
     /// <summary>Maps an access level to a human-readable string.</summary>

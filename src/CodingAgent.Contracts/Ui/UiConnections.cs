@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using CodingAgent.Pipeline.Models;
 
 namespace CodingAgent.Contracts.Ui;
@@ -108,10 +109,15 @@ public sealed record UiRepositoryRefusal(UiRepositoryPart? Part, string Message)
 
 /// <summary>
 /// PUT …/repositories/{templateId}/binding: what a project admin sets on a repository besides its behaviour.
-/// <paramref name="Enabled"/> only counts when the project owns the repository and tracker connection.
+/// <paramref name="Enabled"/> only counts when the project owns the repository and tracker connection. Every field replaces
+/// the stored value, so a body without one is refused: read as false or null, it would switch the repository off.
 /// </summary>
 public sealed record UiRepositoryBinding(
-    string? BrainId, bool BrainReadOnly, string? CiId, IReadOnlyList<string>? StackLabels, bool Enabled);
+    [property: JsonRequired] string? BrainId,
+    [property: JsonRequired] bool BrainReadOnly,
+    [property: JsonRequired] string? CiId,
+    [property: JsonRequired] IReadOnlyList<string>? StackLabels,
+    [property: JsonRequired] bool Enabled);
 
 /// <summary>PUT …/epic-tracker: a tracker the project owns, or null for none.</summary>
-public sealed record UiEpicTrackerRequest(string? ConnectionId);
+public sealed record UiEpicTrackerRequest([property: JsonRequired] string? ConnectionId);

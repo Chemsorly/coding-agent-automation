@@ -74,6 +74,42 @@ public class GitLabValidationServiceTests : IAsyncDisposable
         _server.LogEntries.Should().ContainSingle("the token must not follow a redirect");
     }
 
+    /// <summary>An error of the server says nothing about the token, so it must not pass as a server that does not know the route.</summary>
+    [Theory]
+    [InlineData(401)]
+    [InlineData(403)]
+    [InlineData(429)]
+    [InlineData(500)]
+    [InlineData(503)]
+    public async Task ScopesAsync_AServerThatRefusesOrFails_Throws(int status)
+    {
+        _server.Given(Request.Create().WithPath("/api/v4/personal_access_tokens/self").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(status));
+
+        var act = () => _sut.ScopesAsync(BaseUrl, "token", CancellationToken.None);
+
+        (await act.Should().ThrowAsync<HttpRequestException>()).WithMessage($"GitLab answered {status} when asked for the scopes of the token.");
+    }
+
+    /// <summary>GitLab 19.7 names no role in the project's own answer when the user's group was invited to it.</summary>
+    [Theory]
+    [InlineData(200, 30)]
+    [InlineData(404, null)]
+    [InlineData(403, null)]
+    public async Task ValidateAsync_WithoutARoleInTheProjectsAnswer_AsksForTheMembership(int status, int? expected)
+    {
+        StubProject(42, 200, new { id = 42, path_with_namespace = "acme/api", permissions = new { project_access = (object?)null, group_access = (object?)null } });
+        _server.Given(Request.Create().WithPath("/api/v4/user").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json").WithBody("""{"id":7,"username":"dana"}"""));
+        _server.Given(Request.Create().WithPath("/api/v4/projects/42/members/all/7").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(status).WithHeader("Content-Type", "application/json")
+                .WithBody(status == 200 ? """{"id":7,"username":"dana","access_level":30}""" : """{"message":"no"}"""));
+
+        var result = await _sut.ValidateAsync(BaseUrl, "token", "42", CancellationToken.None);
+
+        (result.Success, result.Level, result.AccessLevel).Should().Be((true, expected, expected is null ? "Unknown" : "Developer"));
+    }
+
     [Theory]
     [InlineData(30, null, 30)]
     [InlineData(20, 40, 40)]
