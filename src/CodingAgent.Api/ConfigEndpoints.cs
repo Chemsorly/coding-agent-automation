@@ -146,21 +146,30 @@ public static class ConfigEndpoints
         return await SaveAsync(() => store.SaveProviderConfigAsync(config, ct));
     }
 
+    /// <summary>
+    /// Deletes a connection, unless a template, an epic tracker, or a queued or running job uses it. An unknown ID answers
+    /// 200, as before.
+    /// </summary>
     internal static async Task<IResult> DeleteProviderConfig(
         string id,
         ProviderKind kind,
-        IProviderConfigStore store,
-        IProjectStore projects,
+        IConfigurationStore store,
+        OpenWorkReader openWork,
+        Ui.IUserAccess access,
+        ConnectionLog log,
         CancellationToken ct)
     {
-        var uses = ConnectionReferences.Find(id, await projects.LoadAllTemplatesAsync(ct), await projects.LoadProjectsAsync(ct));
+        var connection = await store.GetProviderConfigByIdAsync(id, kind, ct);
+        var uses = ConnectionReferences.Find(id, await store.LoadAllTemplatesAsync(ct), await store.LoadProjectsAsync(ct));
         if (uses.Count > 0)
-        {
-            var name = (await store.GetProviderConfigByIdAsync(id, kind, ct))?.DisplayName ?? id;
-            return TypedResults.BadRequest(ConnectionReferences.RefusalText(name, uses));
-        }
+            return TypedResults.BadRequest(ConnectionReferences.RefusalText(connection?.DisplayName ?? id, uses));
+        if (connection is null)
+            return TypedResults.Ok();
+        if ((await openWork.ReadAsync(ct)).DeleteRefusal(connection) is { } refused)
+            return TypedResults.BadRequest(refused);
 
         await store.DeleteProviderConfigAsync(id, kind, ct);
+        log.Change(connection, ConnectionLog.Deleted, Ui.UiNotificationEndpoints.CurrentUser(access), connection.OwnerProjectId);
         return TypedResults.Ok();
     }
 

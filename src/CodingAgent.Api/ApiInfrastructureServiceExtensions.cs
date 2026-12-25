@@ -86,6 +86,7 @@ public static class ApiInfrastructureServiceExtensions
         // With caching disabled, LoadPipelineConfigAsync always reads from the database, and
         // SavePipelineConfigAsync / UpdatePipelineConfigAsync do not populate the in-memory cache.
         services.AddSingleton<IConnectionStore, ConnectionStore>();
+        services.AddSingleton<OpenWorkReader>();
         services.AddSingleton<IConfigurationStore>(sp =>
             new PostgresConfigurationStore(
                 sp.GetRequiredService<IDbContextFactory<PipelineDbContext>>(),
