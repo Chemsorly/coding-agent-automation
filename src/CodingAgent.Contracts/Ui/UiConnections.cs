@@ -95,3 +95,13 @@ public sealed record UiAddedRepository(string TemplateId, string? Note);
 
 /// <summary>Why a repository was not added, and at which part; null when it concerns the whole.</summary>
 public sealed record UiRepositoryRefusal(UiRepositoryPart? Part, string Message);
+
+/// <summary>
+/// PUT …/repositories/{templateId}/binding: what a project admin sets on a repository besides its behaviour.
+/// <paramref name="Enabled"/> only counts when the project owns the repository and tracker connection.
+/// </summary>
+public sealed record UiRepositoryBinding(
+    string? BrainId, bool BrainReadOnly, string? CiId, IReadOnlyList<string>? StackLabels, bool Enabled);
+
+/// <summary>PUT …/epic-tracker: a tracker the project owns, or null for none.</summary>
+public sealed record UiEpicTrackerRequest(string? ConnectionId);

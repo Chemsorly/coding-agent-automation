@@ -78,9 +78,12 @@ POST /api/ui/settings/projects/{projectId}/connections/repositories -> Ui: Ui.An
 DELETE /api/ui/settings/projects/{projectId}/connections/{connectionId} -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 PUT /api/ui/settings/projects/{projectId}/connections/{connectionId} -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 POST /api/ui/settings/projects/{projectId}/connections/{connectionId}/agent-labels -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+PUT /api/ui/settings/projects/{projectId}/epic-tracker -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 GET /api/ui/settings/projects/{projectId}/notifications/status -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 POST /api/ui/settings/projects/{projectId}/notifications/test -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 POST /api/ui/settings/projects/{projectId}/repositories -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+DELETE /api/ui/settings/projects/{projectId}/repositories/{templateId} -> Ui: Ui.AnyAccess, Ui.AnyAdmin
+PUT /api/ui/settings/projects/{projectId}/repositories/{templateId}/binding -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 PUT /api/ui/settings/projects/{projectId}/templates -> Ui: Ui.AnyAccess, Ui.AnyAdmin
 DELETE /api/ui/settings/projects/{projectId}/templates/{templateId} -> Ui: Ui.Admin, Ui.AnyAccess
 GET /api/ui/settings/provider-configs -> Ui: Ui.Admin, Ui.AnyAccess

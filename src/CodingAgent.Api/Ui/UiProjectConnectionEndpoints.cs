@@ -25,6 +25,9 @@ internal static class UiProjectConnectionEndpoints
         project.MapPost("/connections/repositories", ListRepositories);
         project.MapPost("/connections/{connectionId}/agent-labels", EnsureAgentLabels);
         project.MapPost("/repositories", AddRepository);
+        project.MapPut("/repositories/{templateId}/binding", SaveBinding).RequireConnectionLock();
+        project.MapDelete("/repositories/{templateId}", RemoveRepository).RequireConnectionLock();
+        project.MapPut("/epic-tracker", SetEpicTracker).RequireConnectionLock();
         return settings;
     }
 
@@ -111,5 +114,30 @@ internal static class UiProjectConnectionEndpoints
     {
         access.DemandAdminister(projectId);
         return service.AddAsync(projectId, request, access, ct);
+    }
+
+    /// <summary>PUT …/repositories/{templateId}/binding — brain, brain read-only, CI, stack labels and Enabled.</summary>
+    internal static Task<IResult> SaveBinding(
+        string projectId, string templateId, [FromBody] UiRepositoryBinding binding, IUserAccess access, ProjectBindingService service,
+        CancellationToken ct)
+    {
+        access.DemandAdminister(projectId);
+        return service.SaveBindingAsync(projectId, templateId, binding, access, ct);
+    }
+
+    /// <summary>DELETE …/repositories/{templateId} — for a repository whose repository connection the project owns.</summary>
+    internal static Task<IResult> RemoveRepository(
+        string projectId, string templateId, IUserAccess access, ProjectBindingService service, CancellationToken ct)
+    {
+        access.DemandAdminister(projectId);
+        return service.RemoveAsync(projectId, templateId, ct);
+    }
+
+    /// <summary>PUT …/epic-tracker — a tracker the project owns, or none.</summary>
+    internal static Task<IResult> SetEpicTracker(
+        string projectId, [FromBody] UiEpicTrackerRequest request, IUserAccess access, ProjectBindingService service, CancellationToken ct)
+    {
+        access.DemandAdminister(projectId);
+        return service.SetEpicTrackerAsync(projectId, request.ConnectionId, access, ct);
     }
 }

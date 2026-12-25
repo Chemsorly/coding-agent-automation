@@ -294,7 +294,8 @@ internal static class UiSettingsEndpoints
         {
             if (stored is null)
                 return TypedResults.NotFound();
-            template = ProjectAdminEdits.Apply(stored, template);
+            template = ProjectAdminEdits.Apply(stored, template,
+                Connections.ProjectBindingService.OwnsRepositoryAndTracker(stored, projectId, await ConnectionState.LoadAsync(store, ct)));
         }
 
         // The pages send back the masked template they loaded: every **** keeps the stored value.

@@ -87,6 +87,7 @@ public static class ApiDispatchServiceExtensions
         services.AddTransient<Connections.ConnectionProof>();
         services.AddTransient<Connections.ProjectConnectionService>();
         services.AddTransient<Connections.ProjectRepositoryService>();
+        services.AddTransient<Connections.ProjectBindingService>();
         // Spec 056: the pause of each agent credential, written under its own advisory lock.
         services.AddSingleton(sp => new CredentialPauseStore(
             sp.GetRequiredService<Microsoft.EntityFrameworkCore.IDbContextFactory<PipelineDbContext>>(),
