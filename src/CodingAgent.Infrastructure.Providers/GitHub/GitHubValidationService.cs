@@ -140,9 +140,10 @@ public class GitHubValidationService
             if (permissions.Pull) permList.Add("read");
             if (permissions.Push) permList.Add("write");
             if (permissions.Admin) permList.Add("admin");
-            var permSummary = permList.Count > 0 ? string.Join(", ", permList) : "none";
+            // GitHub reports none of them to an app, so "none" would say nothing about what the app may do.
+            var permSummary = permList.Count > 0 ? $" — permissions: {string.Join(", ", permList)}" : "";
 
-            return (true, $"✅ {repository.FullName} — permissions: {permSummary}");
+            return (true, $"✅ {repository.FullName}{permSummary}");
         }
         catch (NotFoundException)
         {
@@ -235,9 +236,10 @@ public class GitHubValidationService
         var authService = new GitHubAppAuthService(clientId, installationId, privateKeyBase64, apiUrl, _logger);
         try
         {
-            var installation = await authService.GetRepositoryInstallationAsync(owner, repo, ct);
             var client = CreateClient(apiUrl, await authService.GetTokenAsync(ct));
             var repository = await client.Repository.Get(owner, repo).WaitAsync(ct);
+            // By its current name: GitHub finds a renamed repository by the old one, but not its installation.
+            var installation = await authService.GetRepositoryInstallationAsync(repository.Owner.Login, repository.Name, ct);
             var permissions = installation.Permissions;
             return new GitHubRepositoryAccess(
                 installation.Id, repository.FullName, permissions?.Contents?.StringValue, permissions?.PullRequests?.StringValue,
