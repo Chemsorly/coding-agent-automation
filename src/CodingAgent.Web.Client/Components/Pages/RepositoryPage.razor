@@ -10,6 +10,7 @@
 @inject CurrentAccess Access
 @inject CockpitState State
 @inject NavigationManager Nav
+@inject TimeProvider Time
 
 <PageTitle>@(_template?.Name ?? "Repository") - Coding Agent</PageTitle>
 
@@ -43,6 +44,10 @@ else
 
         @* ═══ Toast stack ═══ *@
         <div class="agent-toast-stack">
+            @if (!string.IsNullOrEmpty(_successMessage))
+            {
+                <div class="settings-status settings-status-toast status-success">@_successMessage</div>
+            }
             @if (!string.IsNullOrEmpty(_errorMessage))
             {
                 <div class="settings-status settings-status-toast status-error">
@@ -85,7 +90,7 @@ else
                 }
                 @if (Access.CanOperate(PageService.Project?.Id) && template.RepoProviderId is not null)
                 {
-                    <button class="btn-edit" @onclick="() => OpenRefactoringModal(template.Id, template.Name)"
+                    <button class="btn-edit" @onclick="() => _showRefactoringModal = true"
                             title="Trigger refactoring scan for this repository">
                         <Icon Name="search" Size="14" /> Scan for refactorings
                     </button>
@@ -516,49 +521,12 @@ else
         OnPrevPage="EpicDrawerPrevPage"
         OnDispatch="DispatchFromEpicDrawer" />
 
-    @* ═══ Refactoring scan pre-flight modal ═══ *@
+    @* ═══ Refactoring scan pre-flight dialog ═══ *@
     @if (_showRefactoringModal)
     {
-        <div class="modal-overlay" tabindex="-1" @ref="_modalOverlayRef"
-             @onclick="DismissRefactoringModal"
-             @onkeydown="HandleRefactoringModalKeyDown">
-            <div class="modal-card" @onclick:stopPropagation="true"
-                 role="dialog" aria-modal="true" aria-labelledby="refactoring-modal-title">
-                <h3 id="refactoring-modal-title">Trigger Refactoring Scan</h3>
-                <p class="modal-description">Template: <strong>@_modalTemplateName</strong></p>
-
-                <div class="form-group">
-                    <label>Issue Labels</label>
-                    <div class="refactoring-modal-labels">
-                        <span class="label-badge label-badge-static">agent:generated</span>
-                        <div class="form-checkbox">
-                            <label>
-                                <input type="checkbox" @bind="_modalAutoDispatch" />
-                                <span class="label-badge label-badge-optional">agent:next</span>
-                                — auto-dispatch created issues for agent execution
-                            </label>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="form-group">
-                    <label for="repo-refactoring-focus">Focus</label>
-                    <select id="repo-refactoring-focus" data-testid="refactoring-focus"
-                            @bind="_modalFocus">
-                        <option value="@RefactoringScanFocus.All">All — every category</option>
-                        <option value="@RefactoringScanFocus.Structure">Structure — duplication, structural drift, complexity, over-engineering</option>
-                        <option value="@RefactoringScanFocus.Correctness">Correctness — bugs, dead code, TODOs, stale documentation</option>
-                        <option value="@RefactoringScanFocus.Design">Design — naming, primitive obsession</option>
-                        <option value="@RefactoringScanFocus.Tests">Tests — untested code (runs the tests with coverage)</option>
-                    </select>
-                </div>
-
-                <div class="form-buttons">
-                    <button class="btn-save" @onclick="ConfirmRefactoringModal">Start Scan</button>
-                    <button class="btn-cancel" @onclick="DismissRefactoringModal">Cancel</button>
-                </div>
-            </div>
-        </div>
+        <RefactoringScanDialog TemplateId="@template.Id" TemplateName="@template.Name"
+                               OnConfirm="choice => StartRefactoringScan(template.Id, choice)"
+                               OnCancel="() => _showRefactoringModal = false" />
     }
 }
 
@@ -602,14 +570,12 @@ else
     // A new key makes Blazor create the editor again: after a save its rows are the stored ones.
     private int _settingsEditorVersion;
 
-    // Refactoring modal state
+    // Refactoring scan: the dialog, and the success toast with the API's answer.
+    private static readonly TimeSpan SuccessToastDuration = TimeSpan.FromSeconds(4);
     private bool _showRefactoringModal;
-    private bool _modalJustOpened;
-    private string? _modalTemplateId;
-    private string? _modalTemplateName;
-    private bool _modalAutoDispatch;
-    private RefactoringScanFocus _modalFocus;
-    private ElementReference _modalOverlayRef;
+    private string? _successMessage;
+    private CancellationTokenSource? _successFade;
+    private bool _disposed;
 
     protected override async Task OnInitializedAsync()
     {
@@ -621,16 +587,6 @@ else
 
         InitForms();
         RefreshLabelPreview();
-    }
-
-    protected override async Task OnAfterRenderAsync(bool firstRender)
-    {
-        if (_showRefactoringModal && _modalJustOpened)
-        {
-            _modalJustOpened = false;
-            try { await _modalOverlayRef.FocusAsync(); }
-            catch (Exception) { /* Element may not be rendered yet */ }
-        }
     }
 
     private void InitForms()
@@ -942,37 +898,44 @@ else
         await InvokeAsync(StateHasChanged);
     }
 
-    // ── Refactoring modal ──
+    // ── Refactoring scan ──
 
-    private async Task OpenRefactoringModal(string templateId, string templateName)
-    {
-        _modalTemplateId = templateId;
-        _modalTemplateName = templateName;
-        _modalAutoDispatch = false;
-        _modalFocus = RefactoringScanFocus.All;
-        _showRefactoringModal = true;
-        _modalJustOpened = true;
-        await InvokeAsync(StateHasChanged);
-    }
-
-    private async Task ConfirmRefactoringModal()
+    private async Task StartRefactoringScan(string templateId, (bool AutoDispatch, RefactoringScanFocus Focus) choice)
     {
         _showRefactoringModal = false;
-        if (_modalTemplateId is not null)
-        {
-            var error = await PageService.TriggerRefactoringScanAsync(_modalTemplateId, _modalAutoDispatch, _modalFocus);
-            if (error is not null)
-            {
-                _errorMessage = error;
-            }
-        }
+        ShowSuccess(null);
+        var (message, error) = await PageService.TriggerRefactoringScanAsync(templateId, choice.AutoDispatch, choice.Focus);
+        if (error is not null) _errorMessage = error;
+        else ShowSuccess(message);
     }
 
-    private void DismissRefactoringModal() => _showRefactoringModal = false;
-
-    private void HandleRefactoringModalKeyDown(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e)
+    // A success message fades; an error stays until it is dismissed (decisions.md, feedback messages).
+    // Each message ends the timer of the one before, so an old timer never clears a newer message.
+    private void ShowSuccess(string? message)
     {
-        if (e.Key == "Escape") DismissRefactoringModal();
+        StopSuccessFade();
+        _successMessage = message;
+        if (_disposed || string.IsNullOrEmpty(message)) return;
+        _successFade = new CancellationTokenSource();
+        _ = FadeSuccessAsync(_successFade.Token);
+    }
+
+    private async Task FadeSuccessAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(SuccessToastDuration, Time, ct);
+            _successMessage = null;
+            await InvokeAsync(StateHasChanged);
+        }
+        catch (OperationCanceledException) { /* A newer message or the page closing ended the timer. */ }
+    }
+
+    private void StopSuccessFade()
+    {
+        _successFade?.Cancel();
+        _successFade?.Dispose();
+        _successFade = null;
     }
 
     // ── Helpers ──
@@ -1003,6 +966,11 @@ else
             Nav.NavigateTo("pipelines");
     }
 
-    // Drawers are scoped and disposed by DI.
-    public void Dispose() => State.OnProjectChanged -= LeaveForTheChosenProject;
+    public void Dispose()
+    {
+        State.OnProjectChanged -= LeaveForTheChosenProject;
+        // Drawers are scoped and disposed by DI.
+        _disposed = true;
+        StopSuccessFade();
+    }
 }

@@ -127,7 +127,7 @@ The page is reached through the "Consolidation" item in the sidebar navigation. 
 - Automatic-start counters per card, with the reason when an automatic start is paused or waiting (see Automatic Start)
 - Run history table across all consolidation types
 
-A refactoring scan opens a dialog that shows the run parameters (max issues, hotspot lookback, adversarial review), the auto-dispatch option and the focus before it starts. A focused scan (Structure, Correctness, Design or Tests) runs only that detection agent and proposes only its categories; Phase 0 runs the test coverage only for the All and Tests focus.
+A refactoring scan opens a dialog that shows the run parameters (max issues, hotspot lookback, adversarial review), the auto-dispatch option and the focus before it starts. The "Scan for refactorings" button of a repository page opens the same dialog and, after the start, shows the API's answer. Reading the run parameters needs a global role: without one the dialog says that they could not be loaded, and the scan can still be started. A focused scan (Structure, Correctness, Design or Tests) runs only that detection agent and proposes only its categories; Phase 0 runs the test coverage only for the All and Tests focus.
 
 ### Progress on the run page
 

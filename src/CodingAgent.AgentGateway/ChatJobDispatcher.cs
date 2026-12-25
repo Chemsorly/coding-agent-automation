@@ -337,8 +337,7 @@ public sealed partial class ChatJobDispatcher : IHostedService, IAsyncDisposable
             Namespace = _options.Namespace,
             OpencodeConfigSecretName = JobTemplateProviderType.IsOpencode(template.ProviderType)
                 ? _options.OpencodeConfigSecretName : null,
-            ClaudeAuthSecretName = _options.ClaudeAuthSecretName,
-            ProjectSecrets = null
+            ClaudeAuthSecretName = _options.ClaudeAuthSecretName
         };
 
         var job = JobSpecBuilder.Build(template, ctx);

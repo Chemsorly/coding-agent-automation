@@ -58,6 +58,7 @@ public sealed class RepositoryPageBindingTests : BunitContext
         Services.AddSingleton(_settings.Object);
         Services.AddSingleton(_connections.Object);
         Services.AddSingleton(_providers.Object);
+        Services.AddSingleton(TimeProvider.System);
         Services.AddSingleton(Mock.Of<IUiConsolidationClient>());
         Services.AddSingleton(TestUtilities.UiAgentClientStub.With().Object);
         var issues = new Mock<IIssueDrawerService>();

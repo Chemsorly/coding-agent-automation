@@ -7,7 +7,7 @@ namespace CodingAgent.Web.UnitTests.Dispatch;
 /// <summary>
 /// Tests for nullable <see cref="JobSpecBuilder.BuildContext.WorkItemId"/> behavior.
 /// Requirements: Req 1 — when WorkItemId is null, --work-item-id arg omitted,
-/// caa/work-item-id label omitted, ProjectSecrets volume NOT mounted.
+/// caa/work-item-id label omitted.
 /// </summary>
 public class JobSpecBuilderNullWorkItemTests
 {
@@ -21,7 +21,6 @@ public class JobSpecBuilderNullWorkItemTests
 
     private static JobSpecBuilder.BuildContext CreateContext(
         Guid? workItemId,
-        Dictionary<string, string>? projectSecrets = null,
         string? claimedPvc = null) =>
         new JobSpecBuilder.BuildContext
         {
@@ -33,8 +32,7 @@ public class JobSpecBuilderNullWorkItemTests
             OrchestratorUrl = "http://orchestrator:8080",
             AgentApiKeySecretName = "caa-secret",
             AgentServiceAccountName = "caa-agent",
-            Namespace = "coding-agent",
-            ProjectSecrets = projectSecrets
+            Namespace = "coding-agent"
         };
 
     // ── Arg tests ────────────────────────────────────────────────────────────
@@ -92,40 +90,5 @@ public class JobSpecBuilderNullWorkItemTests
         job.Metadata.Labels.Should().ContainKey("caa/work-item-id",
             "non-null WorkItemId must produce the caa/work-item-id label (regression guard)");
         job.Metadata.Labels["caa/work-item-id"].Should().Be(id.ToString());
-    }
-
-    // ── ProjectSecrets volume tests ──────────────────────────────────────────
-
-    [Fact]
-    public void Build_WorkItemIdNull_ProjectSecretsNonNull_ProjectSecretsVolumeNotMounted()
-    {
-        var template = CreateKiroTemplate();
-        var secrets = new Dictionary<string, string> { ["SECRET_KEY"] = "secret-value" };
-        var ctx = CreateContext(workItemId: null, projectSecrets: secrets);
-
-        var job = JobSpecBuilder.Build(template, ctx);
-
-        var volumes = job.Spec.Template.Spec.Volumes ?? [];
-        volumes.Should().NotContain(v => v.Name == "project-secrets",
-            "WorkItemId=null must suppress the project-secrets volume even when ProjectSecrets is non-null");
-
-        var mounts = job.Spec.Template.Spec.Containers[0].VolumeMounts ?? [];
-        mounts.Should().NotContain(m => m.Name == "project-secrets",
-            "WorkItemId=null must suppress the project-secrets volume mount even when ProjectSecrets is non-null");
-    }
-
-    [Fact]
-    public void Build_WorkItemIdNonNull_ProjectSecretsNonNull_ProjectSecretsVolumeMounted()
-    {
-        var id = Guid.NewGuid();
-        var template = CreateKiroTemplate();
-        var secrets = new Dictionary<string, string> { ["SECRET_KEY"] = "secret-value" };
-        var ctx = CreateContext(workItemId: id, projectSecrets: secrets);
-
-        var job = JobSpecBuilder.Build(template, ctx);
-
-        var volumes = job.Spec.Template.Spec.Volumes ?? [];
-        volumes.Should().Contain(v => v.Name == "project-secrets",
-            "non-null WorkItemId with ProjectSecrets must mount the project-secrets volume (regression guard)");
     }
 }

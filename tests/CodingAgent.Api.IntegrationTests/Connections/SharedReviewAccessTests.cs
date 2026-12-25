@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.AgentGateway;
 using CodingAgent.Api.Dispatch;
@@ -8,6 +9,7 @@ using CodingAgent.Api.IntegrationTests.Security;
 using CodingAgent.Contracts.Auth;
 using CodingAgent.Contracts.Ui;
 using CodingAgent.Infrastructure.Locking;
+using CodingAgent.Orchestration.Dispatch;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using Microsoft.EntityFrameworkCore;
@@ -144,5 +146,32 @@ public sealed class SharedReviewAccessTests(ConnectionsApiFactory api)
         (await CanWatchLogAsync(runId, TestUserTokens.Scoped(project, AccessRole.ReadOnly))).Should().BeTrue();
         (await api.ProjectAdmin(await api.ProjectAsync()).GetAsync($"/api/ui/runs/{runId}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await api.ProjectAdmin(project).PostAsync(Cancel(runId), null)).IsSuccessStatusCode.Should().BeTrue();
+    }
+
+    /// <summary>
+    /// Spec 062 DD8, from the start of the review to what its agent gets: the review starts from a project with secrets, and
+    /// they go along only when that project owns the brain, because every project admin can select a global one.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheAssignmentOfAReview_CarriesProjectSecrets_OnlyWhenTheProjectOwnsTheBrain(bool isTheProjectsBrain)
+    {
+        var (runId, project) = await ReviewAsync(isTheProjectsBrain);
+        await api.Store.SaveProjectAsync(
+            (await api.Store.GetProjectByIdAsync(project, default))! with { Secrets = new() { ["DB_PASS"] = "s3cr3t" } }, default);
+        await using var db = api.CreateDbContext();
+        var payload = await db.WorkItems.Where(w => w.Id == runId).Select(w => w.Payload).SingleAsync();
+        // The claim adds the agent from the route.
+        var queued = JsonSerializer.Deserialize<JobDistributionRequest>(payload!, PipelineJsonOptions.Default)! with { AgentProviderConfigId = "agent" };
+
+        // The enricher of the test host has no store of its own; the endpoint passes one the same way.
+        var message = await api.Services.GetRequiredService<AssignmentEnricher>().InjectProjectSecretsAsync(
+            JobAssignmentMessageFactory.BuildJobAssignmentMessage(runId, queued), queued, default, api.Store);
+
+        if (isTheProjectsBrain)
+            message.ProjectSecrets.Should().Equal(new Dictionary<string, string> { ["DB_PASS"] = "s3cr3t" });
+        else
+            message.ProjectSecrets.Should().BeNullOrEmpty();
     }
 }

@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using CodingAgent.Web.TestUtilities;
 using CodingAgent.Api.Triage;
+using CodingAgent.Orchestration;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
@@ -71,6 +72,11 @@ public sealed class TriageTrackerOperationsTests
     }
 
     private TriageTrackerOperations Operations() => new(_config.Object, _profiles.Object, _providers.Object, _labels.Object, Serilog.Log.Logger);
+
+    /// <summary>With the label service the API registers, because its two swap methods differ in what they do with an error.</summary>
+    private TriageTrackerOperations OperationsWithRealLabels() => new(
+        _config.Object, _profiles.Object, _providers.Object,
+        new LabelService(_config.Object, _providers.Object, Serilog.Log.Logger), Serilog.Log.Logger);
 
     // ── The tracker left the project (spec 062 7.5) ──────────────────────────
 
@@ -144,7 +150,7 @@ public sealed class TriageTrackerOperationsTests
             .And.NotContain(McpToken)
             .And.NotContain(ProfileMcpPassword)
             .And.NotContain("anna", "the comment never names the app user");
-        _labels.Verify(l => l.SwapLabelAsync(
+        _labels.Verify(l => l.SwapLabelStrictAsync(
             It.Is<ProviderConfigId>(p => p == "tracker-1"), It.Is<IssueIdentifier>(i => i == "431"), AgentLabels.Triage,
             LabelTargetKind.Issue, It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -178,11 +184,22 @@ public sealed class TriageTrackerOperationsTests
     [Fact]
     public async Task RequestRerun_LabelFails_Throws()
     {
-        _labels.Setup(l => l.SwapLabelAsync(It.IsAny<ProviderConfigId>(), It.IsAny<IssueIdentifier>(), It.IsAny<string>(),
-                It.IsAny<LabelTargetKind>(), It.IsAny<CancellationToken>()))
+        _issues.Setup(i => i.AddLabelAsync(It.IsAny<IssueIdentifier>(), AgentLabels.Triage, It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("rate limited"));
 
-        var act = () => Operations().RequestRerunAsync(Tracker(), Feedback("f"), CancellationToken.None);
+        var act = () => OperationsWithRealLabels().RequestRerunAsync(Tracker(), Feedback("f"), CancellationToken.None);
+
+        await act.Should().ThrowAsync<HttpRequestException>();
+    }
+
+    [Fact]
+    public async Task RequestRerun_OldLabelStays_Throws()
+    {
+        // The loop skips an issue that still carries agent:triage-review, so no attempt would start
+        _issues.Setup(i => i.RemoveLabelAsync(It.IsAny<IssueIdentifier>(), AgentLabels.TriageReview, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("rate limited"));
+
+        var act = () => OperationsWithRealLabels().RequestRerunAsync(Tracker(), Feedback("f"), CancellationToken.None);
 
         await act.Should().ThrowAsync<HttpRequestException>();
     }

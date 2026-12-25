@@ -419,23 +419,18 @@ public class RepositoryPageService : DrawerStateAccessorBase
 
     // ── Consolidation trigger ──
 
-    public async Task<string?> TriggerRefactoringScanAsync(string templateId, bool autoDispatch, RefactoringScanFocus focus)
+    /// <summary>Queues a refactoring scan: the API's answer, or why no scan was queued.</summary>
+    public async Task<(string? Message, string? Error)> TriggerRefactoringScanAsync(string templateId, bool autoDispatch, RefactoringScanFocus focus)
     {
         // Req 9: a project operator on the template's project may start a refactoring scan.
-        if (await DeniedAsync(AccessRole.Operator) is { } denied) return denied;
+        if (await DeniedAsync(AccessRole.Operator) is { } denied) return (null, denied);
         try
         {
-            await _consolidation.TriggerAsync(ConsolidationRunType.RefactoringDetection, templateId, autoDispatch, focus: focus);
-            return null;
+            var message = await _consolidation.TriggerAsync(ConsolidationRunType.RefactoringDetection, templateId, autoDispatch, focus: focus);
+            return (message, null);
         }
-        catch (InvalidOperationException ex) { return ex.Message; }
-        catch (Exception ex) { return $"Refactoring scan dispatch failed: {ex.Message}"; }
-    }
-
-    public async Task<UiRefactoringScanSettings?> GetRefactoringScanSettingsAsync(string templateId)
-    {
-        try { return await _consolidation.GetRefactoringScanSettingsAsync(templateId); }
-        catch { return null; }
+        catch (InvalidOperationException ex) { return (null, ex.Message); }
+        catch (Exception ex) { return (null, $"Refactoring scan dispatch failed: {ex.Message}"); }
     }
 
     // ── Drawer orchestration (forwarded to drawer services) ──

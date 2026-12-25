@@ -1050,9 +1050,10 @@ public class RepositoryPageServiceTests
         var svc = CreateService(TestAccess.Scoped((ProjectId, AccessRole.Operator)));
         await svc.InitializeAsync(TemplateId);
 
-        var error = await svc.TriggerRefactoringScanAsync(TemplateId, false, RefactoringScanFocus.All);
+        var (message, error) = await svc.TriggerRefactoringScanAsync(TemplateId, false, RefactoringScanFocus.All);
 
         Assert.Null(error);
+        Assert.Equal("Queued.", message);
     }
 
     [Fact]
@@ -1062,10 +1063,14 @@ public class RepositoryPageServiceTests
         var svc = CreateService(TestAccess.Scoped((ProjectId, AccessRole.ReadOnly)));
         await svc.InitializeAsync(TemplateId);
 
-        var error = await svc.TriggerRefactoringScanAsync(TemplateId, false, RefactoringScanFocus.All);
+        var (message, error) = await svc.TriggerRefactoringScanAsync(TemplateId, false, RefactoringScanFocus.All);
 
         Assert.NotNull(error);
         Assert.Equal("You don't have permission to do this", error);
+        Assert.Null(message);
+        _consolidation.Verify(c => c.TriggerAsync(
+            It.IsAny<ConsolidationRunType>(), It.IsAny<string?>(), It.IsAny<bool>(),
+            It.IsAny<RefactoringScanFocus>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -1079,9 +1084,10 @@ public class RepositoryPageServiceTests
         var svc = CreateService(TestAccess.Global(AccessRole.Operator));
         await svc.InitializeAsync(TemplateId);
 
-        var error = await svc.TriggerRefactoringScanAsync(TemplateId, false, RefactoringScanFocus.All);
+        var (message, error) = await svc.TriggerRefactoringScanAsync(TemplateId, false, RefactoringScanFocus.All);
 
         Assert.Equal("already running", error);
+        Assert.Null(message);
     }
 
     [Fact]
@@ -1095,37 +1101,11 @@ public class RepositoryPageServiceTests
         var svc = CreateService(TestAccess.Global(AccessRole.Operator));
         await svc.InitializeAsync(TemplateId);
 
-        var error = await svc.TriggerRefactoringScanAsync(TemplateId, false, RefactoringScanFocus.All);
+        var (message, error) = await svc.TriggerRefactoringScanAsync(TemplateId, false, RefactoringScanFocus.All);
 
         Assert.NotNull(error);
         Assert.Contains("network failure", error);
-    }
-
-    // ── GetRefactoringScanSettingsAsync ───────────────────────────────────
-
-    [Fact]
-    public async Task GetRefactoringScanSettingsAsync_ReturnsSettings()
-    {
-        var settings = new UiRefactoringScanSettings(MaxProposals: 5, MaxProposalsIsProjectOverride: false, HotspotLookbackDays: 90, ReviewEnabled: true, ReviewEnabledIsProjectOverride: false);
-        _consolidation.Setup(c => c.GetRefactoringScanSettingsAsync(TemplateId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(settings);
-        var svc = CreateService();
-
-        var result = await svc.GetRefactoringScanSettingsAsync(TemplateId);
-
-        Assert.Equal(settings, result);
-    }
-
-    [Fact]
-    public async Task GetRefactoringScanSettingsAsync_ExceptionReturnsNull()
-    {
-        _consolidation.Setup(c => c.GetRefactoringScanSettingsAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new Exception("service unavailable"));
-        var svc = CreateService();
-
-        var result = await svc.GetRefactoringScanSettingsAsync(TemplateId);
-
-        Assert.Null(result);
+        Assert.Null(message);
     }
 
     // ── Drawer guard paths ────────────────────────────────────────────────
