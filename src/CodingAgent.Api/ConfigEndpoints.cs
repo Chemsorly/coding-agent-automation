@@ -397,12 +397,17 @@ public static class ConfigEndpoints
             ?? EpicTrackerRules.EpicTrackerRefusal(project.EpicIssueProviderId, project.Id, state.Projects, state.Connections);
     }
 
+    /// <summary>Deletes a project; its templates and its connections move to the Default project in the same save.</summary>
     internal static async Task<IResult> DeleteProject(
         string id,
-        IProjectStore store,
+        IConfigurationStore store,
+        Ui.IUserAccess access,
+        ConnectionLog log,
         CancellationToken ct)
     {
+        var state = await ConnectionState.LoadAsync(store, ct);
         await store.DeleteProjectAsync(id, ct);
+        LogMoved(state.Connections.Values.Where(c => ConnectionUseRules.IsOwnedBy(c, id)), WellKnownIds.DefaultProjectId, access, log);
         return TypedResults.Ok();
     }
 
@@ -411,8 +416,11 @@ public static class ConfigEndpoints
     internal static Task<IResult> MoveTemplateFlat(
         [FromBody] MoveTemplateFlatRequest request,
         IConfigurationStore store,
+        OpenWorkReader openWork,
+        Ui.IUserAccess access,
+        ConnectionLog log,
         CancellationToken ct)
-        => MoveTemplateToProjectAsync(request.SourceProjectId, request.TargetProjectId, request.TemplateId, store, ct);
+        => MoveTemplateToProjectAsync(request, store, openWork, access, log, ct);
 
     internal static async Task<IResult> GetAllTemplates(
         IProjectStore projectStore,
@@ -518,36 +526,35 @@ public static class ConfigEndpoints
         return TypedResults.Ok();
     }
 
+    /// <summary>
+    /// Moves a template, and with it the connections it uses that belong to its project (<see cref="TemplateMove"/>). A
+    /// template that is not stored answers 200 and changes nothing, as before.
+    /// </summary>
     private static async Task<IResult> MoveTemplateToProjectAsync(
-        string sourceProjectId,
-        string targetProjectId,
-        string templateId,
-        IConfigurationStore store,
+        MoveTemplateFlatRequest request, IConfigurationStore store, OpenWorkReader openWork, Ui.IUserAccess access, ConnectionLog log,
         CancellationToken ct)
     {
-        if (await store.GetProjectByIdAsync(targetProjectId, ct) is null)
-            return TypedResults.NotFound($"Project {targetProjectId} does not exist.");
+        var state = await ConnectionState.LoadAsync(store, ct);
+        if (state.Project(request.TargetProjectId) is not { } target)
+            return TypedResults.NotFound($"Project {request.TargetProjectId} does not exist.");
 
-        var template = (await store.LoadAllTemplatesAsync(ct)).FirstOrDefault(t => t.Id == templateId);
-        if (template is not null)
-        {
-            var conflict = await FindTemplateConflictAsync(template, targetProjectId, store, ct);
-            if (conflict is not null)
-                return TypedResults.BadRequest(conflict);
-        }
+        var template = state.Templates.FirstOrDefault(t => t.Id == request.TemplateId);
+        if (template is null || state.ProjectOf(template.Id) is not { } source || source.Id == target.Id)
+            return TypedResults.Ok();
 
-        await store.MoveTemplateAsync(sourceProjectId, targetProjectId, new TemplateId(templateId), ct);
+        var move = new TemplateMove(template, source.Id, target.Id, state);
+        if (move.Refusal(await openWork.ReadAsync(ct), state.NamesFor(access)) is { } refused)
+            return TypedResults.BadRequest(refused);
+
+        await store.MoveTemplateAsync(source.Id, target.Id, new TemplateId(template.Id), ct);
+        LogMoved(move.Connections, target.Id, access, log);
         return TypedResults.Ok();
     }
 
-    /// <summary>
-    /// Why the template cannot be saved into the project (<see cref="TemplateBindingRules"/>), or <c>null</c>.
-    /// </summary>
-    private static async Task<string?> FindTemplateConflictAsync(
-        PipelineJobTemplate template, string projectId, IConfigurationStore store, CancellationToken ct)
+    private static void LogMoved(IEnumerable<ProviderConfig> connections, string projectId, Ui.IUserAccess access, ConnectionLog log)
     {
-        var state = await ConnectionState.LoadAsync(store, ct);
-        return TemplateBindingRules.Validate(template, projectId, state.Templates, state.Projects, [.. state.Connections.Values]);
+        foreach (var connection in connections)
+            log.Change(connection, ConnectionLog.Moved, Ui.UiNotificationEndpoints.CurrentUser(access), projectId);
     }
 
     // ── Config import/export ───────────────────────────────────────────────

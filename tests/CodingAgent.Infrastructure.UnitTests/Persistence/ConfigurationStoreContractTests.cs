@@ -309,6 +309,61 @@ public abstract class ConfigurationStoreContractTests : IDisposable
         (await store.GetProviderConfigByIdAsync(id, ProviderKind.Repository, CancellationToken.None)).Should().NotBeNull();
         (await store.GetProviderConfigByIdAsync(id, ProviderKind.Pipeline, CancellationToken.None)).Should().BeNull();
     }
+
+    private const string TargetId = "0a620000-0000-4000-8000-000000000003";
+
+    private static async Task<string?> OwnerOfAsync(IConfigurationStore store, ProviderConfig connection) =>
+        (await store.GetProviderConfigByIdAsync(connection.Id, connection.Kind, CancellationToken.None))!.OwnerProjectId;
+
+    /// <summary>A project with a template on its own repository, a global tracker and a brain of a third project.</summary>
+    private async Task<(ProviderConfig Repo, ProviderConfig Issues, ProviderConfig Brain, ProviderConfig Unused, string TemplateId)> SeedProjectAsync(
+        IConfigurationStore store)
+    {
+        await store.SaveProjectAsync(new PipelineProject { Id = OwnerId, Name = "Shop" }, CancellationToken.None);
+        await store.SaveProjectAsync(new PipelineProject { Id = TargetId, Name = "Payments" }, CancellationToken.None);
+        var repo = Connection(Guid.NewGuid().ToString(), OwnerId);
+        var issues = Connection(Guid.NewGuid().ToString(), kind: ProviderKind.Issue);
+        var brain = Connection(Guid.NewGuid().ToString(), "0a620000-0000-4000-8000-000000000009");
+        var unused = Connection(Guid.NewGuid().ToString(), OwnerId);
+        foreach (var connection in new[] { repo, issues, brain, unused })
+            await store.SaveProviderConfigAsync(connection, CancellationToken.None);
+        var template = new PipelineJobTemplate
+        {
+            Id = Guid.NewGuid().ToString(), Name = "Api", RepoProviderId = repo.Id, IssueProviderId = issues.Id, BrainProviderId = brain.Id
+        };
+        await store.SaveTemplateAsync(OwnerId, template, CancellationToken.None);
+        return (repo, issues, brain, unused, template.Id);
+    }
+
+    [Fact]
+    public virtual async Task MoveTemplate_TakesTheConnectionsOfItsProjectAlong()
+    {
+        var store = CreateStore();
+        var (repo, issues, brain, unused, templateId) = await SeedProjectAsync(store);
+
+        // The request may name another source; the template's stored project counts.
+        await store.MoveTemplateAsync(TargetId, TargetId, templateId, CancellationToken.None);
+
+        (await store.LoadTemplatesForProjectAsync(TargetId, CancellationToken.None)).Should().ContainSingle(t => t.Id == templateId);
+        (await OwnerOfAsync(store, repo)).Should().Be(TargetId);
+        (await OwnerOfAsync(store, issues)).Should().BeNull("a global connection stays global");
+        (await OwnerOfAsync(store, brain)).Should().Be(brain.OwnerProjectId, "it belongs to neither project");
+        (await OwnerOfAsync(store, unused)).Should().Be(OwnerId, "the template does not use it");
+    }
+
+    [Fact]
+    public virtual async Task DeleteProject_GivesItsConnectionsToTheDefaultProject()
+    {
+        var store = CreateStore();
+        var (repo, issues, brain, unused, _) = await SeedProjectAsync(store);
+
+        await store.DeleteProjectAsync(OwnerId, CancellationToken.None);
+
+        (await OwnerOfAsync(store, repo)).Should().Be(WellKnownIds.DefaultProjectId);
+        (await OwnerOfAsync(store, unused)).Should().Be(WellKnownIds.DefaultProjectId);
+        (await OwnerOfAsync(store, issues)).Should().BeNull();
+        (await OwnerOfAsync(store, brain)).Should().Be(brain.OwnerProjectId);
+    }
 }
 
 // ── Postgres-backed implementation (InMemory EF) ────────────────────────────
@@ -423,6 +478,21 @@ public sealed class ApiConfigurationStoreContractTests : ConfigurationStoreContr
 
     [Fact]
     public override Task ProviderConfig_SaveWithAnotherKind_IsRefused_AndKeepsTheStoredOne() => TheOwnerIsRead_AndSavesAreRefusedAsync();
+
+    [Fact]
+    public override Task MoveTemplate_TakesTheConnectionsOfItsProjectAlong() => ProjectWritesAreRefusedAsync();
+
+    [Fact]
+    public override Task DeleteProject_GivesItsConnectionsToTheDefaultProject() => ProjectWritesAreRefusedAsync();
+
+    private async Task ProjectWritesAreRefusedAsync()
+    {
+        var store = CreateStore();
+
+        await store.Invoking(s => s.MoveTemplateAsync(OwnerId, OwnerId, Guid.NewGuid().ToString(), CancellationToken.None))
+            .Should().ThrowAsync<NotSupportedException>();
+        await store.Invoking(s => s.DeleteProjectAsync(OwnerId, CancellationToken.None)).Should().ThrowAsync<NotSupportedException>();
+    }
 
     private async Task TheOwnerIsRead_AndSavesAreRefusedAsync(string? ownerInTheSave = null)
     {

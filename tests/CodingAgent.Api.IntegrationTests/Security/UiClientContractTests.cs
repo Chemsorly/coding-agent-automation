@@ -1,5 +1,6 @@
 using System.Text;
 using AwesomeAssertions;
+using CodingAgent.Api.IntegrationTests.Connections;
 using CodingAgent.Api.IntegrationTests.Notifications;
 using CodingAgent.Contracts.Auth;
 using CodingAgent.Contracts.Notifications;
@@ -206,8 +207,12 @@ public sealed class UiClientContractTests(ApiWebApplicationFactory factory)
         var settings = Settings();
         await settings.SaveProjectAsync(new PipelineProject { Id = ProjectX, Name = "Echo", Secrets = new() { ["KEY"] = "value" } });
         await settings.SaveProjectAsync(new PipelineProject { Id = ProjectY, Name = "Foxtrot" });
-        await factory.Services.GetRequiredService<IProjectStore>().SaveTemplateAsync(ProjectX,
-            new PipelineJobTemplate { Id = TemplateX, Name = "echo-api", IssueProviderId = "ip-contract", RepoProviderId = "rp-contract" }, CancellationToken.None);
+        var template = new PipelineJobTemplate
+        {
+            Id = TemplateX, Name = "echo-api", IssueProviderId = StoredConnections.IdOf("ip-contract"), RepoProviderId = StoredConnections.IdOf("rp-contract")
+        };
+        await StoredConnections.StoreForAsync(factory.Services, template);
+        await factory.Services.GetRequiredService<IProjectStore>().SaveTemplateAsync(ProjectX, template, CancellationToken.None);
 
         (await settings.GetProjectByIdAsync(ProjectX))!.Secrets.Should().Equal(new Dictionary<string, string> { ["KEY"] = "****" });
         (await settings.GetProjectByIdAsync("6f1c2a9e-0000-0000-0000-0000000000ef")).Should().BeNull();

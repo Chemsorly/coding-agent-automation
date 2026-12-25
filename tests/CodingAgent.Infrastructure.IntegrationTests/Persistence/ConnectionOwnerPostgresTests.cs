@@ -129,6 +129,30 @@ public sealed class ConnectionOwnerPostgresTests(WorkItemPostgresFixture fixture
         (await Store().GetProviderConfigByIdAsync(issues.Id, ProviderKind.Issue, CancellationToken.None))!.OwnerProjectId.Should().BeNull();
     }
 
+    // ── Moving and deleting ─────────────────────────────────────────────
+
+    [Fact]
+    public async Task AMovedTemplate_AndADeletedProject_TakeTheirConnectionsAlong()
+    {
+        if (fixture.IsDockerUnavailable) return;
+        var (source, target) = (await ProjectAsync(), await ProjectAsync());
+        var (repo, issues, brain) = (Connection(Guid.NewGuid(), source), Connection(Guid.NewGuid(), null, kind: ProviderKind.Issue), Connection(Guid.NewGuid(), target));
+        var template = Template(repo, issues) with { BrainProviderId = brain.Id };
+        await Connections().AddAsync([repo, issues, brain], template, source.ToString(), CancellationToken.None);
+        async Task<string?> OwnerAsync(ProviderConfig c) => (await Store().GetProviderConfigByIdAsync(c.Id, c.Kind, CancellationToken.None))!.OwnerProjectId;
+
+        await Store().MoveTemplateAsync(source.ToString(), target.ToString(), template.Id, CancellationToken.None);
+
+        (await OwnerAsync(repo)).Should().Be(target.ToString());
+        (await OwnerAsync(issues)).Should().BeNull();
+
+        await Store().DeleteProjectAsync(target.ToString(), CancellationToken.None);
+
+        (await OwnerAsync(repo)).Should().Be(WellKnownIds.DefaultProjectId);
+        (await OwnerAsync(brain)).Should().Be(WellKnownIds.DefaultProjectId);
+        (await Store().LoadTemplatesForProjectAsync(WellKnownIds.DefaultProjectId, CancellationToken.None)).Should().Contain(t => t.Id == template.Id);
+    }
+
     [Fact]
     public async Task TheOwner_IsInTheColumn_AndNotInTheJson()
     {

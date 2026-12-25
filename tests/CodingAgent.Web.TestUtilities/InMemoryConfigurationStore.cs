@@ -249,6 +249,7 @@ public sealed class InMemoryConfigurationStore : IConfigurationStore, IAgentProf
         // The deleted project's templates move to the Default project.
         foreach (var templateId in _templateProjects.Where(kv => kv.Value == id.Value).Select(kv => kv.Key).ToList())
             _templateProjects[templateId] = WellKnownIds.DefaultProjectId;
+        MoveConnections(id.Value, WellKnownIds.DefaultProjectId, _ => true);
         return Task.CompletedTask;
     }
 
@@ -276,9 +277,24 @@ public sealed class InMemoryConfigurationStore : IConfigurationStore, IAgentProf
     public Task MoveTemplateAsync(ProjectId sourceProjectId, ProjectId targetProjectId, TemplateId templateId, CancellationToken ct)
     {
         // A template must always point at a project that exists, or it would drop out of every project.
-        if (_projects.Any(p => p.Id == targetProjectId.Value) && _templateProjects.ContainsKey(templateId.Value))
+        if (_projects.Any(p => p.Id == targetProjectId.Value) && _templateProjects.TryGetValue(templateId.Value, out var source))
+        {
             _templateProjects[templateId.Value] = targetProjectId.Value;
+            var template = _templates.Find(t => t.Id == templateId.Value);
+            string?[] used = [template?.RepoProviderId, template?.IssueProviderId, template?.BrainProviderId, template?.PipelineProviderId];
+            MoveConnections(source, targetProjectId.Value, connection => used.Contains(connection.Id));
+        }
         return Task.CompletedTask;
+    }
+
+    /// <summary>The connections of a project change hands with its templates, as in the database store.</summary>
+    private void MoveConnections(string source, string target, Func<ProviderConfig, bool> moves)
+    {
+        for (var i = 0; i < _providerConfigs.Count; i++)
+        {
+            if (_providerConfigs[i].OwnerProjectId == source && moves(_providerConfigs[i]))
+                _providerConfigs[i] = _providerConfigs[i].WithOwner(target);
+        }
     }
 
     public Task<bool> HasEnabledTemplatesAsync(CancellationToken ct) =>
