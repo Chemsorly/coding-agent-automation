@@ -350,9 +350,6 @@ public class AgentCodingPageService : DrawerStateAccessorBase
     /// <summary>Whether the signed-in user may dispatch work of this template (operator on its project).</summary>
     public bool CanDispatch(TemplateId templateId) => _access.CanOperate(GetParentProject(templateId)?.Id);
 
-    private async Task LoadProjectsAsync() =>
-        Projects = (await _uiConfig.GetPipelinesPageAsync(CancellationToken.None)).Projects;
-
     /// <summary>Spec 049 Req 7.3: the denial message, or null when the user holds <paramref name="role"/>.</summary>
     private async Task<string?> DeniedAsync(AccessRole role, string? projectId = null, [CallerMemberName] string action = "")
     {

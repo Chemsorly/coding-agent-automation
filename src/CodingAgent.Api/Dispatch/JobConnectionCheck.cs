@@ -39,10 +39,12 @@ internal sealed class JobConnectionCheck(IProjectStore projects, IProviderConfig
     /// </summary>
     public async Task<bool> IsRefusedAsync(JobScope job, bool mustBeInProject, CancellationToken ct)
     {
-        var reason = await RepositoryLeftAsync(job, mustBeInProject, ct) ? ConnectionLog.RepositoryInAnotherProject
-            : await NamesAForeignConnectionAsync(job, ct) ? ConnectionLog.ConnectionOfAnotherProject
-            : null;
-        if (reason is null)
+        string reason;
+        if (await RepositoryLeftAsync(job, mustBeInProject, ct))
+            reason = ConnectionLog.RepositoryInAnotherProject;
+        else if (await NamesAForeignConnectionAsync(job, ct))
+            reason = ConnectionLog.ConnectionOfAnotherProject;
+        else
             return false;
         log.WorkItemRefused(reason, job.IssueIdentifier, ProjectIds.Normalize(job.ProjectId));
         return true;

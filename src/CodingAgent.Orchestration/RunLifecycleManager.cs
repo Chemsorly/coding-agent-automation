@@ -169,23 +169,8 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
             _logger.Warning("RequeueRunAsync: run {RunId} is no longer in memory; no history row is written", runId);
         }
 
-        // The issue goes back to its queue (spec 056 req 6.3), never to agent:error; consolidation has no label.
-        if (target.RestoreQueueLabel && QueueLabels.For(run?.RunType ?? target.RunType) is { } queueLabel)
-        {
-            if (run is not null)
-            {
-                await _labelService.TrySwapLabelAsync(run, queueLabel, _logger, "RunLifecycleManager.RequeueRunAsync", ct);
-            }
-            else
-            {
-                var review = target.RunType == PipelineRunType.Review;
-                await _labelService.TrySwapLabelAsync(
-                    new ProviderConfigId(review ? target.RepoProviderConfigId ?? "" : target.IssueProviderConfigId),
-                    new IssueIdentifier(target.IssueIdentifier), queueLabel,
-                    review ? LabelTargetKind.PullRequest : LabelTargetKind.Issue,
-                    _logger, "RunLifecycleManager.RequeueRunAsync", ct);
-            }
-        }
+        if (target.RestoreQueueLabel)
+            await RestoreQueueLabelAsync(run, target, ct);
 
         if (_jobCleanup is not null)
             await _jobCleanup.TryDeleteJobForRunAsync(runId, ct);
@@ -194,6 +179,25 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
             "RunLifecycleManager.RequeueRunAsync: run {RunId} ended for a requeue (issue {IssueIdentifier}, reason {Reason})",
             runId, LogSanitizer.SanitizeForLog(target.IssueIdentifier), LogSanitizer.SanitizeForLog(reason));
         return run;
+    }
+
+    /// <summary>The issue goes back to its queue (spec 056 req 6.3), never to agent:error; consolidation has no label.</summary>
+    private async Task RestoreQueueLabelAsync(PipelineRun? run, RequeueTarget target, CancellationToken ct)
+    {
+        const string caller = "RunLifecycleManager.RequeueRunAsync";
+        if (QueueLabels.For(run?.RunType ?? target.RunType) is not { } queueLabel)
+            return;
+        if (run is not null)
+        {
+            await _labelService.TrySwapLabelAsync(run, queueLabel, _logger, caller, ct);
+            return;
+        }
+        var review = target.RunType == PipelineRunType.Review;
+        await _labelService.TrySwapLabelAsync(
+            new ProviderConfigId(review ? target.RepoProviderConfigId ?? "" : target.IssueProviderConfigId),
+            new IssueIdentifier(target.IssueIdentifier), queueLabel,
+            review ? LabelTargetKind.PullRequest : LabelTargetKind.Issue,
+            _logger, caller, ct);
     }
 
     /// <inheritdoc />

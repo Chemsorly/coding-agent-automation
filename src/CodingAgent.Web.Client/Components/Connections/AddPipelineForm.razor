@@ -7,7 +7,7 @@
     <div class="cockpit-card-header"><h2>Repository</h2></div>
     <ConnectionPicker State="_repository" StateChanged="ChangeRepository" Kind="ProviderKind.Repository" Noun="repository connections"
         Connections="Usable(ProviderKind.Repository)" Grouped="ProjectsInUse" AllowedServers="AllowedServers" FetchRepositories="FetchRepositories"
-        AlsoServes="CopiedKinds" />
+        AlsoServes="CopiedKinds()" />
     @if (AsksWhoManages)
     {
         <div class="form-rows"><div class="form-group">
@@ -80,7 +80,7 @@
             <div class="settings-readonly-row">
                 <select id="repository-brain" @bind="_brainId" data-testid="repository-brain">
                     <option value="">None</option>
-                    @ConnectionOptions.Render(Brains, "brains", ProjectsInUse)
+                    @ConnectionOptions.Render(Brains(), "brains", ProjectsInUse)
                 </select>
                 @if (_brainId.Length > 0)
                 {
@@ -92,7 +92,7 @@
                 }
             </div>
             <BrainHint ProjectsInUse="ProjectsInUse"
-                OwnBrainLink="@(ProjectScope.IsDefault(ProjectId) || Brains.Any(b => b.IsProjects) ? null : $"projects/{ProjectId}?tab=pipelines")" />
+                OwnBrainLink="@(ProjectScope.IsDefault(ProjectId) || Brains().Any(b => b.IsProjects) ? null : $"projects/{ProjectId}?tab=pipelines")" />
         </div>
         <div class="form-group" role="group" aria-labelledby="repository-workflows">
             <span id="repository-workflows" class="field-label">Workflows</span>
@@ -167,7 +167,7 @@
 
     private bool AsksWhoManages => IsGlobalAdmin && ProjectsInUse && !ProjectScope.IsDefault(ProjectId) && _repository.IsNewConnection;
 
-    private IEnumerable<ConnectionOption> Brains =>
+    private IEnumerable<ConnectionOption> Brains() =>
     [
         .. Page.GlobalBrains.Select(b => new ConnectionOption(b.Id, b.Name, false)),
         .. Page.Connections.Select(c => c.Connection).Where(c => c is { Kind: ProviderKind.Repository, RepositoryRole: RepositoryRole.Brain }).Select(ConnectionOption.Of),
@@ -187,7 +187,7 @@
     private string RepositoryPlace =>
         ConnectionPlace.Target(Chosen(_repository, ProviderKind.Repository)?.Settings ?? _repository.Draft.Settings) is { Length: > 0 } target ? target : "the same repository";
 
-    private List<ProviderKind> CopiedKinds =>
+    private List<ProviderKind> CopiedKinds() =>
     [
         .. _tracker.Mode == RepositoryPartMode.SameAsRepository ? [ProviderKind.Issue] : Array.Empty<ProviderKind>(),
         .. _ci.Mode == RepositoryPartMode.SameAsRepository ? [ProviderKind.Pipeline] : Array.Empty<ProviderKind>(),

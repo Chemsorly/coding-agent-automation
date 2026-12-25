@@ -180,7 +180,7 @@ public class RepositoryPageService : DrawerStateAccessorBase
         : $"projects/{Project.Id}?tab=pipelines";
 
     /// <summary>The global connections of this repository, which "Let the project manage this repository" hands over; empty when it is not offered.</summary>
-    public IReadOnlyList<ProviderConfig> ToHandOver =>
+    public IReadOnlyList<ProviderConfig> ToHandOver() =>
         _access.IsAdmin && ProjectsInUse && Project is not null && !ProjectScope.IsDefault(Project.Id) && Template is not null
             ? new[] { Template.RepoProviderId, Template.IssueProviderId, Template.PipelineProviderId }
                 .Select(NamedConnection).OfType<ProviderConfig>().Where(c => c.OwnerProjectId is null).ToList()
@@ -191,7 +191,7 @@ public class RepositoryPageService : DrawerStateAccessorBase
     {
         if (await DeniedGlobalAdminAsync() is { } denied) return (false, denied, null);
         if (Template is null || Project is null) return (false, TemplateNotFoundMessage, null);
-        try { await _providers.SetOwnerAsync(ToHandOver.Select(c => c.Id).ToList(), Project.Id); }
+        try { await _providers.SetOwnerAsync(ToHandOver().Select(c => c.Id).ToList(), Project.Id); }
         catch (Exception ex) { return (false, ex.Message, null); }
         var name = Project.Name;
         var reload = await InitializeAsync(Template.Id);

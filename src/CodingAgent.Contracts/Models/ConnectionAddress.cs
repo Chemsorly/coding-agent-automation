@@ -50,10 +50,12 @@ public static class ConnectionAddress
         return address.IsDefaultPort ? host : $"{host}:{address.Port}";
     }
 
-    private static string OrDefault(string providerType, string? address) =>
-        address?.Trim().TrimEnd('/') is { Length: > 0 } text
-            ? text
-            : IsGitHub(providerType) ? ProviderSettingKeys.DefaultApiUrl : ProviderSettingKeys.DefaultGitLabApiUrl;
+    private static string OrDefault(string providerType, string? address)
+    {
+        if (address?.Trim().TrimEnd('/') is { Length: > 0 } text)
+            return text;
+        return IsGitHub(providerType) ? ProviderSettingKeys.DefaultApiUrl : ProviderSettingKeys.DefaultGitLabApiUrl;
+    }
 
     private static Uri? Parse(string text) =>
         Uri.TryCreate(text, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)

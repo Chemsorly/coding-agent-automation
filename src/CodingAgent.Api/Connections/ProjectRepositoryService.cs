@@ -23,7 +23,7 @@ internal sealed class ProjectRepositoryService(
     internal const string NotFoundText = "The project or a connection you chose does not exist. Reload the page.";
 
     /// <summary>The stored template, or why nothing was stored.</summary>
-    private sealed record Outcome(PipelineJobTemplate? Template, IResult? Refused);
+    private sealed record Outcome(PipelineJobTemplate? Stored, IResult? Refused);
 
     public async Task<IResult> AddAsync(string projectId, UiAddRepositoryRequest request, IUserAccess access, CancellationToken ct)
     {
@@ -45,7 +45,7 @@ internal sealed class ProjectRepositoryService(
         var template = Template(request, parts, labels) with { BrainProviderId = state.StoredId(request.BrainId) };
         var outcome = await connectionLock.RunAsync(
             () => SaveAsync(template, project.Id, parts, access, ct), () => new Outcome(null, ConnectionLockExtensions.Busy()), ct);
-        if (outcome.Template is null)
+        if (outcome.Stored is null)
             return outcome.Refused!;
         var tracker = parts.Single(p => p.Part == UiRepositoryPart.IssueTracker).Connection;
         return TypedResults.Ok(new UiAddedRepository(template.Id, request.CreateLabels ? await CreateLabelsAsync(tracker, ct) : null));
@@ -72,8 +72,8 @@ internal sealed class ProjectRepositoryService(
             return new Outcome(null, refused);
 
         await connections.AddAsync(added.Select(p => p.Connection).ToList(), template, project.Id, ct);
-        foreach (var part in added)
-            log.Change(part.Connection, ConnectionLog.Added, UiNotificationEndpoints.CurrentUser(access), part.Connection.OwnerProjectId);
+        foreach (var connection in added.Select(p => p.Connection))
+            log.Change(connection, ConnectionLog.Added, UiNotificationEndpoints.CurrentUser(access), connection.OwnerProjectId);
         return new Outcome(template, null);
     }
 

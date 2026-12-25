@@ -122,7 +122,7 @@
     private bool _isStored;
     private string? _shownInitialTab;
 
-    private IReadOnlyList<ProviderConfig> OwnedConnections => _connections?.Connections.Select(c => c.Connection).ToList() ?? [];
+    private IReadOnlyList<ProviderConfig> OwnedConnections() => _connections?.Connections.Select(c => c.Connection).ToList() ?? [];
 
     // Overview fields
     private string _name = "";
@@ -275,11 +275,11 @@
         _loaded = true;
 
         // A link can name a tab this project does not have.
-        if (!AvailableTabs.Contains(_activeTab))
+        if (!AvailableTabs().Contains(_activeTab))
             _activeTab = TabOverview;
     }
 
-    private IReadOnlyList<string> AvailableTabs =>
+    private IReadOnlyList<string> AvailableTabs() =>
     [
         TabOverview, TabSecrets, TabSettings, TabMcp,
         .. _isStored ? [TabPipelines] : Array.Empty<string>(),
@@ -372,12 +372,12 @@
 
     // A project admin gets only what the project owns, and of any other tracker its name.
     private bool StoredEpicTrackerIsGlobal =>
-        !string.IsNullOrEmpty(_project.EpicIssueProviderId) && OwnedConnections.All(c => c.Id != _project.EpicIssueProviderId);
+        !string.IsNullOrEmpty(_project.EpicIssueProviderId) && OwnedConnections().All(c => c.Id != _project.EpicIssueProviderId);
 
     /// <summary>The trackers the project owns, for the global admin also the global ones, and the stored one whatever it is.</summary>
     private List<ConnectionOption> EpicTrackerOptions()
     {
-        var known = Access.IsAdmin ? _issueProviders : OwnedConnections.Where(c => c.Kind == ProviderKind.Issue);
+        var known = Access.IsAdmin ? _issueProviders : OwnedConnections().Where(c => c.Kind == ProviderKind.Issue);
         var options = known.Where(c => c.OwnerProjectId is null || ConnectionUseRules.IsOwnedBy(c, ProjectId)).Select(ConnectionOption.Of).ToList();
         if (_project.EpicIssueProviderId is { Length: > 0 } stored && options.TrueForAll(o => o.Id != stored))
         {

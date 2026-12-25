@@ -6,14 +6,15 @@
    outside it when the project is saved. *@
 <h3>Overrides</h3>
 <p class="form-hint">Settings this project does not take from the global defaults.</p>
-@if (Overridden.Count == 0)
+@{ var overridden = Overridden(); }
+@if (overridden.Count == 0)
 {
     <div class="monitoring-empty" data-testid="no-overrides">No overrides. This project uses the global defaults.</div>
 }
 else
 {
     <div class="override-list" data-testid="overrides">
-        @foreach (var item in Overridden)
+        @foreach (var item in overridden)
         {
             <div class="form-group override-group" data-setting="@item.Setting" @key="item.Setting">
                 <div class="override-header">
@@ -74,7 +75,7 @@ else
     private bool _picks;
     private string _search = "";
 
-    private List<ProjectOverride> Overridden => ProjectOverrides.All.Where(o => o.Get(Project) is not null).ToList();
+    private List<ProjectOverride> Overridden() => ProjectOverrides.All.Where(o => o.Get(Project) is not null).ToList();
 
     private IEnumerable<ProjectOverride> Offered => ProjectOverrides.All.Where(o => o.Get(Project) is null && CanChange(o)
         && $"{o.Group} {o.Label}".Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase));

@@ -72,9 +72,7 @@ internal sealed record ProjectConnectionRules(ConnectionState State, PipelinePro
         {
             var refusal = TemplateBindingRules.Validate(
                     template, Project.Id, after.Templates, after.Projects, [.. after.Connections.Values], MayName(after, Access))
-                ?? (Access.IsGlobalAdmin || !IsSame(template.IssueProviderId, changed.Id)
-                    ? null
-                    : EpicTrackerRules.RepositoryTrackerRefusal(changed.Id, Project.Id, after.Projects, after.Connections));
+                ?? EpicsRefusal(template);
             if (refusal is not null)
                 return refusal;
         }
@@ -82,6 +80,10 @@ internal sealed record ProjectConnectionRules(ConnectionState State, PipelinePro
             ? EpicTrackerRules.EpicTrackerRefusal(
                 changed.Id, Project.Id, after.Projects, after.Connections, Access.IsGlobalAdmin ? null : after.Templates)
             : null;
+
+        string? EpicsRefusal(PipelineJobTemplate template) => Access.IsGlobalAdmin || !IsSame(template.IssueProviderId, changed.Id)
+            ? null
+            : EpicTrackerRules.RepositoryTrackerRefusal(changed.Id, Project.Id, after.Projects, after.Connections);
     }
 
     private bool IsOwn(PipelineJobTemplate template) => Project.TemplateIds.Contains(template.Id, StringComparer.OrdinalIgnoreCase);
