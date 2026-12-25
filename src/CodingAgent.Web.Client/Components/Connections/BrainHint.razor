@@ -1,0 +1,11 @@
+@if (ProjectsInUse && OwnBrainLink is not null)
+{
+    <p class="form-hint" data-testid="own-brain-hint">Your own brain: add it on the <a href="@OwnBrainLink">Pipelines tab of the project</a> first.</p>
+}
+
+@code {
+    [Parameter] public bool ProjectsInUse { get; set; }
+
+    /// <summary>The project's Pipelines tab, while the project has no brain of its own; else null.</summary>
+    [Parameter] public string? OwnBrainLink { get; set; }
+}

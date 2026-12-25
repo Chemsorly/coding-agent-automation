@@ -122,6 +122,8 @@ Queue a work item as `Pending`. The Scheduler calls this; the request names the 
 |--------|-------------|
 | 201 | Queued — returns the work item's GUID. The work item is never refused for its route: the route is resolved when it is dispatched (spec 056), and a route that cannot run makes it wait |
 | 409 | A live work item already exists for the issue |
+| 422 | The project may not use the repository or one of the connections the request names: the repository was moved to another project, or a connection belongs to another project. The body is the text "The repository or one of its connections is no longer in this project." Nothing is queued and no label changes; the loop skips the issue |
+| 503 | A change of connections was being saved for more than 10 seconds. Nothing is queued; the loop tries again in its next cycle |
 
 ### POST /api/work-items/{id}/dispatch
 
@@ -419,7 +421,7 @@ curl -H "Authorization: Bearer $OPERATOR_API_KEY" \
 }
 ```
 
-The `pipelineConfig`, `configuration`, `settings`, `agentRouting`, `agentCapacity`, `usageThresholds` and `notificationTemplates` fields contain serialized JSON strings (double-encoded). This preserves the exact format used internally. The `kind` of a provider config is exported as a number (`0` issue, `1` repository, `3` pipeline); the import also accepts the name.
+The `pipelineConfig`, `configuration`, `settings`, `agentRouting`, `agentCapacity`, `usageThresholds` and `notificationTemplates` fields contain serialized JSON strings (double-encoded). This preserves the exact format used internally. The `kind` of a provider config is exported as a number (`0` issue, `1` repository, `3` pipeline); the import also accepts the name. Its `projectId` is the project that owns the connection, or `null` for a global one; the import restores it. A bundle without it (from an older release) imports every connection as global.
 
 `agentCapacity` holds the UI agent limits (Settings → Agents → Capacity; see [Configuration — Agent Capacity](configuration.md#agent-capacity)). Invalid limits are rejected before anything is cleared, with `Invalid agent capacity:` and the reasons. A limit for a job template this cluster does not define is kept and ignored. A bundle without `agentCapacity` (from an older release) imports with no UI limits.
 
@@ -709,14 +711,14 @@ Every path needs an operator role. A chat runs with the MCP servers, secrets and
 
 ### Consolidation (global)
 
-The Consolidation page's API. Several templates and projects can share one brain, so reading needs a global role and starting a brain consolidation the global `operator` role. A refactoring scan covers one template, so `operator` on the template's project is enough to start it. The page lists consolidation runs with `GET /api/ui/runs?runType=Consolidation` and cancels a queued one with `POST /api/ui/work-items/{id}/cancel`.
+The Consolidation page's API. Several templates and projects can share one brain, so reading needs a global role and starting a brain consolidation the global `operator` role. A brain that a project owns is reviewed for that project alone, so `admin` on the project is enough to start its review. A refactoring scan covers one template, so `operator` on the template's project is enough to start it. The page lists consolidation runs with `GET /api/ui/runs?runType=Consolidation` and cancels a queued one with `POST /api/ui/work-items/{id}/cancel`.
 
 | Path | Returns |
 |---|---|
 | `GET /api/ui/consolidation` | `{ templates, brainProviderByTemplate }`. `templates` lists the enabled templates of enabled projects, by project name, as `{ id, name, supportsBrainConsolidation, supportsRefactoringDetection, brainReadOnly }`. `brainProviderByTemplate` maps every template that has a brain to its brain provider. |
 | `GET /api/ui/consolidation/templates/{templateId}/refactoring-scan` | `{ maxProposals, maxProposalsIsProjectOverride, hotspotLookbackDays, reviewEnabled, reviewEnabledIsProjectOverride }`: the values a refactoring scan of the template runs with, which are the global settings with the template's project overrides. |
 | `GET /api/ui/consolidation/auto-counters` | `{ brainCounters, refactoringCounters }`, each keyed by template ID as `{ count, threshold, blocked }`. Only the run types whose automatic threshold is above zero are counted; `blocked` says why the next automatic run is suppressed. |
-| `POST /api/ui/consolidation/runs` | Queues a run from `{ type, templateId, autoDispatch, refactoringFocus }`. `type` is `BrainConsolidation` or `RefactoringDetection`. `autoDispatch` labels a refactoring scan's issues `agent:next`. `refactoringFocus` (`All`, `Structure`, `Correctness`, `Design` or `Tests`, default `All`) picks which detection agents a refactoring scan runs (`All` runs all four). Returns `200` with the message to show, as a JSON string. A run of the same scope that is already queued or running, a configuration error or an unknown template is refused with `409` and the reason. A refactoring scan of a template needs operator on the template's project (`404` when the user cannot read that project, `403` when they can read but not operate it); a brain consolidation needs a global operator (`403`). |
+| `POST /api/ui/consolidation/runs` | Queues a run from `{ type, templateId, autoDispatch, refactoringFocus }`. `type` is `BrainConsolidation` or `RefactoringDetection`. `autoDispatch` labels a refactoring scan's issues `agent:next`. `refactoringFocus` (`All`, `Structure`, `Correctness`, `Design` or `Tests`, default `All`) picks which detection agents a refactoring scan runs (`All` runs all four). Returns `200` with the message to show, as a JSON string. A run of the same scope that is already queued or running, a configuration error or an unknown template is refused with `409` and the reason. A refactoring scan of a template needs operator on the template's project (`404` when the user cannot read that project, `403` when they can read but not operate it); a brain consolidation needs a global operator, or `admin` on the template's project when that project owns the brain (`403` otherwise). |
 
 ### Pipeline loop
 
@@ -757,7 +759,7 @@ A read-only [MCP](https://modelcontextprotocol.io) server over Streamable HTTP, 
 
 ### Settings (admin)
 
-`/api/ui/settings/**` is the Settings page's API and requires the global `admin` role, except for six routes the project page and the repository page's Behaviour card use: `GET /pipeline`, `GET /projects/{id}`, `PUT /projects`, `PUT /projects/{projectId}/templates`, `GET /projects/{projectId}/notifications/status` and `POST /projects/{projectId}/notifications/test`. These need `admin` on the project. For a project admin, `PUT /projects` keeps the stored enabled flag, epic tracker and brain switches, and `PUT /projects/{projectId}/templates` takes only the Behaviour fields of a template already in that project; a new project or template, or another project's, is `404` (see [Projects](projects.md#project-page)). The settings API covers the pipeline configuration, agent profiles, routing and capacity, quality gate configs, reviewer configs, projects, provider configs, templates (`PUT /projects/{projectId}/templates`, `DELETE /projects/{projectId}/templates/{templateId}`, `POST /templates/move`), config import and export, and the first-run banner (`GET /first-run`, `POST /first-run/dismiss`). These writes are not on the service surface: `/api/config/**` keeps only the configuration reads and export and import. Import validation is the same on both. Agent profiles are read only here: `/api/config/**` has no profile read, and its `GET /provider-configs?kind=Agent` is refused with `400`.
+`/api/ui/settings/**` is the Settings page's API and requires the global `admin` role, except for the routes the project page and the repository page use. These need `admin` on the project: `GET /pipeline`, `GET /projects/{id}`, `PUT /projects`, `PUT /projects/{projectId}/templates`, `GET /projects/{projectId}/notifications/status`, `POST /projects/{projectId}/notifications/test`, and the [connections and repositories of a project](#connections-and-repositories-of-a-project). For a project admin, `PUT /projects` keeps the stored enabled flag, epic tracker and brain switches, and `PUT /projects/{projectId}/templates` takes only the Behaviour fields of a template already in that project, with the triage switch only when the project owns the repository and the tracker connection; a new project or template, or another project's, is `404` (see [Projects](projects.md#project-page)). The settings API covers the pipeline configuration, agent profiles, routing and capacity, quality gate configs, reviewer configs, projects, provider configs, templates (`PUT /projects/{projectId}/templates`, `DELETE /projects/{projectId}/templates/{templateId}`, `POST /templates/move`), config import and export, and the first-run banner (`GET /first-run`, `POST /first-run/dismiss`). These writes are not on the service surface: `/api/config/**` keeps only the configuration reads and export and import. Import validation is the same on both. Agent profiles are read only here: `/api/config/**` has no profile read, and its `GET /provider-configs?kind=Agent` is refused with `400`.
 
 Agent profiles, routing and capacity:
 
@@ -785,7 +787,7 @@ Project notifications (spec 059):
 |---|---|
 | `GET /projects/{projectId}/notifications/status` | The last delivery of each stored destination that has a record, in the destinations' order, as `[ { destinationId, destinationName, attemptedAt, outcome, statusCode, error, lastDeliveredAt } ]`; never the URL. Admin on the project. A missing project or a non-Guid id is `404`. |
 | `POST /projects/{projectId}/notifications/test` | Body: a destination `{ id?, name, type, url, host?, events?, enabled? }`. A masked `****` URL resolves only from this project's stored destination with the same id; an unknown masked URL is `400` with `Destination '<name>': the URL must be entered again.`. Sends the fixed test message with one attempt and returns `{ success, statusCode, message }` (`200` even when delivery fails). A refusal is `400` naming the destination, never the URL; admin on the project; a missing project or non-Guid id is `404`. |
-| `PUT /projects` | Saves the project including its notifications: destinations are checked on every save (at most 10, unique names, type `discord` or `teams`, the URL rules, at least one event), the server sets `id` and `host`, and refusals are `400` naming the destination, never the URL. A secret name that is not letters, digits and underscores starting with a letter or underscore is refused with `400` naming it, as on a template save. |
+| `PUT /projects` | Saves the project including its notifications. A project without a name is refused with `400`. destinations are checked on every save (at most 10, unique names, type `discord` or `teams`, the URL rules, at least one event), the server sets `id` and `host`, and refusals are `400` naming the destination, never the URL. A secret name that is not letters, digits and underscores starting with a letter or underscore is refused with `400` naming it, as on a template save. |
 
 A template save checks its `agentRoutes` the same way. A save without `agentRoutes` keeps the stored rows; an empty object removes them. A project admin's template save keeps the stored rows whatever it sends.
 
@@ -809,9 +811,10 @@ The provider operations of the Settings page run in the API:
 | Path | Does |
 |---|---|
 | `GET /provider-configs?kind=` | The provider configs of a kind, masked. |
-| `PUT /provider-configs` | Saves the config. A config of kind `Agent` is refused with `400`: the tool settings are on the agent profile. With `?copyFrom={id}&copyFromKind={kind}`, a new config takes its `****` credentials from that stored provider. Settings creates a repository's related issue, repository and pipeline providers this way. |
-| `DELETE /provider-configs/{id}?kind=` | Deletes the config. |
-| `POST /provider-configs/check` | Checks the GitHub App or GitLab credentials in the posted form, and the repository or project when one is named. Returns `{ success, message }`. |
+| `PUT /provider-configs` | Saves the config. A config of kind `Agent` is refused with `400`: the tool settings are on the agent profile. A save never changes the owner of a stored config; a repository in use does not become a brain, nor the reverse (`400`). With `?copyFrom={id}&copyFromKind={kind}`, a new config takes its `****` credentials and its owner from that stored provider. Settings creates a repository's related issue, repository and pipeline providers this way. |
+| `DELETE /provider-configs/{id}?kind=` | Deletes the config. A config that a template (repository, issue tracker, brain or CI), a project (epic tracker), or a queued or running job uses is refused with `400`, naming each use. |
+| `PUT /provider-configs/owner` | Changes the owner of connections: `{ connectionIds, projectId }`, where `projectId` `null` makes them global. All or none. Refused with `400` and the connections named when another project uses one of them (`Only one project can own a connection.`), or when a queued or running job does that the new owner does not cover. |
+| `POST /provider-configs/check` | Checks the GitHub App or GitLab credentials in the posted form, and the repository or project when one is named. Returns `{ success, message }`. A right the runs need and the credentials lack is named in `message`, but does not fail the check. |
 | `POST /provider-configs/actions-access` | Whether the GitHub App can read the repository's workflow runs, as `{ success, message }`. |
 | `POST /provider-configs/repositories` | The repositories the GitHub App installation can access, as `[{ fullName, owner, name }]`. Returns `400` with the reason when the credentials fail. |
 | `POST /provider-configs/initialize` | Checks access and creates the agent labels, as `{ success, message }`. `success` is `false` when some labels could not be created. Returns `400` with the reason when access fails. |
@@ -819,6 +822,36 @@ The provider operations of the Settings page run in the API:
 | `POST /models/{credential}/update` | Full path `POST /api/ui/settings/models/{credential}/update`: runs a model-fetch Job for the credential's list (`kiro`, `claude-subscription`, `claude-api-key`, `opencode`; `opencode:<backend>` updates the OpenCode list) and stores it. `200` with the stored list (as in `modelLists`), `400` `Unknown agent credential '{credential}'.` for an invalid credential, `409` while another update of the same list runs, `502` with the reason as a JSON string when the update fails (the previous list is kept). The Claude API key's list comes from Anthropic's `GET /v1/models`. The call can take up to about five minutes. |
 
 Every operation takes the form as posted. Its `****` values are filled in from the stored config with the same ID and kind, under the URL rule above.
+
+Changes that touch connections, their owners, or the templates and projects that name them run one at a time, across all API replicas. A change that waits longer than 10 seconds is refused with `409` and `Another change is being saved. Try again.` Creating a job takes the same lock, so a job never starts on connections that move to another project at that moment.
+
+A save checks each connection that changes: a template's repository, issue tracker, brain and CI, and a project's epic tracker, must exist, be of the right kind, and be global or owned by the same project. Otherwise it is refused with `400`, naming the field. `POST /templates/move` moves the project connections of the template with it, and is refused with `400` when something else in the old project, or a queued or running job, still uses them. `DELETE /projects/{id}` gives the project's templates and connections to the Default project.
+
+#### Connections and repositories of a project
+
+Under `/api/ui/settings/projects/{projectId}`, for `admin` on the project. The owner of a new connection is always the project of the route, whatever the body says. A connection of another project and a global one do not exist here: their ID is answered with `404`. Credentials are always masked.
+
+| Path | Does |
+|---|---|
+| `GET /connections` | `{ connections, globalBrains, epicTrackerName, allowedServers, stackLabels, brainReviewAfterRuns }`: the connections the project owns, each with its `uses` (and, for a brain, the template its review starts from or why it cannot start); ID and name of each global brain; the name of the epic tracker; the addresses a project admin may enter; the labels that quality gates and reviewers match. |
+| `POST /connections` | Checks and adds a connection. The server creates its ID. Returns `{ id, message }`. |
+| `PUT /connections/{connectionId}` | Checks and changes a connection. Its kind stays, and its role (repository or brain) while it is in use. For a project admin, `****` keeps the stored credential only when nothing but the name, and for a repository the base branch, changes; otherwise `400` with `Enter the credentials again. A stored credential only works for the repository it was entered for.` |
+| `DELETE /connections/{connectionId}` | Deletes a connection that no template, epic tracker, and queued or running job uses. |
+| `POST /connections/check` | `{ connectionId?, draft }`: checks a form without saving. Returns `{ success, message }`. |
+| `POST /connections/repositories` | The repositories a GitHub App installation can access, for entered credentials only. |
+| `POST /connections/{connectionId}/agent-labels` | Creates the agent labels on an owned issue tracker. Returns `true` or `false`. |
+| `POST /repositories` | Adds a repository with its connections, all or nothing. `repository`, `issueTracker` and `ci` (null for none) each hold exactly one of `existingId`, `sameAsRepository` and `draft`; the rest is `name`, `brainId`, `brainReadOnly`, `stackLabels`, the workflow switches, `createLabels` and, for a global admin, `managedByProject`. Returns `{ templateId, note }`; `note` says when the labels could not be created. A refusal is `400` with `{ part, message }`, where `part` is `Repository`, `IssueTracker`, `Ci` or null. |
+| `PUT /repositories/{templateId}/binding` | `{ brainId, brainReadOnly, ciId, stackLabels, enabled }`. `enabled` counts only when the project owns the repository and the tracker connection; otherwise the stored value stays. A body without one of the fields is refused with `400`. |
+| `DELETE /repositories/{templateId}` | Removes a repository whose repository connection the project owns (`400` otherwise); its connections stay. The global admin removes any repository with `DELETE /projects/{projectId}/templates/{templateId}`. |
+| `PUT /epic-tracker` | `{ connectionId }`: a tracker the project owns, or null for none; the field is required. |
+
+Saving and checking refuse with `400` and the reason:
+
+- the server is not an [allowed server](configuration.md#allowed-servers), or the address is not a plain `https` address. A global admin is not limited to the listed servers;
+- the credentials do not work, or lack a right the runs need (see [Required Permissions](deployment.md#required-permissions)). For a global admin a missing right is only noted;
+- a setting the provider type does not have, or one that is missing, too long (names 128, addresses 2,048 characters) or holds control characters;
+- the project already has a connection of that kind to the same target;
+- the repository or tracker is already connected in another project, or is another project's epic tracker.
 
 ---
 
@@ -930,13 +963,13 @@ Kubernetes readiness probe. Returns 200 if ready to accept traffic, 503 during g
 | GET, POST | `/api/ui/chat/options`, `/api/ui/chat` | User token, operator of the chosen project (global operator without one) | Launchable chat profiles; launch a chat pod |
 | POST | `/api/ui/chat/{agentId}/prompt`, `/keepalive`, `/terminate` | User token, the chat's owner or an admin | Prompt, keep alive or end a chat |
 | GET | `/api/ui/consolidation`, `/api/ui/consolidation/auto-counters`, `/api/ui/consolidation/templates/{templateId}/refactoring-scan` | User token, global read | The Consolidation page's cards, automatic-start counters and refactoring scan settings |
-| POST | `/api/ui/consolidation/runs` | User token; global operator, or operator on the template's project for a refactoring scan | Queue a brain consolidation or refactoring scan run |
+| POST | `/api/ui/consolidation/runs` | User token; global operator, operator on the template's project for a refactoring scan, or admin on the project that owns the brain for its review | Queue a brain consolidation or refactoring scan run |
 | GET | `/api/ui/loop/status` | User token | Pipeline loop status (template entries filtered for scoped users) |
 | POST | `/api/ui/loop/start`, `/stop`, `/resume` | User token, global operator | Ask the Scheduler leader to start, stop or resume the loop |
 | PUT | `/api/scheduler/loop-status` | OperatorApiKey | The Scheduler leader pushes the loop status |
 | POST | `/api/scheduler/maintenance/retention-sweep` | OperatorApiKey | Run the database retention sweep (Scheduler hourly trigger, leader-gated) |
 | GET | `/api/status/summary` | Status key (X-Status-Key) | Aggregate queued, in-flight and 24-hour succeeded/failed work item counts (external dashboards; only exists when a status key is configured) |
 | POST | `/mcp` | User token marked `use=mcp` | The read-only MCP server: runs, queue and status |
-| GET/PUT/POST/DELETE | `/api/ui/settings/**` | User token, admin (six routes: admin on the project) | Settings, including notifications (secrets masked; export unredacted) |
+| GET/PUT/POST/DELETE | `/api/ui/settings/**` | User token, admin (the project page's and the repository page's routes: admin on the project) | Settings, including notifications (secrets masked; export unredacted) |
 | GET | `/healthz` | Anonymous | Liveness probe |
 | GET | `/readyz` | Anonymous | Readiness probe |

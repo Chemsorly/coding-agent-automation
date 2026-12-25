@@ -1,5 +1,6 @@
 using CodingAgent.Api.Client;
 using CodingAgent.Orchestration;
+using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
@@ -129,11 +130,13 @@ public sealed class AutoConsolidationService : BackgroundService
         if (config.AutoBrainConsolidationAfterRuns > 0)
         {
             var brainThreshold = config.AutoBrainConsolidationAfterRuns;
+            var repositories = await configClient.GetProviderConfigsAsync(ProviderKind.Repository, ct);
 
             // Group by BrainProviderId: all templates sharing a brain share one consolidation scope.
             var brainGroups = orderedTemplatesWithProject
                 .Where(pair => ConsolidationTemplateFilter.SupportsBrainConsolidation(pair.Template)
-                    && !ConsolidationTemplateFilter.IsBrainReadOnly(pair.Template, pair.Project, config))
+                    && !ConsolidationTemplateFilter.IsBrainReviewLocked(
+                        pair.Template, pair.Project, config, repositories.TryGetProviderConfig(pair.Template.BrainProviderId!)))
                 .GroupBy(pair => pair.Template.BrainProviderId!)
                 .ToList();
 

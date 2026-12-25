@@ -658,6 +658,10 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
         ArgumentNullException.ThrowIfNull(request);
 
         var result = await _workDistributor.DistributeAsync(request, ct);
+        // Spec 062 DD3: a refusal changes no label. The tracker the job names may be another project's now, whose loop would
+        // start a run on a queue label.
+        if (result.Refused)
+            return new DispatchOutcome(false, false, result.ErrorMessage) { Refused = true };
         if (!result.Success)
         {
             await RevertFailedDistributionAsync(request, ct);

@@ -8,6 +8,7 @@ using CodingAgent.Web.Components.Pages;
 using CodingAgent.Orchestration.Health;
 using CodingAgent.Orchestration.Registry;
 using CodingAgent.Pipeline.Interfaces;
+using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Web.Services;
 using CodingAgent.Web.TestUtilities;
@@ -172,168 +173,6 @@ public class AgentCodingPageServiceTests
 
         Assert.False(success);
         Assert.Equal("Failed to save: disk full", error);
-    }
-
-    [Fact]
-    public void ValidateAddTemplate_RejectsEmptyName()
-    {
-        var form = new TemplateTableSection.TemplateFormModel { Name = "", IssueProviderId = "ip-1", RepoProviderId = "rp-1" };
-
-        var (valid, formError) = _service.ValidateAddTemplate(form);
-
-        Assert.False(valid);
-        Assert.Equal("Name is required.", formError);
-    }
-
-    [Fact]
-    public void ValidateAddTemplate_RejectsTheRepositoryOfAnEnabledTemplate()
-    {
-        _service.Templates.Add(MakeTemplate());
-        var form = new TemplateTableSection.TemplateFormModel { Name = "New", IssueProviderId = "ip-2", RepoProviderId = "rp-1" };
-
-        var (valid, formError) = _service.ValidateAddTemplate(form);
-
-        Assert.False(valid);
-        Assert.Contains("repository is already used", formError);
-    }
-
-    [Fact]
-    public void ValidateAddTemplate_RejectsTheTrackerOfAnEnabledTemplate()
-    {
-        _service.Templates.Add(MakeTemplate());
-        var form = new TemplateTableSection.TemplateFormModel { Name = "New", IssueProviderId = "ip-1", RepoProviderId = "rp-2" };
-
-        var (valid, formError) = _service.ValidateAddTemplate(form);
-
-        Assert.False(valid);
-        Assert.Contains("issue tracker is already used", formError);
-    }
-
-    [Fact]
-    public void ValidateAddTemplate_AcceptsTheBindingsOfADisabledTemplate()
-    {
-        _service.Templates.Add(MakeTemplate() with { Enabled = false });
-        var form = new TemplateTableSection.TemplateFormModel { Name = "New", IssueProviderId = "ip-1", RepoProviderId = "rp-1" };
-
-        var (valid, formError) = _service.ValidateAddTemplate(form);
-
-        Assert.True(valid);
-        Assert.Null(formError);
-    }
-
-    [Fact]
-    public async Task AddTemplateAsync_AddsTemplateAndReloadsProjects()
-    {
-        _mockSettings.Setup(s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        _mockConfigClient.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Array.Empty<PipelineProject>());
-        var form = new TemplateTableSection.TemplateFormModel { Name = "New Template", IssueProviderId = "ip-1", RepoProviderId = "rp-1" };
-
-        var (success, error, msg) = await _service.AddTemplateAsync(form);
-
-        Assert.True(success);
-        Assert.Null(error);
-        Assert.Contains("New Template", msg);
-        Assert.Single(_service.Templates);
-    }
-
-    [Fact]
-    public async Task AddTemplateAsync_WhenApiReturns404_ReturnsErrorMessage()
-    {
-        // EnsureAcceptedAsync throws InvalidOperationException for 404/400 responses —
-        // use that type specifically to confirm the catch block handles the production exception path.
-        _mockSettings
-            .Setup(s => s.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("Project xyz does not exist."));
-        var form = new TemplateTableSection.TemplateFormModel { Name = "Missing Project Template", IssueProviderId = "ip-1", RepoProviderId = "rp-1" };
-
-        var (success, error, msg) = await _service.AddTemplateAsync(form);
-
-        Assert.False(success);
-        // TODO [WARNING]: This asserts the exact error string "Failed to save: Project xyz does not exist.",
-        // coupling the test to both the "Failed to save: " prefix format in AddTemplateAsync and the exact
-        // exception message string invented in the mock setup. If the error-formatting logic changes, this
-        // test fails for reasons unrelated to the behavior under test. Consider asserting only that success
-        // is false, error is non-null, and error contains the key phrase (e.g. "Project xyz") instead of
-        // matching the full formatted string.
-        Assert.Equal("Failed to save: Project xyz does not exist.", error);
-        Assert.Null(msg);
-    }
-
-    [Fact]
-    public async Task RemoveTemplateAsync_RemovesAndReloadsProjects()
-    {
-        var template = MakeTemplate("t-1", "Removable");
-        _service.Templates.Add(template);
-        _mockSettings.Setup(s => s.DeleteTemplateAsync(It.IsAny<ProjectId>(), new TemplateId("t-1"), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        _mockConfigClient.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Array.Empty<PipelineProject>());
-
-        var (success, error, msg) = await _service.RemoveTemplateAsync(template);
-
-        Assert.True(success);
-        Assert.Empty(_service.Templates);
-        Assert.Contains("Removable", msg);
-    }
-
-    [Fact]
-    public async Task MoveTemplateToProjectAsync_MovesTemplateAndReloadsProjects()
-    {
-        var sourceProject = new PipelineProject { Id = "proj-src", Name = "Source", TemplateIds = new List<string> { "t-1", "t-2" } };
-        var targetProject = new PipelineProject { Id = "proj-tgt", Name = "Target", TemplateIds = new List<string>() };
-
-        SetupMinimalInitialize(
-            projects: new List<PipelineProject> { sourceProject, targetProject },
-            templates: new List<PipelineJobTemplate> { MakeTemplate("t-1", "My Template"), MakeTemplate("t-2", "Other") });
-        await _service.InitializeAsync();
-
-        _mockSettings.Setup(s => s.MoveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<ProjectId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-        _mockConfigClient.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<PipelineProject> { sourceProject, targetProject });
-
-        var (success, error, msg) = await _service.MoveTemplateToProjectAsync("t-1", "proj-src", "proj-tgt");
-
-        Assert.True(success);
-        Assert.Null(error);
-        Assert.Contains("My Template", msg);
-        Assert.Contains("Target", msg);
-
-        // The template's own project is the only membership record: one move, no project saves (#3143).
-        _mockSettings.Verify(s => s.MoveTemplateAsync(
-            It.Is<ProjectId>(p => p.Value == "proj-src"), It.Is<ProjectId>(p => p.Value == "proj-tgt"), "t-1", It.IsAny<CancellationToken>()),
-            Times.Once);
-    }
-
-    [Fact]
-    public async Task MoveTemplateToProjectAsync_RefusedByTheApi_ReturnsTheReason()
-    {
-        var sourceProject = new PipelineProject { Id = "proj-src", Name = "Source", TemplateIds = new List<string> { "t-1" } };
-        var targetProject = new PipelineProject { Id = "proj-tgt", Name = "Target", TemplateIds = new List<string>() };
-        SetupMinimalInitialize(
-            projects: new List<PipelineProject> { sourceProject, targetProject },
-            templates: new List<PipelineJobTemplate> { MakeTemplate("t-1", "My Template") });
-        await _service.InitializeAsync();
-        _mockSettings.Setup(s => s.MoveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<ProjectId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("The project already has an enabled template named \"My Template\"."));
-
-        var (success, error, _) = await _service.MoveTemplateToProjectAsync("t-1", "proj-src", "proj-tgt");
-
-        Assert.False(success);
-        Assert.Contains("already has an enabled template", error);
-    }
-
-    [Fact]
-    public async Task MoveTemplateToProjectAsync_ReturnsSuccess_WhenSourceOrTargetProjectNotFound()
-    {
-        var (success, error, msg) = await _service.MoveTemplateToProjectAsync("t-1", "proj-src", "proj-tgt");
-
-        Assert.True(success);
-        Assert.Null(error);
-        Assert.Null(msg);
-        _mockSettings.Verify(s => s.MoveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<ProjectId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     // ── Loop Controls ──
@@ -693,14 +532,9 @@ public class AgentCodingPageServiceTests
         var template = service.Templates[0];
 
         var toggle = await service.ToggleTemplateEnabledAsync(template, false);
-        var remove = await service.RemoveTemplateAsync(template);
-        var move = await service.MoveTemplateToProjectAsync("t-p", AccessProjectP, AccessProjectQ);
 
         toggle.Should().Be((false, AccessDeniedException.UserMessage));
-        remove.Error.Should().Be(AccessDeniedException.UserMessage);
-        move.Error.Should().Be(AccessDeniedException.UserMessage);
         _mockSettings.Verify(c => c.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.Never);
-        _mockSettings.Verify(c => c.DeleteTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Theory]

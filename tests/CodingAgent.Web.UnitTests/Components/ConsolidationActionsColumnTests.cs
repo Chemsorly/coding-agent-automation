@@ -108,7 +108,8 @@ public class ConsolidationActionsColumnTests : BunitContext
         string? templateName = "Test Template") => new()
     {
         Id = id,
-        IssueIdentifier = $"{type}:{templateId ?? "global"}",
+        // The key of a brain review names the brain (ConsolidationService.ScopeKey).
+        IssueIdentifier = type == ConsolidationRunType.BrainConsolidation ? $"{type}:brain-1" : $"{type}:{templateId ?? "global"}",
         IssueProviderConfigId = "prov-1",
         TaskType = WorkItemTaskType.Consolidation,
         CreatedAt = DateTimeOffset.UtcNow.AddMinutes(-1),

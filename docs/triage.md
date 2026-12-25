@@ -137,6 +137,11 @@ On the triage page, a user with `operator` on the triage's project can:
   that reads the earlier attempts and your feedback.
 - **Dismiss** with an optional reason. A dismissed triage keeps its history and can still be re-run.
 
+When the triage's repository or tracker has left the project meanwhile (moved to another project, or removed), a
+re-run is refused, because the tracker may be another team's by now: "This tracker is no longer in this project." You
+can still dismiss the triage and create its issues in the project's current repositories; the comment and the label in
+the old tracker are left out.
+
 For a label triage the app also updates the issue: creating issues posts a summary comment and sets `agent:done`;
 dismissing posts a short comment and sets `agent:wont-do`; a re-run posts the feedback as a comment and sets
 `agent:triage`. These comments never name the app user (usernames are often e-mail addresses, and the tracker may be

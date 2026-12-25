@@ -427,6 +427,47 @@ public class CockpitLayoutComponentTests : BunitContext
             "localStorageSet must be called with the project key and selected ID when project changes");
     }
 
+    private IRenderedComponent<CockpitLayout> RenderAt(string page)
+    {
+        _mockUiConfig.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new List<UiProject> { new("shop", "Web shop", true), new("pay", "Payments", true) });
+        Services.GetRequiredService<NavigationManager>().NavigateTo(page);
+        return Render<CockpitLayout>();
+    }
+
+    [Theory]
+    [InlineData("projects/shop?tab=pipelines", "pay", "/projects/pay?tab=pipelines")]
+    [InlineData("projects/shop/pipelines/new", "pay", "/projects/pay/pipelines/new")]
+    [InlineData("projects/shop?tab=pipelines", "", "/projects/shop?tab=pipelines")]
+    [InlineData("runs", "pay", "/runs")]
+    public async Task AnotherProjectAtTheTop_OpensItsPage_OnTheSameTab(string page, string chosen, string expected)
+    {
+        var cut = RenderAt(page);
+        _state.SetProject("shop", "Web shop");
+
+        await cut.InvokeAsync(() => cut.Find("select[aria-label='Project scope']").Change(chosen));
+
+        Services.GetRequiredService<NavigationManager>().Uri.Should().EndWith(expected);
+        _state.SelectedProjectId.Should().Be(chosen);
+    }
+
+    [Fact]
+    public async Task ALinkToAnotherProject_MovesTheSwitcherAlong_ButNotFromAllProjects()
+    {
+        var cut = RenderAt("runs");
+        var nav = Services.GetRequiredService<NavigationManager>();
+
+        await cut.InvokeAsync(() => nav.NavigateTo("projects/pay"));
+        _state.SelectedProjectId.Should().BeEmpty("all projects include this one");
+
+        _state.SetProject("shop", "Web shop");
+        await cut.InvokeAsync(() => nav.NavigateTo("projects/unknown"));
+        _state.SelectedProjectId.Should().Be("shop");
+        await cut.InvokeAsync(() => nav.NavigateTo("projects/pay"));
+
+        cut.WaitForAssertion(() => _state.SelectedProjectName.Should().Be("Payments"));
+    }
+
     /// <summary>
     /// When the user explicitly selects "All projects" (empty string), an empty string
     /// must be written to localStorage to distinguish it from an absent key on next load.

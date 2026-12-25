@@ -34,6 +34,7 @@ public class ProjectDetailSectionLoadTests : BunitContext
         Services.AddSingleton(Mock.Of<CodingAgent.Web.Ui.IUiProviderClient>(c =>
             c.GetProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()) == Task.FromResult<IReadOnlyList<ProviderConfig>>(new List<ProviderConfig>())));
         Services.AddSingleton(ProjectPageClients.UiConfig().Object);
+        Services.AddSingleton(ProjectPageClients.Connections().Object);
         _mockStore.Setup(s => s.SaveProjectAsync(It.IsAny<PipelineProject>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
         _mockStore.Setup(s => s.MoveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<ProjectId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -199,23 +200,22 @@ public class ProjectDetailSectionLoadTests : BunitContext
     }
 
     [Fact]
-    public void AddTemplate_ReloadFails_SaysThatTheTemplateWasAddedAndKeepsThePage()
+    public void ARepositoryMovesAway_ReloadFails_SaysThatItMovedAndKeepsThePage()
     {
         _mockStore.SetupSequence(s => s.GetProjectByIdAsync("p1", It.IsAny<CancellationToken>()))
             .ReturnsAsync(ProjectOne())
-            .ReturnsAsync(ProjectOne() with { TemplateIds = ["t1", "t3"] });
+            .ReturnsAsync(ProjectOne() with { TemplateIds = [] });
         _mockStore.SetupSequence(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new[] { ProjectOne(), ProjectTwo() })
             .ThrowsAsync(new HttpRequestException("boom"));
         var cut = RenderSection();
-        cut.FindAll(".tab-btn").First(b => b.TextContent.Contains("Templates")).Click();
+        cut.FindAll(".tab-btn").First(b => b.TextContent.Contains("Pipelines")).Click();
 
-        cut.Find(".template-add-row select").Change("t3");
-        cut.Find(".template-add-row .btn-save").Click();
+        cut.Find(".template-move-select").Change("p2");
 
         var status = Assert.Single(_statuses);
-        Assert.Equal(("Template added to project. The page could not be reloaded and may show old data: boom", true), status);
-        Assert.Single(cut.FindAll(".template-row"));
+        Assert.Equal(("Moved \"Template One\" to Project Two. The page could not be reloaded and may show old data: boom", true), status);
+        Assert.Single(cut.FindAll(".pipeline-card"));
         Assert.NotEmpty(cut.FindAll(".tab-btn"));
     }
 }

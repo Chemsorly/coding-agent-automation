@@ -1,5 +1,6 @@
 using System.Text.Json;
 using CodingAgent.Api.Dispatch;
+using CodingAgent.Infrastructure.Locking;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
@@ -49,6 +50,7 @@ public sealed class TriageService
     private readonly IOrchestratorRunService _runService;
     private readonly TriageTrackerOperations _tracker;
     private readonly DispatchRouter _router;
+    private readonly ConnectionLock _connectionLock;
     private readonly ILogger _logger;
 
     public TriageService(
@@ -58,6 +60,7 @@ public sealed class TriageService
         IOrchestratorRunService runService,
         TriageTrackerOperations tracker,
         DispatchRouter router,
+        ConnectionLock connectionLock,
         ILogger logger)
     {
         _dbFactory = dbFactory;
@@ -66,6 +69,7 @@ public sealed class TriageService
         _runService = runService;
         _tracker = tracker;
         _router = router;
+        _connectionLock = connectionLock;
         _logger = logger;
     }
 
@@ -141,6 +145,22 @@ public sealed class TriageService
     {
         ArgumentNullException.ThrowIfNull(request);
         var form = Validate(request.Request);
+        var (record, distribution) = await UnderConnectionLockAsync(() => InsertAsync(request, form, ct), ct);
+
+        AddRun(distribution);
+        return await WithWaitTextAsync(await ToDetailAsync(record, ct), distribution, ct);
+    }
+
+    /// <summary>
+    /// Spec 062 DD3: the triage takes its repositories from the project and inserts its job in one go. A repository that is
+    /// moved at the same time is gone before, or stays until the triage has ended.
+    /// </summary>
+    private Task<T> UnderConnectionLockAsync<T>(Func<Task<T>> insert, CancellationToken ct) => _connectionLock.RunAsync(
+        insert, () => throw new TriageRequestException(StatusCodes.Status409Conflict, ConnectionLock.BusyText), ct);
+
+    private async Task<(TriageRecord Record, JobDistributionRequest Distribution)> InsertAsync(
+        CreateTriageRequest request, TriageRequest form, CancellationToken ct)
+    {
         var project = await _config.GetProjectByIdAsync(request.ProjectId, ct)
             ?? throw new TriageRequestException(StatusCodes.Status404NotFound, "Project not found");
         if (!project.Enabled)
@@ -170,10 +190,9 @@ public sealed class TriageService
             await db.SaveChangesAsync(ct);
         }
 
-        AddRun(workItemId, distribution);
         _logger.Information("Started operator triage {TriageId} in project {ProjectId} on template {Template} (run {RunId})",
             record.Id, project.Id, executor.Name, workItemId);
-        return await WithWaitTextAsync(await ToDetailAsync(record, ct), distribution, ct);
+        return (record, distribution);
     }
 
     /// <summary>
@@ -218,6 +237,15 @@ public sealed class TriageService
             return await ToDetailAsync(record, ct);
         }
 
+        var (updated, distribution) = await UnderConnectionLockAsync(() => InsertAttemptAsync(record, feedback, ct), ct);
+        AddRun(distribution);
+        return await WithWaitTextAsync(await ToDetailAsync(updated, ct), distribution, ct);
+    }
+
+    private async Task<(TriageRecord Record, JobDistributionRequest Distribution)> InsertAttemptAsync(
+        TriageRecord record, TriageFeedback feedback, CancellationToken ct)
+    {
+        var id = record.Id;
         var project = await _config.GetProjectByIdAsync(record.ProjectId, ct)
             ?? throw new TriageRequestException(StatusCodes.Status404NotFound, "The triage's project no longer exists");
         var executor = await ResolveExecutorAsync(project, record.Request?.StartInTemplateId, ct, startInIsHint: true);
@@ -254,9 +282,8 @@ public sealed class TriageService
             }
         }
 
-        AddRun(workItemId, distribution);
         _logger.Information("Re-ran triage {TriageId} (run {RunId})", id, workItemId);
-        return await WithWaitTextAsync(await ToDetailAsync(updated, ct), distribution, ct);
+        return (updated, distribution);
     }
 
     // ── Drafts and dismissal ─────────────────────────────────────────────────
@@ -427,9 +454,9 @@ public sealed class TriageService
         }
     }
 
-    private void AddRun(Guid workItemId, JobDistributionRequest distribution)
+    private void AddRun(JobDistributionRequest distribution)
     {
-        var run = PipelineRunFactory.CreateFromWorkItem(workItemId, distribution);
+        var run = PipelineRunFactory.CreateFromWorkItem(Guid.Parse(distribution.RunId!), distribution);
         if (run is not null)
             _runService.AddRun(run);
     }

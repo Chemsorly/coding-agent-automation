@@ -62,7 +62,8 @@ public static class SharedOrchestrationServiceCollectionExtensions
                 new PipelineConfiguration(),
                 sp.GetRequiredService<IProjectStore>(),
                 WorkDistributor: sp.GetRequiredService<IWorkDistributor>(),
-                PipelineConfigStore: sp.GetRequiredService<IPipelineConfigStore>())));
+                PipelineConfigStore: sp.GetRequiredService<IPipelineConfigStore>(),
+                ProviderConfigStore: sp.GetRequiredService<IProviderConfigStore>())));
 
         // ── IDependencyChecker (Spec 051 2.3b) ──────────────────────────────
         // The pages' provider browsing runs here with the stored credentials.

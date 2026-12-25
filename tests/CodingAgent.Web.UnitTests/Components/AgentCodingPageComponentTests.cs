@@ -176,6 +176,73 @@ public class AgentCodingPageComponentTests : BunitContext
             .Returns(_mockRepoProvider.Object);
     }
 
+    // ── The project chosen at the top ────────────────────────────────────────
+
+    private CockpitState SeedTwoProjects()
+    {
+        _mockProjectStore.Setup(s => s.LoadProjectsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<PipelineProject>
+        {
+            new() { Id = "shop", Name = "Web shop", Enabled = true, TemplateIds = ["t-1"] },
+            new() { Id = "pay", Name = "Payments", Enabled = true, TemplateIds = ["t-2"] },
+            new() { Id = "empty", Name = "Mobile apps", Enabled = true, TemplateIds = [] },
+        });
+        _mockProjectStore.Setup(s => s.LoadAllTemplatesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<PipelineJobTemplate>
+        {
+            new() { Id = "t-1", Name = "storefront", IssueProviderId = "ip-1", RepoProviderId = "rp-1", Enabled = true },
+            new() { Id = "t-2", Name = "ledger", IssueProviderId = "ip-1", RepoProviderId = "rp-1", Enabled = true },
+        });
+        return Services.GetRequiredService<CockpitState>();
+    }
+
+    private static IEnumerable<string> Listed(IRenderedComponent<AgentCoding> page) =>
+        page.FindAll(".template-table tbody tr td:first-child a").Select(a => a.TextContent);
+
+    private static IEnumerable<string> Dispatchable(IRenderedComponent<AgentCoding> page) =>
+        page.FindAll("[data-testid=template-select] option").Skip(1).Select(o => o.TextContent);
+
+    [Fact]
+    public void AnotherProjectAtTheTop_ListsItsPipelinesOnly()
+    {
+        var state = SeedTwoProjects();
+        var page = Render<AgentCoding>();
+        Listed(page).Should().Equal("ledger", "storefront");
+
+        state.SetProject("shop", "Web shop");
+        page.WaitForAssertion(() => Listed(page).Should().Equal("storefront"));
+        Dispatchable(page).Should().Equal("storefront");
+
+        state.SetProject("empty", "Mobile apps");
+        page.WaitForAssertion(() => page.Find("[data-testid=no-pipelines-in-project]").TextContent.Should().Be("No pipelines in Mobile apps yet."));
+
+        state.SetProject("", null);
+        page.WaitForAssertion(() => Listed(page).Should().Equal("ledger", "storefront"));
+    }
+
+    [Fact]
+    public void ThePipelineChosenForDispatch_IsDroppedWithItsProject()
+    {
+        var state = SeedTwoProjects();
+        var page = Render<AgentCoding>();
+        page.Find("[data-testid=template-select]").Change("t-2");
+
+        state.SetProject("pay", "Payments");
+        page.WaitForAssertion(() => page.Find("[data-testid=template-select]").GetAttribute("value").Should().Be("t-2"));
+        state.SetProject("shop", "Web shop");
+
+        page.WaitForAssertion(() => page.Find("[data-testid=template-select]").GetAttribute("value").Should().BeNullOrEmpty());
+    }
+
+    [Fact]
+    public void AddPipeline_OpensTheFormOfTheChosenProject()
+    {
+        SeedTwoProjects().SetProject("pay", "Payments");
+        var page = Render<AgentCoding>();
+
+        page.Find(".btn-add").Click();
+
+        Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri.Should().EndWith("/projects/pay/pipelines/new");
+    }
+
     [Fact]
     public void AgentCoding_RendersPageHeader()
     {
@@ -190,10 +257,8 @@ public class AgentCodingPageComponentTests : BunitContext
     {
         var component = Render<AgentCoding>();
 
-        Assert.Contains("Pipeline Job Templates", component.Markup);
+        Assert.Contains("Pipelines by project", component.Markup);
         Assert.Contains("DotNet Repo", component.Markup);
-        Assert.Contains("GitHub Issues", component.Markup);
-        Assert.Contains("GitHub Repo", component.Markup);
     }
 
     [Fact]
@@ -227,7 +292,7 @@ public class AgentCodingPageComponentTests : BunitContext
 
         var component = Render<AgentCoding>();
 
-        Assert.Contains("No pipeline job templates configured", component.Markup);
+        Assert.Contains("No pipelines yet", component.Markup);
     }
 
     [Fact]
@@ -244,7 +309,7 @@ public class AgentCodingPageComponentTests : BunitContext
         var component = Render<AgentCoding>();
 
         // TODO: Consider asserting on a longer substring or combining with CSS class check to detect truncated/garbled messages
-        Assert.Contains("Templates define how the pipeline processes issues", component.Markup);
+        Assert.Contains("A pipeline connects a repository with its issue tracker", component.Markup);
     }
 
     [Fact]
@@ -253,7 +318,7 @@ public class AgentCodingPageComponentTests : BunitContext
         // TODO: Explicitly set up non-empty template list in this test body for clarity, rather than relying on default mock setup from constructor
         var component = Render<AgentCoding>();
 
-        Assert.DoesNotContain("Templates define how the pipeline processes issues", component.Markup);
+        Assert.DoesNotContain("A pipeline connects a repository with its issue tracker", component.Markup);
     }
 
     [Fact]
@@ -337,11 +402,11 @@ public class AgentCodingPageComponentTests : BunitContext
     }
 
     [Fact]
-    public void AgentCoding_ShowsAddTemplateButton()
+    public void AgentCoding_ShowsAddRepositoryButton()
     {
         var component = Render<AgentCoding>();
 
-        Assert.Contains("+ Add Template", component.Markup);
+        Assert.Contains("+ Add pipeline", component.Markup);
     }
 
     [Fact]
@@ -388,7 +453,7 @@ public class AgentCodingPageComponentTests : BunitContext
         var component = Render<AgentCoding>();
 
         Assert.Contains("Getting Started", component.Markup);
-        Assert.Contains("Connect an issue tracker", component.Markup);
+        Assert.Contains("Add a pipeline", component.Markup);
     }
 
     [Fact]
@@ -413,14 +478,6 @@ public class AgentCodingPageComponentTests : BunitContext
 
         // Should have a toggle switch for the template
         Assert.Contains("toggle-switch", component.Markup);
-    }
-
-    [Fact]
-    public void AgentCoding_TemplateTable_ShowsRemoveButton()
-    {
-        var component = Render<AgentCoding>();
-
-        Assert.Contains("Remove", component.Markup);
     }
 
     [Fact]
@@ -452,20 +509,6 @@ public class AgentCodingPageComponentTests : BunitContext
         // Brain and CI columns should show "—" when not configured
         var markup = component.Markup;
         Assert.Contains("—", markup);
-    }
-
-    [Fact]
-    public async Task AgentCoding_AddTemplate_ShowsForm()
-    {
-        var component = Render<AgentCoding>();
-
-        var addBtn = component.FindAll("button").First(b => b.TextContent.Contains("+ Add Template"));
-        await component.InvokeAsync(() => addBtn.Click());
-
-        Assert.Contains("Add Pipeline Job Template", component.Markup);
-        Assert.Contains("Name", component.Markup);
-        Assert.Contains("Issue Provider", component.Markup);
-        Assert.Contains("Repo Provider", component.Markup);
     }
 
     [Fact]
@@ -644,138 +687,13 @@ public class AgentCodingPageComponentTests : BunitContext
     }
 
     [Fact]
-    public void AgentCoding_ShowAddForm_ButtonClickShowsForm()
+    public void AgentCoding_AddRepository_OpensTheFormOfTheOnlyProject()
     {
         var component = Render<AgentCoding>();
 
-        var addBtn = component.FindAll("button").First(b => b.TextContent.Contains("+ Add Template"));
-        addBtn.Click();
+        component.FindAll("button.btn-add").Single(b => b.TextContent.Contains("+ Add pipeline")).Click();
 
-        Assert.Contains("Add Pipeline Job Template", component.Markup);
-        Assert.Contains("Cancel", component.Markup);
-    }
-
-    [Fact]
-    public async Task AgentCoding_CancelAddForm_HidesForm()
-    {
-        var component = Render<AgentCoding>();
-
-        // Open the form
-        var addBtn = component.FindAll("button").First(b => b.TextContent.Contains("+ Add Template"));
-        await component.InvokeAsync(() => addBtn.Click());
-        Assert.Contains("Add Pipeline Job Template", component.Markup);
-
-        // Cancel it
-        var cancelBtn = component.FindAll("button").First(b => b.TextContent.Contains("Cancel"));
-        await component.InvokeAsync(() => cancelBtn.Click());
-
-        Assert.DoesNotContain("Add Pipeline Job Template", component.Markup);
-    }
-
-    [Fact]
-    public async Task AgentCoding_AddTemplate_WithValidData_AddsAndClosesForm()
-    {
-        _mockSettings.Setup(c => c.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var form = new TemplateTableSection.TemplateFormModel
-            {
-                Name = "New Template",
-                IssueProviderId = "ip-1",
-                RepoProviderId = "rp-1",
-                ProjectId = WellKnownIds.DefaultProjectId
-            };
-            var (success, error, message) = await pageService.AddTemplateAsync(form);
-            Assert.True(success, error);
-            Assert.NotNull(message);
-        });
-
-        _mockSettings.Verify(c => c.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task AgentCoding_AddTemplate_WhileLoopRuns_ShowsNextCycleMessage()
-    {
-        // Arrange: loop is active for this test
-        _loop.Status = FakeUiLoopClient.Running;
-
-        // Add a second issue and repo provider so the new template doesn't conflict with t-1
-        // (enabled templates may not share an issue tracker or repository).
-        _mockStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<ProviderConfig>
-            {
-                new() { Id = "ip-1", Kind = ProviderKind.Issue, ProviderType = "GitHub", DisplayName = "GitHub Issues" },
-                new() { Id = "ip-2", Kind = ProviderKind.Issue, ProviderType = "GitHub", DisplayName = "GitHub Issues 2" }
-            });
-        _mockStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<ProviderConfig>
-            {
-                new() { Id = "rp-1", Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = "GitHub Repo" },
-                new() { Id = "rp-2", Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = "GitHub Repo 2" }
-            });
-        _mockConfigClient.Setup(c => c.GetProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<ProviderConfig>
-            {
-                new() { Id = "ip-1", Kind = ProviderKind.Issue, ProviderType = "GitHub", DisplayName = "GitHub Issues" },
-                new() { Id = "ip-2", Kind = ProviderKind.Issue, ProviderType = "GitHub", DisplayName = "GitHub Issues 2" }
-            });
-        _mockConfigClient.Setup(c => c.GetProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new List<ProviderConfig>
-            {
-                new() { Id = "rp-1", Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = "GitHub Repo" },
-                new() { Id = "rp-2", Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = "GitHub Repo 2" }
-            });
-        _mockSettings.Setup(c => c.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var component = Render<AgentCoding>();
-
-        // Assert: admin controls are visible even while the loop runs
-        Assert.Contains("+ Add Template", component.Markup);
-        // TODO: [WARNING] These substring checks are too broad — "Edit" and "Remove" can appear in
-        // many other places in the markup (headings, other buttons, aria labels). They will pass even
-        // if the row-action buttons are absent. Replace with precise locators, e.g.:
-        //   Assert.NotEmpty(component.FindAll("button.btn-edit"));
-        //   Assert.NotEmpty(component.FindAll("button.btn-delete"));
-        Assert.Contains("Edit", component.Markup);
-        Assert.Contains("Remove", component.Markup);
-
-        // Click "+ Add Template" to open the add form
-        var addBtn = component.FindAll("button").First(b => b.TextContent.Contains("+ Add Template"));
-        await component.InvokeAsync(() => addBtn.Click());
-
-        // The main TemplateTableSection (the one with OnAddTemplate="AddTemplate") now has ShowAddForm=true.
-        // Its AddForm parameter is the same _addForm instance held by AgentCoding — fill it and invoke save.
-        await component.InvokeAsync(async () =>
-        {
-            // Find the TemplateTableSection that is showing the add form (ShowAddForm = true).
-            var sections = component.FindComponents<TemplateTableSection>();
-            var mainSection = sections.First(s => s.Instance.ShowAddForm);
-
-            // Set valid form values directly on the shared form model reference.
-            // Use ip-2/rp-2 to avoid conflict with existing template t-1 (ip-1/rp-1).
-            // TODO: [WARNING] This mutates AddForm directly on the TemplateTableSection instance,
-            // relying on the fact that AgentCoding._addForm and mainSection.Instance.AddForm are
-            // the same object reference. If AgentCoding ever copies the form or passes it by value,
-            // this coupling breaks silently (no compile error, test silently passes without testing
-            // the real flow). Consider going through the UI (filling the rendered form inputs) to
-            // make the test more resilient to refactoring.
-            mainSection.Instance.AddForm.Name = "Loop Template";
-            mainSection.Instance.AddForm.IssueProviderId = "ip-2";
-            mainSection.Instance.AddForm.RepoProviderId = "rp-2";
-            mainSection.Instance.AddForm.ProjectId = WellKnownIds.DefaultProjectId;
-
-            // Invoke OnAddTemplate — this calls AgentCoding.AddTemplate() which calls WithLoopNote.
-            await mainSection.Instance.OnAddTemplate.InvokeAsync();
-        });
-
-        // Assert: the rendered success message contains "next cycle"
-        Assert.Contains("next cycle", component.Markup, StringComparison.OrdinalIgnoreCase);
+        Services.GetRequiredService<Microsoft.AspNetCore.Components.NavigationManager>().Uri.Should().EndWith($"/projects/{WellKnownIds.DefaultProjectId}/pipelines/new");
     }
 
     [Fact]
@@ -854,23 +772,6 @@ public class AgentCodingPageComponentTests : BunitContext
         _mockSettings.Verify(c => c.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [Fact]
-    public async Task AgentCoding_RemoveTemplate_Success_RemovesFromList()
-    {
-        _mockSettings.Setup(c => c.DeleteTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var template = pageService.Templates.First();
-            var (success, error, message) = await pageService.RemoveTemplateAsync(template);
-            Assert.True(success, error);
-        });
-    }
-
     // ── Start/Stop Loop ──────────────────────────────────────────────────────
 
     [Fact]
@@ -929,83 +830,6 @@ public class AgentCodingPageComponentTests : BunitContext
 
     // ── Template Not Found (ConfirmRemoveTemplate) ───────────────────────────
 
-    [Fact]
-    public async Task AgentCoding_ConfirmRemoveTemplate_ShowsDeleteConfirm()
-    {
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        // Simulate what ConfirmRemoveTemplate does via component invocation
-        await component.InvokeAsync(() =>
-        {
-            var agentCoding = component.Instance;
-            var method = typeof(AgentCoding).GetMethod(
-                "ConfirmRemoveTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            if (method is not null)
-            {
-                var template = pageService.Templates.FirstOrDefault();
-                if (template is not null)
-                    method.Invoke(agentCoding, [template]);
-            }
-        });
-
-        // After confirming, delete confirm should show in markup
-        Assert.Contains("Remove", component.Markup);
-    }
-
-    // ── Validate Add Template (ValidateAddTemplate) ───────────────────────────
-
-    [Fact]
-    public void AgentCoding_ValidateAddTemplate_EmptyName_ReturnsFalse()
-    {
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        var (valid, error) = pageService.ValidateAddTemplate(new TemplateTableSection.TemplateFormModel { Name = "" });
-
-        Assert.False(valid);
-        Assert.Contains("Name is required", error);
-    }
-
-    [Fact]
-    public void AgentCoding_ValidateAddTemplate_WithName_ReturnsTrue()
-    {
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        var (valid, error) = pageService.ValidateAddTemplate(new TemplateTableSection.TemplateFormModel
-        {
-            Name = "My Template",
-            IssueProviderId = "ip-2",
-            RepoProviderId = "rp-2" // tracker and repository unused by the existing template
-        });
-
-        Assert.True(valid);
-        Assert.Null(error);
-    }
-
-    // ── ShowAddForm populates defaults ────────────────────────────────────────
-
-    [Fact]
-    public async Task AgentCoding_ShowAddForm_SetsDefaultProjectId()
-    {
-        var component = Render<AgentCoding>();
-
-        // Open the add form
-        var addBtn = component.FindAll("button").First(b => b.TextContent.Contains("+ Add Template"));
-        await component.InvokeAsync(() => addBtn.Click());
-
-        // Form should appear with default project pre-selected
-        Assert.Contains("Add Pipeline Job Template", component.Markup);
-
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-        // The add form in the razor template will have been bound to _addForm which has ProjectId set
-        // We verify via rendering that the form shows
-        Assert.Contains("Issue Provider", component.Markup);
-        Assert.Contains("Repo Provider", component.Markup);
-    }
-
     // ── HandleGlobalEscape ────────────────────────────────────────────────────
 
     [Fact]
@@ -1029,36 +853,6 @@ public class AgentCodingPageComponentTests : BunitContext
     }
 
     // ── CancelDelete ──────────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task AgentCoding_CancelDelete_HidesDeleteConfirm()
-    {
-        var component = Render<AgentCoding>();
-
-        // Show confirm dialog first via reflection
-        await component.InvokeAsync(() =>
-        {
-            var agentCoding = component.Instance;
-            var method = typeof(AgentCoding).GetMethod(
-                "ConfirmRemoveTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var pageService = Services.GetRequiredService<AgentCodingPageService>();
-            var template = pageService.Templates.FirstOrDefault();
-            if (method is not null && template is not null)
-                method.Invoke(agentCoding, [template]);
-        });
-
-        // Now cancel via reflection
-        await component.InvokeAsync(() =>
-        {
-            var method = typeof(AgentCoding).GetMethod(
-                "CancelDelete",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            method?.Invoke(component.Instance, null);
-        });
-
-        Assert.NotNull(component.Markup);
-    }
 
     [Fact]
     public void AgentCoding_ErrorMessage_HasDismissButton()
@@ -1256,139 +1050,6 @@ public class AgentCodingPageComponentTests : BunitContext
             It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.AtLeastOnce);
     }
 
-    [Fact]
-    public async Task AgentCoding_AddTemplate_ValidForm_CallsSaveTemplate()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            // Set _addForm with valid data — "ip-2"/"rp-2" are unused by the existing "ip-1"/"rp-1" template
-            var addFormField = typeof(AgentCoding).GetField("_addForm",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var form = new TemplateTableSection.TemplateFormModel
-            {
-                Name = "New Template",
-                IssueProviderId = "ip-2",
-                RepoProviderId = "rp-2",
-                ProjectId = WellKnownIds.DefaultProjectId
-            };
-            addFormField!.SetValue(component.Instance, form);
-
-            var method = typeof(AgentCoding).GetMethod("AddTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        _mockSettings.Verify(c => c.SaveTemplateAsync(
-            It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task AgentCoding_AddTemplate_InvalidForm_SetsFormError()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            // Leave _addForm with empty Name — validation should fail
-            var addFormField = typeof(AgentCoding).GetField("_addForm",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            addFormField!.SetValue(component.Instance, new TemplateTableSection.TemplateFormModel { Name = "" });
-
-            var method = typeof(AgentCoding).GetMethod("AddTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        // _formError should be set, SaveTemplate should NOT have been called
-        _mockSettings.Verify(s => s.SaveTemplateAsync(
-            It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    [Fact]
-    public async Task AgentCoding_RemoveTemplate_WhenConfirmed_CallsDelete()
-    {
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        await component.InvokeAsync(async () =>
-        {
-            // Set _deletingTemplate
-            var field = typeof(AgentCoding).GetField("_deletingTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            field!.SetValue(component.Instance, pageService.Templates.First());
-
-            var method = typeof(AgentCoding).GetMethod("RemoveTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        _mockSettings.Verify(c => c.DeleteTemplateAsync(
-            It.IsAny<ProjectId>(), It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()), Times.Once);
-    }
-
-    [Fact]
-    public async Task AgentCoding_RemoveTemplate_WhenNullTemplate_DoesNothing()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(async () =>
-        {
-            // Leave _deletingTemplate null
-            var method = typeof(AgentCoding).GetMethod("RemoveTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        _mockSettings.Verify(s => s.DeleteTemplateAsync(
-            It.IsAny<ProjectId>(), It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()), Times.Never);
-    }
-
-    // ── ShowAddForm / CancelAddForm state ────────────────────────────────────
-
-    [Fact]
-    public async Task AgentCoding_ShowAddForm_SetsShowFlag()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(() =>
-        {
-            var method = typeof(AgentCoding).GetMethod("ShowAddForm",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            method?.Invoke(component.Instance, null);
-        });
-
-        var showField = typeof(AgentCoding).GetField("_showAddForm",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        Assert.True((bool)showField!.GetValue(component.Instance)!);
-    }
-
-    [Fact]
-    public async Task AgentCoding_CancelAddForm_ClearsShowFlag()
-    {
-        var component = Render<AgentCoding>();
-
-        await component.InvokeAsync(() =>
-        {
-            // Show first
-            var showMethod = typeof(AgentCoding).GetMethod("ShowAddForm",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            showMethod?.Invoke(component.Instance, null);
-        });
-
-        await component.InvokeAsync(() =>
-        {
-            var cancelMethod = typeof(AgentCoding).GetMethod("CancelAddForm",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            cancelMethod?.Invoke(component.Instance, null);
-        });
-
-        var showField = typeof(AgentCoding).GetField("_showAddForm",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        Assert.False((bool)showField!.GetValue(component.Instance)!);
-    }
-
     // ── DismissAgentSummary / DismissError ───────────────────────────────────
 
     [Fact]
@@ -1453,47 +1114,6 @@ public class AgentCodingPageComponentTests : BunitContext
 
     // ── MoveTemplateToProject ────────────────────────────────────────────────
 
-    [Fact]
-    public async Task AgentCoding_MoveTemplateToProject_CallsPageService()
-    {
-        _mockSettings.Setup(c => c.SaveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<PipelineJobTemplate>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
-
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("MoveTemplateToProject",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            var templateId = (TemplateId)"t-1";
-            await (Task)method!.Invoke(component.Instance, [(templateId, WellKnownIds.DefaultProjectId, WellKnownIds.DefaultProjectId)])!;
-        });
-
-        // Moving to same project is a no-op — just verify no exception
-        Assert.NotNull(component.Markup);
-    }
-
-    [Fact]
-    public async Task MoveTemplateToProject_WhenServiceFails_SetsError()
-    {
-        _mockSettings.Setup(c => c.MoveTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<ProjectId>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("move failed"));
-
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var method = typeof(AgentCoding).GetMethod("MoveTemplateToProject",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance,
-                [((TemplateId)"t-1", WellKnownIds.DefaultProjectId, "other-project")])!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
-
     // ── Dispose ──────────────────────────────────────────────────────────────
 
     [Fact]
@@ -1539,7 +1159,7 @@ public class AgentCodingPageComponentTests : BunitContext
 
         component.FindAll("[data-testid=loop-controls]").Should().ContainSingle();
         component.Markup.Should().NotContain("Start Loop");
-        component.Markup.Should().NotContain("+ Add Template");
+        component.Markup.Should().NotContain("+ Add pipeline");
     }
 
     [Fact]
@@ -1550,7 +1170,18 @@ public class AgentCodingPageComponentTests : BunitContext
         var component = Render<AgentCoding>();
 
         component.Markup.Should().Contain("Start Loop");
-        component.Markup.Should().NotContain("+ Add Template");
+        component.Markup.Should().NotContain("+ Add pipeline");
+    }
+
+    [Fact]
+    public void Access_AProjectAdmin_AddsRepositories_ButChangesNoTemplate()
+    {
+        Services.AddTestAccess(TestAccess.Scoped((WellKnownIds.DefaultProjectId, AccessRole.Admin)));
+
+        var component = Render<AgentCoding>();
+
+        component.FindAll("button.btn-add").Should().ContainSingle();
+        component.FindAll("button.btn-delete").Should().BeEmpty();
     }
 
     [Fact]
@@ -2029,29 +1660,6 @@ public class AgentCodingPageComponentTests : BunitContext
     }
 
     // ── RemoveTemplate — failure path ─────────────────────────────────────────
-
-    [Fact]
-    public async Task RemoveTemplate_WhenServiceFails_SetsError()
-    {
-        _mockSettings.Setup(c => c.DeleteTemplateAsync(It.IsAny<ProjectId>(), It.IsAny<TemplateId>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("delete failed"));
-
-        var component = Render<AgentCoding>();
-        var pageService = Services.GetRequiredService<AgentCodingPageService>();
-
-        await component.InvokeAsync(async () =>
-        {
-            var field = typeof(AgentCoding).GetField("_deletingTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            field!.SetValue(component.Instance, pageService.Templates.First());
-
-            var method = typeof(AgentCoding).GetMethod("RemoveTemplate",
-                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-            await (Task)method!.Invoke(component.Instance, null)!;
-        });
-
-        Assert.NotNull(component.Markup);
-    }
 
     [Fact]
     public void ManualDispatch_BrowseIssuesHasBtnSave_BrowseEpicsAndPrsHaveBtnEdit()

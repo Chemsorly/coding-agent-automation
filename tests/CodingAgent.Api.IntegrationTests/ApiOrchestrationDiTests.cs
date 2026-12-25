@@ -465,6 +465,7 @@ public sealed class ApiOrchestrationDiTests : IAsyncLifetime
 
         // ── Distributed lock provider (in-process for tests) ─────────────────
         services.AddDistributedLockProvider(null);
+        services.AddSingleton(sp => new ConnectionLock(sp.GetRequiredService<IDistributedLockProvider>(), sp.GetRequiredService<TimeProvider>()));
 
         // ── TimeProvider ─────────────────────────────────────────────────────
         services.AddSingleton(TimeProvider.System);

@@ -60,9 +60,11 @@ public sealed class ConsolidationJobPreparationService : IConsolidationJobPrepar
     public async Task<ConsolidationJobPreparationResult> PrepareAsync(
         ConsolidationRunType type,
         TemplateId? templateId,
+        QueuedConnections queued,
         ProviderConfig? agentConfig,
         CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(queued);
         var rawConfigs = new List<ProviderConfig>();
         if (agentConfig is not null)
             rawConfigs.Add(agentConfig);
@@ -74,8 +76,20 @@ public sealed class ConsolidationJobPreparationService : IConsolidationJobPrepar
         if (templateId is not null)
         {
             var template = await ResolveTemplateAsync(templateId.Value, ct);
+            // The brain may have been switched while the review waited; the review was allowed for the queued one.
+            if (template is not null && type == ConsolidationRunType.BrainConsolidation && !string.IsNullOrEmpty(queued.BrainProviderId))
+                template = template with { BrainProviderId = queued.BrainProviderId };
             if (template is not null)
                 (repoProviderId, brainProviderId) = await ResolveTemplateProviderConfigsAsync(rawConfigs, template, type, ct);
+        }
+        else if (type == ConsolidationRunType.BrainConsolidation && !string.IsNullOrEmpty(queued.BrainProviderId))
+        {
+            // The review of a shared brain. The ID of the repository stays in the result, because the token refresh refuses an
+            // empty one.
+            (repoProviderId, brainProviderId) = (queued.RepoProviderId, queued.BrainProviderId);
+            var brain = await _providerConfigStore.GetProviderConfigByIdAsync(brainProviderId, ProviderKind.Repository, ct);
+            if (brain is not null)
+                rawConfigs.Add(brain);
         }
 
         // Resolve the pipeline configuration BEFORE vending tokens so that BrainReadOnly is known
@@ -118,7 +132,9 @@ public sealed class ConsolidationJobPreparationService : IConsolidationJobPrepar
 
         repoProviderId = template.RepoProviderId;
         var repoConfigs = await _providerConfigStore.LoadProviderConfigsAsync(ProviderKind.Repository, ct);
-        var repoConfig = repoConfigs.TryGetProviderConfig(template.RepoProviderId);
+        // A brain review works on the brain only, so it gets no connection to the repository, and no token. It reads what the
+        // runs of several repositories wrote, and the repository may have moved to another project while it waited.
+        var repoConfig = type == ConsolidationRunType.BrainConsolidation ? null : repoConfigs.TryGetProviderConfig(template.RepoProviderId);
         if (repoConfig is not null)
             rawConfigs.Add(RepositorySettings.WithTemplateSettings(repoConfig, template));
 
@@ -144,9 +160,9 @@ public sealed class ConsolidationJobPreparationService : IConsolidationJobPrepar
     }
 
     /// <summary>
-    /// Vends tokens with correct permission scope and returns the prepared configs. Neither consolidation pushes to
-    /// the code repository: a refactoring scan clones it and creates issues with its token, a brain consolidation does
-    /// not use it. The brain keeps its write token unless it is read-only.
+    /// Vends tokens with correct permission scope and returns the prepared configs. No consolidation pushes to the code
+    /// repository: a refactoring scan clones it and creates issues with its token, a brain consolidation has no connection to
+    /// it. The brain keeps its write token unless it is read-only.
     /// </summary>
     private async Task<IReadOnlyList<ProviderConfig>> VendProviderConfigsAsync(
         List<ProviderConfig> rawConfigs,

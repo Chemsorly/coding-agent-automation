@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AwesomeAssertions;
+using CodingAgent.Api.IntegrationTests.Connections;
 using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Pipeline;
@@ -203,9 +204,11 @@ public sealed class AgentRoutingImportTests : IClassFixture<AgentRoutingImportFa
         var rows = new Dictionary<WorkItemTaskType, AgentRoute> { [WorkItemTaskType.Review] = AgentRoutingTestData.Route(ProfileId, "sonnet") };
         var template = new PipelineJobTemplate
         {
-            Id = Guid.NewGuid().ToString(), Name = "rows", IssueProviderId = $"ip-{projectId}", RepoProviderId = $"rp-{projectId}",
+            Id = Guid.NewGuid().ToString(), Name = "rows", IssueProviderId = StoredConnections.IdOf($"ip-{projectId}"),
+            RepoProviderId = StoredConnections.IdOf($"rp-{projectId}"),
             AgentRoutes = rows,
         };
+        await StoredConnections.StoreForAsync(_factory.Services, template);
         var path = $"/api/ui/settings/projects/{projectId}/templates";
         (await _admin.PutAsJsonAsync(path, template, PipelineJsonOptions.Default)).StatusCode.Should().Be(HttpStatusCode.OK);
 

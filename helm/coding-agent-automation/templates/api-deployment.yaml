@@ -131,6 +131,7 @@ spec:
               value: {{ .Values.workDistribution.reconciliation.staleRetentionDays | quote }}
             # Spec 059: notification destinations and the public cockpit URL (API pods only).
             {{- include "coding-agent-automation.notificationsEnv" . | nindent 12 }}
+            {{- include "coding-agent-automation.allowedServersEnv" . | nindent 12 }}
           volumeMounts:
             - name: job-templates
               mountPath: /app/config

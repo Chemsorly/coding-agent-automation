@@ -1,0 +1,156 @@
+@using CodingAgent.Pipeline.Models
+@implements IDisposable
+@inject IUiProjectConnectionClient Connections
+@inject IUiConsolidationClient Consolidation
+
+@* One connection a project owns, with what its admins do with it. A connection that several pipelines use has a row in each,
+   so everything a row says or asks belongs to the row. *@
+<div class="connection-row" data-testid="connection-row">
+    @if (Part is not null)
+    {
+        <span class="connection-part">@Part</span>
+    }
+    <div class="provider-info">
+        <strong>@Connection.DisplayName</strong>
+        <span class="provider-type">@Connection.ProviderType</span>
+        <span class="provider-detail">@ConnectionPlace.Full(Connection)</span>
+        @if (Part is null)
+        {
+            <span class="form-hint" data-testid="connection-uses">@(Row.Uses.Count == 0 ? "Not used" : $"Used by {string.Join(", ", Row.Uses)}")</span>
+            @if (ConnectionPurpose.IsBrain(Connection))
+            {
+                <span class="form-hint" data-testid="brain-review">@ReviewText</span>
+            }
+        }
+    </div>
+    <div class="provider-actions">
+        @if (Part is null && ConnectionPurpose.IsBrain(Connection))
+        {
+            <button type="button" class="btn-edit" disabled="@(_busy || Row.ReviewTemplateId is null)" title="@Row.ReviewUnavailable" @onclick="ReviewAsync">Review now</button>
+        }
+        @if (Connection.Kind == ProviderKind.Issue)
+        {
+            <button type="button" class="btn-edit" disabled="@_busy" @onclick="CreateLabelsAsync">Create labels</button>
+        }
+        <button type="button" class="btn-edit" disabled="@_busy" @onclick="CheckAsync">Check</button>
+        <button type="button" class="btn-edit" disabled="@(_busy || _edits)" @onclick="Edit">Edit</button>
+        @if (Part is null)
+        {
+            <button type="button" class="btn-delete" disabled="@(_busy || Row.Uses.Count > 0)" title="@(Row.Uses.Count > 0 ? $"In use: {string.Join(", ", Row.Uses)}" : null)"
+                    @onclick="() => _asksDelete = true">Delete</button>
+        }
+    </div>
+    @if (_answer is { } answer)
+    {
+        <div class="settings-status connection-answer @(answer.IsError ? "status-error" : "status-success")" role="status">@answer.Message</div>
+    }
+    @if (_asksDelete)
+    {
+        <div class="agent-detail-confirm connection-answer" data-testid="delete-connection-confirm">
+            <p>Delete the connection "@Connection.DisplayName"?</p>
+            <div class="confirm-buttons">
+                <button type="button" class="btn-delete" @onclick="DeleteAsync">Delete</button>
+                <button type="button" class="btn-cancel" @onclick="() => _asksDelete = false">Cancel</button>
+            </div>
+        </div>
+    }
+    @if (_edits)
+    {
+        <div class="connection-answer">
+            <ConnectionAccessForm ProjectId="@ProjectId" Connection="Connection" AllowedServers="Page.AllowedServers" OnSaved="SavedAsync" OnCancel="() => _edits = false" />
+        </div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string ProjectId { get; set; } = "";
+    [Parameter, EditorRequired] public UiProjectConnection Row { get; set; } = default!;
+    [Parameter, EditorRequired] public UiProjectConnections Page { get; set; } = default!;
+
+    /// <summary>What the connection is in the pipeline the row stands in; null in a list of connections, which also shows its uses.</summary>
+    [Parameter] public string? Part { get; set; }
+
+    /// <summary>Raised with what was done, after the connection was stored or deleted.</summary>
+    [Parameter] public EventCallback<string> OnChanged { get; set; }
+
+    // One request at a time, and its answer below the row.
+    private bool _busy;
+    private bool _edits;
+    private bool _asksDelete;
+    private (string Message, bool IsError)? _answer;
+
+    // Stops a check, which can take half a minute, when the row is gone. What changes something ends as started.
+    private readonly CancellationTokenSource _cts = new();
+
+    private ProviderConfig Connection => Row.Connection;
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+
+    private string ReviewText => Page.BrainReviewAfterRuns switch
+    {
+        0 => "Automatic review is off",
+        1 => "Reviewed automatically after 1 run",
+        var n => $"Reviewed automatically after {n} runs",
+    };
+
+    private void Edit() => (_edits, _answer) = (true, null);
+
+    private async Task SavedAsync(string done)
+    {
+        _edits = false;
+        await OnChanged.InvokeAsync(done);
+    }
+
+    private Task CheckAsync() => AskAsync(async () =>
+    {
+        // The masked credentials go back as they came; the API knows the stored ones.
+        var draft = ConnectionDraft.Of(Connection).ToConfig(Connection.Kind, Connection.RepositoryRole, Connection.DisplayName);
+        var check = await Connections.CheckConnectionAsync(ProjectId, Connection.Id, draft, _cts.Token);
+        return (check.Message, !check.Success);
+    });
+
+    private Task CreateLabelsAsync() => AskAsync(async () =>
+        await Connections.EnsureAgentLabelsAsync(ProjectId, Connection.Id)
+            ? ("The agent labels exist.", false)
+            : ("Some agent labels could not be created. Check the permissions of the app or token.", true));
+
+    private Task ReviewAsync() => AskAsync(async () =>
+        (await Consolidation.TriggerAsync(ConsolidationRunType.BrainConsolidation, Row.ReviewTemplateId, autoDispatch: false), false));
+
+    private async Task AskAsync(Func<Task<(string Message, bool IsError)>> ask)
+    {
+        if (_busy) return;
+        (_busy, _answer) = (true, null);
+        try
+        {
+            _answer = await ask();
+        }
+        catch (Exception ex)
+        {
+            _answer = (ex.Message, true);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DeleteAsync()
+    {
+        _asksDelete = false;
+        try
+        {
+            await Connections.DeleteConnectionAsync(ProjectId, Connection.Id);
+        }
+        catch (Exception ex)
+        {
+            _answer = (ex.Message, true);
+            return;
+        }
+        await OnChanged.InvokeAsync($"Connection \"{Connection.DisplayName}\" deleted.");
+    }
+}

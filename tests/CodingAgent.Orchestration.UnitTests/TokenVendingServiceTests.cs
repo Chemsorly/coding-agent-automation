@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using AwesomeAssertions;
+using CodingAgent.Orchestration.Dispatch;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Models;
 using FsCheck;
@@ -42,8 +43,34 @@ public class TokenVendingServiceTests
             }
         };
 
+    /// <summary>Spec 062 DD1: agents never learn which project owns a connection.</summary>
+    [Fact]
+    public async Task TheAssignment_OfAJobWithProjectConnections_DoesNotNameTheOwner()
+    {
+        var owned = new ProviderConfig
+        {
+            Id = "repo-1", Kind = ProviderKind.Repository, ProviderType = ProviderTypes.GitLab, DisplayName = "Shop",
+            OwnerProjectId = "0a620000-0000-4000-8000-000000000001",
+            Settings = new Dictionary<string, string> { [ProviderSettingKeys.AccessToken] = "glpat", [ProviderSettingKeys.ProjectId] = "42" }
+        };
+        var agent = new ProviderConfig { Id = "agent", Kind = ProviderKind.Agent, ProviderType = ProviderTypes.KiroCli, DisplayName = "Kiro" };
+        var service = new TokenVendingService(_mockLogger.Object, new HttpClient());
+
+        var prepared = await service.PrepareAgentConfigsAsync([owned, agent], owned.Id, RepositoryTokenScope.Push, CancellationToken.None);
+        var message = JobAssignmentMessageFactory.BuildJobAssignmentMessage(Guid.NewGuid(), new JobDistributionRequest
+        {
+            IssueIdentifier = new IssueIdentifier("42"), IssueProviderConfigId = "issues-1", RepoProviderConfigId = owned.Id,
+            InitiatedBy = "test", TaskType = WorkItemTaskType.Implementation, AgentSelector = "kiro", TimeoutSeconds = 60,
+            AgentProviderConfigId = agent.Id, ProviderConfigs = prepared
+        });
+
+        var json = JsonSerializer.Serialize(message, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        json.Should().Contain("glpat").And.NotContainEquivalentOf("ownerProjectId");
+    }
+
     [Fact]
     public void Constructor_NullLogger_Throws()
+
     {
         var act = () => new TokenVendingService(null!, new HttpClient());
         act.Should().Throw<ArgumentNullException>();

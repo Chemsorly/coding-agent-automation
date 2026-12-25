@@ -32,6 +32,7 @@ public class ProjectPageTests : BunitContext
         Services.AddSingleton(Mock.Of<IUiProviderClient>(c =>
             c.GetProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()) == Task.FromResult<IReadOnlyList<ProviderConfig>>(new List<ProviderConfig>())));
         Services.AddSingleton(ProjectPageClients.UiConfig().Object);
+        Services.AddSingleton(ProjectPageClients.Connections().Object);
     }
 
     [Fact]
@@ -80,8 +81,8 @@ public class ProjectPageTests : BunitContext
         var cut = Render<ProjectPage>(p => p.Add(x => x.ProjectId, TestProjectId));
 
         Assert.Contains("Team epics", cut.Markup);
-        cut.FindAll(".tab-btn").First(b => b.TextContent.Contains("Templates")).Click();
-        Assert.Contains("Team repo", cut.Find(".template-list").TextContent);
+        cut.FindAll(".tab-btn").First(b => b.TextContent.Contains("Pipelines")).Click();
+        Assert.Contains("Team repo", cut.Find("[data-testid=pipeline-card]").TextContent);
         _configClient.Verify(c => c.GetAllTemplatesAsync(It.IsAny<CancellationToken>()), Times.Never);
         _configClient.Verify(c => c.GetProjectsAsync(It.IsAny<CancellationToken>()), Times.Never);
         providers.Verify(c => c.GetProviderConfigsAsync(It.IsAny<ProviderKind>(), It.IsAny<CancellationToken>()), Times.Never);

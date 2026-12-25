@@ -105,3 +105,35 @@
     - log_level: Information
       message_pattern: "Switched to the fallback route with {Model} at {Step}: {FallbackReason}"
   last_verified: "2026-12-23"
+
+- component: "ConnectionUseRules"
+  scenario: "A template or a project's epic tracker names a connection that another project owns, that does not exist, or that is of the wrong kind"
+  assertion: >
+    The save, move or change of owner is refused with 400 and nothing is stored. Only fields that change are checked, so
+    an old broken template can still be switched off. A project admin reads the same text for a foreign, a global and a
+    missing connection. See docs/projects.md, "Connections of a Project".
+  observable_signals:
+    - log_level: Warning
+      message_pattern: "Connection request refused: {RefusalReason} by {User}, project {ProjectId}"
+  last_verified: "2026-12-25"
+
+- component: "JobConnectionCheck"
+  scenario: "A job is created, dispatched again or queued again for a repository or connection that is no longer in its project"
+  assertion: >
+    The job is refused before anything is written to the tracker, labels included: a queue label there would start a run
+    in the project that has the repository now. POST /api/work-items answers 422.
+  observable_signals:
+    - log_level: Warning
+      message_pattern: "Work item refused: {RefusalReason} for {IssueIdentifier}, project {ProjectId}"
+  last_verified: "2026-12-25"
+
+- component: "ConsolidationService"
+  scenario: "The review of a brain that no project owns is started, by hand or automatically"
+  assertion: >
+    The run has no project and no template. It uses the global settings and the global Consolidation route and gets no MCP
+    servers, steering or secrets of a project. Only global users see or cancel it. See
+    docs/feedback-and-consolidation.md, "Brain Consolidation (per brain)".
+  observable_signals:
+    - metric: "pipeline.run.outcomes"
+      increment: 1
+  last_verified: "2026-12-25"

@@ -45,6 +45,7 @@ public static class TestAccess
         services.AddSingleton<IRbacEvaluator>(new FixedRbacEvaluator(grant));
         services.AddSingleton<IAccessGuard>(sp => new AccessGuard(
             sp.GetRequiredService<CurrentAccess>(), sp.GetRequiredService<IRbacEvaluator>(), NullLogger<AccessGuard>.Instance));
+        services.TryAddSingleton<CodingAgent.Web.Services.CockpitState>();
         services.TryAddSingleton<AntiforgeryStateProvider, FakeAntiforgeryStateProvider>();
         services.TryAddSingleton(Options.Create(new AuthOptions()));
         return services;

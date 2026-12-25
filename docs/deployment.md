@@ -61,7 +61,8 @@ Each token holds only what its run does with the repository. The API picks the s
 |---|---|---|
 | Implementation (rework included): pushes its branch, opens and updates its pull request | `contents: write`, `pull_requests: write`, `actions: read` | `contents: read`, `actions: read` |
 | PR review: posts its review | `contents: read`, `pull_requests: write` | `contents: read` |
-| Decomposition, triage, brain consolidation: clone only | `contents: read` | `contents: read` |
+| Decomposition, triage: clone only | `contents: read` | `contents: read` |
+| Brain consolidation: works on the brain only | — | — |
 | Refactoring scan: clones and creates its issues | `contents: read`, `issues: write` | — |
 
 A run's brain keeps `contents: write`, `pull_requests: write` and `actions: read` unless the brain is read-only (then `contents: read`). The other repositories a run only clones get `contents: read`. A run whose type the API cannot tell gets `contents: read`. The GitHub App installation still needs the widest of these permissions. GitLab and personal access tokens cannot be narrowed: the agent gets the stored token.
@@ -84,6 +85,13 @@ For Kubernetes deployments, a Helm chart is provided at `helm/coding-agent-autom
 - Redis, unless the Pipeline API runs with one replica (the web UI never needs Redis)
 
 ### Install
+
+> **Upgrading to the release with project connections (Spec 062):** every connection stays global, and the pipeline works as before. Check four things:
+>
+> - **The review of a shared brain runs without a project.** It uses the global settings and the global Consolidation route, and gets no MCP servers, steering or secrets of a project. Without a global Consolidation row (or default route) it waits. When only one project uses a brain, give the brain to that project (Settings → Connections → Repositories → Scope) to keep the project's MCP servers, steering, secrets, time limit and route. The Default project cannot own a brain this way: set MCP servers in the agent profile and the time limit in the global settings.
+> - **Every project admin can select every global brain** from the first minute. Give a brain that not every team may read to its project, before or right after the upgrade.
+> - **List self-hosted servers** that teams may use in `connections.allowedServers`.
+> - **Before you go back to the previous release**, set `autoBrainConsolidationAfterRuns` to 0. The old release reviews a shared brain with the first project's tools again, and cannot run a review that belongs to no project. It keeps the stored owners.
 
 > **Upgrading to the release with fallback routes (Spec 061):**
 > - **Switches.** Settings → Agents → Routing has two switches. **Light models** starts on when any global or repository row has a light model or light effort, else off; **Fallback routes** starts off. No work runs on a fallback until an admin gives a row a fallback and switches Fallback routes on.
@@ -218,6 +226,7 @@ The chart deploys:
 | `credentialPools.kiro` | List of PVC names for Kiro agent credential data. PVCs **must** use `ReadWriteOnce` or `ReadWriteOncePod` to prevent concurrent access from multiple agent Jobs. The pipeline API claims one PVC per dispatched Job. |
 | `signalr.redis.enabled` | Documents intent to enable Redis backplane (default: `false`). Note: the Helm templates only check `signalr.redis.connectionString` — setting `enabled: true` without a non-empty `connectionString` has no effect. To activate the backplane, set `signalr.redis.connectionString` to a non-empty value. |
 | `signalr.redis.connectionString` | Redis connection string (deploy Redis independently) |
+| `connections.allowedServers` | Servers project admins may connect to besides `api.github.com` and `gitlab.com`, as a list of `host` or `host:port` (default: `[]`). An entry with a scheme or a path fails the render. Passed to the API as `Connections__AllowedServers__<n>`. See [Configuration — Allowed Servers](configuration.md#allowed-servers). |
 | `agentNetworkPolicy.enabled` | Default-deny NetworkPolicy for agent pods (default: `true`). See [Agent network policy](#agent-network-policy). |
 | `agentNetworkPolicy.clusterCidrs` | Required while enabled: the cluster's pod and service CIDRs, IPv4 and IPv6 in one list. The render fails without it. |
 | `agentNetworkPolicy.dnsSelector` | Egress peer for cluster DNS (default: namespace `kube-system`, label `k8s-app: kube-dns`). |
@@ -597,5 +606,18 @@ The pipeline supports multiple provider backends. Each provider type requires sp
   }
 }
 ```
+
+### Required Permissions
+
+The app shows these next to the fields of each connection. The check of a project admin's connection refuses credentials without them; for a global admin a missing one is only noted.
+
+| Connection | GitHub App | GitLab access token |
+|---|---|---|
+| Repository | Contents and Pull requests (read and write), Actions (read) | Scope `api`, role Developer or higher |
+| Brain | Contents and Pull requests (read and write), Actions (read) | Scope `api`, a role that may push to the base branch (by default Maintainer) |
+| Issue tracker | Issues (read and write) | Scope `api`, role Developer or higher |
+| CI | Actions (read) | Scope `read_api`, role Reporter or higher |
+
+One app or token can serve several of them when it has all their permissions.
 
 A brain repository's GitLab token needs the `api` scope: the pipeline writes each run's inbox file through GitLab's API. `write_repository` alone is not enough.

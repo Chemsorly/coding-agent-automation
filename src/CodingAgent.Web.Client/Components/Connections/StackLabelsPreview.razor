@@ -1,0 +1,36 @@
+@using CodingAgent.Pipeline.Services
+
+@* What the entered stack labels pick, by the same rule as a dispatch. Project admins see names only. *@
+<div class="stack-labels-preview">
+    <span class="form-hint" data-testid="stack-labels-hint">Labels pick the quality gates and reviewers.@(Page?.StackLabels is { Count: > 0 } known ? $" In use here: {string.Join(", ", known)}." : "")</span>
+    @if (Page is not null)
+    {
+        @Picked("gates", "Quality gates", "wrench", "label-preview-qg", Page.QualityGates)
+        @Picked("reviewers", "Reviewers", "pen-line", "label-preview-rv", Page.Reviewers)
+    }
+</div>
+
+@code {
+    /// <summary>Knows the quality gates and reviewers; null while it is not loaded.</summary>
+    [Parameter, EditorRequired] public UiProjectConnections? Page { get; set; }
+
+    /// <summary>The labels as entered so far.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<string> Labels { get; set; } = [];
+
+    private RenderFragment Picked(string id, string title, string icon, string style, IReadOnlyList<UiLabelTarget> targets)
+    {
+        var entered = Labels.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var picked = targets.Where(t => LabelMatchStrategies.Intersection(t.Labels, entered)).ToList();
+        return @<div class="label-preview-section" data-testid="@($"picked-{id}")">
+            <span class="label-preview-heading"><Icon Name="@icon" Size="12" /> @title:</span>
+            @foreach (var target in picked)
+            {
+                <span class="label-preview-item @style">@target.Name</span>
+            }
+            @if (picked.Count == 0)
+            {
+                <span class="form-hint">none</span>
+            }
+        </div>;
+    }
+}

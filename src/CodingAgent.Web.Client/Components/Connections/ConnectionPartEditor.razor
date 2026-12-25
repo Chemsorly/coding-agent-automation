@@ -1,0 +1,126 @@
+@using CodingAgent.Pipeline
+@using CodingAgent.Pipeline.Models
+
+@* The provider choice, the fields of the chosen provider and the permissions its credentials need. It does not know any
+   provider by name: a provider type brings its entry in ConnectionProviderTypes, its fields and its permission text. *@
+<div class="form-rows" data-testid="connection-part">
+    <div class="form-group">
+        <label for="@_providerId">Provider</label>
+        <select id="@_providerId" value="@Draft.ProviderType" @onchange="ChangeProviderAsync" data-testid="connection-provider">
+            @foreach (var type in Types.Where(t => t.Kinds.Contains(Kind)))
+            {
+                <option value="@type.Type">@type.Label</option>
+            }
+        </select>
+    </div>
+    @if (Fields.TryGetValue(Draft.ProviderType, out var fields))
+    {
+        @fields(FieldsContext)
+    }
+</div>
+@if (_fetchMessage is not null)
+{
+    <div class="settings-status @(_fetchFailed ? "status-error" : "status-success")" role="status">@_fetchMessage</div>
+}
+@if (ConnectionPermissions.Text(Draft.ProviderType, [new ConnectionUse(Kind, Role), .. AlsoServes.Select(k => new ConnectionUse(k))]) is { } permissions)
+{
+    <p class="form-hint" data-testid="connection-permissions">@permissions</p>
+}
+@if (AllowedServers is { Count: > 0 })
+{
+    <p class="form-hint" data-testid="allowed-servers">Allowed servers: @string.Join(", ", AllowedServers)</p>
+}
+
+@code {
+    [Parameter, EditorRequired] public ConnectionDraft Draft { get; set; } = default!;
+    [Parameter] public EventCallback<ConnectionDraft> DraftChanged { get; set; }
+    [Parameter, EditorRequired] public ProviderKind Kind { get; set; }
+    [Parameter] public RepositoryRole Role { get; set; } = RepositoryRole.Work;
+
+    /// <summary>The kinds that copy these credentials, so that the permissions name what they need too.</summary>
+    [Parameter] public IReadOnlyList<ProviderKind> AlsoServes { get; set; } = [];
+
+    /// <summary>The addresses the user may enter; null for the global admin, whom the list does not limit.</summary>
+    [Parameter] public IReadOnlyList<string>? AllowedServers { get; set; }
+
+    /// <summary>Lists the repositories the entered credentials reach.</summary>
+    [Parameter] public Func<ProviderConfig, Task<IReadOnlyList<UiRepository>>>? FetchRepositories { get; set; }
+
+    [Parameter] public IReadOnlyList<ConnectionProviderType> Types { get; set; } = ConnectionProviderTypes.All;
+    [Parameter] public IReadOnlyDictionary<string, RenderFragment<ConnectionFieldsContext>> Fields { get; set; } = ConnectionFieldComponents.All;
+
+    private readonly string _providerId = $"provider-{Guid.NewGuid():N}";
+    private IReadOnlyList<UiRepository> _repositories = [];
+    private string _selected = "";
+    private bool _loading;
+    private string? _fetchMessage;
+    private bool _fetchFailed;
+    // The result of a fetch only counts while nothing it was asked with has changed.
+    private object _fetch = new();
+
+    private ConnectionFieldsContext FieldsContext => new(
+        Draft.Settings, EventCallback.Factory.Create<IReadOnlyDictionary<string, string>>(this, ChangeSettingsAsync), Kind == ProviderKind.Repository)
+    {
+        Repositories = _repositories,
+        SelectedRepository = _selected,
+        SelectedRepositoryChanged = EventCallback.Factory.Create<string>(this, SelectAsync),
+        LoadingRepositories = _loading,
+        OnFetchRepositories = EventCallback.Factory.Create(this, FetchAsync),
+    };
+
+    private async Task ChangeProviderAsync(ChangeEventArgs e)
+    {
+        if (Types.FirstOrDefault(t => t.Type == e.Value?.ToString()) is not { } type || type.Type == Draft.ProviderType)
+            return;
+        ForgetRepositories();
+        await DraftChanged.InvokeAsync(ConnectionDraft.New(type, Kind));
+    }
+
+    private async Task ChangeSettingsAsync(IReadOnlyDictionary<string, string> settings)
+    {
+        if (settings.Any(s => !IsPlace(s.Key) && Draft.Value(s.Key) != s.Value))
+            ForgetRepositories();
+        await DraftChanged.InvokeAsync(Draft with { Settings = settings });
+    }
+
+    private async Task SelectAsync(string? fullName)
+    {
+        _selected = fullName ?? "";
+        if (_repositories.FirstOrDefault(r => r.FullName == _selected) is { } repository)
+            await DraftChanged.InvokeAsync(Draft.With(ProviderSettingKeys.Owner, repository.Owner).With(ProviderSettingKeys.Repo, repository.Name));
+    }
+
+    private async Task FetchAsync()
+    {
+        if (FetchRepositories is null) return;
+        ForgetRepositories();
+        var fetch = _fetch;
+        _loading = true;
+        try
+        {
+            var repositories = await FetchRepositories(Draft.ToConfig(Kind, Role, ""));
+            if (!ReferenceEquals(fetch, _fetch)) return;
+            _repositories = repositories;
+            _fetchMessage = $"Credentials valid: {repositories.Count} repositories found.";
+        }
+        catch (Exception ex)
+        {
+            if (!ReferenceEquals(fetch, _fetch)) return;
+            (_fetchMessage, _fetchFailed) = (ex.Message, true);
+        }
+        finally
+        {
+            if (ReferenceEquals(fetch, _fetch))
+                _loading = false;
+        }
+    }
+
+    private void ForgetRepositories()
+    {
+        _fetch = new object();
+        (_repositories, _selected, _loading, _fetchMessage, _fetchFailed) = ([], "", false, null, false);
+    }
+
+    /// <summary>Which repository it is does not change what the credentials reach.</summary>
+    private static bool IsPlace(string key) => key is ProviderSettingKeys.Owner or ProviderSettingKeys.Repo or ProviderSettingKeys.BaseBranch;
+}

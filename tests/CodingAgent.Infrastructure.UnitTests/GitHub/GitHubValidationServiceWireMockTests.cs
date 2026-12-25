@@ -46,6 +46,46 @@ public class GitHubValidationServiceWireMockTests : WireMockTestBase
             new { message = "Bad credentials" });
     }
 
+    #region FindRepositoryAccessAsync (spec 062)
+
+    private Task<GitHubRepositoryAccess?> FindAccessAsync() => new GitHubValidationService().FindRepositoryAccessAsync(
+        Server.Url!, ClientId, InstallationId, GenerateValidPrivateKeyBase64(), "acme", "api", CancellationToken.None);
+
+    /// <summary>GitHub leads the old name of a renamed repository to the new one, but answers 404 when asked for its installation.</summary>
+    [Fact]
+    public async Task FindRepositoryAccessAsync_ReturnsTheInstallationItsPermissionsAndTheCurrentName()
+    {
+        StubTokenExchange();
+        StubError(ApiPath("/repos/acme/api/installation"), 404, new { message = "Not Found" });
+        StubGet(ApiPath("/repos/acme/api-renamed/installation"), new
+        {
+            id = 777,
+            permissions = new { contents = "write", pull_requests = "read", actions = "read" },
+        });
+        StubGet(ApiPath("/repos/acme/api"), new
+        {
+            id = 1,
+            name = "api-renamed",
+            full_name = "acme/api-renamed",
+            owner = new { login = "acme", id = 1 },
+        });
+
+        (await FindAccessAsync()).Should().Be(
+            new GitHubRepositoryAccess(777, "acme/api-renamed", Contents: "write", PullRequests: "read", Issues: null, Actions: "read"));
+    }
+
+    [Fact]
+    public async Task FindRepositoryAccessAsync_WhereTheAppIsNotInstalled_IsNull()
+    {
+        StubTokenExchange();
+        StubError(ApiPath("/repos/acme/api/installation"), 404, new { message = "Not Found" });
+        StubGet(ApiPath("/repos/acme/api"), new { id = 1, name = "api", full_name = "acme/api", owner = new { login = "acme", id = 1 } });
+
+        (await FindAccessAsync()).Should().BeNull("a public repository can be read without the app");
+    }
+
+    #endregion
+
     #region ValidateAppCredentialsAsync
 
     [Fact]
@@ -204,10 +244,10 @@ public class GitHubValidationServiceWireMockTests : WireMockTestBase
     }
 
     /// <summary>
-    /// Covers the no-permissions path in ValidateRepositoryPermissionsAsync (all flags false → "none").
+    /// GitHub reports no permission of the repository to an app, whatever its installation may do, so the answer says nothing about them.
     /// </summary>
     [Fact]
-    public async Task ValidateAppCredentialsAsync_WithOwnerRepo_NoPermissions_ReturnsNone()
+    public async Task ValidateAppCredentialsAsync_WithOwnerRepo_NoReportedPermissions_SaysNothingAboutThem()
     {
         StubTokenExchange();
         StubGet(ApiPath("/repos/test-owner/test-repo"), new
@@ -225,7 +265,7 @@ public class GitHubValidationServiceWireMockTests : WireMockTestBase
             owner: "test-owner", repo: "test-repo");
 
         success.Should().BeTrue();
-        message.Should().Contain("none");
+        message.Should().Be("✅ test-owner/test-repo");
     }
 
     #endregion

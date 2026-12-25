@@ -1,27 +1,31 @@
 @using CodingAgent.Pipeline
 @using CodingAgent.Pipeline.Models
+@using CodingAgent.Web.Components.Connections
 @inherits ProviderSectionBase
 
 <section class="settings-section">
     <h2>Repositories</h2>
-    <p class="section-description">Configure target repositories where agents clone, branch, and push code. Agent labels, secrets, setup steps, steering and the commit blacklist are set on the repository's pipeline job template (Pipelines page).</p>
-    <div class="provider-list">
-        @foreach (var p in Providers)
-        {
-            <div class="provider-card">
+    <p class="section-description">Configure target repositories where agents clone, branch, and push code. Agent labels, secrets, setup steps, steering and the commit blacklist are set on the repository's pipeline (Pipelines page).</p>
+    <ConnectionGroups Connections="Providers" Projects="Projects" ChosenProjectId="@ChosenProjectId">
+        <Card Context="p">
+            <div class="provider-card" @key="p.Id">
                 <div class="provider-info">
                     <strong>@p.DisplayName</strong>
                     <span class="provider-type">@p.ProviderType</span>
-                    <span class="provider-detail">@p.Settings.GetValueOrDefault(ProviderSettingKeys.Owner, "")/@p.Settings.GetValueOrDefault(ProviderSettingKeys.Repo, "") → @p.Settings.GetValueOrDefault(ProviderSettingKeys.BaseBranch, ProviderSettingKeys.DefaultBaseBranch)</span>
+                    <span class="provider-detail">@ConnectionPlace.Full(p)</span>
                     <span class="provider-type">@p.RepositoryRole</span>
                 </div>
+                @if (Projects is not null)
+                {
+                    <ConnectionOwnerSelect Connection="p" Projects="Projects" OnChange="owner => OnOwnerChange.InvokeAsync((p, owner))" />
+                }
                 <div class="provider-actions">
                     <button class="btn-edit" @onclick="() => EditProvider(p)">Edit</button>
                     <button class="btn-delete" @onclick="() => { _deletingProviderId = p.Id; _showDeleteConfirm = true; }">Delete</button>
                 </div>
             </div>
-        }
-    </div>
+        </Card>
+    </ConnectionGroups>
 
     @if (_showDeleteConfirm && _deletingProviderId != null)
     {
@@ -62,7 +66,7 @@
                             <option value="Brain">Brain</option>
                         </select>
                     </div>
-                    <p class="form-hint">Agent labels, secrets, setup steps, steering and the commit blacklist are set on the repository's pipeline job template (Pipelines page).</p>
+                    <p class="form-hint">Agent labels, secrets, setup steps, steering and the commit blacklist are set on the repository's pipeline (Pipelines page).</p>
                 </AdditionalFields>
             </GitLabProviderForm>
         }
@@ -101,7 +105,7 @@
                             <option value="Brain">Brain</option>
                         </select>
                     </div>
-                    <p class="form-hint">Agent labels, secrets, setup steps, steering and the commit blacklist are set on the repository's pipeline job template (Pipelines page).</p>
+                    <p class="form-hint">Agent labels, secrets, setup steps, steering and the commit blacklist are set on the repository's pipeline (Pipelines page).</p>
                 </AdditionalFields>
                 <HelpContent>
                     <h4><Icon Name="lock" Size="14" /> GitHub App Setup</h4>
@@ -111,6 +115,7 @@
                     <ul>
                         <li><strong>Contents: Read &amp; write</strong> — clone, push branches, commit</li>
                         <li><strong>Pull requests: Read &amp; write</strong> — create PRs</li>
+                        <li><strong>Actions: Read</strong> — read the results of workflow runs</li>
                     </ul>
                     <p class="help-heading">Fields:</p>
                     <ul>
@@ -127,7 +132,7 @@
     }
     else
     {
-        <button class="btn-add" @onclick="ShowAddForm">+ Add repository</button>
+        <button class="btn-add" @onclick="ShowAddForm">+ Add repository connection</button>
     }
 </section>
 

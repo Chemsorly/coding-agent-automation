@@ -17,6 +17,7 @@ public sealed class ConsolidationService : IConsolidationService
     private readonly ConsolidationTemplateResolver _templateResolver;
     private readonly IWorkDistributor? _workDistributor;
     private readonly IPipelineConfigStore? _pipelineConfigStore;
+    private readonly IProviderConfigStore? _providerConfigStore;
 
     /// <inheritdoc />
     public event Action? OnChange;
@@ -34,6 +35,7 @@ public sealed class ConsolidationService : IConsolidationService
         _templateResolver = new ConsolidationTemplateResolver(deps.ProjectStore);
         _workDistributor = deps.WorkDistributor;
         _pipelineConfigStore = deps.PipelineConfigStore;
+        _providerConfigStore = deps.ProviderConfigStore;
     }
 
     /// <inheritdoc />
@@ -161,17 +163,22 @@ public sealed class ConsolidationService : IConsolidationService
         var globalConfig = _pipelineConfigStore is not null
             ? await _pipelineConfigStore.LoadPipelineConfigAsync(ct)
             : _config;
-        var config = PipelineConfigurationResolver.ApplyProjectOverrides(globalConfig, project);
+        var brain = type == ConsolidationRunType.BrainConsolidation && !string.IsNullOrEmpty(brainProviderId) && _providerConfigStore is not null
+            ? await _providerConfigStore.GetProviderConfigByIdAsync(brainProviderId, ProviderKind.Repository, ct)
+            : null;
 
         // Brain consolidation writes to the brain, so it does not run from a template whose brain is read-only.
         if (type == ConsolidationRunType.BrainConsolidation && template is not null
-            && ConsolidationTemplateFilter.IsBrainReadOnly(template, project, globalConfig))
+            && ConsolidationTemplateFilter.IsBrainReviewLocked(template, project, globalConfig, brain))
         {
             _logger.Warning(
                 "Consolidation run rejected: the brain of template {TemplateName} is read-only, so brain consolidation does not run from it",
                 templateName);
             return null;
         }
+
+        if (type == ConsolidationRunType.BrainConsolidation && !string.IsNullOrEmpty(brainProviderId) && !ConnectionUseRules.IsOwnedBy(brain, projectId))
+            return SharedBrainScope(brain?.DisplayName ?? brainProviderId, repoProviderId, brainProviderId, globalConfig);
 
         return new ConsolidationScope(
             TemplateIdValue: templateIdValue,
@@ -180,8 +187,26 @@ public sealed class ConsolidationService : IConsolidationService
             ProjectName: projectName,
             RepoProviderId: repoProviderId,
             BrainProviderId: brainProviderId,
-            Config: config);
+            RunName: template?.Name,
+            Config: PipelineConfigurationResolver.ApplyProjectOverrides(globalConfig, project));
     }
+
+    /// <summary>
+    /// Spec 062 DD8: the review of a brain that several teams can use belongs to no project and no template. Every project
+    /// admin can select a global brain, so a review with the settings of the project it happens to start from would run
+    /// their tools, secrets and time limit. Without project and template, everything that follows uses the global ones.
+    /// The repository stays: a token refresh refuses an empty one.
+    /// </summary>
+    private static ConsolidationScope SharedBrainScope(
+        string brainName, string repoProviderId, string brainProviderId, PipelineConfiguration globalConfig) => new(
+            TemplateIdValue: null,
+            TemplateName: brainName,
+            ProjectId: null,
+            ProjectName: null,
+            RepoProviderId: repoProviderId,
+            BrainProviderId: brainProviderId,
+            RunName: brainName,
+            Config: globalConfig);
 
     /// <summary>
     /// Builds a <see cref="JobDistributionRequest"/> from the resolved consolidation scope and
@@ -215,7 +240,7 @@ public sealed class ConsolidationService : IConsolidationService
             TimeoutSeconds = (int)scope.Config.AgentTimeout.TotalSeconds,
             ConsolidationRunType = type,
             ConsolidationTemplateId = scope.TemplateIdValue,
-            ConsolidationTemplateName = scope.TemplateIdValue is null ? null : scope.TemplateName,
+            ConsolidationTemplateName = scope.RunName,
             AutoDispatch = autoDispatch,
             RefactoringFocus = focus,
             ProjectId = !string.IsNullOrEmpty(scope.ProjectId) && Guid.TryParse(scope.ProjectId, out var pid)
@@ -278,6 +303,13 @@ public sealed class ConsolidationService : IConsolidationService
         if (result.Success)
             return result;
 
+        if (result.Refused)
+        {
+            _logger.Warning("ConsolidationService: {Type}/{TemplateId} was refused: {Error}",
+                type, templateIdValue ?? GlobalScopeName, result.ErrorMessage);
+            return null;
+        }
+
         // The enqueue failed; the caller can trigger again.
         _logger.Warning(
             "ConsolidationService: transient dispatch failure for {Type}/{TemplateId}: {Error}. " +
@@ -289,7 +321,7 @@ public sealed class ConsolidationService : IConsolidationService
     /// <summary>
     /// Carries the resolved template, project, configuration, and provider-ID context
     /// from <see cref="ResolveConsolidationScopeAsync"/> to the rest of
-    /// <see cref="TriggerAsync"/>.
+    /// <see cref="TriggerAsync"/>. <c>RunName</c> is what lists show: the template, or the brain of a shared brain's review.
     /// </summary>
     private sealed record ConsolidationScope(
         string? TemplateIdValue,
@@ -298,5 +330,6 @@ public sealed class ConsolidationService : IConsolidationService
         string? ProjectName,
         string RepoProviderId,
         string? BrainProviderId,
+        string? RunName,
         PipelineConfiguration Config);
 }

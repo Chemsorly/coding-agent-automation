@@ -182,6 +182,13 @@ public sealed class GitHubAppAuthService
     }
 
     /// <summary>
+    /// The installation of the app on the repository, asked for as the app itself. Throws <see cref="NotFoundException"/>
+    /// when the app is not installed there, also for a public repository.
+    /// </summary>
+    public Task<Installation> GetRepositoryInstallationAsync(string owner, string repo, CancellationToken ct) =>
+        _clientFactory(GenerateJwt(), new Uri(_apiUrl)).GitHubApps.GetRepositoryInstallationForCurrent(owner, repo).WaitAsync(ct);
+
+    /// <summary>
     /// Generates a JWT signed with the GitHub App's private key.
     /// The JWT is used to authenticate as the App and request installation tokens.
     /// </summary>

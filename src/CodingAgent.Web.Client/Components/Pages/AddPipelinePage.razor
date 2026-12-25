@@ -1,0 +1,159 @@
+@page "/projects/{ProjectId}/pipelines/new"
+@attribute [Authorize(Policy = AccessPolicies.AnyAccess)]
+@layout CockpitLayout
+@implements IDisposable
+@using CodingAgent.Pipeline.Models
+@using CodingAgent.Web.Components.Connections
+@inject CurrentAccess Access
+@inject IUiConfigClient ConfigClient
+@inject IUiProjectConnectionClient Connections
+@inject IUiProviderClient Providers
+@inject NavigationManager Nav
+
+<PageTitle>Add pipeline - Coding Agent</PageTitle>
+
+<div class="cockpit-page">
+    @if (_isLoading || !Access.IsReady)
+    {
+        <div class="monitoring-empty">Loading…</div>
+    }
+    else if (_loadError is not null)
+    {
+        <div class="settings-status status-error" data-testid="add-pipeline-load-error">@_loadError</div>
+    }
+    else if (_page is null || _project is null)
+    {
+        <div class="monitoring-empty" data-testid="project-not-found">Project not found.</div>
+    }
+    else
+    {
+        <div class="cockpit-page-header">
+            <div class="cockpit-page-titles">
+                <div class="cockpit-breadcrumb">
+                    @if (_projectsInUse)
+                    {
+                        <a href="@($"projects/{_project.Id}?tab=pipelines")">@_project.Name</a>
+                        <span class="cockpit-breadcrumb-sep">›</span>
+                        <span>Pipelines</span>
+                        <span class="cockpit-breadcrumb-sep">›</span>
+                        <span>Add</span>
+                    }
+                    else
+                    {
+                        <a href="pipelines">Pipelines</a>
+                        <span class="cockpit-breadcrumb-sep">›</span>
+                        <span>Add pipeline</span>
+                    }
+                </div>
+                <h1>Add pipeline</h1>
+                <span class="cockpit-page-sub" data-testid="add-pipeline-sub">@(_projectsInUse
+                    ? $"Connects a repository to the project {_project.Name}, so agents can work on its issues."
+                    : "Connects a repository, so agents can work on its issues.")</span>
+            </div>
+        </div>
+
+        @if (_added is not null)
+        {
+            <section class="settings-section" data-testid="add-pipeline-done">
+                <div class="settings-status status-error" role="alert">@_added.Note</div>
+                <p class="form-hint">Use "Create labels" on the tracker to try again.</p>
+                <div class="form-buttons"><a class="btn-save" href="@($"pipelines/{_added.TemplateId}")">Open the pipeline</a></div>
+            </section>
+        }
+        else
+        {
+            <AddPipelineForm ProjectId="@_project.Id" ProjectName="@_project.Name" Page="_page" GlobalConnections="_globalConnections" ProjectsInUse="_projectsInUse"
+                FetchRepositories="draft => Connections.ListRepositoriesAsync(_project.Id, draft, _cts.Token)" Add="AddAsync" OnCancel="Leave" />
+        }
+    }
+</div>
+
+@code {
+    [Parameter] public string ProjectId { get; set; } = "";
+
+    private bool _isLoading = true;
+    private string? _loadError;
+    private UiProject? _project;
+    private UiProjectConnections? _page;
+    private List<ProviderConfig>? _globalConnections;
+    private bool _projectsInUse;
+    private UiAddedRepository? _added;
+
+    private string? _loadedProjectId;
+
+    // Counts the loads, because the switcher at the top can open the form of another project on this same page.
+    private int _load;
+
+    // Stops the reads when the page is left. Adding a repository ends as started.
+    private readonly CancellationTokenSource _cts = new();
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedProjectId == ProjectId)
+            return;
+        var projectId = _loadedProjectId = ProjectId;
+        var load = ++_load;
+        _isLoading = true;
+        _loadError = null;
+        (_project, _page, _globalConnections, _added) = (null, null, null, null);
+        Loaded? loaded = null;
+        string? error = null;
+        try
+        {
+            await Access.InitializeAsync();
+            if (Access.CanAdminister(projectId))
+                loaded = await LoadAsync(projectId);
+        }
+        catch (Exception ex)
+        {
+            error = $"Failed to load the connections: {ex.Message}";
+        }
+        // Another project was opened meanwhile; its own load decides what is shown.
+        if (load != _load)
+            return;
+        (_project, _page, _globalConnections, _projectsInUse) = loaded ?? new Loaded(null, null, null, false);
+        _loadError = error;
+        _isLoading = false;
+    }
+
+    public void Dispose()
+    {
+        _cts.Cancel();
+        _cts.Dispose();
+    }
+
+    private sealed record Loaded(UiProject? Project, UiProjectConnections? Page, List<ProviderConfig>? GlobalConnections, bool ProjectsInUse);
+
+    private async Task<Loaded> LoadAsync(string projectId)
+    {
+        var token = _cts.Token;
+        var projects = await ConfigClient.GetProjectsAsync(token);
+        var page = await Connections.GetConnectionsAsync(projectId, token);
+        var seen = page?.Connections.Select(c => c.Connection).ToList() ?? [];
+        if (Access.IsAdmin)
+        {
+            foreach (var kind in new[] { ProviderKind.Repository, ProviderKind.Issue, ProviderKind.Pipeline })
+                seen.AddRange(await Providers.GetProviderConfigsAsync(kind, token));
+        }
+        return new Loaded(
+            projects.FirstOrDefault(p => p.Id == projectId), page,
+            Access.IsAdmin ? seen.Where(c => c.OwnerProjectId is null).ToList() : null,
+            ProjectScope.InUse(projects.Select(p => p.Id), seen));
+    }
+
+    private async Task AddAsync(UiAddRepositoryRequest request)
+    {
+        var load = _load;
+        var added = await Connections.AddRepositoryAsync(ProjectId, request);
+        // The user went elsewhere while the connections were checked, and stays there.
+        if (load != _load || _cts.IsCancellationRequested)
+            return;
+        if (added.Note is null)
+            Nav.NavigateTo($"pipelines/{added.TemplateId}");
+        else
+            _added = added;
+        StateHasChanged();
+    }
+
+    private void Leave() => Nav.NavigateTo(_projectsInUse ? $"projects/{ProjectId}?tab=pipelines" : "pipelines");
+}

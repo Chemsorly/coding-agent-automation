@@ -1,10 +1,12 @@
+using CodingAgent.Api.Connections;
 using CodingAgent.Contracts.Ui;
 using CodingAgent.Infrastructure.GitHub;
-using CodingAgent.Infrastructure.GitLab;
+using CodingAgent.Infrastructure.Locking;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
 using Microsoft.AspNetCore.Mvc;
 
 namespace CodingAgent.Api.Ui;
@@ -21,8 +23,9 @@ internal static class UiProviderEndpoints
     public static RouteGroupBuilder MapUiProviderEndpoints(this RouteGroupBuilder settings)
     {
         settings.MapGet("/provider-configs", GetProviderConfigs);
-        settings.MapPut("/provider-configs", SaveProviderConfig);
-        settings.MapDelete("/provider-configs/{id}", ConfigEndpoints.DeleteProviderConfig);
+        settings.MapPut("/provider-configs", SaveProviderConfig).RequireConnectionLock();
+        settings.MapDelete("/provider-configs/{id}", ConfigEndpoints.DeleteProviderConfig).RequireConnectionLock();
+        settings.MapPut("/provider-configs/owner", SetOwner).RequireConnectionLock();
 
         settings.MapPost("/provider-configs/check", Check);
         settings.MapPost("/provider-configs/actions-access", CheckActionsAccess);
@@ -39,16 +42,22 @@ internal static class UiProviderEndpoints
     /// <summary>
     /// PUT …/provider-configs — saves the draft. With <paramref name="copyFrom"/>, a new config takes
     /// its masked credentials from that stored provider (Settings creates the related issue,
-    /// repository and pipeline providers of a repository this way); the URL rule applies to it too.
+    /// repository and pipeline providers of a repository this way); the URL rule applies to it too, and the new config
+    /// gets that provider's owner, whatever the body says. The owner of a stored config never changes here.
     /// </summary>
     internal static async Task<IResult> SaveProviderConfig(
-        [FromBody] ProviderConfig draft, IProviderConfigStore store, CancellationToken ct,
+        [FromBody] ProviderConfig draft, IConfigurationStore store, IUserAccess access, ConnectionLog log, CancellationToken ct,
         string? copyFrom = null, ProviderKind? copyFromKind = null)
     {
-        var stored = await store.GetProviderConfigByIdAsync(draft.Id, draft.Kind, ct);
-        if (stored is null && copyFrom is not null && copyFromKind is { } sourceKind)
-            stored = await store.GetProviderConfigByIdAsync(copyFrom, sourceKind, ct);
+        var current = await store.GetProviderConfigByIdAsync(draft.Id, draft.Kind, ct);
+        var source = current is null && copyFrom is not null && copyFromKind is { } sourceKind
+            ? await store.GetProviderConfigByIdAsync(copyFrom, sourceKind, ct)
+            : null;
+        draft = draft.WithOwner((current ?? source ?? draft).OwnerProjectId);
+        if (await OwnerOrRoleRefusalAsync(draft, current, store, ct) is { } refused)
+            return TypedResults.BadRequest(refused);
 
+        var stored = current ?? source;
         var (config, error) = UiSecretMask.Restore(draft, stored);
         if (config is null) return TypedResults.BadRequest(error);
 
@@ -81,44 +90,91 @@ internal static class UiProviderEndpoints
                     Settings = config.Settings,
                     SetupSteps = null,
                     SteeringContent = null,
+                    OwnerProjectId = config.OwnerProjectId,
                 };
             }
         }
 
-        return await ConfigEndpoints.SaveProviderConfig(config, store, ct);
+        var result = await ConfigEndpoints.SaveProviderConfig(config, store, ct);
+        if (result is IStatusCodeHttpResult { StatusCode: >= 200 and < 300 })
+        {
+            log.Change(config, current is null ? ConnectionLog.Added : ConnectionLog.Changed,
+                UiNotificationEndpoints.CurrentUser(access), config.OwnerProjectId);
+        }
+        return result;
     }
 
-    /// <summary>POST …/check — the credentials (and, when given, the repository or project) work.</summary>
+    /// <summary>A new connection's owner must exist, and a repository in use does not become a brain, nor the reverse.</summary>
+    private static async Task<string?> OwnerOrRoleRefusalAsync(
+        ProviderConfig draft, ProviderConfig? current, IConfigurationStore store, CancellationToken ct)
+    {
+        if (current is null)
+        {
+            return draft.OwnerProjectId is { Length: > 0 } owner && await store.GetProjectByIdAsync(owner, ct) is null
+                ? $"Project {owner} does not exist."
+                : null;
+        }
+        if (current.RepositoryRole == draft.RepositoryRole)
+            return null;
+        var uses = ConnectionReferences.Find(draft.Id, await store.LoadAllTemplatesAsync(ct), await store.LoadProjectsAsync(ct));
+        return uses.Count == 0 ? null : ConnectionReferences.RoleRefusalText(current.DisplayName, uses);
+    }
+
+    /// <summary>
+    /// PUT …/provider-configs/owner — gives the connections to a project, or makes them global (spec 062 1.3). All or none: a
+    /// connection that another project or a job still uses is named, and nothing changes.
+    /// </summary>
+    internal static async Task<IResult> SetOwner(
+        [FromBody] UiConnectionOwnerRequest request, IConfigurationStore store, IConnectionStore connections, OpenWorkReader openWork,
+        IUserAccess access, ConnectionLog log, CancellationToken ct)
+    {
+        if (request.ConnectionIds is not { Count: > 0 })
+            return TypedResults.BadRequest("No connection is named.");
+        var state = await ConnectionState.LoadAsync(store, ct);
+        var owner = state.Project(request.ProjectId);
+        if (request.ProjectId is not null && owner is null)
+            return TypedResults.BadRequest($"Project {request.ProjectId} does not exist.");
+        // A JSON body can hold a null here, whatever the type says.
+        if (request.ConnectionIds.Any(id => id is null))
+            return TypedResults.BadRequest("A connection is named without its ID.");
+        if (request.ConnectionIds.FirstOrDefault(id => !state.Connections.ContainsKey(id)) is { } missing)
+            return TypedResults.BadRequest($"Connection {missing} does not exist.");
+
+        var changing = request.ConnectionIds.Distinct(StringComparer.OrdinalIgnoreCase).Select(id => state.Connections[id])
+            .Where(c => owner is null ? c.OwnerProjectId is not null : !ConnectionUseRules.IsOwnedBy(c, owner.Id))
+            .ToList();
+        var open = await openWork.ReadAsync(ct);
+        var refusals = changing.Select(c => OwnerRefusal(c, owner?.Id, state, open)).OfType<string>().ToList();
+        if (refusals.Count > 0)
+            return TypedResults.BadRequest(string.Join(" ", refusals));
+
+        await connections.SetOwnerAsync(changing.Select(c => c.Id).ToList(), owner?.Id, ct);
+        foreach (var connection in changing)
+            log.Change(connection, ConnectionLog.OwnerChanged, UiNotificationEndpoints.CurrentUser(access), owner?.Id);
+        return TypedResults.Ok();
+    }
+
+    private static string? OwnerRefusal(ProviderConfig connection, string? newOwnerId, ConnectionState state, OpenWork open)
+    {
+        if (newOwnerId is not null
+            && ConnectionUseRules.BlockingUses(connection.Id, newOwnerId, state.Templates, state.Projects) is { Count: > 0 } uses)
+            return $"\"{connection.DisplayName}\" is also used by {string.Join(", ", uses)}. Only one project can own a connection.";
+        return open.OwnerRefusal(connection, newOwnerId);
+    }
+
+    /// <summary>
+    /// POST …/check — the credentials (and, when given, the repository or project) work. A right the runs need and the
+    /// credentials lack is named in the message, but does not fail the check.
+    /// </summary>
     internal static async Task<IResult> Check(
-        [FromBody] ProviderConfig draft, IProviderConfigStore store,
-        GitHubValidationService gitHub, GitLabValidationService gitLab, CancellationToken ct)
+        [FromBody] ProviderConfig draft, IProviderConfigStore store, IConnectionChecker checker, CancellationToken ct)
     {
         var (config, error) = await ResolveAsync(draft, store, ct);
         if (config is null)
             return TypedResults.BadRequest(error);
-
-        switch (config.ProviderType)
-        {
-            case ProviderTypes.GitHub:
-                if (!TryGetInstallationId(config, out var installationId))
-                    return TypedResults.Ok(new UiProviderCheck(false, InstallationIdMessage));
-                var (success, message) = await gitHub.ValidateAppCredentialsAsync(
-                    Setting(config, ProviderSettingKeys.ApiUrl), Setting(config, ProviderSettingKeys.ClientId), installationId,
-                    Setting(config, ProviderSettingKeys.PrivateKeyBase64), ct,
-                    config.Settings.GetValueOrDefault(ProviderSettingKeys.Owner), config.Settings.GetValueOrDefault(ProviderSettingKeys.Repo));
-                return TypedResults.Ok(new UiProviderCheck(success, message));
-
-            case ProviderTypes.GitLab:
-                var apiUrl = config.Settings.GetValueOrDefault(ProviderSettingKeys.ApiUrl) is { Length: > 0 } url ? url : ProviderSettingKeys.DefaultGitLabApiUrl;
-                var result = await gitLab.ValidateAsync(
-                    apiUrl, Setting(config, ProviderSettingKeys.AccessToken), Setting(config, ProviderSettingKeys.ProjectId), ct);
-                return TypedResults.Ok(result.Success
-                    ? new UiProviderCheck(true, $"Connected to {result.ProjectPath} (access: {result.AccessLevel})")
-                    : new UiProviderCheck(false, result.ErrorMessage ?? "GitLab rejected the credentials."));
-
-            default:
-                return TypedResults.BadRequest($"There is no credential check for {config.ProviderType} providers.");
-        }
+        return ConnectionProviderTypes.Find(config.ProviderType) is null
+            ? TypedResults.BadRequest($"There is no credential check for {config.ProviderType} providers.")
+            : TypedResults.Ok(await checker.CheckAsync(config, mustProveAccess: false, ct));
     }
 
     /// <summary>POST …/actions-access — the GitHub App can read the repository's workflow runs.</summary>
@@ -143,8 +199,11 @@ internal static class UiProviderEndpoints
         [FromBody] ProviderConfig draft, IProviderConfigStore store, GitHubValidationService gitHub, CancellationToken ct)
     {
         var (config, error) = await ResolveAsync(draft, store, ct);
-        if (config is null)
-            return TypedResults.BadRequest(error);
+        return config is null ? TypedResults.BadRequest(error) : await ListRepositoriesAsync(config, gitHub, ct);
+    }
+
+    internal static async Task<IResult> ListRepositoriesAsync(ProviderConfig config, GitHubValidationService gitHub, CancellationToken ct)
+    {
         if (!TryGetInstallationId(config, out var installationId))
             return TypedResults.BadRequest(InstallationIdMessage);
 
@@ -188,9 +247,7 @@ internal static class UiProviderEndpoints
             ? await RunIssueProviderAsync(config, providers, async provider => await provider.EnsureAgentLabelsAsync(ct))
             : TypedResults.NotFound();
 
-
-
-    private const string InstallationIdMessage = "Installation ID must be a valid number.";
+    private const string InstallationIdMessage = ConnectionChecker.InstallationIdMessage;
 
     private static async Task<(ProviderConfig? Config, string? Error)> ResolveAsync(ProviderConfig draft, IProviderConfigStore store, CancellationToken ct)
     {
