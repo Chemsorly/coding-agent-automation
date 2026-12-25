@@ -32,6 +32,16 @@ public class ConnectionTargetTests
     }
 
     [Fact]
+    public void KeyOf_SlashesAroundTheNames_AndTheCaseOfTheProviderType_DoNotMatter()
+    {
+        ConnectionTarget.KeyOf(GitHub(owner: "/acme/", repo: "api/")).Should().Be(ConnectionTarget.KeyOf(GitHub()));
+        ConnectionTarget.KeyOf(GitLab(projectId: "/42/")).Should().Be(ConnectionTarget.KeyOf(GitLab()));
+        ConnectionTarget.KeyOf(Connection("github", "c2", "Api", (ProviderSettingKeys.Owner, "acme"), (ProviderSettingKeys.Repo, "api")))
+            .Should().Be(ConnectionTarget.KeyOf(GitHub()));
+        ConnectionTarget.KeyOf(Connection("gitlab", "c2", "Api", (ProviderSettingKeys.ProjectId, "42"))).Should().Be(ConnectionTarget.KeyOf(GitLab()));
+    }
+
+    [Fact]
     public void KeyOf_MissingApiUrl_MeansTheDefaultServer()
     {
         ConnectionTarget.KeyOf(GitHub()).Should().Be(ConnectionTarget.KeyOf(GitHub(apiUrl: ProviderSettingKeys.DefaultApiUrl)));

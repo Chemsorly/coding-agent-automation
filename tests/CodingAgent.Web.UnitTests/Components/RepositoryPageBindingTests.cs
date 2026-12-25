@@ -159,6 +159,37 @@ public sealed class RepositoryPageBindingTests : BunitContext
     }
 
     [Fact]
+    public async Task AProjectAdmin_SavesEveryFieldOfTheCard()
+    {
+        UiRepositoryBinding? saved = null;
+        _connections.Setup(c => c.SaveBindingAsync(Shop, "t1", It.IsAny<UiRepositoryBinding>(), It.IsAny<CancellationToken>()))
+            .Callback((string _, string _, UiRepositoryBinding b, CancellationToken _) => saved = b).Returns(Task.CompletedTask);
+        var cut = Show(ProjectAdmin, Shop, Shop, Shop);
+
+        cut.Find("[data-testid=binding-brain]").Change("b1");
+        cut.FindAll("[data-testid=binding-card] label").Single(l => l.TextContent.Trim().StartsWith("Brain read-only", StringComparison.Ordinal)).QuerySelector("input")!.Change(true);
+        cut.Find("[data-testid=binding-ci]").Change("c2");
+        cut.Find("[data-testid=binding-stack-labels]").Change("node");
+        cut.Find("input[aria-label='Enable Api']").Change(false);
+        await SaveAsync(cut);
+
+        saved.Should().BeEquivalentTo(new UiRepositoryBinding("b1", true, "c2", ["node"], false));
+    }
+
+    /// <summary>Both must be the project's: with one of them global, the switches stay the global admin's.</summary>
+    [Theory]
+    [InlineData(Shop, null)]
+    [InlineData(null, Shop)]
+    public void WithOneGlobalConnection_AProjectAdminGetsNoSwitches(string? repoOwner, string? trackerOwner)
+    {
+        var cut = Show(ProjectAdmin, repoOwner, trackerOwner, Shop);
+
+        cut.Find("[data-testid=binding-enabled-readonly]").TextContent.Should().Contain("Managed by the global admin");
+        cut.Find("[data-testid=triage-readonly]").Should().NotBeNull();
+        cut.FindAll("input[aria-label='Enable Api'], input[aria-label='Enable Triage for Api']").Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task ARefusedBinding_SaysWhy()
     {
         _connections.Setup(c => c.SaveBindingAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<UiRepositoryBinding>(), It.IsAny<CancellationToken>()))
@@ -232,6 +263,16 @@ public sealed class RepositoryPageBindingTests : BunitContext
         await cut.Find("[data-testid=hand-over-confirm] .btn-save").ClickAsync(new());
 
         cut.Find("[data-testid=binding-card] .status-error").TextContent.Should().StartWith("\"Name of c1\" is also used by template \"Ledger\"");
+    }
+
+    /// <summary>The Default project has no admins of its own, so there is nobody to hand a repository to.</summary>
+    [Fact]
+    public void ARepositoryOfTheDefaultProject_IsNotOfferedToIt()
+    {
+        var cut = Show(GlobalAdmin, project: WellKnownIds.DefaultProjectId);
+
+        cut.FindAll("[data-testid=binding-card] optgroup").Should().NotBeEmpty("there is another project");
+        cut.FindAll("[data-testid=hand-over]").Should().BeEmpty();
     }
 
     [Fact]

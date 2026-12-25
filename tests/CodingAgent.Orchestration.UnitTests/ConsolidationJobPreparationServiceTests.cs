@@ -258,7 +258,7 @@ public sealed class ConsolidationJobPreparationServiceTests
     }
 
     [Fact]
-    public async Task PrepareAsync_TemplateWithRepoAndBrain_BothResolved()
+    public async Task PrepareAsync_BrainConsolidation_GetsTheBrainWithoutTheRepository()
     {
 
         var template = new PipelineJobTemplate

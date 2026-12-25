@@ -300,14 +300,17 @@ public sealed class AddPipelineFormTests : BunitContext
         cut.Find("[data-testid=stack-labels-hint]").TextContent.Should().Be("Labels pick the quality gates and reviewers. In use here: dotnet, node.");
         EnterGitHub(cut);
         cut.Find("[data-testid=repository-labels]").Input(" dotnet, node ,");
-        foreach (var box in cut.FindAll(".choice-switches input").Select((e, i) => (e, i)).ToList())
-            cut.FindAll(".choice-switches input")[box.i].Change(box.i % 2 == 1);
+        // Each to the opposite of its default, so that one that is not sent shows.
+        var switches = cut.FindAll(".choice-switches input").Select(e => e.HasAttribute("checked")).ToList();
+        switches.Should().Equal(true, true, false, false, false);
+        for (var i = 0; i < switches.Count; i++)
+            cut.FindAll(".choice-switches input")[i].Change(!switches[i]);
         cut.Find("[data-testid=create-labels]").Change(false);
         Save(cut);
 
         _sent!.StackLabels.Should().Equal("dotnet", "node");
         (_sent.ImplementationEnabled, _sent.ReviewEnabled, _sent.DecompositionEnabled, _sent.TriageEnabled, _sent.HousekeepingEnabled, _sent.CreateLabels)
-            .Should().Be((false, true, false, true, false, false));
+            .Should().Be((false, false, true, true, true, false));
     }
 
     // ── Refusals ────────────────────────────────────────────────────────

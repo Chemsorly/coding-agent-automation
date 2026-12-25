@@ -216,6 +216,19 @@ public class TemplateBindingRulesTests
     }
 
     [Fact]
+    public void FindConflicts_OneTrackerThroughTwoConnections_IsReported()
+    {
+        var templates = new[] { Template("t1", "Api", "issues-1", "repo-1"), Template("t2", "Web", "issues-2", "repo-2"), Template("t3", "Docs", "issues-3", "repo-3") };
+
+        TemplateBindingRules.FindConflicts(templates, [Project(ProjectA, "t1", "t3"), Project(ProjectB, "t2")],
+            [
+                Connection("issues-1", ProviderKind.Issue, "api"), Connection("issues-2", ProviderKind.Issue, "api"),
+                Connection("issues-3", ProviderKind.Issue, "docs"),
+            ])
+            .Should().Equal("Templates \"Api\", \"Web\" use the same issue tracker.");
+    }
+
+    [Fact]
     public void Validate_ConnectionsToDifferentRepositories_AreAccepted()
     {
         var existing = Template("t1", "Api", "issues-1", "repo-1");

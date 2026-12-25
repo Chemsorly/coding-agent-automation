@@ -20,21 +20,25 @@ public sealed class OpenWorkPostgresTests(WorkItemPostgresFixture fixture) : ICl
         InitiatedBy = "test", TaskType = type, TimeoutSeconds = 60, ProjectId = project
     };
 
-    private async Task<OpenWork> WithAsync(WorkItemStatus status, JobDistributionRequest job, string? payload = null)
+    private async Task<OpenWork> WithAsync(WorkItemStatus status, JobDistributionRequest job)
     {
         await fixture.ResetAsync();
-        await using (var db = fixture.CreateDbContext())
-        {
-            db.WorkItems.Add(new WorkItemEntity
-            {
-                Id = Guid.NewGuid(), TaskType = job.TaskType, IssueIdentifier = job.IssueIdentifier.Value, IssueProviderConfigId = job.IssueProviderConfigId,
-                Status = status, Payload = payload ?? JsonSerializer.Serialize(job, PipelineJsonOptions.Default), TimeoutSeconds = 60,
-                CreatedAt = DateTimeOffset.UtcNow
-            });
-            await db.SaveChangesAsync();
-        }
-        return await new OpenWorkReader(fixture.CreateReplica().Factory).ReadAsync(CancellationToken.None);
+        await AddAsync(status, job, JsonSerializer.Serialize(job, PipelineJsonOptions.Default));
+        return await ReadAsync();
     }
+
+    private async Task AddAsync(WorkItemStatus status, JobDistributionRequest job, string payload)
+    {
+        await using var db = fixture.CreateDbContext();
+        db.WorkItems.Add(new WorkItemEntity
+        {
+            Id = Guid.NewGuid(), TaskType = job.TaskType, IssueIdentifier = job.IssueIdentifier.Value, IssueProviderConfigId = job.IssueProviderConfigId,
+            Status = status, Payload = payload, TimeoutSeconds = 60, CreatedAt = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync();
+    }
+
+    private Task<OpenWork> ReadAsync() => new OpenWorkReader(fixture.CreateReplica().Factory).ReadAsync(CancellationToken.None);
 
     [Theory]
     [InlineData(WorkItemStatus.Pending, true)]
@@ -85,9 +89,14 @@ public sealed class OpenWorkPostgresTests(WorkItemPostgresFixture fixture) : ICl
     public async Task APayloadThatCannotBeRead_DoesNotBreakTheOthers()
     {
         if (fixture.IsDockerUnavailable) return;
+        var readable = Job("repo", "issues", WorkItemTaskType.Implementation);
+        await fixture.ResetAsync();
+        await AddAsync(WorkItemStatus.Pending, Job("repo-2", "issues-2", WorkItemTaskType.Implementation), "[]");
+        await AddAsync(WorkItemStatus.Pending, readable, JsonSerializer.Serialize(readable, PipelineJsonOptions.Default));
 
-        var open = await WithAsync(WorkItemStatus.Pending, Job("repo", "issues", WorkItemTaskType.Implementation), payload: "[]");
+        var open = await ReadAsync();
 
-        open.Jobs.Should().BeEmpty();
+        open.Jobs.Should().ContainSingle();
+        open.DeleteRefusal(Connection("repo")).Should().Contain("used by 1 queued or running job");
     }
 }
