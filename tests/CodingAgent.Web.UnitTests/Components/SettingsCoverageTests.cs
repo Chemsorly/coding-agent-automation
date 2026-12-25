@@ -86,6 +86,7 @@ public class SettingsCoverageTests : BunitContext
         Services.AddSingleton(Mock.Of<IUiProviderClient>(c =>
             c.GetProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()) == Task.FromResult<IReadOnlyList<ProviderConfig>>(new List<ProviderConfig>())));
         Services.AddSingleton(ProjectPageClients.UiConfig().Object);
+        Services.AddSingleton(ProjectPageClients.Connections().Object);
         _configClient.Setup(c => c.GetAllTemplatesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<PipelineJobTemplate>());
         _configClient.Setup(c => c.GetProjectsAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new List<PipelineProject> { project });
         // Global admin needed so all settings fields (including BrainReadOnly, BrainConsolidationReviewEnabled)

@@ -2,15 +2,17 @@
 @using CodingAgent.Pipeline.Models
 @using CodingAgent.Contracts.Notifications
 @using CodingAgent.Web.Services
+@using CodingAgent.Web.Components.Connections
 @implements IAsyncDisposable
 @inject IUiProviderClient ProviderConfigs
 @inject IUiConfigClient UiConfig
 @inject IAccessGuard Guard
 @inject CurrentAccess Access
+@inject IUiProjectConnectionClient Connections
 
 <section class="settings-section">
     <h2>@(_loaded ? _project.Name : "")</h2>
-    <p class="section-description">Project configuration — overview, template membership, and behavioral settings that override global defaults.</p>
+    <p class="section-description">Overview, repositories, connections, and the settings that override the global defaults for this project.</p>
 
     @if (!_loaded)
     {
@@ -27,7 +29,10 @@
     {
     <div class="project-tabs">
         <button class="tab-btn @(IsTab(TabOverview))" @onclick="() => SetTab(TabOverview)">Overview</button>
-        <button class="tab-btn @(IsTab(TabTemplates))" @onclick="() => SetTab(TabTemplates)">Templates</button>
+        @if (_isStored)
+        {
+            <button class="tab-btn @(IsTab(TabRepositories))" @onclick="() => SetTab(TabRepositories)">Repositories</button>
+        }
         <button class="tab-btn @(IsTab(TabSecrets))" @onclick="() => SetTab(TabSecrets)">Secrets</button>
         <button class="tab-btn @(IsTab(TabSettings))" @onclick="() => SetTab(TabSettings)">Settings</button>
         <button class="tab-btn @(IsTab(TabMcp))" @onclick="() => SetTab(TabMcp)">MCP Servers</button>
@@ -45,9 +50,10 @@
     {
         @RenderOverviewTab()
     }
-    else if (_activeTab == TabTemplates)
+    else if (_activeTab == TabRepositories && _isStored)
     {
-        @RenderTemplatesTab()
+        <ProjectRepositoriesTab Project="_project" Templates="_allTemplates" MoveTargets="_allProjects.Where(p => p.Id != _project.Id).ToList()"
+                                OwnedConnections="OwnedConnections" ConfigClient="ConfigClient" OnChanged="ReloadAfterMoveAsync" OnShowStatus="OnShowStatus" />
     }
     else if (_activeTab == TabSecrets)
     {
@@ -83,7 +89,7 @@
     private const string McpHeadersPlaceholder = "Authorization=Bearer mytoken\nX-Org=myorg";
 
     private const string TabOverview = "overview";
-    private const string TabTemplates = "templates";
+    private const string TabRepositories = "repositories";
     private const string TabSecrets = "secrets";
     private const string TabSettings = "settings";
     private const string TabMcp = "mcp";
@@ -92,6 +98,9 @@
 
     [Parameter, EditorRequired] public string ProjectId { get; set; } = default!;
     [Parameter, EditorRequired] public IUiSettingsClient ConfigClient { get; set; } = default!;
+
+    /// <summary>The tab a link asks for ("repositories", "connections"); without one the page opens on Overview.</summary>
+    [Parameter] public string? InitialTab { get; set; }
     [Parameter] public EventCallback OnProjectSaved { get; set; }
     [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
 
@@ -104,6 +113,13 @@
     private List<ProviderConfig> _issueProviders = new();
     private List<PipelineJobTemplate> _allTemplates = new();
     private IReadOnlyList<PipelineProject> _allProjects = [];
+
+    // What the project owns and may use (spec 062); null for a project that is not stored yet.
+    private UiProjectConnections? _connections;
+    private bool _isStored;
+    private string? _shownInitialTab;
+
+    private IReadOnlyList<ProviderConfig> OwnedConnections => _connections?.Connections.Select(c => c.Connection).ToList() ?? [];
 
     // Overview fields
     private string _name = "";
@@ -127,9 +143,6 @@
     // Blacklisted paths (null = inherit global)
     private string? _blacklistedPathsText;
 
-    // Template management
-    private string? _selectedTemplateToAdd;
-
     private readonly CancellationTokenSource _cts = new();
 
     // Secrets management
@@ -151,6 +164,13 @@
 
     protected override async Task OnParametersSetAsync()
     {
+        // Only a new link switches the tab: the parent also re-renders this section for a status, with the same link.
+        if (InitialTab != _shownInitialTab)
+        {
+            _shownInitialTab = InitialTab;
+            _activeTab = string.IsNullOrEmpty(InitialTab) ? TabOverview : InitialTab;
+        }
+
         if (ProjectId == _loadedProjectId)
             return;
 
@@ -205,6 +225,9 @@
             _issueProviders = page.IssueProviders.ToList();
             _allTemplates = page.Templates.ToList();
         }
+        var connections = project is not null && Access.CanAdminister(projectId)
+            ? await Connections.GetConnectionsAsync(projectId, CancellationToken.None)
+            : null;
 
         // NOTE [WARNING] Superseded loads are detected by project ID only (here and in the catch in OnParametersSetAsync),
         // so switching A->B->A while the first load of A is pending lets both loads of A pass: if the first succeeds and
@@ -221,6 +244,8 @@
         // empty fields of a half-loaded page would remove its stored secrets and MCP servers.
         // A project that is not stored yet is being created — pre-populate with defaults, don't persist yet.
         _project = project ?? new PipelineProject { Id = projectId, Name = "", Enabled = true };
+        _isStored = project is not null;
+        _connections = connections;
 
         // Populate overview fields
         _name = _project.Name;
@@ -345,68 +370,6 @@
                 <button class="btn-save" @onclick="SaveOverviewAsync" data-testid="project-save-overview">Save Overview</button>
             </div>
         }
-    };
-
-    private RenderFragment RenderTemplatesTab() => __builder =>
-    {
-        <div class="provider-form">
-            <h3>Templates in this project</h3>
-            @if (_project.TemplateIds.Count == 0)
-            {
-                <p class="form-hint">No templates assigned to this project.</p>
-            }
-            else
-            {
-                <p class="form-hint">Listed by name, which is also the order the loop uses. The first enabled template with decomposition runs this project's epics.</p>
-                <div class="template-list">
-                    @for (var i = 0; i < _project.TemplateIds.Count; i++)
-                    {
-                        @RenderTemplateRow(i)
-                    }
-                </div>
-            }
-
-            @if (Access.IsAdmin)
-            {
-                <div class="template-add-row">
-                    <select @bind="_selectedTemplateToAdd">
-                        <option value="">— Select template to add —</option>
-                        @foreach (var template in GetAvailableTemplates())
-                        {
-                            <option value="@template.Id">@template.Name</option>
-                        }
-                    </select>
-                    <button class="btn-save" disabled="@(string.IsNullOrEmpty(_selectedTemplateToAdd))" @onclick="AddTemplate">Add</button>
-                </div>
-            }
-        </div>
-    };
-
-    private RenderFragment RenderTemplateRow(int index) => __builder =>
-    {
-        var templateId = _project.TemplateIds[index];
-        var template = _allTemplates.FirstOrDefault(t => t.Id == templateId);
-        var displayName = template?.Name ?? $"Unknown ({templateId[..8]}...)";
-
-        <div class="template-row">
-            <span class="template-name">@displayName</span>
-            @if (Access.IsAdmin)
-            {
-                <div class="template-actions">
-                    <select class="template-move-select" @onchange="e => MoveTemplateToProject(templateId, e.Value?.ToString())">
-                        <option value="">Move to…</option>
-                        @foreach (var proj in _allProjects.Where(p => p.Id != _project.Id))
-                        {
-                            <option value="@proj.Id">@proj.Name</option>
-                        }
-                    </select>
-                    @if (_project.Id != WellKnownIds.DefaultProjectId)
-                    {
-                        <button class="btn-icon btn-icon-danger" @onclick="() => RemoveTemplate(index)" title="Remove from project (moves to Default)">✕</button>
-                    }
-                </div>
-            }
-        </div>
     };
 
     private RenderFragment RenderSecretsTab() => __builder =>
@@ -721,98 +684,9 @@
         </div>
     };
 
-    private IEnumerable<PipelineJobTemplate> GetAvailableTemplates()
-    {
-        var currentProjectIds = _project.TemplateIds.ToHashSet();
-        return _allTemplates.Where(t => !currentProjectIds.Contains(t.Id));
-    }
-
-    private async Task AddTemplate()
-    {
-        if (string.IsNullOrEmpty(_selectedTemplateToAdd)) return;
-
-        // Find source project that currently owns this template
-        var sourceProject = _allProjects.FirstOrDefault(p => p.TemplateIds.Contains(_selectedTemplateToAdd));
-        if (sourceProject is null)
-        {
-            await OnShowStatus.InvokeAsync(("Template not found in any project.", true));
-            return;
-        }
-
-        try
-        {
-            await Guard.DemandAsync(AccessRole.Admin, null, "AddTemplate");
-            await ConfigClient.MoveTemplateAsync(sourceProject.Id, _project.Id, _selectedTemplateToAdd, _cts.Token);
-            _selectedTemplateToAdd = null;
-            await ReloadAfterMoveAsync("Template added to project.");
-        }
-        catch (AccessDeniedException)
-        {
-            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
-        }
-        catch (OperationCanceledException)
-        {
-            // TODO: Re-throwing OperationCanceledException from a Blazor event handler propagates through
-            // the renderer's event dispatch path. On Blazor Server this tears down the SignalR circuit;
-            // on WASM it surfaces as an unhandled JS exception. Neither produces a visible UI error.
-            // The correct pattern for routine cancellation (user navigating away) is to swallow this
-            // silently (or log it) rather than re-throw. Fix by replacing `throw` with a silent return
-            // or a log-only call.
-            throw;
-        }
-        catch (Exception ex)
-        {
-            await OnShowStatus.InvokeAsync(($"Failed to add template: {ex.Message}", true));
-        }
-    }
-
-    private async Task RemoveTemplate(int index)
-    {
-        var templateId = _project.TemplateIds[index];
-
-        try
-        {
-            await Guard.DemandAsync(AccessRole.Admin, null, "RemoveTemplate");
-            await ConfigClient.MoveTemplateAsync(_project.Id, WellKnownIds.DefaultProjectId, templateId, _cts.Token);
-            await ReloadAfterMoveAsync("Template moved to Default project.");
-        }
-        catch (AccessDeniedException)
-        {
-            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            await OnShowStatus.InvokeAsync(($"Failed to remove template: {ex.Message}", true));
-        }
-    }
-
-    private async Task MoveTemplateToProject(string templateId, string? targetProjectId)
-    {
-        if (string.IsNullOrEmpty(targetProjectId)) return;
-
-        try
-        {
-            await Guard.DemandAsync(AccessRole.Admin, null, "MoveTemplateToProject");
-            await ConfigClient.MoveTemplateAsync(_project.Id, targetProjectId, templateId, CancellationToken.None);
-            await ReloadAfterMoveAsync("Template moved to another project.");
-        }
-        catch (AccessDeniedException)
-        {
-            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
-        }
-        catch (Exception ex)
-        {
-            await OnShowStatus.InvokeAsync(($"Failed to move template: {ex.Message}", true));
-        }
-    }
-
     /// <summary>
-    /// Reads the page again after a template was moved. The move is stored, so a failed read is not reported as a failed
-    /// move: the page keeps the project and the edits it shows, and the message says that they may be old.
+    /// Reads the page again after a repository was moved or removed. That is stored, so a failed read is not reported as a
+    /// failure of it: the page keeps the project and the edits it shows, and the message says that they may be old.
     /// </summary>
     private async Task ReloadAfterMoveAsync(string done)
     {

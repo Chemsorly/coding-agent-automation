@@ -47,7 +47,7 @@ public class FirstRunBannerComponentTests : BunitContext
         var cut = Render<FirstRunBanner>();
 
         // Assert: banner markup contains the expected text
-        Assert.Contains("No job templates configured", cut.Markup);
+        Assert.Contains("No repository is set up", cut.Markup);
     }
 
     [Fact]
@@ -59,7 +59,7 @@ public class FirstRunBannerComponentTests : BunitContext
 
         var cut = Render<FirstRunBanner>();
 
-        Assert.DoesNotContain("No job templates configured", cut.Markup);
+        Assert.DoesNotContain("No repository is set up", cut.Markup);
     }
 
     [Fact]
@@ -71,7 +71,7 @@ public class FirstRunBannerComponentTests : BunitContext
         var cut = Render<FirstRunBanner>();
 
         // Banner must be suppressed so it doesn't tell users to go where they already are
-        Assert.DoesNotContain("No job templates configured", cut.Markup);
+        Assert.DoesNotContain("No repository is set up", cut.Markup);
     }
 
     [Fact]
@@ -83,7 +83,7 @@ public class FirstRunBannerComponentTests : BunitContext
         var cut = Render<FirstRunBanner>();
 
         // Banner must be suppressed for the alias route too
-        Assert.DoesNotContain("No job templates configured", cut.Markup);
+        Assert.DoesNotContain("No repository is set up", cut.Markup);
     }
 
     [Fact]
@@ -96,7 +96,7 @@ public class FirstRunBannerComponentTests : BunitContext
 
         var cut = Render<FirstRunBanner>();
 
-        Assert.Contains("No job templates configured", cut.Markup);
+        Assert.Contains("No repository is set up", cut.Markup);
     }
 
     [Fact]
@@ -135,7 +135,7 @@ public class FirstRunBannerComponentTests : BunitContext
 
         var cut = Render<FirstRunBanner>();
 
-        Assert.DoesNotContain("No job templates configured", cut.Markup);
+        Assert.DoesNotContain("No repository is set up", cut.Markup);
     }
 
     [Fact]
@@ -144,7 +144,7 @@ public class FirstRunBannerComponentTests : BunitContext
         // Arrange: banner is visible (no enabled templates, not dismissed, home route)
         SetCurrentUrl("http://localhost/");
         var cut = Render<FirstRunBanner>();
-        Assert.Contains("No job templates configured", cut.Markup); // pre-condition: banner is shown
+        Assert.Contains("No repository is set up", cut.Markup); // pre-condition: banner is shown
 
         // Act: click the dismiss button
         var dismissButton = cut.Find(".first-run-banner-dismiss");
@@ -154,7 +154,7 @@ public class FirstRunBannerComponentTests : BunitContext
         _configClient.Verify(
             s => s.DismissFirstRunBannerAsync(It.IsAny<CancellationToken>()),
             Times.Once);
-        Assert.DoesNotContain("No job templates configured", cut.Markup);
+        Assert.DoesNotContain("No repository is set up", cut.Markup);
     }
 
     [Fact]
@@ -170,7 +170,7 @@ public class FirstRunBannerComponentTests : BunitContext
         await cut.InvokeAsync(() => cut.Find(".first-run-banner-dismiss").Click());
 
         cut.Find(".inline-status-error").TextContent.Should().Contain("400 (Bad Request)");
-        Assert.Contains("No job templates configured", cut.Markup);
+        Assert.Contains("No repository is set up", cut.Markup);
 
         await cut.InvokeAsync(() => cut.Find(".inline-status-dismiss").Click());
 
@@ -187,7 +187,7 @@ public class FirstRunBannerComponentTests : BunitContext
 
         var cut = Render<FirstRunBanner>();
 
-        Assert.DoesNotContain("No job templates configured", cut.Markup);
+        Assert.DoesNotContain("No repository is set up", cut.Markup);
     }
 
     [Fact]
@@ -195,11 +195,11 @@ public class FirstRunBannerComponentTests : BunitContext
     {
         SetCurrentUrl("http://localhost/pipelines");
         var cut = Render<FirstRunBanner>();
-        Assert.DoesNotContain("No job templates configured", cut.Markup);
+        Assert.DoesNotContain("No repository is set up", cut.Markup);
 
         cut.InvokeAsync(() => SetCurrentUrl("http://localhost/overview"));
 
-        cut.WaitForAssertion(() => Assert.Contains("No job templates configured", cut.Markup));
+        cut.WaitForAssertion(() => Assert.Contains("No repository is set up", cut.Markup));
     }
 
     [Fact]
@@ -207,11 +207,11 @@ public class FirstRunBannerComponentTests : BunitContext
     {
         SetCurrentUrl("http://localhost/");
         var cut = Render<FirstRunBanner>();
-        Assert.Contains("No job templates configured", cut.Markup);
+        Assert.Contains("No repository is set up", cut.Markup);
 
         cut.InvokeAsync(() => SetCurrentUrl("http://localhost/pipelines"));
 
-        cut.WaitForAssertion(() => Assert.DoesNotContain("No job templates configured", cut.Markup));
+        cut.WaitForAssertion(() => Assert.DoesNotContain("No repository is set up", cut.Markup));
     }
 
     [Fact]
@@ -219,12 +219,12 @@ public class FirstRunBannerComponentTests : BunitContext
     {
         SetCurrentUrl("http://localhost/");
         var cut = Render<FirstRunBanner>();
-        Assert.Contains("No job templates configured", cut.Markup);
+        Assert.Contains("No repository is set up", cut.Markup);
 
         _hasEnabled = true;
         cut.InvokeAsync(() => SetCurrentUrl("http://localhost/overview"));
 
-        cut.WaitForAssertion(() => Assert.DoesNotContain("No job templates configured", cut.Markup));
+        cut.WaitForAssertion(() => Assert.DoesNotContain("No repository is set up", cut.Markup));
     }
 
     [Fact]
@@ -238,7 +238,7 @@ public class FirstRunBannerComponentTests : BunitContext
         cut.WaitForAssertion(() => Assert.Equal(2, _getFirstRunStateCalls));
 
         await cut.InvokeAsync(() => cut.Find(".first-run-banner-dismiss").Click());
-        Assert.DoesNotContain("No job templates configured", cut.Markup);
+        Assert.DoesNotContain("No repository is set up", cut.Markup);
         var callsAfterDismiss = _getFirstRunStateCalls;
 
         await cut.InvokeAsync(() => SetCurrentUrl("http://localhost/settings"));

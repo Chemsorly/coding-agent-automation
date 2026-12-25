@@ -55,22 +55,18 @@
             @if (Access.IsAdmin)
             {
                 <OnboardingChecklist
-                    HasIssueProvider="@(_issueProviders.Count > 0)"
-                    HasRepoProvider="@(_repoProviders.Count > 0)"
-                    HasProject="@(_projects.Count > 0)"
                     HasTemplate="@(_templates.Count > 0)"
                     IsLoopActive="_loop.IsLoopActive"
-                    OnAddTemplate="ShowAddForm" />
+                    OnAddRepository="() => _templateTable?.AddRepositoryAsync() ?? Task.CompletedTask" />
             }
 
-            <TemplateTableSection Templates="_templates" Projects="_projects" CanEdit="Access.IsAdmin"
+            <TemplateTableSection @ref="_templateTable" Templates="_templates" Projects="_projects" CanEdit="Access.IsAdmin"
                 IssueProviders="_issueProviders" RepoProviders="_repoProviders"
                 BrainProviders="_brainProviders" PipelineProviders="_pipelineProviders"
                 IsLoopActive="_loop.IsLoopActive" RecentlyToggled="_recentlyToggled"
                 TemplateStatuses="_loop.TemplateStatuses"
                 QualityGateConfigs="_qualityGateConfigs" ReviewerConfigs="_reviewerConfigs"
                 Routes="_routes"
-                ShowAddForm="_showAddForm" AddForm="_addForm" FormError="@_formError"
                 ShowDeleteConfirm="_showDeleteConfirm" DeletingTemplate="_deletingTemplate"
                 OnToggleEnabled="ToggleTemplateEnabled" OnToggleImplementation="ToggleImplementationEnabled"
                 OnToggleReview="ToggleReviewEnabled" OnToggleDecomposition="ToggleDecompositionEnabled"
@@ -78,8 +74,8 @@
                 OnToggleHousekeeping="ToggleHousekeepingEnabled"
                 OnToggleBranchCleanup="ToggleBranchCleanupEnabled"
                 OnConfirmRemove="ConfirmRemoveTemplate" OnMoveTemplate="MoveTemplateToProject"
-                OnShowAddForm="ShowAddForm" OnAddTemplate="AddTemplate"
-                OnCancelAdd="CancelAddForm" OnRemoveTemplate="RemoveTemplate" OnCancelDelete="CancelDelete" />
+                AddTargets="_projects.Where(p => Access.CanAdminister(p.Id)).ToList()" OnAddRepository="OpenAddRepository"
+                OnRemoveTemplate="RemoveTemplate" OnCancelDelete="CancelDelete" />
 
             <!-- ═══ Loop Controls ═══ -->
             @if (Access.HasGlobalRead)

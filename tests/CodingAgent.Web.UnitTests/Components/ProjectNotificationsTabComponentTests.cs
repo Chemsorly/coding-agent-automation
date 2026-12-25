@@ -48,6 +48,7 @@ public class ProjectNotificationsTabComponentTests : BunitContext
         Services.AddSingleton(Mock.Of<IUiProviderClient>(c =>
             c.GetProviderConfigsAsync(ProviderKind.Issue, It.IsAny<CancellationToken>()) == Task.FromResult<IReadOnlyList<ProviderConfig>>(new List<ProviderConfig>())));
         Services.AddSingleton(ProjectPageClients.UiConfig().Object);
+        Services.AddSingleton(ProjectPageClients.Connections().Object);
         _mockStore.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(Array.Empty<PipelineProject>());
         _mockStore.Setup(s => s.GetAllTemplatesAsync(It.IsAny<CancellationToken>()))

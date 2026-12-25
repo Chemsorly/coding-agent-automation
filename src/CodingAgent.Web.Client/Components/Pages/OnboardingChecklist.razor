@@ -3,7 +3,7 @@
 
 @if (_initialized && !_dismissed && !AllComplete)
 {
-    var completedCount = new[] { HasIssueProvider, HasRepoProvider, HasProject, HasTemplate, IsLoopActive }.Count(x => x);
+    var completedCount = new[] { HasTemplate, IsLoopActive }.Count(x => x);
     var foundCurrent = false;
 
     <section class="onboarding-checklist">
@@ -13,30 +13,15 @@
         </div>
         <p class="onboarding-description">Complete these steps to run your first pipeline:</p>
         <div class="onboarding-progress">
-            <div class="progress-bar" role="progressbar" aria-valuenow="@completedCount" aria-valuemin="0" aria-valuemax="5">
-                <div class="progress-fill" style="width: @((int)Math.Round(completedCount * 100.0 / 5))%"></div>
+            <div class="progress-bar" role="progressbar" aria-valuenow="@completedCount" aria-valuemin="0" aria-valuemax="2">
+                <div class="progress-fill" style="width: @((int)Math.Round(completedCount * 100.0 / 2))%"></div>
             </div>
-            <span class="progress-text">@completedCount of 5 steps complete</span>
+            <span class="progress-text">@completedCount of 2 steps complete</span>
         </div>
         <ol class="onboarding-steps">
-            <li class="@StepClass(HasIssueProvider, ref foundCurrent)">
-                @if (HasIssueProvider) { <Icon Name="check-circle" Size="16" Class="step-check-done" /> } else { <Icon Name="circle" Size="16" Class="step-check-pending" /> }
-                <a href="settings?section=providers-issue">Connect an issue tracker</a>
-            </li>
-            <li class="@StepClass(HasRepoProvider, ref foundCurrent)">
-                @if (HasRepoProvider) { <Icon Name="check-circle" Size="16" Class="step-check-done" /> } else { <Icon Name="circle" Size="16" Class="step-check-pending" /> }
-                <a href="settings?section=providers-repository">Connect a repository</a>
-            </li>
-            <li class="@StepClass(HasProject, ref foundCurrent)">
-                @if (HasProject) { <Icon Name="check-circle" Size="16" Class="step-check-done" /> } else { <Icon Name="circle" Size="16" Class="step-check-pending" /> }
-                <a href="settings?section=projects">Create a Project</a>
-            </li>
-            @* TODO(#1773): This link uses @onclick:preventDefault so the href is never followed on click — navigation depends
-               entirely on the OnAddTemplate EventCallback. If rendered outside the agent-coding page or if OnAddTemplate
-               is not wired, the link will do nothing. Consider aligning with peer links that use direct href navigation. *@
             <li class="@StepClass(HasTemplate, ref foundCurrent)">
                 @if (HasTemplate) { <Icon Name="check-circle" Size="16" Class="step-check-done" /> } else { <Icon Name="circle" Size="16" Class="step-check-pending" /> }
-                <a href="agent-coding" @onclick="OnAddTemplate" @onclick:preventDefault>Create a Pipeline Template</a>
+                <a href="pipelines" @onclick="OnAddRepository" @onclick:preventDefault>Add a repository</a>
             </li>
             <li class="@StepClass(IsLoopActive, ref foundCurrent)">
                 @if (IsLoopActive) { <Icon Name="check-circle" Size="16" Class="step-check-done" /> } else { <Icon Name="circle" Size="16" Class="step-check-pending" /> }
@@ -51,14 +36,13 @@
     private bool _dismissed;
     private readonly CancellationTokenSource _cts = new();
 
-    [Parameter, EditorRequired] public bool HasIssueProvider { get; set; }
-    [Parameter, EditorRequired] public bool HasRepoProvider { get; set; }
-    [Parameter, EditorRequired] public bool HasProject { get; set; }
     [Parameter, EditorRequired] public bool HasTemplate { get; set; }
     [Parameter, EditorRequired] public bool IsLoopActive { get; set; }
-    [Parameter] public EventCallback OnAddTemplate { get; set; }
 
-    private bool AllComplete => HasIssueProvider && HasRepoProvider && HasProject && HasTemplate && IsLoopActive;
+    /// <summary>Opens the "Add repository" form; the page asks for the project when there are several.</summary>
+    [Parameter] public EventCallback OnAddRepository { get; set; }
+
+    private bool AllComplete => HasTemplate && IsLoopActive;
 
     private static string StepClass(bool isComplete, ref bool foundCurrent)
     {

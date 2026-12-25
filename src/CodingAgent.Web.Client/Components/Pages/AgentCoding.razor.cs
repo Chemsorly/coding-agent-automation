@@ -19,6 +19,7 @@ public partial class AgentCoding : IDisposable
     [Inject] private IUiLoopClient LoopClient { get; set; } = default!;
     [Inject] private AgentCodingPageService PageService { get; set; } = default!;
     [Inject] private IJSRuntime JS { get; set; } = default!;
+    [Inject] private NavigationManager Navigation { get; set; } = default!;
     [Inject] private CurrentAccess Access { get; set; } = default!;
     [CascadingParameter] private CockpitLayout? Layout { get; set; }
 
@@ -41,11 +42,7 @@ public partial class AgentCoding : IDisposable
     private bool _disposed;
 
     // Template Table UI State
-    private bool _showAddForm;
-    private TemplateTableSection.TemplateFormModel _addForm = new();
-#pragma warning disable CS0414 // Value is read in .razor partial
-    private string? _formError;
-#pragma warning restore CS0414
+    private TemplateTableSection? _templateTable;
     private bool _showDeleteConfirm;
     private PipelineJobTemplate? _deletingTemplate;
     private HashSet<string> _recentlyToggled = new();
@@ -209,16 +206,8 @@ public partial class AgentCoding : IDisposable
 
     // ── Template Table Callbacks ──
 
-    private void ShowAddForm()
-    {
-        _addForm = new TemplateTableSection.TemplateFormModel();
-        var defaultProject = _projects.FirstOrDefault(p => p.Id == WellKnownIds.DefaultProjectId) ?? _projects.FirstOrDefault();
-        if (defaultProject != null) _addForm.ProjectId = defaultProject.Id;
-        _formError = null;
-        _showAddForm = true;
-    }
+    private void OpenAddRepository(string projectId) => Navigation.NavigateTo($"projects/{projectId}/repositories/new");
 
-    private void CancelAddForm() { _showAddForm = false; _formError = null; }
     private void CancelDelete() => _showDeleteConfirm = false;
     private void ConfirmRemoveTemplate(PipelineJobTemplate template) { _deletingTemplate = template; _showDeleteConfirm = true; }
 
@@ -332,20 +321,6 @@ public partial class AgentCoding : IDisposable
             await PageService.ToggleBranchCleanupEnabledAsync(current, prev);
             await InvokeAsync(StateHasChanged);
         });
-    }
-
-    /// <summary>Saves the add-template form.</summary>
-    private async Task AddTemplate()
-    {
-        _formError = null;
-        var (valid, formError) = PageService.ValidateAddTemplate(_addForm);
-        if (!valid) { _formError = formError; return; }
-
-        var (success, error, successMessage) = await PageService.AddTemplateAsync(_addForm);
-        if (!success) { _errorMessage = error; return; }
-        _showAddForm = false;
-        _successMessage = WithLoopNote(successMessage);
-        _ = ClearSuccessAfterDelay();
     }
 
     private async Task RemoveTemplate()

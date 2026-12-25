@@ -20,18 +20,13 @@ public class OnboardingChecklistComponentTests : BunitContext
     public void Checklist_RendersWhenIncomplete()
     {
         var cut = Render<OnboardingChecklist>(p => p
-            .Add(s => s.HasIssueProvider, false)
-            .Add(s => s.HasRepoProvider, false)
-            .Add(s => s.HasProject, false)
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddTemplate, EventCallback.Empty));
+            .Add(s => s.OnAddRepository, EventCallback.Empty));
 
         Assert.Contains("Getting Started", cut.Markup);
-        Assert.Contains("Connect an issue tracker", cut.Markup);
-        Assert.Contains("Connect a repository", cut.Markup);
-        Assert.Contains("Create a Project", cut.Markup);
-        Assert.Contains("Create a Pipeline Template", cut.Markup);
+        Assert.Contains("Add a repository", cut.Markup);
+        Assert.DoesNotContain("Create a Project", cut.Markup);
         Assert.DoesNotContain("Register an Agent", cut.Markup);
         Assert.Contains("Start the pipeline loop", cut.Markup);
     }
@@ -40,12 +35,9 @@ public class OnboardingChecklistComponentTests : BunitContext
     public void Checklist_HidesWhenAllComplete()
     {
         var cut = Render<OnboardingChecklist>(p => p
-            .Add(s => s.HasIssueProvider, true)
-            .Add(s => s.HasRepoProvider, true)
-            .Add(s => s.HasProject, true)
             .Add(s => s.HasTemplate, true)
             .Add(s => s.IsLoopActive, true)
-            .Add(s => s.OnAddTemplate, EventCallback.Empty));
+            .Add(s => s.OnAddRepository, EventCallback.Empty));
 
         Assert.DoesNotContain("Getting Started", cut.Markup);
     }
@@ -54,56 +46,39 @@ public class OnboardingChecklistComponentTests : BunitContext
     public void Checklist_ShowsCheckmarkForCompletedSteps()
     {
         var cut = Render<OnboardingChecklist>(p => p
-            .Add(s => s.HasIssueProvider, true)
-            .Add(s => s.HasRepoProvider, false)
-            .Add(s => s.HasProject, true)
-            .Add(s => s.HasTemplate, false)
+            .Add(s => s.HasTemplate, true)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddTemplate, EventCallback.Empty));
+            .Add(s => s.OnAddRepository, EventCallback.Empty));
 
         var steps = cut.FindAll(".onboarding-steps li");
-        Assert.Equal(5, steps.Count);
-
-        // Step 1 (Issue Provider) — complete
+        Assert.Equal(2, steps.Count);
         Assert.Contains("step-complete", steps[0].ClassName);
-        // Step 2 (Repo Provider) — incomplete
         Assert.DoesNotContain("step-complete", steps[1].ClassName ?? "");
-        // Step 3 (Project) — complete
-        Assert.Contains("step-complete", steps[2].ClassName);
     }
 
     [Fact]
-    public void Checklist_LinksPointToCorrectTargets()
+    public void Checklist_AddRepository_OpensTheForm()
     {
+        var opened = 0;
         var cut = Render<OnboardingChecklist>(p => p
-            .Add(s => s.HasIssueProvider, false)
-            .Add(s => s.HasRepoProvider, false)
-            .Add(s => s.HasProject, false)
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddTemplate, EventCallback.Empty));
+            .Add(s => s.OnAddRepository, () => opened++));
 
-        var links = cut.FindAll("a[href]");
-        Assert.Contains(links, l => l.GetAttribute("href") == "settings?section=providers-issue");
-        Assert.Contains(links, l => l.GetAttribute("href") == "settings?section=providers-repository");
-        Assert.Contains(links, l => l.GetAttribute("href") == "settings?section=projects");
-        Assert.Contains(links, l => l.GetAttribute("href") == "agent-coding");
-        // TODO: The template link uses @onclick:preventDefault so the href is never navigated on click.
-        // This assertion only validates the href attribute, not that clicking triggers OnAddTemplate.
-        // Consider adding a test that verifies the OnAddTemplate callback is invoked on click.
-        Assert.DoesNotContain(links, l => l.GetAttribute("href") == "fleet");
+        var link = Assert.Single(cut.FindAll(".onboarding-steps a[href]"));
+        Assert.Equal("pipelines", link.GetAttribute("href"));
+        link.Click();
+
+        Assert.Equal(1, opened);
     }
 
     [Fact]
     public void Checklist_DismissButtonHidesChecklist()
     {
         var cut = Render<OnboardingChecklist>(p => p
-            .Add(s => s.HasIssueProvider, false)
-            .Add(s => s.HasRepoProvider, false)
-            .Add(s => s.HasProject, false)
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddTemplate, EventCallback.Empty));
+            .Add(s => s.OnAddRepository, EventCallback.Empty));
 
         Assert.Contains("Getting Started", cut.Markup);
 
@@ -119,12 +94,9 @@ public class OnboardingChecklistComponentTests : BunitContext
             .ReturnsAsync("true");
 
         var cut = Render<OnboardingChecklist>(p => p
-            .Add(s => s.HasIssueProvider, false)
-            .Add(s => s.HasRepoProvider, false)
-            .Add(s => s.HasProject, false)
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddTemplate, EventCallback.Empty));
+            .Add(s => s.OnAddRepository, EventCallback.Empty));
 
         // After OnAfterRenderAsync runs, component should be hidden
         cut.WaitForState(() => !cut.Markup.Contains("Getting Started"), TimeSpan.FromSeconds(1));
@@ -132,86 +104,43 @@ public class OnboardingChecklistComponentTests : BunitContext
     }
 
     [Theory]
-    [InlineData(0, false, false, false, false, false)]
-    [InlineData(3, true, true, true, false, false)]
-    [InlineData(4, true, true, true, true, false)]
-    public void Checklist_ShowsProgressCount(int expectedCount, bool hasIssue, bool hasRepo, bool hasProject, bool hasTemplate, bool isLoop)
+    [InlineData(0, 0, false, false)]
+    [InlineData(1, 50, true, false)]
+    [InlineData(1, 50, false, true)]
+    public void Checklist_ShowsTheProgress(int done, int width, bool hasTemplate, bool isLoop)
     {
         var cut = Render<OnboardingChecklist>(p => p
-            .Add(s => s.HasIssueProvider, hasIssue)
-            .Add(s => s.HasRepoProvider, hasRepo)
-            .Add(s => s.HasProject, hasProject)
             .Add(s => s.HasTemplate, hasTemplate)
             .Add(s => s.IsLoopActive, isLoop)
-            .Add(s => s.OnAddTemplate, EventCallback.Empty));
+            .Add(s => s.OnAddRepository, EventCallback.Empty));
 
-        Assert.Contains($"{expectedCount} of 5 steps complete", cut.Markup);
-    }
-
-    [Theory]
-    [InlineData(0, "0", false, false, false, false, false)]
-    [InlineData(60, "3", true, true, true, false, false)]
-    public void Checklist_ProgressBarWidth_ReflectsCompletion(int expectedWidth, string expectedAriaValue, bool hasIssue, bool hasRepo, bool hasProject, bool hasTemplate, bool isLoop)
-    {
-        // When all complete, the component hides — skip that case
-        if (hasIssue && hasRepo && hasProject && hasTemplate && isLoop)
-            return;
-
-        var cut = Render<OnboardingChecklist>(p => p
-            .Add(s => s.HasIssueProvider, hasIssue)
-            .Add(s => s.HasRepoProvider, hasRepo)
-            .Add(s => s.HasProject, hasProject)
-            .Add(s => s.HasTemplate, hasTemplate)
-            .Add(s => s.IsLoopActive, isLoop)
-            .Add(s => s.OnAddTemplate, EventCallback.Empty));
-
-        var progressFill = cut.Find(".progress-fill");
-        Assert.Contains($"width: {expectedWidth}%", progressFill.GetAttribute("style"));
-
+        Assert.Contains($"{done} of 2 steps complete", cut.Markup);
+        Assert.Contains($"width: {width}%", cut.Find(".progress-fill").GetAttribute("style"));
         var progressBar = cut.Find("[role='progressbar']");
-        Assert.Equal(expectedAriaValue, progressBar.GetAttribute("aria-valuenow"));
-        Assert.Equal("5", progressBar.GetAttribute("aria-valuemax"));
+        Assert.Equal(done.ToString(), progressBar.GetAttribute("aria-valuenow"));
+        Assert.Equal("2", progressBar.GetAttribute("aria-valuemax"));
     }
 
     [Fact]
     public void Checklist_HighlightsCurrentStep()
     {
-        // First two steps complete, third should be "current"
         var cut = Render<OnboardingChecklist>(p => p
-            .Add(s => s.HasIssueProvider, true)
-            .Add(s => s.HasRepoProvider, true)
-            .Add(s => s.HasProject, false)
-            .Add(s => s.HasTemplate, false)
+            .Add(s => s.HasTemplate, true)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddTemplate, EventCallback.Empty));
+            .Add(s => s.OnAddRepository, EventCallback.Empty));
 
         var steps = cut.FindAll(".onboarding-steps li");
-        Assert.Equal(5, steps.Count);
-
-        // Steps 1-2: complete
         Assert.Contains("step-complete", steps[0].ClassName);
-        Assert.Contains("step-complete", steps[1].ClassName);
-        // Step 3: current (first incomplete)
-        Assert.Contains("step-current", steps[2].ClassName);
-        // Steps 4-5: neither complete nor current
-        Assert.DoesNotContain("step-complete", steps[3].ClassName ?? "");
-        Assert.DoesNotContain("step-current", steps[3].ClassName ?? "");
-        // TODO: steps[4] (step 5) is not asserted here — a bug that incorrectly marks the last step
-        // as step-current or step-complete when it should not be would go undetected.
-        // Add: Assert.DoesNotContain("step-complete", steps[4].ClassName ?? "");
-        //      Assert.DoesNotContain("step-current", steps[4].ClassName ?? "");
+        Assert.Contains("step-current", steps[1].ClassName);
     }
 
     [Fact]
     public void Checklist_CompletedStepsHaveCheckCircleIcon()
     {
         var cut = Render<OnboardingChecklist>(p => p
-            .Add(s => s.HasIssueProvider, true)
-            .Add(s => s.HasRepoProvider, false)
-            .Add(s => s.HasProject, false)
-            .Add(s => s.HasTemplate, false)
+            .Add(s => s.HasTemplate, true)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddTemplate, EventCallback.Empty));
+            .Add(s => s.OnAddRepository, EventCallback.Empty));
 
         var steps = cut.FindAll(".onboarding-steps li");
 
@@ -224,12 +153,9 @@ public class OnboardingChecklistComponentTests : BunitContext
     public void Checklist_PendingStepsHaveCircleIcon()
     {
         var cut = Render<OnboardingChecklist>(p => p
-            .Add(s => s.HasIssueProvider, false)
-            .Add(s => s.HasRepoProvider, false)
-            .Add(s => s.HasProject, false)
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddTemplate, EventCallback.Empty));
+            .Add(s => s.OnAddRepository, EventCallback.Empty));
 
         var steps = cut.FindAll(".onboarding-steps li");
 
@@ -242,12 +168,9 @@ public class OnboardingChecklistComponentTests : BunitContext
     public void Checklist_DoesNotPoll()
     {
         var cut = Render<OnboardingChecklist>(p => p
-            .Add(s => s.HasIssueProvider, false)
-            .Add(s => s.HasRepoProvider, false)
-            .Add(s => s.HasProject, false)
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddTemplate, EventCallback.Empty));
+            .Add(s => s.OnAddRepository, EventCallback.Empty));
 
         Assert.Empty(cut.FindComponents<CodingAgent.Web.Components.Shared.AutoRefresh>());
     }
@@ -256,12 +179,9 @@ public class OnboardingChecklistComponentTests : BunitContext
     public void Checklist_FirstIncompleteStep_IsCurrentWhenNoneComplete()
     {
         var cut = Render<OnboardingChecklist>(p => p
-            .Add(s => s.HasIssueProvider, false)
-            .Add(s => s.HasRepoProvider, false)
-            .Add(s => s.HasProject, false)
             .Add(s => s.HasTemplate, false)
             .Add(s => s.IsLoopActive, false)
-            .Add(s => s.OnAddTemplate, EventCallback.Empty));
+            .Add(s => s.OnAddRepository, EventCallback.Empty));
 
         var steps = cut.FindAll(".onboarding-steps li");
 

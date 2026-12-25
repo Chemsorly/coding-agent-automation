@@ -1,0 +1,128 @@
+@using CodingAgent.Pipeline.Models
+@inject IUiProjectConnectionClient Connections
+@inject IAccessGuard Guard
+@inject CurrentAccess Access
+
+@* The repositories of a project: each leads to its own page; adding, moving and removing happen here. *@
+<div class="provider-form">
+    <h3>Repositories in this project</h3>
+    @if (Project.TemplateIds.Count == 0)
+    {
+        <p class="form-hint">No repositories yet.</p>
+    }
+    else
+    {
+        <p class="form-hint">Listed by name, which is also the order the loop uses. The first enabled repository with decomposition runs this project's epics.</p>
+        <div class="template-list">
+            @foreach (var id in Project.TemplateIds)
+            {
+                var template = Templates.FirstOrDefault(t => t.Id == id);
+                <div class="template-row" @key="id">
+                    <a class="template-name" href="@($"pipelines/{id}")">@NameOf(id)</a>
+                    @if (template is { Enabled: false })
+                    {
+                        <span class="badge-disabled-table">disabled</span>
+                    }
+                    <div class="template-actions">
+                        @if (Access.IsAdmin && MoveTargets.Count > 0)
+                        {
+                            <select class="template-move-select" aria-label="@($"Move {NameOf(id)} to another project")" @onchange="e => MoveAsync(id, e.Value?.ToString())">
+                                <option value="">Move to…</option>
+                                @foreach (var target in MoveTargets)
+                                {
+                                    <option value="@target.Id">@target.Name</option>
+                                }
+                            </select>
+                        }
+                        @if (CanRemove(template))
+                        {
+                            <button type="button" class="btn-delete" @onclick="() => _removing = id" data-testid="remove-repository">Remove</button>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+
+    @if (_removing is not null)
+    {
+        <div class="agent-detail-confirm" data-testid="remove-repository-confirm">
+            <p>Remove "@NameOf(_removing)"? Agents stop working on it. Its runs and its connections stay.</p>
+            <div class="confirm-buttons">
+                <button type="button" class="btn-delete" @onclick="RemoveAsync">Remove</button>
+                <button type="button" class="btn-cancel" @onclick="() => _removing = null">Cancel</button>
+            </div>
+        </div>
+    }
+
+    <div class="form-buttons">
+        <a class="btn-save" href="@($"projects/{Project.Id}/repositories/new")" data-testid="add-repository">Add repository</a>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public PipelineProject Project { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlyList<PipelineJobTemplate> Templates { get; set; } = [];
+
+    /// <summary>The other projects, for the global admin.</summary>
+    [Parameter] public IReadOnlyList<PipelineProject> MoveTargets { get; set; } = [];
+
+    /// <summary>The connections the project owns: a project admin removes only repositories on one of them.</summary>
+    [Parameter] public IReadOnlyList<ProviderConfig> OwnedConnections { get; set; } = [];
+    [Parameter, EditorRequired] public IUiSettingsClient ConfigClient { get; set; } = default!;
+
+    /// <summary>Raised with what was done, after a move or a removal was stored.</summary>
+    [Parameter] public EventCallback<string> OnChanged { get; set; }
+    [Parameter] public EventCallback<(string Message, bool IsError)> OnShowStatus { get; set; }
+
+    private string? _removing;
+
+    private string NameOf(string id) => Templates.FirstOrDefault(t => t.Id == id)?.Name ?? $"Unknown ({UiFormatters.Truncate(id, 8)})";
+
+    private bool CanRemove(PipelineJobTemplate? template) =>
+        Access.IsAdmin || (template is not null && Access.CanAdminister(Project.Id) && OwnedConnections.Any(c => c.Id == template.RepoProviderId));
+
+    private async Task MoveAsync(string id, string? targetId)
+    {
+        if (string.IsNullOrEmpty(targetId)) return;
+        var target = MoveTargets.FirstOrDefault(p => p.Id == targetId)?.Name;
+        await DoAsync("move", $"Moved \"{NameOf(id)}\" to {target}.", async () =>
+        {
+            await Guard.DemandAsync(AccessRole.Admin, null, "MoveTemplateToProject");
+            await ConfigClient.MoveTemplateAsync(Project.Id, targetId, id, CancellationToken.None);
+        });
+    }
+
+    private async Task RemoveAsync()
+    {
+        if (_removing is not { } id) return;
+        _removing = null;
+        await DoAsync("remove", $"Removed \"{NameOf(id)}\".", async () =>
+        {
+            await Guard.DemandAsync(AccessRole.Admin, Project.Id, "RemoveRepository");
+            if (Access.IsAdmin)
+                await ConfigClient.DeleteTemplateAsync(Project.Id, id, CancellationToken.None);
+            else
+                await Connections.RemoveRepositoryAsync(Project.Id, id);
+        });
+    }
+
+    private async Task DoAsync(string what, string done, Func<Task> change)
+    {
+        try
+        {
+            await change();
+        }
+        catch (AccessDeniedException)
+        {
+            await OnShowStatus.InvokeAsync((AccessDeniedException.UserMessage, true));
+            return;
+        }
+        catch (Exception ex)
+        {
+            await OnShowStatus.InvokeAsync(($"Failed to {what} the repository: {ex.Message}", true));
+            return;
+        }
+        await OnChanged.InvokeAsync(done);
+    }
+}

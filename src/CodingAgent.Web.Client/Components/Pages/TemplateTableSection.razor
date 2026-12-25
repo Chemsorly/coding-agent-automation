@@ -8,7 +8,7 @@
     @if (Templates.Count == 0)
     {
         <p class="section-description">Templates define how the pipeline processes issues — which providers to use, quality gates to apply, and dispatch rules.</p>
-        <div class="monitoring-empty">No pipeline job templates configured. Add at least one template to enable the multi-repo loop.</div>
+        <div class="monitoring-empty">No pipeline job templates configured. Add a repository to enable the multi-repo loop.</div>
     }
     else
     {
@@ -297,24 +297,37 @@
         }
     }
 
-    @* Spec 049: template configuration is admin-only; the add form and confirmations are never rendered. *@
-    @if (CanEdit && ShowAddForm)
+    @* Whoever administers a project adds repositories to it (spec 062); the rest of the table stays the global admin's. *@
+    @if (AddTargets.Count > 0)
     {
-        <TemplateAddForm Form="AddForm" FormError="@FormError" Projects="Projects"
-            IssueProviders="IssueProviders" RepoProviders="RepoProviders"
-            BrainProviders="BrainProviders" PipelineProviders="PipelineProviders"
-            LabelPreview="@(!string.IsNullOrEmpty(AddForm.RepoProviderId) ? GetLabelPreview(AddForm.RequiredLabels) : new LabelPreviewResult())"
-            OnSave="OnAddTemplate" OnCancel="OnCancelAdd" />
-    }
-    else if (CanEdit)
-    {
-        <button class="btn-add" style="margin-top: 12px;" @onclick="() => OnShowAddForm.InvokeAsync()">+ Add Template</button>
+        @if (_choosesProject)
+        {
+            <div class="agent-detail-confirm" data-testid="add-repository-project">
+                <div class="form-group">
+                    <label for="add-repository-target">Add a repository to</label>
+                    <select id="add-repository-target" @bind="_addTargetId">
+                        @foreach (var project in AddTargets)
+                        {
+                            <option value="@project.Id">@project.Name</option>
+                        }
+                    </select>
+                </div>
+                <div class="confirm-buttons">
+                    <button class="btn-save" @onclick="() => OnAddRepository.InvokeAsync(_addTargetId)">Continue</button>
+                    <button class="btn-cancel" @onclick="() => _choosesProject = false">Cancel</button>
+                </div>
+            </div>
+        }
+        else
+        {
+            <button class="btn-add" style="margin-top: 12px;" @onclick="AddRepositoryAsync">+ Add repository</button>
+        }
     }
 
     @if (CanEdit && ShowDeleteConfirm && DeletingTemplate != null)
     {
         <div class="agent-detail-confirm" style="margin-top: 12px;">
-            <p>Remove template <strong>@DeletingTemplate.Name</strong>?</p>
+            <p>Remove "@DeletingTemplate.Name"? Agents stop working on it. Its runs and its connections stay.</p>
             <div class="confirm-buttons">
                 <button class="btn-delete" @onclick="() => OnRemoveTemplate.InvokeAsync()">Remove</button>
                 <button class="btn-cancel" @onclick="() => OnCancelDelete.InvokeAsync()">Cancel</button>

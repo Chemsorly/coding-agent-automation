@@ -34,9 +34,6 @@ public partial class TemplateTableSection
     /// <summary>Spec 053 req 3.4: per template Id, the route each task type resolves to.</summary>
     [Parameter, EditorRequired] public IReadOnlyDictionary<string, IReadOnlyList<UiResolvedRoute>> Routes { get; set; } = new Dictionary<string, IReadOnlyList<UiResolvedRoute>>();
 
-    [Parameter] public bool ShowAddForm { get; set; }
-    [Parameter] public TemplateFormModel AddForm { get; set; } = new();
-    [Parameter] public string? FormError { get; set; }
     [Parameter] public bool ShowDeleteConfirm { get; set; }
     [Parameter] public PipelineJobTemplate? DeletingTemplate { get; set; }
 
@@ -49,15 +46,33 @@ public partial class TemplateTableSection
     [Parameter] public EventCallback<(PipelineJobTemplate, bool)> OnToggleBranchCleanup { get; set; }
     [Parameter] public EventCallback<PipelineJobTemplate> OnConfirmRemove { get; set; }
     [Parameter] public EventCallback<(TemplateId TemplateId, string SourceProjectId, string TargetProjectId)> OnMoveTemplate { get; set; }
-    [Parameter] public EventCallback OnShowAddForm { get; set; }
-    [Parameter] public EventCallback OnAddTemplate { get; set; }
-    [Parameter] public EventCallback OnCancelAdd { get; set; }
+
+    /// <summary>The projects the user administers and so may add a repository to.</summary>
+    [Parameter] public IReadOnlyList<PipelineProject> AddTargets { get; set; } = [];
+
+    /// <summary>Opens the "Add repository" form of the project with this ID.</summary>
+    [Parameter] public EventCallback<string> OnAddRepository { get; set; }
     [Parameter] public EventCallback OnRemoveTemplate { get; set; }
     [Parameter] public EventCallback OnCancelDelete { get; set; }
 
     private string? _moveMenuTemplateId;
     private string? _expandedPreviewTemplateId;
     private string? _expandedFeaturesTemplateId;
+    private bool _choosesProject;
+    private string _addTargetId = "";
+
+    /// <summary>Opens the form, after the choice of the project when there are several. The onboarding list calls it too.</summary>
+    public async Task AddRepositoryAsync()
+    {
+        if (AddTargets.Count == 0) return;
+        _addTargetId = AddTargets[0].Id;
+        if (AddTargets.Count == 1)
+        {
+            await OnAddRepository.InvokeAsync(_addTargetId);
+            return;
+        }
+        _choosesProject = true;
+    }
 
     // Number of columns: 9 with the Actions column (admins), 8 without it.
     private int _columnCount => CanEdit ? 9 : 8;
@@ -150,24 +165,10 @@ public partial class TemplateTableSection
         }
     }
 
+    /// <summary>The repository settings that <see cref="RepositorySettingsEditor"/> edits.</summary>
     public class TemplateFormModel
     {
         public string Name { get; set; } = "";
-        public string ProjectId { get; set; } = "";
-        public string IssueProviderId { get; set; } = "";
-        public string RepoProviderId { get; set; } = "";
-        public string BrainProviderId { get; set; } = "";
-        public string PipelineProviderId { get; set; } = "";
-        public bool HousekeepingEnabled { get; set; } = false;
-        public int? HousekeepingConcurrencyLimit { get; set; } = null;
-        public bool HousekeepingBranchCleanupEnabled { get; set; } = false;
-        public bool BrainReadOnly { get; set; }
-        public bool ImplementationEnabled { get; set; } = true;
-        public bool ReviewEnabled { get; set; } = true;
-        public bool DecompositionEnabled { get; set; }
-        public bool TriageEnabled { get; set; }
-
-        // ── Repository settings (moved from ProviderConfig) ───────────────
         public IReadOnlyList<string>? RequiredLabels { get; set; }
         public Dictionary<string, string>? Secrets { get; set; }
         public IReadOnlyList<SetupStep>? SetupSteps { get; set; }

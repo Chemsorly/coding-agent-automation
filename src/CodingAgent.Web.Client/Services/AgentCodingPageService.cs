@@ -161,65 +161,6 @@ public class AgentCodingPageService : DrawerStateAccessorBase
         return (true, null);
     }
 
-    public (bool Valid, string? FormError) ValidateAddTemplate(TemplateTableSection.TemplateFormModel form)
-    {
-        if (string.IsNullOrWhiteSpace(form.Name)) return (false, "Name is required.");
-        if (string.IsNullOrEmpty(form.IssueProviderId)) return (false, "Issue Provider is required.");
-        if (string.IsNullOrEmpty(form.RepoProviderId)) return (false, "Repo Provider is required.");
-
-        // A new template is enabled, so it must meet the binding rules the API enforces on save.
-        var candidate = new PipelineJobTemplate
-        {
-            Id = string.Empty,
-            Name = form.Name.Trim(),
-            IssueProviderId = form.IssueProviderId,
-            RepoProviderId = form.RepoProviderId,
-            Enabled = true
-        };
-        var projectId = string.IsNullOrEmpty(form.ProjectId) ? WellKnownIds.DefaultProjectId : form.ProjectId;
-        var conflict = TemplateBindingRules.Validate(candidate, projectId, Templates, Projects, [.. IssueProviders, .. RepoProviders]);
-        return conflict is null ? (true, null) : (false, conflict);
-    }
-
-    public async Task<(bool Success, string? Error, string? SuccessMessage)> AddTemplateAsync(TemplateTableSection.TemplateFormModel form)
-    {
-        if (await DeniedAsync(AccessRole.Admin) is { } denied) return (false, denied, null);
-        var newTemplate = WithRepositorySettings(new PipelineJobTemplate
-        {
-            Id = Guid.NewGuid().ToString(),
-            Name = form.Name.Trim(),
-            IssueProviderId = form.IssueProviderId,
-            RepoProviderId = form.RepoProviderId,
-            BrainProviderId = string.IsNullOrEmpty(form.BrainProviderId) ? null : form.BrainProviderId,
-            PipelineProviderId = string.IsNullOrEmpty(form.PipelineProviderId) ? null : form.PipelineProviderId,
-            BrainReadOnly = form.BrainReadOnly,
-            ImplementationEnabled = form.ImplementationEnabled,
-            ReviewEnabled = form.ReviewEnabled,
-            DecompositionEnabled = form.DecompositionEnabled,
-            TriageEnabled = form.TriageEnabled,
-            HousekeepingEnabled = form.HousekeepingEnabled,
-            HousekeepingConcurrencyLimit = form.HousekeepingConcurrencyLimit,
-            HousekeepingBranchCleanupEnabled = form.HousekeepingBranchCleanupEnabled,
-            Enabled = true
-        }, form);
-        var targetProjectId = string.IsNullOrEmpty(form.ProjectId) ? WellKnownIds.DefaultProjectId : form.ProjectId;
-        try { await _settings.SaveTemplateAsync(targetProjectId, newTemplate, CancellationToken.None); }
-        catch (Exception ex) { return (false, $"Failed to save: {ex.Message}", null); }
-        Templates.Add(newTemplate);
-        await LoadProjectsAsync();
-        return (true, null, $"Template \"{newTemplate.Name}\" added.");
-    }
-
-    /// <summary>Applies the five repository-settings fields from <paramref name="form"/> to <paramref name="template"/>.</summary>
-    private static PipelineJobTemplate WithRepositorySettings(PipelineJobTemplate template, TemplateTableSection.TemplateFormModel form) => template with
-    {
-        RequiredLabels = form.RequiredLabels is { Count: > 0 } ? form.RequiredLabels : null,
-        Secrets = form.Secrets is { Count: > 0 } ? new Dictionary<string, string>(form.Secrets) : null,
-        SetupSteps = form.SetupSteps is { Count: > 0 } ? form.SetupSteps : null,
-        SteeringContent = !string.IsNullOrEmpty(form.SteeringContent) ? form.SteeringContent : null,
-        BlacklistedPaths = form.BlacklistedPaths is { Count: > 0 } ? form.BlacklistedPaths : null,
-    };
-
     public async Task<(bool Success, string? Error, string? SuccessMessage)> RemoveTemplateAsync(PipelineJobTemplate template)
     {
         if (await DeniedAsync(AccessRole.Admin) is { } denied) return (false, denied, null);
