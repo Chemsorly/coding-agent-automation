@@ -53,6 +53,9 @@ public static class ApiInfrastructureServiceExtensions
 
         // ── Distributed lock provider (Postgres advisory locks) ─────────────
         services.AddDistributedLockProvider(connectionString);
+        services.AddSingleton(sp => new ConnectionLock(
+            sp.GetRequiredService<IDistributedLockProvider>(), sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(_ => new ConnectionLog(Serilog.Log.Logger));
 
         // ── Polly resilience pipelines ──────────────────────────────────────
         services.RegisterResiliencePipelines();
