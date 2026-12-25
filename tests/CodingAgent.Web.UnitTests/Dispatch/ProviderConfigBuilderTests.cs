@@ -23,6 +23,7 @@ public class ProviderConfigBuilderTests
     private readonly DispatchInfrastructure _infra;
 
     private const string RepoProviderId = "repo-1";
+    private const string IssueProviderId = "issue-1";
     private const string AgentProviderId = "agent-1";
     private const string BrainProviderId = "brain-1";
     private const string PipelineProviderId = "pipeline-1";
@@ -149,40 +150,68 @@ public class ProviderConfigBuilderTests
 
     // ── PrepareDispatchCoreAsync — tokens, and a project's other repositories as clone-only ──
 
-    /// <summary>Token vending that passes configs through and records what was prepared how.</summary>
+    /// <summary>What token vending returned for the job's configs and for the clone-only configs.</summary>
+    private readonly List<ProviderConfig> _vendedJobConfigs = [];
+    private readonly List<ProviderConfig> _vendedCloneConfigs = [];
+
+    /// <summary>The read-only ids of each call that vended the job's configs.</summary>
+    private readonly List<IReadOnlySet<string>?> _readOnlyIdsPerCall = [];
+
+    /// <summary>
+    /// Token vending that returns a new instance per config, as the real service does, so vended and raw configs can
+    /// be told apart. Records what was prepared how.
+    /// </summary>
     private (List<ProviderConfig> JobConfigs, List<ProviderConfig> CloneConfigs) CapturePreparedConfigs()
     {
         var jobConfigs = new List<ProviderConfig>();
         var cloneConfigs = new List<ProviderConfig>();
         _mockTokenVending
             .Setup(t => t.PrepareAgentConfigsAsync(It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<string>(), It.IsAny<RepositoryTokenScope>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()))
-            .ReturnsAsync((IReadOnlyList<ProviderConfig> configs, string _, RepositoryTokenScope _, CancellationToken _, IReadOnlySet<string>? _) => { jobConfigs.AddRange(configs); return configs; });
+            .ReturnsAsync((IReadOnlyList<ProviderConfig> configs, string _, RepositoryTokenScope _, CancellationToken _, IReadOnlySet<string>? readOnlyIds) =>
+            {
+                jobConfigs.AddRange(configs);
+                _readOnlyIdsPerCall.Add(readOnlyIds);
+                var vended = CopyOf(configs);
+                _vendedJobConfigs.AddRange(vended);
+                return vended;
+            });
         _mockTokenVending
             .Setup(t => t.PrepareReadOnlyCloneConfigsAsync(It.IsAny<IReadOnlyList<ProviderConfig>>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((IReadOnlyList<ProviderConfig> configs, CancellationToken _) => { cloneConfigs.AddRange(configs); return configs; });
+            .ReturnsAsync((IReadOnlyList<ProviderConfig> configs, CancellationToken _) =>
+            {
+                cloneConfigs.AddRange(configs);
+                var vended = CopyOf(configs);
+                _vendedCloneConfigs.AddRange(vended);
+                return vended;
+            });
         return (jobConfigs, cloneConfigs);
     }
 
+    private static IReadOnlyList<ProviderConfig> CopyOf(IReadOnlyList<ProviderConfig> configs) =>
+        configs.Select(c => CreateConfig(c.Id, c.Kind)).ToList();
+
     /// <summary>
-    /// A dispatch about a pull request (a review's subject), so no tracker is read; the pipeline configuration is the
-    /// global default.
+    /// A dispatch about a pull request (a review's subject), so no tracker is read. The pipeline configuration is the
+    /// default, apart from the global and the project's brain read-only settings.
     /// </summary>
     private DispatchCoreRequest CoreRequest(
         string? brainProviderId = null,
         IReadOnlyList<string>? additionalRepoProviderIds = null,
-        RepositoryTokenScope repoTokenScope = RepositoryTokenScope.Push)
+        RepositoryTokenScope repoTokenScope = RepositoryTokenScope.Push,
+        bool globalBrainReadOnly = false,
+        bool? projectBrainReadOnly = null)
     {
         _mockConfigStore.Setup(s => s.LoadPipelineConfigAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PipelineConfiguration());
+            .ReturnsAsync(new PipelineConfiguration { BrainReadOnly = globalBrainReadOnly });
         return new DispatchCoreRequest(
             StackLabels: null,
             IssueIdentifier: new IssueIdentifier("5"),
-            IssueProviderId: new ProviderConfigId(RepoProviderId),
+            IssueProviderId: new ProviderConfigId(IssueProviderId),
             RepoProviderId: new ProviderConfigId(RepoProviderId),
             AgentConfig: AgentConfig,
             BrainProviderId: brainProviderId,
             PipelineProviderId: null,
-            Project: new PipelineProject { Id = "project-1", Name = "Project" },
+            Project: new PipelineProject { Id = "project-1", Name = "Project", BrainReadOnly = projectBrainReadOnly },
             Logger: _logger,
             RepoTokenScope: repoTokenScope,
             AdditionalRepoProviderIds: additionalRepoProviderIds,
@@ -204,6 +233,8 @@ public class ProviderConfigBuilderTests
         jobConfigs.Select(c => c.Id).Should().Equal(RepoProviderId, AgentProviderId);
         cloneConfigs.Select(c => c.Id).Should().Equal("repo-2");
         result!.Value.ProviderConfigs.Select(c => c.Id).Should().Equal(RepoProviderId, AgentProviderId, "repo-2");
+        result.Value.ProviderConfigs.Should().Equal([.. _vendedJobConfigs, .. _vendedCloneConfigs],
+            "the agent gets what token vending returned, never the raw configs with their private keys");
     }
 
     [Fact]
@@ -217,6 +248,86 @@ public class ProviderConfigBuilderTests
             CancellationToken.None);
 
         cloneConfigs.Should().BeEmpty("the job's own repository and brain already have job configs");
+    }
+
+    [Fact]
+    public async Task PrepareDispatchCoreAsync_AdditionalIds_PrepareEachOtherRepositoryOnce_AndNeverLookUpAnEmptyId()
+    {
+        SetupConfigStore();
+        _mockConfigStore.Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Repository, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[]
+            {
+                CreateConfig(RepoProviderId, ProviderKind.Repository),
+                CreateConfig("repo-2", ProviderKind.Repository),
+                CreateConfig("repo-3", ProviderKind.Repository)
+            });
+        var (_, cloneConfigs) = CapturePreparedConfigs();
+
+        await _infra.PrepareDispatchCoreAsync(
+            CoreRequest(additionalRepoProviderIds: ["repo-2", "", "repo-2", null!, RepoProviderId, "repo-3"]),
+            CancellationToken.None);
+
+        cloneConfigs.Select(c => c.Id).Should().Equal("repo-2", "repo-3");
+        _mockConfigStore.Verify(s => s.GetProviderConfigByIdAsync(
+            It.IsAny<string>(), ProviderKind.Repository, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Theory]
+    [InlineData(true, null, false)]  // the global setting
+    [InlineData(false, true, false)] // the project's own setting, over the global one
+    [InlineData(false, null, true)]  // the repository template's switch
+    public async Task PrepareDispatchCoreAsync_WithAReadOnlyBrain_ShouldPassOnlyTheBrainAsReadOnly(
+        bool globalReadOnly, bool? projectReadOnly, bool templateReadOnly)
+    {
+        SetupConfigStore();
+        _mockConfigStore.Setup(s => s.LoadAllTemplatesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PipelineJobTemplate
+            {
+                Id = "template-1",
+                Name = "T",
+                IssueProviderId = IssueProviderId,
+                RepoProviderId = RepoProviderId,
+                BrainReadOnly = templateReadOnly
+            }]);
+        CapturePreparedConfigs();
+
+        await _infra.PrepareDispatchCoreAsync(
+            CoreRequest(BrainProviderId, globalBrainReadOnly: globalReadOnly, projectBrainReadOnly: projectReadOnly),
+            CancellationToken.None);
+
+        _vendedJobConfigs.Select(c => c.Id).Should().Equal(RepoProviderId, AgentProviderId, BrainProviderId);
+        _readOnlyIdsPerCall.Should().ContainSingle().Which.Should().Equal(BrainProviderId);
+    }
+
+    [Theory]
+    [InlineData(false, null)] // neither setting
+    [InlineData(true, false)] // the project's own setting, over the global one
+    public async Task PrepareDispatchCoreAsync_WithAWritableBrain_ShouldPassNoReadOnlyIds(
+        bool globalReadOnly, bool? projectReadOnly)
+    {
+        SetupConfigStore();
+        CapturePreparedConfigs();
+
+        await _infra.PrepareDispatchCoreAsync(
+            CoreRequest(BrainProviderId, globalBrainReadOnly: globalReadOnly, projectBrainReadOnly: projectReadOnly),
+            CancellationToken.None);
+
+        _vendedJobConfigs.Select(c => c.Id).Should().Equal(RepoProviderId, AgentProviderId, BrainProviderId);
+        _readOnlyIdsPerCall.Should().ContainSingle().Which.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task PrepareDispatchCoreAsync_WithAReadOnlySettingButNoBrain_ShouldPassNoReadOnlyIds(string? brainProviderId)
+    {
+        SetupConfigStore();
+        CapturePreparedConfigs();
+
+        await _infra.PrepareDispatchCoreAsync(
+            CoreRequest(brainProviderId, globalBrainReadOnly: true), CancellationToken.None);
+
+        _readOnlyIdsPerCall.Should().ContainSingle().Which.Should().BeNull();
     }
 
     [Fact]

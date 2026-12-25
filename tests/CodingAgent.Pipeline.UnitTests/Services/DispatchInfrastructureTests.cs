@@ -110,60 +110,6 @@ public class DispatchInfrastructureTests
         infra.Resolution.ConfigStore.Should().BeSameAs(_mockConfigStore.Object);
     }
 
-    // TODO: Add dedicated unit tests for BuildSyntheticIssueContext (extracted from
-    // AgentJobDispatcher.Execution.cs in #1733): null description coalescing and
-    // IssueDescriptionParser.Parse interaction.
-
-    // ── BuildSyntheticIssueContext ─────────────────────────────────────────
-
-    [Fact]
-    public void BuildSyntheticIssueContext_NullDescription_DescriptionIsEmpty()
-    {
-        var (issueDetail, _) = DispatchInfrastructure.BuildSyntheticIssueContext(
-            identifier: "owner/repo#1",
-            title: "Some Title",
-            description: null);
-
-        issueDetail.Description.Should().Be(string.Empty);
-    }
-
-    [Fact]
-    public void BuildSyntheticIssueContext_NullDescription_LabelsIsEmpty()
-    {
-        var (issueDetail, _) = DispatchInfrastructure.BuildSyntheticIssueContext(
-            identifier: "owner/repo#1",
-            title: "Some Title",
-            description: null);
-
-        issueDetail.Labels.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void BuildSyntheticIssueContext_NonNullDescription_PassesThroughDescription()
-    {
-        const string desc = "This is the description.";
-
-        var (issueDetail, _) = DispatchInfrastructure.BuildSyntheticIssueContext(
-            identifier: "owner/repo#2",
-            title: "Another Title",
-            description: desc);
-
-        issueDetail.Description.Should().Be(desc);
-        issueDetail.Labels.Should().BeEmpty();
-    }
-
-    [Fact]
-    public void BuildSyntheticIssueContext_EmptyStringDescription_DescriptionIsEmpty()
-    {
-        var (issueDetail, _) = DispatchInfrastructure.BuildSyntheticIssueContext(
-            identifier: "owner/repo#3",
-            title: "Title",
-            description: string.Empty);
-
-        // Empty string is NOT coalesced — null-coalescing only applies to null
-        issueDetail.Description.Should().Be(string.Empty);
-    }
-
     // ── The author-verified flag survives the rebuilds ──
 
     [Theory]

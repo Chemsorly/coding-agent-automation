@@ -15,16 +15,15 @@ namespace CodingAgent.Agent.UnitTests;
 /// Persisted ProviderConfig.SteeringContent → Config store round-trip → Dispatch lookup logic
 /// → JobAssignmentMessage.RepoSteeringContent → WriteSteeringStep → File written to workspace.
 ///
-/// This test integrates the Infrastructure persistence layer (JsonConfigurationStore),
-/// the dispatch extraction logic (same LINQ as AgentJobDispatcher.Execution.cs:65),
+/// This test integrates a configuration store (InMemoryConfigurationStore),
+/// the dispatch extraction logic (same lookup by repository id as AssignmentEnricher),
 /// and the Agent workspace write step (WriteSteeringStep) in a single flow.
 ///
 /// Guards against regression of the dead code path documented in issue #1652, where
 /// TokenVendingService.CloneWithSettings previously dropped SteeringContent.
 ///
-/// TODO: This test does not exercise TokenVendingService.CloneWithSettings (the actual root cause).
-/// A unit test on CloneWithSettings or an integration test including PrepareProviderConfigsAsync
-/// would close the gap if TokenVendingService.cs:258 is accidentally modified.
+/// This test does not run token vending (the actual root cause); that the vended copy keeps
+/// SteeringContent is covered by TokenVendingServiceTests.PrepareAgentConfigsAsync_PreservesSteeringContent.
 /// </summary>
 [Trait("Category", "Integration")]
 public class RepoSteeringContentIntegrationTests : IDisposable
@@ -59,8 +58,8 @@ public class RepoSteeringContentIntegrationTests : IDisposable
 
     /// <summary>
     /// Proves the full integration path: persist a ProviderConfig with SteeringContent,
-    /// load it from the real config store, simulate the dispatch lookup (same logic as
-    /// AgentJobDispatcher.Execution.cs:65), build a JobAssignmentMessage, execute
+    /// load it from the config store, simulate the dispatch lookup (same lookup by repository id
+    /// as AssignmentEnricher), build a JobAssignmentMessage, execute
     /// WriteSteeringStep, and verify the repo steering file is written to the workspace.
     /// </summary>
     [Fact]
@@ -90,11 +89,11 @@ public class RepoSteeringContentIntegrationTests : IDisposable
         // Act (Phase 1): Load from the config store — proves persistence round-trip
         var loadedConfigs = await _configStore.LoadProviderConfigsAsync(ProviderKind.Repository, CancellationToken.None);
 
-        // Simulate the dispatch lookup logic from AgentJobDispatcher.Execution.cs:65
-        // TODO: This LINQ is copy-pasted from the real dispatcher. If the dispatcher's lookup is modified
-        // incorrectly, this test will still pass. Consider calling the actual dispatcher method to guard
+        // Simulate the dispatch lookup of AssignmentEnricher
+        // TODO: This lookup is copied from AssignmentEnricher. If the enricher's lookup is modified
+        // incorrectly, this test will still pass. Consider calling the actual enricher method to guard
         // against regressions in the dispatch extraction code path.
-        // RepoSteeringContent = ctx.ProviderConfigs.FirstOrDefault(c => c.Id == ctx.RepoProviderId)?.SteeringContent
+        // RepoSteeringContent = providerConfigs.TryGetProviderConfig(identity.RepoProviderConfigId)?.SteeringContent
         var repoSteeringContent = loadedConfigs.FirstOrDefault(c => c.Id == repoProviderId)?.SteeringContent;
 
         // Assert (Phase 1): SteeringContent survived persistence
