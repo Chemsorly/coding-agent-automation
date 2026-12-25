@@ -86,7 +86,20 @@ public sealed class ConsolidationServiceTests
         _logger,
         _config,
         _mockProjectStore.Object,
-        WorkDistributor: _mockWorkDistributor.Object));
+        WorkDistributor: _mockWorkDistributor.Object,
+        ProviderConfigStore: ConnectionsWithTheProjectsBrain()));
+
+    /// <summary>The brain belongs to the templates' project, so its review is the project's (spec 062).</summary>
+    private static IProviderConfigStore ConnectionsWithTheProjectsBrain()
+    {
+        var store = new Mock<IProviderConfigStore>();
+        store.Setup(s => s.GetProviderConfigByIdAsync("bp-1", ProviderKind.Repository, It.IsAny<CancellationToken>())).ReturnsAsync(
+            new ProviderConfig
+            {
+                Id = "bp-1", Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = "Brain", OwnerProjectId = WellKnownIds.DefaultProjectId
+            });
+        return store.Object;
+    }
 
     #region TriggerAsync — creates run and persists
 

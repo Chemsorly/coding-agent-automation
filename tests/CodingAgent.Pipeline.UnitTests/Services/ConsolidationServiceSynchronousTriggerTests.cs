@@ -101,8 +101,9 @@ public sealed class ConsolidationServiceSynchronousTriggerTests
         // A re-trigger returning a ConsolidationTriggerResult with a null WorkItemId would still pass.
         // Add run!.WorkItemId.Should().NotBeNullOrEmpty() to confirm WorkItemId propagation is wired correctly.
         run!.Type.Should().Be(ConsolidationRunType.BrainConsolidation);
-        run.TemplateId.Should().Be(Template.Id);
-        run.TemplateName.Should().Be(Template.Name);
+        // Spec 062: this host knows no connections, so the brain counts as shared and its review has no template.
+        run.TemplateId.Should().BeNull();
+        run.TemplateName.Should().Be(Template.BrainProviderId);
         run.RunId.Should().NotBeNullOrEmpty("each run must have a unique identifier");
 
         // Assert: IWorkDistributor.DistributeAsync was called exactly once
@@ -120,8 +121,8 @@ public sealed class ConsolidationServiceSynchronousTriggerTests
                     r.RepoProviderConfigId == Template.RepoProviderId &&
                     r.BrainProviderConfigId == Template.BrainProviderId &&
                     r.ConsolidationRunType == ConsolidationRunType.BrainConsolidation &&
-                    r.ConsolidationTemplateId == Template.Id &&
-                    r.ConsolidationTemplateName == Template.Name),
+                    r.ConsolidationTemplateId == null &&
+                    r.ConsolidationTemplateName == Template.BrainProviderId),
                 It.IsAny<CancellationToken>()),
             Times.Once,
             "the JobDistributionRequest must carry correct consolidation-specific fields");
