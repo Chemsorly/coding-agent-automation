@@ -6,81 +6,32 @@ using Microsoft.Playwright;
 namespace CodingAgent.Web.E2ETests.Tests;
 
 /// <summary>
-/// Tests that validate template CRUD form validation and error feedback.
-/// Ensures the UI shows clear validation messages when form inputs are invalid.
+/// Adding and removing repositories on the Pipelines page: what the form "Add repository" refuses, and that a saved
+/// repository appears in the table. The rights and the projects are in <see cref="ProjectConnectionsTests"/>.
 /// </summary>
 [Trait("Category", "E2E")]
 [Collection(E2ECollection.Name)]
 public sealed class TemplateValidationTests : E2ETestBase
 {
+    private readonly List<string> _requests = [];
+
     public TemplateValidationTests(E2EFixture fixture) : base(fixture) { }
 
     [Fact]
-    public async Task AddTemplate_MissingName_ShowsValidationError()
+    public async Task AddRepository_WithoutCredentials_NamesTheMissingFields_WithoutCallingTheApi()
     {
-        // Arrange: navigate to agent-coding page
-        var codingPage = new AgentCodingPage(Page, BaseUrl);
-        await codingPage.NavigateAsync();
+        var form = await OpenFormAsync();
 
-        // Act: click "+ Add Template" button
-        await Page.ClickAsync("button.btn-add:has-text('Add Template')");
-        await Page.WaitForSelectorAsync("div.provider-form", new() { Timeout = 5_000 });
+        await form.SubmitAsync();
 
-        // Leave name empty, select providers
-        // Note: Nth(0) is Project dropdown, Nth(1) is Issue Provider, Nth(2) is Repo Provider
-        var issueSelect = Page.Locator("div.provider-form select").Nth(1);
-        await issueSelect.SelectOptionAsync(new SelectOptionValue { Label = "E2E Issue Provider" });
-        var repoSelect = Page.Locator("div.provider-form select").Nth(2);
-        await repoSelect.SelectOptionAsync(new SelectOptionValue { Label = "E2E Repo Provider" });
-
-        // Click Save without filling name
-        await Page.ClickAsync("div.form-buttons button.btn-save");
-
-        // Wait for validation error to appear
-        await Page.WaitForSelectorAsync("div.provider-form .settings-status.status-error", new() { Timeout = 5_000 });
-
-        // Assert: validation error is shown
-        var errorMsg = await Page.TextContentAsync("div.provider-form .settings-status.status-error");
-        Assert.NotNull(errorMsg);
-        Assert.Contains("Name is required", errorMsg);
+        await Assertions.Expect(form.Part(AddRepositoryPageObject.Repository).Locator("[data-testid='part-error']")).ToBeVisibleAsync();
+        await Assertions.Expect(form.Error.Filter(new() { HasText = "Name is required." })).ToBeVisibleAsync();
+        Assert.DoesNotContain(_requests, r => r.StartsWith("POST", StringComparison.Ordinal) && r.EndsWith("/repositories", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task AddTemplate_MissingIssueProvider_ShowsValidationError()
+    public async Task AddRepository_RepositoryAlreadyInUse_IsRefused()
     {
-        // Arrange: navigate to agent-coding page
-        var codingPage = new AgentCodingPage(Page, BaseUrl);
-        await codingPage.NavigateAsync();
-
-        // Act: click "+ Add Template" button
-        await Page.ClickAsync("button.btn-add:has-text('Add Template')");
-        await Page.WaitForSelectorAsync("div.provider-form", new() { Timeout = 5_000 });
-
-        // Fill name but leave issue provider empty
-        var nameInput = Page.Locator("div.provider-form input[type='text']").First;
-        await nameInput.FillAsync("Test Template");
-
-        // Select repo provider but not issue provider
-        // Note: Nth(0) is Project dropdown, Nth(1) is Issue Provider, Nth(2) is Repo Provider
-        var repoSelect = Page.Locator("div.provider-form select").Nth(2);
-        await repoSelect.SelectOptionAsync(new SelectOptionValue { Label = "E2E Repo Provider" });
-
-        // Click Save
-        await Page.ClickAsync("div.form-buttons button.btn-save");
-
-        // Wait for validation error to appear
-        await Page.WaitForSelectorAsync("div.provider-form .settings-status.status-error", new() { Timeout = 5_000 });
-
-        // Assert: validation error is shown
-        var errorMsg = await Page.TextContentAsync("div.provider-form .settings-status.status-error");
-        Assert.NotNull(errorMsg);
-        Assert.Contains("Issue Provider is required", errorMsg);
-    }
-
-    [Fact]
-    public async Task AddTemplate_DuplicateProviderCombo_ShowsValidationError()
-    {
-        // Arrange: seed an existing template with issue-e2e + repo-e2e
         await Fixture.ConfigStore.SaveTemplateAsync(WellKnownIds.DefaultProjectId, new PipelineJobTemplate
         {
             Id = "existing-template",
@@ -89,75 +40,55 @@ public sealed class TemplateValidationTests : E2ETestBase
             RepoProviderId = "repo-e2e",
             Enabled = true
         }, CancellationToken.None);
+        var form = await OpenFormAsync();
+        await ChooseStoredConnectionsAsync(form);
+        await form.NameInput.FillAsync("Duplicate");
 
-        // Act: navigate and try to add a duplicate
-        var codingPage = new AgentCodingPage(Page, BaseUrl);
-        await codingPage.NavigateAsync();
+        await form.SubmitAsync();
 
-        await Page.ClickAsync("button.btn-add:has-text('Add Template')");
-        await Page.WaitForSelectorAsync("div.provider-form", new() { Timeout = 5_000 });
-
-        // Fill all fields with same provider combination
-        var nameInput = Page.Locator("div.provider-form input[type='text']").First;
-        await nameInput.FillAsync("Duplicate Template");
-
-        // Note: Nth(0) is Project dropdown, Nth(1) is Issue Provider, Nth(2) is Repo Provider
-        var issueSelect = Page.Locator("div.provider-form select").Nth(1);
-        await issueSelect.SelectOptionAsync(new SelectOptionValue { Label = "E2E Issue Provider" });
-        var repoSelect = Page.Locator("div.provider-form select").Nth(2);
-        await repoSelect.SelectOptionAsync(new SelectOptionValue { Label = "E2E Repo Provider" });
-
-        // Click Save
-        await Page.ClickAsync("div.form-buttons button.btn-save");
-
-        // Wait for duplicate validation error to appear
-        await Page.WaitForSelectorAsync("div.provider-form .settings-status.status-error", new() { Timeout = 5_000 });
-
-        // Assert: duplicate validation error is shown
-        var errorMsg = await Page.TextContentAsync("div.provider-form .settings-status.status-error");
-        Assert.NotNull(errorMsg);
-        Assert.Contains("already used", errorMsg);
+        await Assertions.Expect(form.Error.First).ToContainTextAsync("Existing Template");
+        var templates = await Fixture.ConfigStore.LoadAllTemplatesAsync(CancellationToken.None);
+        Assert.DoesNotContain(templates, t => t.Name == "Duplicate");
     }
 
     [Fact]
-    public async Task AddTemplate_Success_AppearsInTableAndShowsMessage()
+    public async Task AddRepository_WithStoredConnections_AppearsInTheTable()
     {
-        // Arrange: ensure no templates exist initially
+        var form = await OpenFormAsync();
+        await ChooseStoredConnectionsAsync(form);
+        await form.NameInput.FillAsync("New Repository");
 
-        // Act: navigate and add a template
-        var codingPage = new AgentCodingPage(Page, BaseUrl);
-        await codingPage.NavigateAsync();
+        await form.SaveAsync();
+        await new AgentCodingPage(Page, BaseUrl).NavigateAsync();
 
-        await Page.ClickAsync("button.btn-add:has-text('Add Template')");
-        await Page.WaitForSelectorAsync("div.provider-form", new() { Timeout = 5_000 });
+        await Assertions.Expect(Page.Locator(".monitoring-table")).ToContainTextAsync("New Repository");
+    }
 
-        var nameInput = Page.Locator("div.provider-form input[type='text']").First;
-        await nameInput.FillAsync("New Valid Template");
+    [Fact]
+    public async Task AddRepository_Cancel_LeavesTheForm_AndSavesNothing()
+    {
+        await OpenFormAsync();
 
-        // Note: Nth(0) is Project dropdown, Nth(1) is Issue Provider, Nth(2) is Repo Provider
-        var issueSelect = Page.Locator("div.provider-form select").Nth(1);
-        await issueSelect.SelectOptionAsync(new SelectOptionValue { Label = "E2E Issue Provider" });
-        var repoSelect = Page.Locator("div.provider-form select").Nth(2);
-        await repoSelect.SelectOptionAsync(new SelectOptionValue { Label = "E2E Repo Provider" });
+        await Page.ClickAsync("div.form-buttons button.btn-cancel");
 
-        await Page.ClickAsync("div.form-buttons button.btn-save");
+        await Assertions.Expect(Page.Locator("[data-testid='add-repository-save']")).ToHaveCountAsync(0);
+        Assert.Empty(await Fixture.ConfigStore.LoadAllTemplatesAsync(CancellationToken.None));
+    }
 
-        // Wait for success message to appear
-        await Page.WaitForSelectorAsync(".settings-status.status-success", new() { Timeout = 5_000 });
+    private async Task<AddRepositoryPageObject> OpenFormAsync()
+    {
+        Page.Request += (_, request) => _requests.Add($"{request.Method} {request.Url}");
+        var form = new AddRepositoryPageObject(Page, BaseUrl);
+        await form.OpenFromPipelinesAsync("Default");
+        return form;
+    }
 
-        // Assert: success message appears
-        var successMsg = await Page.QuerySelectorAsync(".settings-status.status-success");
-        Assert.NotNull(successMsg);
-        var successText = await successMsg.TextContentAsync();
-        Assert.Contains("New Valid Template", successText);
-
-        // Assert: template appears in the table
-        var tableText = await Page.TextContentAsync(".monitoring-table");
-        Assert.Contains("New Valid Template", tableText);
-
-        // Assert: form is closed
-        var formVisible = await Page.Locator("div.provider-form").CountAsync();
-        Assert.Equal(0, formVisible);
+    private static async Task ChooseStoredConnectionsAsync(AddRepositoryPageObject form)
+    {
+        await form.UseExistingAsync(AddRepositoryPageObject.Repository, "E2E Repo Provider");
+        await form.ChooseAsync(AddRepositoryPageObject.Tracker, "Another connection");
+        await form.UseExistingAsync(AddRepositoryPageObject.Tracker, "E2E Issue Provider");
+        await form.ChooseAsync(AddRepositoryPageObject.Ci, "None");
     }
 
     [Fact]
@@ -213,30 +144,5 @@ public sealed class TemplateValidationTests : E2ETestBase
         // Assert: success message appears
         var successMsg = await Page.QuerySelectorAsync(".settings-status.status-success");
         Assert.NotNull(successMsg);
-    }
-
-    [Fact]
-    public async Task AddTemplate_CancelButton_ClosesForm()
-    {
-        // Act: navigate and open the add form
-        var codingPage = new AgentCodingPage(Page, BaseUrl);
-        await codingPage.NavigateAsync();
-
-        await Page.ClickAsync("button.btn-add:has-text('Add Template')");
-        await Page.WaitForSelectorAsync("div.provider-form", new() { Timeout = 5_000 });
-
-        // Assert: form is visible
-        var formVisible = await Page.Locator("div.provider-form").CountAsync();
-        Assert.True(formVisible > 0);
-
-        // Act: click Cancel
-        await Page.ClickAsync("div.form-buttons button.btn-cancel");
-
-        // Wait for form to close
-        await Page.WaitForSelectorAsync("div.provider-form", new() { State = WaitForSelectorState.Hidden, Timeout = 5_000 });
-
-        // Assert: form is closed
-        var formVisibleAfter = await Page.Locator("div.provider-form").CountAsync();
-        Assert.Equal(0, formVisibleAfter);
     }
 }

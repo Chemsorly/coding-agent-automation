@@ -13,11 +13,9 @@ namespace CodingAgent.Web.E2ETests.Tests;
 /// button, and the path from repository setup-steps/secrets through the UI save to the dispatch
 /// assignment (Scenario 4).
 ///
-/// All tests that interact with provider forms use the GitLab type to avoid triggering live
-/// GitHub credential validation (GitHubValidationService is a real production service in the
-/// E2E harness). GitLab validation is faked in the API host (spec 051 2.1c: Settings checks
-/// providers there), so any GitLab credentials pass. SaveGitLabProvider() still requires a
-/// non-empty AccessToken and ProjectId — all helpers pass dummy values to satisfy these guards.
+/// The credential checks of both providers are faked in the API host (spec 051 2.1c: Settings checks
+/// providers there), so any credentials pass. SaveGitLabProvider() still requires a non-empty
+/// AccessToken and ProjectId — all helpers pass dummy values to satisfy these guards.
 /// </summary>
 [Trait("Category", "E2E")]
 [Collection(E2ECollection.Name)]

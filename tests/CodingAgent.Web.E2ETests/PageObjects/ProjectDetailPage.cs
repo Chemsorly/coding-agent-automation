@@ -6,7 +6,7 @@ namespace CodingAgent.Web.E2ETests.PageObjects;
 /// <summary>
 /// Page object for the project detail page at <c>/projects/{id}</c>.
 /// Wraps the Overview tab fields exposed by <c>ProjectDetailSection.razor</c> and the
-/// template list rendered in the Templates tab.
+/// Repositories and Connections tabs.
 /// </summary>
 public sealed class ProjectDetailPage
 {
@@ -48,15 +48,15 @@ public sealed class ProjectDetailPage
     // ── Tab navigation ───────────────────────────────────────────────────
 
     /// <summary>
-    /// Clicks the tab button with the given text. For <c>"Templates"</c>, also waits for
-    /// <c>.template-add-row</c> to confirm the tab content has loaded.
+    /// Clicks the tab button with the given text. For <c>"Repositories"</c>, also waits for its
+    /// "Add repository" link to confirm the tab content has loaded.
     /// </summary>
     public async Task SelectTabAsync(string tabText)
     {
         await _page.ClickAsync($".tab-btn:text-is('{tabText}')");
-        if (tabText == "Templates")
+        if (tabText == "Repositories")
         {
-            await _page.WaitForSelectorAsync(".template-add-row", new() { Timeout = 10_000 });
+            await _page.WaitForSelectorAsync("[data-testid='add-repository']", new() { Timeout = 10_000 });
         }
     }
 
@@ -107,11 +107,11 @@ public sealed class ProjectDetailPage
         await _page.WaitForSelectorAsync(".inline-status-success:has-text('Project overview saved.')", new() { Timeout = 10_000 });
     }
 
-    // ── Templates tab ────────────────────────────────────────────────────
+    // ── Repositories tab ─────────────────────────────────────────────────
 
     /// <summary>
-    /// Returns the display names of all templates in the list, in DOM order.
-    /// Returns an empty list when the project has no templates (the <c>.template-list</c>
+    /// Returns the names of all repositories in the list, in DOM order.
+    /// Returns an empty list when the project has no repositories (the <c>.template-list</c>
     /// element is not rendered).
     /// </summary>
     public async Task<IReadOnlyList<string>> GetTemplateNamesAsync()
@@ -139,6 +139,28 @@ public sealed class ProjectDetailPage
         await _page.SelectOptionAsync(
             $".template-row:has(.template-name:text-is('{templateName}')) select.template-move-select",
             targetProjectId);
+
+    /// <summary>Clicks Remove on the repository's row; the question it opens is <see cref="RemoveConfirm"/>.</summary>
+    public Task ClickRemoveRepositoryAsync(string name) =>
+        _page.ClickAsync($".template-row:has(.template-name:text-is('{name}')) [data-testid='remove-repository']");
+
+    public ILocator RemoveConfirm => _page.Locator("[data-testid='remove-repository-confirm']");
+
+    // ── Connections tab ──────────────────────────────────────────────────
+
+    /// <summary>The row of a connection in the Connections tab.</summary>
+    public ILocator ConnectionRow(string name) =>
+        _page.Locator($"[data-testid='connection-row']:has(strong:text-is('{name}'))");
+
+    /// <summary>Opens the form for a new connection; <paramref name="usedAs"/> is "Repository", "Brain", "Issue tracker" or "CI".</summary>
+    public async Task<ILocator> AddConnectionAsync(string usedAs, string name)
+    {
+        await _page.ClickAsync("button.btn-add:has-text('Add connection')");
+        var form = _page.Locator("[data-testid='connection-form']");
+        await form.Locator("[data-testid='connection-purpose']").SelectOptionAsync(new SelectOptionValue { Label = usedAs });
+        await form.Locator("[data-testid='connection-name']").FillAsync(name);
+        return form;
+    }
 
     // ── Notifications tab ────────────────────────────────────────────────
 

@@ -41,12 +41,12 @@ public sealed class FirstRunBannerTests : E2ETestBase
         var banner = Page.Locator(".first-run-banner");
         await banner.WaitForAsync(new() { State = Microsoft.Playwright.WaitForSelectorState.Visible, Timeout = 10_000 });
         var bannerText = await banner.TextContentAsync();
-        Assert.Contains("No job templates configured", bannerText);
+        Assert.Contains("No repository is set up", bannerText);
     }
 
     /// <summary>
-    /// Scenario 2: The banner link navigates to the Pipelines page, where the add-template
-    /// control is visible.
+    /// Scenario 2: The banner link navigates to the Pipelines page, where repositories
+    /// are added.
     /// </summary>
     [Fact]
     public async Task Banner_Link_NavigatesToPipelinesPage()
