@@ -244,6 +244,8 @@ select option { background: var(--surface); color: var(--text); }
 .provider-help a:hover { text-decoration: underline; }
 .provider-help .help-tip { margin-top: 10px; padding: 8px; background: var(--bg); border-radius: var(--radius); border-left: 3px solid var(--accent); }
 @media (max-width: 768px) { .provider-form-row { flex-direction: column; } .provider-help { flex: none; } }
+/* The fields of one connection side by side where there is room (Add repository, a project's Connections tab). */
+.connection-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px 16px; align-items: start; }
 .form-row { display: flex; gap: 16px; align-items: flex-start; }
 .form-row > .form-group { flex: 2; }
 .form-row > .form-group-lg { flex: 3; }

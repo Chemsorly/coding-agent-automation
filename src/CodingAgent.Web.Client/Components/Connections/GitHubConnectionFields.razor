@@ -1,0 +1,73 @@
+@using CodingAgent.Pipeline
+@inherits ConnectionFieldsBase
+
+@* The fields of a GitHub App connection. The settings forms and the project's forms show the same ones. *@
+<div class="form-group">
+    <label>API URL</label>
+    <input type="text" value="@Value(ProviderSettingKeys.ApiUrl)" @oninput="e => SetAsync(ProviderSettingKeys.ApiUrl, e.Value)" placeholder="@ProviderSettingKeys.DefaultApiUrl" />
+</div>
+<div class="form-group">
+    <label>Client ID</label>
+    <input type="text" value="@Value(ProviderSettingKeys.ClientId)" @oninput="e => SetAsync(ProviderSettingKeys.ClientId, e.Value)" placeholder="Iv1.abc123..." />
+</div>
+<div class="form-group">
+    <label>Installation ID</label>
+    <input type="text" value="@Value(ProviderSettingKeys.InstallationId)" @oninput="e => SetAsync(ProviderSettingKeys.InstallationId, e.Value)" placeholder="78901234" />
+</div>
+<div class="form-group">
+    <label>Private Key (.pem file)</label>
+    <InputFile OnChange="OnKeyFileSelected" accept=".pem" />
+    <div class="input-with-action" style="margin-top: 0.5rem;">
+        @if (Value(ProviderSettingKeys.PrivateKeyBase64).Length > 0)
+        {
+            <span class="key-status"><Icon Name="check-circle" Size="14" /> Key loaded</span>
+        }
+        <button type="button" class="btn-edit" @onclick="OnFetchRepositories" disabled="@LoadingRepositories">
+            @(LoadingRepositories ? "Loading..." : "Fetch Repos")
+        </button>
+    </div>
+</div>
+@if (Repositories.Count > 0)
+{
+    <div class="form-group">
+        <label>Repository</label>
+        <select value="@SelectedRepository" @onchange="e => SelectedRepositoryChanged.InvokeAsync(e.Value?.ToString())">
+            <option value="">-- Select Repository --</option>
+            @foreach (var fullName in Repositories.Select(r => r.FullName))
+            {
+                <option value="@fullName">@fullName</option>
+            }
+        </select>
+    </div>
+}
+else
+{
+    <div class="form-group">
+        <label>Owner</label>
+        <input type="text" value="@Value(ProviderSettingKeys.Owner)" @oninput="e => SetAsync(ProviderSettingKeys.Owner, e.Value)" placeholder="owner" />
+    </div>
+    <div class="form-group">
+        <label>Repository</label>
+        <input type="text" value="@Value(ProviderSettingKeys.Repo)" @oninput="e => SetAsync(ProviderSettingKeys.Repo, e.Value)" placeholder="repo" />
+    </div>
+}
+@if (ShowBaseBranch)
+{
+    <div class="form-group">
+        <label>Base Branch</label>
+        <input type="text" value="@Value(ProviderSettingKeys.BaseBranch)" @oninput="e => SetAsync(ProviderSettingKeys.BaseBranch, e.Value)" placeholder="@ProviderSettingKeys.DefaultBaseBranch" />
+    </div>
+}
+
+@code {
+    private const int MaxKeyFileSize = 32 * 1024;
+
+    private async Task OnKeyFileSelected(InputFileChangeEventArgs e)
+    {
+        if (e.File is not { } file) return;
+        using var stream = file.OpenReadStream(MaxKeyFileSize);
+        using var reader = new StreamReader(stream);
+        var pem = await reader.ReadToEndAsync();
+        await SetAsync(ProviderSettingKeys.PrivateKeyBase64, Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(pem)));
+    }
+}
