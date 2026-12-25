@@ -10,6 +10,11 @@ Without projects, all templates share one global configuration. A Java repositor
 
 - **Mono-repo setups** use a single project to group templates and apply shared settings (e.g., longer timeouts for a slow-building monolith)
 - **Multi-repo setups** use a project with a centralized epic tracker (`EpicIssueProviderId`) to decompose high-level requirements into repository-specific issues
+- **Several teams** get a project each. A team's project admins add their own repositories, trackers, CI and brains, which only their project can use (see [Connections of a Project](#connections-of-a-project))
+
+Projects are optional. Without projects of your own, everything is global: every repository is in the Default project, every connection is a global connection, and the pages ask nothing about projects.
+
+Projects separate teams that work together. They are no boundary between tenants that must not trust each other: all projects share the agents, their credentials and capacity, every project admin can use every global brain, and what a repository contains runs next to the credentials of its agent (see [Authentication — What a project admin can do](authentication.md#what-a-project-admin-can-do)).
 
 ## Settings Inheritance
 
@@ -33,7 +38,7 @@ flowchart LR
 1. **Global settings** — Settings → Pipeline defaults
 2. **Project overrides** — the project's set values replace the global ones
 3. **Template** — `BrainReadOnly` on the pipeline job template can turn brain writes off, never on; the template also holds its workflow switches, housekeeping limit, and the repository's labels, secrets, setup steps, steering and commit blacklist
-4. **Repository provider** — credentials only; the repository settings (labels, secrets, setup steps, steering, blacklist) are on the template
+4. **Connections** — credentials and the project that owns them; the repository settings (labels, secrets, setup steps, steering, blacklist) are on the template
 
 ## Project Storage
 
@@ -116,10 +121,43 @@ On startup, when the Default project is missing, the system automatically create
 
 - **ID:** `00000000-0000-0000-0000-000000000000` (stable well-known GUID)
 - **Name:** "Default"
-- **Contains:** the templates that belong to no existing project. Startup moves such templates here, and so does deleting a project
+- **Contains:** the templates that belong to no existing project. Startup moves such templates here, and so does deleting a project, which also moves the project's connections here
 - **Cannot be deleted** — attempting to delete returns an error
 
-The Default project behaves identically to any other project: you can rename it, disable it, override settings, and move templates in or out. It cannot be deleted, and as it holds templates that belong to no product, the settings page offers it no project review.
+The Default project behaves like any other project: you can rename it, disable it, override settings, and move templates in or out. It cannot be deleted, and as it holds templates that belong to no product, the settings page offers it no project review. It takes no role bindings, so only the global admin manages its repositories. Connections added for one of its repositories are global. It has a Connections tab only while it owns a connection, after a project was deleted or a repository with project connections was moved here.
+
+## Connections of a Project
+
+A connection holds the credentials and the address of a repository, an issue tracker, a CI system or a brain. It is one of two things:
+
+| | Global connection | Project connection |
+|---|---|---|
+| Managed by | The global admin, in Settings → Connections | The project's admins on the project's Connections tab, and the global admin |
+| Can be used by | Every project. Project admins can select global brains; only a global admin can select another kind of global connection | Only the project that owns it |
+
+**The rule for every use:** the repository, issue tracker, CI and brain of a template, and the epic tracker of a project, must exist, be of the right kind, and be global or belong to the same project. A save, a move or a change of owner that breaks this is refused. Disabled templates and projects count too. Only what changes is checked, so an old broken template can still be switched off or repaired.
+
+**Adding and changing (project admins).** The API checks a connection before it is saved and refuses it when the check fails:
+
+- The credentials must have write access, not only reach a public repository. A repository needs pushes and pull requests, an issue tracker needs write access to issues (on GitLab at least the role Reporter), a brain needs pushes to its base branch.
+- The server must be `https://api.github.com`, `https://gitlab.com`, or a server the global admin listed (see [Allowed Servers](configuration.md#allowed-servers)).
+- A stored credential only works for the target it was entered for. To point a connection at another repository, server or app, or a brain at another branch, enter the credentials again.
+- A project has at most one connection of a kind to the same target. The one-repository and one-tracker rules of [Template Rules](#template-rules) apply too.
+
+The global admin is not limited to the listed servers, and a missing right is only noted, not refused.
+
+**Same as repository.** The "Add repository" form offers this for the issue tracker and for CI. It creates a connection of its own with a **copy** of the repository connection's credentials. When you replace a key, replace it in each of them.
+
+**Changing the owner (global admin).** Two places change it:
+
+- On the repository page, **Let the project manage this repository** gives the repository, issue tracker and CI connection to the project in one step.
+- In Settings → Connections, the **Scope** of each connection is "Global" or a project. The column appears once there is a second project or a connection with an owner.
+
+Giving a connection to a project is refused while another project, or a queued or running job outside that project, uses it. The refusal names the uses, and nothing changes. Making a brain global shows it to everybody: every project can then select it and read what it holds. A connection whose project no longer exists shows "Unknown project" and can be used by nobody until it gets another owner.
+
+> **Taking a repository back means taking all its connections.** Copies the team made with "Same as repository" keep the key. Give each repository its own app or token, and replace the key when a team should lose access.
+
+**Deleting.** A connection cannot be deleted while a template, an epic tracker, or a queued or running job uses it. Removing a repository keeps its connections; the Connections tab shows them as unused, and adding the repository again can use them.
 
 ## Template Management
 
@@ -133,28 +171,38 @@ A template binds one repository to one implementation tracker. Among **enabled**
 - an issue tracker belongs to one template, in the same way;
 - a name is unique within its project, ignoring case, because a project epic routes each sub-issue by template name.
 
-Saving or moving an enabled template that breaks a rule is refused with the reason. Disabled templates are not checked, so one of two conflicting templates can always be switched off. Changing a connection is not refused; if it then names the repository or tracker of another template, the **Pipelines** page lists the conflict. A project's epic tracker may also be the tracker of one of its templates.
+Saving or moving an enabled template that breaks a rule is refused with the reason. Disabled templates are not checked, so one of two conflicting templates can always be switched off. These rules apply across all projects. A project admin who cannot see the other project only reads "This repository is already connected in another project. Ask a global admin." A project admin's change of a connection is checked the same way. A global admin's change is not refused; if the connection then names the repository or tracker of another template, the **Pipelines** page lists the conflict.
 
-A saved template keeps its repository and issue tracker. **Edit** on the Pipelines page — or clicking the template name or the "Edit" link — navigates to the template's **repository page** (`/pipelines/{templateId}`), which holds everything about one repository split into two cards: the **Binding card** (what the operator decides: providers, brain, labels, enabled) and the **Behaviour card** (how the pipeline works: name, workflow switches, steering, setup steps, secrets, blacklist). Changes made on the repository page take effect from the next poll cycle. The template keeps its id and therefore its run and consolidation history. To bind another repository or tracker, add a new template.
+A project's epic tracker may also be the tracker of one of its own templates. Two projects cannot have the same epic tracker, also not through two connections, and a project admin cannot use a tracker that another project already uses.
+
+A saved template keeps its repository and issue tracker. **Edit** on the Pipelines page — or clicking the template name or the "Edit" link — navigates to the template's **repository page** (`/pipelines/{templateId}`), which holds everything about one repository split into two cards: the **Binding card** (what the repository uses: connections, brain, labels, enabled) and the **Behaviour card** (how the pipeline works: name, workflow switches, steering, setup steps, secrets, blacklist). Changes made on the repository page take effect from the next poll cycle. The template keeps its id and therefore its run and consolidation history. To bind another repository or tracker, add a new repository.
 
 Templates saved before these rules were enforced keep working. The **Pipelines** page lists any conflicts above the template table, and an enabled template that is part of one cannot be saved until the conflict is fixed, for example by disabling, moving or removing the other template.
 
 ### Moving Templates Between Projects
 
-Templates can be moved between projects with the "Move to…" action, available in two places: each template row on the **Pipelines** page, and the project's **Templates** tab (Settings → Projects → *project*). When a template moves:
+Templates can be moved between projects with the "Move to…" action, available in two places: each template row on the **Pipelines** page, and the project's **Repositories** tab. Only the global admin can move one. When a template moves:
 
 - Its project changes, so it leaves the source project's list and appears in the destination project's list
+- The project connections it uses move with it; global connections stay global
 - The template itself is unchanged — only project ownership moves
-- The move is refused if an enabled template in the destination project already has the same name
+
+The move is refused, and nothing changes, when:
+
+- an enabled template in the destination project already has the same name;
+- another repository or the epic tracker of the old project also uses one of the connections that would move. The refusal says what to change first, typically "Choose another brain for this repository first.";
+- a queued or running job of the old project uses the repository.
+
+After a move, a change of owner or a removal, nothing old runs with the connections: a re-dispatch of an earlier run and a re-run of a stored triage are refused, and the text says why. The issue in the tracker keeps its labels, because the tracker may belong to another project now.
 
 ### Deleting a Project
 
 When a non-Default project is deleted:
 
-1. All templates in that project are moved to the Default project
+1. All templates in that project, and all connections it owns, are moved to the Default project
 2. The project record is removed from the database
 
-This ensures no template is ever orphaned.
+This ensures no template and no connection is ever orphaned. A connection never becomes global on its own.
 
 ### Template Ordering
 
@@ -192,8 +240,8 @@ A multi-template project with a centralized epic tracker for decomposing high-le
 ### Setup
 
 1. Create a project named "Platform Product"
-2. Add all three templates (frontend, backend, shared-libs)
-3. Set `EpicIssueProviderId` to your Polarion issue provider
+2. Add all three repositories (frontend, backend, shared-libs)
+3. Set the epic tracker (`EpicIssueProviderId`) to your Polarion connection
 4. Configure decomposition settings as needed
 
 ### How It Works
@@ -289,19 +337,20 @@ A [triage](triage.md) always has the project's scope: the run clones every enabl
 Projects are managed in two places depending on your role:
 
 - **Global admins** manage projects in the **Settings** page under the "Projects" group. The Settings page shows the project list, lets you create and delete projects, and allows project nodes in the navigation tree which link to the project's own page.
-- **Project admins** visit their project's own page at `/projects/{id}`. This page is also reachable from the "Project settings" link in the sidebar navigation (shown when a project is selected and the user is `admin` on it) and from the project nodes in the Settings tree.
+- **Project admins** set up and manage their project on its own page at `/projects/{id}`: repositories, connections, overrides, secrets and more. This page is also reachable from the "Project settings" link in the sidebar navigation (shown when a project is selected and the user is `admin` on it) and from the project nodes in the Settings tree.
 
 ### Project Page
 
-The project page at `/projects/{id}` requires `admin` on the project. It has seven tabs. Access to each tab's controls depends on the role:
+The project page at `/projects/{id}` requires `admin` on the project. It has eight tabs; a link can open one with `?tab=`, for example `/projects/{id}?tab=connections`. Access to each tab's controls depends on the role:
 
 | Tab | Project admin (`admin` on the project) | Global admin only |
 |-----|---------------------------------------|-------------------|
-| **Overview** | Name, description — Save button | Enabled toggle, Epic Issue Provider |
-| **Templates** | View only | Add, remove and move templates |
+| **Overview** | Name, description, epic tracker (one the project owns, or none) — Save button | Enabled toggle, a global tracker as epic tracker |
 | **Secrets** | Edit secrets — Save button | — |
 | **Settings** | All overrides except the two brain switches — Save button | Brain Consolidation Review Enabled, Brain Read-Only |
 | **MCP Servers** | Add/edit/remove MCP servers — Save button | — |
+| **Repositories** | Add a repository; remove one whose repository connection the project owns | Move a repository, remove any |
+| **Connections** | Add, edit, check and delete the project's connections, create the agent labels of a tracker, start the review of an own brain | Change the owner (in Settings → Connections) |
 | **Notifications** | Add, edit, test and remove Teams or Discord destinations and the project's message templates — Save button | — |
 | **Project Review** | Edit reviewer instructions — Save button | — |
 
@@ -309,25 +358,42 @@ Destination URLs are never shown again after saving (they are secrets); leave **
 
 Users with only `operator` or `readonly` on the project see "Project not found": the page shows the project's prompts, steering and MCP servers, which stay with its admins. Secret values are never shown to any user; only the key names are displayed. The Default project has no Project Review tab.
 
-The API checks every save, so a request sent around the page changes no more than the page allows. When a project admin saves their project, the API reloads the stored project and keeps its `Enabled`, `EpicIssueProviderId`, `BrainReadOnly` and `BrainConsolidationReviewEnabled`. When a project admin saves a repository's Behaviour card, the API takes only the card's fields and keeps every other field of the stored template, such as the connections, the Binding card, the triage switch and the repository routes. A project admin can't create a project or a repository, or save another project's (`404`).
+The API checks every save, so a request sent around the page changes no more than the page allows. When a project admin saves their project, the API reloads the stored project and keeps its `Enabled`, `EpicIssueProviderId`, `BrainReadOnly` and `BrainConsolidationReviewEnabled`; the page saves their epic tracker with a request of its own, which accepts only a tracker the project owns. When a project admin saves a repository's Behaviour card, the API takes only the card's fields and keeps every other field of the stored template, such as the Binding card and the repository routes. A project admin can't create a project, or save another project's (`404`).
 
-The **Pipelines** page groups templates by project with project name headers. Each template row has a "Move to…" action. The template name and the "Edit" link in each row navigate to the template's **repository page** (`/pipelines/{templateId}`). Projects with `EpicIssueProviderId` set show a puzzle icon (tooltip "Cross-repo epic decomposition configured").
+An epic tracker that the global admin set stays until it is changed. A project admin who changes it cannot select it again; the page says so first.
+
+The **Pipelines** page groups templates by project with project name headers. Everyone who administers the selected project has an **Add repository** button there. Each template row has a "Move to…" action for the global admin. The template name and the "Edit" link in each row navigate to the template's **repository page** (`/pipelines/{templateId}`). Projects with `EpicIssueProviderId` set show a puzzle icon (tooltip "Cross-repo epic decomposition configured").
+
+### Adding a Repository
+
+**Add repository** (on the project's Repositories tab and on the Pipelines page) opens one form, at `/projects/{id}/repositories/new`, for the repository and everything it needs:
+
+1. **Repository, issue tracker and CI** — each part is a new connection or one that exists. Issue tracker and CI start as "Same as repository", which copies its credentials. They can also be on another provider, and CI can be "None: agents run only the local checks". Each part lists the permissions its app or token needs. When tracker and repository are on different providers, issues are not closed automatically when the change is merged.
+2. **Create the agent labels in the tracker** — on by default. If that fails, the repository is added all the same and the page says so; "Create labels" on the Connections tab repeats it.
+3. **Name, brain, stack labels and workflow switches** — the brain is optional: a global one, one of the project, or none. Everything else is set on the repository page.
+
+Saving checks every new connection and shows the result at its part. Either everything is stored or nothing.
+
+A global admin can also choose existing global connections, and decides who manages the new ones: the global admin (preselected) or the project. An existing repository connection decides for its copies: they get the same owner. New connections in the Default project are global, and the form does not ask.
+
+A repository that a project admin adds is worked on at once, with the global agent routes. No global admin has to approve it.
 
 ### Repository Page
 
 Each pipeline job template has its own repository page at `/pipelines/{templateId}`, reachable by clicking the template name or the "Edit" link on the Pipelines page. The page is split into two cards:
 
-**Binding card** — what the operator decides. Editable only by global admins; others see the values read-only with "Managed by the operator". Contains:
+**Binding card** — what the repository uses. Editable by `admin` on the template's project (or a global admin), except where noted; others see the values read-only. Contains:
 - Repository and issue tracker (display-only once saved)
-- Brain provider and brain read-only toggle
-- Pipeline/CI provider
-- Stack labels (pick the quality gates and reviewers, no agent), with a label preview
-- Agent routing: the repository's own route per task type, saved with its own button. A task type without a row inherits the global routing. Others see the resolved route per task type (see [Agent Routing](agent-routing.md#repository-rows))
-- Enabled toggle
+- "Let the project manage this repository", for the global admin, while the repository uses global connections and is not in the Default project
+- Brain and brain read-only toggle: any global brain, any brain the project owns, or none
+- Pipeline/CI provider: one the project owns, or none. A global one that a global admin selected stays until it is changed; a project admin cannot select it again
+- Stack labels (pick the quality gates and reviewers, no agent). The global admin sees a label preview, a project admin the names of the labels in use
+- Enabled toggle: a project admin can switch it only when the project owns both the repository and the tracker connection; otherwise it reads "Managed by the global admin"
+- Agent routing, for the global admin: the repository's own route per task type, saved with its own button. A task type without a row inherits the global routing. Others see the resolved route per task type (see [Agent Routing](agent-routing.md#repository-rows))
 
 **Behaviour card** — how the pipeline works on the repository. Editable by `admin` on the template's project (or a global admin). Contains:
 - Template name (must be unique within its project)
-- Workflow switches: Implementation, PR Review, Decomposition, Housekeeping, and Triage (only a global admin can change it; a project admin sees its state)
+- Workflow switches: Implementation, PR Review, Decomposition, Housekeeping, and Triage (like Enabled, a project admin can change it only when the project owns the repository and the tracker connection)
 - Housekeeping concurrency limit and stale-branch cleanup (shown only when Housekeeping is on)
 - Steering instructions, setup steps, secrets (write-only — stored values are never displayed), and commit blacklist
 

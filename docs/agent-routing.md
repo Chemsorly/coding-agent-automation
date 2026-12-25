@@ -234,8 +234,9 @@ credential that is still paused stays behind until it is reached.
 When an agent claims the work, the API checks the pinned route again: a profile deleted since, or a job template that
 changed, refuses the claim with the reason, and the work item fails instead of running on something else.
 
-Epic decomposition runs both phases on the Decomposition route. A consolidation runs on the Consolidation route of the
-repository that triggered it, or on the global rows when none did.
+Epic decomposition runs both phases on the Decomposition route. A refactoring scan, and the review of a brain that a
+project owns, run on the Consolidation route of the repository that triggered them. The review of a global brain runs on
+the global Consolidation row (else the default route), whichever repository it was started from.
 A refactoring scan runs its Phase 2a scoring and Phase 2b aggregation calls at effort `high` whatever the route's
 effort says: at Kiro's `max` the aggregation ran into the tool's thinking-time limit and wrote no proposals. OpenCode
 ignores this override, because its efforts are model variants. The scan's other calls use the route's effort.

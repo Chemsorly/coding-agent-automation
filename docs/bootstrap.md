@@ -25,17 +25,19 @@ How to set up a fresh Kubernetes deployment or migrate configuration from an exi
    >   -o jsonpath='{.data.agent-api-key}' | base64 -d
    > ```
 
-2. Open the web UI. A first-run banner will appear linking to the Pipelines page where you configure job templates.
+2. Open the web UI. A first-run banner will appear linking to the Pipelines page, where you add repositories.
 
    > **First-startup seeding:** On first boot against an empty database, the API automatically creates the Default project and seeds the default reviewer configurations. No manual action is required.
 
 4. Configure the two areas:
-   - Go to **Settings** and configure, in this order: Connections (issue tracker, repository, optionally CI), Agents → Profiles (the job template and the tool's settings), Agents → Routing (the default route: profile, model and effort), Quality → Quality gates and Reviewers
-   - Go to **Pipelines** and configure: Pipeline Job Templates (use the **+ Add Template** button)
+   - Go to **Settings** and configure, in this order: Agents → Profiles (the job template and the tool's settings), Agents → Routing (the default route: profile, model and effort), Quality → Quality gates and Reviewers, and, if you want one, a brain under Connections → Repositories
+   - Go to **Pipelines** and choose **Add repository**. One form connects the repository, its issue tracker and CI, and creates the agent labels. It shows the permissions the GitHub App or GitLab token needs (see [Required Permissions](deployment.md#required-permissions)).
 
    Until the default route is set, work is queued but waits ("No agent route for Implementation — set it in Settings → Agents → Routing" on the Work page); it starts once the route is saved. See [Agent Routing](agent-routing.md).
 
-5. Create a pipeline job template and start a run, or enable closed-loop mode to process `agent:next` issues automatically.
+5. Start a run from the Pipelines page, or start the pipeline loop to process `agent:next` issues automatically.
+
+   > **Several teams?** Create a project per team in Settings → Projects and give the team a project admin in the Helm values. The team then adds its own repositories (see [Authentication — What a project admin can do](authentication.md#what-a-project-admin-can-do)). Without projects, everything stays in the Default project.
 
 ---
 

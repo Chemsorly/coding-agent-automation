@@ -244,7 +244,8 @@ auth:
     defaultRole: ""
     # Roles: readonly < operator < admin. A binding names a group or a user; with "projectId" (the
     # project's ID, shown on Settings → Projects → project → Overview) it applies to that project
-    # only. admin on a project edits that project and its repositories' behaviour; global admin
+    # only. admin on a project edits that project, adds repositories to it and manages the connections
+    # it owns; what those repositories contain runs in agent pods (docs/authentication.md). Global admin
     # keeps everything else. The Default project (00000000-0000-0000-0000-000000000000) takes no
     # project bindings.
     bindings: []

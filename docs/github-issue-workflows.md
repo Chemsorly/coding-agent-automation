@@ -6,7 +6,7 @@ See also: [Pipeline Orchestration](pipeline-orchestration.md) for the internal s
 
 ## Labels
 
-The pipeline uses these `agent:*` labels. When you save an issue tracker under Settings → Connections and its labels are missing, the page offers to create them; the **Create labels** button on the tracker's card does it later:
+The pipeline uses these `agent:*` labels. The "Add repository" form creates them in the issue tracker, unless you turn that off. When you save an issue tracker under Settings → Connections and its labels are missing, the page offers to create them. The **Create labels** button on the tracker does it later: in Settings → Connections, or on the project's Connections tab for a tracker the project owns:
 
 | Label | Color | Meaning | Terminal? |
 |-------|-------|---------|-----------|
@@ -160,7 +160,7 @@ Marking reduces the odds that outside text steers a run. It does not prevent it.
 
 ## Issue Dependencies
 
-An `agent:next` issue whose body says `Blocked by`, `Depends on`, `Requires` or `After`, followed by `#N` or a full issue URL on `https://github.com` or `https://gitlab.com`, waits until every referenced issue is closed. Such text inside a fenced code block, inline code or a block quote does not count. The check runs again on every poll cycle, and the label does not change while the issue waits. `#N` means an issue in the same tracker; a recognized URL is checked in the configured tracker it belongs to. An issue in a public repository needs no connection: it is read without credentials, and each answer is kept for 15 minutes. A private repository needs a connection under Settings → Connections; without one the issue keeps waiting. URLs on other hosts (GitHub Enterprise, self-hosted GitLab) are not recognized and do not block dispatch.
+An `agent:next` issue whose body says `Blocked by`, `Depends on`, `Requires` or `After`, followed by `#N` or a full issue URL on `https://github.com` or `https://gitlab.com`, waits until every referenced issue is closed. Such text inside a fenced code block, inline code or a block quote does not count. The check runs again on every poll cycle, and the label does not change while the issue waits. `#N` means an issue in the same tracker; a recognized URL is checked in the configured tracker it belongs to. An issue in a public repository needs no connection: it is read without credentials, and each answer is kept for 15 minutes. A private repository needs a connection; without one the issue keeps waiting. The connection may belong to any project: a team can wait for another team's issue without access to it. This reveals one thing, whether that issue is closed. An open, a missing and an unreadable issue look the same. When two connections point at the same tracker, the first one answers for the link, so one whose key no longer works keeps the issue waiting until it is repaired or deleted. URLs on other hosts (GitHub Enterprise, self-hosted GitLab) are not recognized and do not block dispatch.
 
 ## Closed-Loop Mode
 

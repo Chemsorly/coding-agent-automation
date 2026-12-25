@@ -126,7 +126,7 @@ When External CI fails on a completed run, the pipeline may re-run CI once on un
 | `run_type` | `implementation`, `review`, `decomposition`, `decompositionanalysis`, `consolidation`, `triage` | Lowercase run type, from `PipelineRunEntity.RunType` (falls back to `WorkItemEntity.TaskType`) |
 | `outcome` | `cancelled`, `conflict_restart`, `needs_refinement`, `wont_do`, `requeued`, `pr_created`, `draft_pr`, `succeeded`, `timeout`, `failed` | Terminal run outcome — see [Outcome mapping](#outcome-mapping) |
 | `failure_reason` | `none`, `timeout`, `infrastructure_failure`, `agent_error`, `token_refresh_failure`, `exit_code_failure`, `quality_gate_exhausted`, `gate_rejected`, `provider_unavailable` | Snake-case `FailureReason`; `none` for every non-failure outcome |
-| `pipeline.project_name` | project display name | From the run's `PipelineRuns` row, or else the WorkItem's project. `unknown` only when neither resolves |
+| `pipeline.project_name` | project display name | From the run's `PipelineRuns` row, or else the WorkItem's project. `unknown` only when neither resolves, which includes work that belongs to no project, such as the review of a global brain |
 | `step` | `PipelineStep` enum name | PascalCase, only on `pipeline.run.step.duration` |
 | `phase` | `analysis`, `analysis_review`, `codegen`, `review`, `quality_gate`, `acceptance_criteria`, `pr_description`, `reflection`, `decomposition`, `other` | One closed set for every `phase` tag and the `pipeline.phase` span attribute — see [Phase normalization](#phase-normalization) |
 | `provider` | `kiro`, `opencode`, `claude`, `unknown` | Agent provider; anything else is recorded as `unknown`. On `pipeline.run.outcomes` it is the tool of the pinned route |
@@ -376,7 +376,27 @@ The span of `POST /api/work-items/{id}/dispatch` and the span of `GET /api/work-
 The routing log lines (a new route pinned at dispatch, at Information only when it changed; a hold, at Debug; a refused claim; the warnings and summary of the configuration moves) carry structured properties, so Loki queries do not depend on the message text: `TaskType`, `WorkItemId`, `TemplateId`, `TemplateName`, `AgentProfileId`, `AgentProfile`, `Model`, `Effort`, `RouteSource`, `AgentSelector`, `Credential`, `HoldReason`, `HoldText`, `RefusalReason` (the counter's `reason`), `RefusalText`, and on the fallback lines `FallbackFrom`, `FallbackTo`, `FallbackStage` and `FallbackReason`. They never contain tool settings or MCP environment values. All refused claims:
 
 ```logql
-{service_name="coding-agent-api"} | RefusalReason != ""
+{service_name="coding-agent-api"} | RefusalReason != "" | RefusalText != ""
+```
+
+`RefusalText` keeps out the refusals about [connections](#connections), which use `RefusalReason` too.
+
+### Connections
+
+There is no metric for connections. The API writes one log line per change and per refusal, with fixed property names and without addresses, names or credentials:
+
+| Event | Log line |
+|---|---|
+| A connection was added, changed or deleted, moved with its repository or project, or got another owner | Information: `Connection {ConnectionId} ({ConnectionKind}, {ProviderType}) {ConnectionAction} by {User}, project {ProjectId}`. `ConnectionAction` is `added`, `changed`, `deleted`, `moved` or `owner changed`. `ProjectId` is the owner after the change (before a delete), or `global` |
+| A project admin named a connection or a server they may not use | Warning: `Connection request refused: {RefusalReason} by {User}, project {ProjectId}`. `RefusalReason` is `foreign connection` or `server not allowed` |
+| A job was refused because its repository or a connection is no longer in the project | Warning: `Work item refused: {RefusalReason} for {IssueIdentifier}, project {ProjectId}`. `RefusalReason` is `repository in another project` or `connection of another project` |
+| A run that hit a quota is not queued again, because its repository or a connection left the project | The Warning above; the run ends with "Not queued again. The repository or one of its connections is no longer in this project." |
+| An entry of `connections.allowedServers` is not a host or `host:port` | Warning at startup: `The entry {Server} of connections.allowedServers is not a host or host:port and is ignored` |
+
+The changes of one connection:
+
+```logql
+{service_name="coding-agent-api"} | ConnectionId = "<id>" | ConnectionAction != ""
 ```
 
 ### Credential pauses

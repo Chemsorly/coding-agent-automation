@@ -25,7 +25,7 @@ flowchart LR
 
 ## How It Works
 
-0. **Set up your connections** — Connect your issue tracker, repository and optionally CI and a brain repository, then bind them in a pipeline job template
+0. **Add a repository** — One form connects the repository, its issue tracker and optionally CI and a brain repository
 1. **Pick an issue** — Dispatch an issue from the web UI, or label it `agent:next` and let the pipeline loop pick it up
 2. **Analysis** — The agent reads the issue and its linked issues, explores the codebase and writes an analysis, which a second agent critiques
 3. **Confidence gate** — Unclear issues go back with `agent:needs-refinement`; issues that need no code change get `agent:wont-do`, with the reason as a comment
@@ -108,7 +108,7 @@ flowchart TD
 - **Brain repository** — A separate repository with markdown knowledge (lessons learned, architecture decisions, project context). Each run clones it into the workspace's `.brain/` folder, never committed to the target repo; agents read it before starting, and after the run the pipeline adds a file with the run's evidence and the lessons the agent proposed. One brain can serve several projects.
 - **Agent routing** — A routing table picks the agent profile, model and effort per task type, globally or per repository. A repository's stack labels pick its quality gates and review agents. When an agent reports a used-up quota or rejected login, its credential is paused and the work waits instead of failing, or runs on the route row's optional fallback profile. See [Agent Routing](docs/agent-routing.md).
 - **Closed-loop mode** — The pipeline loop polls for labelled issues, PRs and epics and processes them without manual dispatch, honouring `Blocked by #N` / `Depends on #N` dependencies and a circuit breaker.
-- **Projects** — Group repositories that belong to one product, optionally with an epic tracker, and share project-level configuration. See [Pipeline Projects](docs/projects.md).
+- **Projects** — Optional. Group repositories that belong to one product, optionally with an epic tracker, and share project-level configuration. A team's project admins can add their own repositories, trackers, CI and brains, which only their project uses. See [Pipeline Projects](docs/projects.md).
 - **Notifications** — Teams and Discord messages when a run fails, a plan or triage needs a person, or an agent credential is paused.
 
 ## Web UI
@@ -166,10 +166,9 @@ The agent API key and the web UI's signing keys are generated on first install. 
 
 ### First-Time Setup
 
-1. **Connect providers** — Settings → Connections: the issue tracker, the repository, and optionally CI and a brain repository.
-2. **Set up agents** — Settings → Agents: an agent profile on your job template and the default route; then quality gates and reviewers for your stacks under Settings → Quality.
-3. **Create a pipeline job template** — On the Pipelines page, bind the issue tracker and repository and enable the workflows you want.
-4. **Start a run** — Browse issues and dispatch one, or start the pipeline loop to process `agent:next` issues automatically.
+1. **Set up agents** — Settings → Agents: an agent profile on your job template and the default route; then quality gates and reviewers for your stacks under Settings → Quality.
+2. **Add a repository** — On the Pipelines page, choose **Add repository**. One form connects the repository, its issue tracker and optionally CI and a brain, and enables the workflows you want.
+3. **Start a run** — Browse issues and dispatch one, or start the pipeline loop to process `agent:next` issues automatically.
 
 The [Bootstrap](docs/bootstrap.md) guide covers moving configuration from an existing instance.
 

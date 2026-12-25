@@ -49,7 +49,7 @@ Every host's endpoints are pinned in a test: a new endpoint, hub method or liste
 | Job Controller | Health probes only | `/healthz`, `/readyz` | `JobControllerHealthSurfaceTests`, `LayerBoundaryTests.HostSurface` |
 | Agent pod | Health probes only | `/healthz`, `/readyz`, `/startupz` | `HealthSurfaceTests` (agent), `LayerBoundaryTests.HostSurface` |
 
-Probe responses carry only status fields. Every host listens on port 8080 only. No host serves OpenAPI, Swagger UI, a metrics scrape endpoint, directory browsing or the developer exception page, and the chart never runs a host in the `Development` environment. Each UI endpoint that takes a project, run, work-item, template or chat ID has a test that another project's user gets 404 (`IdorCoverageTests`), except the admin-only Settings endpoints, which have no project boundary.
+Probe responses carry only status fields. Every host listens on port 8080 only. No host serves OpenAPI, Swagger UI, a metrics scrape endpoint, directory browsing or the developer exception page, and the chart never runs a host in the `Development` environment. Each UI endpoint that takes a project, run, work-item, template or chat ID has a test that another project's user gets 404 (`IdorCoverageTests`), except the Settings endpoints for global admins only, which have no project boundary.
 
 ## Roles
 
@@ -57,8 +57,8 @@ Probe responses carry only status fields. Every host listens on port 8080 only. 
 |---|---|
 | `readonly` | View pages and runs |
 | `operator` | `readonly`, plus dispatch, cancel, re-dispatch, change priority and use Agent Chat |
-| `admin` on a project | Edit that project's settings, steering, secrets, MCP servers and project review; edit the behaviour of its repositories |
-| global `admin` | Everything else, including Settings, creating and enabling projects, and managing pipeline templates |
+| `admin` on a project | `operator` there, plus: add repositories to the project and manage the connections it owns; edit its settings, steering, secrets, MCP servers and project review, and its repositories; start the review of a brain the project owns (see [What a project admin can do](#what-a-project-admin-can-do)) |
+| global `admin` | Everything else, including Settings, global connections, agent routing, and creating, enabling and deleting projects |
 
 A **binding** gives a role to an OIDC group or user, either **globally** or for **one project**. The Default project (all-zeros ID) takes no project bindings; bind the role globally or move the repositories to a project.
 
@@ -73,9 +73,13 @@ A **binding** gives a role to an OIDC group or user, either **globally** or for 
 | Start, stop or resume the pipeline loop; trigger or cancel consolidation; pause or resume an agent credential | global `operator` |
 | Edit a project's settings, steering, secrets, MCP servers or project review | `admin` on that project |
 | Add, edit or remove a project's notification destinations and templates, or send them a test | `admin` on that project |
-| Edit a repository's behaviour | `admin` on its project |
+| Edit a repository's behaviour, brain, CI and stack labels; add a repository | `admin` on its project |
+| Enable or disable a repository, or its triage | `admin` on its project when the project owns the repository and the tracker connection, else global `admin` |
+| Remove a repository | `admin` on its project when the project owns the repository connection, else global `admin` |
+| Add, edit, check or delete a project's connections; choose one of its trackers as epic tracker | `admin` on that project |
+| Start the review of a brain | `admin` on the project that owns the brain; global `operator` for every brain |
 | Start or cancel a refactoring scan from a repository page | `operator` on its project |
-| Settings; create, edit, enable, move or delete pipeline templates | global `admin` |
+| Settings; global connections and the owner of a connection; agent routing; move a repository; create, enable or delete a project | global `admin` |
 | Edit the global notification templates or send a test to a global destination (Settings → System → Notifications); global destinations themselves are Helm values | global `admin` |
 
 Work and runs without a project count as global and need a global role.
@@ -83,6 +87,25 @@ Work and runs without a project count as global and need a global role.
 **Project-scoped users** (users with project bindings but no global role) see one project at a time. The project switcher lists only their projects and has no "All projects" entry. Pages that span every project (Fleet, Consolidation, Settings) are hidden from them.
 
 **Users without any role** can sign in and open their profile page (`/user`), which lists the groups the identity provider sent. An administrator binds one of those groups to a role.
+
+### What a Project Admin Can Do
+
+The intended way to bring in a team: a global admin creates the project and binds one of the team's groups to `admin` on it. The team's admins then add their repositories, issue trackers, CI and brains themselves (see [Connections of a Project](projects.md#connections-of-a-project)).
+
+Before you bind a project admin, know what the role allows:
+
+- **Their repositories run code in agent pods.** Nobody reviews a repository before agents work on it. What it contains runs next to the credentials of its agent, such as the Claude login (see the decision log, [Repository and project content runs next to the agent's credentials](internals/decisions.md#repository-and-project-content-runs-next-to-the-agents-credentials)). To keep them apart, route the team's repositories to a job template with credentials of its own.
+- **They can use every global brain**, and so read it. Their runs also write to it, and the review may turn that into lines every project gets. Give a brain that not every team may read to its project. To let a project only read, turn on the project's Brain Read-Only. Use a separate token for each brain: a GitLab token cannot be narrowed, so the agent's worker process holds the stored one.
+- **They pick the stack labels**, and so which quality gates and reviewers run. They can choose fewer.
+- **There is no limit** on the number of repositories in a project.
+
+To stop a project, turn off its Enabled switch: the loop then starts nothing for it. Work that members start by hand stops only when their role bindings are removed as well.
+
+**Projects separate teams that work together. They are no boundary between tenants that must not trust each other.** A project's connections, runs and settings are hidden from other projects, but a few facts can be learned:
+
+- A repository or tracker that another project already uses is refused with a text that says so, without naming the project.
+- Whoever writes issues can learn whether an issue of another project is closed, if they know its link (see [Issue Dependencies](github-issue-workflows.md#issue-dependencies)).
+- Two repositories with the same short name share their lines in a shared brain.
 
 ## Configuration
 
