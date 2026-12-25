@@ -88,7 +88,7 @@ public sealed class ProjectConnectionsTests : E2ETestBase
         await AddPipelinePageObject.FillGitLabAsync(form.Part(AddPipelinePageObject.Repository), "42");
         await form.NameInput.FillAsync("storefront");
         await form.BrainSelect.SelectOptionAsync(new SelectOptionValue { Label = "Team brain" });
-        await Assertions.Expect(form.Part(AddPipelinePageObject.Work)).ToContainTextAsync("This is a project brain, only this project can use it.");
+        await Assertions.Expect(form.BrainSelect.Locator("optgroup[label='Project brains'] option")).ToHaveTextAsync("Team brain");
         var template = await StoredTemplateAsync(await form.SaveAsync());
         var connections = await StoredConnectionsAsync(template);
         Assert.Equal(4, connections.Count);
