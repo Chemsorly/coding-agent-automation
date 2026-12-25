@@ -46,6 +46,44 @@ public class GitHubValidationServiceWireMockTests : WireMockTestBase
             new { message = "Bad credentials" });
     }
 
+    #region FindRepositoryAccessAsync (spec 062)
+
+    private Task<GitHubRepositoryAccess?> FindAccessAsync() => new GitHubValidationService().FindRepositoryAccessAsync(
+        Server.Url!, ClientId, InstallationId, GenerateValidPrivateKeyBase64(), "acme", "api", CancellationToken.None);
+
+    [Fact]
+    public async Task FindRepositoryAccessAsync_ReturnsTheInstallationItsPermissionsAndTheCurrentName()
+    {
+        StubTokenExchange();
+        StubGet(ApiPath("/repos/acme/api/installation"), new
+        {
+            id = 777,
+            permissions = new { contents = "write", pull_requests = "read", actions = "read" },
+        });
+        StubGet(ApiPath("/repos/acme/api"), new
+        {
+            id = 1,
+            name = "api-renamed",
+            full_name = "acme/api-renamed",
+            owner = new { login = "acme", id = 1 },
+        });
+
+        (await FindAccessAsync()).Should().Be(
+            new GitHubRepositoryAccess(777, "acme/api-renamed", Contents: "write", PullRequests: "read", Issues: null, Actions: "read"));
+    }
+
+    [Fact]
+    public async Task FindRepositoryAccessAsync_WhereTheAppIsNotInstalled_IsNull()
+    {
+        StubTokenExchange();
+        StubError(ApiPath("/repos/acme/api/installation"), 404, new { message = "Not Found" });
+        StubGet(ApiPath("/repos/acme/api"), new { id = 1, name = "api", full_name = "acme/api", owner = new { login = "acme", id = 1 } });
+
+        (await FindAccessAsync()).Should().BeNull("a public repository can be read without the app");
+    }
+
+    #endregion
+
     #region ValidateAppCredentialsAsync
 
     [Fact]

@@ -20,5 +20,9 @@ public sealed class FakeGitLabValidationService : GitLabValidationService
             Success: true,
             ProjectPath: $"e2e-group/project-{projectId}",
             AccessLevel: "Maintainer",
-            ErrorMessage: null));
+            ErrorMessage: null,
+            Level: 40));
+
+    public override Task<bool?> CanPushAsync(string apiUrl, string accessToken, string projectId, string branch, CancellationToken ct)
+        => Task.FromResult<bool?>(true);
 }

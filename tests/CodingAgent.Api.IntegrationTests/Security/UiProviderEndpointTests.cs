@@ -74,6 +74,11 @@ public sealed class RecordingGitHubValidation : GitHubValidationService
         Keys.Add(privateKeyBase64);
         return Task.FromResult((true, "✅ Actions access verified — 3 workflow run(s) found"));
     }
+
+    public override Task<GitHubRepositoryAccess?> FindRepositoryAccessAsync(
+        string apiUrl, string clientId, long installationId, string privateKeyBase64, string owner, string repo, CancellationToken ct) =>
+        Task.FromResult<GitHubRepositoryAccess?>(
+            new GitHubRepositoryAccess(installationId, $"{owner}/{repo}", "write", "write", "write", "read"));
 }
 
 /// <summary>Accepts every token; records the tokens it was given.</summary>
@@ -84,8 +89,11 @@ public sealed class RecordingGitLabValidation : GitLabValidationService
     public override Task<GitLabValidationResult> ValidateAsync(string apiUrl, string accessToken, string projectId, CancellationToken ct)
     {
         Tokens.Add(accessToken);
-        return Task.FromResult(new GitLabValidationResult(true, $"group/project-{projectId}", "Maintainer", null));
+        return Task.FromResult(new GitLabValidationResult(true, $"group/project-{projectId}", "Maintainer", null, Level: 40));
     }
+
+    public override Task<bool?> CanPushAsync(string apiUrl, string accessToken, string projectId, string branch, CancellationToken ct) =>
+        Task.FromResult<bool?>(true);
 }
 
 /// <summary>

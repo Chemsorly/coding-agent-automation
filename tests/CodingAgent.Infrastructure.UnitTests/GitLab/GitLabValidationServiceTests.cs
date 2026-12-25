@@ -44,6 +44,58 @@ public class GitLabValidationServiceTests : IAsyncDisposable
             .RespondWith(response);
     }
 
+    #region Rights (spec 062)
+
+    [Theory]
+    [InlineData(30, null, 30)]
+    [InlineData(20, 40, 40)]
+    [InlineData(null, 30, 30)]
+    [InlineData(null, null, null)]
+    public async Task ValidateAsync_ReturnsTheHigherLevelAsANumber(int? projectLevel, int? groupLevel, int? expected)
+    {
+        StubProject(42, 200, new
+        {
+            id = 42,
+            path_with_namespace = "acme/api",
+            permissions = new
+            {
+                project_access = projectLevel is null ? null : new { access_level = projectLevel },
+                group_access = groupLevel is null ? null : new { access_level = groupLevel },
+            },
+        });
+
+        var result = await _sut.ValidateAsync(BaseUrl, "token", "42", CancellationToken.None);
+
+        (result.Success, result.Level).Should().Be((true, expected));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CanPushAsync_ReturnsWhatTheBranchSays(bool canPush)
+    {
+        _server.Given(Request.Create().WithPath("/api/v4/projects/42/repository/branches/release%2F1").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json")
+                .WithBody(System.Text.Json.JsonSerializer.Serialize(new { name = "release/1", can_push = canPush })));
+        _server.Given(Request.Create().WithPath("/api/v4/projects/42/repository/branches/release/1").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json")
+                .WithBody(System.Text.Json.JsonSerializer.Serialize(new { name = "release/1", can_push = canPush })));
+
+        (await _sut.CanPushAsync(BaseUrl, "token", "42", "release/1", CancellationToken.None)).Should().Be(canPush);
+    }
+
+    [Fact]
+    public async Task CanPushAsync_ABranchThatDoesNotExist_IsNull()
+    {
+        _server.Given(Request.Create().UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(404).WithHeader("Content-Type", "application/json")
+                .WithBody("{\"message\":\"404 Branch Not Found\"}"));
+
+        (await _sut.CanPushAsync(BaseUrl, "token", "42", "main", CancellationToken.None)).Should().BeNull();
+    }
+
+    #endregion
+
     #region Input validation (no HTTP calls)
 
     [Theory]

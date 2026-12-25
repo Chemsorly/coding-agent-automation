@@ -224,6 +224,31 @@ public class GitHubValidationService
         }
     }
 
+    /// <summary>
+    /// The installation of the app on the repository, with its permissions and the repository's current name; null when the
+    /// app is not installed there. A repository can be readable without this, because it is public.
+    /// </summary>
+    public virtual async Task<GitHubRepositoryAccess?> FindRepositoryAccessAsync(
+        string apiUrl, string clientId, long installationId, string privateKeyBase64,
+        string owner, string repo, CancellationToken ct)
+    {
+        var authService = new GitHubAppAuthService(clientId, installationId, privateKeyBase64, apiUrl, _logger);
+        try
+        {
+            var installation = await authService.GetRepositoryInstallationAsync(owner, repo, ct);
+            var client = CreateClient(apiUrl, await authService.GetTokenAsync(ct));
+            var repository = await client.Repository.Get(owner, repo).WaitAsync(ct);
+            var permissions = installation.Permissions;
+            return new GitHubRepositoryAccess(
+                installation.Id, repository.FullName, permissions?.Contents?.StringValue, permissions?.PullRequests?.StringValue,
+                permissions?.Issues?.StringValue, permissions?.Actions?.StringValue);
+        }
+        catch (NotFoundException)
+        {
+            return null;
+        }
+    }
+
     private static GitHubClient CreateClient(string apiUrl, string token)
     {
         var client = new GitHubClient(

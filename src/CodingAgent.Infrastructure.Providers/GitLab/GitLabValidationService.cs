@@ -9,11 +9,16 @@ namespace CodingAgent.Infrastructure.GitLab;
 /// <summary>
 /// Result of a GitLab credential and project validation attempt.
 /// </summary>
+/// <param name="Level">
+/// The access level as GitLab numbers it (20 Reporter, 30 Developer, 40 Maintainer); null when the token has no role, which
+/// also happens for a public project.
+/// </param>
 public record GitLabValidationResult(
     bool Success,
     string? ProjectPath,
     string? AccessLevel,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    int? Level = null);
 
 /// <summary>
 /// Lightweight service for validating GitLab access tokens and project accessibility.
@@ -46,11 +51,7 @@ public class GitLabValidationService
         IGitLabClient client;
         try
         {
-            var options = new RequestOptions(retryCount: 0, retryInterval: TimeSpan.Zero)
-            {
-                UserAgent = "CodingAgentAutomation/1.0"
-            };
-            client = new GitLabClient(apiUrl, accessToken, options);
+            client = CreateClient(apiUrl, accessToken);
         }
         catch (Exception ex)
         {
@@ -61,6 +62,30 @@ public class GitLabValidationService
 
         return await FetchAndMapProjectAsync(client, numericProjectId, apiUrl, ct);
     }
+
+    /// <summary>
+    /// Whether the token's user can push to <paramref name="branch"/>, which the project may protect from the role
+    /// Developer; null when the branch does not exist.
+    /// </summary>
+    public virtual async Task<bool?> CanPushAsync(
+        string apiUrl, string accessToken, string projectId, string branch, CancellationToken ct)
+    {
+        var client = CreateClient(apiUrl, accessToken);
+        try
+        {
+            return await Task.Run(() => client.GetRepository(int.Parse(projectId)).Branches[branch].CanPush, ct);
+        }
+        catch (GitLabException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    private static GitLabClient CreateClient(string apiUrl, string accessToken) =>
+        new(apiUrl, accessToken, new RequestOptions(retryCount: 0, retryInterval: TimeSpan.Zero)
+        {
+            UserAgent = "CodingAgentAutomation/1.0"
+        });
 
     /// <summary>
     /// Validates all input parameters for <see cref="ValidateAsync"/>.
@@ -108,7 +133,8 @@ public class GitLabValidationService
             // because the sync indexer does not accept a token parameter.
             var project = await Task.Run(() => client.Projects[numericProjectId], ct);
 
-            var accessLevel = MapAccessLevel(project);
+            var level = EffectiveLevel(project);
+            var accessLevel = MapAccessLevel(level);
 
             _logger.Information(
                 "GitLab validation succeeded for project {ProjectId} ({ProjectPath}), access: {AccessLevel}",
@@ -118,7 +144,8 @@ public class GitLabValidationService
                 true,
                 project.PathWithNamespace,
                 accessLevel,
-                null);
+                null,
+                level);
         }
         catch (GitLabException ex) when (ex.StatusCode == HttpStatusCode.Unauthorized)
         {
@@ -167,10 +194,10 @@ public class GitLabValidationService
     }
 
     /// <summary>
-    /// Maps the project's access level to a human-readable string.
+    /// The higher of the token user's project-level and group-level access; null when the project names neither.
     /// GitLab project metadata includes the current user's access level in the Permissions field.
     /// </summary>
-    private static string MapAccessLevel(Project project)
+    private static int? EffectiveLevel(Project project)
     {
         // NGitLab's Project model exposes Permissions with project_access and group_access.
         // Each contains an access_level integer:
@@ -189,14 +216,17 @@ public class GitLabValidationService
                 : groupLevel;
         }
 
-        return effectiveLevel switch
-        {
-            >= 50 => "Owner",
-            >= 40 => "Maintainer",
-            >= 30 => "Developer",
-            >= 20 => "Reporter",
-            >= 10 => "Guest",
-            _ => "Unknown"
-        };
+        return effectiveLevel;
     }
+
+    /// <summary>Maps an access level to a human-readable string.</summary>
+    private static string MapAccessLevel(int? level) => level switch
+    {
+        >= 50 => "Owner",
+        >= 40 => "Maintainer",
+        >= 30 => "Developer",
+        >= 20 => "Reporter",
+        >= 10 => "Guest",
+        _ => "Unknown"
+    };
 }

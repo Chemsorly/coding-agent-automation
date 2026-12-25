@@ -1,6 +1,6 @@
+using CodingAgent.Api.Connections;
 using CodingAgent.Contracts.Ui;
 using CodingAgent.Infrastructure.GitHub;
-using CodingAgent.Infrastructure.GitLab;
 using CodingAgent.Infrastructure.Locking;
 using CodingAgent.Kubernetes;
 using CodingAgent.Pipeline;
@@ -159,37 +159,19 @@ internal static class UiProviderEndpoints
         return open.OwnerRefusal(connection, newOwnerId);
     }
 
-    /// <summary>POST …/check — the credentials (and, when given, the repository or project) work.</summary>
+    /// <summary>
+    /// POST …/check — the credentials (and, when given, the repository or project) work. A right the runs need and the
+    /// credentials lack is named in the message, but does not fail the check.
+    /// </summary>
     internal static async Task<IResult> Check(
-        [FromBody] ProviderConfig draft, IProviderConfigStore store,
-        GitHubValidationService gitHub, GitLabValidationService gitLab, CancellationToken ct)
+        [FromBody] ProviderConfig draft, IProviderConfigStore store, IConnectionChecker checker, CancellationToken ct)
     {
         var (config, error) = await ResolveAsync(draft, store, ct);
         if (config is null)
             return TypedResults.BadRequest(error);
-
-        switch (config.ProviderType)
-        {
-            case ProviderTypes.GitHub:
-                if (!TryGetInstallationId(config, out var installationId))
-                    return TypedResults.Ok(new UiProviderCheck(false, InstallationIdMessage));
-                var (success, message) = await gitHub.ValidateAppCredentialsAsync(
-                    Setting(config, ProviderSettingKeys.ApiUrl), Setting(config, ProviderSettingKeys.ClientId), installationId,
-                    Setting(config, ProviderSettingKeys.PrivateKeyBase64), ct,
-                    config.Settings.GetValueOrDefault(ProviderSettingKeys.Owner), config.Settings.GetValueOrDefault(ProviderSettingKeys.Repo));
-                return TypedResults.Ok(new UiProviderCheck(success, message));
-
-            case ProviderTypes.GitLab:
-                var apiUrl = config.Settings.GetValueOrDefault(ProviderSettingKeys.ApiUrl) is { Length: > 0 } url ? url : ProviderSettingKeys.DefaultGitLabApiUrl;
-                var result = await gitLab.ValidateAsync(
-                    apiUrl, Setting(config, ProviderSettingKeys.AccessToken), Setting(config, ProviderSettingKeys.ProjectId), ct);
-                return TypedResults.Ok(result.Success
-                    ? new UiProviderCheck(true, $"Connected to {result.ProjectPath} (access: {result.AccessLevel})")
-                    : new UiProviderCheck(false, result.ErrorMessage ?? "GitLab rejected the credentials."));
-
-            default:
-                return TypedResults.BadRequest($"There is no credential check for {config.ProviderType} providers.");
-        }
+        return ConnectionProviderTypes.Find(config.ProviderType) is null
+            ? TypedResults.BadRequest($"There is no credential check for {config.ProviderType} providers.")
+            : TypedResults.Ok(await checker.CheckAsync(config, mustProveAccess: false, ct));
     }
 
     /// <summary>POST …/actions-access — the GitHub App can read the repository's workflow runs.</summary>
@@ -259,9 +241,7 @@ internal static class UiProviderEndpoints
             ? await RunIssueProviderAsync(config, providers, async provider => await provider.EnsureAgentLabelsAsync(ct))
             : TypedResults.NotFound();
 
-
-
-    private const string InstallationIdMessage = "Installation ID must be a valid number.";
+    private const string InstallationIdMessage = ConnectionChecker.InstallationIdMessage;
 
     private static async Task<(ProviderConfig? Config, string? Error)> ResolveAsync(ProviderConfig draft, IProviderConfigStore store, CancellationToken ct)
     {
