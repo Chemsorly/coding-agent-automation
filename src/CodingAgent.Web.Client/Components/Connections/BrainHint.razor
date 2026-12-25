@@ -1,0 +1,17 @@
+@* Who shares what the chosen brain holds. *@
+@if (Selected is not null)
+{
+    <p class="form-hint" data-testid="brain-sharing-hint">@(ProjectsInUse ? Selected.IsProjects ? "This is a project brain, only this project can use it. " : "This is a global brain, any project can use it. " : "")Every repository that uses this brain can read its inbox files and skills. Repositories that must not share this must use separate brains.</p>
+}
+@if (ProjectsInUse && OwnBrainLink is not null)
+{
+    <p class="form-hint" data-testid="own-brain-hint">Your own brain: add it under <a href="@OwnBrainLink">Connections</a> first.</p>
+}
+
+@code {
+    [Parameter] public ConnectionOption? Selected { get; set; }
+    [Parameter] public bool ProjectsInUse { get; set; }
+
+    /// <summary>The project's Connections tab, while the project has no brain of its own; else null.</summary>
+    [Parameter] public string? OwnBrainLink { get; set; }
+}

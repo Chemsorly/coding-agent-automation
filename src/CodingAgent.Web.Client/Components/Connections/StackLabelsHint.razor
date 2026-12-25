@@ -1,0 +1,6 @@
+<p class="form-hint" data-testid="stack-labels-hint">Labels pick the quality gates and reviewers.@(Labels.Count > 0 ? $" In use here: {string.Join(", ", Labels)}." : "")</p>
+
+@code {
+    /// <summary>The labels the quality gates and reviewers match. Project admins see the names only.</summary>
+    [Parameter, EditorRequired] public IReadOnlyList<string> Labels { get; set; } = [];
+}

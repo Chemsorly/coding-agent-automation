@@ -1,0 +1,263 @@
+@using CodingAgent.Pipeline
+@using CodingAgent.Pipeline.Models
+@using CodingAgent.Pipeline.Services
+
+@* Spec 062: a repository with its tracker, CI and brain in one form, with any mix of providers. *@
+<section class="settings-section" data-testid="part-repository">
+    <div class="cockpit-card-header"><h2>Repository</h2></div>
+    <ConnectionPicker State="_repository" StateChanged="ChangeRepository" Kind="ProviderKind.Repository" Noun="repository connections"
+        Connections="Usable(ProviderKind.Repository)" Grouped="ProjectsInUse" AllowedServers="AllowedServers" FetchRepositories="FetchRepositories"
+        AlsoServes="CopiedKinds" />
+    @if (AsksWhoManages)
+    {
+        <div class="form-group">
+            <label for="managed-by">Managed by</label>
+            <select id="managed-by" value="@(_managedByProject ? "project" : "global")" @onchange="@(e => _managedByProject = e.Value?.ToString() == "project")" data-testid="managed-by">
+                <option value="global">Global admin</option>
+                <option value="project">@ProjectName</option>
+            </select>
+        </div>
+    }
+    @PartError(UiRepositoryPart.Repository)
+</section>
+
+<section class="settings-section" data-testid="part-tracker">
+    <div class="cockpit-card-header"><h2>Issue tracker</h2></div>
+    <div class="choice-cards" role="radiogroup" aria-label="Issue tracker">
+        @if (Supports(ProviderKind.Issue))
+        {
+            @Choice("tracker", _tracker.Mode, RepositoryPartMode.SameAsRepository, "Same as repository", $"Issues of {RepositoryPlace}, copies the credentials", m => _tracker = _tracker with { Mode = m })
+        }
+        @Choice("tracker", _tracker.Mode, RepositoryPartMode.Another, "Another connection", AnotherText, m => _tracker = _tracker with { Mode = m })
+    </div>
+    @if (_tracker.Mode == RepositoryPartMode.Another)
+    {
+        <ConnectionPicker State="_tracker" StateChanged="s => _tracker = s" Kind="ProviderKind.Issue" Noun="issue trackers"
+            Connections="Usable(ProviderKind.Issue)" Grouped="ProjectsInUse" AllowedServers="AllowedServers" FetchRepositories="FetchRepositories" />
+        @if (ProviderOf(_tracker, ProviderKind.Issue) != ProviderOf(_repository, ProviderKind.Repository))
+        {
+            <p class="form-hint" data-testid="mixed-providers">Tracker and repository are on different providers: issues are not closed automatically when the change is merged.</p>
+        }
+    }
+    <div class="form-group form-checkbox">
+        <label><input type="checkbox" @bind="_createLabels" data-testid="create-labels" /> Create the agent labels in the tracker</label>
+    </div>
+    @PartError(UiRepositoryPart.IssueTracker)
+</section>
+
+<section class="settings-section" data-testid="part-ci">
+    <div class="cockpit-card-header"><h2>CI</h2></div>
+    <div class="choice-cards" role="radiogroup" aria-label="CI">
+        @if (Supports(ProviderKind.Pipeline))
+        {
+            @Choice("ci", _ci.Mode, RepositoryPartMode.SameAsRepository, "Same as repository", $"CI of {RepositoryPlace}, copies the credentials", m => _ci = _ci with { Mode = m })
+        }
+        @Choice("ci", _ci.Mode, RepositoryPartMode.Another, "Another connection", AnotherText, m => _ci = _ci with { Mode = m })
+        @Choice("ci", _ci.Mode, RepositoryPartMode.None, "None", "Agents run only the local checks", m => _ci = _ci with { Mode = m })
+    </div>
+    @if (_ci.Mode == RepositoryPartMode.Another)
+    {
+        <ConnectionPicker State="_ci" StateChanged="s => _ci = s" Kind="ProviderKind.Pipeline" Noun="CI connections"
+            Connections="Usable(ProviderKind.Pipeline)" Grouped="ProjectsInUse" AllowedServers="AllowedServers" FetchRepositories="FetchRepositories" />
+    }
+    @PartError(UiRepositoryPart.Ci)
+</section>
+
+<section class="settings-section" data-testid="part-work">
+    <div class="cockpit-card-header"><h2>How agents work on it</h2></div>
+    <div class="connection-fields">
+        <div class="form-group">
+            <label for="repository-name">Name</label>
+            <input id="repository-name" type="text" value="@Name" @oninput="@(e => _name = e.Value?.ToString() ?? "")" data-testid="repository-name" />
+        </div>
+        <div class="form-group">
+            <label for="repository-labels">Stack labels</label>
+            <input id="repository-labels" type="text" @bind="_labels" placeholder="e.g. dotnet, node" data-testid="repository-labels" />
+        </div>
+    </div>
+    <StackLabelsHint Labels="Page.StackLabels" />
+    <div class="form-group">
+        <label for="repository-brain">Brain</label>
+        <select id="repository-brain" @bind="_brainId" data-testid="repository-brain">
+            <option value="">None</option>
+            @ConnectionOptions.Render(Brains, "brains", ProjectsInUse)
+        </select>
+    </div>
+    <BrainHint Selected="Brains.FirstOrDefault(b => b.Id == _brainId)" ProjectsInUse="ProjectsInUse"
+        OwnBrainLink="@(ProjectScope.IsDefault(ProjectId) || Brains.Any(b => b.IsProjects) ? null : $"projects/{ProjectId}?tab=connections")" />
+    @if (_brainId.Length > 0)
+    {
+        <div class="form-group form-checkbox">
+            <label><input type="checkbox" @bind="_brainReadOnly" data-testid="repository-brain-read-only" /> Read only: runs use the brain but add nothing to it</label>
+        </div>
+    }
+    <div class="choice-switches">
+        <label><input type="checkbox" @bind="_implementation" /> Implementation</label>
+        <label><input type="checkbox" @bind="_review" /> PR review</label>
+        <label><input type="checkbox" @bind="_decomposition" /> Decomposition</label>
+        <label><input type="checkbox" @bind="_triage" /> Triage</label>
+        <label><input type="checkbox" @bind="_housekeeping" /> Housekeeping</label>
+    </div>
+</section>
+
+@if (_error is not null)
+{
+    <div class="settings-status status-error" role="alert" data-testid="add-repository-error">@_error</div>
+}
+<div class="form-buttons">
+    <button type="button" class="btn-save" @onclick="SubmitAsync" disabled="@_saving" data-testid="add-repository-save">@(_saving ? "Checking the connections..." : "Add repository")</button>
+    <button type="button" class="btn-cancel" @onclick="OnCancel" disabled="@_saving">Cancel</button>
+    <span class="form-hint">Nothing is saved until every connection has been checked.</span>
+</div>
+
+@code {
+    private const string AnotherText = "Other provider, or one that already exists";
+
+    [Parameter, EditorRequired] public string ProjectId { get; set; } = "";
+    [Parameter, EditorRequired] public string ProjectName { get; set; } = "";
+
+    /// <summary>What the project owns, the global brains, the allowed servers and the label suggestions.</summary>
+    [Parameter, EditorRequired] public UiProjectConnections Page { get; set; } = default!;
+
+    /// <summary>The global connections, for the global admin only; nobody else may use them here.</summary>
+    [Parameter] public IReadOnlyList<ProviderConfig>? GlobalConnections { get; set; }
+
+    /// <summary>Whether the form speaks of projects (<see cref="ProjectScope"/>).</summary>
+    [Parameter] public bool ProjectsInUse { get; set; }
+
+    /// <summary>Lists the repositories entered credentials reach.</summary>
+    [Parameter] public Func<ProviderConfig, Task<IReadOnlyList<UiRepository>>>? FetchRepositories { get; set; }
+
+    /// <summary>Adds the repository; a refusal throws.</summary>
+    [Parameter, EditorRequired] public Func<UiAddRepositoryRequest, Task> Add { get; set; } = default!;
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private RepositoryPartState _repository = RepositoryPartState.New(RepositoryPartMode.Another, ProviderKind.Repository);
+    private RepositoryPartState _tracker = RepositoryPartState.New(RepositoryPartMode.SameAsRepository, ProviderKind.Issue);
+    private RepositoryPartState _ci = RepositoryPartState.New(RepositoryPartMode.SameAsRepository, ProviderKind.Pipeline);
+    private bool _managedByProject;
+    private bool _createLabels = true;
+    // Null until the user types one: the name then follows the repository.
+    private string? _name;
+    private string _labels = "";
+    private string _brainId = "";
+    private bool _brainReadOnly;
+    // Today's defaults of a new template.
+    private bool _implementation = true;
+    private bool _review = true;
+    private bool _decomposition;
+    private bool _triage;
+    private bool _housekeeping;
+
+    private readonly Dictionary<UiRepositoryPart, string> _partErrors = [];
+    private string? _error;
+    private bool _saving;
+
+    private bool IsGlobalAdmin => GlobalConnections is not null;
+
+    // The list does not limit the global admin.
+    private IReadOnlyList<string>? AllowedServers => IsGlobalAdmin ? null : Page.AllowedServers;
+
+    private bool AsksWhoManages => IsGlobalAdmin && ProjectsInUse && !ProjectScope.IsDefault(ProjectId) && _repository.IsNewConnection;
+
+    private IEnumerable<ConnectionOption> Brains =>
+    [
+        .. Page.GlobalBrains.Select(b => new ConnectionOption(b.Id, b.Name, false)),
+        .. Page.Connections.Select(c => c.Connection).Where(c => c is { Kind: ProviderKind.Repository, RepositoryRole: RepositoryRole.Brain }).Select(ConnectionOption.Of),
+    ];
+
+    private List<ProviderConfig> Usable(ProviderKind kind) => (GlobalConnections ?? []).Concat(Page.Connections.Select(c => c.Connection))
+        .Where(c => c.Kind == kind && c.RepositoryRole == RepositoryRole.Work).ToList();
+
+    private ProviderConfig? Chosen(RepositoryPartState part, ProviderKind kind) => Usable(kind).FirstOrDefault(c => c.Id == part.ExistingId);
+
+    private string ProviderOf(RepositoryPartState part, ProviderKind kind) => Chosen(part, kind)?.ProviderType ?? part.Draft.ProviderType;
+
+    /// <summary>"Same as repository" needs a provider that has this kind of connection.</summary>
+    private bool Supports(ProviderKind kind) =>
+        ConnectionProviderTypes.Find(ProviderOf(_repository, ProviderKind.Repository))?.Kinds.Contains(kind) == true;
+
+    private string RepositoryPlace =>
+        ConnectionPlace.Target(Chosen(_repository, ProviderKind.Repository)?.Settings ?? _repository.Draft.Settings) is { Length: > 0 } target ? target : "the same repository";
+
+    private List<ProviderKind> CopiedKinds =>
+    [
+        .. _tracker.Mode == RepositoryPartMode.SameAsRepository ? [ProviderKind.Issue] : Array.Empty<ProviderKind>(),
+        .. _ci.Mode == RepositoryPartMode.SameAsRepository ? [ProviderKind.Pipeline] : Array.Empty<ProviderKind>(),
+    ];
+
+    private string Name => _name ?? Chosen(_repository, ProviderKind.Repository)?.DisplayName ?? _repository.Draft.Value(ProviderSettingKeys.Repo);
+
+    private void ChangeRepository(RepositoryPartState state)
+    {
+        _repository = state;
+        if (_tracker.Mode == RepositoryPartMode.SameAsRepository && !Supports(ProviderKind.Issue))
+            _tracker = _tracker with { Mode = RepositoryPartMode.Another };
+        if (_ci.Mode == RepositoryPartMode.SameAsRepository && !Supports(ProviderKind.Pipeline))
+            _ci = _ci with { Mode = RepositoryPartMode.None };
+    }
+
+    private RenderFragment Choice(string group, RepositoryPartMode current, RepositoryPartMode mode, string title, string text, Action<RepositoryPartMode> choose) =>
+        @<label class="choice-card">
+            <input type="radio" name="@group" value="@mode" checked="@(current == mode)" @onchange="() => choose(mode)" data-testid="@($"{group}-{mode}")" />
+            <span><strong>@title</strong><span class="form-hint">@text</span></span>
+        </label>;
+
+    private RenderFragment? PartError(UiRepositoryPart part) => !_partErrors.TryGetValue(part, out var error)
+        ? null
+        : @<div class="settings-status status-error" role="alert" data-testid="part-error">@error</div>;
+
+    private async Task SubmitAsync()
+    {
+        _error = null;
+        _partErrors.Clear();
+        CheckEntered(UiRepositoryPart.Repository, _repository, ProviderKind.Repository);
+        CheckEntered(UiRepositoryPart.IssueTracker, _tracker, ProviderKind.Issue);
+        CheckEntered(UiRepositoryPart.Ci, _ci, ProviderKind.Pipeline);
+        if (string.IsNullOrWhiteSpace(Name))
+            _error = "Name is required.";
+        if (_error is not null || _partErrors.Count > 0)
+            return;
+
+        _saving = true;
+        try
+        {
+            await Add(new UiAddRepositoryRequest
+            {
+                Name = Name.Trim(),
+                Repository = _repository.ToRequest(ProviderKind.Repository)!,
+                IssueTracker = _tracker.ToRequest(ProviderKind.Issue)!,
+                Ci = _ci.ToRequest(ProviderKind.Pipeline),
+                BrainId = _brainId.Length == 0 ? null : _brainId,
+                BrainReadOnly = _brainId.Length > 0 && _brainReadOnly,
+                StackLabels = _labels.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+                ImplementationEnabled = _implementation,
+                ReviewEnabled = _review,
+                DecompositionEnabled = _decomposition,
+                TriageEnabled = _triage,
+                HousekeepingEnabled = _housekeeping,
+                CreateLabels = _createLabels,
+                ManagedByProject = AsksWhoManages && _managedByProject,
+            });
+        }
+        catch (RepositoryRefusedException ex) when (ex.Part is { } part)
+        {
+            _partErrors[part] = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _saving = false;
+        }
+    }
+
+    /// <summary>The API checks the same limits; checking them here first shows every missing field at once.</summary>
+    private void CheckEntered(UiRepositoryPart part, RepositoryPartState state, ProviderKind kind)
+    {
+        if (state.IsNewConnection && ConnectionDraftRules.Validate(state.Draft.ToConfig(kind, RepositoryRole.Work, "new")) is { } refused)
+            _partErrors[part] = refused;
+    }
+}

@@ -13,13 +13,15 @@ namespace CodingAgent.Api.Connections;
 /// </summary>
 internal sealed class ProjectBindingService(IConfigurationStore store, TemplateSaveServices templates, ConnectionLog log)
 {
+    private const string NotFoundText = "This repository does not exist in the project. Reload the page.";
+
     /// <summary>Saves the binding of a repository through the normal template save, so every rule of that save holds.</summary>
     public async Task<IResult> SaveBindingAsync(
         string projectId, string templateId, UiRepositoryBinding binding, IUserAccess access, CancellationToken ct)
     {
         var state = await ConnectionState.LoadAsync(store, ct);
         if (Find(state, projectId, templateId) is not ({ } project, { } stored))
-            return TypedResults.NotFound();
+            return TypedResults.NotFound(NotFoundText);
         var (labels, invalid) = StackLabelRules.Normalize(binding.StackLabels);
         if (invalid is not null)
             return TypedResults.BadRequest(invalid);
@@ -47,7 +49,7 @@ internal sealed class ProjectBindingService(IConfigurationStore store, TemplateS
     {
         var state = await ConnectionState.LoadAsync(store, ct);
         if (Find(state, projectId, templateId) is not ({ } project, { } stored))
-            return TypedResults.NotFound();
+            return TypedResults.NotFound(NotFoundText);
         if (!ConnectionUseRules.IsOwnedBy(state.Connections.GetValueOrDefault(stored.RepoProviderId), project.Id))
             return TypedResults.BadRequest("Only a global admin can remove this repository, because the project does not own its repository connection.");
         await store.DeleteTemplateAsync(project.Id, new TemplateId(stored.Id), ct);
@@ -58,7 +60,7 @@ internal sealed class ProjectBindingService(IConfigurationStore store, TemplateS
     {
         var state = await ConnectionState.LoadAsync(store, ct);
         if (state.Project(projectId) is not { } project)
-            return TypedResults.NotFound();
+            return TypedResults.NotFound(NotFoundText);
         if (IsSame(connectionId, project.EpicIssueProviderId))
             return TypedResults.Ok();
         var refused = OwnedOnlyRefusal(ConnectionField.EpicTracker, connectionId, project.EpicIssueProviderId, state, project, access)

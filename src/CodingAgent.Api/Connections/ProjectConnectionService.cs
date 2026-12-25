@@ -20,13 +20,16 @@ internal sealed class ProjectConnectionService(
     internal const string CredentialsAgain =
         "Enter the credentials again. A stored credential only works for the repository it was entered for.";
 
+    /// <summary>The same for an ID that does not exist and for a connection the project does not own.</summary>
+    internal const string NotFoundText = "This connection does not exist. Reload the page.";
+
     /// <summary>A draft with its real credentials, and whether it changes nothing that needs a new proof of access.</summary>
     private sealed record Resolved(ProviderConfig Connection, bool IsProven);
 
     public async Task<IResult> AddAsync(string projectId, ProviderConfig draft, IUserAccess access, CancellationToken ct)
     {
         if (await store.GetProjectByIdAsync(projectId, ct) is null)
-            return TypedResults.NotFound();
+            return TypedResults.NotFound(NotFoundText);
         var (resolved, error) = ResolveNew(draft, projectId, access);
         if (resolved is null)
             return TypedResults.BadRequest(error);
@@ -38,7 +41,7 @@ internal sealed class ProjectConnectionService(
         {
             var state = await ConnectionState.LoadAsync(store, ct);
             if (state.Project(projectId) is not { } project)
-                return TypedResults.NotFound();
+                return TypedResults.NotFound(NotFoundText);
             var connection = resolved.Connection.WithOwner(project.Id);
             if (new ProjectConnectionRules(state, project, access).DuplicateRefusal(connection) is { } duplicate)
                 return TypedResults.BadRequest(duplicate);
@@ -51,7 +54,7 @@ internal sealed class ProjectConnectionService(
         string projectId, string connectionId, ProviderConfig draft, IUserAccess access, CancellationToken ct)
     {
         if (await FindOwnedAsync(projectId, connectionId, access, ct) is not { } stored)
-            return TypedResults.NotFound();
+            return TypedResults.NotFound(NotFoundText);
         var (resolved, error) = Resolve(draft, stored, access);
         if (resolved is null)
             return TypedResults.BadRequest(error);
@@ -63,7 +66,7 @@ internal sealed class ProjectConnectionService(
         {
             var state = await ConnectionState.LoadAsync(store, ct);
             if (state.Project(projectId) is not { } project || !ConnectionUseRules.IsOwnedBy(state.Connections.GetValueOrDefault(stored.Id), project.Id))
-                return TypedResults.NotFound();
+                return TypedResults.NotFound(NotFoundText);
             // The draft was filled from the row read before the check. Another save in between must not be undone by it.
             if (!HasSameSettings(state.Connections[stored.Id], stored))
                 return ConnectionLockExtensions.Busy();
@@ -79,7 +82,7 @@ internal sealed class ProjectConnectionService(
     public async Task<IResult> DeleteAsync(string projectId, string connectionId, IUserAccess access, CancellationToken ct)
     {
         if (await FindOwnedAsync(projectId, connectionId, access, ct) is not { } stored)
-            return TypedResults.NotFound();
+            return TypedResults.NotFound(NotFoundText);
         var state = await ConnectionState.LoadAsync(store, ct);
         return new ProjectConnectionRules(state, state.Project(projectId)!, access).ForeignUseRefusal(stored) is { } refused
             ? TypedResults.BadRequest(refused)
@@ -93,7 +96,7 @@ internal sealed class ProjectConnectionService(
         ProviderConfig? stored = null;
         if (await store.GetProjectByIdAsync(projectId, ct) is null
             || (connectionId is not null && (stored = await FindOwnedAsync(projectId, connectionId, access, ct)) is null))
-            return TypedResults.NotFound();
+            return TypedResults.NotFound(NotFoundText);
         var (resolved, error) = stored is null ? ResolveNew(draft, projectId, access) : Resolve(draft, stored, access);
         return resolved is null
             ? TypedResults.BadRequest(error)

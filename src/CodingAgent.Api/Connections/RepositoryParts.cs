@@ -16,7 +16,7 @@ internal sealed record RepositoryPart(UiRepositoryPart Part, ProviderConfig Conn
 internal sealed record PartRefusal(UiRepositoryPart Part, string? Message)
 {
     public IResult ToResult() => Message is null
-        ? TypedResults.NotFound()
+        ? TypedResults.NotFound(ProjectRepositoryService.NotFoundText)
         : TypedResults.BadRequest(new UiRepositoryRefusal(Part, Message));
 }
 

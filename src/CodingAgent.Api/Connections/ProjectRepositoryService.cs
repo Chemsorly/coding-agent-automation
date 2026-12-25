@@ -19,6 +19,9 @@ internal sealed class ProjectRepositoryService(
     /// <summary>Short enough that the names of its connections stay within their limit.</summary>
     private const int MaxNameLength = 100;
 
+    /// <summary>The same for an ID that does not exist and for one the user may not use.</summary>
+    internal const string NotFoundText = "The project or a connection you chose does not exist. Reload the page.";
+
     /// <summary>The stored template, or why nothing was stored.</summary>
     private sealed record Outcome(PipelineJobTemplate? Template, IResult? Refused);
 
@@ -26,12 +29,12 @@ internal sealed class ProjectRepositoryService(
     {
         var state = await ConnectionState.LoadAsync(store, ct);
         if (state.Project(projectId) is not { } project)
-            return TypedResults.NotFound();
+            return TypedResults.NotFound(NotFoundText);
         var (labels, invalid) = StackLabelRules.Normalize(request.StackLabels);
         if ((NameRefusal(request.Name) ?? invalid) is { } refusal)
             return Refuse(null, refusal);
         if (!MayUseBrain(request.BrainId, state, project, access))
-            return TypedResults.NotFound();
+            return TypedResults.NotFound(NotFoundText);
 
         var (parts, refused) = new RepositoryParts(request, state, project, access, proof, log).Resolve();
         if (refused is not null)
@@ -53,7 +56,7 @@ internal sealed class ProjectRepositoryService(
     {
         var state = await ConnectionState.LoadAsync(store, ct);
         if (state.Project(projectId) is not { } project)
-            return new Outcome(null, TypedResults.NotFound());
+            return new Outcome(null, TypedResults.NotFound(NotFoundText));
         // What was checked is what is stored: another owner or key since then needs another check.
         if (parts.Any(p => p.Source is not null && !IsUnchanged(p.Source, state)))
             return new Outcome(null, ConnectionLockExtensions.Busy());
