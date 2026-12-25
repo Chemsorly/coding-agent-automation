@@ -331,7 +331,7 @@ else
                     @if (Access.CanAdminister(PageService.Project?.Id))
                     {
                         <div class="form-group">
-                            <label>Name *</label>
+                            <label><span class="required">Name</span></label>
                             <input type="text" @bind="_behaviourForm.Name" placeholder="e.g. DotNet Main Repo" />
                         </div>
 

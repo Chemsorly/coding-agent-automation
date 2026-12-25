@@ -1407,6 +1407,21 @@ public sealed class ConfigEndpointTests
         (await response.Content.ReadAsStringAsync()).Should().Contain("repository").And.Contain("First");
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("  ")]
+    public async Task SaveProject_WithoutAName_Returns400_AndStoresNothing(string name)
+    {
+        var id = Guid.NewGuid().ToString();
+
+        var response = await _admin.PutAsJsonAsync(
+            "/api/ui/settings/projects", new PipelineProject { Id = id, Name = name }, PipelineJsonOptions.Default);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("Name is required.");
+        (await _admin.GetStringAsync("/api/ui/settings/projects")).Should().NotContain(id);
+    }
+
     [Fact]
     public async Task SaveTemplate_RepositoryThroughAnotherConnection_Returns400WithTheReason()
     {

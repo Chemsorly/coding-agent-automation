@@ -42,6 +42,17 @@ public sealed class ConnectionPartEditorTests : BunitContext
     private static string[] Labels(IRenderedComponent<ConnectionPartEditor> cut) =>
         cut.FindAll(".form-group > label").Select(l => l.TextContent.Trim()).ToArray();
 
+    /// <summary>What <see cref="CodingAgent.Pipeline.Services.ConnectionDraftRules"/> refuses when it is empty.</summary>
+    [Theory]
+    [InlineData(ProviderTypes.GitHub, "Client ID", "Installation ID", "Private Key (.pem file)", "Owner", "Repository")]
+    [InlineData(ProviderTypes.GitLab, "Access Token", "Project ID")]
+    public void RequiredFields_AreMarked(string type, params string[] required)
+    {
+        _draft = ConnectionDraft.New(ConnectionProviderTypes.Find(type)!, ProviderKind.Repository);
+
+        Show(ProviderKind.Repository).FindAll("label .required").Select(m => m.TextContent.Trim()).Should().Equal(required);
+    }
+
     [Fact]
     public void ANewDraft_HasThePublicServer_AndForARepositoryTheBaseBranch()
     {
@@ -184,7 +195,7 @@ public sealed class ConnectionPartEditorTests : BunitContext
     [InlineData("GitHub", ProviderKind.Pipeline, RepositoryRole.Work, "The app needs: Actions (read).")]
     [InlineData("GitLab", ProviderKind.Repository, RepositoryRole.Work, "The token needs the scope api and at least the role Developer.")]
     [InlineData("GitLab", ProviderKind.Repository, RepositoryRole.Brain, "The token needs the scope api and a role that may push to the base branch, by default Maintainer.")]
-    [InlineData("GitLab", ProviderKind.Issue, RepositoryRole.Work, "The token needs the scope api and at least the role Reporter.")]
+    [InlineData("GitLab", ProviderKind.Issue, RepositoryRole.Work, "The token needs the scope api and at least the role Developer.")]
     [InlineData("GitLab", ProviderKind.Pipeline, RepositoryRole.Work, "The token needs the scope read_api and at least the role Reporter.")]
     public void ThePermissions_AreThoseOfTheKind(string type, ProviderKind kind, RepositoryRole role, string expected)
     {

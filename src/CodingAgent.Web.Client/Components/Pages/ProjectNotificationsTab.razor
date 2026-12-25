@@ -72,7 +72,7 @@
         <div class="provider-form" data-testid="project-destination-form" style="margin-top: 8px;">
             <h4 style="margin-top: 0;">@(_editingIndex >= 0 ? "Edit destination" : "Add destination")</h4>
             <div class="form-group">
-                <label>Name</label>
+                <label><span class="required">Name</span></label>
                 <input type="text" data-testid="project-destination-name" @bind="_formName" @bind:event="oninput" />
             </div>
             <div class="form-group">
@@ -83,7 +83,7 @@
                 </select>
             </div>
             <div class="form-group">
-                <label>URL</label>
+                <label><span class="required">URL</span></label>
                 <input type="password" autocomplete="off" data-testid="project-destination-url" @bind="_formUrl" @bind:event="oninput" />
                 <p class="form-hint" data-testid="project-destination-hint">@UrlHint()</p>
             </div>

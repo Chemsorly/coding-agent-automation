@@ -54,17 +54,17 @@
                         </select>
                     </div>
                     <div class="triage-field">
-                        <label class="triage-label" for="triage-title">Title</label>
+                        <label class="triage-label" for="triage-title"><span class="required">Title</span></label>
                         <input id="triage-title" class="triage-input" type="text" maxlength="200" @bind="_title" @bind:event="oninput" @onblur="LoadSimilarAsync"
                                placeholder="Checkout returns 502 after the 14:00 deploy" data-testid="triage-title" />
                     </div>
                     <div class="triage-field">
-                        <label class="triage-label" for="triage-happened">What happened</label>
+                        <label class="triage-label" for="triage-happened"><span class="required">What happened</span></label>
                         <textarea id="triage-happened" class="triage-input" @bind="_whatHappened" @bind:event="oninput" data-testid="triage-happened"
                                   placeholder="What you saw, how often, and for whom"></textarea>
                     </div>
                     <div class="triage-field">
-                        <label class="triage-label" for="triage-expected">What did you expect</label>
+                        <label class="triage-label" for="triage-expected"><span class="required">What did you expect</span></label>
                         <textarea id="triage-expected" class="triage-input" style="min-height: 64px;" @bind="_expected" @bind:event="oninput" data-testid="triage-expected"></textarea>
                     </div>
 

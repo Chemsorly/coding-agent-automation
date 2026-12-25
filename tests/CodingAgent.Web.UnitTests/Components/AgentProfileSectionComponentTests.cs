@@ -279,7 +279,7 @@ public class AgentProfileSectionComponentTests : BunitContext
 
         cut.FindAll("button").First(b => b.TextContent.Contains("Cancel")).Click();
 
-        cut.Markup.Should().NotContain("Display Name *");
+        cut.Markup.Should().NotContain("Display Name");
     }
 
     [Fact]

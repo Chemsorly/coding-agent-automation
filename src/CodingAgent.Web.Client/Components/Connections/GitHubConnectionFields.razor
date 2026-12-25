@@ -7,16 +7,16 @@
     <input id="@Id(ProviderSettingKeys.ApiUrl)" type="text" value="@Value(ProviderSettingKeys.ApiUrl)" @oninput="e => SetAsync(ProviderSettingKeys.ApiUrl, e.Value)" placeholder="@ProviderSettingKeys.DefaultApiUrl" />
 </div>
 <div class="form-group">
-    <label for="@Id(ProviderSettingKeys.ClientId)">Client ID</label>
+    <label for="@Id(ProviderSettingKeys.ClientId)"><span class="required">Client ID</span></label>
     <input id="@Id(ProviderSettingKeys.ClientId)" type="text" value="@Value(ProviderSettingKeys.ClientId)" @oninput="e => SetAsync(ProviderSettingKeys.ClientId, e.Value)" placeholder="Iv1.abc123..." />
 </div>
 <div class="form-group">
-    <label for="@Id(ProviderSettingKeys.InstallationId)">Installation ID</label>
+    <label for="@Id(ProviderSettingKeys.InstallationId)"><span class="required">Installation ID</span></label>
     <input id="@Id(ProviderSettingKeys.InstallationId)" type="text" value="@Value(ProviderSettingKeys.InstallationId)" @oninput="e => SetAsync(ProviderSettingKeys.InstallationId, e.Value)" placeholder="78901234" />
 </div>
 <div class="form-group">
     <label for="@Id(ProviderSettingKeys.PrivateKeyBase64)">
-        Private Key (.pem file)
+        <span class="required">Private Key (.pem file)</span>
         @if (Value(ProviderSettingKeys.PrivateKeyBase64).Length > 0)
         {
             <span class="key-status"><Icon Name="check-circle" Size="14" /> Key loaded</span>
@@ -27,7 +27,7 @@
 @if (Repositories.Count > 0)
 {
     <div class="form-group">
-        <label for="@Id(ProviderSettingKeys.Repo)">Repository</label>
+        <label for="@Id(ProviderSettingKeys.Repo)"><span class="required">Repository</span></label>
         <div class="input-with-action">
             <select id="@Id(ProviderSettingKeys.Repo)" value="@SelectedRepository" @onchange="e => SelectedRepositoryChanged.InvokeAsync(e.Value?.ToString())">
                 <option value="">-- Select Repository --</option>
@@ -43,11 +43,11 @@
 else
 {
     <div class="form-group">
-        <label for="@Id(ProviderSettingKeys.Owner)">Owner</label>
+        <label for="@Id(ProviderSettingKeys.Owner)"><span class="required">Owner</span></label>
         <input id="@Id(ProviderSettingKeys.Owner)" type="text" value="@Value(ProviderSettingKeys.Owner)" @oninput="e => SetAsync(ProviderSettingKeys.Owner, e.Value)" placeholder="owner" />
     </div>
     <div class="form-group">
-        <label for="@Id(ProviderSettingKeys.Repo)">Repository</label>
+        <label for="@Id(ProviderSettingKeys.Repo)"><span class="required">Repository</span></label>
         <div class="input-with-action">
             <input id="@Id(ProviderSettingKeys.Repo)" type="text" value="@Value(ProviderSettingKeys.Repo)" @oninput="e => SetAsync(ProviderSettingKeys.Repo, e.Value)" placeholder="repo" />
             @FetchButton

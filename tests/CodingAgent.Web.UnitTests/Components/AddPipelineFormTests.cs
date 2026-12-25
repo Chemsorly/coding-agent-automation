@@ -86,6 +86,21 @@ public sealed class AddPipelineFormTests : BunitContext
     }
 
     [Fact]
+    public void TheDisplayName_IsMarkedAsRequired_AndCannotBeEmptied()
+    {
+        var cut = Show();
+        EnterGitHub(cut);
+        cut.Find("label[for=repository-name] .required").TextContent.Should().Be("Display name");
+        cut.Markup.Should().Contain("Fields marked with * are required.");
+
+        cut.Find("[data-testid=repository-name]").Input(" ");
+        Save(cut);
+
+        _sent.Should().BeNull();
+        cut.Find("[data-testid=add-pipeline-error]").TextContent.Should().Be("Display Name is required.");
+    }
+
+    [Fact]
     public void ATypedName_StaysWhenTheRepositoryChanges()
     {
         var cut = Show();

@@ -283,6 +283,8 @@ select option { background: var(--surface); color: var(--text); }
 .form-group { display: flex; flex-direction: column; gap: 4px; }
 .form-group > .feature-badge { align-self: flex-start; }
 .form-group label, .field-label { font-size: 0.8rem; color: var(--text-muted); font-weight: 500; }
+/* The name of a field that must not stay empty. */
+.required::after { content: " *"; color: var(--error); }
 .form-group input, .form-group select {
     padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius);
     background: var(--surface); color: var(--text); font-size: 0.85rem; outline: none;

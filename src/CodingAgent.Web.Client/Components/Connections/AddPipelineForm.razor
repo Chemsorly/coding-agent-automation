@@ -67,7 +67,7 @@
     <div class="cockpit-card-header"><h2>Settings</h2></div>
     <div class="form-rows">
         <div class="form-group">
-            <label for="repository-name">Display name</label>
+            <label for="repository-name"><span class="required">Display name</span></label>
             <input id="repository-name" type="text" value="@Name" @oninput="@(e => _name = e.Value?.ToString() ?? "")" data-testid="repository-name" />
         </div>
         <div class="form-group">
@@ -114,7 +114,7 @@
 <div class="form-buttons">
     <button type="button" class="btn-save" @onclick="SubmitAsync" disabled="@_saving" data-testid="add-pipeline-save">@(_saving ? "Checking the connections..." : "Add pipeline")</button>
     <button type="button" class="btn-cancel" @onclick="OnCancel" disabled="@_saving">Cancel</button>
-    <span class="form-hint">Nothing is saved until every connection has been checked.</span>
+    <span class="form-hint">Fields marked with * are required. Nothing is saved until every connection has been checked.</span>
 </div>
 
 @code {

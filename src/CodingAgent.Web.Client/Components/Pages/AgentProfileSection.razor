@@ -90,11 +90,11 @@
             }
 
             <div class="form-group">
-                <label>Display Name *</label>
+                <label><span class="required">Display Name</span></label>
                 <input type="text" @bind="_form.DisplayName" placeholder="e.g. Kiro .NET Agent" />
             </div>
             <div class="form-group">
-                <label>Job Template * <span class="form-hint">(a Helm <code>jobTemplates[]</code> entry; its <code>providerType</code> is the tool)</span></label>
+                <label><span class="required">Job Template</span> <span class="form-hint">(a Helm <code>jobTemplates[]</code> entry; its <code>providerType</code> is the tool)</span></label>
                 @if (_jobTemplates.Count > 0)
                 {
                     <select data-testid="profile-job-template" @bind="_form.JobTemplate">
@@ -182,7 +182,7 @@
                     <div class="provider-form" style="margin-top: 8px;">
                         <h4 style="margin-top: 0;">@(_editingMcpIndex >= 0 ? "Edit" : "Add") MCP Server</h4>
                         <div class="form-group">
-                            <label>Name *</label>
+                            <label><span class="required">Name</span></label>
                             <input type="text" @bind="_mcpForm.Name" placeholder="e.g. context7" />
                         </div>
                         <div class="form-group">
@@ -196,7 +196,7 @@
                         @if (McpServerForms.IsUrlBased(_mcpForm.Type))
                         {
                             <div class="form-group">
-                                <label>URL *</label>
+                                <label><span class="required">URL</span></label>
                                 <input type="text" @bind="_mcpForm.Url" placeholder="e.g. https://mcp.context7.com/mcp" />
                             </div>
                             <div class="form-group">
@@ -207,7 +207,7 @@
                         else
                         {
                             <div class="form-group">
-                                <label>Command *</label>
+                                <label><span class="required">Command</span></label>
                                 <input type="text" @bind="_mcpForm.Command" placeholder="e.g. uvx" />
                             </div>
                             <div class="form-group">

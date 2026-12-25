@@ -14,7 +14,7 @@
             </select>
         </div>
         <div class="form-group">
-            <label>Display Name</label>
+            <label><span class="required">Display Name</span></label>
             <input type="text" @bind="DisplayName" @bind:event="oninput" @bind:after="() => DisplayNameChanged.InvokeAsync(DisplayName)" placeholder="@DisplayNamePlaceholder" />
         </div>
         <GitLabConnectionFields Settings="Values" SettingsChanged="ReportAsync" ShowBaseBranch="ShowBaseBranch" />

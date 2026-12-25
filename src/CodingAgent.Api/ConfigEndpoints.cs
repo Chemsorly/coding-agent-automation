@@ -367,6 +367,9 @@ public static class ConfigEndpoints
         Ui.IUserAccess access,
         CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(project.Name))
+            return TypedResults.BadRequest("Name is required.");
+
         var errors = PipelineSettingsValidator.ValidateOverrides(project);
         if (errors.Count > 0)
             return TypedResults.BadRequest(string.Join(" ", errors));
