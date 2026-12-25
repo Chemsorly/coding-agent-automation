@@ -1786,5 +1786,107 @@ public class HousekeepingServiceTests
         outcomeCalled.Should().Be(0,
             "RecordPrOutcomesAsync must only run for pipeline PRs in _inFlight — human PRs must never trigger outcome metrics");
     }
-}
 
+    // ── Failed required checks ────────────────────────────────────────────────
+
+    private static void SetupBehindPr(Mock<IRepositoryProvider> provider, int prNumber, bool hasFailedCheck)
+    {
+        provider.Setup(p => p.IsPullRequestBehindBaseAsync(prNumber, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(PrMergeabilityStatus.Behind);
+        provider.Setup(p => p.HasFailedRequiredCheckAsync(prNumber, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(hasFailedCheck);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_RequiredCheckFailed_PrIsUpdatedAfterTheOthers(bool otherIsHumanPr)
+    {
+        var (svc, provider, issues, _) = Create();
+        SetupBehindPr(provider, 10, hasFailedCheck: true);
+        SetupBehindPr(provider, 11, hasFailedCheck: false);
+        // Without the failed check, PR 10 would go first: it has auto-merge, and pipeline PRs go before human ones.
+        var failedPr = MakePr(10, hasAutoMerge: true);
+        var otherPr = MakePr(11, hasAutoMerge: otherIsHumanPr);
+        Task Poll() => ExecAsync(svc, provider, issues,
+            otherIsHumanPr ? [failedPr] : [failedPr, otherPr], humanPrs: otherIsHumanPr ? [otherPr] : []);
+
+        await Poll();
+        provider.Verify(p => p.UpdatePullRequestBranchAsync(11, It.IsAny<CancellationToken>()), Times.Once);
+        provider.Verify(p => p.UpdatePullRequestBranchAsync(10, It.IsAny<CancellationToken>()), Times.Never);
+
+        // The other PR is up to date and gives the slot back.
+        provider.Setup(p => p.IsPullRequestBehindBaseAsync(11, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(PrMergeabilityStatus.UpToDate);
+        await Poll();
+        provider.Verify(p => p.UpdatePullRequestBranchAsync(10, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExecuteAsync_RequiredCheckKeepsFailing_PrIsStillUpdatedWhenNoOtherNeedsTheSlot(bool isHumanPr)
+    {
+        var (svc, provider, issues, _) = Create();
+        SetupBehindPr(provider, 10, hasFailedCheck: true);
+        PullRequestSummary[] prs = [MakePr(10, hasAutoMerge: true)];
+        var clock = DateTimeOffset.UtcNow;
+        svc.UtcNow = () => clock;
+
+        for (var poll = 0; poll < 3; poll++)
+        {
+            await ExecAsync(svc, provider, issues, isHumanPr ? [] : prs, humanPrs: isHumanPr ? prs : []);
+            clock = clock.AddMinutes(26);
+        }
+
+        provider.Verify(p => p.UpdatePullRequestBranchAsync(10, It.IsAny<CancellationToken>()), Times.Exactly(3));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_FailedAndOtherPr_TwoSlots_UpdatesBoth()
+    {
+        var (svc, provider, issues, _) = Create();
+        SetupBehindPr(provider, 10, hasFailedCheck: true);
+        SetupBehindPr(provider, 11, hasFailedCheck: false);
+        SetupBehindPr(provider, 12, hasFailedCheck: true);
+
+        await ExecAsync(svc, provider, issues, [MakePr(10)], limit: 2, humanPrs: [MakePr(11, hasAutoMerge: true), MakePr(12, hasAutoMerge: true)]);
+
+        provider.Verify(p => p.UpdatePullRequestBranchAsync(11, It.IsAny<CancellationToken>()), Times.Once);
+        provider.Verify(p => p.UpdatePullRequestBranchAsync(10, It.IsAny<CancellationToken>()), Times.Once);
+        provider.Verify(p => p.UpdatePullRequestBranchAsync(12, It.IsAny<CancellationToken>()), Times.Never,
+            "both slots are taken, and a human PR comes after a pipeline PR");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_RequiredChecksCannotBeRead_PrKeepsItsPlace()
+    {
+        var (svc, provider, issues, _) = Create();
+        SetupBehindPr(provider, 10, hasFailedCheck: false);
+        SetupBehindPr(provider, 11, hasFailedCheck: false);
+        provider.Setup(p => p.HasFailedRequiredCheckAsync(10, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("Resource not accessible by integration"));
+
+        await ExecAsync(svc, provider, issues, [MakePr(11), MakePr(10, hasAutoMerge: true)]);
+
+        provider.Verify(p => p.UpdatePullRequestBranchAsync(10, It.IsAny<CancellationToken>()), Times.Once);
+        provider.Verify(p => p.UpdatePullRequestBranchAsync(11, It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_NoFreeSlot_DoesNotReadTheRequiredChecks()
+    {
+        var (svc, provider, issues, _) = Create();
+        SetupBehindPr(provider, 10, hasFailedCheck: false);
+        await ExecAsync(svc, provider, issues, [MakePr(10)]);
+        provider.Setup(p => p.IsPullRequestBehindBaseAsync(10, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(PrMergeabilityStatus.Blocked);
+        SetupBehindPr(provider, 11, hasFailedCheck: false);
+        SetupBehindPr(provider, 12, hasFailedCheck: false);
+
+        await ExecAsync(svc, provider, issues, [MakePr(10), MakePr(11)], humanPrs: [MakePr(12, hasAutoMerge: true)]);
+
+        provider.Verify(p => p.HasFailedRequiredCheckAsync(It.IsIn(11, 12), It.IsAny<CancellationToken>()), Times.Never,
+            "each poll would cost one request per waiting PR");
+    }
+}

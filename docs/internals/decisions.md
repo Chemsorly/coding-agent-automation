@@ -567,6 +567,13 @@ The rules a plausible change could break. Details are in the linked entries.
 **Not:** a higher default for parallel CI setups.
 **Revisit when:** repositories with independent CI pipelines would really merge faster with parallel updates.
 
+### Pull requests with failed checks are updated last
+<!-- 2026-12-25 -->
+**Rule:** When a required check failed on the head commit of a PR, housekeeping updates its branch only after all other PRs that are behind, pipeline and human ones. The PR is never left out: when no other PR needs the slot, it is updated as usual.
+**Why:** Git can merge main without a conflict and the code still breaks. An update rarely repairs that, but it holds the only update slot for a whole CI run while PRs that could be merged wait. The failure can also come from a flaky test or a broken main, so the PR must get its turn again. **Accepting:** in a quiet repository, a PR that cannot pass still costs a CI run each time main moves.
+**Not:** holding such a PR back for a fixed time; counting failures; counting optional checks, which don't block a merge.
+**Revisit when:** PR rework by label is in use, so that such a PR could be handed to an agent.
+
 ### GitHub mergeability mapping: correctness-driven, conservative null for unknown states
 <!-- 2026-08-14 -->
 **Rule:** For housekeeping slots, GitHub's `blocked` and `unstable` merge states, and every state without an explicit mapping, mean that CI is still running: the slot stays in flight. `clean`, `dirty`, `draft` and `has_hooks` free the slot.

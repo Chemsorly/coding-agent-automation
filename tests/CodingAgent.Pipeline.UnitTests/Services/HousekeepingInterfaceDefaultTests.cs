@@ -62,6 +62,13 @@ public class HousekeepingInterfaceDefaultTests
     }
 
     [Fact]
+    public async Task HasFailedRequiredCheckAsync_Default_ReturnsFalse()
+    {
+        IRepositoryProvider provider = new DefaultOnlyProvider();
+        Assert.False(await provider.HasFailedRequiredCheckAsync(42, CancellationToken.None));
+    }
+
+    [Fact]
     public async Task IsPullRequestBehindBaseAsync_Default_ReturnsUnknown()
     {
         IRepositoryProvider provider = new DefaultOnlyProvider();

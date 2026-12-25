@@ -3,6 +3,9 @@ using CodingAgent.Infrastructure.GitHub;
 using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using System.Text.Json;
+using WireMock.RequestBuilders;
+using WireMock.ResponseBuilders;
 using Xunit;
 
 namespace CodingAgent.Infrastructure.UnitTests;
@@ -236,4 +239,107 @@ public class GitHubRepositoryProviderAutoUpdateTests : WireMockTestBase
         created_at = "2026-01-01T00:00:00Z",
         updated_at = "2026-01-01T00:00:00Z"
     };
+
+    // ── HasFailedRequiredCheckAsync ───────────────────────────────────────────
+
+    [Theory]
+    [InlineData("FAILURE", true)]
+    [InlineData("TIMED_OUT", true)]
+    [InlineData("STARTUP_FAILURE", true)]
+    [InlineData("SUCCESS", false)]
+    [InlineData("SKIPPED", false)]
+    [InlineData("CANCELLED", false)]
+    [InlineData(null, false)]
+    public async Task HasFailedRequiredCheckAsync_RequiredCheckRun_DependsOnTheConclusion(string? conclusion, bool expected)
+    {
+        StubChecks(CheckRun(conclusion));
+        (await HasFailedRequiredCheckAsync()).Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData("FAILURE", true)]
+    [InlineData("ERROR", true)]
+    [InlineData("SUCCESS", false)]
+    [InlineData("PENDING", false)]
+    public async Task HasFailedRequiredCheckAsync_RequiredStatus_DependsOnTheState(string state, bool expected)
+    {
+        StubChecks(StatusContext(state));
+        (await HasFailedRequiredCheckAsync()).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task HasFailedRequiredCheckAsync_OnlyOptionalChecksFailed_ReturnsFalse()
+    {
+        StubChecks(CheckRun("SUCCESS"), CheckRun("FAILURE", isRequired: false, name: "lint"), StatusContext("FAILURE", isRequired: false));
+        (await HasFailedRequiredCheckAsync()).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task HasFailedRequiredCheckAsync_OneOfTwoRequiredChecksFailed_ReturnsTrue()
+    {
+        StubChecks(CheckRun("FAILURE"), CheckRun(null, name: "e2e"));
+        (await HasFailedRequiredCheckAsync()).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("FAILURE", "SUCCESS", "2026-12-25T08:00:00Z", false, false)]
+    [InlineData("FAILURE", "SUCCESS", "2026-12-25T08:00:00Z", false, true)]
+    [InlineData("SUCCESS", "FAILURE", "2026-12-25T08:00:00Z", true, false)]
+    [InlineData("SUCCESS", "FAILURE", "2026-12-25T08:00:00Z", true, true)]
+    [InlineData("FAILURE", null, null, false, false)]
+    [InlineData("FAILURE", null, null, false, true)]
+    public async Task HasFailedRequiredCheckAsync_CheckRanTwice_OnlyTheLatestRunCounts(
+        string olderConclusion, string? laterConclusion, string? laterStartedAt, bool expected, bool olderLast)
+    {
+        var older = CheckRun(olderConclusion);
+        var later = CheckRun(laterConclusion, startedAt: laterStartedAt);
+        if (olderLast)
+            StubChecks(later, older);
+        else
+            StubChecks(older, later);
+        (await HasFailedRequiredCheckAsync()).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task HasFailedRequiredCheckAsync_NoChecksReported_ReturnsFalse()
+    {
+        StubRollup(null);
+        (await HasFailedRequiredCheckAsync()).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task HasFailedRequiredCheckAsync_GraphQlErrors_Throws()
+    {
+        StubGraphQl(new { errors = new[] { new { message = "Resource not accessible by integration" } } });
+        var act = HasFailedRequiredCheckAsync;
+        (await act.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*Resource not accessible by integration*");
+    }
+
+    private async Task<bool> HasFailedRequiredCheckAsync()
+    {
+        await using var provider = CreateProvider();
+        return await provider.HasFailedRequiredCheckAsync(30, CancellationToken.None);
+    }
+
+    private void StubChecks(params object[] checks) => StubRollup(new { contexts = new { nodes = checks } });
+
+    private void StubRollup(object? statusCheckRollup) =>
+        StubGraphQl(new
+        {
+            data = new { repository = new { pullRequest = new { commits = new { nodes = new[] { new { commit = new { statusCheckRollup } } } } } } }
+        });
+
+    private static object CheckRun(
+        string? conclusion, bool isRequired = true, string name = "build", string? startedAt = "2026-12-25T07:00:00Z") =>
+        new { name, startedAt, conclusion, isRequired };
+
+    private static object StatusContext(string state, bool isRequired = true) => new { context = "ci/build", state, isRequired };
+
+    /// <summary>Not <c>StubPost</c>: it writes snake_case names, and GraphQL answers in camelCase.</summary>
+    private void StubGraphQl(object responseBody) =>
+        Server.Given(Request.Create().WithPath("/graphql").UsingPost())
+            .RespondWith(Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "application/json")
+                .WithBody(JsonSerializer.Serialize(responseBody)));
 }
