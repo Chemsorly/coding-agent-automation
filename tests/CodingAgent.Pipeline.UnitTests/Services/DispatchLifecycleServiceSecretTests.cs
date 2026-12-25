@@ -196,6 +196,56 @@ public sealed class DispatchLifecycleServiceSecretTests : IDisposable
         return createdSecrets.Single(s => s.Metadata.Name.StartsWith("caa-secrets-", StringComparison.Ordinal));
     }
 
+    // ── The review of a brain (spec 062 DD8) ────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The Job of a review, from its queueing on: the first template that uses the brain is in a project with secrets. They
+    /// reach the pod only when that project owns the brain, because every project admin can select a global one.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheJobOfABrainReview_MountsProjectSecrets_OnlyWhenTheProjectOwnsTheBrain(bool isTheProjectsBrain)
+    {
+        var projectId = await ProjectTestData.SeedProjectWithSecretsAsync(_dbFactory, TestSecrets);
+        var template = new PipelineJobTemplate { Id = "t1", Name = "Api", RepoProviderId = "repo", IssueProviderId = "issues", BrainProviderId = "brain" };
+        var projects = new Mock<CodingAgent.Pipeline.Interfaces.IProjectStore>();
+        projects.Setup(p => p.LoadProjectsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PipelineProject { Id = projectId.ToString(), Name = "Shop", TemplateIds = ["t1"] }]);
+        projects.Setup(p => p.LoadAllTemplatesAsync(It.IsAny<CancellationToken>())).ReturnsAsync([template]);
+        var connections = new Mock<CodingAgent.Pipeline.Interfaces.IProviderConfigStore>();
+        connections.Setup(c => c.GetProviderConfigByIdAsync("brain", ProviderKind.Repository, It.IsAny<CancellationToken>())).ReturnsAsync(new ProviderConfig
+        {
+            Id = "brain", Kind = ProviderKind.Repository, ProviderType = ProviderTypes.GitHub, DisplayName = "Brain",
+            OwnerProjectId = isTheProjectsBrain ? projectId.ToString() : null
+        });
+        WorkItemEntity? queued = null;
+        var distributor = new Mock<CodingAgent.Pipeline.Interfaces.IWorkDistributor>();
+        distributor.Setup(d => d.DistributeAsync(It.IsAny<JobDistributionRequest>(), It.IsAny<CancellationToken>()))
+            .Callback((JobDistributionRequest request, CancellationToken _) =>
+                queued = CodingAgent.Api.Dispatch.WorkItemEntityBuilder.BuildWorkItemEntity(request, Guid.NewGuid()))
+            .ReturnsAsync(new DistributionResult(true, "queued", null, Queued: true));
+        await new CodingAgent.Pipeline.Services.ConsolidationService(new ConsolidationServiceDependencies(
+                Serilog.Core.Logger.None, new PipelineConfiguration(), projects.Object, distributor.Object, ProviderConfigStore: connections.Object))
+            .TriggerAsync(ConsolidationRunType.BrainConsolidation, new TemplateId("t1"), CancellationToken.None);
+        await using (var db = await _dbFactory.CreateDbContextAsync())
+        {
+            queued!.AgentSelector = "kiro,dotnet";
+            db.WorkItems.Add(queued);
+            await db.SaveChangesAsync();
+        }
+        var secrets = new List<V1Secret>();
+        V1Job? job = null;
+        var k8s = BuildSucceedingK8sMock(secrets);
+        k8s.Setup(k => k.CreateJobAsync(It.IsAny<V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback((V1Job created, string _, CancellationToken _) => job = created).Returns(Task.CompletedTask);
+
+        await RunDispatchAsync(queued, k8s.Object);
+
+        job!.Spec.Template.Spec.Volumes.Any(v => v.Name == "project-secrets").Should().Be(isTheProjectsBrain);
+        secrets.Any(s => s.Metadata.Name.StartsWith("caa-secrets-", StringComparison.Ordinal)).Should().Be(isTheProjectsBrain);
+    }
+
     // ── Test 1: retry succeeds on second attempt ────────────────────────────────────────────────
 
     /// <summary>
