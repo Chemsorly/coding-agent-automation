@@ -1,5 +1,6 @@
 @using CodingAgent.Pipeline.CodeReview.Models
 @using CodingAgent.Pipeline.Models
+@using CodingAgent.Pipeline.Services
 @using CodingAgent.Contracts.Notifications
 @using CodingAgent.Web.Services
 @using CodingAgent.Web.Components.Connections
@@ -370,22 +371,35 @@
                 <label>Epic Issue Provider</label>
                 <span class="form-hint-icon" aria-hidden="true" title="Optional centralized issue tracker for cross-repo epic decomposition. When set, the loop polls this provider for agent:epic issues.">?</span>
             </div>
-            @if (Access.IsAdmin)
+            <select @bind="_epicIssueProviderId" data-testid="project-epic-provider-select">
+                <option value="">— None —</option>
+                @ConnectionOptions.Render(EpicTrackerOptions(), "issue trackers", ProjectsInUse)
+            </select>
+            @if (!Access.IsAdmin && StoredEpicTrackerIsGlobal)
             {
-                <select @bind="_epicIssueProviderId" data-testid="project-epic-provider-select">
-                    <option value="">— None —</option>
-                    @foreach (var provider in _issueProviders)
-                    {
-                        <option value="@provider.Id">@provider.DisplayName</option>
-                    }
-                </select>
-            }
-            else
-            {
-                <span>@(_issueProviders.FirstOrDefault(p => p.Id == _epicIssueProviderId)?.DisplayName ?? (string.IsNullOrEmpty(_epicIssueProviderId) ? "— None —" : _epicIssueProviderId))</span>
+                <span class="form-hint" data-testid="epic-tracker-warning">Only a global admin can select this global tracker again.</span>
             }
         </div>
     };
+
+    private bool ProjectsInUse => ProjectScope.InUse(_allProjects.Select(p => p.Id).Append(ProjectId), _issueProviders);
+
+    // A project admin gets only what the project owns, and of any other tracker its name.
+    private bool StoredEpicTrackerIsGlobal =>
+        !string.IsNullOrEmpty(_project.EpicIssueProviderId) && OwnedConnections.All(c => c.Id != _project.EpicIssueProviderId);
+
+    /// <summary>The trackers the project owns, for the global admin also the global ones, and the stored one whatever it is.</summary>
+    private List<ConnectionOption> EpicTrackerOptions()
+    {
+        var known = Access.IsAdmin ? _issueProviders : OwnedConnections.Where(c => c.Kind == ProviderKind.Issue);
+        var options = known.Where(c => c.OwnerProjectId is null || ConnectionUseRules.IsOwnedBy(c, ProjectId)).Select(ConnectionOption.Of).ToList();
+        if (_project.EpicIssueProviderId is { Length: > 0 } stored && options.TrueForAll(o => o.Id != stored))
+        {
+            var name = _issueProviders.FirstOrDefault(c => c.Id == stored)?.DisplayName ?? _connections?.EpicTrackerName ?? stored;
+            options.Add(new ConnectionOption(stored, name, false));
+        }
+        return options;
+    }
 
     private RenderFragment RenderOverviewActions() => __builder =>
     {
@@ -744,6 +758,11 @@
             // Preserve operator-only fields when the caller is a project admin (not a global admin).
             if (!Access.IsAdmin)
             {
+                // The project save keeps the stored epic tracker, so a project admin changes it on its own route. First,
+                // because it can be refused, and then nothing of the page is stored.
+                if (!string.Equals(_epicIssueProviderId ?? "", _project.EpicIssueProviderId ?? "", StringComparison.Ordinal))
+                    await Connections.SetEpicTrackerAsync(ProjectId, string.IsNullOrEmpty(_epicIssueProviderId) ? null : _epicIssueProviderId);
+
                 var stored = await ConfigClient.GetProjectByIdAsync(ProjectId, CancellationToken.None);
                 if (stored is null)
                 {
