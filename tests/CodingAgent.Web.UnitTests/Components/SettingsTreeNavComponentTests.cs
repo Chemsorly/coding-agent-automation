@@ -171,14 +171,11 @@ public class SettingsTreeNavComponentTests : BunitContext
     [Fact]
     public void MenuToggle_NamesTheSelectedProject()
     {
-        var mockConfigClient = new Mock<CodingAgent.Web.Ui.IUiSettingsClient>();
-        mockConfigClient.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new[] { new PipelineProject { Id = "p-1", Name = "Alpha" } });
-        Services.AddSingleton(mockConfigClient.Object);
+        AddProjects(new PipelineProject { Id = "p-1", Name = "Alpha" });
 
         var cut = Render<SettingsTreeNav>(p => p.Add(t => t.SelectedNode, SettingsNodes.ForProject("p-1")));
 
-        cut.Find("[data-testid='settings-tree-toggle']").TextContent.Trim().Should().Be("Projects · Alpha");
+        MenuToggle(cut).TextContent.Trim().Should().Be("Projects · Alpha");
     }
 
     [Fact]
