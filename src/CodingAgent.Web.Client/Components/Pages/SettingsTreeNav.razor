@@ -8,7 +8,12 @@
     /settings and the whole tree rendered as active.
     The groups follow the setup order: connections, the agents that work on them, then the projects that use both.
 *@
-<div class="settings-tree">
+<div class="settings-tree @(_menuOpen ? "is-open" : "")">
+    @* Shown up to 768px only (cockpit.css): the menu is closed there until it is asked for. *@
+    <button type="button" class="settings-tree-toggle" data-testid="settings-tree-toggle" aria-expanded="@(_menuOpen ? "true" : "false")" @onclick="() => _menuOpen = !_menuOpen">
+        <span>@SelectedLabel()</span>
+        <Icon Name="@(_menuOpen ? "chevron-down" : "chevron-right")" Size="14" />
+    </button>
     @foreach (var group in TreeGroups)
     {
         var expanded = !_collapsed.Contains(group.Title);
@@ -22,14 +27,14 @@
                 <div class="tree-group-children">
                     @foreach (var node in group.Nodes)
                     {
-                        <a class="@NodeClass(node.Id)" href="@Href(node.Id)" aria-current="@AriaCurrent(node.Id)">@node.Label</a>
+                        <a class="@NodeClass(node.Id)" href="@Href(node.Id)" aria-current="@AriaCurrent(node.Id)" @onclick="CloseMenu">@node.Label</a>
                     }
                     @if (group.Title == ProjectsGroup)
                     {
                         @foreach (var project in _projects)
                         {
                             var nodeId = SettingsNodes.ForProject(project.Id);
-                            <a class="@NodeClass(nodeId)" href="/projects/@project.Id" aria-current="@AriaCurrent(nodeId)">
+                            <a class="@NodeClass(nodeId)" href="/projects/@project.Id" aria-current="@AriaCurrent(nodeId)" @onclick="CloseMenu">
                                 @project.Name
                                 @if (project.Id == WellKnownIds.DefaultProjectId)
                                 {
@@ -108,6 +113,7 @@
         TreeGroups.Single(g => g.Title == PipelineDefaultsGroup).Nodes.Any(n => n.Id == section);
 
     private readonly HashSet<string> _collapsed = [];
+    private bool _menuOpen;
     private IReadOnlyList<PipelineProject> _projects = [];
 
     /// <summary>The node whose section the page is showing; rendered as the only active node.</summary>
@@ -130,6 +136,21 @@
     private string NodeClass(string nodeId) => nodeId == SelectedNode ? "tree-node active" : "tree-node";
 
     private string? AriaCurrent(string nodeId) => nodeId == SelectedNode ? "page" : null;
+
+    private void CloseMenu() => _menuOpen = false;
+
+    /// <summary>What the closed menu shows: the group and the selected node, "Agents · Routing".</summary>
+    private string SelectedLabel()
+    {
+        foreach (var group in TreeGroups)
+        {
+            if (group.Nodes.FirstOrDefault(n => n.Id == SelectedNode) is { } node)
+                return $"{group.Title} · {node.Label}";
+        }
+
+        var project = _projects.FirstOrDefault(p => SettingsNodes.ForProject(p.Id) == SelectedNode);
+        return project is null ? "Settings menu" : $"{ProjectsGroup} · {project.Name}";
+    }
 
     private void Toggle(string group)
     {

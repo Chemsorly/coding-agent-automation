@@ -157,6 +157,104 @@ public class SettingsTreeNavComponentTests : BunitContext
         active.TextContent.Trim().Should().Be("Alpha");
     }
 
+    [Theory]
+    [InlineData(SettingsNodes.AgentRouting, "Agents · Routing")]
+    [InlineData(SettingsNodes.PipelineGeneral, "Pipeline defaults · General")]
+    [InlineData(null, "Settings menu")]
+    public void MenuToggle_NamesTheSelectedSection(string? selected, string label)
+    {
+        var cut = Render<SettingsTreeNav>(p => p.Add(t => t.SelectedNode, selected));
+
+        cut.Find("[data-testid='settings-tree-toggle']").TextContent.Trim().Should().Be(label);
+    }
+
+    [Fact]
+    public void MenuToggle_NamesTheSelectedProject()
+    {
+        var mockConfigClient = new Mock<CodingAgent.Web.Ui.IUiSettingsClient>();
+        mockConfigClient.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { new PipelineProject { Id = "p-1", Name = "Alpha" } });
+        Services.AddSingleton(mockConfigClient.Object);
+
+        var cut = Render<SettingsTreeNav>(p => p.Add(t => t.SelectedNode, SettingsNodes.ForProject("p-1")));
+
+        cut.Find("[data-testid='settings-tree-toggle']").TextContent.Trim().Should().Be("Projects · Alpha");
+    }
+
+    [Fact]
+    public void MenuToggle_OpensTheMenu_AndChoosingASectionClosesIt()
+    {
+        var cut = Render<SettingsTreeNav>(p => p.Add(t => t.SelectedNode, SettingsNodes.AgentRouting));
+        cut.Find(".settings-tree").ClassList.Should().NotContain("is-open");
+        cut.Find("[data-testid='settings-tree-toggle']").GetAttribute("aria-expanded").Should().Be("false");
+
+        cut.Find("[data-testid='settings-tree-toggle']").Click();
+
+        cut.Find(".settings-tree").ClassList.Should().Contain("is-open");
+        cut.Find("[data-testid='settings-tree-toggle']").GetAttribute("aria-expanded").Should().Be("true");
+
+        cut.FindAll("a.tree-node").Single(n => n.TextContent.Trim() == "Capacity").Click();
+
+        cut.Find(".settings-tree").ClassList.Should().NotContain("is-open");
+    }
+
+    [Fact]
+    public void MenuToggle_SecondClickClosesTheMenu_AndTheChevronFollows()
+    {
+        var cut = Render<SettingsTreeNav>();
+        MenuToggle(cut).GetAttribute("type").Should().Be("button");
+        MenuToggle(cut).ClassList.Should().Contain("settings-tree-toggle", "cockpit.css hides and styles the button by this class");
+        MenuToggle(cut).QuerySelector("[data-icon='chevron-right']").Should().NotBeNull();
+
+        MenuToggle(cut).Click();
+
+        MenuToggle(cut).QuerySelector("[data-icon='chevron-down']").Should().NotBeNull();
+
+        MenuToggle(cut).Click();
+
+        cut.Find(".settings-tree").ClassList.Should().NotContain("is-open");
+        MenuToggle(cut).GetAttribute("aria-expanded").Should().Be("false");
+        MenuToggle(cut).QuerySelector("[data-icon='chevron-right']").Should().NotBeNull();
+    }
+
+    [Fact]
+    public void ChoosingAProject_ClosesTheMenu()
+    {
+        AddProjects(new PipelineProject { Id = "p-1", Name = "Alpha" });
+        var cut = Render<SettingsTreeNav>();
+        MenuToggle(cut).Click();
+        cut.Find(".settings-tree").ClassList.Should().Contain("is-open");
+
+        cut.Find("a.tree-node[href='/projects/p-1']").Click();
+
+        cut.Find(".settings-tree").ClassList.Should().NotContain("is-open");
+    }
+
+    [Theory]
+    [InlineData("p-2", "Projects · Beta")]
+    [InlineData("gone", "Settings menu")]
+    public void MenuToggle_NamesOnlyTheProjectThatIsSelected(string projectId, string label)
+    {
+        AddProjects(
+            new PipelineProject { Id = "p-1", Name = "Alpha" },
+            new PipelineProject { Id = "p-2", Name = "Beta" });
+
+        var cut = Render<SettingsTreeNav>(p => p.Add(t => t.SelectedNode, SettingsNodes.ForProject(projectId)));
+
+        MenuToggle(cut).TextContent.Trim().Should().Be(label);
+    }
+
+    private void AddProjects(params PipelineProject[] projects)
+    {
+        var mockConfigClient = new Mock<CodingAgent.Web.Ui.IUiSettingsClient>();
+        mockConfigClient.Setup(s => s.GetProjectsAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(projects);
+        Services.AddSingleton(mockConfigClient.Object);
+    }
+
+    private static AngleSharp.Dom.IElement MenuToggle(IRenderedComponent<SettingsTreeNav> cut) =>
+        cut.Find("[data-testid='settings-tree-toggle']");
+
     private static AngleSharp.Dom.IElement Header(IRenderedComponent<SettingsTreeNav> cut, string group) =>
         cut.FindAll("button.tree-group-header").Single(h => h.TextContent.Trim() == group);
 
