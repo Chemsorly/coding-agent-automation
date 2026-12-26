@@ -14,7 +14,7 @@ namespace CodingAgent.Web.E2ETests.Tests;
 /// <para>
 /// <b>PR number ranges per scenario (singleton state isolation):</b>
 /// <c>HousekeepingService</c> is a DI singleton whose internal state (<c>_inFlight</c>,
-/// <c>_lastTriggeredAt</c>, <c>_recordedPrOutcomes</c>) is NOT reset by
+/// <c>_lastTriggeredAt</c>, <c>_openPrs</c>) is NOT reset by
 /// <see cref="E2EFixture.ResetAllAsync"/>. Each scenario uses a distinct PR number range to
 /// prevent cross-test cooldown or in-flight state leakage:
 /// <list type="bullet">

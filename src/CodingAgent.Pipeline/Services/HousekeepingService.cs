@@ -50,28 +50,17 @@ public sealed class HousekeepingService : IHousekeepingService
 
     /// <summary>
     /// In-flight PR numbers for human auto-merge PRs, kept separate from <see cref="_inFlight"/>
-    /// so that <see cref="RecordPrOutcomesAsync"/> never sees human PRs and pipeline outcome
-    /// metrics remain pipeline-only.
+    /// because they only get the slots that pipeline PRs leave free.
     /// </summary>
     private readonly ConcurrentDictionary<string, HashSet<int>> _humanInFlight = new();
 
     /// <summary>
-    /// Tracks PR numbers for which a <c>pipeline.pull_requests.closed</c> metric has already been
-    /// emitted, keyed by <c>repoProviderId</c>. Prevents re-emission across poll cycles.
-    ///
-    /// The inner <c>HashSet&lt;int&gt;</c> is NOT thread-safe, but is safe here because
-    /// <see cref="ExecuteAsync"/> is called sequentially per template — same caveat as
-    /// <see cref="_inFlight"/>. Do not add concurrent access paths without also adding locking.
+    /// The pipeline PRs that were open in the last complete listing, with their creation time, per repository.
+    /// One that is missing from the next complete listing was merged or closed: <see cref="RecordPrOutcomesAsync"/>
+    /// counts it and removes it here, so it is counted once. The inner dictionary is NOT thread-safe, same caveat as
+    /// <see cref="_inFlight"/>.
     /// </summary>
-    private readonly ConcurrentDictionary<string, HashSet<int>> _recordedPrOutcomes = new();
-
-    /// <summary>
-    /// Caches <c>PullRequestSummary.CreatedAt</c> values for in-flight PRs so that the
-    /// <c>pipeline.pull_requests.time_to_merge</c> histogram can be emitted even after a
-    /// PR has left the <c>agent:done</c> list (and is therefore absent from <c>agentDonePrs</c>
-    /// in the eviction cycle). Updated every poll cycle from the current <c>agentDonePrs</c>.
-    /// </summary>
-    private readonly ConcurrentDictionary<(string repoId, int prNumber), DateTime?> _prCreatedAtCache = new();
+    private readonly ConcurrentDictionary<string, Dictionary<int, DateTime?>> _openPrs = new();
 
     /// <summary>
     /// Tracks when each PR last had a branch update triggered, keyed by (repoProviderId, prNumber).
@@ -131,28 +120,6 @@ public sealed class HousekeepingService : IHousekeepingService
             if (isMerged is null) return null;
             return isMerged.Value ? "merged" : "closed_unmerged";
         };
-
-    /// <summary>
-    /// When <c>true</c>, <see cref="EvictInFlightSlots"/> skips the
-    /// <c>_recordedPrOutcomes</c> cleanup on the absent-PR eviction path.
-    ///
-    /// <b>Test-only seam.</b> In production this is always <c>false</c>.
-    /// Setting it to <c>true</c> allows tests to observe whether
-    /// <see cref="RecordPrOutcomesAsync"/> populated <c>_recordedPrOutcomes</c> before
-    /// or after the outcome seam call — the distinction that the
-    /// transient-exception retry fix (dedup guard reorder) introduces.
-    /// Without this seam the absent-path eviction in Step 3 always clears the dedup entry
-    /// in the same <c>ExecuteAsync</c> call, making the bug unobservable through the
-    /// public API.
-    /// <para>
-    /// Risk: any internal caller that sets this to <c>true</c> in production will silently
-    /// disable <c>recordedForRepo</c> eviction for the singleton's lifetime, causing the dedup
-    /// set to grow unbounded and suppressing metrics for all subsequently re-opened PRs.
-    /// Consider restricting this to the test assembly via
-    /// <c>[assembly: InternalsVisibleTo]</c> if the seam grows beyond its current single use.
-    /// </para>
-    /// </summary>
-    internal bool SkipRecordedOutcomesEvictionCleanup { get; set; }
 
     public HousekeepingService(
         IRunActivityQuery runService,
@@ -245,12 +212,11 @@ public sealed class HousekeepingService : IHousekeepingService
         // required, extract as e.g. InitializeInFlightState(repoProviderId).
         var inFlight = _inFlight.GetOrAdd(repoProviderId, _ => new HashSet<int>());
 
-        // ── Step 2.5: Record PR outcome metrics for PRs about to be evicted ─
-        var currentPrNumbers = new HashSet<int>(agentDonePrs.Select(p => p.Number));
-        await RecordPrOutcomesAsync(inFlight, currentPrNumbers, repoProvider, repoProviderId, agentDonePrs, now, ct);
+        // ── Step 2.5: Record PR outcome metrics for PRs that are no longer open ─
+        await RecordPrOutcomesAsync(request, now, ct);
 
         // ── Step 3: Evict resolved in-flight entries ──────────────────────────
-        EvictInFlightSlots(inFlight, currentPrNumbers, mergeabilityMap,
+        EvictInFlightSlots(inFlight, agentDonePrs.Select(p => p.Number).ToHashSet(), mergeabilityMap,
             repoProviderId, repoTag, now, triggerCooldown);
 
         // ── Step 3b: Probe human PRs and evict their resolved in-flight entries ──
@@ -478,80 +444,54 @@ public sealed class HousekeepingService : IHousekeepingService
     // ── Step 2.5 ──────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// Emits <c>pipeline.pull_requests.closed</c> and (for merged PRs)
-    /// <c>pipeline.pull_requests.time_to_merge</c> for in-flight PRs that have disappeared
-    /// from the <c>agent:done</c> list since the previous poll cycle.
+    /// Emits <c>pipeline.pull_requests.closed</c> and (for merged PRs) <c>pipeline.pull_requests.time_to_merge</c>
+    /// for each pipeline PR that was open in the last complete listing and is missing from this one.
     ///
-    /// Each PR is counted at most once: <see cref="_recordedPrOutcomes"/> prevents re-emission
-    /// across poll cycles on the same leader instance. Leadership changes may cause a new leader
-    /// to re-emit for PRs already counted — acceptable given the cost of persistent storage.
+    /// Each PR is counted once per leader instance: it leaves <see cref="_openPrs"/> when it is counted. A PR that was
+    /// reopened is listed again and counts again when it closes. Leadership changes may cause a PR to be counted by two
+    /// leaders — acceptable given the cost of persistent storage.
     ///
     /// Uses <see cref="UtcNow"/> as a proxy for merge time (approximation error ≈ poll interval).
     /// </summary>
-    private async Task RecordPrOutcomesAsync(
-        HashSet<int> inFlight,
-        HashSet<int> currentPrNumbers,
-        IRepositoryProvider repoProvider,
-        string repoProviderId,
-        IReadOnlyList<PullRequestSummary> agentDonePrs,
-        DateTimeOffset now,
-        CancellationToken ct)
+    private async Task RecordPrOutcomesAsync(HousekeepingRequest request, DateTimeOffset now, CancellationToken ct)
     {
-        // Update the CreatedAt cache with all PRs currently in the list.
-        // This must happen BEFORE the eviction check so that PRs still in the list on this cycle
-        // have their CreatedAt stored for use in a future eviction cycle.
-        foreach (var pr in agentDonePrs)
-            _prCreatedAtCache[(repoProviderId, pr.Number)] = pr.CreatedAt;
+        // An incomplete listing says nothing about the PRs it lacks: keep the last complete one and compare next time.
+        if (request.WasInputTruncated)
+            return;
 
-        var recordedForRepo = _recordedPrOutcomes.GetOrAdd(repoProviderId, _ => new HashSet<int>());
+        var openPrs = _openPrs.GetOrAdd(request.RepoProviderId, _ => new Dictionary<int, DateTime?>());
+        var listed = request.AgentDonePrs.Select(pr => pr.Number).ToHashSet();
 
-        // Note: iterates inFlight directly with an awaited body; safe today because ExecuteAsync
-        // is called sequentially. A future refactor adding concurrent access to _inFlight should
-        // snapshot with .ToList() first (as EvictInFlightSlots does) to avoid InvalidOperationException.
-        foreach (var prNumber in inFlight)
+        foreach (var (prNumber, createdAt) in openPrs.Where(pr => !listed.Contains(pr.Key)).ToList())
         {
-            if (currentPrNumbers.Contains(prNumber)) continue;   // still present — not evicted yet
-            // Note: Contains + Add is a check-then-act on a non-thread-safe HashSet<int>; safe today
-            // because ExecuteAsync is called sequentially. A future refactor should replace the inner
-            // HashSet with a thread-safe equivalent or add locking if concurrent access is introduced.
-            if (recordedForRepo.Contains(prNumber)) continue;     // already recorded in a previous cycle
-
             string? outcome;
             try
             {
-                outcome = await GetPrOutcomeAsync(repoProvider, prNumber, ct);
+                outcome = await GetPrOutcomeAsync(request.RepoProvider, prNumber, ct);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                // Non-fatal: log and skip this PR for this cycle.
-                // Deliberately NOT adding to recordedForRepo here so the next sweep retries —
-                // transient failures (network blip, temporary rate-limit) should not permanently
-                // suppress the metric.
+                // The PR stays in openPrs, so the next sweep asks again.
                 _logger.Warning(ex,
-                    "HousekeepingService: failed to determine outcome for PR #{PrNumber} in repo {RepoId} — skipping metric",
-                    prNumber, repoProviderId);
+                    "HousekeepingService: failed to determine outcome for PR #{PrNumber} in repo {RepoId} — asking again in the next sweep",
+                    prNumber, request.RepoProviderId);
                 continue;
             }
 
-            // Record dedup entry for both null and non-null outcomes (but not for exceptions above).
-            // - Non-null: metric fires below, dedup prevents re-emission on subsequent sweeps.
-            // - Null: outcome is permanently unknown (provider cannot determine merged state);
-            //   dedup prevents infinite re-polling on every sweep.
-            recordedForRepo.Add(prNumber);
+            // Also for an unknown outcome, so that the provider is not asked in every sweep. A PR that is
+            // still open comes back with the next listing.
+            openPrs.Remove(prNumber);
 
-            if (outcome is null) continue; // outcome unknown — skip metric
+            if (outcome is null) continue;
 
-            PipelineTelemetry.PullRequestsClosed.Add(1,
-                new KeyValuePair<string, object?>("outcome", outcome));
+            PipelineTelemetry.PullRequestsClosed.Add(1, new KeyValuePair<string, object?>("outcome", outcome));
 
-            if (outcome == "merged"
-                && _prCreatedAtCache.TryGetValue((repoProviderId, prNumber), out var createdAt)
-                && createdAt.HasValue)
-            {
-                var seconds = (now - createdAt.Value).TotalSeconds;
-                PipelineTelemetry.PullRequestTimeToMerge.Record(seconds);
-            }
+            if (outcome == "merged" && createdAt.HasValue)
+                PipelineTelemetry.PullRequestTimeToMerge.Record((now - createdAt.Value).TotalSeconds);
         }
+
+        foreach (var pr in request.AgentDonePrs)
+            openPrs[pr.Number] = pr.CreatedAt;
     }
 
     // ── Step 3 ────────────────────────────────────────────────────────────────
@@ -579,9 +519,6 @@ public sealed class HousekeepingService : IHousekeepingService
             {
                 inFlight.Remove(prNumber);
                 _lastTriggeredAt.TryRemove((repoProviderId, prNumber), out _);  // PR merged/closed — clear cooldown state
-                _prCreatedAtCache.TryRemove((repoProviderId, prNumber), out _); // bound the cache — evict alongside _lastTriggeredAt
-                if (_recordedPrOutcomes.TryGetValue(repoProviderId, out var recordedForRepo) && !SkipRecordedOutcomesEvictionCleanup)
-                    recordedForRepo.Remove(prNumber); // bound the deduplication set — evict alongside _lastTriggeredAt
                 PipelineTelemetry.HousekeepingEvicted.Add(1, repoTag);
             }
             else
@@ -611,13 +548,6 @@ public sealed class HousekeepingService : IHousekeepingService
                     || blockedCooldownExpired)
                 {
                     inFlight.Remove(prNumber);
-                    // TODO: Status-path eviction (UpToDate/Conflicted/Blocked+cooldown) does not clean up
-                    // _prCreatedAtCache or the _recordedPrOutcomes inner HashSet, unlike the PR-absent path
-                    // above. A PR evicted here while still present in agentDonePrs retains stale entries in
-                    // both dictionaries. If that PR later re-enters inFlight and is then evicted via the
-                    // PR-absent path, recordedForRepo.Add returns false (entry was never cleared) and the
-                    // pipeline.pull_requests.closed metric is silently suppressed for that second closure.
-                    // Fix: call _prCreatedAtCache.TryRemove and recordedForRepo.Remove here as well.
                     PipelineTelemetry.HousekeepingEvicted.Add(1, repoTag);
                 }
             }
