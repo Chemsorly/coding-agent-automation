@@ -44,8 +44,8 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new System.Text.Json.Serialization.JsonStringEnumConverter());
 });
 
-// Host shutdown timeout: drain delay (15s) + ShutdownService timeout (15s) = 30s used, 10s headroom remaining.
-// ShutdownBudgetValidation warns if headroom drops below 5s (i.e., drain + shutdown > 35s).
+// The readiness drain (READINESS_DRAIN_DELAY_SECONDS, default 15s) runs inside this timeout and leaves the rest of the
+// shutdown at least 5s: ValidateShutdownBudget warns above 35s, and the chart refuses such a value.
 builder.Services.Configure<HostOptions>(opts => opts.ShutdownTimeout = TimeSpan.FromSeconds(40));
 
 // ── Pipeline API client ───────────────────────────────────────────────────────────────────────
