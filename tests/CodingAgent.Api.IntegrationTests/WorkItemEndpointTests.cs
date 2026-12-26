@@ -691,6 +691,21 @@ public sealed class WorkItemEndpointTests
         items!.Single(i => i.Id == withoutProject.Id).ProjectId.Should().BeNull();
     }
 
+    // The Work page matches the runs with the provider backlog by tracker and number, and leaves reviews out.
+    [Fact]
+    public async Task GetActiveWorkItems_ReturnsTheTrackerAndTheTaskType()
+    {
+        var entity = SeedEntity(WorkItemStatus.Running, taskType: WorkItemTaskType.Review);
+
+        var response = await _client.GetAsync("/api/work-items/active?olderThanSeconds=0");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var items = await response.Content.ReadFromJsonAsync<List<ActiveWorkItemDto>>(PipelineJsonOptions.Default);
+        var item = items!.Single(i => i.Id == entity.Id);
+        item.IssueProviderConfigId.Should().Be("prov-seed");
+        item.TaskType.Should().Be(WorkItemTaskType.Review);
+    }
+
     [Fact]
     public async Task GetActiveWorkItems_ReturnsNullIssueTitle_WhenPayloadLacksIssueDetail()
     {
