@@ -95,13 +95,8 @@ builder.Services.AddPipelineMcpServer();
 // Registered LAST so its StoppingAsync fires FIRST (IHostedLifecycleService fires in reverse order).
 // Marks /readyz as 503 and waits READINESS_DRAIN_DELAY_SECONDS (default 15s) before allowing
 // the host to proceed with shutdown. Configurable via READINESS_DRAIN_DELAY_SECONDS env var.
-// NOTE [WARNING]: The API host does not perform shutdown-budget validation (unlike the Web host, which
-// calls ShutdownBudgetValidationExtensions.ValidateShutdownBudget). READINESS_DRAIN_DELAY_SECONDS is
-// clamped to 0–120s by ReadinessDrainService.ResolveDrainDelay(), but HostOptions.ShutdownTimeout is
-// fixed at 40s. If an operator sets readinessDrainDelaySeconds > 40 (e.g. 90), StoppingAsync starts a
-// 90s Task.Delay but the host cancels it at 40s — the pod drains for only 40s with no startup warning.
-// Consider calling ValidateShutdownBudget (or an equivalent API-specific version) after app.Build() to
-// surface this misconfiguration at startup instead of silently at shutdown time.
+// The wait runs inside HostOptions.ShutdownTimeout (40s, set above), so more than 35s leaves no time for the rest of the
+// shutdown: the chart refuses such a value.
 builder.Services.AddSingleton<ReadinessState>();
 builder.Services.AddHostedService(sp => new ReadinessDrainService(
     sp.GetRequiredService<ReadinessState>(),

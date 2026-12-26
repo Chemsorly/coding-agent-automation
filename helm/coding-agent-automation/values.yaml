@@ -58,17 +58,9 @@ web:
       periodSeconds: 5
       timeoutSeconds: 3
       failureThreshold: 3
-  # terminationGracePeriodSeconds must be >= HostOptions.ShutdownTimeout (40s) + preStop duration (5s).
-  # preStop runs concurrently within the grace window, so effective post-SIGTERM window is
-  # terminationGracePeriodSeconds - preStop = 45 - 5 = 40s, matching the host's ShutdownTimeout.
-  # Previously 30s, which caused the process to be SIGKILL'd 15s into the drain window.
-  # TODO [WARNING]: This arithmetic is only valid for the default values. readinessDrainDelaySeconds
-  # and terminationGracePeriodSeconds are independently editable. If an operator raises
-  # web.env.readinessDrainDelaySeconds without also raising terminationGracePeriodSeconds, the pod
-  # will be SIGKILL'd mid-drain. The invariant
-  #   readinessDrainDelaySeconds + ShutdownTimeout + buffer <= terminationGracePeriodSeconds - preStop
-  # is documented in prose but not enforced at helm render time. The Web host validates this at
-  # startup (ValidateShutdownBudget), which partially mitigates the risk at runtime.
+  # The pod gets this long to end: 5s for the preStop sleep, then the 40s after which the host stops in any case
+  # (HostOptions.ShutdownTimeout, fixed in the code). web.env.readinessDrainDelaySeconds runs inside these 40s. With less
+  # than 45 the pod can be killed before it has shut down; a higher value does not allow a longer wait.
   terminationGracePeriodSeconds: 45
   strategy:
     type: RollingUpdate
@@ -102,7 +94,7 @@ web:
     # Set false when TLS ends in front of the ingress and the ingress sees only HTTP.
     httpsRedirect: true
   env:
-    # Seconds to wait after marking /readyz as 503 before proceeding with shutdown.
+    # Seconds to wait after marking /readyz as 503 before proceeding with shutdown (0 to 35).
     readinessDrainDelaySeconds: 15
     # Log level for the web application
     logLevel: Information
@@ -561,26 +553,17 @@ api:
       # and AgentRegistryService in-memory state. 512Mi was a frequent OOMKill boundary.
       # For production HA deployments, 768Mi is recommended minimum.
       memory: 768Mi
-  # terminationGracePeriodSeconds must be >= HostOptions.ShutdownTimeout (40s) + preStop duration (5s).
-  # preStop runs concurrently within the grace window, so effective post-SIGTERM window is
-  # terminationGracePeriodSeconds - preStop = 45 - 5 = 40s, matching the host's ShutdownTimeout.
-  # Previously 30s, which caused the process to be SIGKILL'd 15s into the drain window.
-  # TODO [WARNING]: This arithmetic is only valid for the default values. readinessDrainDelaySeconds
-  # and terminationGracePeriodSeconds are independently editable. If an operator raises
-  # api.env.readinessDrainDelaySeconds (e.g. to 45) without also raising terminationGracePeriodSeconds,
-  # the pod will be SIGKILL'd mid-drain. The invariant
-  #   readinessDrainDelaySeconds + ShutdownTimeout + buffer <= terminationGracePeriodSeconds - preStop
-  # is documented in prose but not enforced at helm render time (unlike the replicas>1/Redis guard in
-  # _deprecations.tpl). Consider adding a Helm validation or a clear operator note in docs.
+  # The pod gets this long to end: 5s for the preStop sleep, then the 40s after which the host stops in any case
+  # (HostOptions.ShutdownTimeout, fixed in the code). api.env.readinessDrainDelaySeconds runs inside these 40s. With less
+  # than 45 the pod can be killed before it has shut down; a higher value does not allow a longer wait.
   terminationGracePeriodSeconds: 45
   # Replaces the default: with several replicas, prefer different nodes (soft anti-affinity).
   affinity: {}
   env:
     logLevel: Information
     dbLogLevel: Warning
-    # Seconds to wait after marking /readyz as 503 before proceeding with shutdown.
+    # Seconds to wait after marking /readyz as 503 before proceeding with shutdown (0 to 35).
     # Allows Kubernetes to remove the pod from Service endpoints before connections are dropped.
-    # Mirrors web.env.readinessDrainDelaySeconds. Must be < terminationGracePeriodSeconds - preStop.
     readinessDrainDelaySeconds: 15
 
 # ── Job Controller ────────────────────────────────────────────────────────────
