@@ -68,14 +68,14 @@ public class DeriveGraphQlUriTests
     }
 
     [Fact]
-    public void GheApiV3WithTrailingSlash_DoesNotMatch_AppendsGraphql()
+    public void GheApiV3WithTrailingSlash_ReplacesWithApiGraphql()
     {
-        // /api/v3/ (with trailing slash) doesn't EndsWith "/api/v3" — treated as base URL
+        // /api/v3/ (with trailing slash) is the same API URL as /api/v3
         var provider = new TestableGitHubProvider("https://github.example.com/api/v3/");
 
         var result = provider.ExposedDeriveGraphQlUri();
 
-        // The trailing slash means EndsWith("/api/v3") is false, so it appends /graphql
-        result.Should().Be(new Uri("https://github.example.com/api/v3/graphql"));
+        // The slash is trimmed before the /api/v3 check, so it is replaced with /api/graphql
+        result.Should().Be(new Uri("https://github.example.com/api/graphql"));
     }
 }

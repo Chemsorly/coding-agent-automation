@@ -414,9 +414,10 @@ public partial class GitHubRepositoryProvider
                             query = "mutation($pullRequestId: ID!) { convertPullRequestToDraft(input: {pullRequestId: $pullRequestId}) { pullRequest { isDraft } } }",
                             variables = new { pullRequestId = pr.NodeId }
                         });
-                        await client.Connection.Post<object>(
+                        var response = await client.Connection.Post<object>(
                             DeriveGraphQlUri(), graphqlBody, "application/json", "application/json",
                             cancellationToken: ct);
+                        ThrowIfGraphQlErrors(response.HttpResponse.Body, "convertPullRequestToDraft");
                         Log.Information("Converted PR #{PrNumber} to draft", prNumber);
                     }
                 }

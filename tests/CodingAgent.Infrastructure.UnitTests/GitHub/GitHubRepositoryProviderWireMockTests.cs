@@ -708,6 +708,42 @@ public class GitHubRepositoryProviderWireMockTests : WireMockTestBase
         count.Should().Be(150);
     }
 
+    [Fact]
+    public async Task GetCommitCountSinceAsync_MoreThanTenPages_StopsAfterTheTenthPage()
+    {
+        var commitsPath = ApiPath($"/repos/{Owner}/{Repo}/commits");
+
+        // Twelve pages of one commit each. Page 1 has no page parameter, so its stub matches every request on the
+        // path: the page stubs outrank it. Page 12 has no Link header, or the stub of page 1 would answer page 13
+        // and a count without a page limit would never end.
+        for (var page = 1; page <= 12; page++)
+        {
+            var response = Response.Create()
+                .WithStatusCode(200)
+                .WithHeader("Content-Type", "application/json")
+                .WithBody(SerializeJson(new[] { BuildCommitJson($"sha{page:D3}") }));
+            if (page < 12)
+                response = response.WithHeader("Link", $"<{Server.Url}{commitsPath}?page={page + 1}>; rel=\"next\"");
+
+            var request = Request.Create().WithPath(commitsPath).UsingGet();
+            if (page > 1)
+                request = request.WithParam("page", page.ToString());
+
+            Server.Given(request).AtPriority(page == 1 ? 10 : 1).RespondWith(response);
+        }
+
+        await using var provider = CreateProvider();
+        var count = await provider.GetCommitCountSinceAsync(
+            new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero), CancellationToken.None);
+
+        count.Should().Be(10);
+        Server.LogEntries.Should().HaveCount(10);
+        // Without a page size GitHub sends 30 commits a page, and ten pages would cap the count at 300.
+        Server.LogEntries
+            .Select(e => e.RequestMessage!.RawQuery!.TrimStart('?').Split('&'))
+            .Should().AllSatisfy(query => query.Should().Contain("per_page=100"));
+    }
+
     private static string SerializeJson(object obj) =>
         JsonSerializer.Serialize(obj, CommitJsonOptions);
 
