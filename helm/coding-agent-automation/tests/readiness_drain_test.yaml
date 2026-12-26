@@ -1,0 +1,64 @@
+# helm unittest suite for the readiness drain delay of the web host and the Pipeline API.
+# Run with: helm unittest helm/coding-agent-automation
+
+suite: readiness drain
+
+templates:
+  - templates/web-deployment.yaml
+  - templates/web-env-configmap.yaml
+  - templates/api-deployment.yaml
+
+set:
+  database.host: "pg-host"
+  database.auth.existingSecret: "my-secret"
+  signalr.redis.connectionString: "redis:6379"
+
+tests:
+
+  - it: refuses a web delay that the host's shutdown timeout would cut off
+    template: templates/web-deployment.yaml
+    set:
+      web.env.readinessDrainDelaySeconds: 36
+    asserts:
+      - failedTemplate:
+          errorPattern: "web.env.readinessDrainDelaySeconds is 36, but 35 is the maximum"
+
+  - it: refuses an API delay that the host's shutdown timeout would cut off
+    template: templates/web-deployment.yaml
+    set:
+      api.env.readinessDrainDelaySeconds: 120
+    asserts:
+      - failedTemplate:
+          errorPattern: "api.env.readinessDrainDelaySeconds is 120, but 35 is the maximum"
+
+  - it: accepts 35 for both hosts
+    set:
+      web.env.readinessDrainDelaySeconds: 35
+      api.env.readinessDrainDelaySeconds: 35
+    asserts:
+      - equal:
+          path: data.READINESS_DRAIN_DELAY_SECONDS
+          value: "35"
+        template: templates/web-env-configmap.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: READINESS_DRAIN_DELAY_SECONDS
+            value: "35"
+        template: templates/api-deployment.yaml
+
+  - it: passes 0 on, which turns the wait off
+    set:
+      web.env.readinessDrainDelaySeconds: 0
+      api.env.readinessDrainDelaySeconds: 0
+    asserts:
+      - equal:
+          path: data.READINESS_DRAIN_DELAY_SECONDS
+          value: "0"
+        template: templates/web-env-configmap.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: READINESS_DRAIN_DELAY_SECONDS
+            value: "0"
+        template: templates/api-deployment.yaml
