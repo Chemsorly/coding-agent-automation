@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.AgentGateway;
 using CodingAgent.Infrastructure.Persistence;
@@ -5,6 +6,7 @@ using CodingAgent.Infrastructure.Persistence.Entities;
 using CodingAgent.Infrastructure.Persistence.Services;
 using CodingAgent.Orchestration;
 using CodingAgent.Orchestration.Registry;
+using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
@@ -318,6 +320,27 @@ public sealed class AgentHubFacadeJobIdMethodsTests : IDisposable
         record.IsOwnedBy("caa-aabbccdd").Should().BeTrue("the K8s Job's pod owns the work item");
         record.IsOwnedBy("caa-eeff0011").Should().BeTrue("the assigned agent owns the work item");
         record.IsOwnedBy("caa-11223344").Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GetWorkItemRunRecordAsync_ForAConsolidation_ReturnsItsTemplate()
+    {
+        // The payload as dispatch serializes it, so a wrong property name in the reader shows.
+        var payload = JsonSerializer.Serialize(new JobDistributionRequest
+        {
+            IssueIdentifier = "RefactoringDetection:template-1",
+            IssueProviderConfigId = ConsolidationConstants.ProviderConfigId,
+            RepoProviderConfigId = "rp-db",
+            InitiatedBy = InitiatedByConstants.Manual,
+            TaskType = WorkItemTaskType.Consolidation,
+            TimeoutSeconds = 3600,
+            ConsolidationTemplateId = "template-1"
+        }, PipelineJsonOptions.Default);
+        var id = await SeedWorkItem(payload: payload);
+
+        var record = await _facade.GetWorkItemRunRecordAsync(id.ToString(), CancellationToken.None);
+
+        record!.ConsolidationTemplateId.Should().Be("template-1");
     }
 
     [Fact]

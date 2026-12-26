@@ -36,7 +36,7 @@ public static class RepositoryTokenScopes
     /// <summary>
     /// The scope of the run's own repository token. Only an implementation run (rework included) pushes a branch; a
     /// review only posts its review; a decomposition, a triage and a brain consolidation only clone; a refactoring
-    /// scan also creates issues with this token. An unknown run type gets <see cref="RepositoryTokenScope.Read"/>.
+    /// scan keeps issue write for agents of an earlier release. An unknown run type gets <see cref="RepositoryTokenScope.Read"/>.
     /// </summary>
     public static RepositoryTokenScope ForRun(PipelineRunType runType, ConsolidationRunType? consolidationType) =>
         runType switch

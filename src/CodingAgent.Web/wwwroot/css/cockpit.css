@@ -380,6 +380,7 @@
 .badge-project { font-size: 12.5px; font-weight: 500; color: var(--text-muted); }
 .cockpit-page-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; max-width: 60%; }
 .settings-readonly-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.settings-readonly-row > select { min-width: 0; max-width: 100%; }
 .settings-readonly-row > :is(a, .form-checkbox-inline) { flex: none; white-space: nowrap; }
 
 .cockpit-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
@@ -391,12 +392,14 @@
 .cockpit-filter-toggle.is-on { border-color: var(--accent); color: var(--nav-active-fg); background: var(--bg-active); }
 .cockpit-filter-toggle input { margin: 0; }
 
-.cockpit-segmented { display: inline-flex; gap: 2px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-alt); }
+.cockpit-segmented { display: inline-flex; gap: 2px; max-width: 100%; overflow-x: auto; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-alt); }
 .cockpit-seg-btn {
     height: 28px; padding: 0 12px; border: none; border-radius: 7px; background: transparent;
     color: var(--text-muted); font: 600 12.5px 'Manrope', ui-sans-serif, sans-serif; cursor: pointer; white-space: nowrap;
 }
 .cockpit-seg-btn:hover { color: var(--text); }
+/* The container scrolls, so it clips a focus ring drawn outside a button: the ring goes inside. */
+.cockpit-seg-btn:focus-visible { outline-offset: -2px; }
 .cockpit-seg-btn.is-active { background: var(--surface); color: var(--nav-active-fg); box-shadow: 0 1px 2px rgba(15, 19, 32, .06); }
 
 .cockpit-pager { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
@@ -655,6 +658,7 @@
 .cockpit .route-table tr.route-fallback-row td { padding-top: 4px; }
 .cockpit .route-table td.route-fallback-label { padding-left: 18px; color: var(--text-muted); font-size: 12px; }
 .cockpit .routing-switches { margin: 4px 0 14px; }
+.cockpit .routing-switches .feature-config-toggle { white-space: normal; }
 .cockpit .routing-switch-hint { color: var(--text-muted); font-size: 12px; margin-left: 6px; }
 
 /* A table's first column lines up with its card title and its rows run edge to edge, in either card type:
@@ -1093,6 +1097,8 @@
 .triage-draft-meta { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12.5px; color: var(--text-muted); align-items: center; }
 
 .triage-kv { display: flex; justify-content: space-between; gap: 10px; font-size: 13.5px; padding: 5px 0; }
+/* A source can be a long file path: it breaks, and the count beside it stays inside the card. */
+[data-testid="triage-checks-by-source"] .triage-kv > span:first-child { flex: 1 1 0; min-width: 40%; overflow-wrap: anywhere; }
 .triage-attempts { list-style: none; margin: 0; padding: 0; }
 .triage-attempts li { padding: 12px 0; border-bottom: 1px solid var(--hairline); display: flex; flex-direction: column; gap: 4px; }
 .triage-attempts li:last-child { border-bottom: none; }

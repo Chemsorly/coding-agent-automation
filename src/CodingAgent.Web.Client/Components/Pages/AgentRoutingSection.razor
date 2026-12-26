@@ -69,36 +69,38 @@
     <section class="settings-section" data-testid="model-lists-section">
         <h2>Model lists</h2>
         <p class="form-hint" data-testid="model-lists-hint">Fetched per credential on demand and stored in the database.</p>
-        <table class="monitoring-table" data-testid="model-lists-table">
-            <tbody>
-                @foreach (var listKey in ListKeys())
-                {
-                    var list = ListOf(listKey);
-                    <tr data-testid="model-list-row-@listKey">
-                        <td>@AgentCredentials.DisplayName(listKey)</td>
-                        <td data-testid="model-list-count-@listKey">@CountText(list)</td>
-                        <td>
-                            @UpdatedText(list)
-                            @if (LastErrorOf(list) is { } error)
-                            {
-                                <div class="form-hint status-error" data-testid="model-list-error-@listKey">Last update failed: @error</div>
-                            }
-                        </td>
-                        <td class="route-actions">
-                            @if (_updates.ContainsKey(listKey))
-                            {
-                                <button class="btn-edit" disabled>Updating (@ElapsedSeconds(listKey) s…)</button>
-                                <button class="btn-cancel" data-testid="model-list-cancel-@listKey" @onclick="() => CancelUpdateAsync(listKey)">Cancel</button>
-                            }
-                            else
-                            {
-                                <button class="btn-edit" data-testid="model-list-update-@listKey" @onclick="() => UpdateModelsAsync(listKey)">Update models</button>
-                            }
-                        </td>
-                    </tr>
-                }
-            </tbody>
-        </table>
+        <div class="monitoring-table-wrap">
+            <table class="monitoring-table" data-testid="model-lists-table">
+                <tbody>
+                    @foreach (var listKey in ListKeys())
+                    {
+                        var list = ListOf(listKey);
+                        <tr data-testid="model-list-row-@listKey">
+                            <td>@AgentCredentials.DisplayName(listKey)</td>
+                            <td data-testid="model-list-count-@listKey">@CountText(list)</td>
+                            <td>
+                                @UpdatedText(list)
+                                @if (LastErrorOf(list) is { } error)
+                                {
+                                    <div class="form-hint status-error" data-testid="model-list-error-@listKey">Last update failed: @error</div>
+                                }
+                            </td>
+                            <td class="route-actions">
+                                @if (_updates.ContainsKey(listKey))
+                                {
+                                    <button class="btn-edit" disabled>Updating (@ElapsedSeconds(listKey) s…)</button>
+                                    <button class="btn-cancel" data-testid="model-list-cancel-@listKey" @onclick="() => CancelUpdateAsync(listKey)">Cancel</button>
+                                }
+                                else
+                                {
+                                    <button class="btn-edit" data-testid="model-list-update-@listKey" @onclick="() => UpdateModelsAsync(listKey)">Update models</button>
+                                }
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
         <div class="form-group" data-setting="@nameof(PipelineConfiguration.ModelFetchTimeoutSeconds)">
             <label>Model update timeout (seconds)</label>
             <input type="number" @bind="_modelFetchTimeoutSeconds" min="@SettingLimits.Min(nameof(PipelineConfiguration.ModelFetchTimeoutSeconds))" max="@SettingLimits.Max(nameof(PipelineConfiguration.ModelFetchTimeoutSeconds))" />

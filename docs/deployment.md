@@ -65,7 +65,7 @@ Each token holds only what its run does with the repository. The API picks the s
 | Brain consolidation: works on the brain only | — | — |
 | Refactoring scan: clones and creates its issues | `contents: read`, `issues: write` | — |
 
-A run's brain keeps `contents: write`, `pull_requests: write` and `actions: read` unless the brain is read-only (then `contents: read`). The other repositories a run only clones get `contents: read`. A run whose type the API cannot tell gets `contents: read`. The GitHub App installation still needs the widest of these permissions. GitLab and personal access tokens cannot be narrowed: the agent gets the stored token.
+A refactoring scan creates its issues with a second token, for the issue tracker of its template, which can be another repository than the code: `contents: read`, `issues: write`. A run's brain keeps `contents: write`, `pull_requests: write` and `actions: read` unless the brain is read-only (then `contents: read`). The other repositories a run only clones get `contents: read`. A run whose type the API cannot tell gets `contents: read`. The GitHub App installation still needs the widest of these permissions. GitLab and personal access tokens cannot be narrowed: the agent gets the stored token.
 
 ### Per-Process Environment Variables
 
@@ -617,6 +617,8 @@ The app shows these next to the fields of each connection. The check of a projec
 | Brain | Contents and Pull requests (read and write), Actions (read) | Scope `api`, a role that may push to the base branch (by default Maintainer) |
 | Issue tracker | Issues (read and write) | Scope `api`, role Developer or higher |
 | CI | Actions (read) | Scope `read_api`, role Reporter or higher |
+
+A refactoring scan needs one permission more than the table names: the GitHub App of its template's issue tracker also needs Contents (read), because the scan's tracker token asks for it. Without it GitHub refuses the token and the scan fails at the start. Neither the app nor the connection check asks for this permission.
 
 One app or token can serve several of them when it has all their permissions.
 

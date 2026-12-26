@@ -398,6 +398,43 @@ public class ConsolidationProviderResolverTests
     }
 
     /// <summary>
+    /// The tracker can be another repository than the code, so the provider must ask the hub for the
+    /// tracker's token, not for the code repository's.
+    /// </summary>
+    [Fact]
+    public async Task CreateGitHubIssueProvider_WithProxy_AsksForTheTokenOfTheIssueTracker()
+    {
+        using var gitHubStub = StartGitHubStubReturningNotFound();
+        var issueConfig = CreateProviderConfig(ProviderKind.Issue, "GitHub", settings:
+            new Dictionary<string, string>
+            {
+                [ProviderSettingKeys.ApiUrl] = gitHubStub.Url!,
+                [ProviderSettingKeys.Owner] = "test",
+                [ProviderSettingKeys.Repo] = "tracker"
+            });
+        var asked = new List<(ProviderKind Kind, bool IncludeIssuePermission)>();
+        using var proxy = new OrchestratorProxy(
+            CreateUnstartedConnection(),
+            "test-job",
+            (kind, includeIssuePermission, _) =>
+            {
+                asked.Add((kind, includeIssuePermission));
+                return Task.FromResult(new TokenRefreshResponse
+                {
+                    Token = "test-token",
+                    ExpiresAt = DateTimeOffset.UtcNow.AddHours(1)
+                });
+            });
+
+        var provider = ConsolidationProviderResolver.CreateGitHubIssueProviderForTest(issueConfig, proxy);
+        // The stub answers 404; only what the provider asked the proxy for matters here.
+        await Record.ExceptionAsync(() => provider.ValidateAsync(CancellationToken.None));
+        await provider.DisposeAsync();
+
+        asked.Should().Equal((ProviderKind.Issue, false));
+    }
+
+    /// <summary>
     /// Regression guard for the PAT/no-proxy path: when orchestratorProxy is null,
     /// a missing 'token' setting must still throw InvalidOperationException at construction time.
     /// </summary>
@@ -473,6 +510,12 @@ public class ConsolidationProviderResolverTests
             Settings = settings ?? new Dictionary<string, string>()
         };
 
+    /// <summary>A hub connection that is never started, for a proxy with a token-refresh delegate.</summary>
+    private static HubConnection CreateUnstartedConnection() => new HubConnectionBuilder()
+        .WithUrl("http://localhost:9999/hubs/agent",
+            options => options.HttpMessageHandlerFactory = _ => new NoOpHttpHandler())
+        .Build();
+
     /// <summary>
     /// Creates an OrchestratorProxy wired to a no-op token-refresh delegate.
     /// Uses the internal test-only constructor so no started HubConnection is needed.
@@ -495,12 +538,8 @@ public class ConsolidationProviderResolverTests
     /// </remarks>
     private static OrchestratorProxy CreateTestProxyWithSpy(Action? onRefresh)
     {
-        var connection = new HubConnectionBuilder()
-            .WithUrl("http://localhost:9999/hubs/agent",
-                options => options.HttpMessageHandlerFactory = _ => new NoOpHttpHandler())
-            .Build();
         return new OrchestratorProxy(
-            connection,
+            CreateUnstartedConnection(),
             "test-job",
             (_, _, _) =>
             {

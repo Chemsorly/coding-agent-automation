@@ -153,7 +153,7 @@ public sealed class UiSettingsClient(HttpClient http, IUiAccessTokenSource token
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{Settings}/export");
         using var response = await SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
+        EnsureSuccess(response);
         return await response.Content.ReadAsByteArrayAsync(ct);
     }
 
