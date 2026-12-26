@@ -1,6 +1,8 @@
 using AwesomeAssertions;
 using CodingAgent.Agent;
+using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Hosting;
 using Moq;
 
@@ -180,6 +182,133 @@ public class AgentConnectionLifecycleReconnectionTests
         stopCalled.Should().BeFalse("disposed — no retry or StopApplication");
     }
 
+    // ── HandleReconnectedAsync: the three additional attempts ────────────
+    // A HubException with an unlisted message is not retried by the SignalR pipeline,
+    // so each attempt is exactly one hub call.
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task HandleReconnectedAsync_AdditionalAttemptSucceeds_StopsRetryingAndOpensGate(int failures)
+    {
+        var recording = new RecordingHubConnection();
+        for (var i = 0; i < failures; i++)
+            recording.InvokeExceptionQueue.Enqueue(new HubException("boom"));
+
+        var stopCalls = 0;
+        var (lifecycle, _, _) = CreateLifecycle(
+            stopApplication: () => stopCalls++,
+            initialHub: new FakeHubConnectionManager(recording));
+        lifecycle.ExtendedRetryDelay = TimeSpan.FromMilliseconds(1);
+
+        await lifecycle.HandleReconnectedAsync("conn-id");
+
+        recording.Invocations.Select(i => i.MethodName).Should()
+            .Equal(Enumerable.Repeat(HubMethodNames.RegisterAgent, failures + 1));
+        stopCalls.Should().Be(0, "a later attempt registered the agent");
+        lifecycle.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task HandleReconnectedAsync_AllFourAttemptsFail_StopsApplicationOnceAndOpensGate()
+    {
+        var recording = new RecordingHubConnection { InvokeException = new HubException("boom") };
+        var stopCalls = 0;
+        var (lifecycle, _, factory) = CreateLifecycle(
+            stopApplication: () => stopCalls++,
+            initialHub: new FakeHubConnectionManager(recording));
+        lifecycle.ExtendedRetryDelay = TimeSpan.FromMilliseconds(1);
+
+        await lifecycle.HandleReconnectedAsync("conn-id");
+
+        recording.Invocations.Select(i => i.MethodName).Should()
+            .Equal(Enumerable.Repeat(HubMethodNames.RegisterAgent, 4));
+        stopCalls.Should().Be(1);
+        factory.CreateCallCount.Should().Be(0, "a chat agent stops instead of building a new connection");
+        lifecycle.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task HandleReconnectedAsync_ShutdownDuringDelay_OpensGateWithoutStopApplication()
+    {
+        using var cts = new CancellationTokenSource();
+        var recording = new RecordingHubConnection { InvokeException = new HubException("boom") };
+        var stopCalls = 0;
+        var (lifecycle, _, _) = CreateLifecycle(
+            stopApplication: () => stopCalls++,
+            appStoppingToken: cts.Token,
+            initialHub: new FakeHubConnectionManager(recording));
+        lifecycle.ExtendedRetryDelay = TimeSpan.FromMinutes(5);
+
+        var task = lifecycle.HandleReconnectedAsync("conn-id");
+        await recording.WaitForInvocationsAsync(HubMethodNames.RegisterAgent, 1).WaitAsync(TimeSpan.FromSeconds(30));
+        task.IsCompleted.Should().BeFalse("the handler waits before the next attempt");
+        lifecycle.WaitForRegistrationAsync(CancellationToken.None).IsCompleted.Should().BeFalse();
+
+        await cts.CancelAsync();
+        await task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        recording.Invocations.Should().ContainSingle();
+        stopCalls.Should().Be(0);
+        lifecycle.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task HandleReconnectedAsync_AdditionalAttempt_RetriesTransientErrorsThroughTheSignalRPipeline()
+    {
+        // The first attempt fails for good. The next one hits three transient errors, which its
+        // own SignalR retry pipeline absorbs.
+        var recording = new RecordingHubConnection();
+        recording.InvokeExceptionQueue.Enqueue(new HubException("boom"));
+        for (var i = 0; i < 3; i++)
+            recording.InvokeExceptionQueue.Enqueue(new IOException("transient"));
+
+        var stopCalls = 0;
+        var (lifecycle, _, _) = CreateLifecycle(
+            stopApplication: () => stopCalls++,
+            initialHub: new FakeHubConnectionManager(recording));
+        lifecycle.ExtendedRetryDelay = TimeSpan.FromMilliseconds(1);
+
+        await lifecycle.HandleReconnectedAsync("conn-id");
+
+        recording.Invocations.Should().HaveCount(5);
+        stopCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task HandleReconnectedAsync_ChatAgent_EveryAttemptSendsTheChatRegistration()
+    {
+        var recording = new RecordingHubConnection();
+        recording.InvokeExceptionQueue.Enqueue(new HubException("boom"));
+        var lifecycle = new AgentConnectionLifecycle(
+            new FakeHubConnectionManager(recording),
+            new FakeHubConnectionManagerFactory(() => new FakeHubConnectionManager()),
+            new AgentId("chat-agent"),
+            ReconnectTestSupport.CreateLifetime(),
+            Mock.Of<Serilog.ILogger>(),
+            new AgentRuntimeOptions
+            {
+                IsChatMode = true,
+                ChatSessionId = "s-1",
+                ChatModel = "auto",
+                AgentLabels = "kiro"
+            })
+        {
+            ExtendedRetryDelay = TimeSpan.FromMilliseconds(1)
+        };
+
+        await lifecycle.HandleReconnectedAsync("conn-id");
+
+        recording.Invocations.Select(i => (AgentRegistrationMessage)i.Args[0]!).Should()
+            .HaveCount(2)
+            .And.AllSatisfy(registration =>
+            {
+                registration.AgentId.Value.Should().Be("chat-agent");
+                registration.Labels.Should().Equal("kiro", "chat=true", "chat-session-id=s-1");
+                registration.ActiveJob.Should().BeNull();
+            });
+    }
+
     // ── Event forwarding: OnCancelChat and OnFetchModels ─────────────────
 
     /// <summary>
@@ -338,10 +467,11 @@ public class AgentConnectionLifecycleReconnectionTests
         CreateLifecycle(
             Action? stopApplication = null,
             Func<IHubConnectionManager>? factoryFunc = null,
-            CancellationToken appStoppingToken = default)
+            CancellationToken appStoppingToken = default,
+            FakeHubConnectionManager? initialHub = null)
     {
         var mockLogger = new Mock<Serilog.ILogger>().Object;
-        var initialManager = new FakeHubConnectionManager();
+        var initialManager = initialHub ?? new FakeHubConnectionManager();
 
         var factory = new FakeHubConnectionManagerFactory(
             factoryFunc ?? (() => new FakeHubConnectionManager()));

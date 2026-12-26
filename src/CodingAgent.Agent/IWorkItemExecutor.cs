@@ -17,14 +17,17 @@ public interface IWorkItemExecutor
     /// transparently by the implementation.
     /// </summary>
     /// <param name="assignment">The job assignment containing all task context.</param>
-    /// <param name="connection">Hub connection for progress reporting.</param>
+    /// <param name="connection">
+    ///   Returns the agent's current hub connection. Call it for each hub call instead of keeping the result: the
+    ///   agent replaces the connection when it cannot re-register on it.
+    /// </param>
     /// <param name="outputBatcher">Output batcher for streaming lines to orchestrator.</param>
     /// <param name="onStepChanged">Callback invoked when the pipeline step changes.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Completion payload with final step, timing, and result metadata.</returns>
     Task<JobCompletionPayload> ExecuteAsync(
         JobAssignmentMessage assignment,
-        HubConnection connection,
+        Func<HubConnection> connection,
         OutputBatcher outputBatcher,
         Action<PipelineStep?>? onStepChanged,
         CancellationToken ct);

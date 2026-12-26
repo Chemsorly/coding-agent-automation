@@ -89,19 +89,19 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
     private PipelineSignalRReporter CreateReporter(PipelineRun run)
     {
         return new PipelineReporterFactory(_mockLogger.Object)
-            .Create(_connection, _batcher, run.RunId, run, null);
+            .Create(() => _connection, _batcher, run.RunId, run, null);
     }
 
     private void SetupReporterFactory()
     {
         _mockReporterFactory
             .Setup(f => f.Create(
-                It.IsAny<HubConnection>(),
+                It.IsAny<Func<HubConnection>>(),
                 It.IsAny<OutputBatcher>(),
                 It.IsAny<string>(),
                 It.IsAny<PipelineRun>(),
                 It.IsAny<Action<PipelineStep?>?>()))
-            .Returns((HubConnection conn, OutputBatcher batcher, string jobId, PipelineRun run, Action<PipelineStep?>? onStep) =>
+            .Returns((Func<HubConnection> conn, OutputBatcher batcher, string jobId, PipelineRun run, Action<PipelineStep?>? onStep) =>
                 new PipelineReporterFactory(_mockLogger.Object).Create(conn, batcher, jobId, run, onStep));
     }
 
@@ -118,11 +118,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Run.RunId.Should().Be("job-123");
         result.Run.IssueIdentifier.Value.Should().Be("test/repo#42");
@@ -140,10 +140,10 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         repo.SetupGet(r => r.BaseBranch).Returns("develop");
         var agent = new Mock<IAgentProvider>();
         agent.SetupGet(a => a.PipelineInjectedPaths).Returns(Array.Empty<string>());
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
         var result = await CreateBuilder().Build(
             CreateTestJob(), new PipelineConfiguration(), repo.Object, agent.Object,
-            null, null, proxy, _connection, _batcher, null, CancellationToken.None);
+            null, null, proxy, () => _connection, _batcher, null, CancellationToken.None);
         result.Run.BaseBranch.Should().Be("develop");
     }
 
@@ -160,15 +160,15 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Reporter.Should().NotBeNull();
         _mockReporterFactory.Verify(f => f.Create(
-            _connection, _batcher, "job-123",
+            It.Is<Func<HubConnection>>(current => current() == _connection), _batcher, "job-123",
             It.IsAny<PipelineRun>(), null), Times.Once);
     }
 
@@ -186,11 +186,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, mockBrain.Object, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Run.BrainProviderConfigId.Should().Be("brain-config-1");
     }
@@ -208,11 +208,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Run.BrainProviderConfigId.Should().BeNull();
     }
@@ -231,11 +231,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder(brainUpdateService: mockBrainService.Object);
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.ExecutionContext.BrainSync.Should().NotBeNull();
     }
@@ -253,11 +253,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder(brainUpdateService: null);
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.ExecutionContext.BrainSync.Should().BeNull();
     }
@@ -276,11 +276,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, mockPipeline.Object,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         var ctx = result.ExecutionContext;
         ctx.Job.Should().BeSameAs(job);
@@ -313,12 +313,12 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         using var cts = new CancellationTokenSource();
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, cts.Token);
+            proxy, () => _connection, _batcher, null, cts.Token);
 
         // Cancelling the parent should cancel the linked token
         cts.Cancel();
@@ -338,11 +338,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Run.IssueLabels.Should().BeEquivalentTo(s_BugLabel);
         result.Run.CommitType.Should().Be(ConventionalCommitTypes.Fix);
@@ -365,11 +365,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         // EmitOutputLine should not throw — it delegates to the reporter's fire-and-forget path
         var act = () => result.EmitOutputLine("test output");
@@ -387,7 +387,7 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
 
         await using var result = await CreateBuilder().Build(
             CreateTestJob(mcpServers: McpCredentials.Servers), new PipelineConfiguration(), mockRepo.Object, mockAgent.Object, null, null,
-            new OrchestratorProxy(_connection, "job-123"), _connection, _batcher, null, CancellationToken.None);
+            new OrchestratorProxy(() => _connection, "job-123"), () => _connection, _batcher, null, CancellationToken.None);
 
         result.EmitOutputLine("✖ sonarqube_get_issues: " + McpCredentials.ErrorText);
 
@@ -407,11 +407,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJobWithProject("proj-1", "My Project");
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Run.ProjectId.Should().Be("proj-1");
         result.Run.ProjectName.Should().Be("My Project");
@@ -431,11 +431,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Run.ModelName.Should().Be("claude-sonnet-4-5");
         await result.DisposeAsync();
@@ -454,11 +454,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Run.ModelName.Should().BeNull();
         await result.DisposeAsync();
@@ -479,11 +479,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         // CTS should NOT be disposed after successful Build — caller owns cleanup
         var act = () => result.LocalCts.Token;
@@ -600,18 +600,18 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
 
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         // Capture the reporter created by the factory so we can verify its disposal.
         PipelineSignalRReporter? capturedReporter = null;
         _mockReporterFactory
             .Setup(f => f.Create(
-                It.IsAny<HubConnection>(),
+                It.IsAny<Func<HubConnection>>(),
                 It.IsAny<OutputBatcher>(),
                 It.IsAny<string>(),
                 It.IsAny<PipelineRun>(),
                 It.IsAny<Action<PipelineStep?>?>()))
-            .Returns((HubConnection conn, OutputBatcher batcher, string jobId, PipelineRun run, Action<PipelineStep?>? onStep) =>
+            .Returns((Func<HubConnection> conn, OutputBatcher batcher, string jobId, PipelineRun run, Action<PipelineStep?>? onStep) =>
             {
                 capturedReporter = new PipelineReporterFactory(_mockLogger.Object).Create(conn, batcher, jobId, run, onStep);
                 return capturedReporter;
@@ -620,7 +620,7 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         // Act — Build() should throw the injected exception
         var act = () => builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("Simulated construction failure");
@@ -651,12 +651,12 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
 
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         // Act
         var act = () => builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         var thrown = await act.Should().ThrowAsync<ArgumentException>();
         thrown.Which.Should().BeSameAs(expectedException);
@@ -680,11 +680,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
 
         var job = CreateTestJob();
         var config = new PipelineConfiguration { MaxRetries = 3 };
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var buildResult = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         var reporter = buildResult.Reporter;
 
@@ -714,11 +714,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var labels = new FeedbackCategoryLabels { Harness = ["missing file context"], Issue = ["unclear criteria"] };
         var job = CreateTestJob() with { PreviousFeedbackCategories = labels };
         var config = new PipelineConfiguration { MaxRetries = 3 };
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var buildResult = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         buildResult.Run.PreviousFeedbackCategories.Should().BeSameAs(labels);
 
@@ -739,11 +739,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var job = CreateTestJobWithStaleness(forceRefresh: true, signal: "file-changed", refreshCount: 2);
 
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var buildResult = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         var reporter = buildResult.Reporter;
 
@@ -775,7 +775,7 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
 
         var buildResult = await builder.Build(
             job, new PipelineConfiguration(), mockRepo.Object, mockAgent.Object, null, null,
-            new OrchestratorProxy(_connection, "job-123"), _connection, _batcher, null, CancellationToken.None);
+            new OrchestratorProxy(() => _connection, "job-123"), () => _connection, _batcher, null, CancellationToken.None);
         var ctx = builder.CreateStepContext(buildResult.ExecutionContext, buildResult.Reporter, CancellationToken.None);
 
         ctx.ProjectReviewers.Should().BeSameAs(job.ProjectReviewers);
@@ -797,7 +797,7 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
 
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         // TCS must be declared before Build() so the closure can capture it.
         // RunContinuationsAsynchronously ensures TrySetResult does not run test
@@ -806,7 +806,7 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         PipelineStep? transitionedStep = null;
         var buildResult = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher,
+            proxy, () => _connection, _batcher,
             step =>
             {
                 transitionedStep = step;
@@ -845,11 +845,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob(PipelineRunType.Review);
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Run.RunType.Should().Be(PipelineRunType.Review);
         result.Run.RunId.Should().Be("job-123");
@@ -878,11 +878,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
             ReviewPrAuthorVerified = value
         };
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Run.ReviewPrAuthorVerified.Should().Be(value);
         result.Run.ReviewPrAuthor.Should().Be("alice");
@@ -910,11 +910,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
             ReviewPrAuthorVerified = !value
         };
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Run.IsSubjectAuthorVerified.Should().Be(value);
 
@@ -936,11 +936,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob(PipelineRunType.Decomposition);
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Run.RunType.Should().Be(PipelineRunType.Decomposition);
         result.Run.RunId.Should().Be("job-123");
@@ -961,11 +961,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob(PipelineRunType.DecompositionAnalysis);
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Run.RunType.Should().Be(PipelineRunType.DecompositionAnalysis);
 
@@ -988,11 +988,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         result.Run.LatestQualityReport = new QualityGateReport
         {
@@ -1038,11 +1038,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
         var builder = CreateBuilder();
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         var report = new QualityGateReport
         {
@@ -1090,11 +1090,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
 
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builderWithoutFinalization.Build(
             job, config, mockRepo.Object, mockAgent.Object, null, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         // CreateStepContext wires up AgentCallbacks which delegates CreatePullRequest
         // to the private CreatePullRequestAsync (which throws when _finalization is null).
@@ -1130,11 +1130,11 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
 
         var job = CreateTestJob();
         var config = new PipelineConfiguration();
-        var proxy = new OrchestratorProxy(_connection, "job-123");
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
 
         var result = await builder.Build(
             job, config, mockRepo.Object, mockAgent.Object, mockBrainProvider.Object, null,
-            proxy, _connection, _batcher, null, CancellationToken.None);
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
 
         try
         {
@@ -1207,12 +1207,12 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
             ]
         };
         var pipelineConfig = new PipelineConfiguration();
-        var orchestratorProxy = new OrchestratorProxy(_connection, "job-123");
+        var orchestratorProxy = new OrchestratorProxy(() => _connection, "job-123");
         orchestratorProxy.SetSecretsToMask(new Dictionary<string, string> { ["API_TOKEN"] = "canary-injected-7f3a" });
 
         var buildResult = await sutBuilder.Build(
             inboxJob, pipelineConfig, repository.Object, agentProviderMock.Object, brainRepo.Object, null,
-            orchestratorProxy, _connection, _batcher, null, CancellationToken.None);
+            orchestratorProxy, () => _connection, _batcher, null, CancellationToken.None);
 
         try
         {
@@ -1276,12 +1276,12 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
             ]
         };
         var pipelineConfig = new PipelineConfiguration();
-        var orchestratorProxy = new OrchestratorProxy(_connection, "job-123");
+        var orchestratorProxy = new OrchestratorProxy(() => _connection, "job-123");
         orchestratorProxy.SetSecretsToMask(new Dictionary<string, string> { ["API_TOKEN"] = "canary-injected-7f3a" });
 
         var buildResult = await sutBuilder.Build(
             prJob, pipelineConfig, repository.Object, Mock.Of<IAgentProvider>(), null, null,
-            orchestratorProxy, _connection, _batcher, null, CancellationToken.None);
+            orchestratorProxy, () => _connection, _batcher, null, CancellationToken.None);
 
         try
         {

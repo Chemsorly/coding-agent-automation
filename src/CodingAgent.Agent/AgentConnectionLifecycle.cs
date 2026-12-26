@@ -23,9 +23,9 @@ namespace CodingAgent.Agent;
 /// for the coordinator (<see cref="AgentWorkerService"/>) to wire its handlers to.
 /// </para>
 /// <para>
-/// The registration gate, <c>SafeDisposeAsync</c>, and the terminal-close reconnect loop
-/// (with <see cref="Interlocked.CompareExchange{T}"/> ownership transfer) are extracted into
-/// <see cref="ConnectionReconnectCoordinator"/> and shared with <see cref="AgentConnectionManager"/>.
+/// The registration gate, <c>SafeDisposeAsync</c>, the re-registration attempts after a reconnect and the
+/// terminal-close reconnect loop (with <see cref="Interlocked.CompareExchange{T}"/> ownership transfer) are
+/// extracted into <see cref="ConnectionReconnectCoordinator"/> and shared with <see cref="AgentConnectionManager"/>.
 /// </para>
 /// </remarks>
 public sealed class AgentConnectionLifecycle : IAsyncDisposable
@@ -56,7 +56,12 @@ public sealed class AgentConnectionLifecycle : IAsyncDisposable
     private readonly Func<FetchModelsRequest, Task> _onFetchModelsHandler;
     private readonly Func<Exception?, Task> _onClosedHandler;
 
-    internal TimeSpan ExtendedRetryDelay { get; set; } = TimeSpan.FromSeconds(5);
+    /// <summary>Test seam: pause before each additional re-registration attempt after a reconnect.</summary>
+    internal TimeSpan ExtendedRetryDelay
+    {
+        get => _coordinator.ExtendedRetryDelay;
+        set => _coordinator.ExtendedRetryDelay = value;
+    }
 
     /// <summary>
     /// Waits between initial-connect attempts in <see cref="ConnectWithRetryAsync"/>. Test seam: tests replace it
@@ -323,74 +328,24 @@ public sealed class AgentConnectionLifecycle : IAsyncDisposable
     /// This is critical when the orchestrator pod rolls over — the new pod has no
     /// prior state and won't recognize heartbeats from unregistered agents.
     /// </summary>
-    internal async Task HandleReconnectedAsync(string? connectionId)
+    internal Task HandleReconnectedAsync(string? connectionId)
     {
-        // Reset the registration gate BEFORE any awaits so callers that land in
-        // the reconnect window are held until re-registration succeeds.
-        _coordinator.ResetRegistrationGate();
-
         _logger.Information("Re-registering agent {AgentId} after reconnection (connectionId={ConnectionId})",
             _agentId, connectionId);
 
-        var manager = _coordinator.CurrentManager;
-        if (manager is null) return; // Already disposed
+        return _coordinator.ReRegisterAsync(StopAfterFailedReRegistrationAsync);
+    }
 
-        var registration = BuildRegistrationMessage();
-
-        try
-        {
-            await _signalRPipeline.ExecuteAsync(async token =>
-                await manager.Connection.InvokeAsync(HubMethodNames.RegisterAgent, registration, token),
-                // Fire-and-forget: reconnect event handler has no ambient token; re-registration must proceed
-                CancellationToken.None);
-            _logger.Information("Agent {AgentId} re-registered successfully after reconnection", _agentId);
-            // Unblock waiters now that re-registration succeeded
-            _coordinator.CompleteRegistrationGate();
-        }
-        catch (Exception ex)
-        {
-            _logger.Error(ex, "Failed to re-register agent {AgentId} after initial retry pipeline, starting extended recovery", _agentId); // NOSONAR S6664 — Error starts extended recovery; the later Fatal reports that it failed
-
-            var ct = _hostApplicationLifetime.ApplicationStopping;
-            for (var i = 0; i < 3; i++)
-            {
-                try
-                {
-                    await Task.Delay(ExtendedRetryDelay, ct);
-
-                    var currentManager = _coordinator.CurrentManager;
-                    if (currentManager is null) return; // Disposed during retry
-
-                    await currentManager.Connection.InvokeAsync(HubMethodNames.RegisterAgent, registration, ct);
-                    _logger.Information("Agent {AgentId} re-registered on extended attempt {Attempt}", _agentId, i + 1);
-                    // Unblock waiters on successful extended retry
-                    _coordinator.CompleteRegistrationGate();
-                    return;
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    _logger.Information("Extended re-registration cancelled during shutdown for agent {AgentId}", _agentId); // NOSONAR S6667 — expected shutdown cancellation; the message says so
-                    // NOTE [WARNING]: Consider TrySetCanceled() here instead of TrySetResult() to
-                    // accurately signal waiters that registration did not complete due to shutdown.
-                    // Using TrySetResult() suggests success to callers, which may then attempt hub
-                    // invocations on a shutting-down connection. (Correctness Review)
-                    // Release waiters on cancellation so they don't hang at shutdown
-                    _coordinator.CompleteRegistrationGate();
-                    return;
-                }
-                catch (Exception retryEx)
-                {
-                    _logger.Warning(retryEx, "Extended re-registration attempt {Attempt}/3 failed for agent {AgentId}", i + 1, _agentId);
-                }
-            }
-
-            _logger.Fatal("Agent {AgentId} cannot re-register after all recovery attempts, terminating for container restart", _agentId);
-            // NOTE [WARNING]: Consider TrySetCanceled() here instead of TrySetResult() so that callers
-            // unblocked by the gate know the connection is terminal rather than "registered". (Correctness Review)
-            // Release waiters before stopping so they don't hang at shutdown
-            _coordinator.CompleteRegistrationGate();
-            _hostApplicationLifetime.StopApplication();
-        }
+    /// <summary>A chat agent that cannot register again stops, so that its container restarts.</summary>
+    private Task StopAfterFailedReRegistrationAsync()
+    {
+        _logger.Fatal("Agent {AgentId} cannot re-register after all recovery attempts, terminating for container restart", _agentId);
+        // NOTE [WARNING]: Consider TrySetCanceled() here instead of TrySetResult() so that callers
+        // unblocked by the gate know the connection is terminal rather than "registered". (Correctness Review)
+        // Release waiters before stopping so they don't hang at shutdown
+        _coordinator.CompleteRegistrationGate();
+        _hostApplicationLifetime.StopApplication();
+        return Task.CompletedTask;
     }
 
     private AgentRegistrationMessage BuildRegistrationMessage()

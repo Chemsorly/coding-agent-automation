@@ -17,7 +17,7 @@ namespace CodingAgent.Agent.UnitTests;
 /// - Reconnection triggers re-registration
 /// - Graceful deregistration on dispose
 /// - InvokeAsync wraps calls with resilience
-/// - CancelJob, ForceDisconnect and Reconnected subscriber routing and error swallowing
+/// - CancelJob and ForceDisconnect subscriber routing and error swallowing
 /// - StopApplication once terminal-close reconnection attempts are exhausted
 /// </summary>
 public class AgentConnectionManagerTests
@@ -246,18 +246,6 @@ public class AgentConnectionManagerTests
         manager.Should().NotBeNull();
     }
 
-    // ── OnReconnected event ──────────────────────────────────────────────
-
-    [Fact]
-    public void OnReconnected_CanBeSubscribed()
-    {
-        var manager = CreateManager();
-
-        manager.OnReconnected += () => Task.CompletedTask;
-
-        manager.Should().NotBeNull();
-    }
-
     // ── HandleCancelJobAsync ──────────────────────────────────────────────
 
     [Fact]
@@ -348,54 +336,6 @@ public class AgentConnectionManagerTests
         };
 
         await act.Should().NotThrowAsync("ForceDisconnect subscriber exceptions must be swallowed");
-    }
-
-    // ── HandleReconnectedAsync ────────────────────────────────────────────
-
-    [Fact]
-    public async Task Reconnected_WithRegistration_FiresOnReconnectedSubscriber()
-    {
-        var (manager, hub) = CreateManagerWithFakeHub();
-        manager.UpdateRegistration(DefaultRegistration);
-
-        var fired = false;
-        manager.OnReconnected += () => { fired = true; return Task.CompletedTask; };
-
-        await hub.SimulateReconnectedAsync("new-conn");
-        await Task.Delay(100); // allow async re-registration + subscriber to complete
-
-        fired.Should().BeTrue("OnReconnected subscriber must fire after reconnect attempt");
-    }
-
-    [Fact]
-    public async Task Reconnected_WithoutRegistration_DoesNotFireOnReconnectedSubscriber()
-    {
-        // No UpdateRegistration → null registration → HandleReconnectedAsync returns early
-        var (manager, hub) = CreateManagerWithFakeHub();
-
-        var fired = false;
-        manager.OnReconnected += () => { fired = true; return Task.CompletedTask; };
-
-        await hub.SimulateReconnectedAsync("conn");
-        await Task.Delay(50);
-
-        fired.Should().BeFalse("OnReconnected must NOT fire when there is no registration message");
-    }
-
-    [Fact]
-    public async Task Reconnected_SubscriberThrows_ExceptionIsSwallowed()
-    {
-        var (manager, hub) = CreateManagerWithFakeHub();
-        manager.UpdateRegistration(DefaultRegistration);
-        manager.OnReconnected += () => throw new InvalidOperationException("subscriber boom");
-
-        var act = async () =>
-        {
-            await hub.SimulateReconnectedAsync("conn");
-            await Task.Delay(100);
-        };
-
-        await act.Should().NotThrowAsync("OnReconnected subscriber exceptions must be swallowed");
     }
 
     // ── UpdateCurrentStep — volatile write-read safety ────────────────────

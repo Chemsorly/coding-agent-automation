@@ -5,12 +5,13 @@ using Microsoft.Extensions.Hosting;
 namespace CodingAgent.Agent;
 
 /// <summary>
-/// Encapsulates the three connection-management mechanisms that were previously duplicated
+/// Encapsulates the four connection-management mechanisms that were previously duplicated
 /// between <see cref="AgentConnectionLifecycle"/> and <see cref="AgentConnectionManager"/>:
 /// <list type="bullet">
 ///   <item>Registration gate (<see cref="WaitForRegistrationAsync"/>, <see cref="ResetRegistrationGate"/>,
 ///   <see cref="CompleteRegistrationGate"/>, <see cref="CancelRegistrationGate"/>)</item>
 ///   <item><see cref="SafeDisposeAsync"/> — suppressed disposal with logging</item>
+///   <item><see cref="ReRegisterAsync"/> — re-registration attempts after an automatic reconnect</item>
 ///   <item><see cref="HandleTerminalClosedAsync"/> — reconnect loop with
 ///   <see cref="Interlocked.CompareExchange{T}"/> ownership transfer</item>
 /// </list>
@@ -22,6 +23,11 @@ namespace CodingAgent.Agent;
 /// one instance in its own constructor.
 /// </para>
 /// <para>
+/// Recoveries can overlap (a close or a second reconnect during the attempts, disposal). Each new one takes
+/// a generation, which ends a re-registration that is still running, and only one terminal-close loop runs
+/// at a time: two would register two connections, and the server would force-disconnect one of them.
+/// </para>
+/// <para>
 /// The volatile <c>_hubManager</c> field lives here so the <c>Interlocked</c> operations
 /// (CompareExchange in the reconnect loop, Exchange in DisposeAsync) have a stable ref target.
 /// Outer classes access the current manager only through <see cref="CurrentManager"/>,
@@ -30,7 +36,11 @@ namespace CodingAgent.Agent;
 /// </remarks>
 internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
 {
+    private const int AdditionalRegistrationAttempts = 3;
+
     private volatile IHubConnectionManager? _hubManager;
+    private int _generation;
+    private object? _terminalLoop; // identifies the running terminal-close loop; null when none runs
     private readonly string _agentId;
     private readonly IHubConnectionManagerFactory _factory;
     private readonly Serilog.ILogger _logger;
@@ -42,7 +52,7 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
 
     // Registration gate:
     // - Starts as completed (no blocking on first use before any reconnect occurs).
-    // - Reset to a new incomplete TCS at the start of every terminal-close handler BEFORE any awaits.
+    // - Reset to a new incomplete TCS at the start of every recovery BEFORE any awaits, unless it is still incomplete.
     // - Completed after RegisterAgent succeeds.
     // - Cancelled in DisposeAsync so waiters are not left hanging at shutdown.
     // Declared volatile so the assignment is immediately visible on all threads.
@@ -103,6 +113,9 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
     /// <summary>Whether the current hub connection is active.</summary>
     public bool IsConnected => _hubManager?.IsConnected ?? false;
 
+    /// <summary>Pause before each additional attempt of <see cref="ReRegisterAsync"/>.</summary>
+    internal TimeSpan ExtendedRetryDelay { get; set; } = TimeSpan.FromSeconds(5);
+
     /// <summary>
     /// The underlying <see cref="HubConnection"/> for direct hub invocations.
     /// Throws <see cref="ObjectDisposedException"/> if the coordinator has been disposed.
@@ -128,19 +141,19 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
     }
 
     /// <summary>
-    /// Resets the registration gate to a new incomplete <see cref="TaskCompletionSource"/>.
-    /// Must be called BEFORE any <see langword="await"/> in the reconnect handler so callers
+    /// Closes the registration gate. A gate that is still closed is kept, so that a second recovery does
+    /// not strand the callers already waiting on it.
+    /// Must be called BEFORE any <see langword="await"/> in a recovery so callers
     /// that arrive during the reconnect window are held.
     /// </summary>
     public void ResetRegistrationGate()
     {
-        // NOTE [WARNING]: Callers that captured the old gate reference before this assignment
-        // (e.g. in WaitForRegistrationAsync) will now wait forever (or until their own timeout)
-        // because the old TCS object will never be completed — only the new one will receive
-        // TrySetResult. Fix: keep a reference to the old TCS, install the new one, then cancel
-        // the old one (TrySetCanceled) so its waiters are released.
-        // (ConnectionReconnectCoordinator.cs:168 — DotNetSpecialist review)
-        _registrationGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = _registrationGate;
+        if (!gate.Task.IsCompleted)
+            return;
+
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Interlocked.CompareExchange(ref _registrationGate, closed, gate);
     }
 
     /// <summary>Completes the registration gate, unblocking all current waiters.</summary>
@@ -149,11 +162,117 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
         _registrationGate.TrySetResult();
     }
 
-    /// <summary>Cancels the registration gate so waiters receive <see cref="OperationCanceledException"/>.</summary>
+    /// <summary>
+    /// Cancels the registration gate so waiters receive <see cref="OperationCanceledException"/>, and ends a
+    /// running re-registration. Called on disposal.
+    /// </summary>
     public void CancelRegistrationGate(CancellationToken appStopping)
     {
+        Interlocked.Increment(ref _generation);
         _registrationGate.TrySetCanceled(appStopping);
     }
+
+    // ── Re-registration after a reconnect ────────────────────────────────
+
+    /// <summary>
+    /// Registers the agent again on the current connection after an automatic SignalR reconnect: one attempt,
+    /// then up to three more with <see cref="ExtendedRetryDelay"/> before each. The registration gate is closed
+    /// until an attempt succeeds. Shutdown opens it and ends quietly.
+    /// </summary>
+    /// <remarks>
+    /// Returns at once while a terminal-close loop runs, because that loop registers its new connection itself.
+    /// A newer call, a terminal-close loop or disposal supersedes a running sequence, which then ends without
+    /// touching the gate and without calling the hook.
+    /// </remarks>
+    /// <param name="onAllAttemptsFailed">
+    ///   Called when the last attempt failed. The gate is still closed then: the hook opens it, starts a
+    ///   recovery that does, or leaves it to one that is still to come.
+    /// </param>
+    public async Task ReRegisterAsync(Func<Task> onAllAttemptsFailed)
+    {
+        ArgumentNullException.ThrowIfNull(onAllAttemptsFailed);
+
+        // Taken before the check, so that a loop that starts right after the check supersedes this sequence.
+        var generation = Interlocked.Increment(ref _generation);
+        if (Volatile.Read(ref _terminalLoop) is not null)
+            return;
+
+        // Before any await, so callers that arrive during the reconnect window are held.
+        ResetRegistrationGate();
+
+        var stopping = _lifetime?.ApplicationStopping ?? CancellationToken.None;
+        for (var attempt = 0; attempt <= AdditionalRegistrationAttempts; attempt++)
+        {
+            if (await TryRegisterAsync(attempt, generation, stopping))
+                return;
+        }
+
+        await onAllAttemptsFailed();
+    }
+
+    /// <summary>
+    /// Runs one registration attempt; <paramref name="attempt"/> 0 is the first one, without a delay.
+    /// Returns <see langword="true"/> when the sequence is over (registered, superseded, no connection, or
+    /// shutdown) and <see langword="false"/> after a failed attempt.
+    /// </summary>
+    private async Task<bool> TryRegisterAsync(int attempt, int generation, CancellationToken stopping)
+    {
+        try
+        {
+            if (attempt > 0)
+            {
+                await Task.Delay(ExtendedRetryDelay, stopping);
+                if (IsSuperseded(generation)) return true;
+            }
+
+            var manager = _hubManager;
+            if (manager is not null)
+            {
+                // The first attempt has no token: a reconnect handler has none, and registration must proceed.
+                await _registerAgent(manager, attempt == 0 ? CancellationToken.None : stopping);
+                if (IsSuperseded(generation)) return true;
+                LogReRegistered(attempt);
+            }
+
+            CompleteRegistrationGate();
+            return true;
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+            _logger.Information("Extended re-registration cancelled during shutdown for agent {AgentId}", _agentId); // NOSONAR S6667 — expected shutdown cancellation; the message says so
+            // NOTE [WARNING]: Consider TrySetCanceled() here instead of TrySetResult() to
+            // accurately signal waiters that registration did not complete due to shutdown.
+            // Using TrySetResult() suggests success to callers, which may then attempt hub
+            // invocations on a shutting-down connection. (Correctness Review)
+            // Release waiters on cancellation so they don't hang at shutdown
+            if (!IsSuperseded(generation))
+                CompleteRegistrationGate();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LogAttemptFailed(attempt, ex);
+            return IsSuperseded(generation);
+        }
+    }
+
+    private void LogReRegistered(int attempt)
+    {
+        if (attempt == 0)
+            _logger.Information("Agent {AgentId} re-registered after reconnection", _agentId);
+        else
+            _logger.Information("Agent {AgentId} re-registered on extended attempt {Attempt}", _agentId, attempt);
+    }
+
+    private void LogAttemptFailed(int attempt, Exception ex)
+    {
+        if (attempt == 0)
+            _logger.Error(ex, "Failed to re-register agent {AgentId} after initial retry pipeline, starting extended recovery", _agentId);
+        else
+            _logger.Warning(ex, "Extended re-registration attempt {Attempt}/{Max} failed for agent {AgentId}", attempt, AdditionalRegistrationAttempts, _agentId);
+    }
+
+    private bool IsSuperseded(int generation) => Volatile.Read(ref _generation) != generation;
 
     // ── SafeDisposeAsync ─────────────────────────────────────────────────
 
@@ -177,9 +296,11 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
     // ── Terminal-close reconnect loop ────────────────────────────────────
 
     /// <summary>
-    /// Attempts to reconnect and re-register the agent after a terminal SignalR close.
+    /// Replaces the hub connection with a new one and registers the agent on it, after a terminal SignalR close
+    /// or when registering on the current connection keeps failing.
     /// Uses <see cref="Interlocked.CompareExchange{T}"/> to atomically transfer ownership
     /// of the new manager. Calls <see cref="IHostApplicationLifetime.StopApplication"/> on exhaustion.
+    /// Returns at once while another call runs. The registration gate is open when the loop ends.
     /// </summary>
     /// <param name="error">The exception that triggered the close, if any.</param>
     /// <param name="maxAttempts">Maximum reconnection attempts before giving up.</param>
@@ -198,47 +319,70 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
         Func<int, TimeSpan>? delayOverride,
         CancellationToken appStoppingToken)
     {
-        // Reset the registration gate BEFORE any awaits so callers that land during
-        // the terminal-close recovery window are held until re-registration succeeds.
-        ResetRegistrationGate();
+        var loop = new object();
+        if (Interlocked.CompareExchange(ref _terminalLoop, loop, null) is not null)
+            return;
 
-        _logger.Warning(error, "SignalR connection entered terminal Closed state, attempting fresh reconnection");
-
-        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        try
         {
-            // Calculate the jittered delay once so the logged value is the one that is awaited.
-            var delay = delayOverride?.Invoke(attempt) ?? ReconnectionHelper.CalculateReconnectionDelay(attempt);
-            _logger.Information("Reconnection attempt {Attempt}/{Max} after {Delay:F1}s",
-                attempt, maxAttempts, delay.TotalSeconds);
+            // Ends a re-registration that is still running: this loop registers the new connection.
+            Interlocked.Increment(ref _generation);
 
-            if (await TryReconnectAttemptAsync(attempt, delay, appStoppingToken))
-                return;
+            // Reset the registration gate BEFORE any awaits so callers that land during
+            // the recovery window are held until re-registration succeeds.
+            ResetRegistrationGate();
+
+            _logger.Warning(error, "Replacing the SignalR connection, attempting fresh reconnection");
+
+            for (var attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                // Calculate the jittered delay once so the logged value is the one that is awaited.
+                var delay = delayOverride?.Invoke(attempt) ?? ReconnectionHelper.CalculateReconnectionDelay(attempt);
+                _logger.Information("Reconnection attempt {Attempt}/{Max} after {Delay:F1}s",
+                    attempt, maxAttempts, delay.TotalSeconds);
+
+                if (await TryReconnectAttemptAsync(attempt, delay, loop, appStoppingToken))
+                    return;
+            }
+
+            _logger.Error("All {MaxAttempts} reconnection attempts exhausted, shutting down agent", maxAttempts);
+            // NOTE [WARNING]: Consider TrySetCanceled() here instead of TrySetResult() so that callers
+            // unblocked by the gate know the connection is terminal rather than "registered". Using
+            // TrySetResult() allows callers to proceed into hub invocations on a dead connection,
+            // generating noisy errors before shutdown completes. (Correctness Review)
+            // Complete the gate so callers don't hang forever when giving up
+            CompleteRegistrationGate();
+            _lifetime?.StopApplication();
         }
-
-        _logger.Error("All {MaxAttempts} reconnection attempts exhausted, shutting down agent", maxAttempts);
-        // NOTE [WARNING]: Consider TrySetCanceled() here instead of TrySetResult() so that callers
-        // unblocked by the gate know the connection is terminal rather than "registered". Using
-        // TrySetResult() allows callers to proceed into hub invocations on a dead connection,
-        // generating noisy errors before shutdown completes. (Correctness Review)
-        // Complete the gate so callers don't hang forever when giving up
-        CompleteRegistrationGate();
-        _lifetime?.StopApplication();
+        finally
+        {
+            EndTerminalLoop(loop);
+        }
     }
+
+    /// <summary>Lets the next loop run, unless <paramref name="loop"/> has already ended.</summary>
+    private void EndTerminalLoop(object loop) => Interlocked.CompareExchange(ref _terminalLoop, null, loop);
 
     /// <summary>
     /// Runs one reconnection attempt with the already-computed <paramref name="delay"/>.
     /// Returns <see langword="true"/> when the loop should stop (success, already disposed, or
     /// cancellation) and <see langword="false"/> to retry.
     /// </summary>
-    private async Task<bool> TryReconnectAttemptAsync(int attempt, TimeSpan delay, CancellationToken appStoppingToken)
+    private async Task<bool> TryReconnectAttemptAsync(int attempt, TimeSpan delay, object loop, CancellationToken appStoppingToken)
     {
         IHubConnectionManager? newManager = null;
+        var transferred = false;
         try
         {
             await Task.Delay(delay, appStoppingToken);
 
             var oldManager = _hubManager;
-            if (oldManager is null) return true; // Already disposed
+            if (oldManager is null)
+            {
+                // Already disposed. This loop closed the gate again after the disposal had cancelled it.
+                CompleteRegistrationGate();
+                return true;
+            }
 
             newManager = _factory.Create();
             _wireHandlers(newManager);
@@ -262,16 +406,20 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
                 return true;
             }
             newManager = null; // Ownership transferred — skip disposal in catch
+            transferred = true;
 
             // Unwire event handlers from old manager before disposing to prevent
             // stale closures from forwarding events and to release GC references.
             _unwireHandlers?.Invoke(oldManager);
-            // Dispose old manager after successful swap.
-            await SafeDisposeAsync(oldManager);
 
-            _logger.Information("Agent {AgentId} reconnected and re-registered after terminal close", _agentId);
+            _logger.Information("Agent {AgentId} reconnected and re-registered on a new connection", _agentId);
             // Unblock waiters now that re-registration succeeded
             CompleteRegistrationGate();
+            // The new connection is in place: handle its events again.
+            EndTerminalLoop(loop);
+
+            // Dispose old manager after successful swap.
+            await SafeDisposeAsync(oldManager);
 
             if (_afterSuccessfulReconnect is not null)
                 await _afterSuccessfulReconnect();
@@ -280,19 +428,10 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
         }
         catch (OperationCanceledException) when (appStoppingToken.IsCancellationRequested)
         {
-            // NOTE [WARNING]: Behavioral difference from old AgentConnectionManager on this path.
-            // Pre-refactor, AgentConnectionManager used CancellationToken.None for Task.Delay/StartAsync
-            // and had no OCE-specific catch, so ApplicationStopping mid-reconnect fell into the generic
-            // catch, logged a failure, and the loop continued (eventually completing the gate via
-            // CompleteRegistrationGate and calling StopApplication on exhaustion).
-            // Now, when ApplicationStopping fires, this clause returns early WITHOUT calling
-            // CompleteRegistrationGate(). A concurrent caller blocked in WaitForRegistrationAsync
-            // will remain blocked until either its own SignalR timeout fires or DisposeAsync cancels
-            // the gate. The hang is bounded (not indefinite) and now matches AgentConnectionLifecycle
-            // behaviour — confirm this deviation is intentional.
-            // (Correctness review — see review-findings.md)
             if (newManager is not null) _unwireHandlers?.Invoke(newManager);
             await SafeDisposeAsync(newManager);
+            // No registration follows during shutdown, so release the waiters.
+            CompleteRegistrationGate();
             return true;
         }
         catch (Exception ex)
@@ -300,7 +439,8 @@ internal sealed class ConnectionReconnectCoordinator : IAsyncDisposable
             if (newManager is not null) _unwireHandlers?.Invoke(newManager);
             await SafeDisposeAsync(newManager);
             _logger.Warning(ex, "Reconnection attempt {Attempt} failed", attempt);
-            return false;
+            // After the swap the new connection is registered: another attempt would only replace it.
+            return transferred;
         }
     }
 

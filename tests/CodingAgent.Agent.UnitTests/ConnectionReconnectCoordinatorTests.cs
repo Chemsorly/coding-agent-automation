@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Microsoft.Extensions.Hosting;
 using Moq;
+using static CodingAgent.Agent.UnitTests.ReconnectTestSupport;
 
 namespace CodingAgent.Agent.UnitTests;
 
@@ -10,6 +11,7 @@ namespace CodingAgent.Agent.UnitTests;
 /// - Registration gate lifecycle (initial state, reset, complete, cancel, blocking behaviour)
 /// - SafeDisposeAsync (null manager, exception suppression)
 /// - HandleTerminalClosedAsync (success, exhaustion, cancellation, already-disposed null guard, CAS race)
+/// - ReRegisterAsync (attempts, tokens, hook, shutdown) and overlapping recoveries
 /// - DisposeAsync (gate cancellation, exactly-once hub disposal)
 /// </summary>
 // TODO [WARNING]: Missing test — no test verifies that _registerAgent is called with the *newly created*
@@ -325,6 +327,422 @@ public sealed class ConnectionReconnectCoordinatorTests
         // The blockingHub (orphaned newManager) must have been disposed by SafeDisposeAsync
         blockingHub.DisposeCallCount.Should().Be(1,
             "orphaned manager after CAS failure must be disposed exactly once");
+    }
+
+    // ── ReRegisterAsync: the attempts ────────────────────────────────────────
+
+    [Fact]
+    public async Task ReRegisterAsync_NullHook_Throws()
+    {
+        var (coordinator, _) = CreateCoordinator();
+
+        var act = () => coordinator.ReRegisterAsync(null!);
+
+        await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("onAllAttemptsFailed");
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task ReRegisterAsync_SucceedsWithinFourAttempts_OpensGateWithoutCallingTheHook(int failures)
+    {
+        var registeredOn = new List<IHubConnectionManager>();
+        var (coordinator, initialHub) = CreateCoordinator(registerAgent: (manager, _) =>
+        {
+            registeredOn.Add(manager);
+            return registeredOn.Count <= failures ? Task.FromException(Boom()) : Task.CompletedTask;
+        });
+        coordinator.ExtendedRetryDelay = TimeSpan.FromMilliseconds(1);
+        var hook = new Hook();
+
+        await coordinator.ReRegisterAsync(hook.InvokeAsync).WaitAsync(HangTimeout);
+
+        registeredOn.Should().HaveCount(failures + 1).And.OnlyContain(manager => manager == initialHub);
+        hook.Calls.Should().Be(0);
+        IsGateOpen(coordinator).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ReRegisterAsync_AllFourAttemptsFail_CallsTheHookOnceAndLeavesTheGateToIt()
+    {
+        var attempts = 0;
+        var (coordinator, _) = CreateCoordinator(registerAgent: (_, _) =>
+        {
+            attempts++;
+            return Task.FromException(Boom());
+        });
+        coordinator.ExtendedRetryDelay = TimeSpan.FromMilliseconds(1);
+        var hook = new Hook();
+
+        await coordinator.ReRegisterAsync(hook.InvokeAsync).WaitAsync(HangTimeout);
+
+        attempts.Should().Be(4);
+        hook.Calls.Should().Be(1);
+        IsGateOpen(coordinator).Should().BeFalse("the hook decides when the gate opens");
+    }
+
+    [Fact]
+    public async Task ReRegisterAsync_AdditionalAttempts_WaitForTheExtendedRetryDelay()
+    {
+        var attempts = 0;
+        using var cts = new CancellationTokenSource();
+        var (coordinator, _) = CreateCoordinator(
+            registerAgent: (_, _) => { attempts++; return Task.FromException(Boom()); },
+            lifetime: CreateLifetime(cts.Token));
+        coordinator.ExtendedRetryDelay = TimeSpan.FromMinutes(5);
+        var hook = new Hook();
+
+        var sequence = coordinator.ReRegisterAsync(hook.InvokeAsync);
+
+        sequence.IsCompleted.Should().BeFalse();
+        attempts.Should().Be(1);
+        IsGateOpen(coordinator).Should().BeFalse();
+
+        await cts.CancelAsync();
+        await sequence.WaitAsync(HangTimeout);
+
+        attempts.Should().Be(1);
+        hook.Calls.Should().Be(0, "shutdown ends the sequence quietly");
+        IsGateOpen(coordinator).Should().BeTrue("no caller may stay blocked at shutdown");
+    }
+
+    [Fact]
+    public async Task ReRegisterAsync_FirstAttemptHasNoToken_LaterAttemptsUseApplicationStopping()
+    {
+        using var cts = new CancellationTokenSource();
+        var tokens = new List<CancellationToken>();
+        var (coordinator, _) = CreateCoordinator(
+            registerAgent: (_, token) => { tokens.Add(token); return Task.FromException(Boom()); },
+            lifetime: CreateLifetime(cts.Token));
+        coordinator.ExtendedRetryDelay = TimeSpan.FromMilliseconds(1);
+
+        await coordinator.ReRegisterAsync(new Hook().InvokeAsync).WaitAsync(HangTimeout);
+
+        tokens.Should().Equal(CancellationToken.None, cts.Token, cts.Token, cts.Token);
+    }
+
+    [Fact]
+    public async Task ReRegisterAsync_CancellationWithoutShutdown_IsAnOrdinaryFailedAttempt()
+    {
+        // A timed-out hub call surfaces as a cancellation while the application keeps running.
+        using var cts = new CancellationTokenSource();
+        var attempts = 0;
+        var (coordinator, _) = CreateCoordinator(
+            registerAgent: (_, _) => { attempts++; return Task.FromException(new TaskCanceledException("timeout")); },
+            lifetime: CreateLifetime(cts.Token));
+        coordinator.ExtendedRetryDelay = TimeSpan.FromMilliseconds(1);
+        var hook = new Hook();
+
+        await coordinator.ReRegisterAsync(hook.InvokeAsync).WaitAsync(HangTimeout);
+
+        attempts.Should().Be(4);
+        hook.Calls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ReRegisterAsync_NoHubManager_OpensGateWithoutCallingTheHook()
+    {
+        var attempts = 0;
+        var (coordinator, _) = CreateCoordinator(
+            registerAgent: (_, _) => { attempts++; return Task.CompletedTask; });
+        await coordinator.DisposeAsync();
+        var hook = new Hook();
+
+        await coordinator.ReRegisterAsync(hook.InvokeAsync).WaitAsync(HangTimeout);
+
+        attempts.Should().Be(0);
+        hook.Calls.Should().Be(0);
+        IsGateOpen(coordinator).Should().BeTrue();
+    }
+
+    // ── Registration gate: a second reset ────────────────────────────────────
+
+    [Fact]
+    public async Task ResetRegistrationGate_WhileClosed_KeepsEarlierWaitersOnTheGate()
+    {
+        var (coordinator, _) = CreateCoordinator();
+        coordinator.ResetRegistrationGate();
+        var waiter = coordinator.WaitForRegistrationAsync(CancellationToken.None);
+
+        coordinator.ResetRegistrationGate();
+        coordinator.CompleteRegistrationGate();
+
+        // Well below the 30 s after which a stranded waiter gives up by itself.
+        await waiter.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    // ── HandleTerminalClosedAsync: gate on the early exits ───────────────────
+
+    [Fact]
+    public async Task HandleTerminalClosedAsync_ShutdownDuringDelay_OpensGate()
+    {
+        using var cts = new CancellationTokenSource();
+        var (coordinator, _) = CreateCoordinator();
+
+        var loop = coordinator.HandleTerminalClosedAsync(
+            null, maxAttempts: 1, delayOverride: _ => TimeSpan.FromMinutes(5), appStoppingToken: cts.Token);
+        IsGateOpen(coordinator).Should().BeFalse();
+
+        await cts.CancelAsync();
+        await loop.WaitAsync(HangTimeout);
+
+        IsGateOpen(coordinator).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task HandleTerminalClosedAsync_AfterDispose_OpensGate()
+    {
+        var (coordinator, _) = CreateCoordinator();
+        await coordinator.DisposeAsync();
+
+        await RunLoopAsync(coordinator).WaitAsync(HangTimeout);
+
+        IsGateOpen(coordinator).Should().BeTrue();
+    }
+
+    // ── Overlapping recoveries ───────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)] // the last attempt: its failure must not reach the hook either
+    public async Task ReRegisterAsync_SupersededByTerminalLoop_MakesNoFurtherAttemptAndCallsNoHook(int pendingAttempt)
+    {
+        // A close arrives while an attempt is running, for example because the server aborted the connection.
+        var pending = NewSignal();
+        var registeredOn = new List<IHubConnectionManager>();
+        var newHub = new FakeHubConnectionManager();
+        var (coordinator, initialHub) = CreateCoordinator(
+            factoryFunc: () => newHub,
+            registerAgent: (manager, _) =>
+            {
+                registeredOn.Add(manager);
+                if (manager == newHub) return Task.CompletedTask;
+                return registeredOn.Count == pendingAttempt ? pending.Task : Task.FromException(Boom());
+            });
+        coordinator.ExtendedRetryDelay = TimeSpan.FromMilliseconds(1);
+        var hook = new Hook();
+
+        var sequence = coordinator.ReRegisterAsync(hook.InvokeAsync);
+        await WaitUntilAsync(() => registeredOn.Count == pendingAttempt);
+        await RunLoopAsync(coordinator).WaitAsync(HangTimeout);
+        pending.SetException(Boom());
+        await sequence.WaitAsync(HangTimeout);
+
+        registeredOn.Should().Equal([.. Enumerable.Repeat(initialHub, pendingAttempt), (IHubConnectionManager)newHub]);
+        hook.Calls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ReRegisterAsync_SupersededByNewerCall_EndsWithoutTouchingTheGate()
+    {
+        var older = NewSignal();
+        var newer = NewSignal();
+        var attempts = 0;
+        var (coordinator, _) = CreateCoordinator(
+            registerAgent: (_, _) => ++attempts == 1 ? older.Task : newer.Task);
+        coordinator.ExtendedRetryDelay = TimeSpan.FromMilliseconds(1);
+        var olderHook = new Hook();
+
+        var olderSequence = coordinator.ReRegisterAsync(olderHook.InvokeAsync);
+        var newerSequence = coordinator.ReRegisterAsync(new Hook().InvokeAsync);
+        older.SetException(Boom());
+        await olderSequence.WaitAsync(HangTimeout);
+
+        attempts.Should().Be(2, "the older sequence makes no further attempt");
+        olderHook.Calls.Should().Be(0);
+        IsGateOpen(coordinator).Should().BeFalse("the newer sequence is still registering");
+
+        newer.SetResult();
+        await newerSequence.WaitAsync(HangTimeout);
+        IsGateOpen(coordinator).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReRegisterAsync_SupersededAttemptEnds_LeavesTheGateToTheRunningLoop(bool cancelledByShutdown)
+    {
+        using var cts = new CancellationTokenSource();
+        var firstAttempt = NewSignal();
+        var loopStart = NewSignal();
+        var (coordinator, _) = CreateCoordinator(
+            factoryFunc: () => new FakeHubConnectionManager { StartFunc = _ => loopStart.Task },
+            registerAgent: (_, _) => firstAttempt.Task,
+            lifetime: CreateLifetime(cts.Token));
+
+        var sequence = coordinator.ReRegisterAsync(new Hook().InvokeAsync);
+        var loop = RunLoopAsync(coordinator);
+        if (cancelledByShutdown)
+        {
+            await cts.CancelAsync();
+            firstAttempt.SetCanceled(cts.Token);
+        }
+        else
+        {
+            firstAttempt.SetResult();
+        }
+        await sequence.WaitAsync(HangTimeout);
+
+        IsGateOpen(coordinator).Should().BeFalse("the loop has not registered its new connection yet");
+
+        loopStart.SetException(Boom());
+        await loop.WaitAsync(HangTimeout);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReRegisterAsync_DisposalDuringDelay_MakesNoFurtherAttemptAndCallsNoHook(bool managerDisposed)
+    {
+        // The owner of a job agent cancels the gate first and disposes the hub manager later.
+        var attempts = 0;
+        var (coordinator, _) = CreateCoordinator(
+            registerAgent: (_, _) => { attempts++; return Task.FromException(Boom()); });
+        coordinator.ExtendedRetryDelay = TimeSpan.FromSeconds(1);
+        var hook = new Hook();
+
+        var sequence = coordinator.ReRegisterAsync(hook.InvokeAsync);
+        if (managerDisposed)
+            await coordinator.DisposeAsync();
+        else
+            coordinator.CancelRegistrationGate(CancellationToken.None);
+        await sequence.WaitAsync(HangTimeout);
+
+        attempts.Should().Be(1);
+        hook.Calls.Should().Be(0);
+        IsGateOpen(coordinator).Should().BeTrue("disposal cancelled the gate, so no caller is blocked");
+    }
+
+    [Fact]
+    public async Task WhileTerminalLoopRuns_OtherRecoveriesReturnAtOnce()
+    {
+        var loopStart = NewSignal();
+        var factoryCalls = 0;
+        var registeredOn = new List<IHubConnectionManager>();
+        var newHub = new FakeHubConnectionManager { StartFunc = _ => loopStart.Task };
+        var (coordinator, _) = CreateCoordinator(
+            factoryFunc: () => { factoryCalls++; return newHub; },
+            registerAgent: (manager, _) => { registeredOn.Add(manager); return Task.CompletedTask; });
+        var hook = new Hook();
+
+        var loop = RunLoopAsync(coordinator);
+
+        RunLoopAsync(coordinator).IsCompletedSuccessfully.Should().BeTrue("one loop at a time");
+        coordinator.ReRegisterAsync(hook.InvokeAsync).IsCompletedSuccessfully.Should().BeTrue();
+        registeredOn.Should().BeEmpty("the loop registers its new connection itself");
+        IsGateOpen(coordinator).Should().BeFalse();
+
+        loopStart.SetResult();
+        await loop.WaitAsync(HangTimeout);
+
+        factoryCalls.Should().Be(1);
+        registeredOn.Should().Equal(newHub);
+        hook.Calls.Should().Be(0);
+        IsGateOpen(coordinator).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task HandleTerminalClosedAsync_AfterExhaustedLoop_RunsAgain()
+    {
+        var factoryCalls = 0;
+        var (coordinator, _) = CreateCoordinator(factoryFunc: () =>
+        {
+            factoryCalls++;
+            return new FakeHubConnectionManager { StartException = Boom() };
+        });
+
+        await RunLoopAsync(coordinator).WaitAsync(HangTimeout);
+        await RunLoopAsync(coordinator).WaitAsync(HangTimeout);
+
+        factoryCalls.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task HandleTerminalClosedAsync_AfterSuccessfulReconnectCallback_CanReRegister()
+    {
+        var attempts = 0;
+        ConnectionReconnectCoordinator? coordinator = null;
+        (coordinator, _) = CreateCoordinator(
+            registerAgent: (_, _) => { attempts++; return Task.CompletedTask; },
+            afterSuccessfulReconnect: () => coordinator!.ReRegisterAsync(new Hook().InvokeAsync));
+
+        await RunLoopAsync(coordinator!).WaitAsync(HangTimeout);
+
+        attempts.Should().Be(2, "one by the loop, one by the callback");
+    }
+
+    [Fact]
+    public async Task HandleTerminalClosedAsync_CallbackThrows_KeepsTheRegisteredConnection()
+    {
+        var factoryCalls = 0;
+        var (coordinator, _) = CreateCoordinator(
+            factoryFunc: () => { factoryCalls++; return new FakeHubConnectionManager(); },
+            afterSuccessfulReconnect: () => Task.FromException(Boom()));
+
+        await coordinator.HandleTerminalClosedAsync(
+            null, maxAttempts: 3, delayOverride: _ => TimeSpan.Zero,
+            appStoppingToken: CancellationToken.None).WaitAsync(HangTimeout);
+
+        factoryCalls.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task HandleTerminalClosedAsync_WhileOldConnectionIsDisposed_NewRecoveriesRun()
+    {
+        var disposal = NewSignal();
+        var secondStart = NewSignal();
+        var factoryCalls = 0;
+        var attempts = 0;
+        var (coordinator, initialHub) = CreateCoordinator(
+            factoryFunc: () => ++factoryCalls == 1
+                ? new FakeHubConnectionManager()
+                : new FakeHubConnectionManager { StartFunc = _ => secondStart.Task },
+            registerAgent: (_, _) => { attempts++; return Task.CompletedTask; });
+        initialHub.DisposeGate = disposal.Task;
+
+        var first = RunLoopAsync(coordinator);
+        first.IsCompleted.Should().BeFalse("the old connection is still being disposed");
+        IsGateOpen(coordinator).Should().BeTrue();
+
+        await coordinator.ReRegisterAsync(new Hook().InvokeAsync).WaitAsync(HangTimeout);
+        attempts.Should().Be(2, "the new connection's events are handled again");
+
+        var second = RunLoopAsync(coordinator);
+        factoryCalls.Should().Be(2);
+
+        // The first loop ending must not end the second loop's exclusive run.
+        disposal.SetResult();
+        await first.WaitAsync(HangTimeout);
+        RunLoopAsync(coordinator).IsCompletedSuccessfully.Should().BeTrue();
+        factoryCalls.Should().Be(2);
+
+        secondStart.SetResult();
+        await second.WaitAsync(HangTimeout);
+    }
+
+    // ── Helpers for the sections above ───────────────────────────────────────
+
+    private static InvalidOperationException Boom() => new("boom");
+
+    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private static bool IsGateOpen(ConnectionReconnectCoordinator coordinator)
+        => coordinator.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully;
+
+    private static Task RunLoopAsync(ConnectionReconnectCoordinator coordinator)
+        => coordinator.HandleTerminalClosedAsync(
+            null, maxAttempts: 1, delayOverride: _ => TimeSpan.Zero, appStoppingToken: CancellationToken.None);
+
+    private sealed class Hook
+    {
+        public int Calls { get; private set; }
+
+        public Task InvokeAsync()
+        {
+            Calls++;
+            return Task.CompletedTask;
+        }
     }
 
     // ── DisposeAsync ─────────────────────────────────────────────────────────

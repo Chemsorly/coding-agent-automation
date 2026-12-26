@@ -292,7 +292,7 @@ public sealed class WorkItemAgentService : BackgroundService, IAgentService
             "Failed to send output lines batch via SignalR");
 
         var completion = await AgentJobRunner.ExecuteAsync(new AgentJobExecutionRequest(
-            _workItemExecutor.ExecuteAsync, assignment, _connectionManager.Connection, outputBatcher,
+            _workItemExecutor.ExecuteAsync, assignment, () => _connectionManager.Connection, outputBatcher,
             step => _connectionManager.UpdateCurrentStep(step),
             Ct: pipelineCt, RethrowOnSigterm: ct, ProviderFailureRecorder: _failureRecorder));
 

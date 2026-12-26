@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using CodingAgent.Pipeline.Models;
+using Microsoft.AspNetCore.SignalR.Client;
 using Moq;
 
 namespace CodingAgent.Agent.UnitTests;
@@ -40,26 +41,27 @@ public class AgentConnectionManagerGateTests
     {
         // After reconnect, the gate resets and re-completes. WaitForRegistrationAsync
         // should return quickly after the gate is re-completed.
-        var (manager, fakeHub) = CreateManager();
+        var (manager, fakeHub) = CreateManager(connection: new RecordingHubConnection());
         manager.UpdateRegistration(TestRegistration);
 
-        // Trigger HandleReconnectedAsync — resets gate, then TrySetResult (even on failure)
+        // Trigger HandleReconnectedAsync — resets gate, registers, then TrySetResult
         await fakeHub.SimulateReconnectedAsync("new-conn");
 
         manager.WaitForRegistrationAsync(CancellationToken.None).IsCompletedSuccessfully.Should().BeTrue(
             "gate is complete after HandleReconnectedAsync — should return immediately");
     }
 
-    // ── Gate is completed by TrySetResult even on registration failure ────
+    // ── Gate is released even when every registration fails ──────────────
 
     [Fact]
     public async Task WaitForRegistrationAsync_AfterHandleReconnected_ReturnsPromptly()
     {
         var (manager, fakeHub) = CreateManager();
         manager.UpdateRegistration(TestRegistration);
+        fakeHub.IsConnected = true; // a connection that is up but cannot register is replaced
 
-        // Trigger HandleReconnectedAsync (registration will fail — InvokeAsync throws on unstarted conn)
-        // but the handler sets TrySetResult even on failure so waiters are not stuck.
+        // Trigger HandleReconnectedAsync (registration will fail — InvokeAsync throws on unstarted conn).
+        // The attempts and then the reconnect loop run out, which releases the gate so waiters are not stuck.
         await fakeHub.SimulateReconnectedAsync("new-conn");
 
         // WaitForRegistrationAsync should return at once (gate completed with result/cancelled)
@@ -229,16 +231,23 @@ public class AgentConnectionManagerGateTests
     // ── Helpers ──────────────────────────────────────────────────────────────
 
     private static (AgentConnectionManager Manager, FakeHubConnectionManager FakeHub) CreateManager(
-        Func<IHubConnectionManager>? factoryFunc = null)
+        Func<IHubConnectionManager>? factoryFunc = null,
+        HubConnection? connection = null)
     {
-        var fakeHub = new FakeHubConnectionManager();
-        var factory = new FakeHubConnectionManagerFactory(factoryFunc ?? (() => fakeHub));
+        var fakeHub = connection is null ? new FakeHubConnectionManager() : new FakeHubConnectionManager(connection);
+        var factory = new FakeHubConnectionManagerFactory(factoryFunc ?? (() => new FakeHubConnectionManager()));
 
         var manager = new AgentConnectionManager(
             fakeHub,
             factory,
             new AgentId("gate-agent"),
-            Mock.Of<Serilog.ILogger>());
+            Mock.Of<Serilog.ILogger>())
+        {
+            // Registration on the fakes' unstarted connection always fails, so a reconnect runs all
+            // attempts and then the reconnect loop: no real waits for either.
+            ExtendedRetryDelay = TimeSpan.FromMilliseconds(1),
+            ReconnectDelayOverride = _ => TimeSpan.Zero
+        };
 
         return (manager, fakeHub);
     }

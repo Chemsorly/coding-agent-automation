@@ -36,7 +36,7 @@ public class PipelineExecutionBuildResultTests : IAsyncDisposable
     private PipelineSignalRReporter CreateReporter(PipelineRun run)
     {
         return new PipelineReporterFactory(_mockLogger.Object)
-            .Create(_connection, _batcher, run.RunId, run, null);
+            .Create(() => _connection, _batcher, run.RunId, run, null);
     }
 
     private static PipelineRun CreateRun()
@@ -83,7 +83,7 @@ public class PipelineExecutionBuildResultTests : IAsyncDisposable
                 Config = new PipelineConfiguration(),
                 RepoProvider = Mock.Of<IRepositoryProvider>(),
                 AgentProvider = Mock.Of<IAgentProvider>(),
-                IssueOps = new OrchestratorProxy(_connection, "test-run"),
+                IssueOps = new OrchestratorProxy(() => _connection, "test-run"),
                 PrOrchestrator = new PullRequestOrchestrator(_mockLogger.Object),
                 AgentExecution = new AgentPhaseExecutor(_mockLogger.Object),
                 QualityGates = new QualityGateExecutor(
@@ -99,7 +99,7 @@ public class PipelineExecutionBuildResultTests : IAsyncDisposable
                     RepoProvider = Mock.Of<IRepositoryProvider>(),
                     AgentProvider = Mock.Of<IAgentProvider>(),
                     Config = new PipelineConfiguration(),
-                    IssueOps = new OrchestratorProxy(_connection, "test-run"),
+                    IssueOps = new OrchestratorProxy(() => _connection, "test-run"),
                     Job = job,
                     PrOrchestrator = new PullRequestOrchestrator(_mockLogger.Object),
                     EmitOutputLine = _ => { },

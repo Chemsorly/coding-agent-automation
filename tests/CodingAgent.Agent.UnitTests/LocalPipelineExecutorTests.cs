@@ -364,7 +364,7 @@ public class LocalPipelineExecutorTests : IDisposable
         await using var batcher = new OutputBatcher();
 
         // Act & Assert — missing repo config throws InvalidOperationException with failure reason
-        var act = () => executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+        var act = () => executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
         var ex = await act.Should().ThrowAsync<InvalidOperationException>();
         ex.WithMessage("*non-existent-repo-config*");
@@ -410,7 +410,7 @@ public class LocalPipelineExecutorTests : IDisposable
         await using var batcher = new OutputBatcher();
 
         // Act & Assert — missing agent config throws InvalidOperationException with failure reason
-        var act = () => executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+        var act = () => executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
         var ex = await act.Should().ThrowAsync<InvalidOperationException>();
         ex.WithMessage("*non-existent-agent-config*");
@@ -464,7 +464,7 @@ public class LocalPipelineExecutorTests : IDisposable
         Exception? thrownException = null;
         try
         {
-            await executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+            await executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
         }
         catch (InvalidOperationException ex) when (ex.Message.Contains("not found in job assignment"))
         {
@@ -545,7 +545,7 @@ public class LocalPipelineExecutorTests : IDisposable
             await using var batcher = new OutputBatcher();
 
             // Act
-            var result = await executor.ExecuteAsync(job, connection, batcher,
+            var result = await executor.ExecuteAsync(job, () => connection, batcher,
                 step => capturedSteps.Add(step), CancellationToken.None);
 
             // Assert
@@ -620,7 +620,7 @@ public class LocalPipelineExecutorTests : IDisposable
         catch (ArgumentNullException ex) { expectedFailureReason = ex.Message; }
 
         // Act
-        var result = await executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
         // Assert
         result.FinalStep.Should().Be(PipelineStep.Failed,
@@ -680,7 +680,7 @@ public class LocalPipelineExecutorTests : IDisposable
             await using var batcher = new OutputBatcher();
 
             // Act — must not throw InvalidOperationException about unrecognised RunType
-            var result = await executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+            var result = await executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
             // Assert — execution entered BuildDecompositionAnalysisStepPipeline and returned a valid payload
             result.Should().NotBeNull(
@@ -1007,7 +1007,7 @@ public class LocalPipelineExecutorTests : IDisposable
 
         // Act — ValidateAsync on the real GitHubRepositoryProvider will fail
         // because the token is fake and it can't reach the API
-        var act = () => executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+        var act = () => executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
         // Assert — should throw (validation failure propagates)
         await act.Should().ThrowAsync<Exception>();
@@ -1069,7 +1069,7 @@ public class LocalPipelineExecutorTests : IDisposable
         await using var batcher = new OutputBatcher();
 
         // Act — should throw OperationCanceledException since token is already cancelled
-        var act = () => executor.ExecuteAsync(job, connection, batcher, null, cts.Token);
+        var act = () => executor.ExecuteAsync(job, () => connection, batcher, null, cts.Token);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
@@ -1085,7 +1085,7 @@ public class LocalPipelineExecutorTests : IDisposable
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
 
-        var act = () => executor.ExecuteAsync(job, connection, null!, null, CancellationToken.None);
+        var act = () => executor.ExecuteAsync(job, () => connection, null!, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("outputBatcher");
     }
@@ -1148,7 +1148,7 @@ public class LocalPipelineExecutorTests : IDisposable
 
         // Act — will fail at provider validation (fake token), but the blacklist
         // override code path is exercised before that point
-        var act = () => executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+        var act = () => executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
         // The exception proves we got past the blacklist override (which doesn't throw)
         // and into provider validation
@@ -1226,7 +1226,7 @@ public class LocalPipelineExecutorTests : IDisposable
 
         // Act — brain provider validation will fail (fake token), but it's caught
         // and execution continues to repo provider validation (which also fails)
-        var act = () => executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+        var act = () => executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<Exception>();
     }
@@ -1284,7 +1284,7 @@ public class LocalPipelineExecutorTests : IDisposable
 
         // Act — brain config not found in list, so brain provider is skipped.
         // Execution continues to repo validation (which fails with fake token).
-        var act = () => executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+        var act = () => executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<Exception>();
     }
@@ -1355,7 +1355,7 @@ public class LocalPipelineExecutorTests : IDisposable
         await using var batcher = new OutputBatcher();
 
         // Act — pipeline provider is created, then repo validation fails
-        var act = () => executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+        var act = () => executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<Exception>();
     }
@@ -1412,7 +1412,7 @@ public class LocalPipelineExecutorTests : IDisposable
         await using var batcher = new OutputBatcher();
 
         // Act — pipeline config not found, skipped. Repo validation fails.
-        var act = () => executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+        var act = () => executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<Exception>();
     }
@@ -1470,7 +1470,7 @@ public class LocalPipelineExecutorTests : IDisposable
         await using var batcher = new OutputBatcher();
 
         // Act — empty brain/pipeline config IDs are treated as "not set"
-        var act = () => executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+        var act = () => executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<Exception>();
     }
@@ -1485,7 +1485,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var steps = AgentStepPipelineBuilder.BuildAgentStepPipeline(job, proxy, repoConfig);
@@ -1498,7 +1498,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         foreach (var steps in new[]
@@ -1518,7 +1518,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var steps = AgentStepPipelineBuilder.BuildAgentStepPipeline(job, proxy, repoConfig);
@@ -1532,7 +1532,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var steps = AgentStepPipelineBuilder.BuildAgentStepPipeline(job, proxy, repoConfig);
@@ -1545,7 +1545,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var steps = AgentStepPipelineBuilder.BuildAgentStepPipeline(job, proxy, repoConfig);
@@ -1561,7 +1561,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var pipelines = new[]
@@ -1882,7 +1882,7 @@ public class LocalPipelineExecutorTests : IDisposable
         var run = CreateMinimalRun();
         await using var connection = CreateDisconnectedHubConnection();
         await using var batcher = new OutputBatcher();
-        await using var reporter = new PipelineSignalRReporter(connection, batcher, "job-1", run, null, _mockLogger.Object);
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
 
         await reporter.TransitionToInternalAsync(PipelineStep.AnalyzingCode, CancellationToken.None);
 
@@ -1897,7 +1897,7 @@ public class LocalPipelineExecutorTests : IDisposable
         run.HighWaterMark = PipelineStep.AnalyzingCode;
         await using var connection = CreateDisconnectedHubConnection();
         await using var batcher = new OutputBatcher();
-        await using var reporter = new PipelineSignalRReporter(connection, batcher, "job-1", run, null, _mockLogger.Object);
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
 
         await reporter.TransitionToInternalAsync(PipelineStep.Failed, CancellationToken.None);
 
@@ -1912,7 +1912,7 @@ public class LocalPipelineExecutorTests : IDisposable
         run.HighWaterMark = PipelineStep.SyncingBrainRepoPreRun;
         await using var connection = CreateDisconnectedHubConnection();
         await using var batcher = new OutputBatcher();
-        await using var reporter = new PipelineSignalRReporter(connection, batcher, "job-1", run, null, _mockLogger.Object);
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
 
         await reporter.TransitionToInternalAsync(PipelineStep.DownloadingOpenIssues, CancellationToken.None);
 
@@ -1926,7 +1926,7 @@ public class LocalPipelineExecutorTests : IDisposable
         await using var connection = CreateDisconnectedHubConnection();
         await using var batcher = new OutputBatcher();
         PipelineStep? received = null;
-        await using var reporter = new PipelineSignalRReporter(connection, batcher, "job-1", run, s => received = s, _mockLogger.Object);
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, s => received = s, _mockLogger.Object);
 
         await reporter.TransitionToInternalAsync(PipelineStep.GeneratingCode, CancellationToken.None);
 
@@ -1940,7 +1940,7 @@ public class LocalPipelineExecutorTests : IDisposable
         var run = CreateMinimalRun();
         await using var connection = CreateDisconnectedHubConnection();
         await using var batcher = new OutputBatcher();
-        await using var reporter = new PipelineSignalRReporter(connection, batcher, "job-1", run, null, _mockLogger.Object);
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
 
         var act = () => reporter.TransitionToInternalAsync(PipelineStep.AnalyzingCode, CancellationToken.None);
 
@@ -1968,7 +1968,7 @@ public class LocalPipelineExecutorTests : IDisposable
         var run = CreateMinimalRun();
         await using var connection = CreateDisconnectedHubConnection();
         await using var batcher = new OutputBatcher();
-        await using var reporter = new PipelineSignalRReporter(connection, batcher, "job-1", run, null, _mockLogger.Object);
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
 
         // Act & Assert — assert HWM after every step so a future regression is immediately locatable
 
@@ -2008,7 +2008,7 @@ public class LocalPipelineExecutorTests : IDisposable
         var run = CreateMinimalRun();
         await using var connection = CreateDisconnectedHubConnection();
         await using var batcher = new OutputBatcher();
-        await using var reporter = new PipelineSignalRReporter(connection, batcher, "job-1", run, null, _mockLogger.Object);
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
 
         await reporter.EmitOutputLineInternalAsync("hello", CancellationToken.None);
 
@@ -2021,7 +2021,7 @@ public class LocalPipelineExecutorTests : IDisposable
         var run = CreateMinimalRun();
         await using var connection = CreateDisconnectedHubConnection();
         await using var batcher = new OutputBatcher();
-        await using var reporter = new PipelineSignalRReporter(connection, batcher, "job-1", run, null, _mockLogger.Object);
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
@@ -2038,7 +2038,7 @@ public class LocalPipelineExecutorTests : IDisposable
         var run = CreateMinimalRun();
         await using var connection = CreateDisconnectedHubConnection();
         await using var batcher = new OutputBatcher();
-        await using var reporter = new PipelineSignalRReporter(connection, batcher, "job-1", run, null, _mockLogger.Object);
+        await using var reporter = new PipelineSignalRReporter(() => connection, batcher, "job-1", run, null, _mockLogger.Object);
         var report = new QualityGateReport
         {
             Compilation = new GateResult { GateName = "build", Passed = true },
@@ -2185,7 +2185,7 @@ public class LocalPipelineExecutorTests : IDisposable
             RepoProvider = Mock.Of<IRepositoryProvider>(),
             AgentProvider = Mock.Of<IAgentProvider>(),
             Config = new PipelineConfiguration(),
-            IssueOps = new OrchestratorProxy(CreateDisconnectedHubConnection(), "job-1"),
+            IssueOps = new OrchestratorProxy(() => CreateDisconnectedHubConnection(), "job-1"),
             Job = CreateMinimalJobAssignment(),
             PrOrchestrator = new PullRequestOrchestrator(Mock.Of<Serilog.ILogger>()),
             EmitOutputLine = _ => { }
@@ -2207,7 +2207,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var steps = AgentStepPipelineBuilder.BuildReviewStepPipeline(job, proxy, repoConfig);
@@ -2220,7 +2220,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var steps = AgentStepPipelineBuilder.BuildReviewStepPipeline(job, proxy, repoConfig);
@@ -2237,7 +2237,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var steps = AgentStepPipelineBuilder.BuildReviewStepPipeline(job, proxy, repoConfig);
@@ -2250,7 +2250,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var steps = AgentStepPipelineBuilder.BuildReviewStepPipeline(job, proxy, repoConfig);
@@ -2263,7 +2263,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var steps = AgentStepPipelineBuilder.BuildReviewStepPipeline(job, proxy, repoConfig);
@@ -2285,7 +2285,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var steps = AgentStepPipelineBuilder.BuildDecompositionAnalysisStepPipeline(job, proxy, repoConfig);
@@ -2298,7 +2298,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var steps = AgentStepPipelineBuilder.BuildDecompositionAnalysisStepPipeline(job, proxy, repoConfig);
@@ -2317,7 +2317,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
 
         var steps = AgentStepPipelineBuilder.BuildTriageStepPipeline(job, proxy, CreateMinimalRepoConfig()).ToList();
 
@@ -2341,7 +2341,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment() with { IssueProviderConfigId = "t-epic" };
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
 
         var steps = AgentStepPipelineBuilder.BuildTriageStepPipeline(job, proxy, CreateMinimalRepoConfig()).ToList();
 
@@ -2355,7 +2355,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var steps = AgentStepPipelineBuilder.BuildDecompositionStepPipeline(job, proxy, repoConfig);
@@ -2368,7 +2368,7 @@ public class LocalPipelineExecutorTests : IDisposable
     {
         var job = CreateMinimalJobAssignment();
         await using var connection = CreateDisconnectedHubConnection();
-        var proxy = new OrchestratorProxy(connection, "test-job");
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
         var repoConfig = CreateMinimalRepoConfig();
 
         var steps = AgentStepPipelineBuilder.BuildDecompositionStepPipeline(job, proxy, repoConfig);
@@ -2424,7 +2424,7 @@ public class LocalPipelineExecutorTests : IDisposable
             await using var batcher = new OutputBatcher();
 
             // Act
-            var result = await executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+            var result = await executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
             // Assert
             result.FinalStep.Should().Be(PipelineStep.Completed,
@@ -2503,7 +2503,7 @@ public class LocalPipelineExecutorTests : IDisposable
             await using var batcher = new OutputBatcher();
 
             // Act
-            var result = await executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+            var result = await executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
             // Assert
             result.FinalStep.Should().Be(PipelineStep.Completed,
@@ -2516,6 +2516,72 @@ public class LocalPipelineExecutorTests : IDisposable
             if (Directory.Exists(workspaceDir))
                 Directory.Delete(workspaceDir, recursive: true);
         }
+    }
+
+    /// <summary>
+    /// The agent replaces its connection while a job runs when it cannot register on it again. The run goes
+    /// through the router as in a job pod: step transitions and issue operations that follow the swap must
+    /// use the new connection.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_ConnectionReplacedMidRun_LaterReportsAndLabelChangesUseTheNewConnection()
+    {
+        var oldConnection = new RecordingHubConnection();
+        var newConnection = new RecordingHubConnection();
+        newConnection.Results[HubMethodNames.RequestListComments] = new List<IssueComment>();
+        var current = oldConnection;
+        var (mockFactory, mockRepo, _) = CreateCompletedOutcomeMocks();
+        mockRepo.Setup(r => r.CloneAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .Callback(() => current = newConnection)
+            .Returns(Task.CompletedTask);
+
+        var config = new PipelineConfiguration { WorkspaceBaseDirectory = _tempDir, TriageReviewEnabled = false };
+        var router = new WorkItemExecutorRouter(
+            new LocalPipelineExecutor(new LocalPipelineExecutorDependencies(
+                _mockOrchestrator.Object, _mockHttpClientFactory.Object, config,
+                _mockQualityGateValidator.Object, _mockLogger.Object,
+                AgentIdentity: new AgentId("test-agent"),
+                ProviderFactoryOverride: mockFactory.Object)),
+            Mock.Of<IConsolidationExecutor>(),
+            _mockLogger.Object);
+
+        var jobId = Guid.NewGuid().ToString();
+        // The (mocked) agent writes no files: pre-create the triage result it would have written.
+        var triageResultPath = Path.Combine(_tempDir, jobId, AgentWorkspacePaths.TriageResultFilePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(triageResultPath)!);
+        await File.WriteAllTextAsync(triageResultPath,
+            """{"verdict":"inconclusive","summary":"Test triage summary - cannot determine root cause","investigated":[],"drafts":[],"questions":[]}""");
+
+        var job = new JobAssignmentMessage
+        {
+            JobId = jobId,
+            IssueIdentifier = "owner/repo#1",
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = "owner/repo#1", Title = "Test Issue", Description = "Test description", Labels = [] },
+            ParsedIssue = new ParsedIssue { RequirementsSection = "", AcceptanceCriteria = [] },
+            RepoProviderConfigId = "",
+            AgentProviderConfigId = "",
+            // A tracker triage: it comments on the issue and swaps its label at the end of the run.
+            IssueProviderConfigId = "issue-1",
+            RunType = PipelineRunType.Triage,
+            PipelineConfiguration = config,
+            ProviderConfigs = [],
+            ReviewerConfigs = [],
+            QualityGateConfigs = [],
+            IssueComments = [],
+            InitiatedBy = "test"
+        };
+        await using var batcher = new OutputBatcher();
+
+        var result = await router.ExecuteAsync(job, () => current, batcher, null, CancellationToken.None);
+
+        result.FinalLabel.Should().Be(AgentLabels.TriageReview);
+        oldConnection.Invocations.Should().NotBeEmpty("the run started on the first connection");
+        oldConnection.Invocations.Should().OnlyContain(i => i.MethodName == HubMethodNames.ReportStepTransition);
+        oldConnection.Invocations.Select(i => (PipelineStep)i.Args[1]!).Should().NotContain(PipelineStep.ReportingRca);
+        newConnection.Invocations.Where(i => i.MethodName == HubMethodNames.ReportStepTransition)
+            .Select(i => (PipelineStep)i.Args[1]!).Should().Contain(PipelineStep.ReportingRca);
+        newConnection.Invocations.Select(i => i.MethodName).Should().Contain(
+            [HubMethodNames.ReportTriageResult, HubMethodNames.RequestPostComment, HubMethodNames.RequestLabelChange]);
     }
 
     /// <summary>
@@ -2582,7 +2648,7 @@ public class LocalPipelineExecutorTests : IDisposable
             await using var batcher = new OutputBatcher();
 
             // Act
-            var result = await executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+            var result = await executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
             // Assert
             result.FinalStep.Should().Be(PipelineStep.Completed,
@@ -2658,7 +2724,7 @@ public class LocalPipelineExecutorTests : IDisposable
             await using var batcher = new OutputBatcher();
 
             // Act
-            var result = await executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+            var result = await executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
             // Assert
             result.FinalStep.Should().Be(PipelineStep.Completed,
@@ -2762,7 +2828,7 @@ public class LocalPipelineExecutorTests : IDisposable
             // Act — pipeline runs; CloneProjectReviewRepositoriesStep sees non-null ProjectContext
             // AND non-null AdditionalRepoProviders (assigned at L257), so it calls CloneAsync on
             // the extra provider. This is the direct observable effect of L257 executing.
-            await executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+            await executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
             // Assert — factory was called for the extra config (AgentProviderResolver did its job)
             mockFactory.Verify(

@@ -43,7 +43,7 @@ public sealed class OrchestratorProxySecretMaskingTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _connection = await _hub.ConnectAsync();
-        _proxy = new OrchestratorProxy(_connection, Job);
+        _proxy = new OrchestratorProxy(() => _connection, Job);
     }
 
     public async Task DisposeAsync()
