@@ -14,6 +14,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Moq;
+using Serilog;
+using Serilog.Events;
 
 namespace CodingAgent.Pipeline.UnitTests.Services;
 
@@ -27,10 +29,13 @@ namespace CodingAgent.Pipeline.UnitTests.Services;
 ///    <c>agent-api-key</c> data key, owned by the Job.
 /// 3. Without a master key the dispatch fails and no Job is created — there is no fallback that
 ///    would mount the master key into the pod.
-/// 4. When the key Secret cannot be created, the Job is deleted and the WorkItem fails.
+/// 4. When the key Secret of a Job this dispatch created cannot be created, the Job is deleted and the
+///    WorkItem fails.
 /// 5. A key Secret left over from an earlier Job with the same name is replaced.
-/// 6. A Job that already exists (409) counts as created; any other answer fails the WorkItem and
-///    releases its volume.
+/// 6. A Job that already exists (409) is taken over only when its work item label names this item: the
+///    volume it mounts is recorded, and it is never deleted when its key Secret cannot be created.
+///    A Job of no or another item fails the WorkItem, one that cannot be read leaves it Pending.
+///    Any other answer than 409 fails the WorkItem and releases its volume.
 /// </summary>
 public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
 {
@@ -108,23 +113,250 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
     // ── Job creation answers ────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// A repeated dispatch gets 409 Conflict for the Job. The Job exists, so the dispatch goes on and
-    /// keeps the claimed volume, which the Job of the first attempt may still mount.
+    /// A retry gets 409 Conflict when the first attempt created the Job and stopped before the save. The Job is
+    /// this item's, so the dispatch goes on and records the volume the Job mounts, not the one the retry selected,
+    /// which is free again.
     /// </summary>
     [Fact]
-    public async Task WhenTheJobAlreadyExists_TheWorkItemIsDispatchedAndKeepsItsVolume()
+    public async Task WhenTheJobAlreadyExists_TheWorkItemIsDispatchedWithTheVolumeTheJobMounts()
     {
         var (k8sMock, availablePvcs, stored) = await DispatchWithJobResponseAsync(HttpStatusCode.Conflict);
 
         var expectedJobName = DispatchLifecycleService.GenerateJobName(stored.Id);
         stored.Status.Should().Be(WorkItemStatus.Dispatched);
-        stored.ClaimedPvcName.Should().Be("pvc-0");
-        availablePvcs.Should().BeEmpty("the claimed volume must not go back to the pool");
+        stored.ClaimedPvcName.Should().Be("pvc-1", "the Job mounts pvc-1, whatever the retry selected");
+        availablePvcs.Should().Equal(["pvc-1", "pvc-0"], "the selected volume pvc-0 must be available again");
         k8sMock.Verify(
             k => k.CreateSecretAsync(
-                It.Is<V1Secret>(s => s.Metadata.Name == $"caa-key-{expectedJobName}"), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+                It.Is<V1Secret>(s => s.Metadata.Name == $"caa-key-{expectedJobName}"
+                    && s.Metadata.OwnerReferences.Single().Uid == "test-uid"),
+                It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Once);
-        k8sMock.Verify(k => k.DeleteJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        k8sMock.Verify(k => k.ReadJobAsync(expectedJobName, "test-ns", It.IsAny<CancellationToken>()), Times.Once,
+            "one read gives the label, the volume and the UID");
+        VerifyNoJobDeleted(k8sMock);
+    }
+
+    /// <summary>The Job of the first attempt may mount the very volume the retry selects: it stays claimed.</summary>
+    [Fact]
+    public async Task WhenTheExistingJobMountsTheSelectedVolume_ItStaysClaimed()
+    {
+        var (_, availablePvcs, stored) = await DispatchWithJobResponseAsync(HttpStatusCode.Conflict, mountedPvc: "pvc-0");
+
+        stored.Status.Should().Be(WorkItemStatus.Dispatched);
+        stored.ClaimedPvcName.Should().Be("pvc-0");
+        availablePvcs.Should().Equal(["pvc-1"], "the claimed volume must not go back to the pool");
+    }
+
+    [Fact]
+    public async Task WhenTheExistingJobMountsNoVolume_NoneIsRecordedAndTheSelectedOneIsReleased()
+    {
+        var (_, availablePvcs, stored) = await DispatchWithJobResponseAsync(HttpStatusCode.Conflict, mountedPvc: null);
+
+        stored.Status.Should().Be(WorkItemStatus.Dispatched);
+        stored.ClaimedPvcName.Should().BeNull();
+        availablePvcs.Should().Equal(["pvc-1", "pvc-0"]);
+    }
+
+    /// <summary>
+    /// The route can change between two attempts, so a retry without a volume can find a Job that mounts one.
+    /// The claim comes from the Job, not from the retry.
+    /// </summary>
+    [Fact]
+    public async Task WhenARetryWithoutAVolumeFindsAJobThatMountsOne_ThatVolumeIsRecorded()
+    {
+        var (_, availablePvcs, stored) = await DispatchWithJobResponseAsync(HttpStatusCode.Conflict, isKiro: false);
+
+        stored.Status.Should().Be(WorkItemStatus.Dispatched);
+        stored.ClaimedPvcName.Should().Be("pvc-1");
+        availablePvcs.Should().Equal(["pvc-0", "pvc-1"], "the retry took no volume, so it gives none back");
+    }
+
+    /// <summary>
+    /// The Job of an earlier attempt must survive a failing key Secret step. The WorkItem stays Pending, so that
+    /// the next attempt can finish the Job.
+    /// </summary>
+    [Theory]
+    [InlineData("pvc-1", false)]
+    [InlineData("pvc-1", true)]
+    [InlineData("pvc-0", false)]
+    public async Task WhenTheKeySecretForAnExistingJobCannotBeCreated_TheJobIsKeptAndTheItemStaysPending(
+        string mountedPvc, bool clientTimeout)
+    {
+        Exception failure = clientTimeout
+            ? new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout")
+            : HttpFailure(HttpStatusCode.Forbidden);
+        var (entity, k8sMock) = await ArrangeJobResponseAsync(HttpStatusCode.Conflict, mountedPvc);
+        k8sMock.Setup(k => k.CreateSecretAsync(It.IsAny<V1Secret>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(failure);
+        var sink = new CaptureSink();
+        using var logger = CaptureLogger(sink);
+        using var service = CreateServiceWithApiKey(k8sMock.Object, "super-secret-master", logger);
+        var availablePvcs = TwoVolumes();
+
+        await RunDispatchAsync(entity, service, availablePvcs);
+
+        VerifyNoJobDeleted(k8sMock);
+        var stored = await ReloadAsync(entity.Id);
+        stored.Status.Should().Be(WorkItemStatus.Pending);
+        stored.ClaimedPvcName.Should().BeNull();
+        stored.FailureReason.Should().BeNull();
+        availablePvcs.Should().Equal(["pvc-1", "pvc-0"], "nothing was dispatched, so no volume stays taken");
+        var log = sink.Events.Where(e => e.Level >= LogEventLevel.Warning).Should().ContainSingle().Which;
+        log.MessageTemplate.Text.Should().Contain("keeping the Job");
+        log.Exception.Should().BeSameAs(failure);
+    }
+
+    [Fact]
+    public async Task WhenCancelledWhileCreatingTheKeySecretForAnExistingJob_TheJobIsKeptAndTheCancellationPropagates()
+    {
+        var (entity, k8sMock) = await ArrangeJobResponseAsync(HttpStatusCode.Conflict);
+        using var cts = new CancellationTokenSource();
+        k8sMock.Setup(k => k.CreateSecretAsync(It.IsAny<V1Secret>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromCanceled(cts.Token);
+            });
+        using var service = CreateServiceWithApiKey(k8sMock.Object, "super-secret-master");
+
+        var act = () => RunDispatchAsync(entity, service, TwoVolumes(), ct: cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        VerifyNoJobDeleted(k8sMock);
+        (await ReloadAsync(entity.Id)).Status.Should().Be(WorkItemStatus.Pending);
+    }
+
+    /// <summary>
+    /// A Job name taken by another work item's Job, or by a Job without the label, is not this item's: the item
+    /// fails and the Job is left alone.
+    /// </summary>
+    [Theory]
+    [InlineData("other item")]
+    [InlineData("other labels only")]
+    [InlineData("no labels")]
+    [InlineData("no metadata")]
+    public async Task WhenTheExistingJobDoesNotBelongToTheItem_TheItemFailsAndTheJobIsLeftAlone(string owner)
+    {
+        var (entity, k8sMock) = await ArrangeJobResponseAsync(HttpStatusCode.Conflict);
+        var existing = ExistingJob(entity.Id, "pvc-1");
+        existing.Metadata.Labels = owner switch
+        {
+            "other item" => new Dictionary<string, string> { [AgentJobSnapshot.WorkItemIdLabel] = Guid.NewGuid().ToString() },
+            "other labels only" => new Dictionary<string, string> { [AgentJobSnapshot.AgentSelectorLabel] = "kiro.dotnet" },
+            _ => null
+        };
+        if (owner == "no metadata")
+            existing.Metadata = null;
+        SetupExistingJob(k8sMock, existing);
+        using var service = CreateServiceWithApiKey(k8sMock.Object, "super-secret-master");
+        var availablePvcs = TwoVolumes();
+
+        await RunDispatchAsync(entity, service, availablePvcs);
+
+        var stored = await ReloadAsync(entity.Id);
+        stored.Status.Should().Be(WorkItemStatus.Failed);
+        stored.FailureReason.Should().Be(FailureReason.InfrastructureFailure);
+        stored.ErrorMessage.Should().Be(
+            $"K8s Job {DispatchLifecycleService.GenerateJobName(entity.Id)} already exists and does not belong to this work item");
+        stored.ClaimedPvcName.Should().BeNull();
+        availablePvcs.Should().Equal(["pvc-1", "pvc-0"], "the selected volume must go back to the pool");
+        VerifyNoSecretCreated(k8sMock);
+        VerifyNoJobDeleted(k8sMock);
+    }
+
+    /// <summary>
+    /// Without reading the Job nobody can say whose it is: the WorkItem stays Pending and the Job is left alone.
+    /// A Kubernetes client timeout is a <see cref="TaskCanceledException"/> although the dispatch was not cancelled.
+    /// </summary>
+    [Theory]
+    [InlineData("not found")]
+    [InlineData("server error")]
+    [InlineData("client timeout")]
+    [InlineData("no job")]
+    public async Task WhenTheExistingJobCannotBeRead_TheItemStaysPendingAndTheJobIsLeftAlone(string answer)
+    {
+        Exception? failure = answer switch
+        {
+            "not found" => HttpFailure(HttpStatusCode.NotFound),
+            "server error" => HttpFailure(HttpStatusCode.InternalServerError),
+            "client timeout" => new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout"),
+            _ => null
+        };
+        var (entity, k8sMock) = await ArrangeJobResponseAsync(HttpStatusCode.Conflict);
+        var read = k8sMock.Setup(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()));
+        if (failure is null)
+            read.ReturnsAsync((V1Job)null!);
+        else
+            read.ThrowsAsync(failure);
+        var sink = new CaptureSink();
+        using var logger = CaptureLogger(sink);
+        using var service = CreateServiceWithApiKey(k8sMock.Object, "super-secret-master", logger);
+        var availablePvcs = TwoVolumes();
+
+        await RunDispatchAsync(entity, service, availablePvcs);
+
+        var stored = await ReloadAsync(entity.Id);
+        stored.Status.Should().Be(WorkItemStatus.Pending);
+        stored.ClaimedPvcName.Should().BeNull();
+        availablePvcs.Should().Equal(["pvc-1", "pvc-0"], "the selected volume must go back to the pool");
+        k8sMock.Verify(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        VerifyNoSecretCreated(k8sMock);
+        VerifyNoJobDeleted(k8sMock);
+        var log = sink.Events.Where(e => e.Level >= LogEventLevel.Warning).Should().ContainSingle().Which;
+        log.MessageTemplate.Text.Should().Contain("cannot be read");
+        log.Exception.Should().BeSameAs(failure);
+    }
+
+    [Fact]
+    public async Task WhenCancelledWhileReadingTheExistingJob_TheCancellationPropagates()
+    {
+        var (entity, k8sMock) = await ArrangeJobResponseAsync(HttpStatusCode.Conflict);
+        using var cts = new CancellationTokenSource();
+        k8sMock.Setup(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                cts.Cancel();
+                return Task.FromCanceled<V1Job>(cts.Token);
+            });
+        using var service = CreateServiceWithApiKey(k8sMock.Object, "super-secret-master");
+
+        var act = () => RunDispatchAsync(entity, service, TwoVolumes(), ct: cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        VerifyNoSecretCreated(k8sMock);
+        VerifyNoJobDeleted(k8sMock);
+        (await ReloadAsync(entity.Id)).Status.Should().Be(WorkItemStatus.Pending);
+    }
+
+    /// <summary>
+    /// An item that left Pending meanwhile still has its Job deleted, and each selected volume is given back
+    /// exactly once, whether the Job mounts it or another one.
+    /// </summary>
+    [Theory]
+    [InlineData("pvc-0")]
+    [InlineData("pvc-1")]
+    public async Task WhenTheItemLeftPendingAndTheJobExisted_TheSelectedVolumeIsReleasedOnce(string mountedPvc)
+    {
+        var (entity, k8sMock) = await ArrangeJobResponseAsync(HttpStatusCode.Conflict, mountedPvc);
+        k8sMock.Setup(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(async () =>
+            {
+                await using var other = await _dbFactory.CreateDbContextAsync();
+                (await other.WorkItems.SingleAsync(w => w.Id == entity.Id)).Status = WorkItemStatus.Cancelled;
+                await other.SaveChangesAsync();
+                return ExistingJob(entity.Id, mountedPvc);
+            });
+        using var service = CreateServiceWithApiKey(k8sMock.Object, "super-secret-master");
+        var availablePvcs = TwoVolumes();
+
+        await RunDispatchAsync(entity, service, availablePvcs);
+
+        availablePvcs.Should().Equal(["pvc-1", "pvc-0"]);
+        k8sMock.Verify(
+            k => k.DeleteJobAsync(DispatchLifecycleService.GenerateJobName(entity.Id), "test-ns", It.IsAny<CancellationToken>()),
+            Times.Once);
+        (await ReloadAsync(entity.Id)).Status.Should().Be(WorkItemStatus.Cancelled);
     }
 
     /// <summary>
@@ -139,7 +371,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
         stored.FailureReason.Should().Be(FailureReason.InfrastructureFailure);
         stored.ErrorMessage.Should().StartWith("K8s Job creation failed: ");
         stored.ClaimedPvcName.Should().BeNull();
-        availablePvcs.Should().Equal(new[] { "pvc-0" }, "the claimed volume must go back to the pool");
+        availablePvcs.Should().Equal(["pvc-1", "pvc-0"], "the claimed volume must go back to the pool");
         k8sMock.Verify(
             k => k.CreateSecretAsync(It.IsAny<V1Secret>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);
@@ -355,7 +587,8 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
 
     // ── Helpers ─────────────────────────────────────────────────────────────────────────────────
 
-    private DispatchLifecycleService CreateServiceWithApiKey(IKubernetesJobClient k8sClient, string agentApiKeyValue)
+    private DispatchLifecycleService CreateServiceWithApiKey(
+        IKubernetesJobClient k8sClient, string agentApiKeyValue, Serilog.ILogger? logger = null)
     {
         var transitionSvc = new WorkItemTransitionService(
             _dbFactory,
@@ -369,7 +602,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
             AgentServiceAccountName = "sa",
             KiroPvcPool = ["pvc-0"]
         };
-        return new DispatchLifecycleService(k8sClient, transitionSvc, opts);
+        return new DispatchLifecycleService(k8sClient, transitionSvc, opts, logger);
     }
 
     private async Task<WorkItemEntity> ReloadAsync(Guid id)
@@ -398,28 +631,86 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
         return entity;
     }
 
+    private static Serilog.Core.Logger CaptureLogger(CaptureSink sink)
+        => new LoggerConfiguration().MinimumLevel.Verbose().WriteTo.Sink(sink).CreateLogger();
+
+    private static HttpOperationException HttpFailure(HttpStatusCode status) => new("request failed")
+    {
+        Response = new HttpResponseMessageWrapper(new HttpResponseMessage(status), "")
+    };
+
+    private static List<string> TwoVolumes() => ["pvc-0", "pvc-1"];
+
     /// <summary>
-    /// Dispatches a new item while creating its Job answers <paramref name="jobResponse"/>. Every later
-    /// Kubernetes call succeeds, so only the answer for the Job decides the outcome.
+    /// A Job of <paramref name="workItemId"/> as the cluster returns it. A volume that is no PVC comes first, so
+    /// the claim is not simply what the first volume says.
     /// </summary>
-    private async Task<(Mock<IKubernetesJobClient> K8s, List<string> AvailablePvcs, WorkItemEntity Stored)>
-        DispatchWithJobResponseAsync(HttpStatusCode jobResponse)
+    private static V1Job ExistingJob(Guid workItemId, string? mountedPvc)
+    {
+        var volumes = new List<V1Volume> { new() { Name = "config", Secret = new V1SecretVolumeSource() } };
+        if (mountedPvc is not null)
+        {
+            volumes.Add(new V1Volume
+            {
+                Name = "kiro-cli-data",
+                PersistentVolumeClaim = new V1PersistentVolumeClaimVolumeSource { ClaimName = mountedPvc }
+            });
+        }
+
+        return new V1Job
+        {
+            Metadata = new V1ObjectMeta
+            {
+                Name = DispatchLifecycleService.GenerateJobName(workItemId),
+                Uid = "test-uid",
+                Labels = new Dictionary<string, string> { [AgentJobSnapshot.WorkItemIdLabel] = workItemId.ToString() }
+            },
+            Spec = new V1JobSpec { Template = new V1PodTemplateSpec { Spec = new V1PodSpec { Volumes = volumes } } }
+        };
+    }
+
+    private static void SetupExistingJob(Mock<IKubernetesJobClient> k8sMock, V1Job existing)
+        => k8sMock.Setup(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(existing);
+
+    private static void VerifyNoJobDeleted(Mock<IKubernetesJobClient> k8sMock)
+        => k8sMock.Verify(
+            k => k.DeleteJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+
+    private static void VerifyNoSecretCreated(Mock<IKubernetesJobClient> k8sMock)
+        => k8sMock.Verify(
+            k => k.CreateSecretAsync(It.IsAny<V1Secret>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+
+    /// <summary>
+    /// A new Pending item whose Job creation answers <paramref name="jobResponse"/>. A Job of this item exists under
+    /// its name and mounts <paramref name="mountedPvc"/>. Every later Kubernetes call succeeds.
+    /// </summary>
+    private async Task<(WorkItemEntity Entity, Mock<IKubernetesJobClient> K8s)> ArrangeJobResponseAsync(
+        HttpStatusCode jobResponse, string? mountedPvc = "pvc-1")
     {
         var entity = await SeedPendingWorkItemAsync();
         var k8sMock = new Mock<IKubernetesJobClient>(MockBehavior.Strict);
         k8sMock.Setup(k => k.CreateJobAsync(It.IsAny<V1Job>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new HttpOperationException("create failed")
-            {
-                Response = new HttpResponseMessageWrapper(new HttpResponseMessage(jobResponse), "")
-            });
-        k8sMock.Setup(k => k.ReadJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new V1Job { Metadata = new V1ObjectMeta { Name = "caa-test", Uid = "test-uid" } });
+            .ThrowsAsync(HttpFailure(jobResponse));
+        SetupExistingJob(k8sMock, ExistingJob(entity.Id, mountedPvc));
         k8sMock.Setup(k => k.CreateSecretAsync(It.IsAny<V1Secret>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-        using var service = CreateServiceWithApiKey(k8sMock.Object, "super-secret-master");
-        var availablePvcs = new List<string> { "pvc-0" };
+        k8sMock.Setup(k => k.DeleteJobAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        return (entity, k8sMock);
+    }
 
-        await RunDispatchAsync(entity, service, availablePvcs);
+    /// <summary>
+    /// Dispatches such an item with two free volumes, of which a Kiro dispatch selects "pvc-0".
+    /// </summary>
+    private async Task<(Mock<IKubernetesJobClient> K8s, List<string> AvailablePvcs, WorkItemEntity Stored)>
+        DispatchWithJobResponseAsync(HttpStatusCode jobResponse, string? mountedPvc = "pvc-1", bool isKiro = true)
+    {
+        var (entity, k8sMock) = await ArrangeJobResponseAsync(jobResponse, mountedPvc);
+        using var service = CreateServiceWithApiKey(k8sMock.Object, "super-secret-master");
+        var availablePvcs = TwoVolumes();
+
+        await RunDispatchAsync(entity, service, availablePvcs, isKiro);
 
         return (k8sMock, availablePvcs, await ReloadAsync(entity.Id));
     }
@@ -427,7 +718,9 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
     private async Task RunDispatchAsync(
         WorkItemEntity entity,
         DispatchLifecycleService service,
-        List<string>? availablePvcs = null)
+        List<string>? availablePvcs = null,
+        bool isKiro = true,
+        CancellationToken ct = default)
     {
         await using var db = await _dbFactory.CreateDbContextAsync();
 
@@ -444,7 +737,7 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
         {
             Labels = "kiro,dotnet",
             Image = "test-image:latest",
-            ProviderType = "kiro",
+            ProviderType = isKiro ? "kiro" : "opencode",
             MaxConcurrent = 5
         };
 
@@ -452,14 +745,14 @@ public sealed class DispatchLifecycleServicePerJobKeyTests : IDisposable
             db,
             projection,
             template,
-            IsKiro: true,
+            IsKiro: isKiro,
             AvailablePvcs: availablePvcs ?? ["pvc-0"],
             LogPrefix: "test ");
 
         await service.ExecuteDispatchLifecycleAsync(
             ctx,
             onDispatchSuccess: null,
-            CancellationToken.None);
+            ct);
     }
 
     private sealed class TestDbContextFactory : IDbContextFactory<PipelineDbContext>
