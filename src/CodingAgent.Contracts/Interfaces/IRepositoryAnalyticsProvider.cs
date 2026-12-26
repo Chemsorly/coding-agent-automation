@@ -10,8 +10,8 @@ public interface IRepositoryAnalyticsProvider : IAsyncDisposable
     /// <summary>
     /// Returns the count of commits on the default branch since the given timestamp.
     /// Used by analysis staleness detection to determine if the codebase has evolved
-    /// significantly since the last analysis. Paginates all results since the given
-    /// timestamp. Callers bound usage via AnalysisCommitThreshold configuration (max 1000).
+    /// significantly since the last analysis. Counts at most 1000 commits, the largest
+    /// AnalysisCommitThreshold: a higher count would not change the answer.
     /// Default returns 0 (effectively disabling commit-count staleness detection).
     /// </summary>
     Task<int> GetCommitCountSinceAsync(DateTimeOffset since, CancellationToken ct)
