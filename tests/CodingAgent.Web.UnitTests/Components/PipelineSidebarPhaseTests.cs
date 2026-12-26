@@ -1,7 +1,10 @@
 using CodingAgent.Web.Models;
 using Bunit;
 using CodingAgent.Web.Components.Pages;
+using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using CodingAgent.Pipeline.Services;
+using Moq;
 
 namespace CodingAgent.Web.UnitTests.Components;
 
@@ -14,7 +17,8 @@ public class PipelineSidebarPhaseTests : BunitContext
     private static RunSidebarModel CreateRun(
         PipelineStep currentStep,
         PipelineStep highWaterMark,
-        string? brainProviderConfigId = null) => new()
+        string? brainProviderConfigId = null,
+        PipelineRunType runType = PipelineRunType.Implementation) => new()
         {
             RunId = Guid.NewGuid().ToString(),
             IssueIdentifier = "99",
@@ -22,7 +26,8 @@ public class PipelineSidebarPhaseTests : BunitContext
             StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-3),
             CurrentStep = currentStep,
             HighWaterMark = highWaterMark,
-            BrainProviderConfigId = brainProviderConfigId
+            BrainProviderConfigId = brainProviderConfigId,
+            RunType = runType
         };
 
     // ─── Phase state aggregation ─────────────────────────────────────────
@@ -476,5 +481,357 @@ public class PipelineSidebarPhaseTests : BunitContext
 
         var chevrons = cut.FindAll(".phase-chevron");
         Assert.Empty(chevrons);
+    }
+
+    // ─── Step states of implementation runs and ended pull requests ──────
+
+    /// <summary>Every rendered step card with its state, in the order the sidebar renders them.</summary>
+    private List<(PipelineStep Step, string State)> RenderStepStates(RunSidebarModel run)
+    {
+        var cut = Render<PipelineSidebar>(p => p.Add(s => s.Run, run).Add(s => s.IsRunning, run.CompletedAtOffset is null));
+        return cut.FindAll("[data-testid^='pipeline-step-']")
+            .Select(card => (
+                Enum.Parse<PipelineStep>(card.GetAttribute("data-testid")!["pipeline-step-".Length..]),
+                card.GetAttribute("data-step-state")!))
+            .ToList();
+    }
+
+    /// <summary>The cards of an implementation run with a brain, without "Waiting for Baseline".</summary>
+    private static readonly PipelineStep[] ImplementationCards =
+    [
+        PipelineStep.Created,
+        PipelineStep.CloningRepository,
+        PipelineStep.RunningEnvironmentSetup,
+        PipelineStep.SyncingBrainRepoPreRun,
+        PipelineStep.CreatingBranch,
+        PipelineStep.VerifyingBaseline,
+        PipelineStep.AnalyzingCode,
+        PipelineStep.ReviewingAnalysis,
+        PipelineStep.PostingAnalysis,
+        PipelineStep.GeneratingCode,
+        PipelineStep.CheckingDroppedIdentifiers,
+        PipelineStep.ReviewingCode,
+        PipelineStep.RunningQualityGates,
+        PipelineStep.PreparingForPullRequest,
+        PipelineStep.FinalizingPullRequest,
+        PipelineStep.ReflectingOnRun,
+        PipelineStep.SyncingBrainRepoPostRun,
+    ];
+
+    /// <summary>The cards with "completed" before <paramref name="step"/>, its state, then <paramref name="rest"/>.</summary>
+    private static List<(PipelineStep Step, string State)> CardsUpTo(
+        IEnumerable<PipelineStep> cards, PipelineStep step, string state, string rest = "pending")
+    {
+        var list = cards.ToList();
+        var index = list.IndexOf(step);
+        Assert.True(index >= 0, $"{step} is not a card");
+        return list.Select((card, i) => (card, i < index ? "completed" : i == index ? state : rest)).ToList();
+    }
+
+    [Fact]
+    public void ImplementationRun_InProgress_ShowsEarlierStepsCompletedAndLaterOnesPending()
+    {
+        var run = CreateRun(PipelineStep.GeneratingCode, PipelineStep.GeneratingCode, "brain-1");
+
+        Assert.Equal(CardsUpTo(ImplementationCards, PipelineStep.GeneratingCode, "active"), RenderStepStates(run));
+    }
+
+    [Fact]
+    public void ImplementationRun_BackInGeneratingCode_ShowsTheStepsUpToTheMarkRevisited()
+    {
+        var run = CreateRun(PipelineStep.GeneratingCode, PipelineStep.RunningQualityGates, "brain-1");
+
+        var expected = CardsUpTo(ImplementationCards, PipelineStep.GeneratingCode, "active")
+            .Select(c => c.Step is PipelineStep.CheckingDroppedIdentifiers or PipelineStep.ReviewingCode
+                    or PipelineStep.RunningQualityGates
+                ? (c.Step, "revisited")
+                : c)
+            .ToList();
+        Assert.Equal(expected, RenderStepStates(run));
+    }
+
+    /// <summary>A finished run whose pull request was merged or closed has that state as step and mark.</summary>
+    [Theory]
+    [InlineData(PipelineStep.PrMerged, null)]
+    [InlineData(PipelineStep.PrMerged, 3)]
+    [InlineData(PipelineStep.PrClosed, null)]
+    [InlineData(PipelineStep.PrClosed, 3)]
+    public void EndedPullRequest_SeededFromTheSummary_ShowsAllStepsCompleted(PipelineStep ended, int? filesChanged)
+    {
+        var run = CreateRun(ended, ended, "brain-1");
+        run.CompletedAtOffset = DateTimeOffset.UtcNow;
+        run.FilesChangedCount = filesChanged;
+
+        Assert.Equal(ImplementationCards.Select(step => (step, "completed")).ToList(), RenderStepStates(run));
+    }
+
+    [Theory]
+    [InlineData(PipelineStep.PrMerged)]
+    [InlineData(PipelineStep.PrClosed)]
+    public void EndedPullRequest_WithAPullRequestUrl_ShowsItAndTheLaterStepsPending(PipelineStep ended)
+    {
+        var run = CreateRun(ended, ended, "brain-1");
+        run.CompletedAtOffset = DateTimeOffset.UtcNow;
+        run.PullRequestUrl = "https://github.com/org/repo/pull/1";
+
+        Assert.Equal(
+            CardsUpTo(ImplementationCards, PipelineStep.FinalizingPullRequest, "pending"),
+            RenderStepStates(run));
+    }
+
+    [Theory]
+    [InlineData(PipelineStep.PrMerged)]
+    [InlineData(PipelineStep.PrClosed)]
+    public void EndedPullRequest_WhileTheRunWasWatched_ShowsTheMarkAndTheLaterStepsPending(PipelineStep ended)
+    {
+        var run = CreateRun(ended, PipelineStep.RunningQualityGates, "brain-1");
+        run.CompletedAtOffset = DateTimeOffset.UtcNow;
+
+        Assert.Equal(
+            CardsUpTo(ImplementationCards, PipelineStep.RunningQualityGates, "pending"),
+            RenderStepStates(run));
+    }
+
+    /// <summary>
+    /// An ended state as the mark comes after every step, so the pending "Reviewing Analysis" card counts as
+    /// skipped and is hidden.
+    /// </summary>
+    [Theory]
+    [InlineData(PipelineStep.ConflictRestart, "restart")]
+    [InlineData(PipelineStep.Failed, "failed")]
+    [InlineData(PipelineStep.Cancelled, "cancelled")]
+    public void EndedStateAsMark_HidesThePendingReviewingAnalysisStep(PipelineStep ended, string branchState)
+    {
+        var run = CreateRun(ended, ended, "brain-1");
+        run.CompletedAtOffset = DateTimeOffset.UtcNow;
+        run.BranchName = "feature/x";
+
+        Assert.Equal(
+            CardsUpTo(ImplementationCards.Where(s => s != PipelineStep.ReviewingAnalysis), PipelineStep.CreatingBranch, branchState),
+            RenderStepStates(run));
+    }
+
+    // ─── Step states of the other run types, walked in their real order ──
+
+    /// <summary>
+    /// Moves a run of <paramref name="runType"/> through <paramref name="walk"/>: at each step the high-water mark
+    /// advances, and the sidebar shows the steps the run had before as completed, the current one as active and
+    /// the later ones as pending.
+    /// </summary>
+    /// <param name="runType">The run type under test.</param>
+    /// <param name="cards">The cards the sidebar renders, in its order.</param>
+    /// <param name="runOrder">Every card and walked step, in the order a run has them.</param>
+    /// <param name="walk">The steps the agent reports, in the order of <c>AgentStepPipelineBuilder</c>.</param>
+    private void AssertWalk(
+        PipelineRunType runType, PipelineStep[] cards, PipelineStep[] runOrder, PipelineStep[] walk)
+    {
+        using var lifecycle = new PipelineRunLifecycleService(
+            Mock.Of<IPipelineRunHistoryService>(), runService: null, Mock.Of<Serilog.ILogger>());
+        var serverRun = new PipelineRun
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "99",
+            IssueTitle = "Walk",
+            IssueProviderConfigId = "ip-1",
+            RepoProviderConfigId = "rp-1",
+            RunType = runType,
+        };
+
+        foreach (var step in walk)
+        {
+            lifecycle.TransitionTo(serverRun, step);
+            Assert.Equal(step, serverRun.HighWaterMark);
+
+            var position = Array.IndexOf(runOrder, step);
+            var expected = cards
+                .Select(card =>
+                {
+                    var index = Array.IndexOf(runOrder, card);
+                    return (card, index < position ? "completed" : index == position ? "active" : "pending");
+                })
+                .ToList();
+            var run = CreateRun(step, serverRun.HighWaterMark, "brain-1", runType);
+            Assert.Equal(expected, RenderStepStates(run));
+        }
+
+        lifecycle.TransitionTo(serverRun, PipelineStep.Completed);
+        Assert.Equal(PipelineStep.Completed, serverRun.HighWaterMark);
+    }
+
+    /// <summary>
+    /// A review run creates the branch before the brain sync. It never runs the environment setup, whose card
+    /// counts as done once the run is past it.
+    /// </summary>
+    [Fact]
+    public void ReviewRun_Walk_AdvancesTheMarkAndTheStepStates() => AssertWalk(
+        PipelineRunType.Review,
+        cards:
+        [
+            PipelineStep.Created, PipelineStep.CloningRepository, PipelineStep.RunningEnvironmentSetup,
+            PipelineStep.SyncingBrainRepoPreRun, PipelineStep.CreatingBranch, PipelineStep.ExtractingLinkedIssues,
+            PipelineStep.ReviewingCode, PipelineStep.PostingFindings,
+        ],
+        runOrder:
+        [
+            PipelineStep.Created, PipelineStep.CloningRepository, PipelineStep.RunningEnvironmentSetup,
+            PipelineStep.CreatingBranch, PipelineStep.SyncingBrainRepoPreRun, PipelineStep.ExtractingLinkedIssues,
+            PipelineStep.ReviewingCode, PipelineStep.PostingFindings,
+        ],
+        walk:
+        [
+            PipelineStep.CloningRepository, PipelineStep.CreatingBranch, PipelineStep.SyncingBrainRepoPreRun,
+            PipelineStep.ExtractingLinkedIssues, PipelineStep.ReviewingCode, PipelineStep.PostingFindings,
+        ]);
+
+    [Fact]
+    public void TriageRun_Walk_AdvancesTheMarkAndTheStepStates()
+    {
+        PipelineStep[] steps =
+        [
+            PipelineStep.Created, PipelineStep.CloningRepository, PipelineStep.RunningEnvironmentSetup,
+            PipelineStep.SyncingBrainRepoPreRun, PipelineStep.DownloadingOpenIssues, PipelineStep.Investigating,
+            PipelineStep.ReviewingRca, PipelineStep.ReportingRca,
+        ];
+
+        AssertWalk(PipelineRunType.Triage, cards: steps, runOrder: steps, walk: steps[1..]);
+    }
+
+    [Fact]
+    public void DecompositionAnalysisRun_Walk_AdvancesTheMarkAndTheStepStates()
+    {
+        PipelineStep[] steps =
+        [
+            PipelineStep.Created, PipelineStep.CloningRepository, PipelineStep.RunningEnvironmentSetup,
+            PipelineStep.SyncingBrainRepoPreRun, PipelineStep.DownloadingOpenIssues, PipelineStep.ExploringCodebase,
+            PipelineStep.GeneratingPlan, PipelineStep.ReviewingPlan, PipelineStep.PostingPlan,
+        ];
+
+        AssertWalk(PipelineRunType.DecompositionAnalysis, cards: steps, runOrder: steps, walk: steps[1..]);
+    }
+
+    /// <summary>Phase 2 also downloads the open issues: its card is in Preparation, as for triage.</summary>
+    [Fact]
+    public void DecompositionRun_Walk_AdvancesTheMarkAndTheStepStates()
+    {
+        PipelineStep[] steps =
+        [
+            PipelineStep.Created, PipelineStep.CloningRepository, PipelineStep.RunningEnvironmentSetup,
+            PipelineStep.SyncingBrainRepoPreRun, PipelineStep.DownloadingOpenIssues, PipelineStep.GeneratingSubIssues,
+            PipelineStep.CreatingIssues, PipelineStep.PostingSummary,
+        ];
+
+        AssertWalk(PipelineRunType.Decomposition, cards: steps, runOrder: steps, walk: steps[1..]);
+    }
+
+    [Theory]
+    [InlineData(PipelineStep.Failed, "failed")]
+    [InlineData(PipelineStep.Cancelled, "cancelled")]
+    public void DecompositionRun_EndedWhileDownloadingIssues_MarksThatStepInPreparation(
+        PipelineStep ended, string state)
+    {
+        var run = CreateRun(ended, PipelineStep.DownloadingOpenIssues, "brain-1", PipelineRunType.Decomposition);
+        run.CompletedAtOffset = DateTimeOffset.UtcNow;
+        PipelineStep[] cards =
+        [
+            PipelineStep.Created, PipelineStep.CloningRepository, PipelineStep.RunningEnvironmentSetup,
+            PipelineStep.SyncingBrainRepoPreRun, PipelineStep.DownloadingOpenIssues, PipelineStep.GeneratingSubIssues,
+            PipelineStep.CreatingIssues, PipelineStep.PostingSummary,
+        ];
+
+        Assert.Equal(CardsUpTo(cards, PipelineStep.DownloadingOpenIssues, state), RenderStepStates(run));
+
+        var cut = Render<PipelineSidebar>(p => p.Add(s => s.Run, run));
+        Assert.NotNull(cut.Find("[data-testid='phase-preparation'] [data-testid='pipeline-step-DownloadingOpenIssues']"));
+        Assert.Empty(cut.FindAll("[data-testid='phase-decomposition-analysis']"));
+    }
+
+    [Fact]
+    public void ReviewingAnalysis_DuringEnvironmentSetup_IsStillShownAsPending()
+    {
+        var run = CreateRun(PipelineStep.RunningEnvironmentSetup, PipelineStep.RunningEnvironmentSetup, "brain-1");
+
+        Assert.Equal(
+            CardsUpTo(ImplementationCards, PipelineStep.RunningEnvironmentSetup, "active"),
+            RenderStepStates(run));
+    }
+
+    // ─── The last reached step ───────────────────────────────────────────
+
+    private static QualityGateReport MakeQualityReport(bool testsPassed) => new()
+    {
+        Compilation = new GateResult { GateName = "Compilation", Passed = true },
+        Tests = new GateResult { GateName = "Tests", Passed = testsPassed }
+    };
+
+    [Theory]
+    [InlineData(PipelineStep.Created, null, PipelineStep.Created)]
+    [InlineData(PipelineStep.CloningRepository, null, PipelineStep.CloningRepository)]
+    [InlineData(PipelineStep.SyncingBrainRepoPreRun, null, PipelineStep.SyncingBrainRepoPreRun)]
+    [InlineData(PipelineStep.CreatingBranch, "feature/test", PipelineStep.CreatingBranch)]
+    [InlineData(PipelineStep.AnalyzingCode, "feature/test", PipelineStep.AnalyzingCode)]
+    [InlineData(PipelineStep.PostingAnalysis, "feature/test", PipelineStep.PostingAnalysis)]
+    public void GetLastReachedStep_WithoutProducedData_ReturnsTheMark(
+        PipelineStep mark, string? branchName, PipelineStep expected)
+    {
+        var run = CreateRun(PipelineStep.Failed, mark);
+        run.BranchName = branchName;
+
+        Assert.Equal(expected, run.GetLastReachedStep());
+    }
+
+    [Fact]
+    public void GetLastReachedStep_WithChangedFiles_ReturnsGeneratingCode()
+    {
+        var run = CreateRun(PipelineStep.Failed, PipelineStep.GeneratingCode);
+        run.FilesChangedCount = 3;
+
+        Assert.Equal(PipelineStep.GeneratingCode, run.GetLastReachedStep());
+    }
+
+    [Theory]
+    [InlineData(PipelineStep.RunningQualityGates, PipelineStep.RunningQualityGates)]
+    [InlineData(PipelineStep.PreparingForPullRequest, PipelineStep.PreparingForPullRequest)]
+    // The environment setup has the highest enum value of the three, but it comes long before the pull request.
+    [InlineData(PipelineStep.RunningEnvironmentSetup, PipelineStep.RunningQualityGates)]
+    public void GetLastReachedStep_WithAQualityReport_FollowsTheOrderOfTheMark(PipelineStep mark, PipelineStep expected)
+    {
+        var run = CreateRun(PipelineStep.Failed, mark);
+        run.FilesChangedCount = 3;
+        run.LatestQualityReport = MakeQualityReport(testsPassed: false);
+
+        Assert.Equal(expected, run.GetLastReachedStep());
+    }
+
+    [Fact]
+    public void GetLastReachedStep_WithAPullRequestUrl_ReturnsFinalizingPullRequest()
+    {
+        var run = CreateRun(PipelineStep.Failed, PipelineStep.FinalizingPullRequest);
+        run.PullRequestUrl = "https://github.com/org/repo/pull/1";
+
+        Assert.Equal(PipelineStep.FinalizingPullRequest, run.GetLastReachedStep());
+    }
+
+    /// <summary>Only implementation runs generate code, so chat history does not place other runs there.</summary>
+    [Theory]
+    [InlineData(PipelineRunType.Review, PipelineStep.ExtractingLinkedIssues)]
+    [InlineData(PipelineRunType.Triage, PipelineStep.Investigating)]
+    [InlineData(PipelineRunType.DecompositionAnalysis, PipelineStep.GeneratingPlan)]
+    [InlineData(PipelineRunType.Decomposition, PipelineStep.CreatingIssues)]
+    public void GetLastReachedStep_OfARunWithoutCodeGeneration_IgnoresTheChatHistory(
+        PipelineRunType runType, PipelineStep mark)
+    {
+        var run = CreateRun(PipelineStep.Failed, mark, runType: runType);
+        run.ChatHistory.Add(new ChatEntry { Role = ChatRole.System, Content = "stalled" });
+
+        Assert.Equal(mark, run.GetLastReachedStep());
+    }
+
+    [Fact]
+    public void GetLastReachedStep_OfAnImplementationRunWithChatHistory_ReturnsGeneratingCode()
+    {
+        var run = CreateRun(PipelineStep.Failed, PipelineStep.AnalyzingCode);
+        run.ChatHistory.Add(new ChatEntry { Role = ChatRole.System, Content = "stalled" });
+
+        Assert.Equal(PipelineStep.GeneratingCode, run.GetLastReachedStep());
     }
 }

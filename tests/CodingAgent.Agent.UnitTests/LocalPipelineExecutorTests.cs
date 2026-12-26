@@ -1850,8 +1850,9 @@ public class LocalPipelineExecutorTests : IDisposable
             "BranchName must be included when newStep is logically after CreatingBranch");
     }
 
-    private static PipelineRun CreateMinimalRun() => new()
+    private static PipelineRun CreateMinimalRun(PipelineRunType runType = PipelineRunType.Implementation) => new()
     {
+        RunType = runType,
         RunId = "run-meta",
         IssueIdentifier = "owner/repo#1",
         IssueTitle = "Test",
@@ -1902,6 +1903,20 @@ public class LocalPipelineExecutorTests : IDisposable
 
         run.CurrentStep.Should().Be(PipelineStep.Failed);
         run.HighWaterMark.Should().Be(PipelineStep.AnalyzingCode);
+    }
+
+    [Fact]
+    public async Task TransitionToInternalAsync_AdvancesHighWaterMark_InTheOrderOfTheRunType()
+    {
+        var run = CreateMinimalRun(PipelineRunType.Triage);
+        run.HighWaterMark = PipelineStep.SyncingBrainRepoPreRun;
+        await using var connection = CreateDisconnectedHubConnection();
+        await using var batcher = new OutputBatcher();
+        await using var reporter = new PipelineSignalRReporter(connection, batcher, "job-1", run, null, _mockLogger.Object);
+
+        await reporter.TransitionToInternalAsync(PipelineStep.DownloadingOpenIssues, CancellationToken.None);
+
+        run.HighWaterMark.Should().Be(PipelineStep.DownloadingOpenIssues);
     }
 
     [Fact]

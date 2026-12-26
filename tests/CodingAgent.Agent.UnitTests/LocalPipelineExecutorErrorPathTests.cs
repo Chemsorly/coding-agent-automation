@@ -309,7 +309,7 @@ public class LocalPipelineExecutorErrorPathTests
     [Fact]
     public void BuildStepMetadata_IncludesDecompositionResults_AfterCreatingIssues()
     {
-        var run = CreateRunAtStep(PipelineStep.CreatingIssues);
+        var run = CreateRunAtStep(PipelineStep.CreatingIssues, PipelineRunType.Decomposition);
         run.DecompositionSubIssuesCreated = 4;
         run.DecompositionSubIssuesAttempted = 5;
 
@@ -320,12 +320,38 @@ public class LocalPipelineExecutorErrorPathTests
         metadata["DecompositionSubIssuesAttempted"].Should().Be("5");
     }
 
+    // Each metadata check orders the steps by the type of the run. In the implementation order, the new step of
+    // these cases is either missing or not later than the threshold, so ignoring the run type drops the data.
+    [Theory]
+    [InlineData(PipelineRunType.Review, PipelineStep.SyncingBrainRepoPreRun, "BranchName")]
+    [InlineData(PipelineRunType.Triage, PipelineStep.Investigating, "BaselineHealthPassed")]
+    [InlineData(PipelineRunType.Triage, PipelineStep.Investigating, "AnalysisSkipped")]
+    [InlineData(PipelineRunType.Triage, PipelineStep.Investigating, "OpenIssuesDownloaded")]
+    [InlineData(PipelineRunType.Review, PipelineStep.PostingFindings, "FilesChangedCount")]
+    [InlineData(PipelineRunType.Review, PipelineStep.PostingFindings, "CodeReviewIterationsCompleted")]
+    public void BuildStepMetadata_OrdersTheStepsByTheRunType(
+        PipelineRunType runType, PipelineStep newStep, string expectedKey)
+    {
+        var run = CreateRunAtStep(newStep, runType);
+        run.BranchName = "feature/x";
+        run.BaselineHealthPassed = true;
+        run.AnalysisSkipped = true;
+        run.OpenIssuesDownloaded = 7;
+        run.FilesChangedCount = 3;
+        run.CodeReviewIterationsCompleted = 1;
+
+        var metadata = PipelineSignalRReporter.BuildStepMetadata(run, newStep);
+
+        metadata.Should().ContainKey(expectedKey);
+    }
+
     // ── Helper ──────────────────────────────────────────────────────────
 
-    private static PipelineRun CreateRunAtStep(PipelineStep step)
+    private static PipelineRun CreateRunAtStep(PipelineStep step, PipelineRunType runType = PipelineRunType.Implementation)
     {
-        var run = PipelineRun.CreateImplementation(new PipelineRunCreationParams
+        var run = PipelineRun.CreateForRunType(new PipelineRunCreationParams
         {
+            RunType = runType,
             RunId = Guid.NewGuid().ToString(),
             IssueIdentifier = "org/repo#42",
             IssueTitle = "Test Issue",

@@ -1,78 +1,142 @@
 namespace CodingAgent.Pipeline.Models;
 
 /// <summary>
-/// Maps each <see cref="PipelineStep"/> to its logical execution order within
-/// the respective pipeline type. Used for HighWaterMark comparisons instead of
-/// raw enum ordinals (which don't reflect execution sequence).
+/// The order of the steps of a run, one list per <see cref="PipelineRunType"/>. A step's position in the list of its
+/// run type is its order; the enum values say nothing about it, and run types differ (a review run creates the
+/// branch before the brain sync, an implementation run after it).
 /// </summary>
+/// <remarks>
+/// Each list follows the steps <c>AgentStepPipelineBuilder</c> adds for the run type and holds every step the
+/// sidebar shows for it, with <see cref="PipelineStep.Completed"/> last. The ended states
+/// (<see cref="PipelineStep.Failed"/>, <see cref="PipelineStep.Cancelled"/>,
+/// <see cref="PipelineStep.ConflictRestart"/>, <see cref="PipelineStep.PrMerged"/> and
+/// <see cref="PipelineStep.PrClosed"/>) are in no list.
+/// </remarks>
 public static class StepOrder
 {
+    private static readonly PipelineStep[] _cloning =
+    [
+        PipelineStep.Created,
+        PipelineStep.CloningRepository,
+    ];
+
+    private static readonly PipelineStep[] _workspaceSetup =
+    [
+        .. _cloning,
+        PipelineStep.RunningEnvironmentSetup,
+    ];
+
+    private static readonly PipelineStep[] _preparation =
+    [
+        .. _workspaceSetup,
+        PipelineStep.SyncingBrainRepoPreRun,
+    ];
+
+    private static readonly PipelineStep[] _openIssuesDownload =
+    [
+        .. _preparation,
+        PipelineStep.DownloadingOpenIssues,
+    ];
+
+    private static readonly PipelineStep[] _implementation =
+    [
+        .. _preparation,
+        PipelineStep.CreatingBranch,
+        PipelineStep.VerifyingBaseline,
+        PipelineStep.AnalyzingCode,
+        PipelineStep.ReviewingAnalysis,
+        PipelineStep.PostingAnalysis,
+        PipelineStep.AwaitingBaseline,
+        PipelineStep.GeneratingCode,
+        PipelineStep.CheckingDroppedIdentifiers,
+        PipelineStep.ReviewingCode,
+        PipelineStep.RunningQualityGates,
+        PipelineStep.PreparingForPullRequest,
+        PipelineStep.FinalizingPullRequest,
+        PipelineStep.ReflectingOnRun,
+        PipelineStep.SyncingBrainRepoPostRun,
+        PipelineStep.Completed,
+    ];
+
+    // A review run has no environment setup step, but the sidebar shows its card.
+    private static readonly PipelineStep[] _review =
+    [
+        .. _workspaceSetup,
+        PipelineStep.CreatingBranch,
+        PipelineStep.SyncingBrainRepoPreRun,
+        PipelineStep.ExtractingLinkedIssues,
+        PipelineStep.ReviewingCode,
+        PipelineStep.PostingFindings,
+        PipelineStep.Completed,
+    ];
+
+    private static readonly PipelineStep[] _decompositionAnalysis =
+    [
+        .. _openIssuesDownload,
+        PipelineStep.ExploringCodebase,
+        PipelineStep.GeneratingPlan,
+        PipelineStep.ReviewingPlan,
+        PipelineStep.PostingPlan,
+        PipelineStep.Completed,
+    ];
+
+    private static readonly PipelineStep[] _decomposition =
+    [
+        .. _openIssuesDownload,
+        PipelineStep.GeneratingSubIssues,
+        PipelineStep.CreatingIssues,
+        PipelineStep.PostingSummary,
+        PipelineStep.Completed,
+    ];
+
+    private static readonly PipelineStep[] _triage =
+    [
+        .. _openIssuesDownload,
+        PipelineStep.Investigating,
+        PipelineStep.ReviewingRca,
+        PipelineStep.ReportingRca,
+        PipelineStep.Completed,
+    ];
+
+    // One run type for both kinds, refactoring scan and brain consolidation: their steps don't overlap.
+    private static readonly PipelineStep[] _consolidation =
+    [
+        .. _cloning,
+        PipelineStep.AnalyzingHotspots,
+        PipelineStep.ReadingIssueContext,
+        PipelineStep.ExtractingConventions,
+        PipelineStep.DetectingFindings,
+        PipelineStep.AggregatingProposals,
+        PipelineStep.ReviewingProposals,
+        PipelineStep.CreatingRefactoringIssues,
+        PipelineStep.ConsolidatingKnowledge,
+        PipelineStep.ReviewingBrainChanges,
+        PipelineStep.PushingBrainChanges,
+        PipelineStep.Completed,
+    ];
+
     /// <summary>
-    /// Implementation pipeline execution order.
-    /// Decomposition steps are also included with their own ordering.
-    /// Terminal states (Failed, Cancelled) are excluded — they return -1.
+    /// The position of <paramref name="step"/> in the run order of <paramref name="runType"/>, or -1 when a run of
+    /// that type does not have it. A run type without a list of its own uses the implementation list.
     /// </summary>
-    private static readonly Dictionary<PipelineStep, int> _order = new()
+    public static int GetOrder(PipelineStep step, PipelineRunType runType)
     {
-        // Implementation pipeline
-        [PipelineStep.Created] = 0,
-        [PipelineStep.CloningRepository] = 1,
-        [PipelineStep.RunningEnvironmentSetup] = 2,
-        [PipelineStep.SyncingBrainRepoPreRun] = 3,
-        [PipelineStep.CreatingBranch] = 4,
-        [PipelineStep.VerifyingBaseline] = 5,
-        [PipelineStep.AnalyzingCode] = 6,
-        [PipelineStep.ReviewingAnalysis] = 7,
-        [PipelineStep.PostingAnalysis] = 8,
-        [PipelineStep.AwaitingBaseline] = 9,
-        [PipelineStep.GeneratingCode] = 10,
-        [PipelineStep.CheckingDroppedIdentifiers] = 11,
-        [PipelineStep.ReviewingCode] = 12,
-        [PipelineStep.RunningQualityGates] = 13,
-        [PipelineStep.PreparingForPullRequest] = 14,
-        [PipelineStep.FinalizingPullRequest] = 15,
-        // GeneratingPrDescription entry removed — step merged into FinalizingPullRequest
-        [PipelineStep.ReflectingOnRun] = 16,
-        [PipelineStep.SyncingBrainRepoPostRun] = 17,
-
-        // Decomposition pipeline
-        [PipelineStep.ExtractingLinkedIssues] = 1,
-        [PipelineStep.DownloadingOpenIssues] = 2,
-        [PipelineStep.ExploringCodebase] = 3,
-        [PipelineStep.GeneratingPlan] = 4,
-        [PipelineStep.ReviewingPlan] = 5,
-        [PipelineStep.PostingPlan] = 6,
-        [PipelineStep.GeneratingSubIssues] = 7,
-        [PipelineStep.CreatingIssues] = 8,
-        [PipelineStep.PostingSummary] = 9,
-        [PipelineStep.PostingFindings] = 10,
-
-        // Triage pipeline (after DownloadingOpenIssues = 2)
-        [PipelineStep.Investigating] = 3,
-        [PipelineStep.ReviewingRca] = 4,
-        [PipelineStep.ReportingRca] = 5,
-
-        // Refactoring scan pipeline (Created=0, CloningRepository=1 shared from Implementation)
-        [PipelineStep.AnalyzingHotspots] = 2,
-        [PipelineStep.ReadingIssueContext] = 3,
-        [PipelineStep.ExtractingConventions] = 4,
-        [PipelineStep.DetectingFindings] = 5,
-        [PipelineStep.AggregatingProposals] = 6,
-        [PipelineStep.ReviewingProposals] = 7,
-        [PipelineStep.CreatingRefactoringIssues] = 8,
-
-        // Brain consolidation pipeline (Created=0, CloningRepository=1 shared from Implementation)
-        [PipelineStep.ConsolidatingKnowledge] = 2,
-        [PipelineStep.ReviewingBrainChanges] = 3,
-        [PipelineStep.PushingBrainChanges] = 4,
-
-        // Shared terminal success state
-        [PipelineStep.Completed] = 100,
-    };
+        var steps = runType switch
+        {
+            PipelineRunType.Review => _review,
+            PipelineRunType.DecompositionAnalysis => _decompositionAnalysis,
+            PipelineRunType.Decomposition => _decomposition,
+            PipelineRunType.Triage => _triage,
+            PipelineRunType.Consolidation => _consolidation,
+            _ => _implementation,
+        };
+        return Array.IndexOf(steps, step);
+    }
 
     /// <summary>
-    /// Returns the logical execution order for a pipeline step.
-    /// Returns -1 for unknown/terminal-failure states (Failed, Cancelled).
+    /// The high-water mark of a run after it reported <paramref name="step"/>: the mark only advances, so it stays
+    /// when the step is not later than it in the run order of <paramref name="runType"/>.
     /// </summary>
-    public static int GetOrder(PipelineStep step) => _order.TryGetValue(step, out var o) ? o : -1;
+    public static PipelineStep Advance(PipelineStep highWaterMark, PipelineStep step, PipelineRunType runType) =>
+        GetOrder(step, runType) > GetOrder(highWaterMark, runType) ? step : highWaterMark;
 }
