@@ -296,6 +296,24 @@ public class RunPageComponentTests : BunitContext
     }
 
     /// <summary>
+    /// A finished run whose pull request was merged or closed has that state as its final step. The sidebar seeds its
+    /// mark with it and still shows every step of the run as completed.
+    /// </summary>
+    [Theory]
+    [InlineData(PipelineStep.PrMerged)]
+    [InlineData(PipelineStep.PrClosed)]
+    public void BuildRunModelFromSummary_WithAMergedOrClosedPullRequest_ShowsAllStepsCompleted(PipelineStep finalStep)
+    {
+        var summary = MakeSummary(PipelineRunType.Implementation, finalStep);
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        var cards = cut.FindAll("[data-testid^='pipeline-step-']");
+        cards.Select(c => c.GetAttribute("data-step-state")).Should().Equal(Enumerable.Repeat("completed", 15));
+    }
+
+    /// <summary>
     /// For a failed run with LastActiveStep set, BuildRunModelFromSummary must use that step as
     /// HighWaterMark so the sidebar marks the correct step as failed (not a fabricated one).
     /// </summary>
@@ -1073,6 +1091,100 @@ public class RunPageComponentTests : BunitContext
                 : null;
             Entries.Enqueue((logLevel, formatter(state, exception), runId));
         }
+    }
+
+    // ── Issue #5055: the high-water mark follows the step order of the run type ──
+
+    /// <summary>A run with a brain, live until <paramref name="completedAt"/> is set.</summary>
+    private static PipelineRunSummary MakeBrainRunSummary(string runId, PipelineRunType runType, PipelineStep finalStep,
+        DateTimeOffset? completedAt = null, PipelineStep? lastActiveStep = null) =>
+        new()
+        {
+            RunId = runId,
+            IssueIdentifier = "5055",
+            IssueTitle = "Step order test",
+            FinalStep = finalStep,
+            LastActiveStep = lastActiveStep,
+            RunType = runType,
+            BrainRepoUsed = true,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = completedAt,
+            IssueProviderConfigId = "ip-1",
+            RepoProviderConfigId = "rp-1",
+        };
+
+    private static string? StepStateOf(IRenderedComponent<RunPage> cut, PipelineStep step) =>
+        cut.Find($"[data-testid='pipeline-step-{step}']").GetAttribute("data-step-state");
+
+    /// <summary>
+    /// The open issues download comes after the brain sync in a triage run, so it raises the mark: a later report of
+    /// the brain sync leaves the download revisited, not pending.
+    /// </summary>
+    [Fact]
+    public async Task LiveRun_StepReport_AdvancesTheMarkInTheOrderOfTheRunType()
+    {
+        var runId = Guid.NewGuid().ToString();
+        Action<string, PipelineStep, DateTimeOffset>? reportStep = null;
+        RegisterServices(
+            MakeBrainRunSummary(runId, PipelineRunType.Triage, PipelineStep.SyncingBrainRepoPreRun),
+            new Mock<CodingAgent.Web.Ui.IUiRunClient>(),
+            hub => hub
+                .Setup(h => h.On<string, PipelineStep, DateTimeOffset>(
+                    HubMethodNames.OnStepTransition, It.IsAny<Action<string, PipelineStep, DateTimeOffset>>()))
+                .Callback<string, Action<string, PipelineStep, DateTimeOffset>>((_, handler) => reportStep = handler)
+                .Returns(Mock.Of<IDisposable>()));
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+        cut.WaitForAssertion(() => Assert.NotNull(reportStep));
+
+        await cut.InvokeAsync(() => reportStep!(runId, PipelineStep.DownloadingOpenIssues, DateTimeOffset.UtcNow));
+        await cut.InvokeAsync(() => reportStep!(runId, PipelineStep.SyncingBrainRepoPreRun, DateTimeOffset.UtcNow));
+
+        cut.WaitForAssertion(() =>
+        {
+            StepStateOf(cut, PipelineStep.SyncingBrainRepoPreRun).Should().Be("active");
+            StepStateOf(cut, PipelineStep.DownloadingOpenIssues).Should().Be("revisited");
+        });
+    }
+
+    /// <summary>The page missed the step reports: the finished run's last active step raises the mark.</summary>
+    [Fact]
+    public async Task LiveRun_Ended_AdvancesTheMarkToTheLastActiveStepInTheOrderOfTheRunType()
+    {
+        var runId = Guid.NewGuid().ToString();
+        var live = MakeBrainRunSummary(runId, PipelineRunType.Triage, PipelineStep.SyncingBrainRepoPreRun);
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        RegisterServices(live, runs);
+        runs.SetupSequence(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Detail(live))
+            .ReturnsAsync(Detail(MakeBrainRunSummary(runId, PipelineRunType.Triage, PipelineStep.Failed,
+                completedAt: DateTimeOffset.UtcNow, lastActiveStep: PipelineStep.DownloadingOpenIssues)));
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+
+        await TickAsync(cut);
+
+        StepStateOf(cut, PipelineStep.DownloadingOpenIssues).Should().Be("failed");
+        StepStateOf(cut, PipelineStep.SyncingBrainRepoPreRun).Should().Be("completed");
+    }
+
+    /// <summary>A run that ended waits for no baseline any more: its final step raises the mark past the wait.</summary>
+    [Fact]
+    public async Task LiveRun_Completed_AdvancesTheMarkToTheFinalStep()
+    {
+        var runId = Guid.NewGuid().ToString();
+        var live = MakeBrainRunSummary(runId, PipelineRunType.Implementation, PipelineStep.AwaitingBaseline);
+        var runs = new Mock<CodingAgent.Web.Ui.IUiRunClient>();
+        RegisterServices(live, runs);
+        runs.SetupSequence(c => c.GetRunAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Detail(live))
+            .ReturnsAsync(Detail(MakeBrainRunSummary(runId, PipelineRunType.Implementation, PipelineStep.Completed,
+                completedAt: DateTimeOffset.UtcNow)));
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, runId));
+        StepStateOf(cut, PipelineStep.AwaitingBaseline).Should().Be("active");
+
+        await TickAsync(cut);
+
+        cut.FindAll("[data-testid='pipeline-step-AwaitingBaseline']").Should().BeEmpty();
+        StepStateOf(cut, PipelineStep.PostingAnalysis).Should().Be("completed");
     }
 
     // ── Issue #4824: a live run that ends without OnRunCompleted ──────────────

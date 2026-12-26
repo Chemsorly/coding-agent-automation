@@ -139,9 +139,7 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
         try
         {
             _run.CurrentStep = step;
-            if (step is not (PipelineStep.Failed or PipelineStep.Cancelled)
-                && StepOrder.GetOrder(step) > StepOrder.GetOrder(_run.HighWaterMark))
-                _run.HighWaterMark = step;
+            _run.HighWaterMark = StepOrder.Advance(_run.HighWaterMark, step, _run.RunType);
 
             _onStepChanged?.Invoke(step);
 
@@ -267,13 +265,20 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
 
     private static void AddBranchAndBaselineMetadata(PipelineRun run, PipelineStep newStep, Action<string, string?> add)
     {
-        if (StepOrder.GetOrder(newStep) > StepOrder.GetOrder(PipelineStep.CreatingBranch) && !string.IsNullOrEmpty(run.BranchName))
+        if (IsPast(run, newStep, PipelineStep.CreatingBranch) && !string.IsNullOrEmpty(run.BranchName))
             add("BranchName", run.BranchName);
-        if (StepOrder.GetOrder(newStep) > StepOrder.GetOrder(PipelineStep.VerifyingBaseline) && run.BaselineHealthPassed.HasValue)
+        if (IsPast(run, newStep, PipelineStep.VerifyingBaseline) && run.BaselineHealthPassed.HasValue)
             add("BaselineHealthPassed", run.BaselineHealthPassed.Value.ToString());
-        if (StepOrder.GetOrder(newStep) > StepOrder.GetOrder(PipelineStep.AnalyzingCode) && run.AnalysisSkipped)
+        if (IsPast(run, newStep, PipelineStep.AnalyzingCode) && run.AnalysisSkipped)
             add("AnalysisSkipped", "true");
     }
+
+    /// <summary>
+    /// Whether <paramref name="step"/> is later than <paramref name="threshold"/> in the run order of the run's type.
+    /// A threshold the run type does not have lies before all its steps, so only the data behind the check decides.
+    /// </summary>
+    private static bool IsPast(PipelineRun run, PipelineStep step, PipelineStep threshold) =>
+        StepOrder.GetOrder(step, run.RunType) > StepOrder.GetOrder(threshold, run.RunType);
 
     // Sent with every step once known, so a run that dies without a final report keeps them.
     private static void AddBrainSkillsMetadata(PipelineRun run, Action<string, string?> add)
@@ -289,7 +294,7 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
 
     private static void AddCodeChangeMetadata(PipelineRun run, PipelineStep newStep, Action<string, string?> add)
     {
-        if (StepOrder.GetOrder(newStep) > StepOrder.GetOrder(PipelineStep.GeneratingCode) && run.FilesChangedCount > 0)
+        if (IsPast(run, newStep, PipelineStep.GeneratingCode) && run.FilesChangedCount > 0)
         {
             add("FilesChangedCount", run.FilesChangedCount.ToString());
             add("LinesAdded", run.LinesAdded.ToString());
@@ -299,11 +304,7 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
 
     private static void AddCodeReviewMetadata(PipelineRun run, PipelineStep newStep, Action<string, string?> add)
     {
-        // TODO: AddCodeReviewMetadata was converted to StepOrder.GetOrder in the same pass as the three
-        // methods named in issue #2460, but it was out of scope and has no RunningEnvironmentSetup-edge-case
-        // test. ReviewingCode has ordinal 9 and logical order 10 (they differ). Verify that no out-of-order
-        // step can fire at the ReviewingCode logical position, and add a regression test if needed.
-        if (StepOrder.GetOrder(newStep) >= StepOrder.GetOrder(PipelineStep.ReviewingCode))
+        if (StepOrder.GetOrder(newStep, run.RunType) >= StepOrder.GetOrder(PipelineStep.ReviewingCode, run.RunType))
         {
             if (run.CodeReviewIterationsTotal > 0)
                 add("CodeReviewIterationsTotal", run.CodeReviewIterationsTotal.ToString());
@@ -325,9 +326,9 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
 
     private static void AddDecompositionMetadata(PipelineRun run, PipelineStep newStep, Action<string, string?> add)
     {
-        if (StepOrder.GetOrder(newStep) > StepOrder.GetOrder(PipelineStep.DownloadingOpenIssues) && run.OpenIssuesDownloaded > 0)
+        if (IsPast(run, newStep, PipelineStep.DownloadingOpenIssues) && run.OpenIssuesDownloaded > 0)
             add("OpenIssuesDownloaded", run.OpenIssuesDownloaded.ToString());
-        if (StepOrder.GetOrder(newStep) > StepOrder.GetOrder(PipelineStep.CreatingIssues) && run.DecompositionSubIssuesAttempted > 0)
+        if (IsPast(run, newStep, PipelineStep.CreatingIssues) && run.DecompositionSubIssuesAttempted > 0)
         {
             add("DecompositionSubIssuesCreated", run.DecompositionSubIssuesCreated.ToString());
             add("DecompositionSubIssuesAttempted", run.DecompositionSubIssuesAttempted.ToString());

@@ -1136,6 +1136,27 @@ public sealed class AgentJobLifecycleServiceTests
     }
 
     [Fact]
+    public void HandleStepTransition_AdvancesHighWaterMark_InTheOrderOfTheRunType()
+    {
+        var run = new PipelineRun
+        {
+            RunId = "job-1",
+            IssueIdentifier = "org/repo#42",
+            IssueTitle = "Test Issue",
+            IssueProviderConfigId = "issue-cfg-1",
+            RepoProviderConfigId = "repo-cfg-1",
+            RunType = PipelineRunType.Triage,
+            HighWaterMark = PipelineStep.SyncingBrainRepoPreRun
+        };
+        _facade.Setup(f => f.GetRun("job-1")).Returns(run);
+
+        _sut.HandleStepTransition(
+            new JobId("job-1"), PipelineStep.DownloadingOpenIssues, DateTimeOffset.UtcNow, null);
+
+        run.HighWaterMark.Should().Be(PipelineStep.DownloadingOpenIssues);
+    }
+
+    [Fact]
     public void HandleStepTransition_DoesNotLowerHighWaterMark()
     {
         var jobId = new JobId("job-1");

@@ -183,7 +183,7 @@
             PipelineStep.SyncingBrainRepoPreRun,
             PipelineStep.CreatingBranch,
             PipelineStep.VerifyingBaseline,
-            PipelineStep.DownloadingOpenIssues   // triage runs only: issues and triage history
+            PipelineStep.DownloadingOpenIssues   // triage and decomposition (phase 2) runs
         }),
         new("Investigation", "investigation", new[] {
             PipelineStep.Investigating
@@ -309,7 +309,7 @@
         // Hide ReviewingAnalysis when skipped
         if (step == PipelineStep.ReviewingAnalysis
             && GetStepState(step) == StepState.Pending
-            && Run.HighWaterMark > PipelineStep.ReviewingAnalysis)
+            && OrderOf(Run.HighWaterMark) > OrderOf(PipelineStep.ReviewingAnalysis))
             return true;
 
         // NOTE [WARNING]: The AwaitingBaseline hide rule relies on GetLastReachedStep() to identify a
@@ -329,6 +329,10 @@
         if (step is PipelineStep.SyncingBrainRepoPreRun or PipelineStep.SyncingBrainRepoPostRun
             && Run.BrainProviderConfigId == null)
             return true;
+
+        // A decomposition (phase 2) run downloads the open issues too: shown in Preparation, as for triage
+        if (step == PipelineStep.DownloadingOpenIssues && Run.RunType == PipelineRunType.Decomposition)
+            return !allSteps.Contains(PipelineStep.Created);
 
         if (IsHiddenForTriageRun(step, allSteps, out var hidden)) return hidden;
         if (IsHiddenForReviewRun(step, allSteps)) return true;
@@ -372,7 +376,7 @@
     /// its tokens, and no review tokens exist. Without token data the step stays visible.
     /// </summary>
     private bool IsRcaReviewSkipped() =>
-        LogicalOrder(Run.HighWaterMark) > LogicalOrder(PipelineStep.ReviewingRca)
+        OrderOf(Run.HighWaterMark) > OrderOf(PipelineStep.ReviewingRca)
         && Run.PhaseBreakdown.ContainsKey(TriageInvestigationPhase)
         && !Run.PhaseBreakdown.ContainsKey(TriageReviewPhase);
 
@@ -563,65 +567,17 @@
         _ => "pending"
     };
 
-    // ─── Logical step ordering ─────────────────────────────────────────
-    // Maps each PipelineStep to its logical execution position.
-    // Required because enum integer values don't match logical order
-    // (e.g., RunningEnvironmentSetup is appended at end but runs early).
-    private static readonly Dictionary<PipelineStep, int> _logicalOrder = new()
-    {
-        [PipelineStep.Created] = 0,
-        [PipelineStep.CloningRepository] = 1,
-        [PipelineStep.RunningEnvironmentSetup] = 2,
-        [PipelineStep.SyncingBrainRepoPreRun] = 3,
-        [PipelineStep.CreatingBranch] = 4,
-        [PipelineStep.VerifyingBaseline] = 5,
-        [PipelineStep.AnalyzingCode] = 6,
-        [PipelineStep.ReviewingAnalysis] = 7,
-        [PipelineStep.PostingAnalysis] = 8,
-        [PipelineStep.AwaitingBaseline] = 9,
-        [PipelineStep.GeneratingCode] = 10,
-        [PipelineStep.CheckingDroppedIdentifiers] = 11,
-        [PipelineStep.ReviewingCode] = 12,
-        [PipelineStep.RunningQualityGates] = 13,
-        [PipelineStep.ExtractingLinkedIssues] = 14,
-        [PipelineStep.PostingFindings] = 15,
-        [PipelineStep.PreparingForPullRequest] = 16,
-        [PipelineStep.FinalizingPullRequest] = 17,
-        [PipelineStep.ReflectingOnRun] = 18,
-        [PipelineStep.SyncingBrainRepoPostRun] = 19,
-        [PipelineStep.DownloadingOpenIssues] = 20,
-        [PipelineStep.ExploringCodebase] = 21,
-        [PipelineStep.GeneratingPlan] = 22,
-        [PipelineStep.ReviewingPlan] = 23,
-        [PipelineStep.PostingPlan] = 24,
-        [PipelineStep.GeneratingSubIssues] = 25,
-        [PipelineStep.CreatingIssues] = 26,
-        [PipelineStep.PostingSummary] = 27,
-        [PipelineStep.Investigating] = 28,
-        [PipelineStep.ReviewingRca] = 29,
-        [PipelineStep.ReportingRca] = 30,
-        [PipelineStep.Completed] = 100,
-        [PipelineStep.Failed] = 101,
-        [PipelineStep.Cancelled] = 102,
-        [PipelineStep.ConflictRestart] = 103,
-        [PipelineStep.PrMerged] = 104,
-        [PipelineStep.PrClosed] = 105,
-        // Refactoring scan (Created=0, CloningRepository=1 shared)
-        [PipelineStep.AnalyzingHotspots] = 40,
-        [PipelineStep.ReadingIssueContext] = 41,
-        [PipelineStep.ExtractingConventions] = 42,
-        [PipelineStep.DetectingFindings] = 43,
-        [PipelineStep.AggregatingProposals] = 44,
-        [PipelineStep.ReviewingProposals] = 45,
-        [PipelineStep.CreatingRefactoringIssues] = 46,
-        // Brain consolidation (Created=0, CloningRepository=1 shared)
-        [PipelineStep.ConsolidatingKnowledge] = 50,
-        [PipelineStep.ReviewingBrainChanges] = 51,
-        [PipelineStep.PushingBrainChanges] = 52,
-    };
+    // ─── Step ordering ──────────────────────────────────────────────────
 
-    private static int LogicalOrder(PipelineStep step) =>
-        _logicalOrder.TryGetValue(step, out var order) ? order : (int)step;
+    /// <summary>
+    /// The position of a step in the run order of this run's type (<see cref="StepOrder"/>). An ended state comes
+    /// after every step: a finished run with a merged or closed pull request has it as its mark.
+    /// </summary>
+    private int OrderOf(PipelineStep step) =>
+        step is PipelineStep.Failed or PipelineStep.Cancelled or PipelineStep.ConflictRestart
+            or PipelineStep.PrMerged or PipelineStep.PrClosed
+            ? int.MaxValue
+            : StepOrder.GetOrder(step, Run.RunType);
 
     // ─── Step-level logic ────────────────────────────────────────────────
 
@@ -660,10 +616,10 @@
     {
         if (step == current) return StepState.Active;
 
-        if (LogicalOrder(step) > LogicalOrder(current) && LogicalOrder(step) <= LogicalOrder(Run.HighWaterMark))
+        if (OrderOf(step) > OrderOf(current) && OrderOf(step) <= OrderOf(Run.HighWaterMark))
             return StepState.Revisited;
 
-        return LogicalOrder(step) < LogicalOrder(current) ? StepState.Completed : StepState.Pending;
+        return OrderOf(step) < OrderOf(current) ? StepState.Completed : StepState.Pending;
     }
 
     private StepState GetStepStateWhenConflictRestart(PipelineStep step)
@@ -672,7 +628,7 @@
         // and RunningQualityGates itself (where the conflict was detected) as the terminal point.
         if (step == PipelineStep.ConflictRestart) return StepState.Restarted;
         var last = GetLastReachedStep();
-        if (LogicalOrder(step) < LogicalOrder(last)) return StepState.Completed;
+        if (OrderOf(step) < OrderOf(last)) return StepState.Completed;
         if (step == last) return StepState.Restarted;
         return StepState.Pending;
     }
@@ -681,14 +637,14 @@
     {
         // For PrMerged/PrClosed, show steps up through CreatingBranch as completed.
         var last = GetLastReachedStep();
-        if (LogicalOrder(step) < LogicalOrder(last)) return StepState.Completed;
+        if (OrderOf(step) < OrderOf(last)) return StepState.Completed;
         return StepState.Pending;
     }
 
     private StepState GetStepStateWhenTerminal(PipelineStep step, PipelineStep current)
     {
         var last = GetLastReachedStep();
-        if (LogicalOrder(step) < LogicalOrder(last)) return StepState.Completed;
+        if (OrderOf(step) < OrderOf(last)) return StepState.Completed;
         if (step == last)
             return current == PipelineStep.Failed ? StepState.Failed : StepState.Cancelled;
         return StepState.Pending;

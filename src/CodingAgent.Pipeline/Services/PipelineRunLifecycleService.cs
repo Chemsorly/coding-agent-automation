@@ -118,9 +118,7 @@ public class PipelineRunLifecycleService : IDisposable, IAsyncDisposable, IChang
         var previousStep = run.CurrentStep;
         run.CurrentStep = step;
 
-        if (step is not (PipelineStep.Failed or PipelineStep.Cancelled)
-            && StepOrder.GetOrder(step) > StepOrder.GetOrder(run.HighWaterMark))
-            run.HighWaterMark = step;
+        run.HighWaterMark = StepOrder.Advance(run.HighWaterMark, step, run.RunType);
 
         _logger.Information("Pipeline {RunId} transitioned from {PreviousStep} to {Step}",
             run.RunId, previousStep, step);
