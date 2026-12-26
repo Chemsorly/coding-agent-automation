@@ -28,11 +28,18 @@ public static class AgentJobPvcs
         return HeldBy((jobs?.Items ?? []).Concat(fetchJobs?.Items ?? []));
     }
 
+    /// <summary>The PVCs that the pod template of <paramref name="job"/> mounts, whether or not the Job has ended.</summary>
+    public static IEnumerable<string> MountedBy(V1Job job)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        return (job.Spec?.Template?.Spec?.Volumes ?? [])
+            .Select(v => v.PersistentVolumeClaim?.ClaimName)
+            .OfType<string>();
+    }
+
     /// <summary>The PVCs that the Jobs in <paramref name="jobs"/> that have not ended mount.</summary>
     internal static HashSet<string> HeldBy(IEnumerable<V1Job> jobs) =>
         jobs.Where(j => !KubernetesJobConditions.IsTerminal(j))
-            .SelectMany(j => j.Spec?.Template?.Spec?.Volumes ?? [])
-            .Select(v => v.PersistentVolumeClaim?.ClaimName)
-            .OfType<string>()
+            .SelectMany(MountedBy)
             .ToHashSet(StringComparer.Ordinal);
 }

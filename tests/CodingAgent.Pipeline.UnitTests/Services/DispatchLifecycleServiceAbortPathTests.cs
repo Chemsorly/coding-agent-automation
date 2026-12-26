@@ -431,6 +431,9 @@ public sealed class DispatchLifecycleServiceAbortPathTests
         reloaded.K8sJobName.Should().Be(
             DispatchLifecycleService.GenerateJobName(entity.Id),
             "K8sJobName must stay set from the pre-write");
+
+        reloaded.ClaimedPvcName.Should().Be("pvc-0",
+            "the volume of a Job created by this attempt must stay taken");
     }
 
     // ── Test 9: request cancelled while the agent key Secret is created ─────────────────────────
@@ -439,7 +442,7 @@ public sealed class DispatchLifecycleServiceAbortPathTests
     /// When the request is cancelled while the agent key Secret is created, the Job's pod could never
     /// authenticate: the Job is deleted once, not with the cancelled token, and the cancellation
     /// propagates. It is not reported or recorded as a failed dispatch.
-    /// Pins: <c>catch when (ct.IsCancellationRequested)</c> in <c>CreateK8sJobAsync</c>.
+    /// Pins: <c>catch when (ct.IsCancellationRequested)</c> in <c>CreateKeySecretAsync</c>.
     /// </summary>
     [Fact]
     public async Task ExecuteDispatchLifecycleAsync_CancelledWhileCreatingKeySecret_DeletesJobOnceAndPropagates()
