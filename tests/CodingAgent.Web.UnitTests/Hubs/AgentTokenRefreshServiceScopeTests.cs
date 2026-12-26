@@ -191,10 +191,7 @@ public sealed class AgentTokenRefreshServiceScopeTests
             _facade.Setup(f => f.GetProviderConfigByIdAsync("repo-1", ProviderKind.Repository, It.IsAny<CancellationToken>())).ReturnsAsync(
                 new ProviderConfig
                 {
-                    Id = "repo-1",
-                    Kind = ProviderKind.Repository,
-                    ProviderType = "GitLab",
-                    DisplayName = "repo-1",
+                    Id = "repo-1", Kind = ProviderKind.Repository, ProviderType = "GitLab", DisplayName = "repo-1",
                     Settings = new Dictionary<string, string> { [ProviderSettingKeys.AccessToken] = "glpat-repo" }
                 });
         }
