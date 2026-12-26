@@ -587,12 +587,9 @@ public sealed class AgentJobLifecycleService : IAgentJobLifecycleService
         // Persist progress to DB for cross-replica timeout enforcement (throttled).
         _ = _facade.TouchLastProgressAsync(jobId, clampedTimestamp, CancellationToken.None);
 
-        // Update HighWaterMark — only advance, never go backward.
-        // Uses StepOrder.GetOrder (logical execution order) — NOT enum ordinals.
-        // Terminal states (Failed, Cancelled) return -1 and are excluded.
-        if (step is not (PipelineStep.Failed or PipelineStep.Cancelled)
-            && StepOrder.GetOrder(step) > StepOrder.GetOrder(run.HighWaterMark))
-            run.HighWaterMark = step;
+        // Update HighWaterMark — only advance in the run order of the run type, never go backward.
+        // Ended states such as Failed and Cancelled are in no run order, so they leave the mark.
+        run.HighWaterMark = StepOrder.Advance(run.HighWaterMark, step, run.RunType);
 
         return previousStepChangedAt;
     }

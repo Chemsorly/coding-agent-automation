@@ -879,10 +879,8 @@
             if (_model is not null)
             {
                 _model.CurrentStep = step;
-                // HighWaterMark must use logical order (RunningEnvironmentSetup has the highest enum int
-                // but is logically early), so compare via StepOrder rather than the raw enum value.
-                if (StepOrder.GetOrder(step) > StepOrder.GetOrder(_model.HighWaterMark))
-                    _model.HighWaterMark = step;
+                // The mark advances in the run order of the run type: the enum values say nothing about it.
+                _model.HighWaterMark = StepOrder.Advance(_model.HighWaterMark, step, _model.RunType);
             }
             StateHasChanged();
         });
@@ -955,10 +953,9 @@
         {
             _model.CurrentStep = _run.FinalStep;
             // Step events missed while the hub was disconnected must not leave an older step marked as the failed one.
-            if (_run.LastActiveStep is { } last && StepOrder.GetOrder(last) > StepOrder.GetOrder(_model.HighWaterMark))
-                _model.HighWaterMark = last;
-            if (StepOrder.GetOrder(_run.FinalStep) > StepOrder.GetOrder(_model.HighWaterMark))
-                _model.HighWaterMark = _run.FinalStep;
+            if (_run.LastActiveStep is { } last)
+                _model.HighWaterMark = StepOrder.Advance(_model.HighWaterMark, last, _model.RunType);
+            _model.HighWaterMark = StepOrder.Advance(_model.HighWaterMark, _run.FinalStep, _model.RunType);
             // Seed CompletedAtOffset so the model shows the real duration
             // instead of continuing to use DateTimeOffset.UtcNow after the run finishes.
             _model.CompletedAtOffset = _run.CompletedAtOffset;

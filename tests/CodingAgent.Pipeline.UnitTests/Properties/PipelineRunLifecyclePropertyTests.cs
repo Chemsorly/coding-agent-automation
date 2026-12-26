@@ -238,12 +238,11 @@ public class PipelineRunLifecyclePropertyTests
         var stepCorrect = run.CurrentStep == input.TargetStep;
 
         // (b) HighWaterMark updated if step is not Failed/Cancelled and exceeds current
-        // Uses StepOrder.GetOrder (logical execution order) — NOT enum ordinals.
-        // Steps from different pipeline types may have overlapping orders; the production
-        // code uses StepOrder for comparison and so must this assertion.
+        // Uses StepOrder.GetOrder (the run order of the run type) — NOT enum ordinals.
         bool hwmCorrect;
         var hwmExcluded = input.TargetStep is PipelineStep.Failed or PipelineStep.Cancelled;
-        if (!hwmExcluded && StepOrder.GetOrder(input.TargetStep) > StepOrder.GetOrder(initialHighWaterMark))
+        if (!hwmExcluded
+            && StepOrder.GetOrder(input.TargetStep, run.RunType) > StepOrder.GetOrder(initialHighWaterMark, run.RunType))
             hwmCorrect = run.HighWaterMark == input.TargetStep;
         else
             hwmCorrect = run.HighWaterMark == initialHighWaterMark;
