@@ -53,14 +53,14 @@ public class GitHubRepositoryProviderMarkReadyGraphQlErrorTests
         && value is ScalarValue { Value: int number }
         && number == PrNumber;
 
-    private void StubDraftPr(int prNumber)
+    private void StubDraftPr(int prNumber, bool draft = true)
     {
         var pr = $$"""
             {
               "number": {{prNumber}},
               "title": "Draft PR",
               "body": "body",
-              "draft": true,
+              "draft": {{(draft ? "true" : "false")}},
               "mergeable": true,
               "state": "open",
               "head": { "ref": "feature/branch", "sha": "abc123" },
@@ -106,6 +106,31 @@ public class GitHubRepositoryProviderMarkReadyGraphQlErrorTests
         _sink.Events.Should().NotContain(e =>
             IsForThisPr(e) &&
             e.MessageTemplate.Text == "Marked PR #{PrNumber} as ready for review");
+    }
+
+    [Fact]
+    public async Task ConvertToDraft_GraphQlErrors_LogsWarningWithMessageAndNoSuccess()
+    {
+        StubDraftPr(PrNumber, draft: false);
+        StubPost("/graphql", new { errors = new[] { new { message = "Something went wrong" } } });
+
+        await using var provider = CreateProvider();
+
+        // Foreign events from parallel test classes land in the shared sink; the PR filter must ignore them.
+        Log.Information("Converted PR #{PrNumber} to draft", PrNumber + 1);
+        Log.Warning("Unrelated warning without a PR number");
+
+        var act = () => provider.UpdatePullRequestAsync(PrNumber, null, false, CancellationToken.None);
+        await act.Should().NotThrowAsync();
+
+        _sink.Events.Should().Contain(e =>
+            IsForThisPr(e) &&
+            e.Level == LogEventLevel.Warning
+            && e.Exception != null
+            && e.Exception.Message == "GitHub GraphQL convertPullRequestToDraft returned errors: Something went wrong");
+        _sink.Events.Should().NotContain(e =>
+            IsForThisPr(e) &&
+            e.MessageTemplate.Text == "Converted PR #{PrNumber} to draft");
     }
 
     [Fact]

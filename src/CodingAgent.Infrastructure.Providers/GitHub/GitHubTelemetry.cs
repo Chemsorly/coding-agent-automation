@@ -37,7 +37,7 @@ public static class GitHubTelemetry
 
     // Volatile long fields store the most recently observed rate-limit remaining values.
     // -1 means "no observation yet" — the gauge emits no measurement in that case.
-    // Written on every successful (or failed) API call inside the Polly lambda before
+    // Written on every successful or rate-limited API call inside the Polly lambda before
     // the transient GitHubClient is discarded.
     // Volatile reads/writes are sufficient here: individual long reads/writes are atomic
     // on 64-bit platforms, and torn reads on 32-bit platforms would at worst emit a stale

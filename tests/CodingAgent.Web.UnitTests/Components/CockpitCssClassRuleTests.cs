@@ -1,4 +1,10 @@
 using System.Text.RegularExpressions;
+using Bunit;
+using CodingAgent.Contracts.Ui;
+using CodingAgent.Pipeline.Models;
+using CodingAgent.Web.Components.Pages;
+using CodingAgent.Web.Ui;
+using Moq;
 
 namespace CodingAgent.Web.UnitTests.Components;
 
@@ -14,6 +20,20 @@ public class CockpitCssClassRuleTests
     [InlineData("notification-template-row")]
     [InlineData("notification-preview")]
     [InlineData("capacity-total-row")]
+    [InlineData("consolidation-cards")]
+    [InlineData("feedback-list-section")]
+    [InlineData("project-tabs")]
+    [InlineData("settings-status-toast")]
+    [InlineData("agent-toast-stack")]
+    [InlineData("toast-message")]
+    [InlineData("status-error")]
+    [InlineData("cockpit-segmented")]
+    [InlineData("settings-readonly-row")]
+    [InlineData("triage-kv")]
+    [InlineData("feature-config-toggle")]
+    [InlineData("status-success")]
+    [InlineData("settings-status")]
+    [InlineData("cockpit-seg-btn")]
     public void Stylesheets_DefineARuleForTheClass(string className)
     {
         var (fileName, selector, declarations) = className switch
@@ -27,6 +47,21 @@ public class CockpitCssClassRuleTests
             "notification-template-row" => ("app.css", ".notification-template-row", "display: flex; flex-direction: column; border-top: 1px solid var(--border)"),
             "notification-preview" => ("app.css", ".notification-preview", "white-space: pre-wrap; font-family: inherit"),
             "capacity-total-row" => ("cockpit.css", ".cockpit .capacity-table tr.capacity-total-row td", "background: var(--surface-alt); border-bottom: 2px solid var(--ctl-border); font-weight: 600"),
+            "consolidation-cards" => ("app.css", ".consolidation-cards", "grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr))"),
+            "feedback-list-section" => ("app.css", ".feedback-list-section li", "overflow-wrap: anywhere"),
+            "project-tabs" => ("app.css", ".project-tabs", "flex-wrap: wrap"),
+            "settings-status-toast" => ("app.css", ".settings-status-toast", "max-width: calc(100vw - 40px); overflow-wrap: anywhere"),
+            "agent-toast-stack" => ("app.css", ".agent-toast-stack", "max-width: calc(100vw - 40px)"),
+            "toast-message" => ("app.css", ".toast-message", "overflow-wrap: anywhere"),
+            "status-error" => ("app.css", ".settings-status-toast.status-error", "background: linear-gradient(var(--bg-error), var(--bg-error)), var(--surface)"),
+            "cockpit-segmented" => ("cockpit.css", ".cockpit-segmented", "max-width: 100%; overflow-x: auto"),
+            "settings-readonly-row" => ("cockpit.css", ".settings-readonly-row > select", "min-width: 0; max-width: 100%"),
+            "triage-kv" => ("cockpit.css", "[data-testid=\"triage-checks-by-source\"] .triage-kv > span:first-child", "flex: 1 1 0; min-width: 40%; overflow-wrap: anywhere"),
+            "feature-config-toggle" => ("cockpit.css", ".cockpit .routing-switches .feature-config-toggle", "white-space: normal"),
+            "status-success" => ("app.css", ".settings-status-toast.status-success", "background: linear-gradient(var(--bg-success), var(--bg-success)), var(--surface)"),
+            "settings-status" => ("app.css", ".agent-toast-stack .settings-status", "max-width: 100%"),
+            // The segmented container scrolls, so it clips a ring drawn outside its buttons: the ring goes inside.
+            "cockpit-seg-btn" => ("cockpit.css", ".cockpit-seg-btn:focus-visible", "outline-offset: -2px"),
             _ => throw new ArgumentOutOfRangeException(nameof(className)),
         };
 
@@ -57,6 +92,35 @@ public class CockpitCssClassRuleTests
         // Both have the same specificity: a rule per step keeps its colours only because it comes later.
         var firstStepRule = css.IndexOf(".monitoring-step-", StringComparison.Ordinal);
         Assert.True(firstStepRule > rule.Index, "The .monitoring-step rule must come before the rules per step.");
+    }
+
+    [Fact]
+    public void PipelineSidebar_HasNoHeightLimit()
+    {
+        // Its card hides what overflows, so a limit cuts off the later phases and the Cancel button without a way to scroll.
+        var css = Regex.Replace(File.ReadAllText(FindCss("app.css")), @"/\*.*?\*/", string.Empty, RegexOptions.Singleline);
+        var rules = Regex.Matches(css, @"(?m)^\s*\.pipeline-sidebar\s*\{(?<body>[^}]*)\}");
+
+        Assert.NotEmpty(rules);
+        Assert.All(rules, rule => Assert.DoesNotContain("max-height", rule.Groups["body"].Value, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ModelListsTable_IsTheOnlyChildOfItsScrollWrapper()
+    {
+        var settings = new Mock<IUiSettingsClient>();
+        settings.Setup(s => s.GetAgentRoutingAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new UiAgentRoutingPage(new AgentRouting(), [], []));
+        settings.Setup(s => s.GetPipelineConfigAsync(It.IsAny<CancellationToken>())).ReturnsAsync(new PipelineConfiguration());
+        await using var context = new BunitContext();
+
+        var cut = context.Render<AgentRoutingSection>(p => p
+            .Add(s => s.SettingsClient, settings.Object)
+            .Add(s => s.ModelListClient, Mock.Of<IUiModelListClient>()));
+
+        // The wrapper rules match a direct child of the section, and the timeout field stays outside the wrapper.
+        var wrap = cut.Find("[data-testid='model-lists-section'] > .monitoring-table-wrap");
+        Assert.Equal("model-lists-table", Assert.Single(wrap.Children).GetAttribute("data-testid"));
     }
 
     private static string FindCss(string fileName)

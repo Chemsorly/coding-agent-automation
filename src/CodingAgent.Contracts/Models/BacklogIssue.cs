@@ -15,6 +15,7 @@ namespace CodingAgent.Pipeline.Models;
 /// Populated only when the provider exposes colour data (e.g. GitHub). Null otherwise.
 /// </param>
 /// <param name="BlockedByUrls">Full issue URLs in other trackers that are still open and block this one.</param>
+/// <param name="IssueProviderConfigId">The tracker the issue lives in; issue numbers are unique only within a tracker.</param>
 public sealed record BacklogIssue(
     string Identifier,
     string Title,
@@ -23,4 +24,5 @@ public sealed record BacklogIssue(
     IReadOnlyList<int> BlockedBy,
     IReadOnlyList<string>? Labels = null,
     IReadOnlyDictionary<string, string>? LabelColors = null,
-    IReadOnlyList<string>? BlockedByUrls = null);
+    IReadOnlyList<string>? BlockedByUrls = null,
+    string? IssueProviderConfigId = null);
