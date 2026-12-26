@@ -81,4 +81,14 @@ public sealed record ActiveWorkItemDto
     /// The web UI checks cancel actions on active items against it (Spec 049 Req 8.10).
     /// </summary>
     public Guid? ProjectId { get; init; }
+
+    /// <summary>
+    /// The provider config of <see cref="IssueIdentifier"/>: the tracker for an issue or epic, the repository for a
+    /// review, whose identifier is a pull request number. A consolidation or an operator triage has a fixed value.
+    /// Null when an API of an earlier release answers.
+    /// </summary>
+    public string? IssueProviderConfigId { get; init; }
+
+    /// <summary>What the run does. Null when an API of an earlier release answers.</summary>
+    public WorkItemTaskType? TaskType { get; init; }
 }

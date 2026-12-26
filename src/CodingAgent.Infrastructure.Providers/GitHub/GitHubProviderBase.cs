@@ -89,14 +89,14 @@ public abstract class GitHubProviderBase : IAsyncDisposable
     /// </summary>
     protected Uri DeriveGraphQlUri()
     {
-        var apiUrl = ApiUrl ?? CodingAgent.Pipeline.ProviderSettingKeys.DefaultApiUrl;
+        var apiUrl = (ApiUrl ?? CodingAgent.Pipeline.ProviderSettingKeys.DefaultApiUrl).TrimEnd('/');
 
         if (apiUrl.EndsWith("/api/v3", StringComparison.OrdinalIgnoreCase))
         {
             return new Uri(apiUrl[..^"/api/v3".Length] + "/api/graphql");
         }
 
-        return new Uri(apiUrl.TrimEnd('/') + "/graphql");
+        return new Uri(apiUrl + "/graphql");
     }
 
     /// <summary>Returns a GitHubClient configured with a current token.</summary>
@@ -226,12 +226,6 @@ public abstract class GitHubProviderBase : IAsyncDisposable
                     // Capture rate-limit info before the transient client is discarded.
                     // GetLastApiInfo() returns null if the client has not made any calls yet
                     // (e.g. when the Polly lambda itself never reached the API call).
-                    // TODO: CaptureRateLimitInfo is only called on the success path. On a
-                    // RateLimitExceededException / AbuseException attempt — precisely when remaining
-                    // is 0 or near-0 and the gauge signal is most valuable — the rate-limit value
-                    // is not captured even though GetLastApiInfo() carries it after the failed
-                    // response. Consider calling CaptureRateLimitInfo in the rate_limited catch
-                    // arms as well to reflect the depleted-quota condition in the gauge.
                     CaptureRateLimitInfo(client, isGraphQL);
 
                     GitHubTelemetry.ApiRequests.Add(1,
@@ -250,6 +244,9 @@ public abstract class GitHubProviderBase : IAsyncDisposable
                 }
                 catch (Octokit.RateLimitExceededException)
                 {
+                    // Octokit keeps the headers of a refused call too, so the gauge shows the used-up quota.
+                    CaptureRateLimitInfo(client, isGraphQL);
+
                     // Retried by Polly — emitted once per attempt.
                     GitHubTelemetry.ApiRequests.Add(1,
                         new KeyValuePair<string, object?>("operation", operationName),

@@ -173,7 +173,7 @@ internal sealed class BacklogService(
                 // request (e.g. the request is aborted) may not be honoured for up to 50× the
                 // per-issue check latency. Consider adding ct.ThrowIfCancellationRequested()
                 // at the top of this inner loop.
-                backlog.Add(await ToBacklogIssueAsync(issue, dependencyContext, ct));
+                backlog.Add(await ToBacklogIssueAsync(providerId, issue, dependencyContext, ct));
                 providerFetched++;
             }
 
@@ -193,7 +193,7 @@ internal sealed class BacklogService(
     }
 
     private async Task<BacklogIssue> ToBacklogIssueAsync(
-        IssueSummary issue, DependencyRoutingContext dependencyContext, CancellationToken ct)
+        string providerId, IssueSummary issue, DependencyRoutingContext dependencyContext, CancellationToken ct)
     {
         var check = await dependencyChecker.CheckAsync(
             issue.Identifier, issue.Description ?? string.Empty, dependencyContext, ct);
@@ -203,6 +203,6 @@ internal sealed class BacklogService(
         var labelResult = EligibilityEvaluator.EvaluateLabelFilter(
             issue.Labels ?? Array.Empty<string>(), NotReadyLabels);
         var isReady = check.IsReady && labelResult.IsEligible;
-        return new BacklogIssue(issue.Identifier, issue.Title, issue.Url, isReady, check.BlockedBy, issue.Labels, issue.LabelColors, check.BlockedByUrls);
+        return new BacklogIssue(issue.Identifier, issue.Title, issue.Url, isReady, check.BlockedBy, issue.Labels, issue.LabelColors, check.BlockedByUrls, providerId);
     }
 }

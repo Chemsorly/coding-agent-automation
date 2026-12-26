@@ -314,6 +314,8 @@ List work items that are `Dispatched` or `Running` and were dispatched more than
 | `issueUrl` | string? | Web URL of the issue; null when the payload has none |
 | `initiatedBy` | string? | Dispatch source from the payload (for example `loop:issue`, `manual`) |
 | `projectId` | GUID? | Owning project; null for work without a project |
+| `issueProviderConfigId` | string? | Tracker of the item; for a review, the repository. A consolidation or an operator triage has a fixed value |
+| `taskType` | string? | `Implementation`, `Review`, `Decomposition`, `Consolidation` or `Triage` |
 
 ---
 
@@ -649,7 +651,7 @@ Re-dispatch needs the `operator` role on the run's stored project, with the same
 
 ### Backlog (any role)
 
-`GET /api/ui/backlog?projectId=` returns the open issues of the enabled templates' issue providers, as `{ issues, isTruncated }`. Each issue says whether it is ready to dispatch. It is not ready when it has open dependencies (`blockedBy`, `blockedByUrls`) or carries a lifecycle label such as `agent:in-progress` or `backlog`. The API calls the providers with the stored credentials. `isTruncated` is set when a provider had more than 200 open issues. The `projectId` rule is the same as for the lists above.
+`GET /api/ui/backlog?projectId=` returns the open issues of the enabled templates' issue providers, as `{ issues, isTruncated }`. Each issue names its tracker (`issueProviderConfigId`) and says whether it is ready to dispatch. It is not ready when it has open dependencies (`blockedBy`, `blockedByUrls`) or carries a lifecycle label such as `agent:in-progress` or `backlog`. The API calls the providers with the stored credentials. `isTruncated` is set when a provider had more than 200 open issues. The `projectId` rule is the same as for the lists above.
 
 ### Template browse (any role)
 

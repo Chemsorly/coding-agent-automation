@@ -436,6 +436,8 @@ public class BacklogServiceTests
         Assert.Equal(4, result.Issues.Count);
         Assert.Equal(2, result.Issues.Count(b => b.Identifier == "10"));
         Assert.Equal(2, result.Issues.Count(b => b.Identifier == "11"));
+        Assert.Equal(2, result.Issues.Count(b => b.IssueProviderConfigId == "prov1"));
+        Assert.Equal(2, result.Issues.Count(b => b.IssueProviderConfigId == "prov2"));
     }
 
     [Fact]
