@@ -98,6 +98,7 @@ public sealed class PostgresWorkItemTransitionStore : IWorkItemTransitionStore
             ProjectId = row.ProjectId,
             Route = ids.Route,
             ConsolidationRunType = ids.ConsolidationRunType,
+            ConsolidationTemplateId = ids.ConsolidationTemplateId,
         };
     }
 
@@ -105,7 +106,7 @@ public sealed class PostgresWorkItemTransitionStore : IWorkItemTransitionStore
     /// Reads the provider config IDs and the pinned route (spec 053) the dispatch request stored in a WorkItem's JSON
     /// payload. The route is null for work items created before spec 053.
     /// </summary>
-    private static (string? Repo, string? Brain, string? Pipeline, CodingAgent.Pipeline.Models.AgentRouteSnapshot? Route, CodingAgent.Pipeline.Models.ConsolidationRunType? ConsolidationRunType) ReadPayloadProviderConfigIds(string payload)
+    private static (string? Repo, string? Brain, string? Pipeline, CodingAgent.Pipeline.Models.AgentRouteSnapshot? Route, CodingAgent.Pipeline.Models.ConsolidationRunType? ConsolidationRunType, string? ConsolidationTemplateId) ReadPayloadProviderConfigIds(string payload)
     {
         using var doc = JsonDocument.Parse(payload);
         var root = doc.RootElement;
@@ -118,7 +119,8 @@ public sealed class PostgresWorkItemTransitionStore : IWorkItemTransitionStore
                 ReadString(root, "brainProviderConfigId"),
                 ReadString(root, "pipelineProviderConfigId"),
                 route,
-                ReadConsolidationRunType(root));
+                ReadConsolidationRunType(root),
+                ReadString(root, "consolidationTemplateId"));
 
         static string? ReadString(JsonElement root, string name) =>
             root.ValueKind == JsonValueKind.Object

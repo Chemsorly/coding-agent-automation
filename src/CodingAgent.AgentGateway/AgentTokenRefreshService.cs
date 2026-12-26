@@ -1,3 +1,4 @@
+using CodingAgent.Contracts.Auth;
 using CodingAgent.Orchestration;
 using CodingAgent.Orchestration.Dispatch;
 using CodingAgent.Pipeline;
@@ -37,6 +38,9 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
     /// </remarks>
     public async Task<TokenRefreshResponse> RefreshTokenAsync(string jobId, ProviderKind providerKind, CancellationToken ct, bool includeIssuePermission = false)
     {
+        if (providerKind == ProviderKind.Issue && await ResolveScanTrackerConfigAsync(jobId, ct) is { } trackerConfig)
+            return await VendTokenAsync(jobId, providerKind, trackerConfig, brainReadOnly: false, ct);
+
         var (repoId, brainId) = await ResolveProviderConfigIdsAsync(jobId, ct);
         if (providerKind != ProviderKind.Brain && await IsBrainReviewAsync(jobId, ct))
         {
@@ -74,7 +78,7 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
     /// <summary>
     /// The scope of a GitHub App token for <paramref name="providerKind"/>: a brain's is write unless the brain is
     /// read-only (a run's brain writes are by design); the repository token's follows the run type, and the CI token's
-    /// from it; any other kind reads only.
+    /// and the issue tracker token's from it; any other kind reads only.
     /// </summary>
     private async Task<RepositoryTokenScope> ResolveScopeAsync(
         string jobId, ProviderKind providerKind, bool brainReadOnly, CancellationToken ct)
@@ -82,11 +86,41 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
         if (providerKind == ProviderKind.Brain)
             return brainReadOnly ? RepositoryTokenScope.Read : RepositoryTokenScope.Push;
 
-        if (providerKind is not (ProviderKind.Repository or ProviderKind.Pipeline))
+        if (providerKind is not (ProviderKind.Repository or ProviderKind.Pipeline or ProviderKind.Issue))
             return RepositoryTokenScope.Read;
 
         var runScope = await ResolveRunScopeAsync(jobId, ct);
-        return providerKind == ProviderKind.Pipeline ? RepositoryTokenScopes.ForPipeline(runScope) : runScope;
+        return providerKind switch
+        {
+            ProviderKind.Pipeline => RepositoryTokenScopes.ForPipeline(runScope),
+            ProviderKind.Issue => RepositoryTokenScopes.ForIssueTracker(runScope),
+            _ => runScope
+        };
+    }
+
+    /// <summary>
+    /// The tracker a refactoring scan creates its issues in: the issue provider of the template stored with its work
+    /// item. Null for every other run. The agent never names the tracker. When the tracker cannot be found there is no
+    /// token: one for the code repository would be a token for the wrong repository.
+    /// </summary>
+    private async Task<ProviderConfig?> ResolveScanTrackerConfigAsync(string jobId, CancellationToken ct)
+    {
+        var record = await _facade.GetWorkItemRunRecordAsync(new JobId(jobId), ct);
+        if (record?.ConsolidationRunType != ConsolidationRunType.RefactoringDetection)
+            return null;
+
+        var templates = ProjectIds.Normalize(record.ProjectId) is { } projectId
+            ? await _facade.LoadTemplatesForProjectAsync(projectId, ct)
+            : [];
+        var trackerId = templates.FirstOrDefault(t => t.Id == record.ConsolidationTemplateId)?.IssueProviderId;
+        var config = string.IsNullOrEmpty(trackerId)
+            ? null
+            : await _facade.GetProviderConfigByIdAsync(trackerId, ProviderKind.Issue, ct);
+        if (config is not null)
+            return config;
+
+        _logger.Warning("Token refresh for job {JobId}: the issue tracker of template {TemplateId} was not found", jobId, record.ConsolidationTemplateId);
+        throw new HubException($"The issue tracker of refactoring scan {jobId} was not found");
     }
 
     /// <summary>
