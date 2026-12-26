@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Metrics;
-using System.Net.Http;
 using AwesomeAssertions;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
@@ -9,7 +8,6 @@ using CodingAgent.Pipeline.Telemetry;
 using Moq;
 using Serilog;
 using Serilog.Events;
-using Xunit;
 
 namespace CodingAgent.Pipeline.UnitTests.Services;
 
