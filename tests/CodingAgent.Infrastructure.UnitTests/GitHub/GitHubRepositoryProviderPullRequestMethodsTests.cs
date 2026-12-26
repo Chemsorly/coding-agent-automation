@@ -89,6 +89,44 @@ public class GitHubRepositoryProviderPullRequestMethodsTests : WireMockTestBase
         result.Should().Be(PullRequestState.Closed);
     }
 
+    // ── GetPullRequestMergedStateAsync ────────────────────────────────────────
+
+    [Theory]
+    [InlineData("open", false, null)]
+    [InlineData("closed", true, true)]
+    [InlineData("closed", false, false)]
+    public async Task GetPullRequestMergedStateAsync_ReturnsAnOutcomeOnlyForAClosedPr(string state, bool merged, bool? expected)
+    {
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/pulls/103"), BuildPrForStateQuery(103, state, merged));
+
+        await using var provider = CreateProvider();
+        var result = await provider.GetPullRequestMergedStateAsync(103, CancellationToken.None);
+
+        result.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task GetPullRequestMergedStateAsync_WhenTheRequestFails_Throws()
+    {
+        StubError(ApiPath($"/repos/{Owner}/{Repo}/pulls/104"), 500);
+
+        await using var provider = CreateProvider();
+        var act = () => provider.GetPullRequestMergedStateAsync(104, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ApiException>("housekeeping asks again in its next cycle");
+    }
+
+    [Fact]
+    public async Task GetPullRequestMergedStateAsync_WhenThePrIsNotFound_ReturnsNull()
+    {
+        StubError(ApiPath($"/repos/{Owner}/{Repo}/pulls/105"), 404);
+
+        await using var provider = CreateProvider();
+        var result = await provider.GetPullRequestMergedStateAsync(105, CancellationToken.None);
+
+        result.Should().BeNull("a deleted PR has no outcome, and asking again cannot give one");
+    }
+
     // ── ListOpenPullRequestsAsync ─────────────────────────────────────────────
 
     [Fact]

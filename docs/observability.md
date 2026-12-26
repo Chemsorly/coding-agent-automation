@@ -97,7 +97,7 @@ Recorded by the API when an agent reports a step, a quality gate result, a pipel
 | `pipeline.housekeeping.reprobe_triggered` / `.reprobe_resolved` | Counter | `repo_provider_id` (+ `resolved_state`) | Scheduler | Re-probes for PRs whose mergeability came back unknown |
 | `pipeline.housekeeping.conflict_rework_triggered` | Counter | `repo_provider_id` | Scheduler | Issues re-queued because their PR has a merge conflict |
 | `pipeline.housekeeping.branch_deleted` | Counter | `repo_provider_id` | Scheduler | Stale agent branches deleted |
-| `pipeline.pull_requests.closed` | Counter | `outcome` (`merged`, `closed_unmerged`) | Scheduler | Agent PRs merged or closed, once per PR per leader instance |
+| `pipeline.pull_requests.closed` | Counter | `outcome` (`merged`, `closed_unmerged`) | Scheduler | Agent PRs merged or closed, once per PR per leader instance. Only GitHub repositories with housekeeping on. A PR counts when it is missing from a complete list of the open PRs; after a failed poll, or when the list reached `ClosedLoopMaxPagesToFetch`, nothing is counted until the next complete list |
 | `pipeline.pull_requests.time_to_merge` | Histogram (s) | — | Scheduler | PR creation → merge (merge time approximated by the poll time) |
 | `label_swap_remove_exhausted_total` | Counter | `label`, `identifier` | API, Scheduler | Label swaps that could not remove the old `agent:*` label after 3 attempts (dual-label state) |
 | `github.api.requests` | Counter | `operation`, `outcome` | API, Scheduler, Job Controller | GitHub API attempts, retries included. `outcome`: `success`, `not_found`, `rate_limited`, `error` |
