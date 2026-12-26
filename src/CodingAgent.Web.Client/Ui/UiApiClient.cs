@@ -22,7 +22,7 @@ public abstract class UiApiClient(HttpClient http, IUiAccessTokenSource tokens)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         using var response = await SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
+        EnsureSuccess(response);
         return await response.Content.ReadFromJsonAsync(type, ct)
             ?? throw new InvalidOperationException($"GET {path} returned no content.");
     }
@@ -34,7 +34,7 @@ public abstract class UiApiClient(HttpClient http, IUiAccessTokenSource tokens)
         using var response = await SendAsync(request, ct);
         if (response.StatusCode == HttpStatusCode.NotFound)
             return null;
-        response.EnsureSuccessStatusCode();
+        EnsureSuccess(response);
         return await response.Content.ReadFromJsonAsync(type, ct);
     }
 
@@ -83,7 +83,17 @@ public abstract class UiApiClient(HttpClient http, IUiAccessTokenSource tokens)
         if (response.StatusCode == HttpStatusCode.GatewayTimeout)
             throw new InvalidOperationException(RequestTimedOut);
 
-        response.EnsureSuccessStatusCode();
+        EnsureSuccess(response);
+    }
+
+    /// <summary>
+    /// <see cref="HttpResponseMessage.EnsureSuccessStatusCode"/> with a message a page can show: the trimmed client has no
+    /// framework texts, only their resource keys ("net_http_message_not_success_statuscode_reason, 500, …").
+    /// </summary>
+    protected static void EnsureSuccess(HttpResponseMessage response)
+    {
+        if (!response.IsSuccessStatusCode)
+            throw new HttpRequestException($"The API returned {(int)response.StatusCode}.", null, response.StatusCode);
     }
 
     /// <summary>The reason the API gave for a failed request: its JSON string body, or the raw body.</summary>
