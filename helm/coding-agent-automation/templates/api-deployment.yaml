@@ -95,7 +95,7 @@ spec:
             - name: DB_LOG_LEVEL
               value: {{ .Values.api.env.dbLogLevel | default "Warning" | quote }}
             - name: READINESS_DRAIN_DELAY_SECONDS
-              value: {{ .Values.api.env.readinessDrainDelaySeconds | default 15 | quote }}
+              value: {{ .Values.api.env.readinessDrainDelaySeconds | quote }}
             - name: Database__Host
               value: {{ required "database.host is required" .Values.database.host | quote }}
             - name: Database__Port

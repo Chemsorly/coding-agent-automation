@@ -375,7 +375,7 @@ For full request/response examples, authentication details, and query parameters
 | Variable | Description |
 |----------|-------------|
 | `LOG_LEVEL` | Serilog log level (default: `Information`) |
-| `READINESS_DRAIN_DELAY_SECONDS` | Seconds to wait after marking `/readyz` as 503 before shutting down (default: 15, range: 0–120). Used for zero-downtime rolling updates. The Pipeline API reads it too; the Helm values are `web.env.readinessDrainDelaySeconds` and `api.env.readinessDrainDelaySeconds`. |
+| `READINESS_DRAIN_DELAY_SECONDS` | Seconds to wait after marking `/readyz` as 503 before shutting down (default: 15, range: 0–35; the host stops 40 seconds after SIGTERM, so a longer wait is cut off). Used for zero-downtime rolling updates. The Pipeline API reads it too; the Helm values are `web.env.readinessDrainDelaySeconds` and `api.env.readinessDrainDelaySeconds`. |
 | `PipelineApi__BaseUrl` | Base URL of the Pipeline API (e.g., `http://my-release-api.coding-agent.svc.cluster.local:8080`). **Required.** The UI clients call its `/api/ui` surface and the pages connect to its UI hub, `{PipelineApi__BaseUrl}/hubs/ui`, as the signed-in user. Set automatically by the Helm chart; override via `api.baseUrl` in `values.yaml` when the API is deployed externally or in a different namespace. |
 | `WebUI__BasePath` | The `<base href>` of the host page (default: `./`). Set by the Helm chart from `web.env.basePath`; see [Deployment](deployment.md#key-valuesyaml-settings). |
 | `WebUI__HttpsRedirect` | `true` redirects clients that reached the ingress over plain HTTP to HTTPS. The Helm chart sets it to `true` only when the Ingress is enabled, has a `tls` section and `web.ingress.httpsRedirect` is true. |
