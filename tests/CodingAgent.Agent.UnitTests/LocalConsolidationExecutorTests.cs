@@ -1,5 +1,7 @@
 using AwesomeAssertions;
+using CodingAgent.Infrastructure;
 using CodingAgent.Pipeline;
+using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Agent;
 using CodingAgent.Pipeline.Models;
 using KiroCliLib.Core;
@@ -67,7 +69,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
     public async Task ExecuteAsync_NullJob_Throws()
     {
         var executor = CreateExecutor();
-        var act = () => executor.ExecuteAsync(null!, _connection, CancellationToken.None);
+        var act = () => executor.ExecuteAsync(null!, () => _connection, CancellationToken.None);
         await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("job");
     }
 
@@ -88,7 +90,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
         var executor = CreateExecutor();
         var job = CreateBrainConsolidationJob(providerConfigs: []);
 
-        var result = await executor.ExecuteAsync(job, _connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => _connection, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.ErrorMessage.Should().Contain("brain repository provider");
@@ -109,7 +111,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
         var executor = new LocalConsolidationExecutor(
             _mockOrchestrator.Object, _mockHttpClientFactory.Object, _mockLogger.Object, failureRecorder: recorder);
 
-        var result = await executor.ExecuteAsync(CreateBrainConsolidationJob(providerConfigs: []), _connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(CreateBrainConsolidationJob(providerConfigs: []), () => _connection, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.ProviderFailure.Should().Be(recorded ? failure : null);
@@ -130,7 +132,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
         };
         var job = CreateBrainConsolidationJob(providerConfigs: [brainConfig]);
 
-        var result = await executor.ExecuteAsync(job, _connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => _connection, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.ErrorMessage.Should().Contain("agent provider");
@@ -144,7 +146,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
         var executor = CreateExecutor();
         var job = CreateRefactoringDetectionJob(providerConfigs: []);
 
-        var result = await executor.ExecuteAsync(job, _connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => _connection, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.ErrorMessage.Should().Contain("code repository provider");
@@ -165,7 +167,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
         };
         var job = CreateRefactoringDetectionJob(providerConfigs: [repoConfig]);
 
-        var result = await executor.ExecuteAsync(job, _connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => _connection, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.ErrorMessage.Should().Contain("agent provider");
@@ -194,7 +196,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
         };
         var job = CreateRefactoringDetectionJob(providerConfigs: [repoConfig, agentConfig]);
 
-        var result = await executor.ExecuteAsync(job, _connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => _connection, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.ErrorMessage.Should().Contain("issue provider");
@@ -214,10 +216,44 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
             PipelineConfiguration = new PipelineConfiguration()
         };
 
-        var result = await executor.ExecuteAsync(job, _connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => _connection, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.ErrorMessage.Should().Contain("Unknown consolidation run type");
+    }
+
+    // ── Connection replaced while the job runs ───────────────────────────
+
+    [Fact]
+    public async Task ExecuteAsync_ConnectionReplacedDuringTheJob_ReportsTheResultOnTheNewConnection()
+    {
+        var oldConnection = new RecordingHubConnection();
+        var newConnection = new RecordingHubConnection();
+        var current = oldConnection;
+        var reporterFactory = new Mock<IPipelineReporterFactory>();
+        reporterFactory
+            .Setup(f => f.Create(
+                It.IsAny<Func<HubConnection>>(), It.IsAny<OutputBatcher>(), It.IsAny<string>(),
+                It.IsAny<PipelineRun>(), It.IsAny<Action<PipelineStep?>?>()))
+            .Returns((Func<HubConnection> connection, OutputBatcher batcher, string jobId, PipelineRun run,
+                Action<PipelineStep?>? onStep) =>
+            {
+                // Called once the job has started: the agent replaces its connection from here on.
+                current = newConnection;
+                return new PipelineReporterFactory(_mockLogger.Object).Create(connection, batcher, jobId, run, onStep);
+            });
+        var executor = new LocalConsolidationExecutor(
+            _mockOrchestrator.Object, _mockHttpClientFactory.Object, _mockLogger.Object,
+            reporterFactory: reporterFactory.Object);
+        await using var outputBatcher = new OutputBatcher();
+
+        await executor.ExecuteAsync(
+            CreateBrainConsolidationJob(), () => current, outputBatcher, null, CancellationToken.None);
+
+        newConnection.Invocations.Select(i => i.MethodName).Should()
+            .Contain(HubMethodNames.ReportConsolidationComplete);
+        oldConnection.Invocations.Select(i => i.MethodName).Should()
+            .NotContain(HubMethodNames.ReportConsolidationComplete);
     }
 
     // ── Timeout Handling ─────────────────────────────────────────────────
@@ -265,7 +301,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
         // Give a tiny delay so the timeout CTS fires
         await Task.Delay(10);
 
-        var result = await executor.ExecuteAsync(job, _connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => _connection, CancellationToken.None);
 
         // Should either timeout or fail with an error (provider validation failure)
         result.Success.Should().BeFalse();
@@ -315,7 +351,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
         using var cts = new CancellationTokenSource();
         cts.Cancel();
 
-        var result = await executor.ExecuteAsync(job, _connection, cts.Token);
+        var result = await executor.ExecuteAsync(job, () => _connection, cts.Token);
 
         result.Success.Should().BeFalse();
         result.ErrorMessage.Should().Contain("cancelled");
@@ -356,7 +392,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
             PipelineConfiguration = new PipelineConfiguration()
         };
 
-        var result = await executor.ExecuteAsync(job, _connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => _connection, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.ErrorMessage.Should().Contain("Unsupported");
@@ -417,7 +453,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
 
         var job = CreateRefactoringDetectionJob(providerConfigs: [repoConfig, agentConfig, issueConfig]);
 
-        var result = await executor.ExecuteAsync(job, _connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => _connection, CancellationToken.None);
 
         // Run still fails (disconnected hub → SignalR error during ValidateAsync), but
         // the error must NOT be a construction-time "missing token" message.
@@ -498,7 +534,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
 
         // Brain validation will fail (fake token), but execution continues.
         // Then repo validation also fails, which is caught as unhandled exception.
-        var result = await executor.ExecuteAsync(job, _connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => _connection, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         result.JobId.Should().Be(job.JobId);
@@ -552,7 +588,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
         var job = CreateRefactoringDetectionJob(providerConfigs: [repoConfig, agentConfig, issueConfig]);
 
         // No brain config — goes straight to repo validation which fails
-        var result = await executor.ExecuteAsync(job, _connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => _connection, CancellationToken.None);
 
         result.Success.Should().BeFalse();
     }
@@ -591,7 +627,7 @@ public class LocalConsolidationExecutorTests : IAsyncDisposable
         var job = CreateBrainConsolidationJob(providerConfigs: [brainConfig, agentConfig]);
 
         // Brain validation fails (fake token) — caught as unhandled exception
-        var result = await executor.ExecuteAsync(job, _connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => _connection, CancellationToken.None);
 
         result.Success.Should().BeFalse();
     }

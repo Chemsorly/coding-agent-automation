@@ -62,7 +62,7 @@ public sealed class RunSpanParentTests : IDisposable
         await using var batcher = new OutputBatcher();
         using var workItemSpan = StartWorkItemSpan();
 
-        var act = () => executor.ExecuteAsync(job, connection, batcher, null, CancellationToken.None);
+        var act = () => executor.ExecuteAsync(job, () => connection, batcher, null, CancellationToken.None);
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("Repository provider config 'repo-1' not found in job assignment");
@@ -85,7 +85,7 @@ public sealed class RunSpanParentTests : IDisposable
         await using var connection = new RecordingHubConnection();
         using var workItemSpan = StartWorkItemSpan();
 
-        var result = await executor.ExecuteAsync(job, connection, CancellationToken.None);
+        var result = await executor.ExecuteAsync(job, () => connection, CancellationToken.None);
 
         result.Success.Should().BeFalse();
         AssertSpanIsChildOf("ExecuteConsolidation", workItemSpan);

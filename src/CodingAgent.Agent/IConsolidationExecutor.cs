@@ -24,7 +24,7 @@ public interface IConsolidationExecutor
     /// <returns>The consolidation job result.</returns>
     Task<ConsolidationJobResult> ExecuteAsync(
         ConsolidationJobMessage job,
-        HubConnection connection,
+        Func<HubConnection> connection,
         CancellationToken ct);
 
     /// <summary>
@@ -34,7 +34,7 @@ public interface IConsolidationExecutor
     /// </summary>
     Task<ConsolidationJobResult> ExecuteAsync(
         ConsolidationJobMessage job,
-        HubConnection connection,
+        Func<HubConnection> connection,
         OutputBatcher? outputBatcher,
         Action<PipelineStep?>? onStepChanged,
         CancellationToken ct);

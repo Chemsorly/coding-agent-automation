@@ -2,6 +2,7 @@ using System.Text.Json;
 using AwesomeAssertions;
 using CodingAgent.Agent.OpenCode;
 using CodingAgent.Pipeline;
+using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -425,9 +426,9 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
         var pipelineStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var executor = new Mock<IWorkItemExecutor>();
         executor.Setup(e => e.ExecuteAsync(
-                It.IsAny<JobAssignmentMessage>(), It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<JobAssignmentMessage>(), It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
                 It.IsAny<CodingAgent.Infrastructure.OutputBatcher>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
-            .Returns(async (JobAssignmentMessage _, Microsoft.AspNetCore.SignalR.Client.HubConnection _,
+            .Returns(async (JobAssignmentMessage _, Func<Microsoft.AspNetCore.SignalR.Client.HubConnection> _,
                 CodingAgent.Infrastructure.OutputBatcher _, Action<PipelineStep?>? _, CancellationToken ct) =>
             {
                 pipelineStarted.TrySetResult();
@@ -468,9 +469,9 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
         var pipelineStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var executor = new Mock<IWorkItemExecutor>();
         executor.Setup(e => e.ExecuteAsync(
-                It.IsAny<JobAssignmentMessage>(), It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<JobAssignmentMessage>(), It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
                 It.IsAny<CodingAgent.Infrastructure.OutputBatcher>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
-            .Returns(async (JobAssignmentMessage _, Microsoft.AspNetCore.SignalR.Client.HubConnection _,
+            .Returns(async (JobAssignmentMessage _, Func<Microsoft.AspNetCore.SignalR.Client.HubConnection> _,
                 CodingAgent.Infrastructure.OutputBatcher _, Action<PipelineStep?>? _, CancellationToken ct) =>
             {
                 pipelineStarted.TrySetResult();
@@ -707,6 +708,75 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
             "404-specific message must not appear for non-404 failures");
     }
 
+    // ── Connection replaced while a job runs ─────────────────────────────
+
+    /// <summary>
+    /// A job agent that cannot register again replaces its connection and disposes the old one. The hub calls
+    /// of the running job (<see cref="OrchestratorProxy"/>: token requests, labels, comments;
+    /// <see cref="PipelineSignalRReporter"/>: reports) must follow to the new connection.
+    /// </summary>
+    [Fact]
+    public async Task ExecuteAsync_ConnectionReplacedWhileJobRuns_JobCallsUseTheNewConnection()
+    {
+        var client = new Mock<IWorkItemLifecycleClient>();
+        client.Setup(c => c.GetAssignmentAsync("wi-1", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateMinimalAssignment("wi-1", "owner/repo#102"));
+        client.Setup(c => c.PostStatusAsync("wi-1", It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+
+        var oldConnection = new RecordingHubConnection();
+        var newConnection = new RecordingHubConnection();
+        var oldHub = new FakeHubConnectionManager(oldConnection) { IsConnected = true };
+        var manager = new AgentConnectionManager(
+            oldHub,
+            new FakeHubConnectionManagerFactory(() => new FakeHubConnectionManager(newConnection)),
+            new AgentId("agent-1"),
+            _mockLogger.Object)
+        {
+            ExtendedRetryDelay = TimeSpan.FromMilliseconds(1),
+            ReconnectDelayOverride = _ => TimeSpan.Zero
+        };
+
+        var executor = new Mock<IWorkItemExecutor>();
+        executor.Setup(e => e.ExecuteAsync(
+                It.IsAny<JobAssignmentMessage>(), It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
+                It.IsAny<CodingAgent.Infrastructure.OutputBatcher>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
+            .Returns(async (JobAssignmentMessage job, Func<Microsoft.AspNetCore.SignalR.Client.HubConnection> connection,
+                CodingAgent.Infrastructure.OutputBatcher batcher, Action<PipelineStep?>? _, CancellationToken ct) =>
+            {
+                // Built before the reconnect, as the pipeline does at the start of a run.
+                using var proxy = new OrchestratorProxy(connection, job.JobId);
+                var run = new PipelineRun
+                {
+                    RunId = "wi-1",
+                    IssueIdentifier = "owner/repo#102",
+                    IssueTitle = "Test",
+                    IssueProviderConfigId = "issue-1",
+                    RepoProviderConfigId = "repo-1",
+                    StartedAt = DateTime.UtcNow
+                };
+                await using var reporter = new PipelineSignalRReporter(
+                    connection, batcher, job.JobId, run, null, _mockLogger.Object);
+
+                oldConnection.InvokeException = new Microsoft.AspNetCore.SignalR.HubException("boom");
+                await oldHub.SimulateReconnectedAsync("conn").WaitAsync(TimeSpan.FromSeconds(30), ct);
+                oldConnection.InvokeException = null;
+
+                await proxy.SwapLabelAsync("owner/repo#102", AgentLabels.InProgress, ct);
+                await reporter.ReportBrainSyncResultAsync(contextLoaded: true, fileCount: 1, ct);
+                return new JobCompletionPayload { FinalStep = PipelineStep.Completed, CompletedAt = DateTimeOffset.UtcNow };
+            });
+        var service = CreateService(client.Object, executor.Object, connectionManager: manager);
+
+        var exitCode = await RunUntilStoppedAsync(service);
+
+        exitCode.Should().Be(0);
+        newConnection.Invocations.Select(i => i.MethodName).Should()
+            .Contain([HubMethodNames.RequestLabelChange, HubMethodNames.ReportBrainSyncResult]);
+        oldConnection.Invocations.Select(i => i.MethodName).Should()
+            .NotContain([HubMethodNames.RequestLabelChange, HubMethodNames.ReportBrainSyncResult]);
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private WorkItemAgentService CreateService(string workItemId)
@@ -721,9 +791,10 @@ public class WorkItemAgentServiceTests : IAsyncDisposable
     private WorkItemAgentService CreateService(
         IWorkItemLifecycleClient client,
         IWorkItemExecutor? executor = null,
-        IJobCompletionReporter? reporter = null) =>
+        IJobCompletionReporter? reporter = null,
+        IAgentConnectionManager? connectionManager = null) =>
         new(new WorkItemAgentServiceDependencies(
-            "wi-1", client, Mock.Of<IAgentConnectionManager>(),
+            "wi-1", client, connectionManager ?? Mock.Of<IAgentConnectionManager>(),
             executor ?? CreateMinimalWorkItemExecutor(),
             reporter ?? Mock.Of<IJobCompletionReporter>(),
             new AgentId("agent-1"), _mockLifetime.Object, _mockLogger.Object))

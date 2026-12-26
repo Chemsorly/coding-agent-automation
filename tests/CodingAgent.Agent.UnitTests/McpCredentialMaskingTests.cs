@@ -70,7 +70,7 @@ public sealed class McpCredentialMaskingTests : IDisposable
             Mock.Of<IKiroCliOrchestrator>(), new MockOpenCodeClientFactory(new MockOpenCodeHandler()), new PipelineConfiguration(),
             Mock.Of<IQualityGateValidator>(), _logger, AgentIdentity: new AgentId("test-agent")));
         await using var connection = CreateDisconnectedHubConnection();
-        using var proxy = new OrchestratorProxy(connection, "job-1");
+        using var proxy = new OrchestratorProxy(() => connection, "job-1");
 
         var factory = executor.CreateProviderFactory(CreatePipelineJob(), new PipelineConfiguration(), proxy);
 
@@ -130,7 +130,7 @@ public sealed class McpCredentialMaskingTests : IDisposable
             CreateConsolidationJob(
                 Config(ProviderKind.Repository, ProviderTypes.GitHub), Config(ProviderKind.Agent, ProviderTypes.KiroCli),
                 Config(ProviderKind.Issue, ProviderTypes.GitHub)),
-            connection, withOutputBatcher ? batcher : null, null, CancellationToken.None);
+            () => connection, withOutputBatcher ? batcher : null, null, CancellationToken.None);
 
         result.ErrorMessage.Should().Be("Agent exited with code 1", "the run must have reached its first agent call");
         LoggedLine("sonarqube_get_issues").Should().Be("✖ sonarqube_get_issues: " + McpCredentials.MaskedErrorText);

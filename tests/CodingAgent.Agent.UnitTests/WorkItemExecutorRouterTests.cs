@@ -90,7 +90,7 @@ public class WorkItemExecutorRouterTests
         // but it proves the pipeline path was taken (not consolidation).
         var act = async () => await router.ExecuteAsync(
             assignment,
-            CreateDisconnectedConnection(),
+            () => CreateDisconnectedConnection(),
             new OutputBatcher(),
             _ => { },
             CancellationToken.None);
@@ -113,7 +113,7 @@ public class WorkItemExecutorRouterTests
         // then the router adapts that to a Failed JobCompletionPayload.
         var result = await router.ExecuteAsync(
             assignment,
-            CreateDisconnectedConnection(),
+            () => CreateDisconnectedConnection(),
             new OutputBatcher(),
             _ => { },
             CancellationToken.None);
@@ -132,15 +132,15 @@ public class WorkItemExecutorRouterTests
         ConsolidationJobMessage? captured = null;
         var consolidationExecutor = new Mock<IConsolidationExecutor>();
         consolidationExecutor
-            .Setup(x => x.ExecuteAsync(It.IsAny<ConsolidationJobMessage>(), It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(), It.IsAny<OutputBatcher?>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
-            .Callback<ConsolidationJobMessage, Microsoft.AspNetCore.SignalR.Client.HubConnection, OutputBatcher?, Action<PipelineStep?>?, CancellationToken>((job, _, _, _, _) => captured = job)
+            .Setup(x => x.ExecuteAsync(It.IsAny<ConsolidationJobMessage>(), It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(), It.IsAny<OutputBatcher?>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
+            .Callback<ConsolidationJobMessage, Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>, OutputBatcher?, Action<PipelineStep?>?, CancellationToken>((job, _, _, _, _) => captured = job)
             .ReturnsAsync(new ConsolidationJobResult { JobId = "test-job-1", Success = true });
         var router = new WorkItemExecutorRouter(
             Mock.Of<IPipelineExecutor>(), consolidationExecutor.Object, Mock.Of<Serilog.ILogger>());
         var servers = new[] { new McpServerConfig { Name = "code-quality", Type = "http", Url = "https://example.test/mcp" } };
         var assignment = CreateMinimalAssignment(WorkItemTaskType.Consolidation) with { McpServers = servers };
 
-        await router.ExecuteAsync(assignment, CreateDisconnectedConnection(), new OutputBatcher(), _ => { }, CancellationToken.None);
+        await router.ExecuteAsync(assignment, () => CreateDisconnectedConnection(), new OutputBatcher(), _ => { }, CancellationToken.None);
 
         captured.Should().NotBeNull();
         captured!.McpServers.Should().Equal(servers);
@@ -154,8 +154,8 @@ public class WorkItemExecutorRouterTests
         ConsolidationJobMessage? captured = null;
         var consolidationExecutor = new Mock<IConsolidationExecutor>();
         consolidationExecutor
-            .Setup(x => x.ExecuteAsync(It.IsAny<ConsolidationJobMessage>(), It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(), It.IsAny<OutputBatcher?>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
-            .Callback<ConsolidationJobMessage, Microsoft.AspNetCore.SignalR.Client.HubConnection, OutputBatcher?, Action<PipelineStep?>?, CancellationToken>((job, _, _, _, _) => captured = job)
+            .Setup(x => x.ExecuteAsync(It.IsAny<ConsolidationJobMessage>(), It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(), It.IsAny<OutputBatcher?>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
+            .Callback<ConsolidationJobMessage, Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>, OutputBatcher?, Action<PipelineStep?>?, CancellationToken>((job, _, _, _, _) => captured = job)
             .ReturnsAsync(new ConsolidationJobResult { JobId = "test-job-1", Success = true });
         var router = new WorkItemExecutorRouter(
             Mock.Of<IPipelineExecutor>(), consolidationExecutor.Object, Mock.Of<Serilog.ILogger>());
@@ -167,7 +167,7 @@ public class WorkItemExecutorRouterTests
             TraceContext = trace
         };
 
-        await router.ExecuteAsync(assignment, CreateDisconnectedConnection(), new OutputBatcher(), _ => { }, CancellationToken.None);
+        await router.ExecuteAsync(assignment, () => CreateDisconnectedConnection(), new OutputBatcher(), _ => { }, CancellationToken.None);
 
         captured!.LastSuccessfulRunUtc.Should().Be(new DateTime(2026, 10, 1, 12, 0, 0, DateTimeKind.Utc));
         captured.TraceContext.Should().BeSameAs(trace);
@@ -181,7 +181,7 @@ public class WorkItemExecutorRouterTests
 
         var act = async () => await router.ExecuteAsync(
             assignment,
-            CreateDisconnectedConnection(),
+            () => CreateDisconnectedConnection(),
             new OutputBatcher(),
             _ => { },
             CancellationToken.None);
@@ -196,7 +196,7 @@ public class WorkItemExecutorRouterTests
 
         var act = async () => await router.ExecuteAsync(
             null!,
-            CreateDisconnectedConnection(),
+            () => CreateDisconnectedConnection(),
             new OutputBatcher(),
             _ => { },
             CancellationToken.None);
@@ -223,7 +223,7 @@ public class WorkItemExecutorRouterTests
         consolidationExecutor
             .Setup(x => x.ExecuteAsync(
                 It.IsAny<ConsolidationJobMessage>(),
-                It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
                 It.IsAny<OutputBatcher?>(),
                 It.IsAny<Action<PipelineStep?>?>(),
                 It.IsAny<CancellationToken>()))
@@ -236,7 +236,7 @@ public class WorkItemExecutorRouterTests
         // Act
         var payload = await router.ExecuteAsync(
             assignment,
-            CreateDisconnectedConnection(),
+            () => CreateDisconnectedConnection(),
             new OutputBatcher(),
             _ => { },
             CancellationToken.None);
@@ -255,8 +255,8 @@ public class WorkItemExecutorRouterTests
         ConsolidationJobMessage? captured = null;
         var consolidationExecutor = new Mock<IConsolidationExecutor>();
         consolidationExecutor
-            .Setup(x => x.ExecuteAsync(It.IsAny<ConsolidationJobMessage>(), It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(), It.IsAny<OutputBatcher?>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
-            .Callback<ConsolidationJobMessage, Microsoft.AspNetCore.SignalR.Client.HubConnection, OutputBatcher?, Action<PipelineStep?>?, CancellationToken>((job, _, _, _, _) => captured = job)
+            .Setup(x => x.ExecuteAsync(It.IsAny<ConsolidationJobMessage>(), It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(), It.IsAny<OutputBatcher?>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
+            .Callback<ConsolidationJobMessage, Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>, OutputBatcher?, Action<PipelineStep?>?, CancellationToken>((job, _, _, _, _) => captured = job)
             .ReturnsAsync(new ConsolidationJobResult { JobId = "test-job-1", Success = true });
         var router = new WorkItemExecutorRouter(
             Mock.Of<IPipelineExecutor>(), consolidationExecutor.Object, Mock.Of<Serilog.ILogger>());
@@ -283,7 +283,7 @@ public class WorkItemExecutorRouterTests
             FallbackCredential = "claude-subscription",
         };
 
-        await router.ExecuteAsync(assignment, CreateDisconnectedConnection(), new OutputBatcher(), _ => { }, CancellationToken.None);
+        await router.ExecuteAsync(assignment, () => CreateDisconnectedConnection(), new OutputBatcher(), _ => { }, CancellationToken.None);
 
         captured.Should().NotBeNull();
         captured!.FallbackAgentConfig.Should().BeSameAs(fallback);
@@ -373,11 +373,11 @@ public class WorkItemExecutorRouterNewTests
         consolidationExecutor
             .Setup(x => x.ExecuteAsync(
                 It.IsAny<ConsolidationJobMessage>(),
-                It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
                 It.IsAny<OutputBatcher?>(),
                 It.IsAny<Action<PipelineStep?>?>(),
                 It.IsAny<CancellationToken>()))
-            .Callback<ConsolidationJobMessage, Microsoft.AspNetCore.SignalR.Client.HubConnection, OutputBatcher?, Action<PipelineStep?>?, CancellationToken>(
+            .Callback<ConsolidationJobMessage, Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>, OutputBatcher?, Action<PipelineStep?>?, CancellationToken>(
                 (_, _, batcher, stepCb, _) =>
                 {
                     capturedBatcher = batcher;
@@ -420,7 +420,7 @@ public class WorkItemExecutorRouterNewTests
             "http://localhost:9999", "test-agent", "test-key",
             Mock.Of<Serilog.ILogger>());
 
-        await router.ExecuteAsync(assignment, hubManager.Connection, expectedBatcher, expectedCallback, CancellationToken.None);
+        await router.ExecuteAsync(assignment, () => hubManager.Connection, expectedBatcher, expectedCallback, CancellationToken.None);
 
         capturedBatcher.Should().BeSameAs(expectedBatcher);
         capturedStepCallback.Should().BeSameAs(expectedCallback);
