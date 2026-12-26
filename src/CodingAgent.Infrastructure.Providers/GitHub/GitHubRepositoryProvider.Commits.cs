@@ -114,10 +114,8 @@ public partial class GitHubRepositoryProvider
     public async Task<int> GetCommitCountSinceAsync(DateTimeOffset since, CancellationToken ct)
     {
         var request = new Octokit.CommitRequest { Since = since };
-        // TODO: Unbounded pagination may consume significant rate limit budget and memory on high-velocity repos.
-        // Consider setting PageCount = 10 (matching the 1000-commit config cap) or implementing manual pagination
-        // with early exit once the count exceeds the configured AnalysisCommitThreshold.
-        var options = new Octokit.ApiOptions { PageSize = 100 };
+        // Ten pages of 100 cover the largest AnalysisCommitThreshold (1000); more commits would not change the answer.
+        var options = new Octokit.ApiOptions { PageSize = 100, PageCount = 10 };
         var commits = await ExecuteWithResilienceAsync(
             client => client.Repository.Commit.GetAll(Owner, Repo, request, options),
             "GetCommitCountSince", ct);

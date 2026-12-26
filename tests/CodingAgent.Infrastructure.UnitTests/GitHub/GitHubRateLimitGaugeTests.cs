@@ -164,7 +164,58 @@ public class GitHubRateLimitGaugeTests : IDisposable
         coreReadings[0].Value.Should().Be(4998, "gauge must reflect the most recent update");
     }
 
+    // ── Refused (rate-limited) call ───────────────────────────────────────────
+
+    [Fact]
+    public async Task WhenRateLimited_GaugeEmitsTheRemainingValueOfTheRefusedCall()
+    {
+        await CreateProviderWithRateLimit(4950).InvokeWithResilienceAsync(
+            _ => Task.FromResult("ok"), "TestOp", CancellationToken.None);
+        var refused = CreateProviderWithRateLimit(0);
+
+        var act = () => refused.InvokeWithResilienceAsync<string>(
+            _ => throw new RateLimitExceededException(CreateRateLimitResponse()), "TestOp", CancellationToken.None);
+
+        await act.Should().ThrowAsync<CodingAgent.Pipeline.Models.RateLimitExceededException>();
+        _listener.RecordObservableInstruments();
+        _gaugeMeasurements.Should().ContainSingle().Which.Should().Be(("core", 0d));
+    }
+
+    [Fact]
+    public async Task WhenGraphQlCallRateLimited_GaugeEmitsZeroUnderGraphQlOnly()
+    {
+        await CreateProviderWithRateLimit(200).InvokeWithResilienceAsync(
+            _ => Task.FromResult("ok"), "TestGraphQlOp", CancellationToken.None, isGraphQL: true);
+        var refused = CreateProviderWithRateLimit(0);
+
+        var act = () => refused.InvokeWithResilienceAsync<string>(
+            _ => throw new RateLimitExceededException(CreateRateLimitResponse()), "TestGraphQlOp",
+            CancellationToken.None, isGraphQL: true);
+
+        await act.Should().ThrowAsync<CodingAgent.Pipeline.Models.RateLimitExceededException>();
+        _listener.RecordObservableInstruments();
+        _gaugeMeasurements.Should().ContainSingle().Which.Should().Be(("graphql", 0d));
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static IResponse CreateRateLimitResponse()
+    {
+        // Already past: the retry delay honours a future reset, and these tests do not wait for it.
+        var resetTime = DateTimeOffset.UtcNow.AddSeconds(-1);
+        var rateLimit = new RateLimit(5000, 0, resetTime.ToUnixTimeSeconds());
+        var apiInfo = new ApiInfo(
+            new Dictionary<string, Uri>(), new List<string>(), new List<string>(),
+            string.Empty, rateLimit);
+
+        var mock = new Mock<IResponse>();
+        mock.Setup(r => r.StatusCode).Returns(HttpStatusCode.Forbidden);
+        mock.Setup(r => r.Headers).Returns(new Dictionary<string, string>());
+        mock.Setup(r => r.Body).Returns("");
+        mock.Setup(r => r.ContentType).Returns("application/json");
+        mock.Setup(r => r.ApiInfo).Returns(apiInfo);
+        return mock.Object;
+    }
 
     private static TestableGaugeProvider CreateProviderWithRateLimit(long remaining)
     {
