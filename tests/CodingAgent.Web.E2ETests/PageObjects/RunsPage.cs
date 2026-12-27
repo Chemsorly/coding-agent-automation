@@ -167,10 +167,6 @@ public sealed class RunsPage
     /// Returns all issue identifiers rendered in the current page, in DOM order (top to bottom).
     /// Reads the bold "#identifier" span inside the Run column.
     /// </summary>
-    // TODO [WARNING]: td:nth-child(4) is a positional selector. Any reorder or insertion of a column
-    // before the Run column (column 4) will silently return wrong data from all callers
-    // (Scenario 4, 4b). Add a stable hook such as a data attribute (data-col="run") or a dedicated
-    // CSS class on the Razor template instead of relying on position.
     // TODO [WARNING]: The `if (hashIdx >= 0)` guard silently drops any cell whose text does not
     // contain '#'. If the Run-cell markup changes so the first span no longer includes '#', the
     // returned list will be shorter than expected and paging assertions (Assert.Equal(pageSize,
@@ -178,7 +174,7 @@ public sealed class RunsPage
     // than a clear parsing-failure message. Consider throwing if hashIdx < 0 for a fast-fail.
     public async Task<IReadOnlyList<string>> GetVisibleIssueIdentifiersAsync()
     {
-        var runCells = _page.Locator("tbody tr td:nth-child(4) span:first-child");
+        var runCells = _page.Locator("tbody tr td.runs-title-cell span:first-child");
         var count = await runCells.CountAsync();
         var ids = new List<string>(count);
         for (var i = 0; i < count; i++)
@@ -219,15 +215,11 @@ public sealed class RunsPage
     /// Returns the text content of the Duration cell for the row at <paramref name="rowIndex"/>.
     /// Duration is the 5th column (1-indexed) — "running", "Xs", "Xm Ys", or "Xh Ym".
     /// </summary>
-    // TODO [WARNING]: td:nth-child(5) is a positional selector. If a column is inserted before
-    // position 5 in Runs.razor, this silently reads the wrong cell. The conditional Tokens column
-    // sits at position 6 today so it does not shift column 5, but any future reorder would break
-    // this. Add a stable hook (data-col="duration" or a dedicated CSS class) on the Razor template.
     // Note: this method is currently unused by any test.
     public async Task<string?> GetDurationTextForRowAsync(int rowIndex)
     {
         // Duration column is the 5th td.
-        var cell = _page.Locator("tbody tr").Nth(rowIndex).Locator("td:nth-child(5)");
+        var cell = _page.Locator("tbody tr").Nth(rowIndex).Locator("td.runs-duration-cell");
         if (await cell.CountAsync() == 0)
             return null;
         return (await cell.InnerTextAsync()).Trim();

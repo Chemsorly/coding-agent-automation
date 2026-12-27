@@ -1438,6 +1438,21 @@ public class RunsPageComponentTests : BunitContext
     }
 
     [Fact]
+    public void RunsTable_StartsWithTheRun_ThenItsResult()
+    {
+        var cut = RenderRunsWith(MakeSummary("r1"));
+
+        var headers = cut.FindAll(".monitoring-table thead th").Select(h => h.TextContent.Trim()).ToList();
+        headers[0].Should().Be("Run", "a phone shows the first two columns: which run it is and how it ended");
+        headers[1].Should().StartWith("Result");
+        var cells = cut.FindAll(".monitoring-table tbody tr td");
+        cells[0].ClassList.Should().Contain("runs-title-cell");
+        cells[1].QuerySelector(".step-badge").Should().NotBeNull();
+        cut.Find(".monitoring-table colgroup col").GetAttribute("style").Should().Contain("300px",
+            "the column widths are positional, so the Run width moves with the column");
+    }
+
+    [Fact]
     public void RunsTable_LongTitle_IsCutAfter60CharactersWithEllipsis()
     {
         const string title = "0123456789012345678901234567890123456789012345678901234567890";
@@ -1455,7 +1470,7 @@ public class RunsPageComponentTests : BunitContext
 
         var cut = RenderRunsWith(MakeSummary("r1", startedAt: start, completedAt: start.AddMinutes(65)));
 
-        cut.Find("td.runs-title-cell + td").TextContent.Trim().Should().Be("1h 5m");
+        cut.Find("td.runs-duration-cell").TextContent.Trim().Should().Be("1h 5m");
     }
 
     [Fact]
@@ -1463,7 +1478,7 @@ public class RunsPageComponentTests : BunitContext
     {
         var cut = RenderRunsWith(MakeSummary("r1", PipelineStep.AnalyzingCode, running: true));
 
-        cut.Find("td.runs-title-cell + td").TextContent.Trim().Should().Be("running");
+        cut.Find("td.runs-duration-cell").TextContent.Trim().Should().Be("running");
     }
 
     [Fact]
