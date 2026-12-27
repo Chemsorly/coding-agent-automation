@@ -189,6 +189,25 @@ public sealed class AgentJobSnapshotTests
         snapshot.HeldPvcs.Should().BeEquivalentTo(["pvc-0"]);
     }
 
+    // Issue #5053: a dispatch that finds its Job records the claim the Job mounts, ended Job or not.
+    [Fact]
+    public void MountedBy_ShouldListTheClaimsOfThePodTemplate_AndSkipOtherVolumes()
+    {
+        var job = Job("dotnet.dotnet10.kiro", run: true, pvc: "pvc-0", terminal: "Complete");
+        job.Spec.Template.Spec.Volumes.Insert(0, new V1Volume { Name = "config", Secret = new V1SecretVolumeSource() });
+
+        AgentJobPvcs.MountedBy(job).Should().Equal("pvc-0");
+        AgentJobPvcs.MountedBy(new V1Job()).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void MountedBy_ShouldRejectNull()
+    {
+        var act = () => AgentJobPvcs.MountedBy(null!);
+
+        act.Should().Throw<ArgumentNullException>();
+    }
+
     [Fact]
     public async Task WhenTheListIsNull_ShouldCountNoJobs()
     {

@@ -17,13 +17,13 @@ using Serilog;
 
 // Bootstrap logger: captures log output during service registration (before UseSerilog takes over at Build())
 Log.Logger = HostBootstrap.CreateBootstrapLogger();
-// TODO: Web host has no startup-identity log; the other three hosts (Api, Scheduler, JobController)
-// all call HostBootstrap.LogStartupIdentity(...) immediately after CreateBootstrapLogger(). Add a
-// matching call here (read OTEL_SERVICE_NAME + SERVICE_VERSION and pass to LogStartupIdentity) so
-// all four hosts emit a consistent startup line and failed pod starts are easier to diagnose.
-// (review-findings #2865)
 
 var builder = WebApplication.CreateBuilder(args);
+
+// ── Startup identity log ─────────────────────────────────────────────────────
+var version = Environment.GetEnvironmentVariable(AgentDefaults.EnvServiceVersion) ?? "local";
+var serviceName = Environment.GetEnvironmentVariable(AgentDefaults.EnvOtelServiceName) ?? "coding-agent-web";
+HostBootstrap.LogStartupIdentity("Web", serviceName, version);
 
 // Spec 049: the chart renders the non-secret auth values to /app/config/auth.json. Environment
 // variables are added again afterwards so they keep precedence (secrets, overrides).

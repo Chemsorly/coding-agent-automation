@@ -38,7 +38,7 @@ public static partial class PipelineTelemetry
 
     /// <summary>
     /// Histogram: time from PR creation to merge, in seconds.
-    /// Only recorded when outcome is "merged" and createdAt is available from the PR creation cache.
+    /// Only recorded when outcome is "merged" and the creation time of the PR is known.
     /// </summary>
     public static readonly Histogram<double> PullRequestTimeToMerge;
 

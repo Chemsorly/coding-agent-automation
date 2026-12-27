@@ -1784,7 +1784,7 @@ public class HousekeepingServiceTests
         await ExecAsync(svc, provider, issues, prs: [], humanPrs: []);
 
         outcomeCalled.Should().Be(0,
-            "RecordPrOutcomesAsync must only run for pipeline PRs in _inFlight — human PRs must never trigger outcome metrics");
+            "RecordPrOutcomesAsync must only run for pipeline PRs in _openPrs — human PRs must never trigger outcome metrics");
     }
 
     // ── Failed required checks ────────────────────────────────────────────────
