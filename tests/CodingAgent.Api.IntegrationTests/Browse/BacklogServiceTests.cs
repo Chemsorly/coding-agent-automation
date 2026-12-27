@@ -813,7 +813,9 @@ public class BacklogServiceTests
         var pagedResult = new PagedResult<IssueSummary>
         {
             Items = new[] { new IssueSummary { Identifier = "42", Title = "Issue 42", Labels = labels, Description = "", Url = null } },
-            Page = 1, PageSize = 50, HasMore = false
+            Page = 1,
+            PageSize = 50,
+            HasMore = false
         };
         var provider = new Mock<IIssueProvider>();
         provider.Setup(p => p.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<CancellationToken>())).ReturnsAsync(pagedResult);
