@@ -254,12 +254,12 @@ public sealed class TriageContractsTests
 
     private static TriageAttempt Attempt(
         string workItemId = "w", TriageResult? result = null, TriageAttemptOutcome? outcome = null) => new()
-    {
-        WorkItemId = workItemId,
-        StartedAt = DateTimeOffset.UnixEpoch,
-        Result = result,
-        Outcome = outcome,
-    };
+        {
+            WorkItemId = workItemId,
+            StartedAt = DateTimeOffset.UnixEpoch,
+            Result = result,
+            Outcome = outcome,
+        };
 
     private static TriageResult Result(TriageVerdict verdict, TriageConfidence? confidence = null) => new()
     {
