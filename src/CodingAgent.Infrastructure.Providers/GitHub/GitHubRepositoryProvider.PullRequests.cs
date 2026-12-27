@@ -916,8 +916,8 @@ public partial class GitHubRepositoryProvider
             var pr = await ExecuteWithResilienceAsync(
                 client => client.PullRequest.Get(Owner, Repo, prNumber),
                 "GetPullRequestMergedState", ct);
-            // pr.Merged is true if the PR was merged; false if closed without merging.
-            return pr.Merged;
+            // pr.Merged is false for an open PR too, so only a closed one has an outcome.
+            return pr.State.Value == ItemState.Closed ? pr.Merged : null;
         }
         catch (Octokit.NotFoundException)
         {
@@ -929,11 +929,6 @@ public partial class GitHubRepositoryProvider
             // PRs that were simply deleted (404), which may inflate that outcome bucket. This is an
             // observability note rather than a correctness bug — the housekeeping path handles it
             // correctly — but keep in mind when interpreting the not_found rate for this operation.
-            return null;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Log.Warning(ex, "HousekeepingService: failed to determine merged state for PR #{PrNumber} — skipping metric", prNumber);
             return null;
         }
     }
