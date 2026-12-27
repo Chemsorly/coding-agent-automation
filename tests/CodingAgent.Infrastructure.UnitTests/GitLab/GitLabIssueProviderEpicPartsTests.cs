@@ -115,13 +115,21 @@ public class GitLabIssueProviderEpicPartsTests : IAsyncDisposable
         parts.Should().Equal(
             new EpicPart
             {
-                Identifier = "5", Title = "Open part", Description = "Body 5", Url = IssueUrl(ProjectId, 5),
-                IsClosed = false, IsAuthorVerified = true
+                Identifier = "5",
+                Title = "Open part",
+                Description = "Body 5",
+                Url = IssueUrl(ProjectId, 5),
+                IsClosed = false,
+                IsAuthorVerified = true
             },
             new EpicPart
             {
-                Identifier = "6", Title = "Closed part", Description = "Body 6", Url = IssueUrl(OtherProjectId, 6),
-                IsClosed = true, IsAuthorVerified = false
+                Identifier = "6",
+                Title = "Closed part",
+                Description = "Body 6",
+                Url = IssueUrl(OtherProjectId, 6),
+                IsClosed = true,
+                IsAuthorVerified = false
             },
             new EpicPart { Identifier = "9", Title = "", Description = "", Url = IssueUrl(ProjectId, 9) });
         // The token's user is read once, and no author is looked up among the project members

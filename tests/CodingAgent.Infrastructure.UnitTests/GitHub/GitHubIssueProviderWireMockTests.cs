@@ -905,19 +905,33 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
         parts.Should().Equal(
             new EpicPart
             {
-                Identifier = "12", Title = "Open part", Description = "Body 12", Url = IssueUrl(Owner, Repo, 12),
-                IsClosed = false, CloseReason = null, IsAuthorVerified = true
+                Identifier = "12",
+                Title = "Open part",
+                Description = "Body 12",
+                Url = IssueUrl(Owner, Repo, 12),
+                IsClosed = false,
+                CloseReason = null,
+                IsAuthorVerified = true
             },
             new EpicPart
             {
-                Identifier = "13", Title = "Done part", Description = "Body 13",
+                Identifier = "13",
+                Title = "Done part",
+                Description = "Body 13",
                 Url = IssueUrl(Owner, "other-repo", 13),
-                IsClosed = true, CloseReason = "completed", IsAuthorVerified = false
+                IsClosed = true,
+                CloseReason = "completed",
+                IsAuthorVerified = false
             },
             new EpicPart
             {
-                Identifier = "14", Title = "Dropped part", Description = "Body 14", Url = IssueUrl(Owner, Repo, 14),
-                IsClosed = true, CloseReason = "not_planned", IsAuthorVerified = true
+                Identifier = "14",
+                Title = "Dropped part",
+                Description = "Body 14",
+                Url = IssueUrl(Owner, Repo, 14),
+                IsClosed = true,
+                CloseReason = "not_planned",
+                IsAuthorVerified = true
             },
             new EpicPart { Identifier = "9", Title = "", Description = "", Url = null, IsAuthorVerified = false });
         // One request: no permission lookup for any author
@@ -960,7 +974,10 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
         scope.IsAuthorVerified.Should().BeTrue();
         scope.Parts.Should().Equal(new EpicPart
         {
-            Identifier = "42", Title = "This part", Description = "Body 42", Url = IssueUrl(Owner, Repo, 42),
+            Identifier = "42",
+            Title = "This part",
+            Description = "Body 42",
+            Url = IssueUrl(Owner, Repo, 42),
             IsAuthorVerified = true
         });
         RequestedPaths().Should().Equal(parentPath, partsPath);
