@@ -127,11 +127,27 @@ public interface IIssueProvider : IAsyncDisposable
     /// <summary>
     /// Makes the issue at <paramref name="subIssueUrl"/> a native sub-issue of <paramref name="parentIdentifier"/>
     /// (an issue of this provider's tracker). The sub-issue may live in another repository of the same platform.
-    /// Returns true when the link was made, false when the platform has no native sub-issues. Throws when the
+    /// On a platform without sub-issues for issues (GitLab) it links the two issues instead. Returns true when the
+    /// link was made, false when <paramref name="subIssueUrl"/> cannot be linked from here. Throws when the
     /// platform refused the link. Returns false by default so existing implementations don't break.
     /// </summary>
     Task<bool> AddSubIssueAsync(IssueIdentifier parentIdentifier, string subIssueUrl, CancellationToken ct)
         => Task.FromResult(false);
+
+    /// <summary>
+    /// The issues an epic was split into, open and closed: its native sub-issues (GitHub), or its linked issues that
+    /// carry <c>agent:generated</c> (GitLab). They may live in other repositories. Empty when there are none or the
+    /// platform cannot tell. Empty by default so existing implementations don't break.
+    /// </summary>
+    Task<IReadOnlyList<EpicPart>> ListEpicPartsAsync(IssueIdentifier epic, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<EpicPart>>([]);
+
+    /// <summary>
+    /// The epic that <paramref name="part"/> belongs to, with all its parts (<paramref name="part"/> included), or
+    /// null when it belongs to none. Null by default so existing implementations don't break.
+    /// </summary>
+    Task<EpicScope?> GetParentEpicScopeAsync(IssueIdentifier part, CancellationToken ct)
+        => Task.FromResult<EpicScope?>(null);
 
     /// <summary>
     /// Lists closed issues with optional label filtering and date cutoff, the most recently updated first.

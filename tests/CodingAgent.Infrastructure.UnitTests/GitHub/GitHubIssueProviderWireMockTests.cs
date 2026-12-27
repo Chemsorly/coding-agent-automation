@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using CodingAgent.Infrastructure.GitHub;
 using CodingAgent.Infrastructure.Persistence;
 using CodingAgent.Infrastructure;
+using CodingAgent.Pipeline.Models;
 using Octokit;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
@@ -848,6 +849,191 @@ public class GitHubIssueProviderWireMockTests : WireMockTestBase
         await provider.Invoking(p => p.AddSubIssueAsync(
                 "7", $"https://github.com/{Owner}/other-repo/issues/12", CancellationToken.None))
             .Should().ThrowAsync<ApiValidationException>();
+    }
+
+    // --- Parts of an epic ---
+
+    /// <summary>
+    /// An issue with the members the sub-issue and parent endpoints answer with. <see cref="BuildIssueJson"/> has no
+    /// <c>html_url</c>, <c>closed_at</c> or <c>state_reason</c>. Members that are null are left out of the answer.
+    /// </summary>
+    private static object SubIssueJson(
+        int number, string? title = null, string? body = null, string? url = null, string? login = null,
+        string type = "User", string? association = null, string? closedAt = null, string? stateReason = null) => new
+        {
+            id = number * 100,
+            number,
+            title,
+            body,
+            html_url = url,
+            state = closedAt is null ? "open" : "closed",
+            closed_at = closedAt,
+            state_reason = stateReason,
+            user = login is null ? null : new { login, id = 1, type },
+            author_association = association,
+            labels = Array.Empty<object>(),
+            created_at = "2026-01-01T00:00:00Z",
+            updated_at = "2026-01-01T00:00:00Z"
+        };
+
+    private static string IssueUrl(string owner, string repo, int number) =>
+        $"https://github.com/{owner}/{repo}/issues/{number}";
+
+    private List<string> RequestedPaths() =>
+        Server.LogEntries.Select(e => e.RequestMessage?.Path ?? string.Empty).ToList();
+
+    [Fact]
+    public async Task ListEpicPartsAsync_ReturnsOpenAndClosedPartsWithTheirCloseReason()
+    {
+        var path = ApiPath($"/repos/{Owner}/{Repo}/issues/7/sub_issues");
+        StubGet(path, new[]
+        {
+            // GitHub gives an open issue that was closed before the reason "reopened"
+            SubIssueJson(12, "Open part", "Body 12", IssueUrl(Owner, Repo, 12), "alice",
+                association: "MEMBER", stateReason: "reopened"),
+            SubIssueJson(13, "Done part", "Body 13", IssueUrl(Owner, "other-repo", 13), "mallory",
+                association: "NONE", closedAt: "2026-02-01T00:00:00Z", stateReason: "completed"),
+            SubIssueJson(14, "Dropped part", "Body 14", IssueUrl(Owner, Repo, 14), "pipeline-app[bot]",
+                type: "Bot", association: "NONE", closedAt: "2026-02-02T00:00:00Z", stateReason: "not_planned"),
+            // No title, body, URL or author
+            SubIssueJson(9)
+        });
+
+        await using var provider = CreateProvider();
+        var parts = await provider.ListEpicPartsAsync("7", CancellationToken.None);
+
+        parts.Should().Equal(
+            new EpicPart
+            {
+                Identifier = "12", Title = "Open part", Description = "Body 12", Url = IssueUrl(Owner, Repo, 12),
+                IsClosed = false, CloseReason = null, IsAuthorVerified = true
+            },
+            new EpicPart
+            {
+                Identifier = "13", Title = "Done part", Description = "Body 13",
+                Url = IssueUrl(Owner, "other-repo", 13),
+                IsClosed = true, CloseReason = "completed", IsAuthorVerified = false
+            },
+            new EpicPart
+            {
+                Identifier = "14", Title = "Dropped part", Description = "Body 14", Url = IssueUrl(Owner, Repo, 14),
+                IsClosed = true, CloseReason = "not_planned", IsAuthorVerified = true
+            },
+            new EpicPart { Identifier = "9", Title = "", Description = "", Url = null, IsAuthorVerified = false });
+        // One request: no permission lookup for any author
+        RequestedPaths().Should().Equal(path);
+        Server.LogEntries.Single().RequestMessage!.RawQuery.Should().Contain("per_page=100");
+    }
+
+    [Fact]
+    public async Task ListEpicPartsAsync_NoSubIssues_ReturnsAnEmptyList()
+    {
+        var path = ApiPath($"/repos/{Owner}/{Repo}/issues/7/sub_issues");
+        StubGet(path, Array.Empty<object>());
+
+        await using var provider = CreateProvider();
+        var parts = await provider.ListEpicPartsAsync("7", CancellationToken.None);
+
+        parts.Should().BeEmpty();
+        RequestedPaths().Should().Equal(path);
+    }
+
+    [Fact]
+    public async Task GetParentEpicScopeAsync_ParentInAnotherRepository_ListsThePartsThere()
+    {
+        var parentPath = ApiPath($"/repos/{Owner}/{Repo}/issues/42/parent");
+        var partsPath = ApiPath($"/repos/{Owner}/other-repo/issues/7/sub_issues");
+        StubGet(parentPath, SubIssueJson(7, "Epic title", "Epic body", IssueUrl(Owner, "other-repo", 7), "alice",
+            association: "MEMBER"));
+        StubGet(partsPath, new[]
+        {
+            SubIssueJson(42, "This part", "Body 42", IssueUrl(Owner, Repo, 42), "alice", association: "MEMBER")
+        });
+
+        await using var provider = CreateProvider();
+        var scope = await provider.GetParentEpicScopeAsync("42", CancellationToken.None);
+
+        scope.Should().NotBeNull();
+        scope!.Identifier.Should().Be("7");
+        scope.Title.Should().Be("Epic title");
+        scope.Url.Should().Be(IssueUrl(Owner, "other-repo", 7));
+        scope.IsAuthorVerified.Should().BeTrue();
+        scope.Parts.Should().Equal(new EpicPart
+        {
+            Identifier = "42", Title = "This part", Description = "Body 42", Url = IssueUrl(Owner, Repo, 42),
+            IsAuthorVerified = true
+        });
+        RequestedPaths().Should().Equal(parentPath, partsPath);
+    }
+
+    [Theory]
+    [InlineData("MEMBER", "User", true)]
+    [InlineData("NONE", "Bot", true)]
+    [InlineData("NONE", "User", false)]
+    public async Task GetParentEpicScopeAsync_VerifiesTheParentAuthorFromTheAnswerAlone(
+        string association, string type, bool expected)
+    {
+        var parentPath = ApiPath($"/repos/{Owner}/{Repo}/issues/42/parent");
+        var partsPath = ApiPath("/repos/other-owner/other-repo/issues/7/sub_issues");
+        StubGet(parentPath, SubIssueJson(7, "Epic", url: IssueUrl("other-owner", "other-repo", 7), login: "mallory",
+            type: type, association: association));
+        StubGet(partsPath, Array.Empty<object>());
+
+        await using var provider = CreateProvider();
+        var scope = await provider.GetParentEpicScopeAsync("42", CancellationToken.None);
+
+        scope!.IsAuthorVerified.Should().Be(expected);
+        RequestedPaths().Should().Equal(parentPath, partsPath);
+    }
+
+    [Fact]
+    public async Task GetParentEpicScopeAsync_NoParent_ReturnsNull()
+    {
+        var parentPath = ApiPath($"/repos/{Owner}/{Repo}/issues/42/parent");
+        StubGet(parentPath, new { message = "Not Found" }, 404);
+
+        await using var provider = CreateProvider();
+        var scope = await provider.GetParentEpicScopeAsync("42", CancellationToken.None);
+
+        scope.Should().BeNull();
+        RequestedPaths().Should().Equal(parentPath);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("https://github.com/o/r/pull/7")]
+    public async Task GetParentEpicScopeAsync_ParentWithoutAnIssueUrl_ReturnsNull(string? url)
+    {
+        var parentPath = ApiPath($"/repos/{Owner}/{Repo}/issues/42/parent");
+        StubGet(parentPath, SubIssueJson(7, "Epic", url: url));
+
+        await using var provider = CreateProvider();
+        var scope = await provider.GetParentEpicScopeAsync("42", CancellationToken.None);
+
+        scope.Should().BeNull();
+        RequestedPaths().Should().Equal(parentPath);
+    }
+
+    [Fact]
+    public async Task ListEpicPartsAsync_EmptyIdentifier_Throws()
+    {
+        await using var provider = CreateProvider();
+
+        var act = () => provider.ListEpicPartsAsync("", CancellationToken.None);
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("epic.Value");
+        Server.LogEntries.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task GetParentEpicScopeAsync_EmptyIdentifier_Throws()
+    {
+        await using var provider = CreateProvider();
+
+        var act = () => provider.GetParentEpicScopeAsync("", CancellationToken.None);
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("part.Value");
+        Server.LogEntries.Should().BeEmpty();
     }
 
     [Theory]

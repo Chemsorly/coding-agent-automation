@@ -60,12 +60,17 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
     public async Task<IssueDetail?> GetParentIssueAsync(IssueIdentifier identifier, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(identifier.Value);
-        var issueNumber = ParseIdentifier(identifier);
 
-        GitHubIssueDto parent;
+        var parent = await GetParentDtoAsync(ParseIdentifier(identifier), ct);
+        return parent is null ? null : MapToIssueDetail(parent, await IsAuthorVerifiedAsync(parent, ct));
+    }
+
+    /// <summary>The parent of the issue as GitHub answers it, or null when the issue has none.</summary>
+    private async Task<GitHubIssueDto?> GetParentDtoAsync(int issueNumber, CancellationToken ct)
+    {
         try
         {
-            parent = await ExecuteWithResilienceAsync(
+            return await ExecuteWithResilienceAsync(
                 async client =>
                 {
                     var uri = new Uri(client.Connection.BaseAddress, $"repos/{Owner}/{Repo}/issues/{issueNumber}/parent");
@@ -79,8 +84,6 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
             // GitHub answers 404 when the issue has no parent, and when the issue does not exist.
             return null;
         }
-
-        return MapToIssueDetail(parent, await IsAuthorVerifiedAsync(parent, ct));
     }
 
     public async Task<PagedResult<IssueSummary>> ListOpenIssuesAsync(int page, int pageSize,
@@ -493,6 +496,59 @@ public class GitHubIssueProvider : GitHubProviderBase, IIssueProvider
             "AddSubIssue", ct);
 
         return true;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<EpicPart>> ListEpicPartsAsync(IssueIdentifier epic, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(epic.Value);
+        return await ListSubIssuesAsync(Owner, Repo, ParseIdentifier(epic), ct);
+    }
+
+    /// <inheritdoc />
+    public async Task<EpicScope?> GetParentEpicScopeAsync(IssueIdentifier part, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(part.Value);
+
+        // The parent can live in another repository: its owner and repository come from its web URL.
+        if (await GetParentDtoAsync(ParseIdentifier(part), ct) is not { HtmlUrl: { } url } parent
+            || !TryParseIssueHtmlUrl(url, out var owner, out var repo, out var number))
+            return null;
+
+        return new EpicScope
+        {
+            Identifier = number.ToString(CultureInfo.InvariantCulture),
+            Title = parent.Title ?? string.Empty,
+            Url = url,
+            IsAuthorVerified = IsVerifiedByListing(parent.AuthorAssociation, IsBotAuthor(parent)),
+            Parts = await ListSubIssuesAsync(owner, repo, number, ct)
+        };
+    }
+
+    /// <summary>GitHub allows at most 100 sub-issues per issue, so one page holds them all.</summary>
+    private async Task<IReadOnlyList<EpicPart>> ListSubIssuesAsync(string owner, string repo, int number, CancellationToken ct)
+    {
+        var parameters = new Dictionary<string, string> { ["per_page"] = "100" };
+        var issues = await ExecuteWithResilienceAsync(
+            async client =>
+            {
+                var uri = new Uri(client.Connection.BaseAddress, $"repos/{owner}/{repo}/issues/{number}/sub_issues");
+                var response = await client.Connection.Get<List<GitHubIssueDto>>(uri, parameters, GitHubJsonMediaType, ct);
+                return response.Body;
+            },
+            "ListSubIssues", ct);
+
+        return issues.Select(i => new EpicPart
+        {
+            Identifier = i.Number.ToString(CultureInfo.InvariantCulture),
+            Title = i.Title ?? string.Empty,
+            Url = i.HtmlUrl,
+            IsClosed = i.ClosedAt is not null,
+            // An open issue can carry the reason "reopened"
+            CloseReason = i.ClosedAt is null ? null : i.StateReason,
+            IsAuthorVerified = IsVerifiedByListing(i.AuthorAssociation, IsBotAuthor(i)),
+            Description = i.Body ?? string.Empty
+        }).ToList();
     }
 
     /// <summary>
