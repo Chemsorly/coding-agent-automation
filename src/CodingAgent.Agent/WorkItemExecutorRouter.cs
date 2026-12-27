@@ -32,7 +32,7 @@ public sealed class WorkItemExecutorRouter : IWorkItemExecutor
 
     public async Task<JobCompletionPayload> ExecuteAsync(
         JobAssignmentMessage assignment,
-        HubConnection connection,
+        Func<HubConnection> connection,
         OutputBatcher outputBatcher,
         Action<PipelineStep?>? onStepChanged,
         CancellationToken ct)
@@ -52,7 +52,7 @@ public sealed class WorkItemExecutorRouter : IWorkItemExecutor
 
     private async Task<JobCompletionPayload> ExecuteConsolidationAsync(
         JobAssignmentMessage assignment,
-        HubConnection connection,
+        Func<HubConnection> connection,
         OutputBatcher outputBatcher,
         Action<PipelineStep?>? onStepChanged,
         CancellationToken ct)

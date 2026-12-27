@@ -68,7 +68,7 @@ public class IConsolidationExecutorTests
         mockConsolidation
             .Setup(x => x.ExecuteAsync(
                 It.IsAny<ConsolidationJobMessage>(),
-                It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
                 It.IsAny<OutputBatcher?>(),
                 It.IsAny<Action<PipelineStep?>?>(),
                 It.IsAny<CancellationToken>()))
@@ -87,7 +87,7 @@ public class IConsolidationExecutorTests
         var assignment = CreateMinimalAssignment(WorkItemTaskType.Consolidation);
         var result = await router.ExecuteAsync(
             assignment,
-            CreateDisconnectedConnection(),
+            () => CreateDisconnectedConnection(),
             new OutputBatcher(),
             _ => { },
             CancellationToken.None);
@@ -95,7 +95,7 @@ public class IConsolidationExecutorTests
         // Verify the mock was called (proves routing went to IConsolidationExecutor)
         mockConsolidation.Verify(x => x.ExecuteAsync(
             It.IsAny<ConsolidationJobMessage>(),
-            It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+            It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
             It.IsAny<OutputBatcher?>(),
             It.IsAny<Action<PipelineStep?>?>(),
             It.IsAny<CancellationToken>()), Times.Once);
@@ -111,7 +111,7 @@ public class IConsolidationExecutorTests
         mockConsolidation
             .Setup(x => x.ExecuteAsync(
                 It.IsAny<ConsolidationJobMessage>(),
-                It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
                 It.IsAny<OutputBatcher?>(),
                 It.IsAny<Action<PipelineStep?>?>(),
                 It.IsAny<CancellationToken>()))
@@ -131,7 +131,7 @@ public class IConsolidationExecutorTests
         var assignment = CreateMinimalAssignment(WorkItemTaskType.Consolidation);
         var result = await router.ExecuteAsync(
             assignment,
-            CreateDisconnectedConnection(),
+            () => CreateDisconnectedConnection(),
             new OutputBatcher(),
             _ => { },
             CancellationToken.None);

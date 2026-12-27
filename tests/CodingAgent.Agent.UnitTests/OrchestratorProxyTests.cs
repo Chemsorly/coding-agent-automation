@@ -33,7 +33,7 @@ public class OrchestratorProxyTests
             })
             .Build();
 
-        var act = () => new OrchestratorProxy(connection, null!);
+        var act = () => new OrchestratorProxy(() => connection, null!);
         act.Should().Throw<ArgumentNullException>().WithParameterName("jobId");
     }
 
@@ -47,7 +47,7 @@ public class OrchestratorProxyTests
             })
             .Build();
 
-        var proxy = new OrchestratorProxy(connection, "job-1");
+        var proxy = new OrchestratorProxy(() => connection, "job-1");
 
         proxy.Should().BeAssignableTo<IAgentIssueOperations>();
     }
@@ -64,7 +64,7 @@ public class OrchestratorProxyTests
             })
             .Build();
 
-        var proxy = new OrchestratorProxy(connection, "job-42");
+        var proxy = new OrchestratorProxy(() => connection, "job-42");
 
         // Act — calling PostCommentAsync on a disconnected connection will throw,
         // but we verify the method signature and parameter types are correct
@@ -85,7 +85,7 @@ public class OrchestratorProxyTests
             })
             .Build();
 
-        var proxy = new OrchestratorProxy(connection, "job-42");
+        var proxy = new OrchestratorProxy(() => connection, "job-42");
 
         var act = () => proxy.SwapLabelAsync("issue-1", "agent:done", CancellationToken.None);
 
@@ -104,7 +104,7 @@ public class OrchestratorProxyTests
             })
             .Build();
 
-        var proxy = new OrchestratorProxy(connection, "job-42");
+        var proxy = new OrchestratorProxy(() => connection, "job-42");
 
         var act = () => proxy.RequestTokenRefreshAsync(ProviderKind.Repository, CancellationToken.None);
 
@@ -282,7 +282,7 @@ public class OrchestratorProxyTests
                 options.HttpMessageHandlerFactory = _ => new NoOpHandler();
             })
             .Build();
-        return new OrchestratorProxy(connection, "job-1");
+        return new OrchestratorProxy(() => connection, "job-1");
     }
 
     /// <summary>
@@ -299,7 +299,7 @@ public class OrchestratorProxyTests
                 options.HttpMessageHandlerFactory = _ => new NoOpHandler();
             })
             .Build();
-        return new OrchestratorProxy(connection, "job-1", tokenRefreshDelegate);
+        return new OrchestratorProxy(() => connection, "job-1", tokenRefreshDelegate);
     }
 
     [Fact]

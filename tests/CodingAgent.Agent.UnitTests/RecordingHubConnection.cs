@@ -11,10 +11,10 @@ namespace CodingAgent.Agent.UnitTests;
 internal sealed record HubInvocation(string MethodName, object?[] Args);
 
 /// <summary>
-/// <see cref="HubConnection"/> test double that never opens a transport. The <c>InvokeAsync</c> extension
-/// methods end in <c>InvokeCoreAsync</c>, which this class overrides to record the call and complete it
-/// (or fail it with <see cref="InvokeException"/>), so tests can observe hub calls such as
-/// <c>RegisterAgent</c> and <c>DeregisterAgent</c> without a server.
+/// <see cref="HubConnection"/> test double that never opens a transport. The <c>InvokeAsync</c> and
+/// <c>SendAsync</c> extension methods end in <c>InvokeCoreAsync</c> and <c>SendCoreAsync</c>, which this class
+/// overrides to record the call and complete it (or fail it with <see cref="InvokeException"/>), so tests can
+/// observe hub calls such as <c>RegisterAgent</c> and <c>ReportStepTransition</c> without a server.
 /// </summary>
 internal sealed class RecordingHubConnection : HubConnection
 {
@@ -44,6 +44,9 @@ internal sealed class RecordingHubConnection : HubConnection
     /// </summary>
     public Queue<Exception?> InvokeExceptionQueue { get; } = new();
 
+    /// <summary>What a successful invocation of a hub method returns; null for methods not listed.</summary>
+    public Dictionary<string, object> Results { get; } = new();
+
     /// <summary>Snapshot of the invocations recorded so far, in call order.</summary>
     public IReadOnlyList<HubInvocation> Invocations
     {
@@ -72,6 +75,10 @@ internal sealed class RecordingHubConnection : HubConnection
             waiter.Reached.TrySetResult();
     }
 
+    public override Task SendCoreAsync(
+        string methodName, object?[] args, CancellationToken cancellationToken = default)
+        => InvokeCoreAsync(methodName, typeof(object), args, cancellationToken);
+
     public override Task<object?> InvokeCoreAsync(
         string methodName, Type returnType, object?[] args, CancellationToken cancellationToken = default)
     {
@@ -87,7 +94,7 @@ internal sealed class RecordingHubConnection : HubConnection
         }
 
         return ex is null
-            ? Task.FromResult<object?>(null)
+            ? Task.FromResult<object?>(Results.GetValueOrDefault(methodName))
             : Task.FromException<object?>(ex);
     }
 }

@@ -28,14 +28,14 @@ public class OrchestratorProxySingleFlightTests
     [Fact]
     public void OrchestratorProxy_IsIDisposable()
     {
-        var proxy = new OrchestratorProxy(BuildDummyConnection(), "job-1");
+        var proxy = new OrchestratorProxy(() => BuildDummyConnection(), "job-1");
         proxy.Should().BeAssignableTo<IDisposable>();
     }
 
     [Fact]
     public void Dispose_DoesNotThrow()
     {
-        var proxy = new OrchestratorProxy(BuildDummyConnection(), "job-1");
+        var proxy = new OrchestratorProxy(() => BuildDummyConnection(), "job-1");
         var act = () => proxy.Dispose();
         act.Should().NotThrow();
     }
@@ -43,7 +43,7 @@ public class OrchestratorProxySingleFlightTests
     [Fact]
     public void Dispose_Idempotent()
     {
-        var proxy = new OrchestratorProxy(BuildDummyConnection(), "job-1");
+        var proxy = new OrchestratorProxy(() => BuildDummyConnection(), "job-1");
         proxy.Dispose();
         var act = () => proxy.Dispose();
         act.Should().NotThrow("double-dispose must be safe");
@@ -56,7 +56,7 @@ public class OrchestratorProxySingleFlightTests
     {
         var callCount = 0;
         var proxy = new OrchestratorProxy(
-            BuildDummyConnection(), "job",
+            () => BuildDummyConnection(), "job",
             (_, _, _) =>
             {
                 callCount++;
@@ -82,7 +82,7 @@ public class OrchestratorProxySingleFlightTests
         var gate = new TaskCompletionSource<TokenRefreshResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         var proxy = new OrchestratorProxy(
-            BuildDummyConnection(), "job",
+            () => BuildDummyConnection(), "job",
             (_, _, ct) =>
             {
                 Interlocked.Increment(ref callCount);
@@ -116,7 +116,7 @@ public class OrchestratorProxySingleFlightTests
     {
         var callCount = 0;
         var proxy = new OrchestratorProxy(
-            BuildDummyConnection(), "job",
+            () => BuildDummyConnection(), "job",
             (kind, _, _) =>
             {
                 Interlocked.Increment(ref callCount);
@@ -142,7 +142,7 @@ public class OrchestratorProxySingleFlightTests
         // HubException (which is NOT retried) so the first call definitively fails.
         var callCount = 0;
         var proxy = new OrchestratorProxy(
-            BuildDummyConnection(), "job",
+            () => BuildDummyConnection(), "job",
             (_, _, _) =>
             {
                 Interlocked.Increment(ref callCount);
@@ -169,7 +169,7 @@ public class OrchestratorProxySingleFlightTests
     {
         var gate = new TaskCompletionSource<TokenRefreshResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
         var proxy = new OrchestratorProxy(
-            BuildDummyConnection(), "job",
+            () => BuildDummyConnection(), "job",
             (_, _, _) => gate.Task);
 
         var tasks = Enumerable.Range(0, 3)
@@ -197,7 +197,7 @@ public class OrchestratorProxySingleFlightTests
     {
         var callCount = 0;
         var proxy = new OrchestratorProxy(
-            BuildDummyConnection(), "job",
+            () => BuildDummyConnection(), "job",
             (_, _, _) =>
             {
                 Interlocked.Increment(ref callCount);
@@ -223,7 +223,7 @@ public class OrchestratorProxySingleFlightTests
         // retried by FetchTokenFromHubAsync up to TokenVendMaxRetries times.
         var callCount = 0;
         var proxy = new OrchestratorProxy(
-            BuildDummyConnection(), "job",
+            () => BuildDummyConnection(), "job",
             (_, _, _) =>
             {
                 Interlocked.Increment(ref callCount);
@@ -246,7 +246,7 @@ public class OrchestratorProxySingleFlightTests
         // It must NOT be retried — it should propagate immediately.
         var callCount = 0;
         var proxy = new OrchestratorProxy(
-            BuildDummyConnection(), "job",
+            () => BuildDummyConnection(), "job",
             (_, _, _) =>
             {
                 Interlocked.Increment(ref callCount);
@@ -267,7 +267,7 @@ public class OrchestratorProxySingleFlightTests
         // When all retry attempts are exhausted the last transient exception should be rethrown.
         var callCount = 0;
         var proxy = new OrchestratorProxy(
-            BuildDummyConnection(), "job",
+            () => BuildDummyConnection(), "job",
             (_, _, _) =>
             {
                 Interlocked.Increment(ref callCount);
@@ -399,7 +399,7 @@ public class OrchestratorProxySingleFlightTests
     {
         // An unstarted connection reads Disconnected. It never comes back, so the token request must
         // fail through the real call path as it did before the reconnect wait was added, not hang.
-        var proxy = new OrchestratorProxy(BuildDummyConnection(), "job");
+        var proxy = new OrchestratorProxy(() => BuildDummyConnection(), "job");
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 
         var act = async () => await proxy.RequestTokenRefreshAsync(ProviderKind.Repository, cts.Token);
@@ -417,7 +417,7 @@ public class OrchestratorProxySingleFlightTests
         // keys. A false-scoped token must never be served for a true request and vice versa.
         var callCount = 0;
         var proxy = new OrchestratorProxy(
-            BuildDummyConnection(), "job",
+            () => BuildDummyConnection(), "job",
             (kind, includeIssue, _) =>
             {
                 Interlocked.Increment(ref callCount);

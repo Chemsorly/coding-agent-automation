@@ -37,7 +37,7 @@ public class AgentProviderFactoryTests
                 options.HttpMessageHandlerFactory = _ => new NoOpHandler();
             })
             .Build();
-        return new OrchestratorProxy(connection, "test-job");
+        return new OrchestratorProxy(() => connection, "test-job");
     }
 
     [Fact]

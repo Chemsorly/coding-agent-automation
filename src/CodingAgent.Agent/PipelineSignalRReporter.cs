@@ -30,7 +30,8 @@ namespace CodingAgent.Agent;
 public sealed class PipelineSignalRReporter : IAsyncDisposable
 {
     private readonly SemaphoreSlim _signalrLock = new(1, 1);
-    private readonly HubConnection _connection;
+    // Resolved for every call: the agent replaces its connection when it cannot re-register on it.
+    private readonly Func<HubConnection> _connection;
     private readonly OutputBatcher _outputBatcher;
     private readonly string _jobId;
     private readonly PipelineRun _run;
@@ -39,7 +40,7 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
     private int _disposed;
 
     public PipelineSignalRReporter(
-        HubConnection connection,
+        Func<HubConnection> connection,
         OutputBatcher outputBatcher,
         string jobId,
         PipelineRun run,
@@ -105,7 +106,7 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
     /// </summary>
     public async Task ReportBrainSyncResultAsync(bool contextLoaded, int fileCount, CancellationToken ct)
     {
-        try { await _connection.InvokeAsync(HubMethodNames.ReportBrainSyncResult, _jobId, contextLoaded, fileCount, ct); }
+        try { await _connection().InvokeAsync(HubMethodNames.ReportBrainSyncResult, _jobId, contextLoaded, fileCount, ct); }
         catch (Exception ex) { _logger.Warning(ex, "Failed to report brain sync result"); }
     }
 
@@ -120,7 +121,7 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
         _run.CurrentStep = step;
         try
         {
-            await _connection.InvokeAsync(HubMethodNames.ReportStepTransition, _jobId, step, DateTimeOffset.UtcNow, (Dictionary<string, string>?)null, ct);
+            await _connection().InvokeAsync(HubMethodNames.ReportStepTransition, _jobId, step, DateTimeOffset.UtcNow, (Dictionary<string, string>?)null, ct);
         }
         catch (Exception ex)
         {
@@ -144,7 +145,7 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
             _onStepChanged?.Invoke(step);
 
             var metadata = BuildStepMetadata(_run, step);
-            await _connection.SendAsync(HubMethodNames.ReportStepTransition, _jobId, step, DateTimeOffset.UtcNow, metadata, ct);
+            await _connection().SendAsync(HubMethodNames.ReportStepTransition, _jobId, step, DateTimeOffset.UtcNow, metadata, ct);
         }
         catch (Exception ex)
         {
@@ -172,7 +173,7 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
     /// </summary>
     internal async Task ReportQualityGateResultInternalAsync(QualityGateReport report, CancellationToken ct)
     {
-        try { await _connection.SendAsync(HubMethodNames.ReportQualityGateResult, _jobId, report, ct); }
+        try { await _connection().SendAsync(HubMethodNames.ReportQualityGateResult, _jobId, report, ct); }
         catch (Exception ex)
         {
             _logger.Warning(ex, "Failed to report quality gate result");
@@ -185,7 +186,7 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
     /// </summary>
     internal async Task ReportPipelineRunEventInternalAsync(PipelineRunEventReport report, CancellationToken ct)
     {
-        try { await _connection.SendAsync(HubMethodNames.ReportPipelineRunEvent, _jobId, report, ct); }
+        try { await _connection().SendAsync(HubMethodNames.ReportPipelineRunEvent, _jobId, report, ct); }
         catch (Exception ex)
         {
             _logger.Warning(ex, "Failed to report pipeline run event (kind={Kind})", report.Kind);

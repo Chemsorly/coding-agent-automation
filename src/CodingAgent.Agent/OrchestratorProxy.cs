@@ -18,7 +18,8 @@ namespace CodingAgent.Agent;
 /// </summary>
 public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
 {
-    private readonly HubConnection _connection;
+    // Resolved for every call: the agent replaces its connection when it cannot re-register on it.
+    private readonly Func<HubConnection> _connection;
     private readonly string _jobId;
     private readonly ResiliencePipeline _signalRPipeline;
 
@@ -46,7 +47,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
     /// </summary>
     private readonly Func<ProviderKind, bool, CancellationToken, Task<TokenRefreshResponse>>? _tokenRefreshDelegate;
 
-    public OrchestratorProxy(HubConnection connection, string jobId)
+    public OrchestratorProxy(Func<HubConnection> connection, string jobId)
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(jobId);
@@ -63,7 +64,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
     /// without needing a started <see cref="HubConnection"/>.
     /// </summary>
     internal OrchestratorProxy(
-        HubConnection connection,
+        Func<HubConnection> connection,
         string jobId,
         Func<ProviderKind, bool, CancellationToken, Task<TokenRefreshResponse>> tokenRefreshDelegate)
         : this(connection, jobId)
@@ -106,7 +107,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         body = MaskSecrets(body);
         return _signalRPipeline.ExecuteAsync(async token =>
         {
-            await _connection.InvokeAsync(
+            await _connection().InvokeAsync(
                 HubMethodNames.RequestPostComment,
                 _jobId,
                 CommentType.Analysis,
@@ -124,7 +125,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         ArgumentException.ThrowIfNullOrEmpty(issueIdentifier.Value);
         ArgumentNullException.ThrowIfNull(newLabel);
         return _signalRPipeline.ExecuteAsync(async token =>
-            await _connection.InvokeAsync(HubMethodNames.RequestLabelChange, _jobId, newLabel, (int)LabelTargetKind.Issue, token), ct).AsTask();
+            await _connection().InvokeAsync(HubMethodNames.RequestLabelChange, _jobId, newLabel, (int)LabelTargetKind.Issue, token), ct).AsTask();
     }
 
     /// <summary>
@@ -136,7 +137,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         ArgumentException.ThrowIfNullOrEmpty(identifier.Value);
         ArgumentNullException.ThrowIfNull(newLabel);
         return _signalRPipeline.ExecuteAsync(async token =>
-            await _connection.InvokeAsync(HubMethodNames.RequestLabelChange, _jobId, newLabel, (int)targetKind, token), ct).AsTask();
+            await _connection().InvokeAsync(HubMethodNames.RequestLabelChange, _jobId, newLabel, (int)targetKind, token), ct).AsTask();
     }
 
     /// <summary>
@@ -282,10 +283,10 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
                 if (_tokenRefreshDelegate is not null)
                     return await _tokenRefreshDelegate(kind, includeIssuePermission, ct);
 
-                await WaitWhileHubReconnectingAsync(() => _connection.State, TokenVendReconnectPollInterval, _jobId, ct);
+                await WaitWhileHubReconnectingAsync(() => _connection().State, TokenVendReconnectPollInterval, _jobId, ct);
 
                 return await _signalRPipeline.ExecuteAsync(async token =>
-                    await _connection.InvokeAsync<TokenRefreshResponse>(
+                    await _connection().InvokeAsync<TokenRefreshResponse>(
                         HubMethodNames.RequestTokenRefresh, _jobId, kind, includeIssuePermission, token), ct);
             }
             catch (HubException)
@@ -326,7 +327,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         body = MaskSecrets(body);
 
         return await _signalRPipeline.ExecuteAsync(async token =>
-            await _connection.InvokeAsync<CreatedIssueResult>(
+            await _connection().InvokeAsync<CreatedIssueResult>(
                 HubMethodNames.RequestCreateIssue, _jobId, title, body, labels, token), ct);
     }
 
@@ -345,7 +346,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         body = MaskSecrets(body);
 
         return await _signalRPipeline.ExecuteAsync(async token =>
-            await _connection.InvokeAsync<CreatedIssueResult>(
+            await _connection().InvokeAsync<CreatedIssueResult>(
                 HubMethodNames.RequestCreateIssueForProvider, _jobId, issueProviderConfigId, title, body, labels, token), ct);
     }
 
@@ -355,7 +356,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
     public async Task<PagedResult<IssueSummary>> ListOpenIssuesAsync(int page, int pageSize, IReadOnlyList<string>? labels, CancellationToken ct)
     {
         return await _signalRPipeline.ExecuteAsync(async token =>
-            await _connection.InvokeAsync<PagedResult<IssueSummary>>(
+            await _connection().InvokeAsync<PagedResult<IssueSummary>>(
                 HubMethodNames.RequestListOpenIssues, _jobId, page, pageSize, labels, token), ct);
     }
 
@@ -366,7 +367,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
     public async Task<PagedResult<IssueSummary>> ListClosedIssuesAsync(int page, int pageSize, IReadOnlyList<string>? labels, DateTime? since, CancellationToken ct)
     {
         return await _signalRPipeline.ExecuteAsync(async token =>
-            await _connection.InvokeAsync<PagedResult<IssueSummary>>(
+            await _connection().InvokeAsync<PagedResult<IssueSummary>>(
                 HubMethodNames.RequestListClosedIssues, _jobId, page, pageSize, labels, since, token), ct);
     }
 
@@ -380,7 +381,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         ArgumentNullException.ThrowIfNull(issueProviderConfigId);
 
         return await _signalRPipeline.ExecuteAsync(async token =>
-            await _connection.InvokeAsync<PagedResult<IssueSummary>>(
+            await _connection().InvokeAsync<PagedResult<IssueSummary>>(
                 HubMethodNames.RequestListOpenIssuesForProvider, _jobId, issueProviderConfigId, page, pageSize, labels, token), ct);
     }
 
@@ -394,7 +395,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         ArgumentNullException.ThrowIfNull(issueProviderConfigId);
 
         return await _signalRPipeline.ExecuteAsync(async token =>
-            await _connection.InvokeAsync<PagedResult<IssueSummary>>(
+            await _connection().InvokeAsync<PagedResult<IssueSummary>>(
                 HubMethodNames.RequestListClosedIssuesForProvider, _jobId, issueProviderConfigId, page, pageSize, labels, since, token), ct);
     }
 
@@ -406,7 +407,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         ArgumentException.ThrowIfNullOrEmpty(identifier.Value);
 
         return await _signalRPipeline.ExecuteAsync(async token =>
-            await _connection.InvokeAsync<IssueDetail>(
+            await _connection().InvokeAsync<IssueDetail>(
                 HubMethodNames.RequestGetIssue, _jobId, identifier, token), ct);
     }
 
@@ -418,7 +419,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         ArgumentException.ThrowIfNullOrEmpty(identifier.Value);
 
         return await _signalRPipeline.ExecuteAsync(async token =>
-            await _connection.InvokeAsync<IReadOnlyList<IssueComment>>(
+            await _connection().InvokeAsync<IReadOnlyList<IssueComment>>(
                 HubMethodNames.RequestListComments, _jobId, identifier, token), ct);
     }
 
@@ -432,7 +433,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         body = MaskSecrets(body);
 
         return _signalRPipeline.ExecuteAsync(async token =>
-            await _connection.InvokeAsync(
+            await _connection().InvokeAsync(
                 HubMethodNames.RequestUpdateComment, _jobId, issueIdentifier, commentId.ToString(), body, token), ct).AsTask();
     }
 
@@ -444,7 +445,7 @@ public sealed class OrchestratorProxy : IAgentIssueOperations, IDisposable
         ArgumentException.ThrowIfNullOrEmpty(resultJson);
 
         return _signalRPipeline.ExecuteAsync(async token =>
-            await _connection.InvokeAsync(
+            await _connection().InvokeAsync(
                 HubMethodNames.ReportTriageResult, _jobId, resultJson, token), ct).AsTask();
     }
 }

@@ -37,6 +37,9 @@ internal sealed class FakeHubConnectionManager : IHubConnectionManager
     /// </summary>
     public Func<CancellationToken, Task>? StartFunc { get; set; }
 
+    /// <summary>When set, <see cref="DisposeAsync"/> returns this task, so a test can hold the disposal pending.</summary>
+    public Task? DisposeGate { get; set; }
+
     // Events (wired by WireEventHandlers)
     // CS0067 suppressed: events are wired via += in WireEventHandlers; the compiler cannot see external subscribers
 #pragma warning disable CS0067
@@ -94,7 +97,7 @@ internal sealed class FakeHubConnectionManager : IHubConnectionManager
         DisposeCallCount++;
         if (DisposeException is not null)
             throw DisposeException;
-        return ValueTask.CompletedTask;
+        return DisposeGate is null ? ValueTask.CompletedTask : new ValueTask(DisposeGate);
     }
 
     // ── Test helpers to fire lifecycle events ────────────────────────────

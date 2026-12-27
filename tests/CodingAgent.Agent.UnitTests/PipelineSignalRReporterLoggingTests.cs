@@ -231,7 +231,7 @@ public class PipelineSignalRReporterLoggingTests
             StartedAt = DateTime.UtcNow
         };
         var batcher = new OutputBatcher();
-        return new PipelineSignalRReporter(connection, batcher, "job-sig-test", run, null, logger);
+        return new PipelineSignalRReporter(() => connection, batcher, "job-sig-test", run, null, logger);
     }
 
     /// <summary>

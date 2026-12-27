@@ -46,7 +46,7 @@ public class AgentJobRunnerTests
             CompletedAt = DateTimeOffset.UtcNow
         };
         _mockExecutor.Setup(e => e.ExecuteAsync(
-            It.IsAny<JobAssignmentMessage>(), It.IsAny<HubConnection>(),
+            It.IsAny<JobAssignmentMessage>(), It.IsAny<Func<HubConnection>>(),
             It.IsAny<OutputBatcher>(), It.IsAny<Action<PipelineStep?>>(),
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(expected);
@@ -62,7 +62,7 @@ public class AgentJobRunnerTests
     public async Task ExecuteAsync_OperationCanceledException_ReturnsCancelledPayload()
     {
         _mockExecutor.Setup(e => e.ExecuteAsync(
-            It.IsAny<JobAssignmentMessage>(), It.IsAny<HubConnection>(),
+            It.IsAny<JobAssignmentMessage>(), It.IsAny<Func<HubConnection>>(),
             It.IsAny<OutputBatcher>(), It.IsAny<Action<PipelineStep?>>(),
             It.IsAny<CancellationToken>()))
             .ThrowsAsync(new OperationCanceledException());
@@ -81,7 +81,7 @@ public class AgentJobRunnerTests
     public async Task ExecuteAsync_OperationCanceledException_SetsRunModeFromLinkedPr()
     {
         _mockExecutor.Setup(e => e.ExecuteAsync(
-            It.IsAny<JobAssignmentMessage>(), It.IsAny<HubConnection>(),
+            It.IsAny<JobAssignmentMessage>(), It.IsAny<Func<HubConnection>>(),
             It.IsAny<OutputBatcher>(), It.IsAny<Action<PipelineStep?>>(),
             It.IsAny<CancellationToken>()))
             .ThrowsAsync(new OperationCanceledException());
@@ -97,7 +97,7 @@ public class AgentJobRunnerTests
     public async Task ExecuteAsync_GeneralException_ReturnsFailedPayload()
     {
         _mockExecutor.Setup(e => e.ExecuteAsync(
-            It.IsAny<JobAssignmentMessage>(), It.IsAny<HubConnection>(),
+            It.IsAny<JobAssignmentMessage>(), It.IsAny<Func<HubConnection>>(),
             It.IsAny<OutputBatcher>(), It.IsAny<Action<PipelineStep?>>(),
             It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("Something broke"));
@@ -117,7 +117,7 @@ public class AgentJobRunnerTests
     public async Task ExecuteAsync_GeneralException_SetsRunModeFromLinkedPr()
     {
         _mockExecutor.Setup(e => e.ExecuteAsync(
-            It.IsAny<JobAssignmentMessage>(), It.IsAny<HubConnection>(),
+            It.IsAny<JobAssignmentMessage>(), It.IsAny<Func<HubConnection>>(),
             It.IsAny<OutputBatcher>(), It.IsAny<Action<PipelineStep?>>(),
             It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("fail"));
@@ -135,7 +135,7 @@ public class AgentJobRunnerTests
         var assignmentNoPr = _assignment with { LinkedPullRequest = null };
 
         _mockExecutor.Setup(e => e.ExecuteAsync(
-            It.IsAny<JobAssignmentMessage>(), It.IsAny<HubConnection>(),
+            It.IsAny<JobAssignmentMessage>(), It.IsAny<Func<HubConnection>>(),
             It.IsAny<OutputBatcher>(), It.IsAny<Action<PipelineStep?>>(),
             It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("fail"));
@@ -152,10 +152,10 @@ public class AgentJobRunnerTests
     {
         PipelineStep? reportedStep = null;
         _mockExecutor.Setup(e => e.ExecuteAsync(
-            It.IsAny<JobAssignmentMessage>(), It.IsAny<HubConnection>(),
+            It.IsAny<JobAssignmentMessage>(), It.IsAny<Func<HubConnection>>(),
             It.IsAny<OutputBatcher>(), It.IsAny<Action<PipelineStep?>>(),
             It.IsAny<CancellationToken>()))
-            .Callback<JobAssignmentMessage, HubConnection, OutputBatcher, Action<PipelineStep?>, CancellationToken>(
+            .Callback<JobAssignmentMessage, Func<HubConnection>, OutputBatcher, Action<PipelineStep?>, CancellationToken>(
                 (_, _, _, onStep, _) => onStep?.Invoke(PipelineStep.RunningQualityGates))
             .ReturnsAsync(new JobCompletionPayload { FinalStep = PipelineStep.Completed, CompletedAt = DateTimeOffset.UtcNow });
 
@@ -179,7 +179,7 @@ public class AgentJobRunnerTests
             FinalLabel = AgentLabels.Cancelled
         };
         _mockExecutor.Setup(e => e.ExecuteAsync(
-            It.IsAny<JobAssignmentMessage>(), It.IsAny<HubConnection>(),
+            It.IsAny<JobAssignmentMessage>(), It.IsAny<Func<HubConnection>>(),
             It.IsAny<OutputBatcher>(), It.IsAny<Action<PipelineStep?>>(),
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(cancelledPayload);
@@ -204,7 +204,7 @@ public class AgentJobRunnerTests
             CompletedAt = DateTimeOffset.UtcNow
         };
         _mockExecutor.Setup(e => e.ExecuteAsync(
-            It.IsAny<JobAssignmentMessage>(), It.IsAny<HubConnection>(),
+            It.IsAny<JobAssignmentMessage>(), It.IsAny<Func<HubConnection>>(),
             It.IsAny<OutputBatcher>(), It.IsAny<Action<PipelineStep?>>(),
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(completedPayload);
@@ -231,7 +231,7 @@ public class AgentJobRunnerTests
             CompletedAt = DateTimeOffset.UtcNow
         };
         _mockExecutor.Setup(e => e.ExecuteAsync(
-            It.IsAny<JobAssignmentMessage>(), It.IsAny<HubConnection>(),
+            It.IsAny<JobAssignmentMessage>(), It.IsAny<Func<HubConnection>>(),
             It.IsAny<OutputBatcher>(), It.IsAny<Action<PipelineStep?>>(),
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(nonTerminalPayload);
