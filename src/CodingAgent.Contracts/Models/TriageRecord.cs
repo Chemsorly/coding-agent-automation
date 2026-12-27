@@ -44,7 +44,11 @@ public enum TriageState
 
     /// <summary>A person dismissed the triage.</summary>
     [JsonStringEnumMemberName("dismissed")]
-    Dismissed
+    Dismissed,
+
+    /// <summary>An epic check found every goal met; nothing waits for a person.</summary>
+    [JsonStringEnumMemberName("goals_met")]
+    GoalsMet
 }
 
 /// <summary>How an attempt's run ended, when it ended without a result.</summary>
@@ -69,6 +73,9 @@ public sealed record TriageRecord
     public required Guid Id { get; init; }
     public required string ProjectId { get; init; }
     public required TriageSource Source { get; init; }
+
+    /// <summary>Whether the latest attempt is an epic check: the triage of an epic whose parts are all closed.</summary>
+    public bool IsEpicCheck { get; init; }
 
     /// <summary>Tracker of the issue (<see cref="TriageSource.Issue"/> only).</summary>
     public string? IssueProviderConfigId { get; init; }

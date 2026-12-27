@@ -350,4 +350,21 @@ public sealed class AssignmentEnricherTriageTests
         rendered.IndexOf("Look at the queue", StringComparison.Ordinal)
             .Should().BeGreaterThan(rendered.IndexOf("## Feedback for this attempt", StringComparison.Ordinal));
     }
+
+    [Theory]
+    [InlineData(TriageVerdict.GapsFound, "gaps found")]
+    [InlineData(TriageVerdict.GoalsMet, "goals met")]
+    public void Context_NamesTheVerdictOfAnEarlierEpicCheck(TriageVerdict verdict, string expected)
+    {
+        var triage = OperatorTriage(new TriageAttempt
+        {
+            WorkItemId = "run-1",
+            StartedAt = DateTimeOffset.UtcNow,
+            Result = new TriageResult { Verdict = verdict, Summary = "Checked the epic" },
+        });
+
+        var rendered = TriageContextRenderer.RenderContext(triage, "run-2", [], reportToTracker: false);
+
+        rendered.Should().Contain($"· {expected}");
+    }
 }

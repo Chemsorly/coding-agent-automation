@@ -33,7 +33,10 @@ public enum TriageStatus
     Failed,
 
     [JsonStringEnumMemberName("cancelled")]
-    Cancelled
+    Cancelled,
+
+    [JsonStringEnumMemberName("goals_met")]
+    GoalsMet
 }
 
 /// <summary>The tabs of the triage list.</summary>
@@ -95,6 +98,7 @@ public static class TriageStatusResolver
             TriageState.NeedsInput => TriageStatus.NeedsInput,
             TriageState.NotABug => TriageStatus.NotABug,
             TriageState.Duplicate => TriageStatus.Duplicate,
+            TriageState.GoalsMet => TriageStatus.GoalsMet,
             _ => TriageStatus.New
         };
     }
@@ -106,6 +110,8 @@ public static class TriageStatusResolver
         TriageVerdict.Inconclusive => TriageState.NeedsInput,
         TriageVerdict.NotABug => TriageState.NotABug,
         TriageVerdict.Duplicate => TriageState.Duplicate,
+        TriageVerdict.GapsFound => TriageState.NeedsReview,
+        TriageVerdict.GoalsMet => TriageState.GoalsMet,
         _ => TriageState.NeedsReview
     };
 

@@ -198,6 +198,8 @@ public static class TriageContextRenderer
         TriageVerdict.Inconclusive => "inconclusive",
         TriageVerdict.NotABug => "not a bug",
         TriageVerdict.Duplicate => "duplicate",
+        TriageVerdict.GapsFound => "gaps found",
+        TriageVerdict.GoalsMet => "goals met",
         _ => verdict.ToString()
     };
 

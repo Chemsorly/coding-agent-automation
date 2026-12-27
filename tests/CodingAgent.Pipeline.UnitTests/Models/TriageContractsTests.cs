@@ -118,6 +118,8 @@ public sealed class TriageContractsTests
     [InlineData(TriageVerdict.Inconclusive, TriageStatus.NeedsInput)]
     [InlineData(TriageVerdict.NotABug, TriageStatus.NotABug)]
     [InlineData(TriageVerdict.Duplicate, TriageStatus.Duplicate)]
+    [InlineData(TriageVerdict.GapsFound, TriageStatus.NeedsReview)]
+    [InlineData(TriageVerdict.GoalsMet, TriageStatus.GoalsMet)]
     public void Resolve_LastAttemptWithResult_FollowsTheVerdict(TriageVerdict verdict, TriageStatus expected)
     {
         var record = Record(TriageStatusResolver.StateFor(verdict), Attempt(result: Result(verdict)));
@@ -162,6 +164,8 @@ public sealed class TriageContractsTests
     [InlineData(TriageStatus.IssuesCreated, TriageListTab.Done, true)]
     [InlineData(TriageStatus.NeedsReview, TriageListTab.Done, false)]
     [InlineData(TriageStatus.NeedsReview, TriageListTab.All, true)]
+    [InlineData(TriageStatus.GoalsMet, TriageListTab.Done, true)]
+    [InlineData(TriageStatus.GoalsMet, TriageListTab.NeedYou, false)]
     public void IsInTab_SortsStatusesIntoTabs(TriageStatus status, TriageListTab tab, bool expected)
     {
         TriageStatusResolver.IsInTab(status, tab).Should().Be(expected);

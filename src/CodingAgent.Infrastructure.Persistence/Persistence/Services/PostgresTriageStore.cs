@@ -326,6 +326,7 @@ public sealed class PostgresTriageStore : ITriageStore
             {
                 Attempts = [.. current.Attempts, new TriageAttempt { WorkItemId = start.WorkItemId, StartedAt = start.StartedAt }],
                 IssueUrl = current.IssueUrl ?? start.IssueUrl,
+                IsEpicCheck = start.IsEpicCheck,
                 UpdatedAt = now,
             };
             if (entity is null)

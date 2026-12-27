@@ -82,6 +82,7 @@ public sealed class TriageSecretMaskingTests
             Investigated = [new TriageCheck { Check = S("check"), Where = S("where"), For = S("for"), Result = S("result") }],
             NotChecked = [new TriageGap { What = S("what"), Why = S("why") }],
             Questions = [new TriageQuestion { Question = S("question"), Why = S("qwhy") }],
+            Goals = [new EpicGoal { Text = S("goal"), Explanation = S("explanation") }],
             Drafts = [new TriageDraft { Id = "d1", TargetRepository = "api", Title = S("title"), Body = S("body"), Size = S("size"), Warning = S("warning") }],
         };
 

@@ -18,6 +18,7 @@ public static class TriageResultValidator
     internal const int MaxListItems = 60;
     internal const int MaxShortListItems = 20;
     internal const int MaxQuestions = 10;
+    internal const int MaxGoals = 40;
 
     internal const string GenericQuestion =
         "What else do you know about when and where the problem happens (time, environment, affected users, recent changes)?";
@@ -39,6 +40,15 @@ public static class TriageResultValidator
         if (result.Verdict == TriageVerdict.CauseFound && result.Investigated.Count == 0)
             return new ValidationOutcome(null,
                 "The result claims a root cause but lists nothing it investigated.", warnings);
+
+        if (IsEpicVerdict(result.Verdict))
+        {
+            if (result.Goals.Count == 0)
+                return new ValidationOutcome(null, "The epic check lists no goals.", warnings);
+            if (result.Investigated.Count == 0)
+                return new ValidationOutcome(null, "The epic check lists nothing it investigated.", warnings);
+            result = WithDerivedVerdict(result, warnings);
+        }
 
         var drafts = ValidateDrafts(result.Drafts, repositoryNames, executorRepository, warnings);
 
@@ -82,11 +92,36 @@ public static class TriageResultValidator
             NotChecked = Capped(result.NotChecked, MaxShortListItems, "not-checked items", warnings)
                 .Select(g => g with { What = Cut(g.What, MaxFieldChars), Why = Cut(g.Why, MaxFieldChars) }).ToList(),
             Questions = questions,
+            // Goals that are not met survive the limit: the hub validates this result again and derives the verdict from what is left
+            Goals = Capped(NotMetFirstWhenOverTheLimit(result.Goals), MaxGoals, "goals", warnings)
+                .Select(g => g with { Text = Cut(g.Text, MaxFieldChars), Explanation = CutOrNull(g.Explanation, MaxFieldChars) }).ToList(),
             Drafts = drafts,
         };
 
         return new ValidationOutcome(validated, null, warnings);
     }
+
+    private static bool IsEpicVerdict(TriageVerdict verdict) => verdict is TriageVerdict.GapsFound or TriageVerdict.GoalsMet;
+
+    /// <summary>
+    /// The verdict of an epic check follows from its goals, whatever the agent wrote: every goal met, or gaps found.
+    /// Looks at all goals, before the size limits drop any. Without a gap there is nothing to draft.
+    /// </summary>
+    private static TriageResult WithDerivedVerdict(TriageResult result, List<string> warnings)
+    {
+        var verdict = result.Goals.All(g => g.State == EpicGoalState.Met) ? TriageVerdict.GoalsMet : TriageVerdict.GapsFound;
+        if (verdict != result.Verdict)
+            warnings.Add($"The verdict was changed to {verdict}: it follows from the goals.");
+        if (verdict == TriageVerdict.GoalsMet && result.Drafts.Count > 0)
+        {
+            warnings.Add($"Dropped {result.Drafts.Count} drafts: every goal is met.");
+            return result with { Verdict = verdict, Drafts = [] };
+        }
+        return result with { Verdict = verdict };
+    }
+
+    private static IReadOnlyList<EpicGoal> NotMetFirstWhenOverTheLimit(IReadOnlyList<EpicGoal> goals) =>
+        goals.Count <= MaxGoals ? goals : goals.OrderBy(g => g.State == EpicGoalState.Met).ToList();
 
     private static List<TriageDraft> ValidateDrafts(
         IReadOnlyList<TriageDraft> drafts, IReadOnlyCollection<string> repositoryNames, string? executorRepository,
