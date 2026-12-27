@@ -301,7 +301,7 @@
     background: var(--surface);
     color: var(--text);
 }
-.cockpit-project-switcher .icon { color: var(--accent); }
+.cockpit-project-switcher .icon { color: var(--accent); flex-shrink: 0; }
 .cockpit-project-switcher select {
     border: none;
     background: transparent;
@@ -996,6 +996,9 @@
     .cockpit .work-table td:last-child:has(> span) { white-space: normal; min-width: 96px; }
     .cockpit .work-table td:last-child > span { overflow-wrap: anywhere; }
 
+    /* Five columns need more room than a phone has: the table scrolls instead of breaking every word. */
+    .cockpit [data-testid="triage-investigated"] .triage-report-table { min-width: 820px; }
+
     /* Collapse multi-column grids to single column */
     .cockpit-kpi-3col { grid-template-columns: 1fr !important; }
     .cockpit-two-col { grid-template-columns: 1fr !important; }
@@ -1253,3 +1256,4 @@ textarea.triage-input.is-md { font-family: var(--font-mono); font-size: 12.5px; 
 .cockpit-link-btn:hover { text-decoration: underline; }
 
 .insights-route-low-sample { opacity: .55; }
+.cockpit .insights-routes-table td:first-child { min-width: 200px; }

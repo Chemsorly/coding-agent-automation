@@ -251,6 +251,19 @@ public partial class CockpitLayoutResponsiveCssTests
         rule.Declarations.Should().Contain("overflow-wrap", "anywhere", "one long word in a title would widen the column again");
     }
 
+    [Fact]
+    public void NarrowTables_ScrollInsteadOfBreakingEveryWord()
+    {
+        FindRule(Rules(PhoneBlock().Body), ".cockpit [data-testid=\"triage-investigated\"] .triage-report-table").Declarations.Should().Contain("min-width", "820px");
+        FindRule(Rules(WithoutMediaBlocks(Css.Value)), ".cockpit .insights-routes-table td:first-child").Declarations.Should().Contain("min-width", "200px");
+    }
+
+    [Fact]
+    public void TheProjectSwitcherIcon_KeepsItsSize()
+    {
+        FindRule(Rules(WithoutMediaBlocks(Css.Value)), ".cockpit-project-switcher .icon").Declarations.Should().Contain("flex-shrink", "0");
+    }
+
     // The sidebar drawer rules identify the page-chrome block; a second ≤640px block holds the triage rules.
     private static MediaBlock PhoneBlock() =>
         MediaBlocks(Css.Value).Single(b => b.Condition == "(max-width: 640px)" && b.Body.Contains(".cockpit-sidebar.is-open"));

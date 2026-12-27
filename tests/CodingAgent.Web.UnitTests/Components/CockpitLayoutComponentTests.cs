@@ -148,7 +148,7 @@ public class CockpitLayoutComponentTests : BunitContext
     }
 
     [Fact]
-    public void AttentionBadge_WithZeroCount_KeepsTheAttentionWordVisible()
+    public void AttentionBadge_WithZeroCount_HidesTheWordOnAPhone_AndKeepsItsName()
     {
         var cut = Render<CockpitLayout>();
 
@@ -156,10 +156,43 @@ public class CockpitLayoutComponentTests : BunitContext
         {
             var badge = cut.Find("[data-testid=topbar-attention-badge]");
             badge.TextContent.Trim().Should().Be("Attention");
-            badge.QuerySelector(".cockpit-attention-label").Should().BeNull(
-                "the zero-count wording is not hidden on a phone: without a count it is all the badge says");
+            badge.QuerySelector(".cockpit-attention-label")!.TextContent.Should().Be("Attention",
+                "on a phone the word took the room of the project name; the icon, its title and the aria-label stay");
+            badge.QuerySelector(":scope > svg[data-icon='alert-triangle']").Should().NotBeNull(
+                "the icon is all the badge shows on a phone, so it must not sit inside the hidden span");
+            badge.GetAttribute("title").Should().Be("Attention inbox");
             badge.ClassList.Should().Contain("is-disabled");
             badge.GetAttribute("aria-label").Should().Be("Attention");
+        });
+    }
+
+    // ── Narrow tables (issue #5070) ──────────────────────────────────────────
+
+    [Fact]
+    public void RoutesTableOnInsights_CarriesTheClassThatKeepsTheRouteColumnReadable()
+    {
+        var run = new PipelineRunSummary
+        {
+            RunId = "run-1",
+            IssueIdentifier = "1",
+            IssueTitle = "t",
+            FinalStep = PipelineStep.Completed,
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            AgentProfileName = "claude",
+            ModelName = "opus",
+            AgentEffort = "auto",
+        };
+        _mockRunHistory.Setup(c => c.GetRunHistoryAsync(It.IsAny<RunHistoryQuery>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new PagedResult<PipelineRunSummary> { Items = [run], Page = 1, PageSize = 500, HasMore = false });
+
+        var cut = Render<CodingAgent.Web.Components.Pages.Insights>();
+
+        cut.WaitForAssertion(() =>
+        {
+            cut.Find("[data-testid='insights-routes'] table").ClassList.Should().Contain("insights-routes-table",
+                "the stylesheet gives the route column its width through this class");
+            cut.Find(".insights-routes-table tbody td:first-child").TextContent.Should().Contain("claude · opus · auto",
+                "the width is for the first column, which holds the route");
         });
     }
 
