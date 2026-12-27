@@ -612,6 +612,14 @@ public sealed class UiRunEndpointTests(ApiWebApplicationFactory factory)
     }
 
     [Fact]
+    public async Task ClosedIssues_ReworkQueuedAgain_IsInTheAnswer()
+    {
+        var runId = await SeedFailedRunAsync(ProjectR, PipelineRunType.Rework, WorkItemTaskType.Rework, WorkItemStatus.Pending);
+
+        (await Runs(ReaderOfR).GetRunsWithClosedIssuesAsync([runId])).Should().Equal(runId);
+    }
+
+    [Fact]
     public async Task ClosedIssues_ApprovedPlanWhosePhase2IsQueued_IsInTheAnswer()
     {
         var runId = await SeedFailedRunAsync(

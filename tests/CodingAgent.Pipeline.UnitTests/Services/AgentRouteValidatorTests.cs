@@ -334,4 +334,14 @@ public class AgentRouteValidatorTests
             "Triage: model is required (auto lets the tool choose)",
             "Task type 7 is unknown");
     }
+
+    // A rework uses the Implementation row, and the Routing page shows no row for it.
+    [Fact]
+    public void Validate_ReworkRow_IsRefused()
+    {
+        var table = Table((WorkItemTaskType.Rework, AgentRoutingTestData.Route()));
+
+        AgentRouteValidator.ValidateRouting(table, Profiles, Tools).Should().Equal("Task type 5 is unknown");
+        AgentRouteValidator.ValidateImport(table, Profiles, Tools).Should().Equal("Task type 5 is unknown");
+    }
 }

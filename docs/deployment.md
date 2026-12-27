@@ -61,6 +61,7 @@ Each token holds only what its run does with the repository. The API picks the s
 |---|---|---|
 | Implementation (rework included): pushes its branch, opens and updates its pull request | `contents: write`, `pull_requests: write`, `actions: read` | `contents: read`, `actions: read` |
 | PR review: posts its review | `contents: read`, `pull_requests: write` | `contents: read` |
+| PR rework: pushes commits to the pull request's branch | `contents: write`, `pull_requests: write`, `actions: read` | `contents: read`, `actions: read` |
 | Decomposition, triage: clone only | `contents: read` | `contents: read` |
 | Brain consolidation: works on the brain only | — | — |
 | Refactoring scan: clones and creates its issues | `contents: read`, `issues: write` | — |

@@ -14,9 +14,10 @@ public static class WorkItemDispatchOrder
     ];
 
     /// <summary>
-    /// <paramref name="order"/> as a complete order: each task type once, at its first position. Unknown values are
-    /// dropped, and missing task types follow in their default order. Null is the default.
+    /// <paramref name="order"/> as a complete order: each task type once, at its first position. Values outside
+    /// <see cref="Default"/> are dropped, and missing task types follow in their default order. Null is the default.
+    /// A rework is not listed: it shares Review's place.
     /// </summary>
     public static IReadOnlyList<WorkItemTaskType> Normalize(IEnumerable<WorkItemTaskType>? order) =>
-        order is null ? Default : order.Where(t => Enum.IsDefined(t)).Concat(Default).Distinct().ToArray();
+        order is null ? Default : order.Where(t => Default.Contains(t)).Concat(Default).Distinct().ToArray();
 }

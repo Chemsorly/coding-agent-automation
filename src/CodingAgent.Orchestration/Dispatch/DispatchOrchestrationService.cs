@@ -241,11 +241,17 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
     {
         ArgumentNullException.ThrowIfNull(reviewRequest);
         ArgumentNullException.ThrowIfNull(project);
+        if (!reviewRequest.RunType.IsPullRequestRun())
+        {
+            throw new ArgumentException(
+                $"A {reviewRequest.RunType} run is not about a pull request: expected Review or Rework.",
+                nameof(reviewRequest));
+        }
 
         // A pull request is identified by its repository and number, an issue by its tracker and number.
         // In GitLab, and whenever the tracker is a different system than the repository, pull request !N and
-        // issue #N are different things, so the review's work item is keyed by the repository and its context
-        // comes from the pull request. The tracker is only read for the issues the pull request links to.
+        // issue #N are different things, so the work item of a review or rework is keyed by the repository and its
+        // context comes from the pull request. The tracker is only read for the issues the pull request links to.
         var pullRequest = new IssueDetail
         {
             Identifier = reviewRequest.PrIdentifier,
@@ -261,16 +267,17 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
                 reviewRequest.RepoProviderId,
                 reviewRequest.RepoProviderId,
                 reviewRequest.BrainProviderId,
-                null, // pipelineProviderId
+                reviewRequest.PipelineProviderId,
                 reviewRequest.InitiatedBy,
-                project, PipelineRunType.Review, pullRequest),
+                project, reviewRequest.RunType, pullRequest),
             ct);
 
         if (result is null) return null;
 
         var linkedIssueContexts = await FetchLinkedIssueContextsAsync(reviewRequest, ct);
 
-        var request = MapToRequest(result, WorkItemTaskType.Review, PipelineRunType.Review, _logger);
+        var taskType = reviewRequest.RunType == PipelineRunType.Rework ? WorkItemTaskType.Rework : WorkItemTaskType.Review;
+        var request = MapToRequest(result, taskType, reviewRequest.RunType, _logger);
         return request with
         {
             LinkedPullRequest = new LinkedPullRequest
@@ -747,12 +754,12 @@ public sealed class DispatchOrchestrationService : IDispatchOrchestrationService
     }
 
     /// <summary>
-    /// Where a work item's labels live: a review's on its pull request in the repository, every other
-    /// work item's on its issue in the tracker. Labelling issue #N for a review would label an unrelated
+    /// Where a work item's labels live: a review's or rework's on its pull request in the repository, every other
+    /// work item's on its issue in the tracker. Labelling issue #N for a pull request would label an unrelated
     /// issue wherever pull requests and issues are numbered separately, as in GitLab.
     /// </summary>
     private static (string ProviderConfigId, LabelTargetKind TargetKind) LabelTarget(JobDistributionRequest request) =>
-        request.TaskType == WorkItemTaskType.Review
+        request.TaskType.IsPullRequestWork()
             ? (request.RepoProviderConfigId, LabelTargetKind.PullRequest)
             : (request.IssueProviderConfigId, LabelTargetKind.Issue);
 

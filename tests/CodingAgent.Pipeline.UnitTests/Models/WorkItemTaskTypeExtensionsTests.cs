@@ -17,6 +17,7 @@ public sealed class WorkItemTaskTypeExtensionsTests
     [InlineData(WorkItemTaskType.Decomposition, PipelineRunType.DecompositionAnalysis)]
     [InlineData(WorkItemTaskType.Consolidation, PipelineRunType.Consolidation)]
     [InlineData(WorkItemTaskType.Triage, PipelineRunType.Triage)]
+    [InlineData(WorkItemTaskType.Rework, PipelineRunType.Rework)]
     public void ToDefaultRunType_KnownValues_ReturnExpectedRunType(
         WorkItemTaskType taskType, PipelineRunType expectedRunType)
     {
@@ -57,6 +58,7 @@ public sealed class WorkItemTaskTypeExtensionsTests
     [InlineData(WorkItemTaskType.Decomposition, PipelineRunType.DecompositionAnalysis)]
     [InlineData(WorkItemTaskType.Consolidation, PipelineRunType.Consolidation)]
     [InlineData(WorkItemTaskType.Triage, PipelineRunType.Triage)]
+    [InlineData(WorkItemTaskType.Rework, PipelineRunType.Rework)]
     public void ToDefaultRunTypeOrNull_KnownValues_ReturnExpectedRunType(
         WorkItemTaskType taskType, PipelineRunType expectedRunType)
     {
@@ -88,5 +90,14 @@ public sealed class WorkItemTaskTypeExtensionsTests
             taskType.ToDefaultRunTypeOrNull().Should().NotBeNull(
                 because: $"WorkItemTaskType.{taskType} is a known member and must have a non-null mapping in ToDefaultRunTypeOrNull");
         }
+    }
+
+    // ── Pull request work ────────────────────────────────────────────────────
+
+    [Fact]
+    public void IsPullRequestWork_IsTrueForReviewAndReworkOnly()
+    {
+        Enum.GetValues<WorkItemTaskType>().Where(t => t.IsPullRequestWork())
+            .Should().Equal(WorkItemTaskType.Review, WorkItemTaskType.Rework);
     }
 }

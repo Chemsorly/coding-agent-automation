@@ -21,5 +21,8 @@ public enum PipelineRunType
     Consolidation,
 
     /// <summary>Triage — investigate a reported problem, report a root cause analysis and propose fix issues as drafts.</summary>
-    Triage
+    Triage,
+
+    /// <summary>PR → requested changes → commits on the PR's branch.</summary>
+    Rework
 }

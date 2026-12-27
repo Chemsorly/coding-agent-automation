@@ -536,6 +536,25 @@ public class PipelineRunTests
         run.LabelTargetKind.Should().Be(LabelTargetKind.PullRequest);
     }
 
+    [Fact]
+    public void LabelTargetKind_ReworkRun_TargetsThePullRequestInTheRepository()
+    {
+        var run = PipelineRun.CreateForRunType(new PipelineRunCreationParams
+        {
+            RunType = PipelineRunType.Rework,
+            RunId = "run-ltk-rework",
+            IssueIdentifier = "1",
+            IssueTitle = "Test",
+            IssueProviderConfigId = "ip-1",
+            RepoProviderConfigId = "rp-1",
+            ReviewPrTargetBranch = "develop"
+        });
+
+        run.LabelTargetKind.Should().Be(LabelTargetKind.PullRequest);
+        run.ProviderConfigIdForLabel.Should().Be("rp-1");
+        run.ReviewPrTargetBranch.Should().Be("develop");
+    }
+
     [Theory]
     [InlineData(PipelineRunType.Implementation)]
     [InlineData(PipelineRunType.DecompositionAnalysis)]

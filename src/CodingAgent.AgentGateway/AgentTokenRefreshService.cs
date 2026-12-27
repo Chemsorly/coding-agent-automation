@@ -33,8 +33,9 @@ internal sealed class AgentTokenRefreshService : IAgentTokenRefreshService
     /// <inheritdoc />
     /// <remarks>
     /// The server picks a GitHub App token's scope from the run's stored work item (<see cref="RepositoryTokenScopes"/>),
-    /// never from the agent's request: <paramref name="includeIssuePermission"/> neither widens nor narrows it. Only an
-    /// implementation run's repository token may push; a refactoring scan's carries issue write whatever it asks for.
+    /// never from the agent's request: <paramref name="includeIssuePermission"/> neither widens nor narrows it. Only the
+    /// repository token of an implementation or a rework run may push; a refactoring scan's carries issue write whatever
+    /// it asks for.
     /// </remarks>
     public async Task<TokenRefreshResponse> RefreshTokenAsync(string jobId, ProviderKind providerKind, CancellationToken ct, bool includeIssuePermission = false)
     {

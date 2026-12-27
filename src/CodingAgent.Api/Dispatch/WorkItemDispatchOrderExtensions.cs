@@ -44,6 +44,7 @@ internal static class WorkItemDispatchOrderExtensions
             .ThenBy(w =>
                 w.TaskType == WorkItemTaskType.Triage         ? triage :
                 w.TaskType == WorkItemTaskType.Review         ? review :
+                w.TaskType == WorkItemTaskType.Rework         ? review :
                 w.TaskType == WorkItemTaskType.Decomposition  ? decomposition :
                 w.TaskType == WorkItemTaskType.Implementation ? implementation :
                 /* Consolidation */                             consolidation)

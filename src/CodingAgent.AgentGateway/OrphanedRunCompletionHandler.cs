@@ -56,7 +56,7 @@ internal sealed class OrphanedRunCompletionHandler
 
         // Fetch the full work item record for the label swap below.
         // The record includes TaskType and RepoProviderConfigId which are needed to:
-        //   - select the correct label target (PullRequest for Review runs, Issue for all others)
+        //   - select the correct label target (PullRequest for Review and Rework runs, Issue for all others)
         //   - apply payload.FinalLabel when valid (e.g. agent:epic-review for a DecompositionAnalysis)
         // The reverted label on the issue depends on the run type (see RevertFailedDistributionAsync).
         // Duplicate dispatch is prevented by the partial unique index on WorkItems
@@ -90,7 +90,7 @@ internal sealed class OrphanedRunCompletionHandler
         // agent:generated). agent:generated is a provenance/kind label that must not be used as a
         // pipeline status — accepting it would corrupt the label state machine by stripping every
         // real status label and writing the provenance label instead. It also refuses AgentLabels.DispatchGatedLabels
-        // (agent:epic-approved): a person sets those, never a completion.
+        // (agent:epic-approved, agent:rework): a person sets those, never a completion.
         var finalLabel = CompletionOutcomeResolver.IsApplicableFinalLabel(payload.FinalLabel)
             ? payload.FinalLabel
             : null;
@@ -121,10 +121,10 @@ internal sealed class OrphanedRunCompletionHandler
         }
 
         // Route to the correct provider and target kind.
-        // Review runs label the pull request; all others label the issue.
+        // Review and Rework runs label the pull request; all others label the issue.
         string providerConfigId;
         LabelTargetKind targetKind;
-        if (runRecord.TaskType == WorkItemTaskType.Review)
+        if (runRecord.TaskType.IsPullRequestWork())
         {
             if (runRecord.RepoProviderConfigId is null)
             {
@@ -133,12 +133,12 @@ internal sealed class OrphanedRunCompletionHandler
                 // on different providers (e.g. Jira + GitHub). The issue-tracker provider config
                 // cannot reliably resolve a pull-request target on the code-hosting provider.
                 // The safer behaviour is to skip the swap entirely when RepoProviderConfigId is null
-                // on a Review run — log the warning and return Task.CompletedTask — rather than
+                // on a pull request run — log the warning and return Task.CompletedTask — rather than
                 // silently routing to the wrong provider. See review findings (Correctness reviewer,
                 // line 390; DotNetSpecialist reviewer, line 397).
                 _logger.Warning(
-                    "TrySwapLabelAfterOrphanedRecovery: Review run {JobId} has null RepoProviderConfigId — falling back to IssueProviderConfigId",
-                    jobId.Value);
+                    "TrySwapLabelAfterOrphanedRecovery: {TaskType} run {JobId} has null RepoProviderConfigId — falling back to IssueProviderConfigId",
+                    runRecord.TaskType, jobId.Value);
                 providerConfigId = runRecord.IssueProviderConfigId;
             }
             else

@@ -23,7 +23,8 @@ public enum RepositoryTokenScope
 
     /// <summary>
     /// <c>contents: write</c>, <c>pull_requests: write</c>, <c>actions: read</c>: pushes the run's branch, opens and
-    /// updates its pull request and reads CI. An implementation run's repository token, and a writable brain's.
+    /// updates its pull request and reads CI. The repository token of an implementation or a rework run, and a
+    /// writable brain's.
     /// </summary>
     Push
 }
@@ -34,14 +35,15 @@ public enum RepositoryTokenScope
 public static class RepositoryTokenScopes
 {
     /// <summary>
-    /// The scope of the run's own repository token. Only an implementation run (rework included) pushes a branch; a
-    /// review only posts its review; a decomposition, a triage and a brain consolidation only clone; a refactoring
+    /// The scope of the run's own repository token. Only a run that writes code pushes: an implementation run (rework of
+    /// its own pull request included) its branch, and a rework run the branch of the pull request it was asked to change.
+    /// A review only posts its review; a decomposition, a triage and a brain consolidation only clone; a refactoring
     /// scan keeps issue write for agents of an earlier release. An unknown run type gets <see cref="RepositoryTokenScope.Read"/>.
     /// </summary>
     public static RepositoryTokenScope ForRun(PipelineRunType runType, ConsolidationRunType? consolidationType) =>
         runType switch
         {
-            PipelineRunType.Implementation => RepositoryTokenScope.Push,
+            PipelineRunType.Implementation or PipelineRunType.Rework => RepositoryTokenScope.Push,
             PipelineRunType.Review => RepositoryTokenScope.Review,
             PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition or PipelineRunType.Triage
                 => RepositoryTokenScope.Read,

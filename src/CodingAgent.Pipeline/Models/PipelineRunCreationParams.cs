@@ -47,19 +47,19 @@ public sealed class PipelineRunCreationParams
     /// <summary>Brain repository provider config ID, or null.</summary>
     public string? BrainProviderConfigId { get; init; }
 
-    /// <summary>PR branch name for review runs.</summary>
+    /// <summary>PR branch name for review and rework runs.</summary>
     public string? ReviewPrBranchName { get; init; }
 
-    /// <summary>PR target branch for review runs.</summary>
+    /// <summary>PR target branch for review and rework runs.</summary>
     public string? ReviewPrTargetBranch { get; init; }
 
-    /// <summary>PR URL for review runs.</summary>
+    /// <summary>PR URL for review and rework runs.</summary>
     public string? ReviewPrUrl { get; init; }
 
-    /// <summary>PR description for review runs.</summary>
+    /// <summary>PR description for review and rework runs.</summary>
     public string? ReviewPrDescription { get; init; }
 
-    /// <summary>PR author username for review runs.</summary>
+    /// <summary>PR author username for review and rework runs.</summary>
     public string? ReviewPrAuthor { get; init; }
 
     /// <summary>Whether the PR's author is on the repository.</summary>

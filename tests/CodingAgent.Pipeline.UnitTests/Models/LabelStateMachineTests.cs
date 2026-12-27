@@ -177,6 +177,27 @@ public class LabelStateMachineTests
     }
 
     [Fact]
+    public void IsValidTransition_Rework_To_InProgress_IsValid()
+    {
+        LabelStateMachine.IsValidTransition(AgentLabels.Rework, AgentLabels.InProgress)
+            .Should().BeTrue();
+    }
+
+    [Fact]
+    public void IsValidTransition_InProgress_To_Rework_IsValid_DispatchFailedOrCredentialPaused()
+    {
+        LabelStateMachine.IsValidTransition(AgentLabels.InProgress, AgentLabels.Rework)
+            .Should().BeTrue();
+    }
+
+    [Fact]
+    public void IsValidTransition_Rework_To_Done_IsInvalid()
+    {
+        LabelStateMachine.IsValidTransition(AgentLabels.Rework, AgentLabels.Done)
+            .Should().BeFalse();
+    }
+
+    [Fact]
     public void IsValidTransition_Epic_To_Done_IsInvalid()
     {
         LabelStateMachine.IsValidTransition(AgentLabels.Epic, AgentLabels.Done)
