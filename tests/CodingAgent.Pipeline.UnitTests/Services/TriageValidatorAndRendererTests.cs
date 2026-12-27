@@ -42,7 +42,7 @@ public sealed class TriageValidatorAndRendererTests
     [Fact]
     public void Validate_DropsDraftsWithoutTitleOrBody_AndRenumbersTheRest()
     {
-        var drafts = new[] { Draft(""), Draft("Keep"), Draft("No body") with { Body = "" } };
+        var drafts = new[] { Draft("") , Draft("Keep") , Draft("No body") with { Body = "" } };
 
         var outcome = TriageResultValidator.Validate(Result(TriageVerdict.CauseFound) with { Drafts = drafts }, Repositories, "checkout-api");
 
