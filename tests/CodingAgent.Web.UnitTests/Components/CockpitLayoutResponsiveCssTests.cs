@@ -196,6 +196,24 @@ public partial class CockpitLayoutResponsiveCssTests
         rule.Declarations.Should().Contain("flex", "1 1 auto");
     }
 
+    [Fact]
+    public void TabletBlock_ClosesTheSettingsMenuUntilItIsOpened()
+    {
+        var block = MediaBlocks(Css.Value).Single(b => b.Body.Contains(".cockpit .settings-tree-toggle"));
+
+        block.Condition.Should().Be("(max-width: 768px)");
+        FindRule(Rules(block.Body), ".cockpit .settings-tree-toggle").Declarations.Should().Contain("display", "flex");
+        FindRule(Rules(block.Body), ".cockpit .settings-tree:not(.is-open) .tree-group").Declarations.Should().Contain("display", "none");
+        FindRule(Rules(WithoutMediaBlocks(Css.Value)), ".cockpit .settings-tree-toggle").Declarations.Should().Contain("display", "none",
+            "beside the content the whole menu is always in view");
+
+        var css = Css.Value;
+        var tablet = MediaOpenPattern().Matches(css)
+            .Single(m => ClosingBodyOf(css, m).Contains(".cockpit .settings-tree-toggle"));
+        Regex.Match(css, @"\.cockpit \.settings-tree-toggle\s*\{").Index.Should().BeLessThan(tablet.Index,
+            "both rules have the same specificity, so display: flex wins only when the base rule comes first");
+    }
+
     // The sidebar drawer rules identify the page-chrome block; a second ≤640px block holds the triage rules.
     private static MediaBlock PhoneBlock() =>
         MediaBlocks(Css.Value).Single(b => b.Condition == "(max-width: 640px)" && b.Body.Contains(".cockpit-sidebar.is-open"));

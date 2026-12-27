@@ -704,6 +704,8 @@
     box-shadow: 0 1px 2px rgba(15, 19, 32, .04);
     scrollbar-width: thin; scrollbar-color: var(--ctl-border) transparent;
 }
+.cockpit .settings-tree-toggle { display: none; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 40px; padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--text); font-size: 0.88rem; font-weight: 600; text-align: left; cursor: pointer; }
+.cockpit .settings-tree-toggle:hover { background: var(--bg-hover); }
 .cockpit .tree-group-header { padding: 7px 10px; border-radius: 8px; }
 .cockpit .tree-group-children { gap: 1px; padding: 2px 0 6px; }
 /* Tree links use the sidebar nav's item style: a rounded row, tinted when active. */
@@ -793,6 +795,9 @@
     .cockpit .settings-tree { position: static; width: auto; min-width: 0; max-height: none; }
     .cockpit .tree-group-children { flex-direction: row; flex-wrap: wrap; gap: 4px; padding: 2px 6px 8px; }
     .cockpit .tree-node { padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; }
+    /* The menu opens on demand: open, it fills a phone's whole first screen and hides the section it switches. */
+    .cockpit .settings-tree-toggle { display: flex; }
+    .cockpit .settings-tree:not(.is-open) .tree-group { display: none; }
 }
 
 /* ---- Pipelines re-shell (Agent Coding page inside the new frame) ------------ */
