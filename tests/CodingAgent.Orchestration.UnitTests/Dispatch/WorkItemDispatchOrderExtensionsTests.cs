@@ -128,12 +128,12 @@ public class WorkItemDispatchOrderExtensionsTests
         WorkItemTaskType taskType,
         int priorityWeight = 0,
         DateTimeOffset? createdAt = null) => new()
-        {
-            Id = Guid.NewGuid(),
-            Status = WorkItemStatus.Pending,
-            AgentSelector = "kiro,dotnet",
-            TaskType = taskType,
-            PriorityWeight = priorityWeight,
-            CreatedAt = createdAt ?? BaseTime
-        };
+    {
+        Id = Guid.NewGuid(),
+        Status = WorkItemStatus.Pending,
+        AgentSelector = "kiro,dotnet",
+        TaskType = taskType,
+        PriorityWeight = priorityWeight,
+        CreatedAt = createdAt ?? BaseTime
+    };
 }

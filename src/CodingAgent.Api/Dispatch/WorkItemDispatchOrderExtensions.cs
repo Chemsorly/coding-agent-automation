@@ -42,10 +42,10 @@ internal static class WorkItemDispatchOrderExtensions
         return source
             .OrderByHeldLast(paused)
             .ThenBy(w =>
-                w.TaskType == WorkItemTaskType.Triage ? triage :
-                w.TaskType == WorkItemTaskType.Review ? review :
-                w.TaskType == WorkItemTaskType.Rework ? review :
-                w.TaskType == WorkItemTaskType.Decomposition ? decomposition :
+                w.TaskType == WorkItemTaskType.Triage         ? triage :
+                w.TaskType == WorkItemTaskType.Review         ? review :
+                w.TaskType == WorkItemTaskType.Rework         ? review :
+                w.TaskType == WorkItemTaskType.Decomposition  ? decomposition :
                 w.TaskType == WorkItemTaskType.Implementation ? implementation :
                 /* Consolidation */                             consolidation)
             .ThenByDescending(w => w.PriorityWeight)

@@ -281,21 +281,21 @@ public class RepositoryTokenScopeTests
 
     private static ProviderConfig GitHubAppConfig(
         string id, string repo, ProviderKind kind = ProviderKind.Repository, RepositoryRole role = RepositoryRole.Work) => new()
+    {
+        Id = id,
+        Kind = kind,
+        RepositoryRole = role,
+        ProviderType = "GitHub",
+        DisplayName = id,
+        Settings = new Dictionary<string, string>
         {
-            Id = id,
-            Kind = kind,
-            RepositoryRole = role,
-            ProviderType = "GitHub",
-            DisplayName = id,
-            Settings = new Dictionary<string, string>
-            {
-                [ProviderSettingKeys.PrivateKeyBase64] = PrivateKeyBase64,
-                [ProviderSettingKeys.ClientId] = "Iv1.abc",
-                [ProviderSettingKeys.InstallationId] = "12345",
-                [ProviderSettingKeys.ApiUrl] = "https://api.github.com",
-                [ProviderSettingKeys.Repo] = repo
-            }
-        };
+            [ProviderSettingKeys.PrivateKeyBase64] = PrivateKeyBase64,
+            [ProviderSettingKeys.ClientId] = "Iv1.abc",
+            [ProviderSettingKeys.InstallationId] = "12345",
+            [ProviderSettingKeys.ApiUrl] = "https://api.github.com",
+            [ProviderSettingKeys.Repo] = repo
+        }
+    };
 
     private sealed record TokenRequest(Dictionary<string, string> Permissions, List<string>? Repositories);
 
