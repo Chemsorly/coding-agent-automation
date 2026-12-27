@@ -25,7 +25,7 @@ public sealed class DataManagementSectionHelper
     private ILocator FileInput => _page.Locator("input[type='file'][accept='.json']");
 
     /// <summary>The "Import …" button (rendered once a file is selected).</summary>
-    private ILocator ImportButton => _page.Locator("button:has-text('Import ')");
+    private ILocator ImportButton => _page.Locator("section.settings-section button:has-text('Import ')");
 
     /// <summary>Result message element rendered after export or import.</summary>
     private ILocator ResultMessage => _page.Locator("div.result-message");
