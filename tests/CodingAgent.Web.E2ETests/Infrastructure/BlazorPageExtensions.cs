@@ -42,9 +42,11 @@ public static class BlazorPageExtensions
     /// and then the page's ".cockpit-empty" "Loading…" card.
     /// Ready means: the layout's theme toggle has a Blazor event handler (the app rendered CockpitLayout),
     /// no ".auth-authorizing" element is left, and no ".cockpit-empty" whose text starts with "Loading" is left.
+    /// The page must also have settled (<see cref="WaitForSettledAsync"/>): a section without a placeholder shows built-in
+    /// defaults until its request is answered.
     /// </summary>
     /// <param name="page">The page to wait on.</param>
-    /// <param name="timeoutMs">Maximum time per step (handler, then placeholders), in milliseconds.</param>
+    /// <param name="timeoutMs">Maximum time per step (handler, placeholders, settled), in milliseconds.</param>
     /// <exception cref="TimeoutException">A step did not finish in time; the message names the URL and the step.</exception>
     public static async Task WaitForCockpitPageReadyAsync(this IPage page, int timeoutMs = 15_000)
     {
@@ -69,6 +71,8 @@ public static class BlazorPageExtensions
                 $"Cockpit page {page.Url} is interactive but still shows a loading placeholder after {timeoutMs} ms " +
                 "('.auth-authorizing', or a '.cockpit-empty' whose text starts with 'Loading').", ex);
         }
+
+        await page.WaitForSettledAsync(timeoutMs);
     }
 
     // Counts the page's requests until their body has arrived and notes every DOM change. Blazor WebAssembly loads all

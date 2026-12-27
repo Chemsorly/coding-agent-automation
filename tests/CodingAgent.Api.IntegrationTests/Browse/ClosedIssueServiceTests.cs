@@ -3,6 +3,7 @@ using CodingAgent.Api.Client;
 using CodingAgent.Api.Client.Stores;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
+using Microsoft.Extensions.Time.Testing;
 using Moq;
 using Xunit;
 
@@ -16,6 +17,17 @@ public class ClosedIssueServiceTests
 {
     private static ClosedIssueService ClosedIssues(Mock<IPipelineApiConfigClient> config, Mock<IProviderFactory> factory) =>
         new(new ApiProviderConfigStore(config.Object) { CacheTtlSeconds = 0 }, factory.Object);
+
+    private static ClosedIssueService ClosedIssues(
+        Mock<IPipelineApiConfigClient> config, Mock<IProviderFactory> factory, TimeProvider time) =>
+        new(new ApiProviderConfigStore(config.Object) { CacheTtlSeconds = 0 }, factory.Object, time);
+
+    private static Mock<IProviderFactory> FactoryFor(Mock<IIssueProvider> provider)
+    {
+        var factory = new Mock<IProviderFactory>();
+        factory.Setup(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>())).Returns(provider.Object);
+        return factory;
+    }
 
     private static Mock<IPipelineApiConfigClient> ConfigWithSecrets(params ProviderConfig[] configs)
     {
@@ -307,5 +319,130 @@ public class ClosedIssueServiceTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             ClosedIssues(config, factory).FindRunsWithClosedIssuesAsync(
                 [MakeRun("run-1", "1")], CancellationToken.None));
+    }
+
+    // ── Issue #4826: answers are reused for AnswerLifetime ───────────────────
+
+    [Fact]
+    public async Task FindRunsWithClosedIssuesAsync_AskedAgainWithinFiveMinutes_UsesTheCachedAnswers()
+    {
+        var provider = new Mock<IIssueProvider>();
+        provider.Setup(p => p.IsIssueClosedAsync(It.Is<IssueIdentifier>(i => i.Value == "1"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        provider.Setup(p => p.IsIssueClosedAsync(It.Is<IssueIdentifier>(i => i.Value == "2"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var factory = FactoryFor(provider);
+        var time = new FakeTimeProvider();
+        var sut = ClosedIssues(ConfigWithSecrets(IssueConfig()), factory, time);
+        PipelineRunSummary[] runs = [MakeRun("run-1", "1"), MakeRun("run-2", "2")];
+
+        var first = await sut.FindRunsWithClosedIssuesAsync(runs, CancellationToken.None);
+        time.Advance(ClosedIssueService.AnswerLifetime - TimeSpan.FromSeconds(1));
+        var second = await sut.FindRunsWithClosedIssuesAsync(runs, CancellationToken.None);
+
+        Assert.Equal("run-2", Assert.Single(first));
+        Assert.Equal("run-2", Assert.Single(second));
+        provider.Verify(p => p.IsIssueClosedAsync(
+            It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        factory.Verify(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task FindRunsWithClosedIssuesAsync_AskedAfterFiveMinutes_ChecksTheIssueAgain()
+    {
+        var provider = new Mock<IIssueProvider>();
+        provider.SetupSequence(p => p.IsIssueClosedAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false)
+            .ReturnsAsync(true);
+        var time = new FakeTimeProvider();
+        var sut = ClosedIssues(ConfigWithSecrets(IssueConfig()), FactoryFor(provider), time);
+        PipelineRunSummary[] runs = [MakeRun("run-1", "1")];
+
+        var first = await sut.FindRunsWithClosedIssuesAsync(runs, CancellationToken.None);
+        time.Advance(ClosedIssueService.AnswerLifetime);
+        var second = await sut.FindRunsWithClosedIssuesAsync(runs, CancellationToken.None);
+
+        Assert.Empty(first);
+        Assert.Equal("run-1", Assert.Single(second));
+    }
+
+    [Fact]
+    public async Task FindRunsWithClosedIssuesAsync_FailedCheck_IsNotCached()
+    {
+        var provider = new Mock<IIssueProvider>();
+        provider.SetupSequence(p => p.IsIssueClosedAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("provider down"))
+            .ReturnsAsync(true);
+        var sut = ClosedIssues(ConfigWithSecrets(IssueConfig()), FactoryFor(provider));
+        PipelineRunSummary[] runs = [MakeRun("run-1", "1")];
+
+        var first = await sut.FindRunsWithClosedIssuesAsync(runs, CancellationToken.None);
+        var second = await sut.FindRunsWithClosedIssuesAsync(runs, CancellationToken.None);
+
+        Assert.Empty(first);
+        Assert.Equal("run-1", Assert.Single(second));
+    }
+
+    [Fact]
+    public async Task FindRunsWithClosedIssuesAsync_FailedProvider_IsNotCached()
+    {
+        var provider = new Mock<IIssueProvider>();
+        provider.Setup(p => p.IsIssueClosedAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var factory = new Mock<IProviderFactory>();
+        factory.SetupSequence(f => f.CreateIssueProvider(It.IsAny<ProviderConfig>()))
+            .Throws(new InvalidOperationException("cannot create provider"))
+            .Returns(provider.Object);
+        var sut = ClosedIssues(ConfigWithSecrets(IssueConfig()), factory);
+        PipelineRunSummary[] runs = [MakeRun("run-1", "1")];
+
+        var first = await sut.FindRunsWithClosedIssuesAsync(runs, CancellationToken.None);
+        var second = await sut.FindRunsWithClosedIssuesAsync(runs, CancellationToken.None);
+
+        Assert.Empty(first);
+        Assert.Equal("run-1", Assert.Single(second));
+    }
+
+    [Fact]
+    public async Task FindRunsWithClosedIssuesAsync_NewIssue_OnlyTheNewOneIsChecked()
+    {
+        var provider = new Mock<IIssueProvider>();
+        provider.Setup(p => p.IsIssueClosedAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var sut = ClosedIssues(ConfigWithSecrets(IssueConfig()), FactoryFor(provider));
+
+        await sut.FindRunsWithClosedIssuesAsync([MakeRun("run-1", "1")], CancellationToken.None);
+        var second = await sut.FindRunsWithClosedIssuesAsync(
+            [MakeRun("run-1", "1"), MakeRun("run-2", "2")], CancellationToken.None);
+
+        // The cached answer and the fresh one are both in the result.
+        Assert.Equal(["run-1", "run-2"], second);
+        provider.Verify(p => p.IsIssueClosedAsync(
+            It.Is<IssueIdentifier>(i => i.Value == "1"), It.IsAny<CancellationToken>()), Times.Once);
+        provider.Verify(p => p.IsIssueClosedAsync(
+            It.Is<IssueIdentifier>(i => i.Value == "2"), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task FindRunsWithClosedIssuesAsync_SameIssueNumberInTwoProviders_IsCachedSeparately()
+    {
+        var config = ConfigWithSecrets(IssueConfig("prov1"), IssueConfig("prov2"));
+        var first = new Mock<IIssueProvider>();
+        first.Setup(p => p.IsIssueClosedAsync(It.Is<IssueIdentifier>(i => i.Value == "1"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(true);
+        var second = new Mock<IIssueProvider>();
+        second.Setup(p => p.IsIssueClosedAsync(It.Is<IssueIdentifier>(i => i.Value == "1"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+        var factory = new Mock<IProviderFactory>();
+        factory.Setup(f => f.CreateIssueProvider(It.Is<ProviderConfig>(c => c.Id == "prov1"))).Returns(first.Object);
+        factory.Setup(f => f.CreateIssueProvider(It.Is<ProviderConfig>(c => c.Id == "prov2"))).Returns(second.Object);
+        var sut = ClosedIssues(config, factory);
+        PipelineRunSummary[] runs = [MakeRun("run-1", "1", "prov1"), MakeRun("run-2", "1", "prov2")];
+
+        var firstAnswer = await sut.FindRunsWithClosedIssuesAsync(runs, CancellationToken.None);
+        var secondAnswer = await sut.FindRunsWithClosedIssuesAsync(runs, CancellationToken.None);
+
+        Assert.Equal("run-1", Assert.Single(firstAnswer));
+        Assert.Equal("run-1", Assert.Single(secondAnswer));
     }
 }
