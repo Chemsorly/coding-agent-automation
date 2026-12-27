@@ -27,7 +27,7 @@ public static class AgentJobRunner
     /// </summary>
     public delegate Task<JobCompletionPayload> PipelineExecuteDelegate(
         JobAssignmentMessage assignment,
-        HubConnection connection,
+        Func<HubConnection> connection,
         OutputBatcher outputBatcher,
         Action<PipelineStep?>? onStepChanged,
         CancellationToken ct);
@@ -97,7 +97,7 @@ public static class AgentJobRunner
     public static Task<JobCompletionPayload> ExecuteAsync( // NOSONAR S107 — convenience overload delegates to AgentJobExecutionRequest
         PipelineExecuteDelegate execute,
         JobAssignmentMessage assignment,
-        HubConnection connection,
+        Func<HubConnection> connection,
         OutputBatcher outputBatcher,
         Action<PipelineStep?> onStepChanged,
         string? cancelledLabel = null,
@@ -109,7 +109,7 @@ public static class AgentJobRunner
     public static Task<JobCompletionPayload> ExecuteAsync( // NOSONAR S107 — convenience overload delegates to AgentJobExecutionRequest
         IPipelineExecutor executor,
         JobAssignmentMessage assignment,
-        HubConnection connection,
+        Func<HubConnection> connection,
         OutputBatcher outputBatcher,
         Action<PipelineStep?> onStepChanged,
         string? cancelledLabel = null,
@@ -126,7 +126,7 @@ public static class AgentJobRunner
     public static async Task<JobCompletionPayload> ExecuteAsync(
         IPipelineExecutor executor,
         JobAssignmentMessage assignment,
-        HubConnection connection,
+        Func<HubConnection> connection,
         Action<PipelineStep?> onStepChanged,
         CancellationToken rethrowOnSigterm = default,
         CancellationToken ct = default)
@@ -143,7 +143,7 @@ public static class AgentJobRunner
 public sealed record AgentJobExecutionRequest(
     AgentJobRunner.PipelineExecuteDelegate Execute,
     JobAssignmentMessage Assignment,
-    HubConnection Connection,
+    Func<HubConnection> Connection,
     OutputBatcher OutputBatcher,
     Action<PipelineStep?>? OnStepChanged,
     string? CancelledLabel = null,

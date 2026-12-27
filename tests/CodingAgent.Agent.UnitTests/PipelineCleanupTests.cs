@@ -36,7 +36,7 @@ public class PipelineCleanupTests : IAsyncDisposable
     private PipelineSignalRReporter CreateReporter(PipelineRun run)
     {
         return new PipelineReporterFactory(_mockLogger.Object)
-            .Create(_connection, _batcher, run.RunId, run, null);
+            .Create(() => _connection, _batcher, run.RunId, run, null);
     }
 
     private static PipelineRun CreateRun(PipelineStep currentStep = PipelineStep.Created)

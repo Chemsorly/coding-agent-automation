@@ -20,9 +20,9 @@ namespace CodingAgent.Agent;
 /// this class instead of duplicating connection management logic.
 /// </para>
 /// <para>
-/// The registration gate, <c>SafeDisposeAsync</c>, and the terminal-close reconnect loop
-/// (with <see cref="Interlocked.CompareExchange{T}"/> ownership transfer) are extracted into
-/// <see cref="ConnectionReconnectCoordinator"/> and shared with <see cref="AgentConnectionLifecycle"/>.
+/// The registration gate, <c>SafeDisposeAsync</c>, the re-registration attempts after a reconnect and the
+/// terminal-close reconnect loop (with <see cref="Interlocked.CompareExchange{T}"/> ownership transfer) are
+/// extracted into <see cref="ConnectionReconnectCoordinator"/> and shared with <see cref="AgentConnectionLifecycle"/>.
 /// </para>
 /// </remarks>
 public sealed class AgentConnectionManager : IAgentConnectionManager
@@ -49,8 +49,18 @@ public sealed class AgentConnectionManager : IAgentConnectionManager
     /// <inheritdoc />
     public event Func<Task>? OnForceDisconnect;
 
-    /// <inheritdoc />
-    public event Func<Task>? OnReconnected;
+    /// <summary>Test seam: pause before each additional re-registration attempt after a reconnect.</summary>
+    internal TimeSpan ExtendedRetryDelay
+    {
+        get => _coordinator.ExtendedRetryDelay;
+        set => _coordinator.ExtendedRetryDelay = value;
+    }
+
+    /// <summary>
+    /// Test seam (null in production): replaces the backoff of the reconnect loop that runs when
+    /// re-registration keeps failing.
+    /// </summary>
+    internal Func<int, TimeSpan>? ReconnectDelayOverride { get; set; }
 
     public AgentConnectionManager(
         IHubConnectionManager hubManager,
@@ -309,12 +319,8 @@ public sealed class AgentConnectionManager : IAgentConnectionManager
         await StopHeartbeatAsync();
     }
 
-    private async Task HandleReconnectedAsync(string? connectionId)
+    private Task HandleReconnectedAsync(string? connectionId)
     {
-        // Reset the registration gate BEFORE any awaits so callers that land in the
-        // reconnect window are held until re-registration succeeds.
-        _coordinator.ResetRegistrationGate();
-
         _logger.Information("Agent {AgentId} reconnected (connection: {ConnectionId}), re-registering",
             _agentId.Value, connectionId);
 
@@ -323,46 +329,36 @@ public sealed class AgentConnectionManager : IAgentConnectionManager
             _logger.Warning("No registration message available for re-registration after reconnection");
             // Complete the gate so callers are not permanently blocked
             _coordinator.CompleteRegistrationGate();
-            return;
+            return Task.CompletedTask;
         }
 
-        var hubManager = _coordinator.CurrentManager;
-        if (hubManager is null)
+        return _coordinator.ReRegisterAsync(ReplaceUnregisteredConnectionAsync);
+    }
+
+    /// <summary>
+    /// A job agent that cannot register on its connection builds a new one, so that the running job survives.
+    /// A connection that dropped again is kept, and the registration gate stays closed: that connection
+    /// reconnects by itself and registers then.
+    /// </summary>
+    private Task ReplaceUnregisteredConnectionAsync()
+    {
+        var unregistered = _coordinator.CurrentManager;
+
+        // The replacement attempts are limited and stop the agent, so an outage must not start them.
+        if (unregistered is { IsConnected: false })
         {
-            _coordinator.CompleteRegistrationGate();
-            return;
+            _logger.Warning("Agent {AgentId} lost its connection again, registering after the next reconnect", _agentId.Value);
+            return Task.CompletedTask;
         }
 
-        try
-        {
-            await _signalRPipeline.ExecuteAsync(async token =>
-                await hubManager.Connection.InvokeAsync(
-                    HubMethodNames.RegisterAgent, _currentRegistration, token),
-                // Fire-and-forget: reconnect event handler has no ambient token; reconnection must proceed
-                CancellationToken.None);
-            _logger.Information("Agent {AgentId} re-registered after reconnection", _agentId.Value);
-            // Gate complete — unblock waiters
-            _coordinator.CompleteRegistrationGate();
-        }
-        catch (Exception ex)
-        {
-            _logger.Error(ex, "Failed to re-register agent {AgentId} after reconnection", _agentId.Value);
-            // Complete the gate with failure so callers proceed rather than hanging;
-            // the underlying Polly retry will handle the hub call failure.
-            _coordinator.CompleteRegistrationGate();
-        }
+        _logger.Error("Agent {AgentId} cannot re-register on its connection, building a new one", _agentId.Value);
 
-        if (OnReconnected is not null)
-        {
-            try
-            {
-                await OnReconnected();
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning(ex, "OnReconnected handler failed");
-            }
-        }
+        // Registering the new connection makes the server send ForceDisconnect to this one if it still knows it.
+        // Forwarding that would cancel the running job.
+        if (unregistered is not null)
+            unregistered.OnForceDisconnect -= HandleForceDisconnectAsync;
+
+        return HandleTerminalClosedAsync(null, delayOverride: ReconnectDelayOverride);
     }
 
     internal Task HandleTerminalClosedAsync(Exception? error, int maxAttempts = 10, Func<int, TimeSpan>? delayOverride = null)

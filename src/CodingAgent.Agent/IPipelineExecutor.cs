@@ -21,14 +21,14 @@ public interface IPipelineExecutor
     /// Reports all progress to the orchestrator via the hub connection.
     /// </summary>
     /// <param name="job">The job assignment message containing issue context and configuration.</param>
-    /// <param name="connection">The SignalR hub connection for progress reporting.</param>
+    /// <param name="connection">Returns the current hub connection for progress reporting (see <see cref="IWorkItemExecutor.ExecuteAsync"/>).</param>
     /// <param name="outputBatcher">Batcher for streaming output lines to the orchestrator.</param>
     /// <param name="onStepChanged">Callback invoked when the current pipeline step changes.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Completion payload with final step, timing, and result metadata.</returns>
     Task<JobCompletionPayload> ExecuteAsync(
         JobAssignmentMessage job,
-        HubConnection connection,
+        Func<HubConnection> connection,
         OutputBatcher outputBatcher,
         Action<PipelineStep?>? onStepChanged,
         CancellationToken ct);

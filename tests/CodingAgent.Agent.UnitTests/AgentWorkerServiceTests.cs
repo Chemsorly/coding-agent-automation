@@ -319,7 +319,7 @@ public class AgentWorkerServiceTests : IDisposable
                 return Task.FromResult(new JobCompletionPayload { FinalStep = PipelineStep.Completed, CompletedAt = DateTimeOffset.UtcNow });
             },
             assignment: message,
-            connection: TestAgentWorkerServiceFactory.CreateTestHubManager().Connection,
+            connection: () => TestAgentWorkerServiceFactory.CreateTestHubManager().Connection,
             outputBatcher: outputBatcher,
             onStepChanged: _ => { },
             cancelledLabel: AgentLabels.Cancelled,

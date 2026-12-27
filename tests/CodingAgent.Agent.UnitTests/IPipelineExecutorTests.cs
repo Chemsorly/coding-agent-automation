@@ -72,7 +72,7 @@ public class IPipelineExecutorTests
         mockPipeline
             .Setup(x => x.ExecuteAsync(
                 It.IsAny<JobAssignmentMessage>(),
-                It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
                 It.IsAny<OutputBatcher>(),
                 It.IsAny<Action<PipelineStep?>?>(),
                 It.IsAny<CancellationToken>()))
@@ -91,7 +91,7 @@ public class IPipelineExecutorTests
         var assignment = CreateMinimalAssignment(WorkItemTaskType.Implementation);
         var result = await router.ExecuteAsync(
             assignment,
-            CreateDisconnectedConnection(),
+            () => CreateDisconnectedConnection(),
             new OutputBatcher(),
             _ => { },
             CancellationToken.None);
@@ -99,7 +99,7 @@ public class IPipelineExecutorTests
         // Verify the mock was called (proves routing went to IPipelineExecutor)
         mockPipeline.Verify(x => x.ExecuteAsync(
             It.IsAny<JobAssignmentMessage>(),
-            It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+            It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
             It.IsAny<OutputBatcher>(),
             It.IsAny<Action<PipelineStep?>?>(),
             It.IsAny<CancellationToken>()), Times.Once);
@@ -114,7 +114,7 @@ public class IPipelineExecutorTests
         mockPipeline
             .Setup(x => x.ExecuteAsync(
                 It.IsAny<JobAssignmentMessage>(),
-                It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
                 It.IsAny<OutputBatcher>(),
                 It.IsAny<Action<PipelineStep?>?>(),
                 It.IsAny<CancellationToken>()))
@@ -133,14 +133,14 @@ public class IPipelineExecutorTests
         var assignment = CreateMinimalAssignment(WorkItemTaskType.Review);
         var result = await router.ExecuteAsync(
             assignment,
-            CreateDisconnectedConnection(),
+            () => CreateDisconnectedConnection(),
             new OutputBatcher(),
             _ => { },
             CancellationToken.None);
 
         mockPipeline.Verify(x => x.ExecuteAsync(
             It.IsAny<JobAssignmentMessage>(),
-            It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+            It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
             It.IsAny<OutputBatcher>(),
             It.IsAny<Action<PipelineStep?>?>(),
             It.IsAny<CancellationToken>()), Times.Once);
@@ -156,7 +156,7 @@ public class IPipelineExecutorTests
         mockConsolidation
             .Setup(x => x.ExecuteAsync(
                 It.IsAny<ConsolidationJobMessage>(),
-                It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
                 It.IsAny<OutputBatcher?>(),
                 It.IsAny<Action<PipelineStep?>?>(),
                 It.IsAny<CancellationToken>()))
@@ -170,7 +170,7 @@ public class IPipelineExecutorTests
         var assignment = CreateMinimalAssignment(WorkItemTaskType.Consolidation);
         await router.ExecuteAsync(
             assignment,
-            CreateDisconnectedConnection(),
+            () => CreateDisconnectedConnection(),
             new OutputBatcher(),
             _ => { },
             CancellationToken.None);
@@ -178,7 +178,7 @@ public class IPipelineExecutorTests
         // Pipeline executor should NOT be called for consolidation tasks
         mockPipeline.Verify(x => x.ExecuteAsync(
             It.IsAny<JobAssignmentMessage>(),
-            It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+            It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
             It.IsAny<OutputBatcher>(),
             It.IsAny<Action<PipelineStep?>?>(),
             It.IsAny<CancellationToken>()), Times.Never);
@@ -191,7 +191,7 @@ public class IPipelineExecutorTests
         mockPipeline
             .Setup(x => x.ExecuteAsync(
                 It.IsAny<JobAssignmentMessage>(),
-                It.IsAny<Microsoft.AspNetCore.SignalR.Client.HubConnection>(),
+                It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(),
                 It.IsAny<OutputBatcher>(),
                 It.IsAny<Action<PipelineStep?>?>(),
                 It.IsAny<CancellationToken>()))
@@ -211,7 +211,7 @@ public class IPipelineExecutorTests
         var assignment = CreateMinimalAssignment(WorkItemTaskType.Implementation);
         var result = await router.ExecuteAsync(
             assignment,
-            CreateDisconnectedConnection(),
+            () => CreateDisconnectedConnection(),
             new OutputBatcher(),
             _ => { },
             CancellationToken.None);

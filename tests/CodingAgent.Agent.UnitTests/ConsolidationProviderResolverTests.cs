@@ -414,7 +414,7 @@ public class ConsolidationProviderResolverTests
             });
         var asked = new List<(ProviderKind Kind, bool IncludeIssuePermission)>();
         using var proxy = new OrchestratorProxy(
-            CreateUnstartedConnection(),
+            () => CreateUnstartedConnection(),
             "test-job",
             (kind, includeIssuePermission, _) =>
             {
@@ -539,7 +539,7 @@ public class ConsolidationProviderResolverTests
     private static OrchestratorProxy CreateTestProxyWithSpy(Action? onRefresh)
     {
         return new OrchestratorProxy(
-            CreateUnstartedConnection(),
+            () => CreateUnstartedConnection(),
             "test-job",
             (_, _, _) =>
             {

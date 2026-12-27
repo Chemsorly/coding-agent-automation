@@ -20,7 +20,7 @@ public sealed class PipelineReporterFactory : IPipelineReporterFactory
     }
 
     public PipelineSignalRReporter Create(
-        HubConnection connection,
+        Func<HubConnection> connection,
         OutputBatcher outputBatcher,
         string jobId,
         PipelineRun run,
