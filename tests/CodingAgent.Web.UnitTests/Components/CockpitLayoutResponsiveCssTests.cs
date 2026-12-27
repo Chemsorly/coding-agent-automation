@@ -214,6 +214,43 @@ public partial class CockpitLayoutResponsiveCssTests
             "both rules have the same specificity, so display: flex wins only when the base rule comes first");
     }
 
+    [Fact]
+    public void TabletBlock_KeepsTheRowActionOfTheWorkTablesInView()
+    {
+        var block = MediaBlocks(Css.Value).Single(b => b.Body.Contains(".cockpit .work-table :is(th, td):last-child"));
+
+        block.Condition.Should().Be("(max-width: 1024px)");
+        block.Body.Should().Contain("position: sticky").And.Contain("right: 0").And.Contain("background: var(--surface)")
+            .And.Contain("box-shadow: -1px 0 0 var(--border)", "the line marks where the columns scroll behind the action");
+
+        var table = FindRule(Rules(block.Body), ".cockpit .work-table");
+        table.Declarations.Should().Contain("border-collapse", "separate", "a collapsed table draws no box-shadow on its cells");
+        table.Declarations.Should().Contain("border-spacing", "0", "the row borders stay unbroken");
+    }
+
+    [Fact]
+    public void PhoneBlock_LetsTheCancelQuestionWrapInTheActionCell()
+    {
+        var rules = Rules(PhoneBlock().Body);
+
+        var cell = FindRule(rules, ".cockpit .work-table td:last-child:has(> span)");
+        cell.Declarations.Should().Contain("white-space", "normal", "the question must not cover the issue or leave Yes/No off-screen");
+        cell.Declarations.Should().Contain("min-width", "96px", "the column would otherwise shrink to the width of one button");
+
+        var question = FindRule(rules, ".cockpit .work-table td:last-child > span");
+        question.Declarations.Should().Contain("overflow-wrap", "anywhere", "a triage id is one long word");
+    }
+
+    [Fact]
+    public void PhoneBlock_LeavesRoomBesideTheIdentityColumns()
+    {
+        var rule = FindRule(Rules(PhoneBlock().Body), ".cockpit .runs-title-cell");
+
+        rule.Selectors.Should().Contain(".cockpit .work-table td:first-child");
+        rule.Declarations.Should().Contain("min-width", "200px", "at 360px the result or the row action fits next to it");
+        rule.Declarations.Should().Contain("overflow-wrap", "anywhere", "one long word in a title would widen the column again");
+    }
+
     // The sidebar drawer rules identify the page-chrome block; a second ≤640px block holds the triage rules.
     private static MediaBlock PhoneBlock() =>
         MediaBlocks(Css.Value).Single(b => b.Condition == "(max-width: 640px)" && b.Body.Contains(".cockpit-sidebar.is-open"));

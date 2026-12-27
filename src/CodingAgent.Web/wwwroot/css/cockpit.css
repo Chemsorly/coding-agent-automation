@@ -609,6 +609,13 @@
     .cockpit .runs-title-cell { width: auto; max-width: none; min-width: 240px; white-space: normal; }
 }
 
+/* The row's action stays in view while the columns beside it scroll. */
+@media (max-width: 1024px) {
+    /* A collapsed table draws no box-shadow on its cells, so the divider below needs separate borders. */
+    .cockpit .work-table { border-collapse: separate; border-spacing: 0; }
+    .cockpit .work-table :is(th, td):last-child { position: sticky; right: 0; background: var(--surface); box-shadow: -1px 0 0 var(--border); }
+}
+
 /* Work queue: nine columns. The issue column keeps a real width and wraps; the project name and the waiting text may
    wrap too, the latter to two lines (the cell's tooltip has the full text). */
 .cockpit .work-queue-table td:first-child { max-width: none; min-width: 240px; white-space: normal; overflow-wrap: anywhere; }
@@ -980,6 +987,14 @@
     .cockpit-attention-label, .cockpit-user-name { display: none; }
     .credential-pill-text { display: none; }
     .cockpit-project-switcher { flex: 1 1 auto; }
+
+    /* The row's identity and its result or action fit side by side. */
+    .cockpit .work-table td:first-child,
+    .cockpit .runs-title-cell { min-width: 200px; overflow-wrap: anywhere; }
+
+    /* The cancel question wraps inside the sticky cell, so it does not cover the issue or push Yes/No off-screen. */
+    .cockpit .work-table td:last-child:has(> span) { white-space: normal; min-width: 96px; }
+    .cockpit .work-table td:last-child > span { overflow-wrap: anywhere; }
 
     /* Collapse multi-column grids to single column */
     .cockpit-kpi-3col { grid-template-columns: 1fr !important; }

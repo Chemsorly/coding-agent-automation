@@ -71,10 +71,10 @@
             <div class="monitoring-table-wrap">
                 <table class="monitoring-table">
                     <colgroup>
+                        <col style="width: 300px;" />  @* Run *@
                         <col style="width: 110px;" />  @* Result *@
                         <col style="width: 130px;" />  @* Type *@
                         <col style="width: 100px;" />  @* Initiated by *@
-                        <col style="width: 300px;" />  @* Run *@
                         <col style="width: 100px;" />  @* Duration *@
                         @if (_anyRunHasUsage)
                         {
@@ -85,6 +85,7 @@
                     </colgroup>
                     <thead>
                         <tr>
+                            <th>Run</th>
                             @* ── Result column: sortable only (filter removed — outcome tabs are the single outcome control) ── *@
                             <th class="@(ActiveSortClass(SortColumn.Result))">
                                 <button class="sort-header" @onclick="() => ToggleSort(SortColumn.Result)">
@@ -128,7 +129,6 @@
                                     <option value="@InitiatedByConstants.ConsolidationAuto">@InitiatedByConstants.ConsolidationAuto</option>
                                 </select>
                             </th>
-                            <th>Run</th>
                             @* ── Duration column: sortable ───────────────────────────────────────── *@
                             <th class="@(ActiveSortClass(SortColumn.Duration))">
                                 <button class="sort-header" @onclick="() => ToggleSort(SortColumn.Duration)">
@@ -155,6 +155,26 @@
                             var resultClass = RunOutcomeDisplay.BadgeClass(run);
                             <tr class="monitoring-row-clickable"
                                 @onclick="() => OpenRun(run.RunId)">
+                                @* TODO: text-overflow: ellipsis on a <td> requires table-layout: fixed on the parent table to
+                                   be reliable across browsers. Without table-layout: fixed, the computed column width comes from
+                                   the <col style="width:300px"> hint but the max-width cap on the cell is ignored, so text-overflow
+                                   may not truncate and the Run column may still overflow at narrow viewports. Consider adding
+                                   table-layout: fixed to .monitoring-table (or a scoped variant) with accurate colgroup widths. *@
+                                <td class="runs-title-cell">
+                                    @* An operator triage has no issue: its identifier is the triage:{id} sentinel *@
+                                    @if (run.RunType == PipelineRunType.Consolidation)
+                                    {
+                                        <span style="font-weight: 600;">@FormatConsolidationTitle(run.ConsolidationType, run.ConsolidationTemplateName, run.ConsolidationTemplateId)</span>
+                                    }
+                                    else
+                                    {
+                                        @if (TriageConstants.TryParseTriageId(run.IssueIdentifier.Value) is null)
+                                        {
+                                            <span style="font-weight: 600; margin-right: 6px;">@(run.RunType == PipelineRunType.Review ? "PR " : "")#@run.IssueIdentifier</span>
+                                        }
+                                        <span style="color: var(--text-muted);">@TruncateUnicode(run.IssueTitle, 60)</span>
+                                    }
+                                </td>
                                 <td>
                                     <span class="step-badge @resultClass" title="@run.FinalStep.ToDisplayName()">@resultLabel</span>
                                 </td>
@@ -187,27 +207,7 @@
                                    here, e.g. @InitiatedByConstants.ToDisplayString(run.InitiatedBy ?? string.Empty, run.RunMode),
                                    or update PipelineRunSummary.InitiatedBy to string? and add an overload/guard in ToDisplayString. *@
                                 <td><span class="cockpit-chip">@InitiatedByConstants.ToDisplayString(run.InitiatedBy, run.RunMode)</span></td>
-                                @* TODO: text-overflow: ellipsis on a <td> requires table-layout: fixed on the parent table to
-                                   be reliable across browsers. Without table-layout: fixed, the computed column width comes from
-                                   the <col style="width:300px"> hint but the max-width cap on the cell is ignored, so text-overflow
-                                   may not truncate and the Run column may still overflow at narrow viewports. Consider adding
-                                   table-layout: fixed to .monitoring-table (or a scoped variant) with accurate colgroup widths. *@
-                                <td class="runs-title-cell">
-                                    @* An operator triage has no issue: its identifier is the triage:{id} sentinel *@
-                                    @if (run.RunType == PipelineRunType.Consolidation)
-                                    {
-                                        <span style="font-weight: 600;">@FormatConsolidationTitle(run.ConsolidationType, run.ConsolidationTemplateName, run.ConsolidationTemplateId)</span>
-                                    }
-                                    else
-                                    {
-                                        @if (TriageConstants.TryParseTriageId(run.IssueIdentifier.Value) is null)
-                                        {
-                                            <span style="font-weight: 600; margin-right: 6px;">@(run.RunType == PipelineRunType.Review ? "PR " : "")#@run.IssueIdentifier</span>
-                                        }
-                                        <span style="color: var(--text-muted);">@TruncateUnicode(run.IssueTitle, 60)</span>
-                                    }
-                                </td>
-                                <td>@(run.CompletedAtOffset is { } completedAt ? FormatElapsed(completedAt - run.StartedAtOffset) : "running")</td>
+                                <td class="runs-duration-cell">@(run.CompletedAtOffset is { } completedAt ? FormatElapsed(completedAt - run.StartedAtOffset) : "running")</td>
                                 @if (_anyRunHasUsage)
                                 {
                                     <td><UsageCost Usage="RunUsage.From(run)" CssClass="token-badge" /></td>
