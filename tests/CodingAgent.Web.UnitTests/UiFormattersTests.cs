@@ -15,6 +15,12 @@ public class UiFormattersTests
     }
 
     [Fact]
+    public void GetLabelClass_EpicCheck_HasItsOwnClass()
+    {
+        UiFormatters.GetLabelClass(AgentLabels.EpicCheck).Should().Be("label-agent-epic-check");
+    }
+
+    [Fact]
     public void Truncate_ShortString_ReturnsUnchanged()
     {
         UiFormatters.Truncate("hello", 10).Should().Be("hello");

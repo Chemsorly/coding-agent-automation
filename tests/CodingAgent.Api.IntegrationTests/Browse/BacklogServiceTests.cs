@@ -951,5 +951,6 @@ public class BacklogServiceTests
         Assert.Contains("agent:epic", notReady);
         Assert.Contains("agent:epic-approved", notReady);
         Assert.Contains("agent:epic-review", notReady);
+        Assert.Contains("agent:epic-check", notReady);
     }
 }
