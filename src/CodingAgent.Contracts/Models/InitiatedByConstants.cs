@@ -85,7 +85,7 @@ public static class InitiatedByConstants
     public static string ToDisplayString(string initiatedBy, RunMode runMode) => runMode switch
     {
         RunMode.Rework => $"{initiatedBy} (rework)",
-        RunMode.Retry  => $"{initiatedBy} (retry)",
-        _              => initiatedBy
+        RunMode.Retry => $"{initiatedBy} (retry)",
+        _ => initiatedBy
     };
 }
