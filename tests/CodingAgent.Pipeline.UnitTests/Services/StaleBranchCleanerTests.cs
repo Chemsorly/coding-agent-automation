@@ -1,7 +1,10 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using AwesomeAssertions;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Telemetry;
 using Moq;
 using Serilog;
 using Xunit;
@@ -51,7 +54,8 @@ public class StaleBranchCleanerTests
         bool enabled = true,
         int intervalMinutes = 0,
         IReadOnlyList<PullRequestSummary>? agentDonePrs = null,
-        bool wasInputTruncated = false)
+        bool wasInputTruncated = false,
+        CancellationToken ct = default)
     {
         var repoTag = new KeyValuePair<string, object?>("repo_provider_id", RepoId);
         return cleaner.RunIfDueAsync(
@@ -66,7 +70,7 @@ public class StaleBranchCleanerTests
                 Enabled = enabled,
                 CleanupIntervalMinutes = intervalMinutes
             },
-            CancellationToken.None);
+            ct);
     }
 
     private static Mock<IRepositoryProvider> MakeRepoWithEmptyBranches()
@@ -463,9 +467,71 @@ public class StaleBranchCleanerTests
             "branch with open PR present in agentDonePrs must not be deleted");
     }
 
-    // TODO: No span-emission tests exist for Housekeeping.BranchDelete (added in issue #2977).
-    // Add tests to verify: (1) Housekeeping.BranchDelete is emitted with branch_name and issue_id
-    // tags when a stale branch is deleted; (2) no span is emitted when no branches qualify for deletion.
+    // ── Housekeeping.BranchDelete span ───────────────────────────────────────
+
+    private static ActivityListener ListenForPipelineSpans(ConcurrentQueue<Activity> stopped)
+    {
+        var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == PipelineTelemetry.SourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = stopped.Enqueue
+        };
+        ActivitySource.AddActivityListener(listener);
+        return listener;
+    }
+
+    [Theory]
+    [InlineData(false, ActivityStatusCode.Unset)]
+    [InlineData(true, ActivityStatusCode.Error)]
+    public async Task RunIfDueAsync_StaleBranch_TheSpanCoversTheDeletionAndItsResult(bool deletionFails, ActivityStatusCode expected)
+    {
+        // The branch name is unique: other tests may emit the same span at the same time.
+        var branch = $"{PipelineConstants.BranchPrefix}99-{Guid.NewGuid():N}";
+        var stopped = new ConcurrentQueue<Activity>();
+        using var listener = ListenForPipelineSpans(stopped);
+        string? spanDuringDeletion = null;
+        var repo = new Mock<IRepositoryProvider>();
+        repo.Setup(p => p.ListAgentBranchesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IReadOnlyList<string>)[branch]);
+        repo.Setup(p => p.DeleteBranchAsync(It.IsAny<BranchName>(), It.IsAny<CancellationToken>()))
+            .Callback(() => spanDuringDeletion = Activity.Current?.OperationName)
+            .Returns(() => deletionFails ? Task.FromException(new HttpRequestException("boom")) : Task.CompletedTask);
+        var issues = new Mock<IIssueProvider>();
+        issues.Setup(i => i.GetIssueAsync(new IssueIdentifier("99"), It.IsAny<CancellationToken>()))
+              .ReturnsAsync(MakeIssue("99", AgentLabels.Done));
+
+        await RunAsync(Create(), repo, issues);
+
+        spanDuringDeletion.Should().Be("Housekeeping.BranchDelete");
+        stopped.Should().ContainSingle(a => (string?)a.GetTagItem("branch_name") == branch)
+            .Which.Status.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task RunIfDueAsync_DeletionCancelledByShutdown_TheSpanIsTaggedCancelledWithoutError()
+    {
+        var branch = $"{PipelineConstants.BranchPrefix}99-{Guid.NewGuid():N}";
+        var stopped = new ConcurrentQueue<Activity>();
+        using var listener = ListenForPipelineSpans(stopped);
+        using var shutdown = new CancellationTokenSource();
+        await shutdown.CancelAsync();
+        var repo = new Mock<IRepositoryProvider>();
+        repo.Setup(p => p.ListAgentBranchesAsync(shutdown.Token))
+            .ReturnsAsync((IReadOnlyList<string>)[branch]);
+        repo.Setup(p => p.DeleteBranchAsync(branch, shutdown.Token))
+            .ThrowsAsync(new OperationCanceledException(shutdown.Token));
+        var issues = new Mock<IIssueProvider>();
+        issues.Setup(i => i.GetIssueAsync(new IssueIdentifier("99"), shutdown.Token))
+              .ReturnsAsync(MakeIssue("99", AgentLabels.Done));
+
+        await RunAsync(Create(), repo, issues, ct: shutdown.Token);
+
+        var span = stopped.Should().ContainSingle(a => (string?)a.GetTagItem("branch_name") == branch).Which;
+        span.Status.Should().Be(ActivityStatusCode.Unset);
+        span.GetTagItem("pipeline.cancelled").Should().Be(true);
+        span.GetTagItem("issue_id").Should().Be("99");
+    }
 
     // ── Cadence clock not advanced on truncated run (issue #3754) ───────────────
 

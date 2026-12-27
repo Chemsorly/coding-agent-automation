@@ -845,6 +845,26 @@ public sealed class PipelineLoopServiceQueueSweepTests : IAsyncDisposable
             "QueueSweepCancelled is only incremented after a successful PostStatusAsync; a race exception means no confirmed cancellation");
     }
 
+    [Fact]
+    public async Task SweepPendingWorkItemsAsync_WhenTheItemHadAlreadyEnded_CountsNoCancellation()
+    {
+        _sweepClientMock
+            .Setup(c => c.GetPendingAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem("42", "ip-1")]);
+        // False = HTTP 204: the item ended between the listing and this call.
+        _sweepClientMock
+            .Setup(c => c.PostStatusAsync(It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(false);
+
+        await CreateService(_sweepClientMock.Object).SweepPendingWorkItemsAsync(
+            EligibilityMap("ip-1"), EmptyEligibilityMap(), sweepEnabled: true, CancellationToken.None);
+
+        _sweepClientMock.Verify(c => c.PostStatusAsync(
+            It.IsAny<Guid>(), It.IsAny<WorkItemStatusUpdate>(), It.IsAny<CancellationToken>()), Times.Once);
+        CounterValue("pipeline.queue_sweep.cancelled").Should().Be(0);
+        CounterValue("pipeline.queue_sweep.failed").Should().Be(0);
+    }
+
     // ── Null client guard ─────────────────────────────────────────────────────
 
     [Fact]

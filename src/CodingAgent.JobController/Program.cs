@@ -13,6 +13,11 @@ Log.Logger = HostBootstrap.CreateBootstrapLogger();
 
 var builder = WebApplication.CreateBuilder(args);
 
+// ── Startup identity log ─────────────────────────────────────────────────────
+var version = Environment.GetEnvironmentVariable(AgentDefaults.EnvServiceVersion) ?? "local";
+var serviceName = Environment.GetEnvironmentVariable(AgentDefaults.EnvOtelServiceName) ?? "coding-agent-jobcontroller";
+HostBootstrap.LogStartupIdentity("Job Controller", serviceName, version);
+
 // ── Fast-fail: Pipeline API URL ──────────────────────────────────────────────
 var apiBaseUrl = builder.Configuration.GetValue<string>("PipelineApi:BaseUrl");
 if (string.IsNullOrEmpty(apiBaseUrl))
@@ -40,17 +45,6 @@ if (!string.Equals(Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT"),
               "Set ASPNETCORE_ENVIRONMENT=Test to bypass in unit/integration tests. Exiting.");
     return;
 }
-
-// ── Startup identity log ─────────────────────────────────────────────────────
-// TODO: This identity log is placed after the fast-fail guards, so if any guard fires the
-// startup line is never emitted. The other three hosts (Api, Scheduler, Web) emit the identity
-// log before their guards, enabling operators to distinguish "process started then failed config
-// check" from "process crashed before logging". Move this block above the fast-fail section
-// (i.e. immediately after Log.Logger = HostBootstrap.CreateBootstrapLogger()) to make
-// JobController consistent with its siblings. (review-findings #2865)
-var version = Environment.GetEnvironmentVariable(AgentDefaults.EnvServiceVersion) ?? "local";
-var serviceName = Environment.GetEnvironmentVariable(AgentDefaults.EnvOtelServiceName) ?? "coding-agent-jobcontroller";
-HostBootstrap.LogStartupIdentity("Job Controller", serviceName, version);
 
 // ── Pipeline API client ───────────────────────────────────────────────────────
 builder.Services.AddPipelineApiClient(new PipelineApiClientOptions
