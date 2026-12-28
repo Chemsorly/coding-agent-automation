@@ -147,6 +147,37 @@ public class WorkItemExecutorRouterTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_ConsolidationTask_PassesTheSecretsOfProjectAndRepositoryOn()
+    {
+        // The OpenCode server gets these secrets for every work item, so consolidation must know them to mask them
+        ConsolidationJobMessage? captured = null;
+        var consolidationExecutor = new Mock<IConsolidationExecutor>();
+        consolidationExecutor
+            .Setup(x => x.ExecuteAsync(It.IsAny<ConsolidationJobMessage>(), It.IsAny<Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>>(), It.IsAny<OutputBatcher?>(), It.IsAny<Action<PipelineStep?>?>(), It.IsAny<CancellationToken>()))
+            .Callback<ConsolidationJobMessage, Func<Microsoft.AspNetCore.SignalR.Client.HubConnection>, OutputBatcher?, Action<PipelineStep?>?, CancellationToken>((job, _, _, _, _) => captured = job)
+            .ReturnsAsync(new ConsolidationJobResult { JobId = "test-job-1", Success = true });
+        var router = new WorkItemExecutorRouter(
+            Mock.Of<IPipelineExecutor>(), consolidationExecutor.Object, Mock.Of<Serilog.ILogger>());
+        var repository = new ProviderConfig
+        {
+            Id = "repo-1", Kind = ProviderKind.Repository, ProviderType = "GitHub", DisplayName = "Repo", RepositoryRole = RepositoryRole.Work,
+            Settings = new Dictionary<string, string>(), Secrets = new Dictionary<string, string> { ["SHARED"] = "from-repository", ["REPO"] = "repository-only" }
+        };
+        var assignment = CreateMinimalAssignment(WorkItemTaskType.Consolidation) with
+        {
+            ProviderConfigs = [repository],
+            ProjectSecrets = new Dictionary<string, string> { ["SHARED"] = "from-project", ["PROJECT"] = "project-only" }
+        };
+
+        await router.ExecuteAsync(assignment, () => CreateDisconnectedConnection(), new OutputBatcher(), _ => { }, CancellationToken.None);
+
+        captured!.AgentSecrets.Should().BeEquivalentTo(new Dictionary<string, string>
+        {
+            ["SHARED"] = "from-repository", ["REPO"] = "repository-only", ["PROJECT"] = "project-only"
+        });
+    }
+
+    [Fact]
     public async Task ExecuteAsync_ConsolidationTask_PassesHistoryContextAndTraceOn()
     {
         // Brain consolidation needs its last successful run, harness suggestions their feedback data;
