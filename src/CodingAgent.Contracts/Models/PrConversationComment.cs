@@ -25,4 +25,10 @@ public sealed class PrConversationComment
 
     /// <summary>Whether the review thread this comment belongs to has been resolved/dismissed.</summary>
     public bool? IsResolved { get; init; }
+
+    /// <summary>
+    /// Whether the platform wrote this entry itself to record an action, such as GitLab's "added 2 commits".
+    /// Nobody asked for anything in it.
+    /// </summary>
+    public bool IsSystemNote { get; init; }
 }

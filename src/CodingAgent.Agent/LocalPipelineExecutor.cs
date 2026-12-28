@@ -267,6 +267,7 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
             var steps = run.RunType switch
             {
                 PipelineRunType.Review => AgentStepPipelineBuilder.BuildReviewStepPipeline(job, issueOps, repoConfig),
+                PipelineRunType.Rework => AgentStepPipelineBuilder.BuildReworkStepPipeline(job, issueOps, repoConfig),
                 PipelineRunType.DecompositionAnalysis => AgentStepPipelineBuilder.BuildDecompositionAnalysisStepPipeline(job, issueOps, repoConfig),
                 PipelineRunType.Decomposition => AgentStepPipelineBuilder.BuildDecompositionStepPipeline(job, issueOps, repoConfig),
                 PipelineRunType.Triage => AgentStepPipelineBuilder.BuildTriageStepPipeline(job, issueOps, repoConfig),
@@ -453,8 +454,8 @@ public sealed class LocalPipelineExecutor : IPipelineExecutor
     /// </summary>
     internal void WarnIfNoBrainProvider(JobAssignmentMessage job)
     {
-        if (job.RunType is not (PipelineRunType.Review or PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition
-                or PipelineRunType.Triage)
+        if (job.RunType is not (PipelineRunType.Review or PipelineRunType.Rework or PipelineRunType.DecompositionAnalysis
+                or PipelineRunType.Decomposition or PipelineRunType.Triage)
             && string.IsNullOrEmpty(job.BrainProviderConfigId))
         {
             _logger.Warning(

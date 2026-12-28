@@ -377,6 +377,26 @@ public class CreateBranchStepTests
             "no force-resolved rebase means no dropped identifiers to track");
     }
 
+    // ── Rework run (issue #4906) ──────────────────────────────────────────────
+
+    [Fact]
+    public async Task ReworkRun_ChecksOutThePrBranch_AndNeverMergesTheBase()
+    {
+        const int prNum = 61;
+        var (context, _) = BuildContextWithLinkedPr(prNum, PipelineRunType.Rework);
+        SetupOpenPrCheckout(prNum, new MergeResult { Success = true, HasConflicts = false, ConflictFiles = [] });
+
+        var result = await new CreateBranchStep().ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        // Positive control: the linked-PR path ran.
+        _repoProvider.Verify(r => r.CheckoutRemoteBranchAsync(
+            It.IsAny<WorkspacePath>(), new BranchName($"feature/auto-{prNum}-test"), It.IsAny<CancellationToken>()),
+            Times.Once);
+        _repoProvider.Verify(r => r.MergeFromBaseAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()),
+            Times.Never, "a rework only adds commits to the branch");
+    }
+
     // ── Helpers ────────────────────────────────────────────────────────────────
 
     private void SetupOpenPrCheckout(int prNumber, MergeResult mergeResult)

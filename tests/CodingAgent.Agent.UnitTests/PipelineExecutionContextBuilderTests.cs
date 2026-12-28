@@ -1027,6 +1027,53 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task FinalizePullRequest_OfAReworkRun_CommentsOnItAndNeverCreatesOrUpdatesAPullRequest()
+    {
+        SetupReporterFactory();
+        var workspace = Path.Combine(Path.GetTempPath(), $"rework-finalize-{Guid.NewGuid():N}");
+        var mockRepo = new Mock<IRepositoryProvider>();
+        mockRepo.Setup(r => r.RepositoryFullName).Returns("test/repo");
+        mockRepo.Setup(r => r.GetHeadCommitShaAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync("start");
+        var mockAgent = new Mock<IAgentProvider>();
+        mockAgent.Setup(a => a.PipelineInjectedPaths).Returns(Array.Empty<string>());
+
+        var job = CreateTestJob(PipelineRunType.Rework) with
+        {
+            IssueIdentifier = "61",
+            LinkedPullRequest = new LinkedPullRequest
+            {
+                Number = 61,
+                BranchName = "fix/cache",
+                Url = "https://github.com/test/repo/pull/61",
+                IsDraft = false
+            }
+        };
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
+        var result = await CreateBuilder().Build(
+            job, new PipelineConfiguration(), mockRepo.Object, mockAgent.Object, null, null,
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
+        result.Run.WorkspacePath = workspace;
+        result.Run.ReworkStartSha = "start";
+        var stepContext = CreateBuilder().CreateStepContext(
+            result.ExecutionContext, (PipelineSignalRReporter)result.Reporter, CancellationToken.None);
+
+        await stepContext.Callbacks.FinalizePullRequest(result.Run, false, CancellationToken.None);
+
+        mockRepo.Verify(r => r.SubmitPullRequestReviewAsync(61,
+            It.Is<string>(body => body.StartsWith(CommentMarkers.PrRework)),
+            PullRequestReviewType.Comment, It.IsAny<CancellationToken>()), Times.Once);
+        mockRepo.Verify(r => r.CreatePullRequestAsync(It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        mockRepo.Verify(r => r.UpdatePullRequestAsync(
+            It.IsAny<int>(), It.IsAny<string>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()), Times.Never);
+        result.Run.PullRequestUrl.Should().BeNull();
+        result.Run.FailureReason.Should().Be("The agent changed nothing and did not say why.");
+
+        await result.DisposeAsync();
+    }
+
+    [Fact]
     public async Task ReportQualityGateResult_Callback_ForwardsReportToContext()
     {
         SetupReporterFactory();

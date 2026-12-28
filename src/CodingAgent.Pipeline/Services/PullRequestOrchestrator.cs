@@ -352,6 +352,27 @@ public sealed class PullRequestOrchestrator
     }
 
     /// <summary>
+    /// Adds the changes of a PR rework run to the pull request's branch: commits what is left to commit and pushes
+    /// when <c>HEAD</c> moved since <see cref="PipelineRun.ReworkStartSha"/>.
+    /// </summary>
+    public async Task CommitAndPushReworkAsync(
+        PipelineRun run, IRepositoryProvider repoProvider, PipelineConfiguration config, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(repoProvider);
+        ArgumentNullException.ThrowIfNull(config);
+
+        await CommitChangesAsync(run, repoProvider, config, PipelineFormatting.ReworkCommitMessage,
+            "no uncommitted changes to add to the pull request", ct);
+        if (await repoProvider.GetHeadCommitShaAsync(run.WorkspacePath!, ct) == run.ReworkStartSha)
+            return;
+
+        await repoProvider.PushBranchAsync(run.WorkspacePath!, run.BranchName!, forcePush: true, ct);
+        run.HasPushedCommits = true;
+        await UpdateFileChangeStatsAsync(run, repoProvider);
+    }
+
+    /// <summary>
     /// Commits uncommitted changes, pushes the branch, and refreshes file change stats.
     /// </summary>
     private async Task<bool> CommitAndPushAsync(
@@ -362,9 +383,26 @@ public sealed class PullRequestOrchestrator
         string noCommitLogMessage,
         CancellationToken ct)
     {
+        var commitMessage = PipelineFormatting.GenerateCommitMessage(run.IssueTitle, effectiveIssueRef, run.CommitType);
+        await CommitChangesAsync(run, repoProvider, config, commitMessage, noCommitLogMessage, ct);
+
+        await repoProvider.PushBranchAsync(run.WorkspacePath!, run.BranchName!, forcePush: true, ct);
+        await UpdateFileChangeStatsAsync(run, repoProvider);
+
+        return true;
+    }
+
+    /// <summary>Commits the workspace without the blacklisted paths. Nothing to commit is only logged.</summary>
+    private async Task CommitChangesAsync(
+        PipelineRun run,
+        IRepositoryProvider repoProvider,
+        PipelineConfiguration config,
+        string commitMessage,
+        string noCommitLogMessage,
+        CancellationToken ct)
+    {
         try
         {
-            var commitMessage = PipelineFormatting.GenerateCommitMessage(run.IssueTitle, effectiveIssueRef, run.CommitType);
             var blacklisted = await repoProvider.CommitAllAsync(
                 run.WorkspacePath!, commitMessage, config.BlacklistedPaths, ct,
                 config.PipelineInjectedPaths);
@@ -377,10 +415,5 @@ public sealed class PullRequestOrchestrator
         {
             _logger.Information("Pipeline {RunId} {Message}", run.RunId, noCommitLogMessage); // NOSONAR S6667 — expected "No changes to commit"; the message says so
         }
-
-        await repoProvider.PushBranchAsync(run.WorkspacePath!, run.BranchName!, forcePush: true, ct);
-        await UpdateFileChangeStatsAsync(run, repoProvider);
-
-        return true;
     }
 }

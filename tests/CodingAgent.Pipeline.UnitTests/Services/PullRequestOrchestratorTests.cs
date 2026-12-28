@@ -736,6 +736,35 @@ public class PullRequestOrchestratorTests
         run.PullRequestBody.Should().Contain("Closes acme/issues#12");
     }
 
+    // ── CommitAndPushReworkAsync (issue #4906) ──
+
+    [Fact]
+    public async Task CommitAndPushRework_BlacklistedFiles_AreRecordedOnTheRun()
+    {
+        _mockRepo.Setup(r => r.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
+            .ReturnsAsync(["secrets/key.pem"]);
+        var run = CreateRun();
+
+        await _sut.CommitAndPushReworkAsync(run, _mockRepo.Object, CreateConfig(), CancellationToken.None);
+
+        run.BlacklistedFilesDetected.Should().Equal("secrets/key.pem");
+    }
+
+    [Fact]
+    public async Task CommitAndPushRework_WithoutARunProviderOrConfiguration_Throws()
+    {
+        var noRun = () => _sut.CommitAndPushReworkAsync(null!, _mockRepo.Object, CreateConfig(), CancellationToken.None);
+        var noProvider = () => _sut.CommitAndPushReworkAsync(CreateRun(), null!, CreateConfig(), CancellationToken.None);
+        var noConfig = () => _sut.CommitAndPushReworkAsync(CreateRun(), _mockRepo.Object, null!, CancellationToken.None);
+
+        (await noRun.Should().ThrowAsync<ArgumentNullException>()).WithParameterName("run");
+        (await noProvider.Should().ThrowAsync<ArgumentNullException>()).WithParameterName("repoProvider");
+        (await noConfig.Should().ThrowAsync<ArgumentNullException>()).WithParameterName("config");
+        _mockRepo.Verify(r => r.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(),
+            It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // ── Helpers ──
 
     private static PipelineRun CreateRun(string issueIdentifier = "42") => new()

@@ -33,4 +33,11 @@ public class CommentMarkersTests
     {
         CommentMarkers.IsPipelineGeneratedComment("This is a normal user comment").Should().BeFalse();
     }
+
+    [Fact]
+    public void PrRework_IsTheReworkCommentMarker_AndCountsAsPipelineGenerated()
+    {
+        CommentMarkers.PrRework.Should().Be("<!-- agent:pr-rework -->");
+        CommentMarkers.IsPipelineGeneratedComment(CommentMarkers.PrRework + "\n## done").Should().BeTrue();
+    }
 }
