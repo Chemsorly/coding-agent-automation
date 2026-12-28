@@ -225,17 +225,7 @@ public sealed class PipelineSignalRReporter : IAsyncDisposable
     /// Values shorter than 4 characters are not masked to avoid excessive false-positive redaction.
     /// </summary>
     internal static string MaskSecretsInOutput(string output, PipelineStepContext? context)
-    {
-        if (context?.InjectedSecrets is not { Count: > 0 })
-            return output;
-
-        foreach (var (_, value) in context.InjectedSecrets)
-        {
-            if (value.Length >= 4)
-                output = output.Replace(value, "***");
-        }
-        return output;
-    }
+        => context?.InjectedSecrets is { Count: > 0 } secrets ? SecretMasker.Mask(output, secrets) : output;
 
     /// <summary>
     /// Builds metadata dictionary from the current run state to send with step transitions.

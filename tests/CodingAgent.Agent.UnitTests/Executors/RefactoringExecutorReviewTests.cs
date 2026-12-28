@@ -51,7 +51,7 @@ public class RefactoringExecutorReviewTests : IDisposable
 
     private RefactoringExecutor CreateExecutor() => new(_mockLogger.Object);
 
-    private ConsolidationJobMessage CreateJob(bool reviewEnabled = true) => new()
+    private ConsolidationJobMessage CreateJob(bool reviewEnabled = true, IReadOnlyDictionary<string, string>? agentSecrets = null) => new()
     {
         JobId = Guid.NewGuid().ToString(),
         Type = ConsolidationRunType.RefactoringDetection,
@@ -63,7 +63,8 @@ public class RefactoringExecutorReviewTests : IDisposable
             WorkspaceBaseDirectory = _tempDir,
             RefactoringReviewEnabled = reviewEnabled,
             AgentTimeout = TimeSpan.FromMinutes(5)
-        }
+        },
+        AgentSecrets = agentSecrets ?? new Dictionary<string, string>()
     };
 
     private const string AggregationPromptMarker = "Produce the final proposals at";
@@ -451,6 +452,30 @@ public class RefactoringExecutorReviewTests : IDisposable
                 It.IsAny<IReadOnlyList<string>?>(),
                 It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+    [Fact]
+    public async Task EveryAgentCallOfAScan_GetsTheSecretsOfTheProjectAndTheRepository()
+    {
+        var secrets = new Dictionary<string, string> { ["FEED_TOKEN"] = "canary-1" };
+        SetupCloneWritesProposals(ValidProposalsJson);
+        SetupIssueCreation();
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync((AgentRequest request, CancellationToken _, Action<string>? _) =>
+            {
+                if (request.Prompt == ConsolidationPromptBuilder.BuildRefactoringReviewPrompt())
+                    File.WriteAllText(Path.Combine(request.WorkspacePath, AgentWorkspacePaths.RefactoringReviewFilePath), "[CRITICAL] Wrong file");
+                return new AgentResult { ExitCode = 0, OutputLines = [] };
+            });
+
+        var result = await CreateExecutor().ExecuteAsync(
+            CreateJob(agentSecrets: secrets), _mockRepoProvider.Object, null, _mockIssueProvider.Object, _mockAgentProvider.Object, CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        var requests = _mockAgentProvider.Invocations.Select(i => i.Arguments.FirstOrDefault()).OfType<AgentRequest>().ToList();
+        requests.Should().HaveCount(12, "10 calls of the scan, the review and the refinement");
+        requests.Should().AllSatisfy(r => r.EnvironmentVariables.Should().BeEquivalentTo(secrets));
     }
 
     /// <summary>

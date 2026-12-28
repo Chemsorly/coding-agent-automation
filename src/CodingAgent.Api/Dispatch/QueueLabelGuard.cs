@@ -133,7 +133,7 @@ internal sealed class QueueLabelGuard(
 
     /// <summary>The label that queued the item; null when a person or a consolidation queued it.</summary>
     private static string? ExpectedLabel(JobDistributionRequest request) =>
-        InitiatedByConstants.IsLoop(request.InitiatedBy) ? QueueLabels.For(request.RunType) : null;
+        InitiatedByConstants.IsLoop(request.InitiatedBy) ? QueueLabels.For(request.RunType, request.IsEpicCheck) : null;
 
     /// <summary>A review's or rework's labels live on its pull request in the repository, all others on the issue in the tracker.</summary>
     private static bool IsOnPullRequest(JobDistributionRequest request) => request.RunType.IsPullRequestRun();

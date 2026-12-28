@@ -152,6 +152,62 @@ public class PrReviewDrawerServiceTests
         Assert.True(_service.DrawerState.IsOpen); // PR drawer stays open
     }
 
+    // ── DispatchReworkFromPrDrawerAsync ──
+
+    [Fact]
+    public async Task DispatchReworkFromPrDrawerAsync_WithoutAPullRequest_Throws()
+    {
+        await Assert.ThrowsAsync<ArgumentNullException>(() => _service.DispatchReworkFromPrDrawerAsync(null!));
+        _mockDispatch.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task DispatchReworkFromPrDrawerAsync_ReturnsError_WhenTemplateIsNull()
+    {
+        var (success, error, _) = await _service.DispatchReworkFromPrDrawerAsync(MakePr());
+
+        Assert.False(success);
+        Assert.Contains("template", error, StringComparison.OrdinalIgnoreCase);
+        Assert.False(_service.DrawerState.IsDispatching);
+        _mockDispatch.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task DispatchReworkFromPrDrawerAsync_DispatchesARework_AndIsDispatchingWhileItRuns()
+    {
+        SetupRepoProvider(items: new[] { MakePr() });
+        await _service.OpenPrDrawerAsync("t-1", new[] { MakeTemplate() });
+        var answer = new TaskCompletionSource<string>();
+        _mockDispatch.Setup(d => d.DispatchPullRequestReworkAsync("t-1", 5, CancellationToken.None)).Returns(answer.Task);
+
+        var dispatch = _service.DispatchReworkFromPrDrawerAsync(MakePr());
+
+        Assert.True(_service.DrawerState.IsDispatching);
+        answer.SetResult("⏳ Queued PR #5 for rework");
+        var (success, error, message) = await dispatch;
+        Assert.True(success);
+        Assert.Null(error);
+        Assert.Equal("⏳ Queued PR #5 for rework", message);
+        Assert.False(_service.DrawerState.IsDispatching);
+        _mockDispatch.Verify(d => d.DispatchPullRequestReworkAsync("t-1", 5, CancellationToken.None), Times.Once);
+        _mockDispatch.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task DispatchReworkFromPrDrawerAsync_ReturnsTheApisReason_WhenItRefuses()
+    {
+        SetupRepoProvider(items: new[] { MakePr() });
+        await _service.OpenPrDrawerAsync("t-1", new[] { MakeTemplate() });
+        _mockDispatch.Setup(d => d.DispatchPullRequestReworkAsync("t-1", 5, CancellationToken.None))
+            .ThrowsAsync(new InvalidOperationException("PR #5 already has queued or running work."));
+
+        var (success, error, _) = await _service.DispatchReworkFromPrDrawerAsync(MakePr());
+
+        Assert.False(success);
+        Assert.Equal("PR #5 already has queued or running work.", error);
+        Assert.False(_service.DrawerState.IsDispatching);
+    }
+
     // ── Template change ──
 
     [Theory]

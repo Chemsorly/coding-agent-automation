@@ -672,9 +672,17 @@ The rules a plausible change could break. Details are in the linked entries.
 <!-- 2026-12-11 -->
 **Rule:** An implementation run gets, as files, its issue's native parent (where the tracker has one) and the issues its description mentions as `#N` or `GH-N`, at most 5 in total. The analysis and implementation prompts call them optional and say the run's own issue is the task: the agent does not implement a linked issue's scope, and the analysis does not reject an issue because of a linked one.
 **Why:** An issue that is one step of an epic often keeps its intent in the epic, and review runs already read the issues a pull request refers to. The native parent comes first because it works across repositories and does not depend on how the issue text is written.
-**Accepting:** a mention can fetch an unrelated issue (a number in a code sample) and use one of the 5 slots. `owner/repo#N` and issue URLs are not followed. Rework, code review and fix prompts get no hint; the acceptance-criteria check is told to evaluate only the run's own issue.
+**Accepting:** a mention can fetch an unrelated issue (a number in a code sample) and use one of the 5 slots. `owner/repo#N` and issue URLs are not followed. Rework, code review and fix prompts get no hint about these files; the acceptance-criteria check is told to evaluate only the run's own issue.
 **Not:** the 50 open issues that decomposition and triage get; requiring the agent to read the files; letting the agent look issues up through an MCP server (not available for every tracker, and its text is not marked as unverified input).
 **Revisit when:** agents implement a linked issue's scope or reject issues because of a linked one.
+
+### A run on one part of an epic is told where its scope ends
+<!-- 2026-12-27 -->
+**Rule:** An implementation run whose issue is a part of an epic gets a list of the epic's other parts with their state, in the prompts of analysis, implementation, rework, code review and fixes. It builds only its own part and names anything else that is missing in the pull request. Reviewers do not report another part's work as missing, and report it when a change does another part's job. The list is read from the tracker when the agent claims the work.
+**Why:** Without the list, an agent builds what the next issue is for, and a reviewer that asks for it makes the fix round build it. Two pull requests then change the same code.
+**Accepting:** only parts that are linked to the epic count. When the tracker cannot be read, the run starts without the list. Titles of parts in private trackers reach the prompt; the agent is told to refer to parts only by number or link.
+**Not:** the plan comment as the source (it stays on the epic after it was rejected or changed); rejecting an issue because another part is still open; the list for separate pull request reviews.
+**Revisit when:** runs still build another part's work, or leave out work of their own because of the list.
 
 ### Brain: runs propose with evidence, a review admits by recurrence, every run gets the skills
 <!-- 2026-10-25; 2026-12-25 -->

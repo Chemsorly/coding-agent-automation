@@ -66,6 +66,14 @@ internal static class UnverifiedInputText
     public static string Title(IssueSummary issue) =>
         issue.IsAuthorVerified ? issue.Title : AgentTextNormalizer.NormalizeTitle(issue.Title);
 
+    /// <summary>The title for prompt text.</summary>
+    public static string Title(EpicScope epic) =>
+        epic.IsAuthorVerified ? epic.Title : AgentTextNormalizer.NormalizeTitle(epic.Title);
+
+    /// <summary>The title for prompt text.</summary>
+    public static string Title(EpicPart part) =>
+        part.IsAuthorVerified ? part.Title : AgentTextNormalizer.NormalizeTitle(part.Title);
+
     /// <summary>Appends the heading and the rule, each followed by a blank line.</summary>
     public static void AppendSectionStart(StringBuilder sb)
     {

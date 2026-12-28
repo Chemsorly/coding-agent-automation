@@ -191,6 +191,21 @@ public class WorkComponentTests : BunitContext
             .Equal("Decomp 1", "Review 1", "Consol 1", "Triage 1", "Impl 1");
     }
 
+    [Fact]
+    public void WorkQueueTable_ReworkItem_IsNamedRework()
+    {
+        _mockLists
+            .Setup(l => l.GetPendingAsync(It.IsAny<int>(), It.IsAny<string?>(), It.IsAny<WorkItemTaskType?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([MakePendingItem(Guid.NewGuid()) with { TaskType = WorkItemTaskType.Rework }]);
+
+        var cut = Render<Work>();
+
+        var chip = cut.FindAll(".work-queue-table tbody tr td:nth-child(2) .cockpit-chip").Should().ContainSingle().Subject;
+        chip.TextContent.Should().Be("Rework");
+        chip.GetAttribute("title").Should().Be("Rework");
+        cut.FindAll(".cockpit-stat .cockpit-chip").Select(c => c.TextContent.Trim()).Should().Equal("Rework 1");
+    }
+
     /// <summary>The cell cuts the waiting text after two lines, so its tooltip carries the whole text.</summary>
     [Fact]
     public void WorkQueueTable_WaitingText_HasTheFullTextAsTooltip()
@@ -1009,6 +1024,24 @@ public class WorkComponentTests : BunitContext
 
         FindBacklogChip(cut).TextContent.Trim().Should().Be(expected);
         FindBacklogChip(cut).GetAttribute("style").Should().Be("color: var(--text-muted); background: var(--bg-hover);");
+    }
+
+    [Theory]
+    [InlineData(AgentLabels.Rework)]
+    [InlineData("Agent:Rework")]
+    public async Task BacklogCard_ReworkIssue_ShowsReworkQueued(string label)
+    {
+        // agent:rework alone does not make an issue not ready in the API, so the fixture says so itself.
+        _mockBrowse
+            .Setup(b => b.GetBacklogAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new BacklogResult(
+                [new BacklogIssue("42", "Rework issue", null, IsReady: false, [], [label], null, IssueProviderConfigId: "github")], false));
+
+        var cut = Render<Work>();
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+
+        FindBacklogChip(cut).TextContent.Trim().Should().Be("Rework queued");
+        FindBacklogChip(cut).GetAttribute("style").Should().Be("color: #fff; background: var(--accent-fill);");
     }
 
     // An epic waiting for its parts carries agent:epic-check: it is an epic, not work to start.

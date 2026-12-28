@@ -79,4 +79,11 @@ public sealed class ConsolidationJobMessage
     /// <summary>Spec 061 DD6: the credential of <see cref="FallbackAgentConfig"/>; null when there is none. Wire-compat: additive; an older API never sends it, an older agent ignores it.</summary>
     [Key(16)]
     public string? FallbackCredential { get; init; }
+
+    /// <summary>
+    /// The project's and the repository's secrets. Each agent call gets them as environment variables (the OpenCode server has
+    /// them from its start), and the run masks them in what it reports and publishes. In-process only: never serialized.
+    /// </summary>
+    [IgnoreMember]
+    public IReadOnlyDictionary<string, string> AgentSecrets { get; init; } = new Dictionary<string, string>();
 }

@@ -6,6 +6,7 @@ using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using CodingAgent.Pipeline.Services.Prompts;
 using CodingAgent.Pipeline.Telemetry;
+using CodingAgent.Pipeline.UnitTests.Helpers;
 
 namespace CodingAgent.Pipeline.UnitTests;
 
@@ -2327,6 +2328,55 @@ public class AgentPhaseExecutorCodeReviewTests : IDisposable
         var summaryRequest = requests.Should().ContainSingle(r => r.Prompt.StartsWith(ReviewSummaryPromptStart)).Subject;
         summaryRequest.UseLightTier.Should().BeTrue("the review summary needs little judgement");
         summaryRequest.AppliesLightTier.Should().BeTrue("the review summary starts a fresh session, so the light tier applies");
+    }
+
+    [Fact]
+    public async Task CodeReview_PartOfAnEpic_ReviewAndFixPromptsCarryTheScopeBoundary()
+    {
+        EpicScopeTestData.MakePartOfAnEpic(_run);
+        // With a review scope, so that the section has to come after it.
+        var context = BuildContext() with { ReviewScope = new ReviewScope("abc") };
+
+        var requests = await CaptureRequestsAsync(context, "[CRITICAL] Critical bug found", "Correctness");
+
+        requests[0].Prompt.Should().Contain("## Scope: changes since the earlier review")
+            .And.Contain(EpicScopeTestData.Heading)
+            .And.EndWith(EpicScopeText.ReviewRule);
+        requests[1].Prompt.Should().StartWith(PromptBuilder.BuildFixPrompt(_config.CodeReview.FixPrompt!))
+            .And.Contain(EpicScopeTestData.Heading)
+            .And.EndWith(EpicScopeText.WorkRule);
+    }
+
+    [Fact]
+    public async Task CodeReview_PartOfAnEpic_WarningsFixPromptCarriesTheScopeBoundary()
+    {
+        EpicScopeTestData.MakePartOfAnEpic(_run);
+
+        var requests = await CaptureRequestsAsync(BuildContext(), "[WARNING] Minor style issue", "Correctness");
+
+        requests[1].Prompt.Should().StartWith(PromptBuilder.BuildWarningsFixPrompt(_config.CodeReview.FixPrompt!))
+            .And.Contain(EpicScopeTestData.Heading)
+            .And.EndWith(EpicScopeText.WorkRule);
+    }
+
+    [Theory]
+    [InlineData("[CRITICAL] Critical bug found", true)]
+    [InlineData("[WARNING] Minor style issue", false)]
+    public async Task CodeReview_NoEpic_PromptsAreUnchanged(string findings, bool critical)
+    {
+        _run.IssueUrl = EpicScopeTestData.OwnIssueUrl;
+        var context = BuildContext();
+
+        var requests = await CaptureRequestsAsync(context, findings, "Correctness");
+
+        requests.Should().NotContain(r => r.Prompt.Contains(EpicScopeTestData.Heading));
+        requests[0].Prompt.Should().Be(PromptBuilder.BuildReviewPrompt(
+            "Review as Correctness", context.Issue, context.ParsedIssue,
+            AgentWorkspacePaths.GetReviewFindingsFilePath("Correctness"),
+            inlineCommentsEnabled: _config.CodeReview.InlineComments.Enabled));
+        requests[1].Prompt.Should().Be(critical
+            ? PromptBuilder.BuildFixPrompt(_config.CodeReview.FixPrompt!)
+            : PromptBuilder.BuildWarningsFixPrompt(_config.CodeReview.FixPrompt!));
     }
 
     /// <summary>

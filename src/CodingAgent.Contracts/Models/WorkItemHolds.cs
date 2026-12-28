@@ -149,15 +149,16 @@ public static class QueueLabels
 {
     /// <summary>
     /// <c>agent:epic</c> for a DecompositionAnalysis, <c>agent:epic-approved</c> for a Decomposition,
-    /// <c>agent:triage</c> for a Triage (never <c>agent:next</c>: that would implement a raw bug report), none for a
-    /// Consolidation (it has no issue), <c>agent:rework</c> for a Rework (on its pull request), <c>agent:next</c> for
-    /// every other run type (a review's on its pull request).
+    /// <c>agent:triage</c> for a Triage (never <c>agent:next</c>: that would implement a raw bug report),
+    /// <c>agent:epic-check</c> for a triage that is an epic check, none for a Consolidation (it has no issue),
+    /// <c>agent:rework</c> for a Rework (on its pull request), <c>agent:next</c> for every other run type (a review's on
+    /// its pull request).
     /// </summary>
-    public static string? For(PipelineRunType runType) => runType switch
+    public static string? For(PipelineRunType runType, bool isEpicCheck = false) => runType switch
     {
         PipelineRunType.DecompositionAnalysis => AgentLabels.Epic,
         PipelineRunType.Decomposition => AgentLabels.EpicApproved,
-        PipelineRunType.Triage => AgentLabels.Triage,
+        PipelineRunType.Triage => isEpicCheck ? AgentLabels.EpicCheck : AgentLabels.Triage,
         PipelineRunType.Rework => AgentLabels.Rework,
         PipelineRunType.Consolidation => null,
         _ => AgentLabels.Next,

@@ -755,6 +755,81 @@ public class PipelineSidebarPhaseTests : BunitContext
             RenderStepStates(run));
     }
 
+    // ─── Rework runs ─────────────────────────────────────────────────────
+
+    private static readonly PipelineStep[] ReworkCards =
+    [
+        PipelineStep.Created,
+        PipelineStep.CloningRepository,
+        PipelineStep.RunningEnvironmentSetup,
+        PipelineStep.SyncingBrainRepoPreRun,
+        PipelineStep.CreatingBranch,
+        PipelineStep.VerifyingBaseline,
+        PipelineStep.GeneratingCode,
+        PipelineStep.RunningQualityGates,
+        PipelineStep.FinalizingPullRequest,
+    ];
+
+    /// <summary>The steps of each phase the sidebar renders, by the phase's test id, in its order.</summary>
+    private List<(string Phase, PipelineStep[] Steps)> RenderPhases(RunSidebarModel run)
+    {
+        var cut = Render<PipelineSidebar>(p => p.Add(s => s.Run, run).Add(s => s.IsRunning, true));
+        return cut.FindAll(".phase-group")
+            .Select(group => (
+                group.GetAttribute("data-testid")!,
+                group.QuerySelectorAll("[data-testid^='pipeline-step-']")
+                    .Select(card => Enum.Parse<PipelineStep>(card.GetAttribute("data-testid")!["pipeline-step-".Length..]))
+                    .ToArray()))
+            .ToList();
+    }
+
+    [Fact]
+    public void ReworkRun_ShowsExactlyItsThreePhases()
+    {
+        var run = CreateRun(PipelineStep.AwaitingBaseline, PipelineStep.AwaitingBaseline, "brain-1", PipelineRunType.Rework);
+
+        var phases = RenderPhases(run);
+
+        Assert.Equal(["phase-preparation", "phase-code-generation", "phase-finalization"], phases.Select(p => p.Phase));
+        Assert.Equal(
+            [
+                PipelineStep.Created, PipelineStep.CloningRepository, PipelineStep.RunningEnvironmentSetup,
+                PipelineStep.SyncingBrainRepoPreRun, PipelineStep.CreatingBranch, PipelineStep.VerifyingBaseline,
+                PipelineStep.AwaitingBaseline,
+            ],
+            phases[0].Steps);
+        Assert.Equal([PipelineStep.GeneratingCode, PipelineStep.RunningQualityGates], phases[1].Steps);
+        Assert.Equal([PipelineStep.FinalizingPullRequest], phases[2].Steps);
+    }
+
+    [Fact]
+    public void ReworkRun_WithoutBrainOrBaselineWait_HidesThoseSteps()
+    {
+        var run = CreateRun(PipelineStep.GeneratingCode, PipelineStep.GeneratingCode, runType: PipelineRunType.Rework);
+
+        Assert.Equal(
+            ReworkCards.Where(s => s != PipelineStep.SyncingBrainRepoPreRun),
+            RenderStepStates(run).Select(c => c.Step));
+    }
+
+    [Fact]
+    public void ReworkRun_Walk_AdvancesTheMarkAndTheStepStates() => AssertWalk(
+        PipelineRunType.Rework, cards: ReworkCards, runOrder: ReworkCards, walk: ReworkCards[1..]);
+
+    /// <summary>A rework run has no "Preparing Pull Request" card: a failure after the quality gates is on Finalizing.</summary>
+    [Theory]
+    [InlineData(PipelineRunType.Implementation, PipelineStep.PreparingForPullRequest)]
+    [InlineData(PipelineRunType.Rework, PipelineStep.FinalizingPullRequest)]
+    public void FailedRun_AfterTheQualityGates_MarksAStepItsTypeShows(PipelineRunType runType, PipelineStep failedStep)
+    {
+        var run = CreateRun(PipelineStep.Failed, PipelineStep.FinalizingPullRequest, "brain-1", runType);
+        run.CompletedAtOffset = DateTimeOffset.UtcNow;
+        run.LatestQualityReport = MakeQualityReport(testsPassed: true);
+
+        Assert.Equal(failedStep, run.GetLastReachedStep());
+        Assert.Equal((failedStep, "failed"), Assert.Single(RenderStepStates(run), c => c.State == "failed"));
+    }
+
     // ─── The last reached step ───────────────────────────────────────────
 
     private static QualityGateReport MakeQualityReport(bool testsPassed) => new()

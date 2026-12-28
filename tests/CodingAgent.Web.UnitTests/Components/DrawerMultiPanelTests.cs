@@ -26,6 +26,7 @@ public class DrawerMultiPanelTests : BunitContext
     private readonly Mock<IIssueProvider> _mockIssueProvider;
     private readonly Mock<IRepositoryProvider> _mockRepoProvider;
     private readonly Mock<IWorkDistributor> _mockWorkDistributor;
+    private readonly Mock<CodingAgent.Web.Ui.IUiDispatchClient> _mockDispatch = new();
 
     public DrawerMultiPanelTests()
     {
@@ -87,7 +88,7 @@ public class DrawerMultiPanelTests : BunitContext
         // Spec 051 2.3b: the drawers browse through the API; it answers from the provider mocks below.
         Services.AddSingleton(CodingAgent.Web.UnitTests.TestUtilities.ProviderBackedBrowseClient.Create(() => _mockIssueProvider.Object, () => _mockRepoProvider.Object).Object);
         Services.AddSingleton<IDependencyChecker>(new DependencyChecker(mockLogger.Object));
-        Services.AddSingleton(new Mock<CodingAgent.Web.Ui.IUiDispatchClient>().Object);
+        Services.AddSingleton(_mockDispatch.Object);
 
         Services.AddScoped<IIssueDrawerService, IssueDrawerService>();
         Services.AddScoped<IPrReviewDrawerService, PrReviewDrawerService>();
@@ -431,4 +432,100 @@ public class DrawerMultiPanelTests : BunitContext
             p => p.ListOpenIssuesAsync(It.IsAny<int>(), It.IsAny<int>(), It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>()),
             Times.Once);
     }
+
+    // ── Start Review (pull request drawer) ──
+
+    [Fact]
+    public async Task ReviewButtonOfThePrDrawer_DispatchesAReview_AndShowsTheApisMessage()
+    {
+        _mockDispatch.Setup(d => d.DispatchPullRequestAsync("t-1", 99, CancellationToken.None))
+            .ReturnsAsync("⏳ Queued PR #99 for review");
+        var component = await RenderAndSelectTemplate();
+        await OpenPrDrawer(component);
+
+        await component.InvokeAsync(() => component.Find("[data-testid='pr-row-99']").Click());
+        await component.InvokeAsync(() => component.Find("[data-testid='dispatch-pr-btn']").Click());
+
+        component.WaitForAssertion(() => Assert.Equal("⏳ Queued PR #99 for review",
+            component.Find(".agent-toast-stack .status-success").TextContent.Trim()));
+        _mockDispatch.Verify(d => d.DispatchPullRequestAsync("t-1", 99, CancellationToken.None), Times.Once);
+        _mockDispatch.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ReviewDispatchThatThrows_ShowsTheReviewError()
+    {
+        var drawerService = SetupThrowingPrDrawerService();
+        var component = Render<AgentCoding>();
+        var pr = MakeDrawerPr();
+
+        var drawer = component.FindComponent<PrDispatchDrawer>();
+        await component.InvokeAsync(() => drawer.Instance.OnDispatch.InvokeAsync(pr));
+
+        Assert.Equal("Failed to dispatch PR review: boom", component.Find(".agent-toast-stack .toast-message").TextContent);
+        drawerService.Verify(s => s.DispatchFromPrDrawerAsync(pr), Times.Once);
+        drawerService.Verify(s => s.DispatchReworkFromPrDrawerAsync(It.IsAny<PullRequestSummary>()), Times.Never);
+    }
+
+    // ── Start Rework (pull request drawer) ──
+
+    [Fact]
+    public async Task ReworkButtonOfThePrDrawer_DispatchesARework_AndShowsTheApisMessage()
+    {
+        _mockDispatch.Setup(d => d.DispatchPullRequestReworkAsync("t-1", 99, CancellationToken.None))
+            .ReturnsAsync("⏳ Queued PR #99 for rework");
+        var component = await RenderAndSelectTemplate();
+        await OpenPrDrawer(component);
+
+        await component.InvokeAsync(() => component.Find("[data-testid='pr-row-99']").Click());
+        await component.InvokeAsync(() => component.Find("[data-testid='dispatch-pr-rework-btn']").Click());
+
+        component.WaitForAssertion(() => Assert.Equal("⏳ Queued PR #99 for rework",
+            component.Find(".agent-toast-stack .status-success").TextContent.Trim()));
+        _mockDispatch.Verify(d => d.DispatchPullRequestReworkAsync("t-1", 99, CancellationToken.None), Times.Once);
+        _mockDispatch.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ReworkDispatchThatThrows_ShowsTheReworkError()
+    {
+        var drawerService = SetupThrowingPrDrawerService();
+        var component = Render<AgentCoding>();
+        var pr = MakeDrawerPr();
+
+        var drawer = component.FindComponent<PrDispatchDrawer>();
+        await component.InvokeAsync(() => drawer.Instance.OnDispatchRework.InvokeAsync(pr));
+
+        Assert.Equal("Failed to dispatch PR rework: boom", component.Find(".agent-toast-stack .toast-message").TextContent);
+        drawerService.Verify(s => s.DispatchReworkFromPrDrawerAsync(pr), Times.Once);
+    }
+
+    /// <summary>Registers a PR drawer service whose two dispatch methods both throw.</summary>
+    private Mock<IPrReviewDrawerService> SetupThrowingPrDrawerService()
+    {
+        var drawerService = new Mock<IPrReviewDrawerService>();
+        drawerService.Setup(s => s.DrawerState).Returns(new DrawerStateService<PullRequestSummary>(
+            _ => Task.FromResult<string?>(null),
+            _ => Task.FromResult<string?>(null),
+            (_, _) => Task.FromResult<(bool, string?, string?)>((true, null, null))));
+        drawerService.Setup(s => s.DispatchFromPrDrawerAsync(It.IsAny<PullRequestSummary>()))
+            .ThrowsAsync(new InvalidOperationException("boom"));
+        drawerService.Setup(s => s.DispatchReworkFromPrDrawerAsync(It.IsAny<PullRequestSummary>()))
+            .ThrowsAsync(new InvalidOperationException("boom"));
+        Services.AddScoped<IPrReviewDrawerService>(_ => drawerService.Object);
+        return drawerService;
+    }
+
+    private static PullRequestSummary MakeDrawerPr() => new()
+    {
+        Number = 99,
+        Identifier = "99",
+        Title = "PR",
+        Description = "",
+        Labels = [],
+        BranchName = "fix/bug",
+        TargetBranch = "main",
+        Url = "http://x",
+        IsDraft = false,
+    };
 }

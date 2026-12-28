@@ -1,4 +1,5 @@
 using CodingAgent.Infrastructure;
+using CodingAgent.Pipeline;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -60,6 +61,10 @@ public sealed class WorkItemExecutorRouter : IWorkItemExecutor
         _logger.Information("Routing work item {JobId} to consolidation executor (type={ConsolidationType})",
             assignment.JobId, assignment.ConsolidationRunType);
 
+        // The same set a pipeline run gives its agent: the run hands it to each agent call and masks it in everything it reports.
+        var repoConfig = assignment.ProviderConfigs.TryGetProviderConfig(assignment.RepoProviderConfigId);
+        var (agentSecrets, _) = RunEnvironmentSetupStep.MergeSecrets(assignment.ProjectSecrets, repoConfig?.Secrets);
+
         // Build ConsolidationJobMessage from the unified assignment
         var consolidationJob = new ConsolidationJobMessage
         {
@@ -76,7 +81,8 @@ public sealed class WorkItemExecutorRouter : IWorkItemExecutor
             StackLabels = assignment.StackLabels,
             BrainGroup = assignment.BrainGroup,
             FallbackAgentConfig = assignment.FallbackAgentConfig,
-            FallbackCredential = assignment.FallbackCredential
+            FallbackCredential = assignment.FallbackCredential,
+            AgentSecrets = agentSecrets
         };
 
         // Execute and report via the consolidation-specific hub method

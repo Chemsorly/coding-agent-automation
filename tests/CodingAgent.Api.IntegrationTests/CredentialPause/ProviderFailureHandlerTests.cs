@@ -88,6 +88,15 @@ public sealed class ProviderFailureHandlerTests
         entity.Payload = JsonSerializer.Serialize(changed, PipelineJsonOptions.Default);
     }
 
+    private static void MarkAsEpicCheck(WorkItemEntity entity)
+    {
+        var changed = JsonSerializer.Deserialize<JobDistributionRequest>(entity.Payload!, PipelineJsonOptions.Lenient)! with
+        {
+            IsEpicCheck = true,
+        };
+        entity.Payload = JsonSerializer.Serialize(changed, PipelineJsonOptions.Default);
+    }
+
     private async Task<WorkItemEntity> SeedOpencodeRunningAsync()
     {
         _profiles.Setup(p => p.LoadAgentProfilesAsync(It.IsAny<CancellationToken>()))
@@ -143,6 +152,21 @@ public sealed class ProviderFailureHandlerTests
         _lifecycle.Verify(l => l.RequeueRunAsync(new RunId(item.Id.ToString()), It.IsAny<string>(),
             It.Is<RequeueTarget>(t => t.RunType == PipelineRunType.Implementation && t.AgentId == Job),
             It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task ProviderFailure_EpicCheck_RestoresAgentEpicCheck()
+    {
+        var item = await SeedRunningAsync(WorkItemTaskType.Triage, MarkAsEpicCheck);
+
+        await Handler().HandleAsync(item.Id, Job, Quota(), CancellationToken.None);
+
+        _lifecycle.Verify(l => l.RequeueRunAsync(new RunId(item.Id.ToString()), It.IsAny<string>(),
+            It.Is<RequeueTarget>(t => t.RunType == PipelineRunType.Triage && t.IsEpicCheck && t.RestoreQueueLabel),
+            It.IsAny<CancellationToken>()), Times.Once);
+        var requeued = (await AllAsync()).Single(w => w.Id != item.Id);
+        WorkItemPayload.TryDeserialize(requeued.Payload, out var payload).Should().BeTrue();
+        payload!.IsEpicCheck.Should().BeTrue("the work queued again is still an epic check");
     }
 
     [Fact]

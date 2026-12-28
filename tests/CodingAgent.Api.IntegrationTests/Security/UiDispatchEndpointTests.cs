@@ -137,6 +137,7 @@ public sealed class UiDispatchEndpointTests
 
     [IdorCase("POST /api/ui/templates/{templateId}/issues/{issueIdentifier}/dispatch")]
     [IdorCase("POST /api/ui/templates/{templateId}/pull-requests/{number:int}/dispatch")]
+    [IdorCase("POST /api/ui/templates/{templateId}/pull-requests/{number:int}/rework")]
     [IdorCase("POST /api/ui/templates/{templateId}/epics/{issueIdentifier}/dispatch")]
     [Fact]
     public async Task Dispatch_NeedsOperatorOnTheTemplatesProject()
@@ -145,7 +146,7 @@ public sealed class UiDispatchEndpointTests
         var operatorOfT = Http(TestUserTokens.Scoped(ProjectT, AccessRole.Operator));
         var readerOfT = Http(TestUserTokens.Scoped(ProjectT, AccessRole.ReadOnly));
 
-        foreach (var path in new[] { "issues/7/dispatch", "pull-requests/7/dispatch", "epics/7/dispatch" })
+        foreach (var path in new[] { "issues/7/dispatch", "pull-requests/7/dispatch", "pull-requests/7/rework", "epics/7/dispatch" })
         {
             (await operatorOfT.PostAsync($"/api/ui/templates/{TemplateOfU}/{path}", null)).StatusCode.Should().Be(HttpStatusCode.NotFound, path);
             (await operatorOfT.PostAsync($"/api/ui/templates/{TemplateWithoutProject}/{path}", null)).StatusCode.Should().Be(HttpStatusCode.NotFound, path);
@@ -192,6 +193,31 @@ public sealed class UiDispatchEndpointTests
         message.Should().StartWith("⏳ Queued PR #12 for review");
         _factory.Orchestration.Verify(o => o.PrepareReviewDistributionRequestAsync(
             It.Is<ReviewDispatchRequest>(r => r.PrNumber == 12 && r.PrBranchName == "feat/x"), It.Is<PipelineProject>(p => p.Id == ProjectT), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DispatchPullRequestRework_QueuesARework_ThroughTheClient()
+    {
+        await SeedTemplatesAsync();
+        _repository.Setup(r => r.GetOpenPullRequestAsync(13, It.IsAny<CancellationToken>())).ReturnsAsync(new PullRequestSummary
+        {
+            Number = 13,
+            Identifier = "13",
+            Title = "PR 13",
+            Description = "",
+            Labels = [],
+            BranchName = "feat/y",
+            TargetBranch = "main",
+            Url = "http://x/13",
+            IsDraft = false
+        });
+
+        var message = await Dispatch(TestUserTokens.Scoped(ProjectT, AccessRole.Operator)).DispatchPullRequestReworkAsync(TemplateT, 13);
+
+        message.Should().StartWith("⏳ Queued PR #13 for rework");
+        _factory.Orchestration.Verify(o => o.PrepareReviewDistributionRequestAsync(
+            It.Is<ReviewDispatchRequest>(r => r.RunType == PipelineRunType.Rework && r.PrNumber == 13 && r.PrBranchName == "feat/y"),
+            It.Is<PipelineProject>(p => p.Id == ProjectT), It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]

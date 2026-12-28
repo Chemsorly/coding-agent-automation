@@ -501,7 +501,8 @@ else
         OnClose="ClosePrDrawer"
         OnNextPage="PrDrawerNextPage"
         OnPrevPage="PrDrawerPrevPage"
-        OnDispatch="DispatchFromPrDrawer" />
+        OnDispatch="DispatchFromPrDrawer"
+        OnDispatchRework="DispatchReworkFromPrDrawer" />
 
     <EpicDispatchDrawer IsOpen="PageService.IsEpicDrawerOpen"
         Template="PageService.EpicDrawerTemplate"
@@ -882,6 +883,13 @@ else
     private async Task DispatchFromPrDrawer(PullRequestSummary pr)
     {
         var (_, error, _) = await PageService.DispatchFromPrDrawerAsync(pr);
+        if (error is not null) _errorMessage = error;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task DispatchReworkFromPrDrawer(PullRequestSummary pr)
+    {
+        var (_, error, _) = await PageService.DispatchReworkFromPrDrawerAsync(pr);
         if (error is not null) _errorMessage = error;
         await InvokeAsync(StateHasChanged);
     }

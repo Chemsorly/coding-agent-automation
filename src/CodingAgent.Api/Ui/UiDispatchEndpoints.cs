@@ -17,6 +17,7 @@ internal static class UiDispatchEndpoints
         var template = group.MapGroup("/templates/{templateId}").RequireAuthorization(UiPolicies.AnyOperator);
         template.MapPost("/issues/{issueIdentifier}/dispatch", DispatchIssue);
         template.MapPost("/pull-requests/{number:int}/dispatch", DispatchPullRequest);
+        template.MapPost("/pull-requests/{number:int}/rework", DispatchPullRequestRework);
         template.MapPost("/epics/{issueIdentifier}/dispatch", DispatchEpic);
         return group;
     }
@@ -30,6 +31,11 @@ internal static class UiDispatchEndpoints
     internal static Task<IResult> DispatchPullRequest(
         string templateId, int number, IUserAccess access, TemplateBrowseService browse, ManualDispatchService dispatch, CancellationToken ct) =>
         DispatchAsync(templateId, access, browse, template => dispatch.DispatchPullRequestAsync(template, number, CancellationToken.None), ct);
+
+    /// <summary>POST …/pull-requests/{number}/rework — the open pull request, for an agent to change as its comments ask.</summary>
+    internal static Task<IResult> DispatchPullRequestRework(
+        string templateId, int number, IUserAccess access, TemplateBrowseService browse, ManualDispatchService dispatch, CancellationToken ct) =>
+        DispatchAsync(templateId, access, browse, template => dispatch.DispatchPullRequestReworkAsync(template, number, CancellationToken.None), ct);
 
     /// <summary>POST …/epics/{issueIdentifier}/dispatch — the epic, for analysis or, once approved, decomposition.</summary>
     internal static Task<IResult> DispatchEpic(

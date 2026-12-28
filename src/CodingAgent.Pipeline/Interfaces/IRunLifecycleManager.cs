@@ -129,10 +129,12 @@ public interface IRunLifecycleManager
 /// <param name="IssueProviderConfigId">The issue provider.</param>
 /// <param name="RepoProviderConfigId">The repository provider (a review's labels live there).</param>
 /// <param name="AgentId">The agent that ran it (its state is cleared).</param>
+/// <param name="IsEpicCheck">The triage is an epic check (gives the queue label).</param>
 public sealed record RequeueTarget(
     PipelineRunType RunType,
     string IssueIdentifier,
     string IssueProviderConfigId,
     string? RepoProviderConfigId,
     string? AgentId,
-    bool RestoreQueueLabel = true);
+    bool RestoreQueueLabel = true,
+    bool IsEpicCheck = false);

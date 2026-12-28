@@ -5,6 +5,7 @@ using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using CodingAgent.Pipeline.Services.Prompts;
 using CodingAgent.Pipeline.Telemetry;
+using CodingAgent.Pipeline.UnitTests.Helpers;
 using Moq;
 
 namespace CodingAgent.Pipeline.UnitTests;
@@ -1550,6 +1551,19 @@ public class AgentPhaseExecutorAnalysisTests : IDisposable
             },
             DateTime.UtcNow);
         parsed.Should().BeCloseTo(DateTime.UtcNow.AddMinutes(-1), TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Analysis_PartOfAnEpic_PromptsCarryTheScopeBoundary()
+    {
+        EpicScopeTestData.MakePartOfAnEpic(_run);
+
+        var (_, requests, _) = await RunAnalysisThroughRefinementAsync(() => { });
+
+        requests.Should().HaveCount(3, "the analysis, its review and the refinement");
+        requests[0].Prompt.Should().Contain(EpicScopeTestData.Heading).And.EndWith(EpicScopeText.WorkRule);
+        requests[1].Prompt.Should().Contain(EpicScopeTestData.Heading).And.EndWith(EpicScopeText.ReviewRule);
+        requests[2].Prompt.Should().NotContain(EpicScopeTestData.Heading, "the refinement resumes the analysis session");
     }
 
     private static IssueComment MakeRefreshedAnalysisComment(DateTime markerTime) => new()

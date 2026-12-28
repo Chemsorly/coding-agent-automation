@@ -156,6 +156,18 @@ public sealed class TriageTrackerOperationsTests
     }
 
     [Fact]
+    public async Task RequestRerun_EpicCheck_SetsAgentEpicCheck()
+    {
+        await Operations().RequestRerunAsync(Tracker() with { IsEpicCheck = true }, Feedback("Check it again"), CancellationToken.None);
+
+        _comments.Should().ContainSingle().Which.Should().Contain("Check it again");
+        _labels.Verify(l => l.SwapLabelStrictAsync(
+            It.Is<ProviderConfigId>(p => p == "tracker-1"), It.Is<IssueIdentifier>(i => i == "431"), AgentLabels.EpicCheck,
+            LabelTargetKind.Issue, It.IsAny<CancellationToken>()), Times.Once);
+        _labels.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task RequestRerun_WithoutText_PostsOnlyTheAnswers()
     {
         var feedback = new TriageFeedback
@@ -275,6 +287,19 @@ public sealed class TriageTrackerOperationsTests
 
         _comments.Single().Should().Be("The triage was dismissed in Coding Agent");
         VerifySwapped(AgentLabels.WontDo);
+    }
+
+    [Fact]
+    public async Task ReportDismissed_EpicCheck_SetsAgentDone()
+    {
+        var triage = Tracker() with { IsEpicCheck = true, DismissReason = $"Good enough; see {ProjectSecret}" };
+
+        await Operations().ReportDismissedAsync(triage, CancellationToken.None);
+
+        _comments.Single().Should().StartWith("The epic check was dismissed in Coding Agent: Good enough")
+            .And.NotContain(ProjectSecret);
+        VerifySwapped(AgentLabels.Done);
+        _labels.VerifyNoOtherCalls();
     }
 
     [Fact]

@@ -58,6 +58,10 @@
                     {
                         <span class="run-type-badge run-type-review"><Icon Name="search" Size="14" /> Review</span>
                     }
+                    else if (run.RunType == PipelineRunType.Rework)
+                    {
+                        <span class="run-type-badge run-type-impl"><Icon Name="hammer" Size="14" /> Rework</span>
+                    }
                     else if (run.RunType is PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition)
                     {
                         <span class="run-type-badge run-type-decomp"><Icon Name="puzzle" Size="14" /> Decomp</span>
@@ -92,7 +96,7 @@
                 }
                 else
                 {
-                    <h1>@(run.RunType == PipelineRunType.Review ? "PR " : "")#@run.IssueIdentifier @run.IssueTitle</h1>
+                    <h1>@(run.RunType.IsPullRequestRun() ? "PR " : "")#@run.IssueIdentifier @run.IssueTitle</h1>
                 }
                 <span class="cockpit-page-sub mono">run @TruncateUnicode(run.RunId, 12)</span>
             </div>
@@ -125,7 +129,7 @@
         }
 
         var implPr = run.RunType != PipelineRunType.Review ? run.PullRequestUrl : null;
-        var reviewPr = run.RunType == PipelineRunType.Review ? run.ReviewPrUrl : null;
+        var reviewPr = run.RunType.IsPullRequestRun() ? run.ReviewPrUrl : null;
         @if (!string.IsNullOrEmpty(run.IssueUrl) || !string.IsNullOrEmpty(implPr) || !string.IsNullOrEmpty(reviewPr) || _triageId is not null || run.RunType == PipelineRunType.Consolidation)
         {
             <div class="cockpit-links-rail">
@@ -143,7 +147,8 @@
                 }
                 @if (!string.IsNullOrEmpty(reviewPr))
                 {
-                    <a href="@reviewPr" target="_blank" rel="noopener" class="cockpit-link-chip"><Icon Name="search" Size="14" /> PR under review ↗</a>
+                    var rework = run.RunType == PipelineRunType.Rework;
+                    <a href="@reviewPr" target="_blank" rel="noopener" class="cockpit-link-chip"><Icon Name="@(rework ? "link" : "search")" Size="14" /> @(rework ? "Pull request ↗" : "PR under review ↗")</a>
                 }
                 @if (run.RunType == PipelineRunType.Consolidation)
                 {

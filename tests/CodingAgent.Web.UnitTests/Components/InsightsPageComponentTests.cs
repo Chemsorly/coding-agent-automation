@@ -46,7 +46,8 @@ public class InsightsPageComponentTests : BunitContext
         Feedback = feedback,
     };
 
-    private static PipelineRunSummary RouteRun(string profile, string model, TimeSpan? duration = null)
+    private static PipelineRunSummary RouteRun(
+        string profile, string model, TimeSpan? duration = null, PipelineRunType runType = PipelineRunType.Implementation)
     {
         var completedAt = DateTimeOffset.UtcNow;
         return new()
@@ -54,6 +55,7 @@ public class InsightsPageComponentTests : BunitContext
             RunId = Guid.NewGuid().ToString(),
             IssueIdentifier = "1",
             IssueTitle = "t",
+            RunType = runType,
             FinalStep = PipelineStep.Completed,
             Outcome = RunOutcome.Succeeded,
             StartedAtOffset = completedAt - (duration ?? TimeSpan.FromMinutes(5)),
@@ -550,6 +552,16 @@ public class InsightsPageComponentTests : BunitContext
 
         foreach (var row in rows)
             row.ClassList.Should().Contain("insights-route-low-sample", "each route has fewer than 10 runs");
+    }
+
+    [Fact]
+    public void RoutesCard_NamesTheReworkGroup()
+    {
+        Returns(RouteRun("claude", "opus", runType: PipelineRunType.Rework));
+
+        var cut = Render<Insights>();
+
+        cut.Find("[data-testid='insights-routes']").TextContent.Should().Contain("Rework · 1 run");
     }
 
     // ── Issue #4986: both durations come from UiFormatters.FormatElapsed ──────

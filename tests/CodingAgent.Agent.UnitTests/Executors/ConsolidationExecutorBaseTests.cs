@@ -447,12 +447,20 @@ public class ConsolidationExecutorBaseTests
         public Task<(AgentResult Result, ConsolidationJobResult? Failure)> InvokeExecuteAgentAndCheckAsync(
             IAgentProvider agentProvider, AgentRequest request, string jobId, CancellationToken ct,
             Action<string>? onOutputLine = null, TimeSpan? providerRetryDelay = null)
-            => ExecuteAgentAndCheckAsync(agentProvider, request, jobId, onOutputLine, providerRetryDelay: providerRetryDelay, ct: ct);
+            => ExecuteAgentAndCheckAsync(agentProvider, request, Job(jobId, providerRetryDelay), onOutputLine, ct: ct);
 
         public Task<AgentResult> InvokeExecuteWithProviderRetryAsync(
             IAgentProvider agentProvider, AgentRequest request, TimeSpan retryDelay, string jobId,
             Action<string>? onOutputLine, CancellationToken ct)
-            => ExecuteWithProviderRetryAsync(agentProvider, request, retryDelay, jobId, onOutputLine, ct);
+            => ExecuteWithProviderRetryAsync(agentProvider, request, Job(jobId, retryDelay), onOutputLine, ct);
+
+        private static ConsolidationJobMessage Job(string jobId, TimeSpan? retryDelay) => new()
+        {
+            JobId = jobId,
+            Type = ConsolidationRunType.BrainConsolidation,
+            ProviderConfigs = [],
+            PipelineConfiguration = new PipelineConfiguration { TransientRetryDelay = retryDelay ?? TimeSpan.FromSeconds(30) }
+        };
 
         public Task<ConsolidationJobResult> InvokeWrapWithCancellationHandlingAsync(
             string jobId, Func<Task<ConsolidationJobResult>> action, CancellationToken ct)

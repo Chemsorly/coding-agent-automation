@@ -14,11 +14,9 @@ public static class SecretMasker
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(secrets);
 
-        foreach (var (_, value) in secrets)
-        {
-            if (value.Length >= 4)
-                output = output.Replace(value, "***");
-        }
+        // Longest first: a value that is part of a longer one would otherwise leave the rest of the longer one readable.
+        foreach (var (_, value) in secrets.Where(s => s.Value.Length >= 4).OrderByDescending(s => s.Value.Length))
+            output = output.Replace(value, "***");
         return output;
     }
 }

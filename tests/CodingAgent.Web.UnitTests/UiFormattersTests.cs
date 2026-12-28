@@ -247,6 +247,26 @@ public class UiFormattersTests
     }
 
     [Fact]
+    public void FormatRunTitle_ReworkRun_PrefixesPr()
+    {
+        var run = RunSummary("12", "Bump deps", PipelineRunType.Rework);
+
+        UiFormatters.FormatRunTitle(run).Should().Be("PR #12 Bump deps");
+    }
+
+    [Fact]
+    public void FormatRunType_Rework_IsPrRework()
+    {
+        UiFormatters.FormatRunType(PipelineRunType.Rework).Should().Be("PR Rework");
+    }
+
+    [Fact]
+    public void GetLabelClass_Rework_LooksLikeTheNextLabel()
+    {
+        UiFormatters.GetLabelClass(AgentLabels.Rework).Should().Be("label-agent-next");
+    }
+
+    [Fact]
     public void FormatRunTitle_ImplementationRun_ShowsNumberAndTitle()
     {
         var run = RunSummary("42", "Fix login");
