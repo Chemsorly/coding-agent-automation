@@ -73,4 +73,14 @@ public class SecretMaskerTests
         var result = SecretMasker.Mask("token123 appears token123 twice", secrets);
         result.Should().Be("*** appears *** twice");
     }
+
+    [Theory]
+    [InlineData("abcd1234", "abcd1234-prod")]
+    [InlineData("abcd1234-prod", "abcd1234")]
+    public void Mask_OneSecretIsPartOfAnother_LeavesNoRemainder(string first, string second)
+    {
+        var secrets = new Dictionary<string, string> { ["FIRST"] = first, ["SECOND"] = second };
+        var result = SecretMasker.Mask("login abcd1234-prod or abcd1234", secrets);
+        result.Should().Be("login *** or ***");
+    }
 }
