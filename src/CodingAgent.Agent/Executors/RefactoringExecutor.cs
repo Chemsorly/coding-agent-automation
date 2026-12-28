@@ -793,11 +793,15 @@ public sealed class RefactoringExecutor : ConsolidationExecutorBase
         var (validProposals, rejectedProposals) = RefactoringProposalValidator.Validate(
             proposals, workspacePath, baseline.ExistingIssueTitles,
             RefactoringCategories.ForFocus(job.RefactoringFocus));
+        var secrets = ConsolidationSecretMasking.SecretsOf(job);
         foreach (var rejection in rejectedProposals)
         {
             Logger.Warning("Dropped refactoring proposal '{Title}' in run {RunId}: {Reason}",
-                rejection.Proposal.Title, job.JobId, rejection.Reason);
+                SecretMasker.Mask(rejection.Proposal.Title, secrets), job.JobId, SecretMasker.Mask(rejection.Reason, secrets));
         }
+
+        // After the validation, which compares paths and titles with the repository, and before the text is sanitized or cut.
+        validProposals = validProposals.Select(p => ConsolidationSecretMasking.Mask(p, secrets)).ToList();
 
         // Create GitHub issues (capped at MaxRefactoringProposals)
         var (createdIssues, firstFailureHint, failedProposals) = await RunWithTracingAsync("RefactoringDetection.CreateIssues", job.JobId, async activity =>
