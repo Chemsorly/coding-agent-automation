@@ -297,6 +297,51 @@ public class DownloadIssueImagesStepTests : IDisposable
     }
 
     [Fact]
+    public async Task ExecuteAsync_ReworkRun_ExtractsFromReviewPrDescription()
+    {
+        var run = new PipelineRun
+        {
+            RunId = $"test-{Guid.NewGuid():N}",
+            IssueIdentifier = "55",
+            IssueTitle = "Test PR",
+            IssueProviderConfigId = "ip",
+            RepoProviderConfigId = "rp",
+            WorkspacePath = Path.Combine(Path.GetTempPath(), $"test-download-{Guid.NewGuid():N}"),
+            RunType = PipelineRunType.Rework,
+            ReviewPrDescription = "PR body with ![screenshot](https://example.com/screenshot.png)"
+        };
+        Directory.CreateDirectory(run.WorkspacePath!);
+        try
+        {
+            var issue = new IssueDetail
+            {
+                IsAuthorVerified = true,
+                Description = "No images",
+                Identifier = "55",
+                Labels = [],
+                Title = "Test",
+                Images = []
+            };
+            var tokenRequested = false;
+            var step = new DownloadIssueImagesStep(
+                _ => { tokenRequested = true; return Task.FromResult("token"); },
+                CreateRepoConfig(),
+                _imageHandler);
+
+            var result = await step.ExecuteAsync(BuildContext(run, issue: issue), CancellationToken.None);
+
+            result.Should().Be(StepResult.Continue);
+            // The issue has no images, so a token is only requested for the ones in the PR description.
+            tokenRequested.Should().BeTrue();
+        }
+        finally
+        {
+            if (Directory.Exists(run.WorkspacePath!))
+                Directory.Delete(run.WorkspacePath!, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ExecuteAsync_ReviewRun_MergesIssueAndPrImages()
     {
         var run = new PipelineRun

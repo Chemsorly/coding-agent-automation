@@ -173,6 +173,16 @@ public class CompletionOutcomeResolverLabelTests
     }
 
     [Theory]
+    [InlineData("agent:rework")]
+    [InlineData("AGENT:REWORK")]
+    public void ResolveAgentLabel_ReworkFinalLabel_IsRefused_AnyCasing(string rework)
+    {
+        // An agent that could set the queue label would queue its own pull request again.
+        CompletionOutcomeResolver.IsApplicableFinalLabel(rework).Should().BeFalse();
+        CompletionOutcomeResolver.ResolveAgentLabel(WorkItemStatus.Succeeded, rework).Should().Be(AgentLabels.Done);
+    }
+
+    [Theory]
     [InlineData(WorkItemStatus.Succeeded, AgentLabels.Done)]
     [InlineData(WorkItemStatus.Failed, AgentLabels.Error)]
     [InlineData(WorkItemStatus.Cancelled, AgentLabels.Cancelled)]

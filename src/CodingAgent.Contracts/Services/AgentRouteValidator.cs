@@ -76,7 +76,7 @@ public static partial class AgentRouteValidator
 
         foreach (var (taskType, route) in routing.ByTaskType ?? new Dictionary<WorkItemTaskType, AgentRoute>())
         {
-            if (!Enum.IsDefined(taskType))
+            if (!AgentRouteLabels.TaskTypes.Contains(taskType))
             {
                 errors.Add(UnknownTaskType(taskType));
                 continue;
@@ -177,7 +177,7 @@ public static partial class AgentRouteValidator
         var errors = new List<string>();
         foreach (var (taskType, route) in rows ?? new Dictionary<WorkItemTaskType, AgentRoute>())
         {
-            if (!Enum.IsDefined(taskType))
+            if (!AgentRouteLabels.TaskTypes.Contains(taskType))
             {
                 errors.Add(UnknownTaskType(taskType));
                 continue;

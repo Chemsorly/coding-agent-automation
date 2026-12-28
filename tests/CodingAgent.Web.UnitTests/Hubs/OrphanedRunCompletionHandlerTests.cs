@@ -256,6 +256,27 @@ public sealed class OrphanedRunCompletionHandlerTests
             "null RepoProviderConfigId must fall back to IssueProviderConfigId, still targeting PullRequest with agent:done");
     }
 
+    [Fact]
+    public async Task HandleAsync_CompletedStep_ReworkRun_SwapsLabelToDone_OnPullRequestInTheRepository()
+    {
+        _facade.Setup(f => f.GetWorkItemRunRecordAsync(new JobId("job-1"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new WorkItemRunRecord
+            {
+                TaskType = WorkItemTaskType.Rework,
+                IssueIdentifier = "pr-6",
+                IssueProviderConfigId = "issue-prov",
+                RepoProviderConfigId = "repo-prov"
+            });
+
+        var sut = CreateHandler();
+        await sut.HandleAsync(new JobId("job-1"), MakePayload(PipelineStep.Completed), CancellationToken.None);
+
+        _labelService.Verify(l => l.SwapLabelAsync(
+            "repo-prov", "pr-6", AgentLabels.Done, LabelTargetKind.PullRequest,
+            It.IsAny<CancellationToken>()), Times.Once);
+        _labelService.VerifyNoOtherCalls();
+    }
+
     // ── FinalLabel override ─────────────────────────────────────────────────
 
     [Fact]

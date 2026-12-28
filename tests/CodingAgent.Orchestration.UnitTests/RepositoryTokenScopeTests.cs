@@ -31,6 +31,19 @@ public class RepositoryTokenScopeTests
         RepositoryTokenScopes.ForRun(runType, consolidationType).Should().Be(expected);
     }
 
+    /// <summary>A rework commits to the pull request's branch, so it needs what an implementation needs.</summary>
+    [Fact]
+    public void ForRun_ARework_ShouldPush()
+    {
+        RepositoryTokenScopes.ForRun(PipelineRunType.Rework, null).Should().Be(RepositoryTokenScope.Push);
+    }
+
+    [Fact]
+    public void ForWorkItem_ARework_ShouldPush()
+    {
+        RepositoryTokenScopes.ForWorkItem(WorkItemTaskType.Rework, null).Should().Be(RepositoryTokenScope.Push);
+    }
+
     [Theory]
     [InlineData(PipelineRunType.Review)]
     [InlineData(PipelineRunType.DecompositionAnalysis)]

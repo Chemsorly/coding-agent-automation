@@ -42,6 +42,13 @@ public class DispatchOrderSettingTests
     }
 
     [Fact]
+    public void Rework_IsDroppedFromAStoredOrder_ItSharesReviewsPlace()
+    {
+        WorkItemDispatchOrder.Normalize([WorkItemTaskType.Rework, Implementation])
+            .Should().Equal(Implementation, Triage, Review, Decomposition, Consolidation);
+    }
+
+    [Fact]
     public void Null_IsTheDefault()
     {
         var config = new PipelineConfiguration { DispatchOrder = null! };

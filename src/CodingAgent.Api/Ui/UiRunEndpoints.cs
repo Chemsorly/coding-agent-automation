@@ -117,6 +117,7 @@ internal static class UiRunEndpoints
     {
         PipelineRunType.Implementation => WorkItemTaskType.Implementation,
         PipelineRunType.Review => WorkItemTaskType.Review,
+        PipelineRunType.Rework => WorkItemTaskType.Rework,
         PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition => WorkItemTaskType.Decomposition,
         PipelineRunType.Triage => WorkItemTaskType.Triage,
         _ => null,

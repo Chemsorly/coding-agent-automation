@@ -273,9 +273,9 @@ public class GitHubIssueProviderTests
         var result = await _provider.EnsureAgentLabelsAsync(CancellationToken.None);
 
         result.Should().BeTrue();
-        // All thirteen should be attempted (7 agent labels + 1 consolidation label + 3 epic decomposition labels
+        // All fourteen should be attempted (8 agent labels + 1 consolidation label + 3 epic decomposition labels
         // + 2 triage labels)
-        mockLabels.Verify(l => l.Create("owner", "repo", It.IsAny<NewLabel>()), Times.Exactly(13));
+        mockLabels.Verify(l => l.Create("owner", "repo", It.IsAny<NewLabel>()), Times.Exactly(14));
     }
 
     [Fact]

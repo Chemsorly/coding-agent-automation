@@ -422,41 +422,41 @@ public sealed partial class PipelineRun
 
     /// <summary>
     /// Computes the <see cref="LabelTargetKind"/> from <see cref="RunType"/>.
-    /// Review runs target pull requests; all other run types target issues.
+    /// Review and rework runs target pull requests; all other run types target issues.
     /// </summary>
     // TODO: Add unit tests verifying all PipelineRunType values (Implementation, Review, DecompositionAnalysis, Decomposition) produce the expected LabelTargetKind.
-    public LabelTargetKind LabelTargetKind => RunType == PipelineRunType.Review
+    public LabelTargetKind LabelTargetKind => RunType.IsPullRequestRun()
         ? LabelTargetKind.PullRequest
         : LabelTargetKind.Issue;
 
     /// <summary>
     /// Resolves the provider config ID for label operations based on <see cref="LabelTargetKind"/>.
-    /// Review runs target pull requests via <see cref="RepoProviderConfigId"/>;
+    /// Review and rework runs target pull requests via <see cref="RepoProviderConfigId"/>;
     /// all other run types target issues via <see cref="IssueProviderConfigId"/>.
     /// </summary>
     public string ProviderConfigIdForLabel => LabelTargetKind == LabelTargetKind.PullRequest
         ? RepoProviderConfigId
         : IssueProviderConfigId;
 
-    /// <summary>PR branch name for review runs.</summary>
+    /// <summary>PR branch name for review and rework runs.</summary>
     public string? ReviewPrBranchName { get; init; }
 
-    /// <summary>PR target branch for review runs (e.g., "main", "develop"). Used for diff computation.</summary>
+    /// <summary>PR target branch for review and rework runs (e.g., "main", "develop"). Used for diff computation.</summary>
     public string? ReviewPrTargetBranch { get; init; }
 
-    /// <summary>PR URL for review runs.</summary>
+    /// <summary>PR URL for review and rework runs.</summary>
     public string? ReviewPrUrl { get; init; }
 
-    /// <summary>PR body/description for review runs.</summary>
+    /// <summary>PR body/description for review and rework runs.</summary>
     public string? ReviewPrDescription { get; init; }
 
-    /// <summary>PR author username for review runs (used for [HUMAN/AUTHOR] attribution).</summary>
+    /// <summary>PR author username for review and rework runs (used for [HUMAN/AUTHOR] attribution).</summary>
     public string? ReviewPrAuthor { get; init; }
 
     /// <summary>Whether the PR's author is on the repository.</summary>
     public bool ReviewPrAuthorVerified { get; init; }
 
-    /// <summary>Pre-fetched linked issue details for review and implementation runs.</summary>
+    /// <summary>Pre-fetched linked issue details for review, rework and implementation runs.</summary>
     public IReadOnlyList<LinkedIssueContext>? LinkedIssueContexts { get; init; }
 
     /// <summary>

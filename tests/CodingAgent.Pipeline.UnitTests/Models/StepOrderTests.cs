@@ -5,32 +5,33 @@ namespace CodingAgent.Pipeline.UnitTests.Models;
 
 public class StepOrderTests
 {
+    private static readonly PipelineStep[] ImplementationRunOrder =
+    [
+        PipelineStep.Created,
+        PipelineStep.CloningRepository,
+        PipelineStep.RunningEnvironmentSetup,
+        PipelineStep.SyncingBrainRepoPreRun,
+        PipelineStep.CreatingBranch,
+        PipelineStep.VerifyingBaseline,
+        PipelineStep.AnalyzingCode,
+        PipelineStep.ReviewingAnalysis,
+        PipelineStep.PostingAnalysis,
+        PipelineStep.AwaitingBaseline,
+        PipelineStep.GeneratingCode,
+        PipelineStep.CheckingDroppedIdentifiers,
+        PipelineStep.ReviewingCode,
+        PipelineStep.RunningQualityGates,
+        PipelineStep.PreparingForPullRequest,
+        PipelineStep.FinalizingPullRequest,
+        PipelineStep.ReflectingOnRun,
+        PipelineStep.SyncingBrainRepoPostRun,
+        PipelineStep.Completed,
+    ];
+
     public static TheoryData<PipelineRunType, PipelineStep[]> RunOrders => new()
     {
-        {
-            PipelineRunType.Implementation,
-            [
-                PipelineStep.Created,
-                PipelineStep.CloningRepository,
-                PipelineStep.RunningEnvironmentSetup,
-                PipelineStep.SyncingBrainRepoPreRun,
-                PipelineStep.CreatingBranch,
-                PipelineStep.VerifyingBaseline,
-                PipelineStep.AnalyzingCode,
-                PipelineStep.ReviewingAnalysis,
-                PipelineStep.PostingAnalysis,
-                PipelineStep.AwaitingBaseline,
-                PipelineStep.GeneratingCode,
-                PipelineStep.CheckingDroppedIdentifiers,
-                PipelineStep.ReviewingCode,
-                PipelineStep.RunningQualityGates,
-                PipelineStep.PreparingForPullRequest,
-                PipelineStep.FinalizingPullRequest,
-                PipelineStep.ReflectingOnRun,
-                PipelineStep.SyncingBrainRepoPostRun,
-                PipelineStep.Completed,
-            ]
-        },
+        { PipelineRunType.Implementation, ImplementationRunOrder },
+        { PipelineRunType.Rework, ImplementationRunOrder },
         {
             PipelineRunType.Review,
             [

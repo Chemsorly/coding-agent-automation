@@ -88,6 +88,21 @@ public sealed class RunLifecycleManagerRequeueTests
             It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhenAReworkIsRequeued_ShouldPutAgentReworkBackOnThePullRequest(bool runIsKnown)
+    {
+        if (runIsKnown)
+            AddRun("run-w", PipelineRunType.Rework);
+
+        await _sut.RequeueRunAsync(new RunId("run-w"), "Requeued", Target(PipelineRunType.Rework), CancellationToken.None);
+
+        _labels.Verify(l => l.SwapLabelAsync("rp-1", "org/repo#7", AgentLabels.Rework, LabelTargetKind.PullRequest,
+            It.IsAny<CancellationToken>()), Times.Once);
+        _labels.VerifyNoOtherCalls();
+    }
+
     [Fact]
     public async Task WhenConsolidation_ShouldSwapNoLabel()
     {

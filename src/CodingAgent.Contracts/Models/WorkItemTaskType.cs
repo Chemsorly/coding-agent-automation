@@ -18,5 +18,8 @@ public enum WorkItemTaskType
     Consolidation,
 
     /// <summary>Triage: investigate a reported problem and propose a root cause and fix issues.</summary>
-    Triage
+    Triage,
+
+    /// <summary>Changes a pull request as its comments ask.</summary>
+    Rework
 }

@@ -114,4 +114,32 @@ public class AgentLabelsTests
             because: "mixed-case agent:generated is allowed on creation and must be forwarded");
         result.Should().Contain("backend");
     }
+
+    // ── agent:rework ───────────────────────────────────────────────────────
+
+    [Fact]
+    public void Rework_IsDefinedDirectlyAfterNext_WithItsColour()
+    {
+        var definitions = AgentLabels.Definitions.ToList();
+
+        var next = definitions.FindIndex(d => d.Name == AgentLabels.Next);
+
+        definitions[next + 1].Should().Be(("agent:rework", "0e8a16"));
+    }
+
+    [Fact]
+    public void DualLabelResolutionPrecedence_ListsReworkDirectlyBeforeNext()
+    {
+        var precedence = AgentLabels.DualLabelResolutionPrecedence.ToList();
+
+        precedence.IndexOf(AgentLabels.Rework).Should().Be(precedence.IndexOf(AgentLabels.Next) - 1);
+    }
+
+    [Fact]
+    public void DispatchGatedLabels_ContainsRework_AnAgentMustNotQueueItselfAgain() =>
+        AgentLabels.DispatchGatedLabels.Should().Contain(AgentLabels.Rework);
+
+    [Fact]
+    public void FilterForIssueCreation_ReworkLabel_IsDropped() =>
+        AgentLabels.FilterForIssueCreation(["Agent:Rework", "backend"]).Should().Equal("backend");
 }

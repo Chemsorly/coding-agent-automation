@@ -24,6 +24,7 @@ public static class WorkItemTaskTypeExtensions
         WorkItemTaskType.Decomposition => PipelineRunType.DecompositionAnalysis,
         WorkItemTaskType.Consolidation => PipelineRunType.Consolidation,
         WorkItemTaskType.Triage => PipelineRunType.Triage,
+        WorkItemTaskType.Rework => PipelineRunType.Rework,
         _ => throw new UnreachableException($"Unhandled WorkItemTaskType: {taskType}")
     };
 
@@ -40,6 +41,13 @@ public static class WorkItemTaskTypeExtensions
         WorkItemTaskType.Decomposition => PipelineRunType.DecompositionAnalysis,
         WorkItemTaskType.Consolidation => PipelineRunType.Consolidation,
         WorkItemTaskType.Triage => PipelineRunType.Triage,
+        WorkItemTaskType.Rework => PipelineRunType.Rework,
         _ => null
     };
+
+    /// <summary>
+    /// True when the work item's subject is a pull request, so it is keyed by the repository and its labels are on the
+    /// pull request. Do not use it inside an EF query.
+    /// </summary>
+    public static bool IsPullRequestWork(this WorkItemTaskType taskType) => taskType is WorkItemTaskType.Review or WorkItemTaskType.Rework;
 }

@@ -26,6 +26,9 @@ public static class InitiatedByConstants
     /// <summary>PR-review run dispatched by the main polling loop.</summary>
     public const string LoopReview = "loop:review";
 
+    /// <summary>PR-rework run dispatched by the main polling loop.</summary>
+    public const string LoopRework = "loop:rework";
+
     /// <summary>Epic-decomposition run dispatched by the main polling loop.</summary>
     public const string LoopDecomposition = "loop:decomposition";
 

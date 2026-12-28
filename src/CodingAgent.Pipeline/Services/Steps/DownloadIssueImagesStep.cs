@@ -98,11 +98,11 @@ public sealed class DownloadIssueImagesStep : IPipelineStep
         if (context.Issue?.Images is { Count: > 0 } issueImages)
             images.AddRange(issueImages);
 
-        // PR body images (review runs — extract on agent side from raw string)
-        if (context.Run.RunType == PipelineRunType.Review
+        // PR body images (review and rework runs — extract on agent side from raw string)
+        if (context.Run.RunType.IsPullRequestRun()
             && !string.IsNullOrWhiteSpace(context.Run.ReviewPrDescription))
         {
-            var prNumber = context.Run.IssueIdentifier; // PR number for review runs
+            var prNumber = context.Run.IssueIdentifier; // PR number for review and rework runs
             var prImages = extractor.Extract(
                 context.Run.ReviewPrDescription, comments: null,
                 prNumber, ImageSourceKind.PullRequest);
