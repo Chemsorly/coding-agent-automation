@@ -837,7 +837,10 @@ public class RepositoryPageServiceTests
     {
         static ProviderConfig To(string id, ProviderKind kind, string repo) => new()
         {
-            Id = id, Kind = kind, ProviderType = ProviderTypes.GitHub, DisplayName = id,
+            Id = id,
+            Kind = kind,
+            ProviderType = ProviderTypes.GitHub,
+            DisplayName = id,
             Settings = new Dictionary<string, string> { [ProviderSettingKeys.Owner] = "org", [ProviderSettingKeys.Repo] = repo }
         };
         var other = new PipelineJobTemplate { Id = "tmpl-2", Name = "Other", IssueProviderId = "ip-2", RepoProviderId = "rp-2", Enabled = true };

@@ -518,7 +518,14 @@ public class DrawerMultiPanelTests : BunitContext
 
     private static PullRequestSummary MakeDrawerPr() => new()
     {
-        Number = 99, Identifier = "99", Title = "PR", Description = "", Labels = [],
-        BranchName = "fix/bug", TargetBranch = "main", Url = "http://x", IsDraft = false,
+        Number = 99,
+        Identifier = "99",
+        Title = "PR",
+        Description = "",
+        Labels = [],
+        BranchName = "fix/bug",
+        TargetBranch = "main",
+        Url = "http://x",
+        IsDraft = false,
     };
 }
