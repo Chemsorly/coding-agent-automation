@@ -116,7 +116,7 @@ When a **project** has an `EpicIssueProviderId` configured, epics in that tracke
 
 - If `targetRepository` resolves to a known template in the project → the issue is created in that template's issue provider
 - If `targetRepository` is unresolvable or empty → the issue goes to the executor template's issue provider (the epic tracker only when the executor uses it as its own tracker)
-- Issues are created as regular issues. Where the platform has native sub-issues (GitHub), each one is then linked to the epic as a sub-issue, also across repositories of the same owner; a failed link is logged and the issue is kept. GitLab issues are not linked.
+- Issues are created as regular issues. Each one is then linked to the epic: as a native sub-issue on GitHub (also across repositories of the same owner), as a linked issue on GitLab (also across projects the token can reach). A failed link is logged and the issue is kept.
 
 See [Epic Decomposition — Epic Scope](epic-decomposition.md#epic-scope-repo-epics-and-project-epics) and [Projects — Multi-Repo](projects.md#use-case-multi-repo-cross-repo-decomposition) for configuration details.
 

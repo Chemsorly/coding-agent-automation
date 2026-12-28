@@ -58,6 +58,8 @@ public sealed class InMemoryIssueProvider : IIssueProvider
         Issues.Clear();
         CreatedIssues.Clear();
         AddedSubIssues.Clear();
+        EpicParts.Clear();
+        ParentEpicScopes.Clear();
         PostedComments.Clear();
         LabelChanges.Clear();
         UpdatedComments.Clear();
@@ -235,6 +237,18 @@ public sealed class InMemoryIssueProvider : IIssueProvider
         AddedSubIssues.Add((parentIdentifier.Value, subIssueUrl));
         return Task.FromResult(true);
     }
+
+    /// <summary>What <see cref="ListEpicPartsAsync"/> answers, by epic identifier.</summary>
+    public Dictionary<string, List<EpicPart>> EpicParts { get; } = new();
+
+    /// <summary>What <see cref="GetParentEpicScopeAsync"/> answers, by part identifier.</summary>
+    public Dictionary<string, EpicScope> ParentEpicScopes { get; } = new();
+
+    public Task<IReadOnlyList<EpicPart>> ListEpicPartsAsync(IssueIdentifier epic, CancellationToken ct)
+        => Task.FromResult<IReadOnlyList<EpicPart>>(EpicParts.TryGetValue(epic.Value, out var parts) ? parts : []);
+
+    public Task<EpicScope?> GetParentEpicScopeAsync(IssueIdentifier part, CancellationToken ct)
+        => Task.FromResult(ParentEpicScopes.GetValueOrDefault(part.Value));
 
     public Task<CreatedIssueResult> CreateIssueAsync(string title, string body, IReadOnlyList<string>? labels, CancellationToken ct)
     {

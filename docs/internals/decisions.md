@@ -483,11 +483,11 @@ The rules a plausible change could break. Details are in the linked entries.
 **Revisit when:** outcomes from 50 or more sub-issues show errors rising with file count, or auto-approval is built.
 
 ### Sub-issues are linked to their epic natively where the platform supports it
-<!-- 2026-12-11 -->
-**Rule:** After phase 2 creates a sub-issue, the hub links it to the epic as a native sub-issue when the epic's provider supports it (GitHub), also across repositories. The link is best-effort: a failure is logged and never fails or repeats the creation. Only decomposition runs link.
-**Why:** The epic then shows its children and their progress, and an implementation run finds its epic through the native parent link instead of the issue text.
-**Accepting:** on GitLab, or when the link fails, the sub-issue has no native parent; the `Depends on` lines and the summary comment on the epic still list the work. A run dispatched in the second between create and link does not see its parent.
-**Not:** a new hub method in which the agent names the parent; text such as "Part of #N" in the sub-issue body.
+<!-- 2026-12-11; GitLab links 2026-12-27 -->
+**Rule:** After phase 2 creates a sub-issue, the hub links it to the epic: as a native sub-issue on GitHub, as an issue link on GitLab, also across repositories. The link is best-effort: a failure is logged and never fails or repeats the creation. Only decomposition runs link. An epic's parts are read from these links alone. On GitLab, whose links have no direction, a part is a linked issue with `agent:generated`, and the epic is the only linked issue without it.
+**Why:** The epic then shows its children, and an implementation run finds its epic and the other parts without reading issue text. Issue texts name far more issues than the epic's own parts.
+**Accepting:** when the link fails, the sub-issue has no parent; the `Depends on` lines and the summary comment on the epic still list the work. A run dispatched in the second between create and link does not see its parent. On GitLab, parts written by hand need the label `agent:generated`. An epic is not recognized when it carries that label itself, or when the part is also linked to another ordinary issue. Generated issues that are linked to the same ordinary issue are read as its parts.
+**Not:** a new hub method in which the agent names the parent; text such as "Part of #N" in the sub-issue body; finding parts by parsing issue text.
 
 ### Triage: project-wide investigation, issues created by a person in the app
 <!-- 2026-10-10 -->
