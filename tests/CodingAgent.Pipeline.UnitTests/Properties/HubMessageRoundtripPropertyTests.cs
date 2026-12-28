@@ -469,6 +469,99 @@ public class HubMessageRoundtripPropertyTests
         deserialized.PreviousFeedbackCategories.Issue.Should().Equal("unclear criteria");
     }
 
+    /// <summary>
+    /// JobAssignmentMessage EpicScope roundtrip — verifies Key(51) and every property of the epic and its parts
+    /// survive serialization.
+    /// </summary>
+    [Fact]
+    public void JobAssignmentMessage_EpicScope_SurvivesRoundTrip()
+    {
+        var original = AssignmentWithEpicScope();
+
+        var deserialized = RoundTrip(original);
+
+        AssertSameEpicScope(deserialized.EpicScope, original.EpicScope!);
+    }
+
+    /// <summary>
+    /// The claim answers over HTTP as JSON, not as MessagePack: the API writes with its HTTP options
+    /// (CodingAgent.Api/Program.cs) and the agent reads with <see cref="PipelineJsonOptions.Default"/>.
+    /// </summary>
+    [Fact]
+    public void JobAssignmentMessage_EpicScope_SurvivesTheClaimJson()
+    {
+        var original = AssignmentWithEpicScope();
+        var apiOptions = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)
+        {
+            TypeInfoResolver = PipelineJsonOptions.Resolver,
+            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+        };
+
+        var deserialized = System.Text.Json.JsonSerializer.Deserialize<JobAssignmentMessage>(
+            System.Text.Json.JsonSerializer.Serialize(original, apiOptions), PipelineJsonOptions.Default)!;
+
+        AssertSameEpicScope(deserialized.EpicScope, original.EpicScope!);
+    }
+
+    private static JobAssignmentMessage AssignmentWithEpicScope() => new()
+    {
+        JobId = "job-epic-test",
+        IssueIdentifier = new IssueIdentifier("test/repo#1"),
+        IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = new IssueIdentifier("test/repo#1"), Title = "t", Description = "d", Labels = [] },
+        ParsedIssue = new ParsedIssue { AcceptanceCriteria = [], RequirementsSection = string.Empty },
+        IssueComments = [],
+        RepoProviderConfigId = "rp-1",
+        AgentProviderConfigId = "ap-1",
+        ProviderConfigs = [],
+        PipelineConfiguration = new PipelineConfiguration(),
+        InitiatedBy = "test",
+        QualityGateConfigs = [],
+        McpServers = [],
+        ReviewerConfigs = [],
+        ProjectReviewers = [],
+        EpicScope = new EpicScope
+        {
+            Identifier = "7",
+            Title = "Rebuild the checkout",
+            Url = "https://github.com/acme/shop/issues/7",
+            IsAuthorVerified = true,
+            Parts =
+            [
+                new EpicPart
+                {
+                    Identifier = "41",
+                    Title = "Cart",
+                    Url = "https://github.com/acme/shop/issues/41",
+                    IsClosed = true,
+                    CloseReason = "completed",
+                    IsAuthorVerified = true,
+                    Description = "Cart text"
+                },
+                new EpicPart
+                {
+                    Identifier = "42",
+                    Title = "Payment",
+                    Url = "https://github.com/acme/pay/issues/42",
+                    IsClosed = true,
+                    CloseReason = "not_planned",
+                    IsAuthorVerified = true,
+                    Description = "Payment text"
+                }
+            ]
+        }
+    };
+
+    private static void AssertSameEpicScope(EpicScope? actual, EpicScope expected)
+    {
+        actual.Should().NotBeNull(because: "Key(51) EpicScope must survive the roundtrip");
+        actual!.Identifier.Should().Be(expected.Identifier);
+        actual.Title.Should().Be(expected.Title);
+        actual.Url.Should().Be(expected.Url);
+        actual.IsAuthorVerified.Should().Be(expected.IsAuthorVerified);
+        // EpicPart holds only scalars, so record equality compares every property
+        actual.Parts.Should().Equal(expected.Parts);
+    }
+
     [Fact]
     public void JobAssignmentMessage_RefactoringFocus_DefaultsToAll()
     {

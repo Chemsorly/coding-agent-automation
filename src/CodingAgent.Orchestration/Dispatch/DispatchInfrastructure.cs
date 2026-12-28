@@ -217,6 +217,44 @@ public class DispatchInfrastructure
         }
     }
 
+    /// <summary>The longest the read of an issue's epic may delay a claim. Settable for tests.</summary>
+    internal TimeSpan EpicScopeReadTimeout { get; init; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// The epic an implementation run's issue is a part of, with its parts as the tracker shows them now. Best effort:
+    /// null when the issue is no part of an epic, the epic has no other part, or the tracker cannot be read in time.
+    /// The parts carry no description: the prompts need only their titles.
+    /// </summary>
+    internal virtual async Task<EpicScope?> ReadParentEpicScopeAsync(
+        string issueProviderConfigId, IssueIdentifier part, ILogger logger, CancellationToken ct)
+    {
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(EpicScopeReadTimeout);
+
+            var issueConfig = await Resolution.ConfigStore
+                .GetProviderConfigByIdAsync(issueProviderConfigId, ProviderKind.Issue, timeout.Token);
+            if (issueConfig is null)
+                return null;
+
+            await using var issueProvider = ProviderFactory.CreateIssueProvider(issueConfig);
+            // WaitAsync as well: a provider's blocking call does not stop on the token.
+            var scope = await issueProvider.GetParentEpicScopeAsync(part, timeout.Token).WaitAsync(timeout.Token);
+            if (scope is null || scope.Parts.Count < 2)
+                return null;
+
+            logger.Information("Issue {IssueIdentifier} is one of {EpicPartCount} parts of epic {EpicUrl}",
+                part.Value, scope.Parts.Count, scope.Url);
+            return scope with { Parts = scope.Parts.Select(p => p with { Description = "" }).ToList() };
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.Warning(ex, "Could not read the epic of issue {IssueIdentifier}; the run starts without its scope boundary", part.Value);
+            return null;
+        }
+    }
+
     /// <summary>The repositories of the project's enabled templates other than <paramref name="ownRepoProviderId"/>, each once.</summary>
     internal static List<RepositoryTarget> OtherRepositories(
         PipelineProject project, IReadOnlyList<PipelineJobTemplate> allTemplates, string ownRepoProviderId, ILogger logger) =>

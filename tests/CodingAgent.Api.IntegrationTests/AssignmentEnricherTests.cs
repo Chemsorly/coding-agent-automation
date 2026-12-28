@@ -94,6 +94,22 @@ public sealed class AssignmentEnricherTests
             ProjectReviewOwnRepository = ownRepoProviderId;
             return Task.FromResult(ProjectReviewRepositories);
         }
+
+        /// <summary>The epic <see cref="ReadParentEpicScopeAsync"/> returns (null: the issue is part of none).</summary>
+        public EpicScope? ParentEpicScope { get; set; }
+
+        /// <summary>The arguments of the last <see cref="ReadParentEpicScopeAsync"/> call.</summary>
+        public (string IssueProviderConfigId, IssueIdentifier Part, CancellationToken Token)? ParentEpicScopeRead { get; private set; }
+
+        public int ParentEpicScopeCalls { get; private set; }
+
+        internal override Task<EpicScope?> ReadParentEpicScopeAsync(
+            string issueProviderConfigId, IssueIdentifier part, Serilog.ILogger logger, CancellationToken ct)
+        {
+            ParentEpicScopeCalls++;
+            ParentEpicScopeRead = (issueProviderConfigId, part, ct);
+            return Task.FromResult(ParentEpicScope);
+        }
     }
 
     /// <summary>What the stub's <see cref="DispatchInfrastructure.PrepareDispatchCoreAsync"/> returns.</summary>
@@ -1006,6 +1022,58 @@ public sealed class AssignmentEnricherTests
         var act = () => enricher.EnrichAsync(identity, project, CancellationToken.None);
 
         await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    // ── The epic of the run's issue ──────────────────────────────────────────────────
+
+    private static EpicScope MakeEpicScope() => new()
+    {
+        Identifier = "7",
+        Title = "Rebuild the checkout",
+        Parts = [new EpicPart { Identifier = "41", Title = "Cart" }, new EpicPart { Identifier = "42", Title = "Payment" }],
+    };
+
+    [Fact]
+    public async Task EnrichAsync_ImplementationRun_CarriesTheEpicScope()
+    {
+        var epic = MakeEpicScope();
+        var setup = new Setup();
+        setup.Infra.ParentEpicScope = epic;
+        var identity = MakeIdentity();
+        using var claim = new CancellationTokenSource();
+
+        var result = Enriched(await setup.Build().EnrichAsync(identity, MakeProject(), claim.Token));
+
+        result.EpicScope.Should().BeSameAs(epic);
+        setup.Infra.ParentEpicScopeCalls.Should().Be(1);
+        setup.Infra.ParentEpicScopeRead.Should().Be(("issue-prov-1", identity.IssueIdentifier, claim.Token),
+            "the read asks the run's own tracker about the run's own issue, and ends when the claim is aborted");
+    }
+
+    [Fact]
+    public async Task EnrichAsync_ReviewRun_DoesNotReadTheEpic()
+    {
+        var setup = new Setup();
+        setup.Infra.ParentEpicScope = MakeEpicScope();
+        var identity = MakeIdentity() with { TaskType = WorkItemTaskType.Review };
+
+        var result = Enriched(await setup.Build().EnrichAsync(identity, MakeProject(), CancellationToken.None));
+
+        result.EpicScope.Should().BeNull();
+        setup.Infra.ParentEpicScopeCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task EnrichAsync_DecompositionRun_DoesNotReadTheEpic()
+    {
+        var project = MakeProject() with { EpicIssueProviderId = "issue-epics" };
+        var setup = new Setup { ProjectTemplates = [ApiTemplate()] };
+        setup.Infra.ParentEpicScope = MakeEpicScope();
+
+        var result = Enriched(await setup.Build().EnrichAsync(EpicIdentity("issue-api"), project, CancellationToken.None));
+
+        result.EpicScope.Should().BeNull("only implementation runs get the scope");
+        setup.Infra.ParentEpicScopeCalls.Should().Be(0);
     }
 
     // ── PrepareDispatchCoreAsync returns null ─────────────────────────────────────

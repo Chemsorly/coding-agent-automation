@@ -387,6 +387,9 @@ public class AssignmentEnricher
             AnalysisRefreshCount = refreshCount,
             TriageContextMarkdown = triageContextMarkdown,
             PreviousFeedbackCategories = await ReadFeedbackCategoriesAsync(identity, project, ct),
+            EpicScope = identity.TaskType == WorkItemTaskType.Implementation
+                ? await _infra.ReadParentEpicScopeAsync(identity.IssueProviderConfigId, identity.IssueIdentifier, _logger, ct)
+                : null,
         });
     }
 
