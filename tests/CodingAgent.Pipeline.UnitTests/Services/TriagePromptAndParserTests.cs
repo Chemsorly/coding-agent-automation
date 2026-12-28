@@ -405,4 +405,25 @@ public sealed class TriagePromptAndParserTests
         outcome.Result!.Verdict.Should().Be(TriageVerdict.GapsFound);
         outcome.Result.Goals.Should().BeEquivalentTo(written.Goals, o => o.WithStrictOrdering());
     }
+
+    [Fact]
+    public void CheckPrompt_ExampleJson_IsReadByTheParser()
+    {
+        var prompt = EpicCheckPromptBuilder.BuildCheckPrompt(Project);
+        var start = prompt.IndexOf("```json", StringComparison.Ordinal) + "```json".Length;
+        var json = prompt[start..prompt.IndexOf("```", start, StringComparison.Ordinal)]
+            .Replace("gaps_found | goals_met | inconclusive", "gaps_found", StringComparison.Ordinal);
+
+        var outcome = TriageResultParser.Parse(json);
+
+        outcome.Error.Should().BeNull();
+        var result = outcome.Result!;
+        result.Verdict.Should().Be(TriageVerdict.GapsFound);
+        result.Goals.Should().ContainSingle().Which.EvidenceIds.Should().Equal("E1");
+        result.Evidence.Should().ContainSingle().Which.Id.Should().Be("E1");
+        result.Investigated.Should().ContainSingle().Which.Where.Should().Be("code · repository name");
+        result.NotChecked.Should().ContainSingle();
+        result.Questions.Should().ContainSingle();
+        result.Drafts.Should().ContainSingle().Which.TargetRepository.Should().Be("repository name");
+    }
 }

@@ -2377,6 +2377,61 @@ public class LocalPipelineExecutorTests : IDisposable
         steps.OfType<WriteTriageContextStep>().Single().OwnTrackerId.Should().Be("t-epic");
     }
 
+    [Fact]
+    public async Task BuildTriageStepPipeline_EpicCheck_WritesThePartsBeforeTheInvestigation()
+    {
+        var epic = new EpicScope
+        {
+            Identifier = "1",
+            Title = "Rebuild the checkout",
+            Parts = [new EpicPart { Identifier = "12", Title = "Store the order" }],
+        };
+        var job = CreateMinimalJobAssignment() with { IsEpicCheck = true, EpicScope = epic };
+        await using var connection = CreateDisconnectedHubConnection();
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
+
+        var steps = AgentStepPipelineBuilder.BuildTriageStepPipeline(job, proxy, CreateMinimalRepoConfig()).ToList();
+
+        var order = new[]
+        {
+            steps.FindIndex(s => s is WriteTriageContextStep),
+            steps.FindIndex(s => s is WriteEpicPartsStep),
+            steps.FindIndex(s => s is TriageInvestigationStep),
+            steps.FindIndex(s => s is ReportTriageResultStep),
+        };
+        order.Should().OnlyContain(i => i >= 0).And.BeInAscendingOrder();
+        steps.OfType<WriteEpicPartsStep>().Single().Epic.Should().BeSameAs(epic);
+        steps.OfType<TriageInvestigationStep>().Single().IsEpicCheck.Should().BeTrue();
+        steps.OfType<ReportTriageResultStep>().Single().IsEpicCheck.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task BuildTriageStepPipeline_EpicCheckWithoutScope_StillWritesTheParts()
+    {
+        // The step fails the run: an epic check never falls back to an ordinary triage
+        var job = CreateMinimalJobAssignment() with { IsEpicCheck = true, EpicScope = null };
+        await using var connection = CreateDisconnectedHubConnection();
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
+
+        var steps = AgentStepPipelineBuilder.BuildTriageStepPipeline(job, proxy, CreateMinimalRepoConfig()).ToList();
+
+        steps.OfType<WriteEpicPartsStep>().Should().ContainSingle().Which.Epic.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task BuildTriageStepPipeline_OrdinaryTriage_WritesNoParts()
+    {
+        var job = CreateMinimalJobAssignment();
+        await using var connection = CreateDisconnectedHubConnection();
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
+
+        var steps = AgentStepPipelineBuilder.BuildTriageStepPipeline(job, proxy, CreateMinimalRepoConfig()).ToList();
+
+        steps.Should().NotContain(s => s is WriteEpicPartsStep);
+        steps.OfType<TriageInvestigationStep>().Single().IsEpicCheck.Should().BeFalse();
+        steps.OfType<ReportTriageResultStep>().Single().IsEpicCheck.Should().BeFalse();
+    }
+
     // ── BuildDecompositionStepPipeline ───────────────────────────────────
 
     [Fact]

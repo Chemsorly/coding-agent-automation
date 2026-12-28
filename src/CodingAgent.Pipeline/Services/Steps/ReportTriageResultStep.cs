@@ -6,10 +6,10 @@ namespace CodingAgent.Pipeline.Services.Steps;
 
 /// <summary>
 /// Reports a triage run's validated result to the API, which records it on the run's triage. For a tracker
-/// issue it then posts (or updates, by marker) the root cause analysis comment and sets
-/// <c>agent:state:review</c>. Reporting and posting are critical: a person must never be asked to review a
-/// result that was not recorded or not shown. The label swap is not: the run's final label is set again on
-/// completion.
+/// issue it then posts (or updates, by marker) the comment with the root cause analysis or the epic check, and sets
+/// <c>agent:state:review</c>, or <c>agent:state:done</c> when an epic check found every goal met. Reporting and
+/// posting are critical: a person must never be asked to review a result that was not recorded or not shown. The
+/// label swap is not: the run's final label is set again on completion.
 /// </summary>
 public sealed class ReportTriageResultStep : IPipelineStep
 {
@@ -20,11 +20,17 @@ public sealed class ReportTriageResultStep : IPipelineStep
     /// <param name="extraSecrets">
     /// Secret values besides the injected project and repository secrets, such as the MCP servers' credentials.
     /// </param>
-    public ReportTriageResultStep(bool reportToTracker, IReadOnlyDictionary<string, string>? extraSecrets = null)
+    /// <param name="isEpicCheck">True for an epic check, which has its own comment.</param>
+    public ReportTriageResultStep(
+        bool reportToTracker, IReadOnlyDictionary<string, string>? extraSecrets = null, bool isEpicCheck = false)
     {
         _reportToTracker = reportToTracker;
         _extraSecrets = extraSecrets ?? new Dictionary<string, string>();
+        IsEpicCheck = isEpicCheck;
     }
+
+    /// <summary>Whether the step reports an epic check instead of a root cause analysis.</summary>
+    internal bool IsEpicCheck { get; }
 
     public string StepName => "ReportTriageResult";
 
@@ -60,14 +66,17 @@ public sealed class ReportTriageResultStep : IPipelineStep
             return StepResult.Continue;
 
         var comment = TriageCommentRenderer.Render(result,
-            AgentPostFooter.Format(context.Run, AgentPostFooter.CostSoFarLabel, PipelineConstants.AutomatedTriageSuffix));
+            AgentPostFooter.Format(context.Run, AgentPostFooter.CostSoFarLabel, PipelineConstants.AutomatedTriageSuffix),
+            isEpicCheck: IsEpicCheck);
         if (secrets.Count > 0)
             comment = SecretMasker.Mask(comment, secrets);
 
         var posted = await context.TryCriticalAsync(async () =>
         {
             var comments = await context.IssueOps.ListCommentsAsync(context.Run.IssueIdentifier, ct);
-            var existing = comments.LastOrDefault(c => c.HasVerifiedMarker(TriageConstants.CommentMarker));
+            // Its own marker: the epic may also have a root cause analysis from an ordinary triage
+            var marker = IsEpicCheck ? TriageConstants.EpicCheckMarker : TriageConstants.CommentMarker;
+            var existing = comments.LastOrDefault(c => c.HasVerifiedMarker(marker));
             if (existing is not null && long.TryParse(existing.Id, out var commentId))
                 await context.IssueOps.UpdateCommentAsync(context.Run.IssueIdentifier, commentId, comment, ct);
             else
@@ -75,19 +84,22 @@ public sealed class ReportTriageResultStep : IPipelineStep
         }, "Post the root cause analysis comment", ct);
         if (posted == StepResult.Stop)
             return StepResult.Stop;
-        context.Callbacks.EmitOutputLine("💬 Posted the root cause analysis on the issue");
+        context.Callbacks.EmitOutputLine(IsEpicCheck
+            ? "💬 Posted the result of the check on the epic"
+            : "💬 Posted the root cause analysis on the issue");
 
-        context.Run.FinalLabel = AgentLabels.Review;
+        var label = result.Verdict == TriageVerdict.GoalsMet ? AgentLabels.Done : AgentLabels.Review;
+        context.Run.FinalLabel = label;
         try
         {
-            await context.IssueOps.SwapLabelAsync(context.Run.IssueIdentifier, AgentLabels.Review, ct);
+            await context.IssueOps.SwapLabelAsync(context.Run.IssueIdentifier, label, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             Activity.Current?.RecordError(ex, ct);
             context.Logger.Error(ex,
                 "Failed to swap label to {Label} on issue {IssueId}; the completion sets it again",
-                AgentLabels.Review, context.Run.IssueIdentifier);
+                label, context.Run.IssueIdentifier);
         }
 
         return StepResult.Continue;

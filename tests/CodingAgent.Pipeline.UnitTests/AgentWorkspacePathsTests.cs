@@ -61,4 +61,16 @@ public class AgentWorkspacePathsTests
     {
         AgentWorkspacePaths.ReworkSummaryFilePath.Should().Be(".agent/rework-summary.md");
     }
+
+    [Fact]
+    public void EpicPartsDirectory_IsAgentEpicParts()
+    {
+        AgentWorkspacePaths.EpicPartsDirectory.Should().Be(".agent/epic-parts");
+    }
+
+    [Fact]
+    public void EpicPartsIndexFilePath_IsAgentEpicPartsMd()
+    {
+        AgentWorkspacePaths.EpicPartsIndexFilePath.Should().Be(".agent/epic-parts.md");
+    }
 }

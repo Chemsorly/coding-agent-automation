@@ -23,15 +23,21 @@ public sealed class TriageInvestigationStep : IPipelineStep
     /// <param name="extraSecrets">
     /// Secret values besides the injected project and repository secrets, such as the MCP servers' credentials.
     /// </param>
+    /// <param name="isEpicCheck">True for an epic check, which has its own prompts and derives its verdict from goals.</param>
     public TriageInvestigationStep(
         bool reportToTracker,
         IReadOnlyList<string>? mcpServers = null,
-        IReadOnlyDictionary<string, string>? extraSecrets = null)
+        IReadOnlyDictionary<string, string>? extraSecrets = null,
+        bool isEpicCheck = false)
     {
         _reportToTracker = reportToTracker;
         _mcpServers = mcpServers;
         _extraSecrets = extraSecrets ?? new Dictionary<string, string>();
+        IsEpicCheck = isEpicCheck;
     }
+
+    /// <summary>Whether the step checks an epic instead of investigating a reported problem.</summary>
+    internal bool IsEpicCheck { get; }
 
     public string StepName => "TriageInvestigation";
 
@@ -48,7 +54,9 @@ public sealed class TriageInvestigationStep : IPipelineStep
         var resultPath = Path.Combine(run.WorkspacePath!, AgentWorkspacePaths.TriageResultFilePath);
 
         context.Callbacks.TransitionTo(PipelineStep.Investigating);
-        context.Callbacks.EmitOutputLine("🔎 Investigating the reported problem...");
+        context.Callbacks.EmitOutputLine(IsEpicCheck
+            ? "🔎 Checking the epic against the code..."
+            : "🔎 Investigating the reported problem...");
 
         // 1. The investigation
         var (agentResult, execResult) = await RunInvestigationAgentAsync(context, ct);
@@ -72,8 +80,12 @@ public sealed class TriageInvestigationStep : IPipelineStep
             return StepResult.Stop;
         }
         LogWarnings(context, parsed.Warnings);
+        // The verdict of an epic check follows from its goals, so the agent's own verdict is not shown
+        var outcome = IsEpicCheck
+            ? $"{parsed.Result.Goals.Count} goals"
+            : TriageCommentRenderer.VerdictText(parsed.Result.Verdict);
         context.Callbacks.EmitOutputLine(
-            $"✅ Result: {TriageCommentRenderer.VerdictText(parsed.Result.Verdict)}, {parsed.Result.Investigated.Count} checks, {parsed.Result.Drafts.Count} drafts");
+            $"✅ Result: {outcome}, {parsed.Result.Investigated.Count} checks, {parsed.Result.Drafts.Count} drafts");
 
         // 2. The adversarial review
         var result = parsed.Result;
@@ -88,6 +100,11 @@ public sealed class TriageInvestigationStep : IPipelineStep
         // 3. Deterministic validation
         // Mask before the size limits cut the text: a cut secret would no longer match
         result = TriageSecretMasking.Mask(result, TriageSecretMasking.RunSecrets(_extraSecrets, context.InjectedSecrets));
+        // An ordinary triage has no goals. Every verdict of an epic check except "inconclusive" follows from its goals: the validator derives it
+        if (!IsEpicCheck)
+            result = result with { Goals = [] };
+        else if (result.Verdict != TriageVerdict.Inconclusive)
+            result = result with { Verdict = TriageVerdict.GapsFound };
         var repositories = context.ProjectContext?.Repositories ?? [];
         var executorRepository = repositories.FirstOrDefault(r => r.RepoProviderId == run.RepoProviderConfigId)?.TemplateName;
         var validated = TriageResultValidator.Validate(result, repositories.Select(r => r.TemplateName).ToList(), executorRepository);
@@ -118,7 +135,9 @@ public sealed class TriageInvestigationStep : IPipelineStep
                 new AgentMonitorContext(context.AgentProvider, run, config, "Triage agent", context.Callbacks.NotifyChange, logger),
                 new AgentRequest
                 {
-                    Prompt = TriagePromptBuilder.BuildInvestigationPrompt(_reportToTracker, context.ProjectContext, _mcpServers),
+                    Prompt = IsEpicCheck
+                        ? EpicCheckPromptBuilder.BuildCheckPrompt(context.ProjectContext, _mcpServers)
+                        : TriagePromptBuilder.BuildInvestigationPrompt(_reportToTracker, context.ProjectContext, _mcpServers),
                     WorkspacePath = run.WorkspacePath!,
                     Timeout = config.AgentTimeout,
                     UseResume = false
@@ -147,8 +166,8 @@ public sealed class TriageInvestigationStep : IPipelineStep
             context.AgentProvider,
             run.WorkspacePath!,
             new AdversarialReviewPrompts(
-                TriagePromptBuilder.BuildReviewPrompt(_reportToTracker),
-                TriagePromptBuilder.BuildRefinementPrompt(),
+                IsEpicCheck ? EpicCheckPromptBuilder.BuildReviewPrompt() : TriagePromptBuilder.BuildReviewPrompt(_reportToTracker),
+                IsEpicCheck ? EpicCheckPromptBuilder.BuildRefinementPrompt() : TriagePromptBuilder.BuildRefinementPrompt(),
                 AgentWorkspacePaths.TriageReviewFilePath),
             new AdversarialReviewConfig { Enabled = true, AgentTimeout = config.AgentTimeout },
             line => context.Callbacks.EmitOutputLine(line),
@@ -160,7 +179,9 @@ public sealed class TriageInvestigationStep : IPipelineStep
 
         if (!review.ReviewExecuted)
         {
-            context.Callbacks.EmitOutputLine("❌ The review of the root cause analysis failed to execute");
+            context.Callbacks.EmitOutputLine(IsEpicCheck
+                ? "❌ The review of the epic check failed to execute"
+                : "❌ The review of the root cause analysis failed to execute");
             await context.FailRunAsync("Adversarial review failed to execute", ct);
             return (true, result);
         }

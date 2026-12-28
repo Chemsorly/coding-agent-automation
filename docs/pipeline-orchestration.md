@@ -837,6 +837,8 @@ Created → CloningRepository (executor + read-only project repositories) → Ru
   → Investigating → ReviewingRca (when TriageReviewEnabled) → ReportingRca → Completed
 ```
 
+An epic check runs the same steps with its own prompts, and writes the epic's parts to `.agent/epic-parts/` before the investigation.
+
 - `Investigating` runs the agent (phase `triage`), reads `.agent/triage-result.json` and fails the run on a missing or unknown verdict or a file over 100 KB.
 - `ReviewingRca` runs the adversarial review (phase `triage_review`) and, on CRITICAL or WARNING findings, a refinement pass (phase `triage_refinement`); a broken refined result keeps the first one. Deterministic validation runs after it.
 - `ReportingRca` sends the result to the API with the `ReportTriageResult` hub method (critical). For a label triage it then posts or updates the RCA comment (critical) and sets `agent:state:review` (best effort). An operator triage (identifier `triage:{id}`, tracker `triage`) has no issue: every tracker operation is skipped.

@@ -123,7 +123,8 @@ internal static class AgentStepPipelineBuilder
 
     /// <summary>
     /// Builds the step pipeline for a triage run.
-    /// Sequence: Clone → CloneProjectRepos → WriteMcpConfig → WriteSteering → RunEnvironmentSetup → SyncBrain → DownloadIssueImages → WriteProjectContext → WriteTriageContext → TriageInvestigation → ReportTriageResult.
+    /// Sequence: Clone → CloneProjectRepos → WriteMcpConfig → WriteSteering → RunEnvironmentSetup → SyncBrain → DownloadIssueImages → WriteProjectContext → WriteTriageContext → [WriteEpicParts] → TriageInvestigation → ReportTriageResult.
+    /// WriteEpicParts runs only for an epic check.
     /// A triage of a tracker issue posts its result on the issue; an operator triage (the "triage" sentinel
     /// tracker) reports it only to the API.
     /// </summary>
@@ -135,11 +136,13 @@ internal static class AgentStepPipelineBuilder
         var reportToTracker = !TriageConstants.IsOperatorTriage(job.IssueProviderConfigId);
         var mcpSecrets = TriageSecretMasking.McpSecrets(job.McpServers);
         var steps = BuildFullPrefix(job, proxy, repoConfig, includeProjectClone: true);
+        steps.Add(new WriteProjectContextStep());
+        steps.Add(new WriteTriageContextStep(job.TriageContextMarkdown, job.IssueProviderConfigId));
+        if (job.IsEpicCheck)
+            steps.Add(new WriteEpicPartsStep(job.EpicScope));
         steps.AddRange([
-            new WriteProjectContextStep(),
-            new WriteTriageContextStep(job.TriageContextMarkdown, job.IssueProviderConfigId),
-            new TriageInvestigationStep(reportToTracker, job.McpServers.Where(s => !s.Disabled).Select(s => s.Name).ToList(), mcpSecrets),
-            new ReportTriageResultStep(reportToTracker, mcpSecrets)
+            new TriageInvestigationStep(reportToTracker, job.McpServers.Where(s => !s.Disabled).Select(s => s.Name).ToList(), mcpSecrets, job.IsEpicCheck),
+            new ReportTriageResultStep(reportToTracker, mcpSecrets, job.IsEpicCheck)
         ]);
         return steps;
     }

@@ -222,6 +222,12 @@ public static class AgentWorkspacePaths
     /// </summary>
     public const string TriageReviewFilePath = ".agent/triage-review.md";
 
+    /// <summary>The directory (relative to workspace) with the parts of the epic that an epic check looks at, one file each.</summary>
+    public const string EpicPartsDirectory = ".agent/epic-parts";
+
+    /// <summary>The file path (relative to workspace) of the index of <see cref="EpicPartsDirectory"/>, one line per part.</summary>
+    public const string EpicPartsIndexFilePath = ".agent/epic-parts.md";
+
     /// <summary>
     /// The file path (relative to workspace) where the pipeline writes PR conversation
     /// context (discussion comments, prior review findings, human replies) for review agents.

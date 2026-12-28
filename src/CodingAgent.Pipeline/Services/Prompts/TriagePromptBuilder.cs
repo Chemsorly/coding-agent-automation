@@ -205,7 +205,7 @@ public static class TriagePromptBuilder
     /// The MCP servers input line. The servers are configured per deployment and project, so the prompt names the
     /// ones this run has rather than assuming any.
     /// </summary>
-    private static void AppendMcpServersInput(StringBuilder s, IReadOnlyList<string>? mcpServers)
+    internal static void AppendMcpServersInput(StringBuilder s, IReadOnlyList<string>? mcpServers)
     {
         if (mcpServers is null)
         {

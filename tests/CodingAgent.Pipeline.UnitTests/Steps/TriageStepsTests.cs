@@ -3,6 +3,7 @@ using AwesomeAssertions;
 using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
+using CodingAgent.Pipeline.Services.Prompts;
 using CodingAgent.Pipeline.Services.Steps;
 using Moq;
 using ILogger = Serilog.ILogger;
@@ -672,7 +673,192 @@ public sealed class TriageStepsTests : IDisposable
         context.Run.FailureCategory.Should().Be(FailureReason.ExitCodeFailure);
     }
 
+    [Fact]
+    public async Task Investigation_OrdinaryTriage_KeepsItsPromptsAndOutputLines()
+    {
+        var project = ProjectOfOneRepository();
+        var context = Context(config: Config(review: true), project: project);
+        var prompts = AgentIsReviewedAndRefines(ValidResult);
+
+        var result = await new TriageInvestigationStep(true, ["observability"]).ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        prompts.Should().Equal(
+            TriagePromptBuilder.BuildInvestigationPrompt(true, project, ["observability"]),
+            TriagePromptBuilder.BuildReviewPrompt(true),
+            TriagePromptBuilder.BuildRefinementPrompt());
+        _callbacks.Verify(c => c.EmitOutputLine("🔎 Investigating the reported problem..."), Times.Once);
+        _callbacks.Verify(c => c.EmitOutputLine("✅ Result: cause found, 1 checks, 1 drafts"), Times.Once);
+    }
+
+    [Fact]
+    public async Task Investigation_EpicCheck_UsesItsOwnPrompts()
+    {
+        var project = ProjectOfOneRepository();
+        var context = Context(config: Config(review: true), project: project);
+        // The agent's own verdict does not count, so the result line names the goals
+        var prompts = AgentIsReviewedAndRefines(EpicResult("goals_met", "met", "partly"));
+
+        var result = await new TriageInvestigationStep(true, ["observability"], isEpicCheck: true)
+            .ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        prompts.Should().Equal(
+            EpicCheckPromptBuilder.BuildCheckPrompt(project, ["observability"]),
+            EpicCheckPromptBuilder.BuildReviewPrompt(),
+            EpicCheckPromptBuilder.BuildRefinementPrompt());
+        _callbacks.Verify(c => c.EmitOutputLine("🔎 Checking the epic against the code..."), Times.Once);
+        _callbacks.Verify(c => c.EmitOutputLine("✅ Result: 2 goals, 1 checks, 0 drafts"), Times.Once);
+        _callbacks.Verify(c => c.EmitOutputLine("🔎 Investigating the reported problem..."), Times.Never);
+    }
+
+    [Fact]
+    public async Task Investigation_EpicCheck_ReviewFails_NamesTheEpicCheck()
+    {
+        var context = Context(config: Config(review: true));
+        await File.WriteAllTextAsync(ResultPath, EpicResult("goals_met", "met"));
+        _agent.SetupSequence(p => p.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync(Ok())
+            .ThrowsAsync(new InvalidOperationException("the review agent crashed"));
+
+        var result = await new TriageInvestigationStep(true, isEpicCheck: true).ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Stop);
+        _callbacks.Verify(c => c.EmitOutputLine("❌ The review of the epic check failed to execute"), Times.Once);
+        _callbacks.Verify(c => c.EmitOutputLine("❌ The review of the root cause analysis failed to execute"), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("met", TriageVerdict.GoalsMet)]
+    [InlineData("missing", TriageVerdict.GapsFound)]
+    public async Task Investigation_EpicCheckAnswersCauseFound_VerdictFollowsFromTheGoals(string secondGoal, TriageVerdict expected)
+    {
+        var context = Context(config: Config(review: false));
+        AgentWrites(EpicResult("cause_found", "met", secondGoal));
+
+        var result = await new TriageInvestigationStep(true, isEpicCheck: true).ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        var written = await ReadWrittenResultAsync();
+        written.Verdict.Should().Be(expected);
+        written.Goals.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task Investigation_OrdinaryTriageWithGoals_DropsThem()
+    {
+        var context = Context(config: Config(review: false));
+        AgentWrites(EpicResult("cause_found", "met", "missing"));
+
+        var result = await new TriageInvestigationStep(true).ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        var written = await ReadWrittenResultAsync();
+        written.Verdict.Should().Be(TriageVerdict.CauseFound);
+        written.Goals.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Investigation_EpicCheckInconclusive_StaysInconclusive()
+    {
+        var context = Context(config: Config(review: false));
+        AgentWrites(EpicResult("inconclusive"));
+
+        var result = await new TriageInvestigationStep(true, isEpicCheck: true).ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        (await ReadWrittenResultAsync()).Verdict.Should().Be(TriageVerdict.Inconclusive);
+    }
+
     // ── ReportTriageResultStep ───────────────────────────────────────────────
+
+    [Fact]
+    public async Task Report_EpicCheck_GoalsMet_SetsAgentDone()
+    {
+        var context = Context();
+        await File.WriteAllTextAsync(ResultPath, EpicResult("goals_met", "met"));
+        var posted = CapturePostedComments();
+
+        var result = await new ReportTriageResultStep(reportToTracker: true, isEpicCheck: true)
+            .ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        posted.Should().ContainSingle().Which.Should().StartWith(TriageConstants.EpicCheckMarker)
+            .And.Contain("## Epic check").And.Contain("You can close this epic.");
+        VerifyTheOnlyLabelIs(context, AgentLabels.Done);
+        _callbacks.Verify(c => c.EmitOutputLine("💬 Posted the result of the check on the epic"), Times.Once);
+    }
+
+    [Fact]
+    public async Task Report_EpicCheck_GapsFound_SetsTheReviewLabel()
+    {
+        var context = Context();
+        await File.WriteAllTextAsync(ResultPath, EpicResult("gaps_found", "met", "missing"));
+        var posted = CapturePostedComments();
+
+        var result = await new ReportTriageResultStep(reportToTracker: true, isEpicCheck: true)
+            .ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        posted.Should().ContainSingle().Which.Should().StartWith(TriageConstants.EpicCheckMarker);
+        VerifyTheOnlyLabelIs(context, AgentLabels.Review);
+    }
+
+    [Fact]
+    public async Task Report_EpicCheck_LeavesTheRootCauseCommentAlone()
+    {
+        var context = await ReportEpicCheckWithCommentsAsync(VerifiedComment("41", TriageConstants.CommentMarker));
+
+        _issueOps.Verify(o => o.PostCommentAsync(
+            context.Run.IssueIdentifier,
+            It.Is<string>(body => body.StartsWith(TriageConstants.EpicCheckMarker)),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _issueOps.Verify(o => o.UpdateCommentAsync(It.IsAny<IssueIdentifier>(), It.IsAny<long>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Report_EpicCheck_UpdatesItsOwnComment()
+    {
+        var context = await ReportEpicCheckWithCommentsAsync(
+            VerifiedComment("41", TriageConstants.EpicCheckMarker),
+            VerifiedComment("42", TriageConstants.CommentMarker));
+
+        _issueOps.Verify(o => o.UpdateCommentAsync(
+            context.Run.IssueIdentifier,
+            41,
+            It.Is<string>(body => body.StartsWith(TriageConstants.EpicCheckMarker)),
+            It.IsAny<CancellationToken>()), Times.Once);
+        _issueOps.Verify(o => o.PostCommentAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Report_EpicCheck_LabelSwapFails_LogsTheLabelItWanted()
+    {
+        var events = new List<Serilog.Events.LogEvent>();
+        var context = Context(logger: new Serilog.LoggerConfiguration().WriteTo.Sink(new ListSink(events)).CreateLogger());
+        await File.WriteAllTextAsync(ResultPath, EpicResult("goals_met", "met"));
+        _issueOps.Setup(o => o.SwapLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("hub down"));
+
+        var result = await new ReportTriageResultStep(reportToTracker: true, isEpicCheck: true)
+            .ExecuteAsync(context, CancellationToken.None);
+
+        result.Should().Be(StepResult.Continue);
+        context.Run.FinalLabel.Should().Be(AgentLabels.Done);
+        events.Should().ContainSingle(e => e.Level == Serilog.Events.LogEventLevel.Error)
+            .Which.RenderMessage().Should().Contain(AgentLabels.Done);
+    }
+
+    [Fact]
+    public async Task Report_OrdinaryTriage_KeepsItsOutputLine()
+    {
+        var context = Context();
+        await File.WriteAllTextAsync(ResultPath, ValidResult);
+
+        await new ReportTriageResultStep(reportToTracker: true).ExecuteAsync(context, CancellationToken.None);
+
+        _callbacks.Verify(c => c.EmitOutputLine("💬 Posted the root cause analysis on the issue"), Times.Once);
+    }
 
     [Fact]
     public async Task Report_OperatorTriage_ReportsToTheApiOnly()
@@ -862,6 +1048,74 @@ public sealed class TriageStepsTests : IDisposable
                     File.WriteAllText(ResultPath, json);
                 return Ok();
             });
+
+    /// <summary>
+    /// The agent writes <paramref name="resultJson"/>, the review finds a critical issue and the refinement writes the
+    /// result again. Returns the prompts of the calls, in order.
+    /// </summary>
+    private List<string> AgentIsReviewedAndRefines(string resultJson)
+    {
+        var prompts = new List<string>();
+        _agent.Setup(p => p.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .Callback<AgentRequest, CancellationToken, Action<string>?>((request, _, _) => prompts.Add(request.Prompt))
+            .ReturnsAsync(() =>
+            {
+                if (prompts.Count == 2)
+                    File.WriteAllText(Path.Combine(_workspace, AgentWorkspacePaths.TriageReviewFilePath), "[CRITICAL] E1 has no source");
+                else
+                    File.WriteAllText(ResultPath, resultJson);
+                return Ok();
+            });
+        return prompts;
+    }
+
+    private static DecompositionProjectContext ProjectOfOneRepository() => new()
+    {
+        ProjectName = "Shop",
+        Repositories = [Repo("checkout-api", "rp-api", "t-api")],
+    };
+
+    /// <summary>A result of an epic check, with one goal per entry of <paramref name="goalStates"/>.</summary>
+    private static string EpicResult(string verdict, params string[] goalStates) => JsonSerializer.Serialize(new
+    {
+        verdict,
+        summary = "The epic is mostly delivered.",
+        goals = goalStates.Select((state, i) => new { text = $"Goal {i + 1}", state }),
+        investigated = new[] { new { check = "Searched for #12", where = "code · api", result = "nothing waits for it" } },
+    });
+
+    private async Task<TriageResult> ReadWrittenResultAsync() =>
+        TriageResultParser.Parse(await File.ReadAllTextAsync(ResultPath)).Result!;
+
+    private List<string> CapturePostedComments()
+    {
+        var posted = new List<string>();
+        _issueOps.Setup(o => o.PostCommentAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Callback<IssueIdentifier, string, CancellationToken>((_, body, _) => posted.Add(body))
+            .ReturnsAsync("c1");
+        return posted;
+    }
+
+    private static IssueComment VerifiedComment(string id, string marker) =>
+        new() { Id = id, Author = "bot", Body = marker + "\nold", CreatedAt = DateTime.UnixEpoch, IsVerified = true };
+
+    private async Task<PipelineStepContext> ReportEpicCheckWithCommentsAsync(params IssueComment[] comments)
+    {
+        var context = Context();
+        await File.WriteAllTextAsync(ResultPath, EpicResult("gaps_found", "missing"));
+        _issueOps.Setup(o => o.ListCommentsAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(comments.ToList());
+
+        await new ReportTriageResultStep(reportToTracker: true, isEpicCheck: true).ExecuteAsync(context, CancellationToken.None);
+        return context;
+    }
+
+    private void VerifyTheOnlyLabelIs(PipelineStepContext context, string label)
+    {
+        context.Run.FinalLabel.Should().Be(label);
+        _issueOps.Verify(o => o.SwapLabelAsync(context.Run.IssueIdentifier, label, It.IsAny<CancellationToken>()), Times.Once);
+        _issueOps.Verify(o => o.SwapLabelAsync(It.IsAny<IssueIdentifier>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+    }
 
     private static AgentResult Ok() => new()
     {
