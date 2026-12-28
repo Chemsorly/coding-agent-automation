@@ -87,6 +87,8 @@ For Kubernetes deployments, a Helm chart is provided at `helm/coding-agent-autom
 
 ### Install
 
+> **Upgrading to the release with epic checks:** a stored epic check has a verdict that earlier releases cannot read. After a rollback, the Triage page and the triage runs of that project fail until the epic check is deleted or expires (`TriageRetentionDays`).
+
 > **Upgrading to the release with project connections (Spec 062):** every connection stays global, and the pipeline works as before. Check four things:
 >
 > - **The review of a shared brain runs without a project.** It uses the global settings and the global Consolidation route, and gets no MCP servers, steering or secrets of a project. Without a global Consolidation row (or default route) it waits. When only one project uses a brain, give the brain to that project (Settings → Connections → Repositories → Scope) to keep the project's MCP servers, steering, secrets, time limit and route. The Default project cannot own a brain this way: set MCP servers in the agent profile and the time limit in the global settings.
