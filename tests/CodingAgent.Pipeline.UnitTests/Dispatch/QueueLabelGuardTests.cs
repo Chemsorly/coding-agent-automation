@@ -569,7 +569,11 @@ public sealed class QueueLabelGuardTests
             _trackers[tracker] = asked => asked == identifier
                 ? Task.FromResult(new IssueDetail
                 {
-                    Identifier = identifier, Title = "t", Description = "", Labels = labels, IsAuthorVerified = true,
+                    Identifier = identifier,
+                    Title = "t",
+                    Description = "",
+                    Labels = labels,
+                    IsAuthorVerified = true,
                 })
                 : issues?.Invoke(asked) ?? throw new InvalidOperationException($"no issue {asked}");
         }
@@ -729,8 +733,15 @@ public sealed class QueueLabelGuardTests
                     return Task.FromResult(_pullRequests.TryGetValue(number, out var labels)
                         ? new PullRequestSummary
                         {
-                            Number = number, Identifier = number.ToString(), Title = "t", Description = "", Labels = labels,
-                            BranchName = "b", TargetBranch = "main", Url = "u", IsDraft = false,
+                            Number = number,
+                            Identifier = number.ToString(),
+                            Title = "t",
+                            Description = "",
+                            Labels = labels,
+                            BranchName = "b",
+                            TargetBranch = "main",
+                            Url = "u",
+                            IsDraft = false,
                         }
                         : null);
                 });
