@@ -132,6 +132,17 @@ public class PipelineSectionComponentTests : BunitContext
         Assert.Contains("Advanced settings", cut.Markup);
     }
 
+    /// <summary>The review slot of the dispatch order also takes the rework runs.</summary>
+    [Fact]
+    public void LoopSection_ReviewSlot_SaysItReviewsOrChangesPullRequests()
+    {
+        var cut = Render<PipelineLoopSection>(p => p.Add(s => s.ConfigClient, _mockStore.Object));
+
+        var names = cut.FindAll(".dispatch-order-name").Select(n => n.TextContent).ToList();
+        var hints = cut.FindAll(".dispatch-order-hint").Select(n => n.TextContent).ToList();
+        Assert.Equal("Pull requests to review or change", hints[names.IndexOf("Review")]);
+    }
+
     [Fact]
     public void LoopSection_LoadsConfigValues()
     {

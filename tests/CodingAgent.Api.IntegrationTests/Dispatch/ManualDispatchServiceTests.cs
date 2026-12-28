@@ -380,6 +380,114 @@ public class ManualDispatchServiceTests
         (await act.Should().ThrowAsync<DispatchRefusedException>()).WithMessage("PR #7 is already being processed or queued.");
     }
 
+    // ── Pull requests: rework ──
+
+    private void HasPullRequest(int number, bool fromFork = false) =>
+        _repository.Setup(r => r.GetOpenPullRequestAsync(number, It.IsAny<CancellationToken>())).ReturnsAsync(new PullRequestSummary
+        {
+            Number = number,
+            Identifier = $"{number}",
+            Title = "Fix it",
+            Description = "Closes #42",
+            Labels = [],
+            BranchName = "feature/x",
+            TargetBranch = "main",
+            Url = $"https://example.test/pull/{number}",
+            IsDraft = false,
+            Author = "colleague",
+            IsAuthorVerified = true,
+            IsFromFork = fromFork
+        });
+
+    private static BrowseTemplate TargetWithCi() => new(Template with { PipelineProviderId = "ci-1" }, Project);
+
+    private void HasLiveWork() =>
+        _orchestration.Setup(o => o.DistributeAndFinalizeAsync(_prepared, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DispatchOutcome(true, true, null) { AlreadyExists = true });
+
+    [Fact]
+    public async Task DispatchPullRequestReworkAsync_QueuesARework_WithTheTemplatesPipelineProvider()
+    {
+        HasPullRequest(3363);
+
+        var message = await Service().DispatchPullRequestReworkAsync(TargetWithCi(), 3363, CancellationToken.None);
+
+        message.Should().Be("⏳ Queued PR #3363 for rework — the job controller will start an agent pod for it");
+        _orchestration.Verify(o => o.PrepareReviewDistributionRequestAsync(It.Is<ReviewDispatchRequest>(r =>
+            r.RunType == PipelineRunType.Rework && r.PipelineProviderId == "ci-1"
+            && r.PrNumber == 3363 && r.PrIdentifier == "3363" && r.PrBranchName == "feature/x" && r.PrTitle == "Fix it"
+            && r.PrUrl == "https://example.test/pull/3363" && r.PrTargetBranch == "main" && r.PrDescription == "Closes #42"
+            && r.PrAuthor == "colleague" && r.PrAuthorVerified
+            && r.IssueProviderId.Value == "ip-1" && r.RepoProviderId.Value == "rp-1" && r.BrainProviderId == "brain-1"
+            && r.InitiatedBy == InitiatedByConstants.Manual), Project, It.IsAny<CancellationToken>()), Times.Once);
+        _orchestration.Verify(o => o.DistributeAndFinalizeAsync(_prepared, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DispatchPullRequestReworkAsync_WithoutATarget_Throws()
+    {
+        var act = () => Service().DispatchPullRequestReworkAsync(null!, 7, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("target");
+    }
+
+    [Fact]
+    public async Task DispatchPullRequestReworkAsync_OfAPullRequestFromAFork_IsRefused_WithoutDispatching()
+    {
+        HasPullRequest(7, fromFork: true);
+
+        var act = () => Service().DispatchPullRequestReworkAsync(Target(), 7, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<DispatchRefusedException>())
+            .WithMessage("PR #7 comes from a fork; the pipeline cannot push to it.");
+        _orchestration.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task DispatchPullRequestReworkAsync_OfAPullRequestWithLiveWork_IsRefused()
+    {
+        HasPullRequest(7);
+        HasLiveWork();
+
+        var act = () => Service().DispatchPullRequestReworkAsync(Target(), 7, CancellationToken.None);
+
+        (await act.Should().ThrowAsync<DispatchRefusedException>()).WithMessage("PR #7 already has queued or running work.");
+    }
+
+    /// <summary>The review and the rework share one method: nothing of the rework may reach a review.</summary>
+    [Fact]
+    public async Task DispatchPullRequestAsync_OfATemplateWithAPipelineProvider_QueuesAReviewWithoutIt()
+    {
+        HasPullRequest(7);
+
+        await Service().DispatchPullRequestAsync(TargetWithCi(), 7, CancellationToken.None);
+
+        _orchestration.Verify(o => o.PrepareReviewDistributionRequestAsync(It.Is<ReviewDispatchRequest>(r =>
+            r.RunType == PipelineRunType.Review && r.PipelineProviderId == null), Project, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DispatchPullRequestAsync_OfAPullRequestFromAFork_IsStillQueuedForReview()
+    {
+        HasPullRequest(7, fromFork: true);
+
+        var message = await Service().DispatchPullRequestAsync(Target(), 7, CancellationToken.None);
+
+        message.Should().Be("⏳ Queued PR #7 for review — the job controller will start an agent pod for it");
+        _orchestration.Verify(o => o.DistributeAndFinalizeAsync(_prepared, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DispatchPullRequestAsync_OfAPullRequestWithLiveWork_StillAnswersQueued()
+    {
+        HasPullRequest(7);
+        HasLiveWork();
+
+        var message = await Service().DispatchPullRequestAsync(Target(), 7, CancellationToken.None);
+
+        message.Should().Be("⏳ Queued PR #7 for review — the job controller will start an agent pod for it");
+    }
+
     // ── Epics ──
 
     [Theory]

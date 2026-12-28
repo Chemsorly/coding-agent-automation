@@ -669,7 +669,7 @@ The dispatch drawers browse a template's providers through `/api/ui/templates/{t
 
 ### Manual dispatch (operator)
 
-The dispatch drawers enqueue work with `POST /api/ui/templates/{templateId}/…/dispatch`. The request names only the template and the issue or pull request. The API reads the item from the template's providers, with the stored credentials. The caller needs operator on the template's project, and a template of no project needs global operator. A template the user cannot read is `404`; one they can read but not operate is `403`.
+The dispatch drawers enqueue work with `POST /api/ui/templates/{templateId}/…/dispatch`, and a pull request rework with `…/rework`. The request names only the template and the issue or pull request. The API reads the item from the template's providers, with the stored credentials. The caller needs operator on the template's project, and a template of no project needs global operator. A template the user cannot read is `404`; one they can read but not operate is `403`.
 
 The answer is `200` with the message to show, as a JSON string. The work item is queued as `Pending`, and the Scheduler's dispatch loop starts it. When its route cannot run now (no route, a missing profile or job template, a paused credential), the message says why, for example `⏳ Queued #42. It waits: Kiro paused — quota used up, since …` (spec 056). A wait for an agent limit or a Kiro credential PVC shows only on the Work page. The item keeps waiting until it can start or is removed on the Work page; the loop's queue sweep does not cancel manually queued work. A refusal is `409`, and a provider that is gone or fails is `502`; both carry the reason as a JSON string.
 
@@ -677,6 +677,7 @@ The answer is `200` with the message to show, as a JSON string. The work item is
 |---|---|
 | `POST …/issues/{issueIdentifier}/dispatch` | An issue of the template's tracker, for implementation. An issue with open dependencies, or one awaiting epic review, is refused. A dispatch-ineligible label such as `agent:error` or `agent:done` is replaced with `agent:next` first. |
 | `POST …/pull-requests/{number}/dispatch` | An open pull request of the template's repository, for review. |
+| `POST …/pull-requests/{number}/rework` | An open pull request of the template's repository, for an agent to make the changes its comments ask for and push them. A pull request from a fork, or one with queued or running work, is refused. |
 | `POST …/epics/{issueIdentifier}/dispatch` | An epic of the epic tracker (the project's, otherwise the template's own): for analysis, or for decomposition once it carries `agent:epic-approved`. |
 
 ### Agents

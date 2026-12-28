@@ -40,6 +40,10 @@ public interface IPrReviewDrawerService
     Task<(bool Success, string? Error, string? SuccessMessage)> DispatchFromPrDrawerAsync(
         PullRequestSummary pr);
 
+    /// <summary>Like <see cref="DispatchFromPrDrawerAsync"/>, but an agent changes the pull request as its comments ask.</summary>
+    Task<(bool Success, string? Error, string? SuccessMessage)> DispatchReworkFromPrDrawerAsync(
+        PullRequestSummary pr);
+
     // ── Cross-drawer coordination ──
 
     void Hide();

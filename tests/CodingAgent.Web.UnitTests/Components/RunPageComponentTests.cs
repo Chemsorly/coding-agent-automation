@@ -110,6 +110,40 @@ public class RunPageComponentTests : BunitContext
 
     // ── Tests ─────────────────────────────────────────────────────────────
 
+    /// <summary>A review and a rework run are about a pull request: its number, and a link to it.</summary>
+    [Theory]
+    [InlineData(PipelineRunType.Review, "run-type-review", "search", "Review", "PR under review ↗", "search")]
+    [InlineData(PipelineRunType.Rework, "run-type-impl", "hammer", "Rework", "Pull request ↗", "link")]
+    public void PullRequestRun_ShowsItsBadgeThePrHeadingAndTheLinkToThePullRequest(
+        PipelineRunType runType, string badgeClass, string badgeIcon, string badgeText, string chipText, string chipIcon)
+    {
+        var summary = new PipelineRunSummary
+        {
+            RunId = Guid.NewGuid().ToString(),
+            IssueIdentifier = "7",
+            IssueTitle = "Bump deps",
+            FinalStep = PipelineStep.Completed,
+            RunType = runType,
+            ReviewPrUrl = "https://github.com/org/repo/pull/7",
+            StartedAtOffset = DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedAtOffset = DateTimeOffset.UtcNow,
+        };
+        RegisterServices(summary);
+
+        var cut = Render<RunPage>(ps => ps.Add(p => p.RunId, summary.RunId));
+
+        var badge = cut.Find(".cockpit-page-titles .run-type-badge");
+        badge.ClassList.Should().Contain(badgeClass);
+        badge.QuerySelector("svg")!.GetAttribute("data-icon").Should().Be(badgeIcon);
+        badge.TextContent.Trim().Should().Be(badgeText);
+        cut.Find(".cockpit-page-titles h1").TextContent.Should().Be("PR #7 Bump deps");
+
+        var chip = cut.FindAll(".cockpit-links-rail .cockpit-link-chip").Should().ContainSingle().Subject;
+        chip.GetAttribute("href").Should().Be("https://github.com/org/repo/pull/7");
+        chip.QuerySelector("svg")!.GetAttribute("data-icon").Should().Be(chipIcon);
+        chip.TextContent.Trim().Should().Be(chipText);
+    }
+
     /// <summary>Spec 053 req 8.2: the Agent row names the profile, model and effort the run recorded.</summary>
     [Fact]
     public void TheAgentRow_NamesProfileModelAndEffort()

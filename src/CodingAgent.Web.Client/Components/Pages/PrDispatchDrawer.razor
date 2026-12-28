@@ -103,6 +103,18 @@
                             data-testid="dispatch-pr-btn">
                         @(IsDispatching ? "Dispatching..." : $"Start Review on PR #{SelectedItem.Identifier}")
                     </button>
+                    @if (Template.ImplementationEnabled)
+                    {
+                        <button class="btn-edit" @onclick="DispatchSelectedRework" disabled="@(IsDispatching || SelectedItem.IsFromFork)"
+                                data-testid="dispatch-pr-rework-btn">
+                            Start Rework on PR #@SelectedItem.Identifier
+                        </button>
+                        <p style="font-size: 0.78rem; color: var(--text-muted); margin: 8px 0 0;">
+                            @(SelectedItem.IsFromFork
+                                ? "This PR comes from a fork, so an agent cannot push changes to it."
+                                : "Review: agents comment on the changes. Rework: an agent makes the changes that the comments ask for and pushes them.")
+                        </p>
+                    }
                     }
                 </div>
             }
@@ -113,6 +125,9 @@
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<PullRequestSummary> PullRequests { get; set; } = [];
 
+    /// <summary>Starts a rework of the selected pull request; <c>OnDispatch</c> starts a review.</summary>
+    [Parameter] public EventCallback<PullRequestSummary> OnDispatchRework { get; set; }
+
     protected override void OnParametersSet()
     {
         Items = PullRequests;
@@ -121,10 +136,15 @@
 
     protected override void SelectItem(PullRequestSummary item) => SelectedItem = item;
 
-    protected override async Task DispatchSelected()
+    // Enter in the list comes here too: it starts a review.
+    protected override Task DispatchSelected() => DispatchSelectedWith(OnDispatch);
+
+    private Task DispatchSelectedRework() => DispatchSelectedWith(OnDispatchRework);
+
+    private async Task DispatchSelectedWith(EventCallback<PullRequestSummary> dispatch)
     {
         if (SelectedItem == null || !CanDispatch) return;
-        await OnDispatch.InvokeAsync(SelectedItem);
+        await dispatch.InvokeAsync(SelectedItem);
         SelectedItem = null;
     }
 

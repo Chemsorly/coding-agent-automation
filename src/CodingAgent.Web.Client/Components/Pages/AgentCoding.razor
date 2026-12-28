@@ -161,7 +161,7 @@
     IsDispatching="_prDrawerDispatching" GetProcessingStatus="@(id => _prDrawerTemplate?.RepoProviderId is { } pid ? IsIssueActive(id, pid) : null)"
     AvailableLabels="_prDrawerLabels" SelectedLabels="_prDrawerSelectedLabels"
     OnToggleLabel="PrDrawerToggleLabel" OnClearLabels="PrDrawerClearLabels"
-    OnClose="ClosePrDrawer" OnNextPage="PrDrawerNextPage" OnPrevPage="PrDrawerPrevPage" OnDispatch="DispatchPrReviewFromDrawer">
+    OnClose="ClosePrDrawer" OnNextPage="PrDrawerNextPage" OnPrevPage="PrDrawerPrevPage" OnDispatch="DispatchPrReviewFromDrawer" OnDispatchRework="DispatchPrReworkFromDrawer">
     <HeaderPrefix>
         <nav class="dispatch-drawer-tabs" role="tablist" aria-label="Panel type">
             <button class="dispatch-drawer-tab" role="tab" aria-selected="false" @onclick="SwitchToIssueDrawer">Issues</button>

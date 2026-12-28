@@ -9,6 +9,11 @@
                 <span class="run-type-badge run-type-review" style="font-size: 0.75rem;"><Icon Name="search" /> Review</span>
                 <text> PR #@Run.IssueIdentifier</text>
             }
+            else if (Run.RunType == PipelineRunType.Rework)
+            {
+                <span class="run-type-badge run-type-impl" style="font-size: 0.75rem;"><Icon Name="hammer" /> Rework</span>
+                <text> PR #@Run.IssueIdentifier</text>
+            }
             else if (TriageConstants.TryParseTriageId(Run.IssueIdentifier.Value) is not null)
             {
                 @* An operator triage has no issue *@
@@ -229,6 +234,26 @@
         })
     };
 
+    private static readonly PhaseDefinition[] _reworkPhases =
+    {
+        new("Preparation", "preparation", new[] {
+            PipelineStep.Created,
+            PipelineStep.CloningRepository,
+            PipelineStep.RunningEnvironmentSetup,
+            PipelineStep.SyncingBrainRepoPreRun,
+            PipelineStep.CreatingBranch,
+            PipelineStep.VerifyingBaseline,
+            PipelineStep.AwaitingBaseline
+        }),
+        new("Code Generation", "code-generation", new[] {
+            PipelineStep.GeneratingCode,
+            PipelineStep.RunningQualityGates
+        }),
+        new("Finalization", "finalization", new[] {
+            PipelineStep.FinalizingPullRequest
+        })
+    };
+
     private static readonly PhaseDefinition[] _refactoringScanPhases =
     {
         new("Preparation", "preparation", new[] {
@@ -268,14 +293,17 @@
     };
 
     /// <summary>The phases of this run's type; consolidation runs have one set per kind.</summary>
-    private PhaseDefinition[] PhasesForRun => Run.RunType != PipelineRunType.Consolidation
-        ? _phases
-        : Run.ConsolidationType switch
+    private PhaseDefinition[] PhasesForRun => Run.RunType switch
+    {
+        PipelineRunType.Rework => _reworkPhases,
+        PipelineRunType.Consolidation => Run.ConsolidationType switch
         {
             ConsolidationRunType.BrainConsolidation => _brainConsolidationPhases,
             ConsolidationRunType.RefactoringDetection => _refactoringScanPhases,
             _ => []
-        };
+        },
+        _ => _phases
+    };
 
     private enum StepState { Completed, Active, Pending, Failed, Cancelled, Revisited, Restarted }
     private enum PhaseState { Completed, Active, Pending, Failed, Cancelled, Retry, Restarted }
@@ -329,6 +357,9 @@
         if (step is PipelineStep.SyncingBrainRepoPreRun or PipelineStep.SyncingBrainRepoPostRun
             && Run.BrainProviderConfigId == null)
             return true;
+
+        // Rework phases list only the steps the run has; the rules of the other run types don't apply.
+        if (Run.RunType == PipelineRunType.Rework) return false;
 
         // A decomposition (phase 2) run downloads the open issues too: shown in Preparation, as for triage
         if (step == PipelineStep.DownloadingOpenIssues && Run.RunType == PipelineRunType.Decomposition)

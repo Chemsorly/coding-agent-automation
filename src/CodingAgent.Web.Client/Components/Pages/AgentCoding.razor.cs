@@ -542,16 +542,23 @@ public partial class AgentCoding : IDisposable
         if (error != null) _errorMessage = error;
     }
 
-    private async Task DispatchPrReviewFromDrawer(PullRequestSummary pr)
+    private Task DispatchPrReviewFromDrawer(PullRequestSummary pr) =>
+        DispatchPrFromDrawer(() => PageService.DispatchFromPrDrawerAsync(pr), "review");
+
+    private Task DispatchPrReworkFromDrawer(PullRequestSummary pr) =>
+        DispatchPrFromDrawer(() => PageService.DispatchReworkFromPrDrawerAsync(pr), "rework");
+
+    private async Task DispatchPrFromDrawer(
+        Func<Task<(bool Success, string? Error, string? SuccessMessage)>> dispatch, string kind)
     {
         PageService.PrDrawerDispatching = true;
         try
         {
-            var (success, error, successMessage) = await PageService.DispatchFromPrDrawerAsync(pr);
+            var (success, error, successMessage) = await dispatch();
             if (success) { _successMessage = successMessage; _ = ClearSuccessAfterDelay(); }
             else _errorMessage = error;
         }
-        catch (Exception ex) { _errorMessage = $"Failed to dispatch PR review: {ex.Message}"; }
+        catch (Exception ex) { _errorMessage = $"Failed to dispatch PR {kind}: {ex.Message}"; }
     }
 
     // ── Epic Drawer ──

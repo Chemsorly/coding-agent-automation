@@ -36,6 +36,7 @@ public partial class RepositoryPageTests
     private static readonly PipelineJobTemplate DrawerTemplate = DefaultTemplate with { DecompositionEnabled = true };
 
     private readonly Mock<IUiBrowseClient> _browse = ProviderBackedBrowseClient.Empty();
+    private readonly Mock<IUiDispatchClient> _dispatch = new();
 
     public static TheoryData<DrawerKind, DrawerAction> EveryDrawerAction()
     {
@@ -305,6 +306,24 @@ public partial class RepositoryPageTests
         _browse.Verify(b => b.GetActiveIssuesAsync(TestTemplateId, It.IsAny<CancellationToken>()), Times.Once);
     }
 
+    // ── Start Rework (pull request drawer) ──
+
+    [Fact]
+    public void ReworkButtonOfThePrDrawer_DispatchesARework_AndShowsTheApisRefusal()
+    {
+        _dispatch.Setup(d => d.DispatchPullRequestReworkAsync(TestTemplateId, 8, CancellationToken.None))
+            .ThrowsAsync(new InvalidOperationException("PR #8 already has queued or running work."));
+        var cut = RenderWithDrawers();
+        Open(cut, DrawerKind.PullRequests);
+
+        cut.Find("[data-testid='pr-row-8']").Click();
+        cut.Find("[data-testid='dispatch-pr-rework-btn']").Click();
+
+        cut.WaitForElement(ErrorToastSelector).TextContent.Should().Be("PR #8 already has queued or running work.");
+        _dispatch.Verify(d => d.DispatchPullRequestReworkAsync(TestTemplateId, 8, CancellationToken.None), Times.Once);
+        _dispatch.VerifyNoOtherCalls();
+    }
+
     // ── Helpers ──
 
     /// <summary>
@@ -317,7 +336,7 @@ public partial class RepositoryPageTests
         Services.AddTestAccess(TestAccess.Global(AccessRole.Admin));
         RegisterServices(SetupConfigClient(MakePage(DrawerTemplate, project)), SetupSettingsClient());
         Services.AddSingleton(_browse.Object);
-        Services.AddSingleton(new Mock<IUiDispatchClient>().Object);
+        Services.AddSingleton(_dispatch.Object);
         Services.AddSingleton<IIssueDrawerService, IssueDrawerService>();
         Services.AddSingleton<IPrReviewDrawerService, PrReviewDrawerService>();
         Services.AddSingleton<IEpicDrawerService, EpicDrawerService>();

@@ -115,6 +115,7 @@ POST /api/ui/templates/{templateId}/issues/{issueIdentifier}/dispatch -> Ui: Ui.
 GET /api/ui/templates/{templateId}/labels -> Ui: Ui.AnyAccess
 GET /api/ui/templates/{templateId}/pull-requests -> Ui: Ui.AnyAccess
 POST /api/ui/templates/{templateId}/pull-requests/{number:int}/dispatch -> Ui: Ui.AnyAccess, Ui.AnyOperator
+POST /api/ui/templates/{templateId}/pull-requests/{number:int}/rework -> Ui: Ui.AnyAccess, Ui.AnyOperator
 GET /api/ui/triages -> Ui: Ui.AnyAccess
 POST /api/ui/triages -> Ui: Ui.AnyAccess, Ui.AnyOperator
 GET /api/ui/triages/by-run/{runId:guid} -> Ui: Ui.AnyAccess
