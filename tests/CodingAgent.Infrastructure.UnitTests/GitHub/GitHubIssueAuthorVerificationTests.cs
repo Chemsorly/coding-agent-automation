@@ -207,6 +207,37 @@ public class GitHubIssueAuthorVerificationTests : WireMockTestBase
         ]);
     }
 
+    // ─── GetParentIssueAsync ──────────────────────────────────────────────────
+
+    [Fact]
+    public async Task GetParentIssueAsync_PrivateMemberWithWrite_SetsTheFlagAndTheUrl()
+    {
+        // Unlike a listing, a single read asks for the permission: a private member is reported as NONE
+        StubGet(ApiPath($"/repos/{Owner}/{Repo}/issues/42/parent"), new
+        {
+            id = 700,
+            number = 7,
+            title = "Epic",
+            body = "body",
+            html_url = $"https://github.com/{Owner}/{Repo}/issues/7",
+            state = "open",
+            user = new { login = "alice", id = 1, type = "User" },
+            author_association = "NONE",
+            labels = Array.Empty<object>(),
+            created_at = "2026-01-01T00:00:00Z",
+            updated_at = "2026-01-01T00:00:00Z"
+        });
+        StubPermission("alice", "write");
+
+        await using var provider = CreateProvider();
+        var parent = await provider.GetParentIssueAsync("42", CancellationToken.None);
+
+        parent.Should().NotBeNull();
+        parent!.IsAuthorVerified.Should().BeTrue();
+        parent.Url.Should().Be($"https://github.com/{Owner}/{Repo}/issues/7");
+        PermissionLookups().Should().ContainSingle();
+    }
+
     // ─── ListClosedIssuesAsync ────────────────────────────────────────────────
 
     [Fact]
