@@ -173,6 +173,27 @@ public sealed class QueueLabelGuardTests
     }
 
     [Fact]
+    public async Task WhenAReworksPullRequestCarriesTheLabel_ShouldStartIt_WithoutReadingTheTracker()
+    {
+        _queue.PullRequest(7, "agent:rework");
+        var id = await _queue.AddReworkAsync(7);
+
+        (await _queue.DispatchAsync(id)).Dispatched.Should().BeTrue();
+        _queue.PullRequestReads.Should().ContainSingle();
+        _queue.IssueReads.Should().BeEmpty("a rework's labels live on its pull request");
+    }
+
+    [Fact]
+    public async Task WhenAReworksPullRequestLostTheLabel_ShouldRemoveIt()
+    {
+        _queue.PullRequest(7, "enhancement");
+        var id = await _queue.AddReworkAsync(7);
+
+        (await _queue.DispatchAsync(id)).Reason.Should().Be("queue_label_removed");
+        (await _queue.ReadAsync(id)).ErrorMessage.Should().Be("agent:rework was removed before the run started");
+    }
+
+    [Fact]
     public async Task WhenAReviewsPullRequestIsNoLongerOpen_ShouldRemoveIt_AndSayWhy()
     {
         var id = await _queue.AddReviewAsync(7); // no open pull request 7
@@ -552,6 +573,9 @@ public sealed class QueueLabelGuardTests
 
         public Task<Guid> AddReviewAsync(int number) =>
             AddAsync(number.ToString(), Repository, InitiatedByConstants.LoopReview, PipelineRunType.Review, WorkItemTaskType.Review);
+
+        public Task<Guid> AddReworkAsync(int number) =>
+            AddAsync(number.ToString(), Repository, InitiatedByConstants.LoopRework, PipelineRunType.Rework, WorkItemTaskType.Rework);
 
         public async Task<Guid> AddAsync(
             string issue,

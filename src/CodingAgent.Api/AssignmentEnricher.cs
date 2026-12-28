@@ -299,7 +299,7 @@ public class AssignmentEnricher
 
         // ── Step 2a: A triage reads every enabled repository of its project, wherever it was reported ──
         // An operator triage's report comes from its triage, not from a tracker.
-        IssueDetail? prebuiltSubject = identity.TaskType == WorkItemTaskType.Review ? ReviewedPullRequest(identity) : null;
+        IssueDetail? prebuiltSubject = identity.TaskType.IsPullRequestWork() ? ReviewedPullRequest(identity) : null;
         string? triageContextMarkdown = null;
         if (identity.TaskType == WorkItemTaskType.Triage)
         {
@@ -323,7 +323,7 @@ public class AssignmentEnricher
         // The repository template's stack labels pick the quality gates and reviewers (spec 053 DD7); the agent config
         // is built from the routed profile and route (DD5). A project epic's other repositories, or the project
         // review's, get clone-only provider configs so the agent can read them. The repository token's scope comes
-        // from the stored work item's task type: only an implementation run may push.
+        // from the stored work item's task type: only an implementation or a rework run may push.
         var coreRequest = new DispatchCoreRequest(
             StackLabels: claim.Template?.RequiredLabels ?? [],
             IssueIdentifier: identity.IssueIdentifier,

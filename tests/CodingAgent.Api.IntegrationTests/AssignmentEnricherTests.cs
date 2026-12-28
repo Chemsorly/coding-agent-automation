@@ -574,6 +574,37 @@ public sealed class AssignmentEnricherTests
         pullRequest.Url.Should().Be("https://gitlab.example.com/group/repo/-/merge_requests/5");
     }
 
+    [Fact]
+    public async Task EnrichAsync_Rework_TakesItsContextFromThePullRequest_AndMayPush()
+    {
+        // A rework is about a pull request, like a review, and unlike a review it commits to the branch.
+        var identity = MakeIdentity() with
+        {
+            IssueIdentifier = new IssueIdentifier("5"),
+            IssueProviderConfigId = "repo-prov-1",
+            TaskType = WorkItemTaskType.Rework,
+            RunType = PipelineRunType.Rework,
+            IssueDetail = new IssueDetail { IsAuthorVerified = true, Identifier = "5", Title = "Add pagination", Description = "", Labels = [] },
+            ReviewPrDescription = "Pages the API",
+            LinkedPullRequest = new LinkedPullRequest
+            {
+                Url = "https://gitlab.example.com/group/repo/-/merge_requests/5",
+                BranchName = "feature/pages",
+                IsDraft = false,
+                Number = 5
+            }
+        };
+        var setup = new Setup();
+
+        await setup.Build().EnrichAsync(identity, MakeProject(), CancellationToken.None);
+
+        var captured = setup.Infra.CapturedRequest!;
+        captured.PullRequest.Should().NotBeNull("the tracker's #5 is an unrelated issue");
+        captured.PullRequest!.Identifier.Should().Be("5");
+        captured.PullRequest.Description.Should().Be("Pages the API");
+        captured.RepoTokenScope.Should().Be(RepositoryTokenScope.Push);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

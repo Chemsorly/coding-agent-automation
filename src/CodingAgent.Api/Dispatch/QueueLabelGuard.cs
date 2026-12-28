@@ -135,8 +135,8 @@ internal sealed class QueueLabelGuard(
     private static string? ExpectedLabel(JobDistributionRequest request) =>
         InitiatedByConstants.IsLoop(request.InitiatedBy) ? QueueLabels.For(request.RunType) : null;
 
-    /// <summary>A review's labels live on its pull request in the repository, all others on the issue in the tracker.</summary>
-    private static bool IsOnPullRequest(JobDistributionRequest request) => request.RunType == PipelineRunType.Review;
+    /// <summary>A review's or rework's labels live on its pull request in the repository, all others on the issue in the tracker.</summary>
+    private static bool IsOnPullRequest(JobDistributionRequest request) => request.RunType.IsPullRequestRun();
 
     private static string TrackerOf(JobDistributionRequest request) =>
         IsOnPullRequest(request) ? request.RepoProviderConfigId : request.IssueProviderConfigId;

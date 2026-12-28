@@ -61,6 +61,7 @@ Each token holds only what its run does with the repository. The API picks the s
 |---|---|---|
 | Implementation (rework included): pushes its branch, opens and updates its pull request | `contents: write`, `pull_requests: write`, `actions: read` | `contents: read`, `actions: read` |
 | PR review: posts its review | `contents: read`, `pull_requests: write` | `contents: read` |
+| PR rework: pushes commits to the pull request's branch | `contents: write`, `pull_requests: write`, `actions: read` | `contents: read`, `actions: read` |
 | Decomposition, triage: clone only | `contents: read` | `contents: read` |
 | Brain consolidation: works on the brain only | — | — |
 | Refactoring scan: clones and creates its issues | `contents: read`, `issues: write` | — |
@@ -85,6 +86,8 @@ For Kubernetes deployments, a Helm chart is provided at `helm/coding-agent-autom
 - Redis, unless the Pipeline API runs with one replica (the web UI never needs Redis)
 
 ### Install
+
+> **Upgrading to the release with epic checks:** a stored epic check has a verdict that earlier releases cannot read. After a rollback, the Triage page and the triage runs of that project fail until the epic check is deleted or expires (`TriageRetentionDays`).
 
 > **Upgrading to the release with project connections (Spec 062):** every connection stays global, and the pipeline works as before. Check four things:
 >

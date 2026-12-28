@@ -192,11 +192,11 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
             await _labelService.TrySwapLabelAsync(run, queueLabel, _logger, caller, ct);
             return;
         }
-        var review = target.RunType == PipelineRunType.Review;
+        var onPullRequest = target.RunType.IsPullRequestRun();
         await _labelService.TrySwapLabelAsync(
-            new ProviderConfigId(review ? target.RepoProviderConfigId ?? "" : target.IssueProviderConfigId),
+            new ProviderConfigId(onPullRequest ? target.RepoProviderConfigId ?? "" : target.IssueProviderConfigId),
             new IssueIdentifier(target.IssueIdentifier), queueLabel,
-            review ? LabelTargetKind.PullRequest : LabelTargetKind.Issue,
+            onPullRequest ? LabelTargetKind.PullRequest : LabelTargetKind.Issue,
             _logger, caller, ct);
     }
 
@@ -415,12 +415,12 @@ public sealed class RunLifecycleManager : IRunLifecycleManager
         }
 
         // 3. Swap label to agent:in-progress (best-effort)
-        // For Review runs, use repoProviderConfigId (PR labels live on repo provider).
+        // For Review and Rework runs, use repoProviderConfigId (PR labels live on repo provider).
         // For all others, use issueProviderConfigId.
-        var providerForLabel = runType == PipelineRunType.Review
+        var providerForLabel = runType.IsPullRequestRun()
             ? repoProviderConfigId
             : issueProviderConfigId;
-        var targetKind = runType == PipelineRunType.Review
+        var targetKind = runType.IsPullRequestRun()
             ? LabelTargetKind.PullRequest
             : LabelTargetKind.Issue;
         // NOTE: [WARNING] TrySwapLabelAsync now returns Task<bool> (true = applied, false = non-fatal

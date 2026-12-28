@@ -78,6 +78,7 @@ public static partial class TriageSecretMasking
             Investigated = result.Investigated.Select(c => c with { Check = M(c.Check), Where = M(c.Where), For = N(c.For), Result = M(c.Result) }).ToList(),
             NotChecked = result.NotChecked.Select(g => g with { What = M(g.What), Why = M(g.Why) }).ToList(),
             Questions = result.Questions.Select(q => q with { Question = M(q.Question), Why = N(q.Why) }).ToList(),
+            Goals = result.Goals.Select(g => g with { Text = M(g.Text), Explanation = N(g.Explanation) }).ToList(),
             Drafts = result.Drafts.Select(d => d with { Title = M(d.Title), Body = M(d.Body), Size = N(d.Size), Warning = N(d.Warning) }).ToList(),
         };
     }

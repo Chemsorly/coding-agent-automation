@@ -104,6 +104,21 @@ public class WorkItemDispatchOrderExtensionsTests
             "Review (tier 1) must come before a manual Implementation (tier 3) — tier beats PriorityWeight");
     }
 
+    /// <summary>A rework shares Review's tier: between the two, the older item goes first.</summary>
+    [Fact]
+    public void ApplyDispatchOrder_ReworkAndReviewOfOnePriority_AreOrderedByAge()
+    {
+        var olderRework = Item(WorkItemTaskType.Rework, createdAt: BaseTime.AddMinutes(-10));
+        var review = Item(WorkItemTaskType.Review, createdAt: BaseTime);
+        var newerRework = Item(WorkItemTaskType.Rework, createdAt: BaseTime.AddMinutes(10));
+        // Older than all of them, but of a later tier.
+        var implementation = Item(WorkItemTaskType.Implementation, createdAt: BaseTime.AddMinutes(-100));
+
+        var ids = Order(implementation, newerRework, review, olderRework);
+
+        ids.Should().Equal(olderRework.Id, review.Id, newerRework.Id, implementation.Id);
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────
 
     private static List<Guid> Order(params WorkItemEntity[] items) =>

@@ -78,6 +78,17 @@ public class CockpitCssClassRuleTests
         }
     }
 
+    // Whole lines: a check for "color: #5319e7" alone would also be satisfied by "border-color: #5319e7".
+    [Theory]
+    [InlineData(".label-agent-epic-check { background: rgba(83, 25, 231, 0.18); color: var(--accent-light); border-color: #5319e7; }")]
+    [InlineData("[data-theme=\"light\"] .label-agent-epic-check { color: #5319e7; border-color: #5319e7; }")]
+    public void EpicCheckLabel_HasARuleForEachTheme(string rule)
+    {
+        var lines = File.ReadAllLines(FindCss("app.css"));
+
+        Assert.Single(lines, line => line == rule);
+    }
+
     [Fact]
     public void MonitoringStep_HasANeutralDefault_ThatTheRulesPerStepOverride()
     {

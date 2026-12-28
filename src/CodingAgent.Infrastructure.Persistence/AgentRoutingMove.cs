@@ -352,7 +352,7 @@ public static class AgentRoutingMove
         var template = row.Template;
         var rows = new Dictionary<WorkItemTaskType, AgentRoute>();
         var unrouted = new List<WorkItemTaskType>();
-        foreach (var taskType in Enum.GetValues<WorkItemTaskType>())
+        foreach (var taskType in AgentRouteLabels.TaskTypes)
         {
             if (today[(template.Id, taskType)] is not { } cell)
                 unrouted.Add(taskType);
@@ -361,7 +361,7 @@ public static class AgentRoutingMove
         }
 
         var nowUses = defaultCell is { } d ? Describe(d) : "no route, so its work is refused";
-        if (unrouted.Count == Enum.GetValues<WorkItemTaskType>().Length)
+        if (unrouted.Count == AgentRouteLabels.TaskTypes.Count)
         {
             templatesWithoutProfile.Add(template.Name);
             logger.Warning("Template {TemplateName} had no agent profile; it now uses {Route}", template.Name, nowUses);

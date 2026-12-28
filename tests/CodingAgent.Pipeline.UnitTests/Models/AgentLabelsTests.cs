@@ -60,6 +60,33 @@ public class AgentLabelsTests
         AgentLabels.DualLabelResolutionPrecedence.Should().NotContain(AgentLabels.Generated,
             because: "agent:generated is orthogonal and must not be treated as a status label by the dual-label sweep");
 
+    // ── agent:epic-check (issue #5113) ─────────────────────────────────────
+
+    // An epic can carry it for weeks while its parts are built: housekeeping treats it as active,
+    // and it is neither an end state nor a human approval.
+    [Fact]
+    public void EpicCheck_IsAHousekeepingActiveLabel_AndNotTerminalOrGated()
+    {
+        AgentLabels.Definitions.Should().Contain((AgentLabels.EpicCheck, "5319e7"));
+        AgentLabels.HousekeepingActiveLabels.Should().Contain(AgentLabels.EpicCheck);
+        AgentLabels.TerminalLabels.Should().NotContain(AgentLabels.EpicCheck);
+        AgentLabels.DispatchIneligibleLabels.Should().NotContain(AgentLabels.EpicCheck);
+        AgentLabels.DispatchGatedLabels.Should().NotContain(AgentLabels.EpicCheck);
+        AgentLabels.AllowedOnCreation.Should().NotContain(AgentLabels.EpicCheck);
+    }
+
+    // When a label swap was interrupted, the later state wins, or a finished check would start again.
+    [Fact]
+    public void DualLabelResolutionPrecedence_EpicCheck_ComesAfterInProgressAndEveryTerminalLabel()
+    {
+        var precedence = AgentLabels.DualLabelResolutionPrecedence.ToList();
+        var epicCheck = precedence.IndexOf(AgentLabels.EpicCheck);
+
+        epicCheck.Should().Be(precedence.IndexOf(AgentLabels.Epic) + 1);
+        foreach (var label in AgentLabels.TerminalLabels.Append(AgentLabels.InProgress))
+            precedence.IndexOf(label).Should().BeLessThan(epicCheck, because: $"{label} is the later state");
+    }
+
     // ── FilterForIssueCreation case-insensitivity (issue #3337) ───────────
 
     /// <summary>
@@ -114,4 +141,32 @@ public class AgentLabelsTests
             because: "mixed-case agent:generated is allowed on creation and must be forwarded");
         result.Should().Contain("backend");
     }
+
+    // ── agent:rework ───────────────────────────────────────────────────────
+
+    [Fact]
+    public void Rework_IsDefinedDirectlyAfterNext_WithItsColour()
+    {
+        var definitions = AgentLabels.Definitions.ToList();
+
+        var next = definitions.FindIndex(d => d.Name == AgentLabels.Next);
+
+        definitions[next + 1].Should().Be(("agent:rework", "0e8a16"));
+    }
+
+    [Fact]
+    public void DualLabelResolutionPrecedence_ListsReworkDirectlyBeforeNext()
+    {
+        var precedence = AgentLabels.DualLabelResolutionPrecedence.ToList();
+
+        precedence.IndexOf(AgentLabels.Rework).Should().Be(precedence.IndexOf(AgentLabels.Next) - 1);
+    }
+
+    [Fact]
+    public void DispatchGatedLabels_ContainsRework_AnAgentMustNotQueueItselfAgain() =>
+        AgentLabels.DispatchGatedLabels.Should().Contain(AgentLabels.Rework);
+
+    [Fact]
+    public void FilterForIssueCreation_ReworkLabel_IsDropped() =>
+        AgentLabels.FilterForIssueCreation(["Agent:Rework", "backend"]).Should().Equal("backend");
 }

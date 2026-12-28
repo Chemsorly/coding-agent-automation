@@ -134,6 +134,24 @@ public class LabelStateMachineTests
             .Should().BeTrue();
     }
 
+    [Fact]
+    public void EpicCheck_MovesToInProgress_AndBack()
+    {
+        LabelStateMachine.IsValidTransition(AgentLabels.EpicCheck, AgentLabels.InProgress)
+            .Should().BeTrue();
+        LabelStateMachine.IsValidTransition(AgentLabels.InProgress, AgentLabels.EpicCheck)
+            .Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(AgentLabels.Error)]
+    [InlineData(AgentLabels.TriageReview)]
+    public void EpicCheck_CanBeSetAgain_AfterAFailedOrReviewedCheck(string currentLabel)
+    {
+        LabelStateMachine.IsValidTransition(currentLabel, AgentLabels.EpicCheck)
+            .Should().BeTrue();
+    }
+
     // ── Invalid Transitions ────────────────────────────────────────────────
 
     [Fact]
@@ -174,6 +192,27 @@ public class LabelStateMachineTests
         // agent:in-progress → agent:next is valid for the conflict-restart path (#2359)
         LabelStateMachine.IsValidTransition(AgentLabels.InProgress, AgentLabels.Next)
             .Should().BeTrue();
+    }
+
+    [Fact]
+    public void IsValidTransition_Rework_To_InProgress_IsValid()
+    {
+        LabelStateMachine.IsValidTransition(AgentLabels.Rework, AgentLabels.InProgress)
+            .Should().BeTrue();
+    }
+
+    [Fact]
+    public void IsValidTransition_InProgress_To_Rework_IsValid_DispatchFailedOrCredentialPaused()
+    {
+        LabelStateMachine.IsValidTransition(AgentLabels.InProgress, AgentLabels.Rework)
+            .Should().BeTrue();
+    }
+
+    [Fact]
+    public void IsValidTransition_Rework_To_Done_IsInvalid()
+    {
+        LabelStateMachine.IsValidTransition(AgentLabels.Rework, AgentLabels.Done)
+            .Should().BeFalse();
     }
 
     [Fact]
