@@ -51,28 +51,30 @@ public abstract class ConsolidationExecutorBase
 
     /// <summary>
     /// Sends an agent request and, when the model provider answers with a rate limit or an overload, sends it again
-    /// after <paramref name="retryDelay"/> (see <see cref="ProviderBusyRetry"/>), as a pipeline run does. A consolidation
+    /// after the job's <c>TransientRetryDelay</c> (see <see cref="ProviderBusyRetry"/>), as a pipeline run does. A consolidation
     /// has no pipeline run, so unlike there nothing monitors the call for silence. Each retry is logged as a warning and
     /// shown as a "Model provider busy" output line. When the retries are used up, the last result is returned.
+    /// Every agent call of a consolidation goes through here, so this is where each one gets the secrets of the project and the
+    /// repository as environment variables, as the agent calls of a pipeline run do.
     /// </summary>
     protected Task<AgentResult> ExecuteWithProviderRetryAsync(
         IAgentProvider agentProvider,
         AgentRequest request,
-        TimeSpan retryDelay,
-        string jobId,
+        ConsolidationJobMessage job,
         Action<string>? onOutputLine,
         CancellationToken ct)
     {
+        var retryDelay = job.PipelineConfiguration.TransientRetryDelay;
         var delaySeconds = (int)retryDelay.TotalSeconds;
         return ProviderBusyRetry.ExecuteAsync(
             (r, _, c) => agentProvider.ExecuteAsync(r, c, onOutputLine),
-            request,
+            request with { EnvironmentVariables = job.AgentSecrets },
             retryDelay,
             (result, consecutive, total) =>
             {
                 Logger.Warning(
                     "{ExecutorName} run {RunId}: model provider busy ({ErrorCategory}), retry {Attempt}/{MaxRetries} in {DelaySeconds} s ({TotalRetries} in this call)",
-                    ExecutorName, jobId, result.ErrorCategory, consecutive, ProviderBusyRetry.MaxConsecutiveRetries, delaySeconds, total);
+                    ExecutorName, job.JobId, result.ErrorCategory, consecutive, ProviderBusyRetry.MaxConsecutiveRetries, delaySeconds, total);
                 onOutputLine?.Invoke(
                     $"⏳ Model provider busy ({result.ErrorCategory}), retrying in {delaySeconds} s ({consecutive}/{ProviderBusyRetry.MaxConsecutiveRetries})");
             },
@@ -81,27 +83,26 @@ public abstract class ConsolidationExecutorBase
 
     /// <summary>
     /// Executes an agent request and checks the result for success. A provider rate limit or overload is retried first
-    /// (<see cref="ExecuteWithProviderRetryAsync"/>, waiting <paramref name="providerRetryDelay"/>, 30 seconds when null).
+    /// (<see cref="ExecuteWithProviderRetryAsync"/>).
     /// If the agent then exits with a non-zero code, logs a warning and returns a failure result.
     /// </summary>
     protected async Task<(AgentResult Result, ConsolidationJobResult? Failure)> ExecuteAgentAndCheckAsync(
         IAgentProvider agentProvider,
         AgentRequest request,
-        string jobId,
+        ConsolidationJobMessage job,
         Action<string>? onOutputLine = null,
         string? usagePhase = null,
-        TimeSpan? providerRetryDelay = null,
         CancellationToken ct = default)
     {
-        var agentResult = await ExecuteWithProviderRetryAsync(agentProvider, request, providerRetryDelay ?? TimeSpan.FromSeconds(30), jobId, onOutputLine, ct);
+        var agentResult = await ExecuteWithProviderRetryAsync(agentProvider, request, job, onOutputLine, ct);
 
         if (usagePhase is not null) Progress?.AccumulateTokenUsage(agentResult, usagePhase);
 
         if (!agentResult.Success)
         {
             Logger.Warning("{ExecutorName} agent exited with code {ExitCode} for run {RunId}",
-                ExecutorName, agentResult.ExitCode, jobId);
-            return (agentResult, CreateFailureResult(jobId, $"Agent exited with code {agentResult.ExitCode}", FailureReason.ExitCodeFailure));
+                ExecutorName, agentResult.ExitCode, job.JobId);
+            return (agentResult, CreateFailureResult(job.JobId, $"Agent exited with code {agentResult.ExitCode}", FailureReason.ExitCodeFailure));
         }
 
         return (agentResult, null);

@@ -7,7 +7,7 @@ namespace CodingAgent.Pipeline.Models;
 /// Reported back via SignalR when the consolidation job finishes.
 /// </summary>
 [MessagePackObject]
-public sealed class ConsolidationJobResult
+public sealed record ConsolidationJobResult
 {
     [Key(0)]
     public required string JobId { get; init; }

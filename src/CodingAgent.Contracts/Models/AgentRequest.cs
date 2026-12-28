@@ -1,6 +1,6 @@
 namespace CodingAgent.Pipeline.Models;
 
-public sealed class AgentRequest
+public sealed record AgentRequest
 {
     public required string Prompt { get; init; }
     public required string WorkspacePath { get; init; }

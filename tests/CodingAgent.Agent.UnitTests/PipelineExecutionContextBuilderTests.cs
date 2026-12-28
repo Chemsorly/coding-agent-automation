@@ -726,6 +726,31 @@ public class PipelineExecutionContextBuilderTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Build_CopiesTheEpicScopeToTheRun()
+    {
+        SetupReporterFactory();
+        var builder = CreateBuilder();
+
+        var mockRepo = new Mock<IRepositoryProvider>();
+        mockRepo.Setup(r => r.RepositoryFullName).Returns("test/repo");
+        var mockAgent = new Mock<IAgentProvider>();
+        mockAgent.Setup(a => a.PipelineInjectedPaths).Returns(Array.Empty<string>());
+
+        var scope = new EpicScope { Identifier = "7", Title = "Rebuild the checkout", Parts = [] };
+        var job = CreateTestJob() with { EpicScope = scope };
+        var config = new PipelineConfiguration { MaxRetries = 3 };
+        var proxy = new OrchestratorProxy(() => _connection, "job-123");
+
+        var buildResult = await builder.Build(
+            job, config, mockRepo.Object, mockAgent.Object, null, null,
+            proxy, () => _connection, _batcher, null, CancellationToken.None);
+
+        buildResult.Run.EpicScope.Should().BeSameAs(scope);
+
+        await buildResult.DisposeAsync();
+    }
+
+    [Fact]
     public async Task CreateStepContext_PropagatesStalenessFields()
     {
         SetupReporterFactory();

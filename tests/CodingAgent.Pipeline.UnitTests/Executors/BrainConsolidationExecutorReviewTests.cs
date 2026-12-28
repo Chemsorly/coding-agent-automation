@@ -79,7 +79,7 @@ public class BrainConsolidationExecutorReviewTests : IDisposable
         return new(_mockLogger.Object, brainUpdateService.Object);
     }
 
-    private ConsolidationJobMessage CreateJob(bool reviewEnabled = true) => new()
+    private ConsolidationJobMessage CreateJob(bool reviewEnabled = true, IReadOnlyDictionary<string, string>? agentSecrets = null) => new()
     {
         JobId = Guid.NewGuid().ToString(),
         Type = ConsolidationRunType.BrainConsolidation,
@@ -91,7 +91,8 @@ public class BrainConsolidationExecutorReviewTests : IDisposable
             BrainConsolidationReviewEnabled = reviewEnabled,
             WorkspaceBaseDirectory = _workspaceBaseDirectory
         },
-        LastSuccessfulRunUtc = DateTime.UtcNow.AddDays(-7)
+        LastSuccessfulRunUtc = DateTime.UtcNow.AddDays(-7),
+        AgentSecrets = agentSecrets ?? new Dictionary<string, string>()
     };
 
     /// <summary>A job whose provider retries wait no time, so a test of a retry does not wait for the default 30 seconds.</summary>
@@ -278,6 +279,30 @@ public class BrainConsolidationExecutorReviewTests : IDisposable
         requests[4].Prompt.Should().Be(ProviderBusyRetry.RetryNote + requests[3].Prompt);
         _outputLines.Should().ContainSingle(l => l.StartsWith("⏳ Model provider busy (ProviderRateLimit)", StringComparison.Ordinal));
         _outputLines.Should().Contain(l => l.StartsWith("✅ Refinement complete", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task EveryAgentCallOfAReview_GetsTheSecretsOfTheProject()
+    {
+        var secrets = new Dictionary<string, string> { ["FEED_TOKEN"] = "canary-1" };
+        _mockAgentProvider
+            .Setup(x => x.ExecuteAsync(It.IsAny<AgentRequest>(), It.IsAny<CancellationToken>(), It.IsAny<Action<string>?>()))
+            .ReturnsAsync((AgentRequest request, CancellationToken _, Action<string>? _) =>
+            {
+                if (request.Prompt == ConsolidationPromptBuilder.BuildBrainConsolidationDiffPrompt())
+                    File.WriteAllText(Path.Combine(request.WorkspacePath, AgentWorkspacePaths.BrainConsolidationDiffFilePath), "## Changes\n- Merged 2 entries about Docker");
+                if (request.Prompt == ConsolidationPromptBuilder.BuildBrainConsolidationReviewPrompt())
+                    File.WriteAllText(Path.Combine(request.WorkspacePath, AgentWorkspacePaths.BrainConsolidationReviewFilePath), "[CRITICAL] Removed a valuable entry");
+                return SuccessResult();
+            });
+
+        var result = await CreateExecutor().ExecuteAsync(
+            CreateJob(agentSecrets: secrets), _mockBrainProvider.Object, _mockAgentProvider.Object, CancellationToken.None, CaptureOutput);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        var requests = _mockAgentProvider.Invocations.Select(i => i.Arguments.FirstOrDefault()).OfType<AgentRequest>().ToList();
+        requests.Should().HaveCount(4, "the review of the brain, its diff summary, the adversarial review and the refinement");
+        requests.Should().AllSatisfy(r => r.EnvironmentVariables.Should().BeEquivalentTo(secrets));
     }
 
     [Fact]

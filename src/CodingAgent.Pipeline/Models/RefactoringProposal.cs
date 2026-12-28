@@ -7,7 +7,7 @@ namespace CodingAgent.Pipeline.Models;
 /// A single refactoring proposal produced by the agent.
 /// Parsed from the .agent/refactoring-proposals.json file in the workspace.
 /// </summary>
-public sealed class RefactoringProposal
+public sealed record RefactoringProposal
 {
     public required string Title { get; init; }
     public required IReadOnlyList<string> AffectedFiles { get; init; }

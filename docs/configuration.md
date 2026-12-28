@@ -466,7 +466,7 @@ Setup steps are configured on the **Pipeline Job Template** in the Pipelines pag
 
 | Field | Type | Description |
 |-------|------|-------------|
-| `Secrets` | Dictionary | Key-value pairs injected as environment variables into the setup steps and into the agent calls that analyze, write, fix and clean up code (with OpenCode, whose server holds them for the whole run, into every agent call). Values are plaintext and masked in pipeline output (values ≥ 4 characters are redacted). |
+| `Secrets` | Dictionary | Key-value pairs injected as environment variables into the setup steps and into the agent calls that analyze, write, fix and clean up code, and into every agent call of a refactoring scan or brain review (with OpenCode, whose server holds them for the whole run, into every agent call). Values are plaintext and masked in pipeline output (values ≥ 4 characters are redacted). |
 | `SetupSteps` | List | Ordered shell commands executed sequentially via `/bin/bash -c`. Each step has a `Name` (display label) and a `Command` (the shell command). |
 
 ### Example Configuration
@@ -500,7 +500,7 @@ An excerpt of a template's `configuration` in the [config export](api-reference.
 - Steps execute in order; if any step returns a non-zero exit code, the run aborts with `Failed`
 - Secrets are merged: project-level secrets as base, repo-level secrets overlay (repo wins on key collision)
 - Secret values ≥ 4 characters are automatically masked in all subsequent pipeline output
-- Secret values are masked in tracker comments and issues a run writes, in the pull request body and its agent-written description, in the brain inbox file and in run output. In the inbox file, in run output and in the logged error text of a failed MCP call, the MCP servers' credentials are masked too: every header value, and the values of environment variables whose name looks like a secret (`TOKEN`, `PASSWORD`, `API_KEY`, ...).
+- Secret values are masked in tracker comments and issues a run writes, in the pull request body and its agent-written description, in the brain inbox file, in the files a brain review pushes, in the result a consolidation run reports and in run output. A brain review leaves a value alone that the brain already contains. In the inbox file, in run output, in everything a consolidation run writes or reports and in the logged error text of a failed MCP call, the MCP servers' credentials are masked too: every header value, and the values of environment variables whose name looks like a secret (`TOKEN`, `PASSWORD`, `API_KEY`, ...).
 - The step runs in the cloned workspace directory
 - The pipeline step `RunningEnvironmentSetup` appears in the UI during execution
 
