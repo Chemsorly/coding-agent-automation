@@ -23,6 +23,58 @@ public static class EpicCheckPromptBuilder
         7. **Draft an issue for each gap.** A gap is a goal the epic states and the code does not meet. A wish that the epic does not state is not a gap, however good it is.
         """;
 
+    private const string DraftBody = $"""
+        Write each draft's `body` in Markdown with these sections:
+
+        - **## Problem** — the goal of the epic, and what is missing for it
+        - **## Evidence** — the decisive evidence, with file:line
+        - **## Before You Start** — how to check that the gap still exists; report `wont_do` if it no longer does
+        - **## Suggested Approach** — one concrete change
+        - **## Acceptance Criteria** — checkboxes
+
+        {PromptBuilder.IssueBodyDependencyExampleRule}
+        """;
+
+    private const string ResultFormat = $$"""
+        Write your result as JSON to `{{AgentWorkspacePaths.TriageResultFilePath}}`. Use exactly this shape:
+
+        ```json
+        {
+          "verdict": "gaps_found | goals_met | inconclusive",
+          "summary": "What the epic delivers and what is missing, in two or three sentences.",
+          "goals": [ { "text": "One goal of the epic", "state": "met | partly | missing", "explanation": "What meets it, or what is missing", "evidenceIds": ["E1"] } ],
+          "evidence": [ { "id": "E1", "claim": "A fact", "source": "code · repository name", "query": "file:line, command or query", "link": "A URL, if there is one" } ],
+          "investigated": [ { "check": "What you checked", "where": "code · repository name", "for": "The goal it was for", "result": "What it showed", "evidenceIds": ["E1"] } ],
+          "notChecked": [ { "what": "Something you could not check", "why": "Why not" } ],
+          "questions": [ { "question": "For verdict inconclusive: what you need from a person", "why": "What it would decide" } ],
+          "drafts": [ { "id": "d1", "targetRepository": "repository name", "title": "Imperative issue title", "body": "Markdown with the sections above", "size": "S · 2 files" } ]
+        }
+        ```
+
+        - `investigated` must not be empty. `goals` must not be empty either, except with `inconclusive`.
+        - Use `inconclusive` only when the epic states no goal you could check. Then leave `goals` and `drafts` empty, and ask for the goals in `questions`.
+        - Do not write any other files.
+        """;
+
+    private const string FindingsFormat = $"""
+        Write your findings to `{AgentWorkspacePaths.TriageReviewFilePath}`, one per line, with these markers:
+
+        - `[CRITICAL]` — wrong or unsupported; must be fixed
+        - `[WARNING]` — incomplete or weak; should be fixed
+        - `[SUGGESTION]` — optional
+
+        Only `[CRITICAL]` and `[WARNING]` trigger a refinement. If the result is sound, write "No issues found" and do not echo marker syntax.
+        - {PromptBuilder.FindingLineRule}
+        - Do not modify the result file or any other file except the review file.
+        """;
+
+    private const string RefinementInstructions = $"""
+        1. Read the findings in `{AgentWorkspacePaths.TriageReviewFilePath}`.
+        2. Fix every `[CRITICAL]` and `[WARNING]` finding. Check the code again where the reviewer doubts you; add the checks you make to `investigated`.
+        3. Change the state of a goal when the evidence says so, and drop a draft whose gap does not exist.
+        4. Rewrite `{AgentWorkspacePaths.TriageResultFilePath}` in full, with the same JSON shape and rules as before.
+        """;
+
     /// <summary>Builds the prompt of the check itself.</summary>
     /// <param name="projectContext">The project's repositories; null when the run has only its own repository.</param>
     /// <param name="mcpServers">The names of the MCP servers configured for this run; null when the caller does not know them.</param>
@@ -61,40 +113,9 @@ public static class EpicCheckPromptBuilder
                 s.AppendLine("- Set each draft's `targetRepository` to the repository that must change, using its exact name from the project context.");
         });
 
-        PromptBuilder.AppendSection(sb, "## Draft Body", s =>
-        {
-            s.AppendLine("Write each draft's `body` in Markdown with these sections:");
-            s.AppendLine();
-            s.AppendLine("- **## Problem** — the goal of the epic, and what is missing for it");
-            s.AppendLine("- **## Evidence** — the decisive evidence, with file:line");
-            s.AppendLine("- **## Before You Start** — how to check that the gap still exists; report `wont_do` if it no longer does");
-            s.AppendLine("- **## Suggested Approach** — one concrete change");
-            s.AppendLine("- **## Acceptance Criteria** — checkboxes");
-            s.AppendLine();
-            s.AppendLine(PromptBuilder.IssueBodyDependencyExampleRule);
-        });
+        PromptBuilder.AppendSection(sb, "## Draft Body", s => s.AppendLine(DraftBody));
 
-        PromptBuilder.AppendSection(sb, "## Output", s =>
-        {
-            s.AppendLine($"Write your result as JSON to `{AgentWorkspacePaths.TriageResultFilePath}`. Use exactly this shape:");
-            s.AppendLine();
-            s.AppendLine("```json");
-            s.AppendLine("{");
-            s.AppendLine("  \"verdict\": \"gaps_found | goals_met | inconclusive\",");
-            s.AppendLine("  \"summary\": \"What the epic delivers and what is missing, in two or three sentences.\",");
-            s.AppendLine("  \"goals\": [ { \"text\": \"One goal of the epic\", \"state\": \"met | partly | missing\", \"explanation\": \"What meets it, or what is missing\", \"evidenceIds\": [\"E1\"] } ],");
-            s.AppendLine("  \"evidence\": [ { \"id\": \"E1\", \"claim\": \"A fact\", \"source\": \"code · repository name\", \"query\": \"file:line, command or query\", \"link\": \"A URL, if there is one\" } ],");
-            s.AppendLine("  \"investigated\": [ { \"check\": \"What you checked\", \"where\": \"code · repository name\", \"for\": \"The goal it was for\", \"result\": \"What it showed\", \"evidenceIds\": [\"E1\"] } ],");
-            s.AppendLine("  \"notChecked\": [ { \"what\": \"Something you could not check\", \"why\": \"Why not\" } ],");
-            s.AppendLine("  \"questions\": [ { \"question\": \"For verdict inconclusive: what you need from a person\", \"why\": \"What it would decide\" } ],");
-            s.AppendLine("  \"drafts\": [ { \"id\": \"d1\", \"targetRepository\": \"repository name\", \"title\": \"Imperative issue title\", \"body\": \"Markdown with the sections above\", \"size\": \"S · 2 files\" } ]");
-            s.AppendLine("}");
-            s.AppendLine("```");
-            s.AppendLine();
-            s.AppendLine("- `investigated` must not be empty. `goals` must not be empty either, except with `inconclusive`.");
-            s.AppendLine("- Use `inconclusive` only when the epic states no goal you could check. Then leave `goals` and `drafts` empty, and ask for the goals in `questions`.");
-            s.AppendLine("- Do not write any other files.");
-        });
+        PromptBuilder.AppendSection(sb, "## Output", s => s.AppendLine(ResultFormat));
 
         return sb.ToString();
     }
@@ -128,18 +149,7 @@ public static class EpicCheckPromptBuilder
             s.AppendLine("6. **Sensitive data** — no secrets, e-mail addresses or customer names, no pasted log lines, no quotes from other triages, no titles of issues in other repositories. Any is `[CRITICAL]`.");
         });
 
-        PromptBuilder.AppendSection(sb, "## Output", s =>
-        {
-            s.AppendLine($"Write your findings to `{AgentWorkspacePaths.TriageReviewFilePath}`, one per line, with these markers:");
-            s.AppendLine();
-            s.AppendLine("- `[CRITICAL]` — wrong or unsupported; must be fixed");
-            s.AppendLine("- `[WARNING]` — incomplete or weak; should be fixed");
-            s.AppendLine("- `[SUGGESTION]` — optional");
-            s.AppendLine();
-            s.AppendLine("Only `[CRITICAL]` and `[WARNING]` trigger a refinement. If the result is sound, write \"No issues found\" and do not echo marker syntax.");
-            s.AppendLine($"- {PromptBuilder.FindingLineRule}");
-            s.AppendLine("- Do not modify the result file or any other file except the review file.");
-        });
+        PromptBuilder.AppendSection(sb, "## Output", s => s.AppendLine(FindingsFormat));
 
         return sb.ToString();
     }
@@ -154,13 +164,7 @@ public static class EpicCheckPromptBuilder
         sb.AppendLine("An independent reviewer checked your epic check and found problems.");
         sb.AppendLine();
 
-        PromptBuilder.AppendSection(sb, "## Instructions", s =>
-        {
-            s.AppendLine($"1. Read the findings in `{AgentWorkspacePaths.TriageReviewFilePath}`.");
-            s.AppendLine("2. Fix every `[CRITICAL]` and `[WARNING]` finding. Check the code again where the reviewer doubts you; add the checks you make to `investigated`.");
-            s.AppendLine("3. Change the state of a goal when the evidence says so, and drop a draft whose gap does not exist.");
-            s.AppendLine($"4. Rewrite `{AgentWorkspacePaths.TriageResultFilePath}` in full, with the same JSON shape and rules as before.");
-        });
+        PromptBuilder.AppendSection(sb, "## Instructions", s => s.AppendLine(RefinementInstructions));
 
         return sb.ToString();
     }
