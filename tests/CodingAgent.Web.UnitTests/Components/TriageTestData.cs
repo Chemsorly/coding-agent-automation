@@ -140,26 +140,26 @@ internal static class TriageTestData
 
     public static TriageListItem ListItem(TriageStatus status, string title = "Checkout returns 502", TriageSource source = TriageSource.Operator,
         TriageVerdict? verdict = null, int drafts = 0, int created = 0, string? issueUrl = null) => new()
-    {
-        Id = Guid.NewGuid(),
-        ProjectId = ShopProjectId,
-        Source = source,
-        Title = title,
-        IssueIdentifier = source == TriageSource.Issue ? "431" : null,
-        Status = status,
-        Facts = new TriageListFacts
         {
-            Verdict = verdict,
-            Confidence = verdict is null ? null : TriageConfidence.High,
-            DraftCount = drafts,
-            CreatedIssueCount = created,
-            AttemptCount = 1,
-            RequestedBy = source == TriageSource.Operator ? "anna" : null,
-            IssueUrl = issueUrl,
-        },
-        LatestTokens = 188_000,
-        LatestUsage = new RunUsage { Tokens = 188_000 },
-        CreatedAt = DateTimeOffset.UtcNow.AddHours(-2),
-        UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-10),
-    };
+            Id = Guid.NewGuid(),
+            ProjectId = ShopProjectId,
+            Source = source,
+            Title = title,
+            IssueIdentifier = source == TriageSource.Issue ? "431" : null,
+            Status = status,
+            Facts = new TriageListFacts
+            {
+                Verdict = verdict,
+                Confidence = verdict is null ? null : TriageConfidence.High,
+                DraftCount = drafts,
+                CreatedIssueCount = created,
+                AttemptCount = 1,
+                RequestedBy = source == TriageSource.Operator ? "anna" : null,
+                IssueUrl = issueUrl,
+            },
+            LatestTokens = 188_000,
+            LatestUsage = new RunUsage { Tokens = 188_000 },
+            CreatedAt = DateTimeOffset.UtcNow.AddHours(-2),
+            UpdatedAt = DateTimeOffset.UtcNow.AddMinutes(-10),
+        };
 }

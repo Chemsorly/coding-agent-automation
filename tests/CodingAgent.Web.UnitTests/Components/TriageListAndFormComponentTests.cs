@@ -27,7 +27,10 @@ public class TriageListAndFormComponentTests : BunitContext
 
     private static readonly PipelineProject Shop = new()
     {
-        Id = ShopProjectId, Name = "Shop", Enabled = true, TemplateIds = ["t1", "t2"],
+        Id = ShopProjectId,
+        Name = "Shop",
+        Enabled = true,
+        TemplateIds = ["t1", "t2"],
         McpServers = [new McpServerConfig { Name = "grafana" }],
     };
     private static readonly PipelineProject Billing = new() { Id = OtherProjectId, Name = "Billing", Enabled = true };
