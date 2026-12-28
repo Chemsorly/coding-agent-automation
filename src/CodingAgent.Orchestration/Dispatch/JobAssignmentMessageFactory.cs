@@ -76,6 +76,7 @@ public static class JobAssignmentMessageFactory
             ConsolidationLastSuccessfulRunUtc = request.ConsolidationLastSuccessfulRunUtc,
             TriageContextMarkdown = request.TriageContextMarkdown,
             PreviousFeedbackCategories = request.PreviousFeedbackCategories,
+            EpicScope = request.EpicScope,
             AutoDispatch = request.AutoDispatch,
             RefactoringFocus = request.RefactoringFocus,
             StalenessSignal = request.StalenessSignal,

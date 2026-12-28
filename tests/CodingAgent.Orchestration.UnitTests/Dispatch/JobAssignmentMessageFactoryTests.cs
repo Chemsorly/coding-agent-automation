@@ -114,6 +114,17 @@ public sealed class JobAssignmentMessageFactoryTests
         message.PreviousFeedbackCategories.Should().BeSameAs(labels);
     }
 
+    [Fact]
+    public void BuildJobAssignmentMessage_CarriesTheEpicScope()
+    {
+        var scope = new EpicScope { Identifier = "7", Title = "Rebuild the checkout", Parts = [] };
+        var request = MinimalRequest() with { EpicScope = scope };
+
+        var message = JobAssignmentMessageFactory.BuildJobAssignmentMessage(Guid.NewGuid(), request);
+
+        message.EpicScope.Should().BeSameAs(scope);
+    }
+
     // ── Null defaults ─────────────────────────────────────────────────────
 
     [Fact]

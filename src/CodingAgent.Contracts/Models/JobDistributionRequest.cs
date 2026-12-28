@@ -200,6 +200,12 @@ public record JobDistributionRequest
     public FeedbackCategoryLabels? PreviousFeedbackCategories { get; init; }
 
     /// <summary>
+    /// For implementation runs: the epic the issue is a part of, with all its parts. Set at delivery time by the
+    /// assignment enricher; never part of the stored payload.
+    /// </summary>
+    public EpicScope? EpicScope { get; init; }
+
+    /// <summary>
     /// When true, created refactoring issues will receive both <c>agent:generated</c> and
     /// <c>agent:next</c> labels. Propagated through the queue/drain/K8s path to ensure
     /// the flag reaches the executor even when the job is enqueued and dispatched later.
