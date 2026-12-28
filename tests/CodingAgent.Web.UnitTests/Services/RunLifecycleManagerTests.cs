@@ -60,6 +60,22 @@ public sealed class RunLifecycleManagerTests
     }
 
     [Fact]
+    public async Task AgentAcceptedRunAsync_ReworkRunType_SwapsLabelWithRepoProviderAndPullRequestTarget()
+    {
+        var run = CreateRun("run-rework", PipelineRunType.Rework);
+        _runService.AddRun(run);
+        RegisterAgent("agent-1");
+
+        await _sut.AgentAcceptedRunAsync("run-rework", "agent-1", "org/repo#42",
+            "issue-provider-1", "repo-provider-1", PipelineRunType.Rework, CancellationToken.None);
+
+        _mockLabelService.Verify(l => l.SwapLabelAsync(
+            "repo-provider-1", "org/repo#42", AgentLabels.InProgress, LabelTargetKind.PullRequest,
+            It.IsAny<CancellationToken>()), Times.Once);
+        _mockLabelService.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task AgentAcceptedRunAsync_ImplementationRunType_SwapsLabelWithIssueProviderAndIssueTarget()
     {
         // Arrange

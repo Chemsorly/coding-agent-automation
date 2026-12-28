@@ -238,6 +238,45 @@ public class PipelineRunCreateForRunTypeTests
         viaDispatch.ReviewPrTargetBranch.Should().Be(viaDirect.ReviewPrTargetBranch);
     }
 
+    // ── Rework ────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void CreateForRunType_Rework_KeepsThePullRequestFieldsAndTheLinkedIssues()
+    {
+        var contexts = new List<LinkedIssueContext>
+        {
+            new() { Identifier = "#7", Title = "Linked", Description = "desc" }
+        };
+        var p = new PipelineRunCreationParams
+        {
+            RunId = "r-rework",
+            IssueIdentifier = "2",
+            IssueTitle = "PR Rework",
+            IssueProviderConfigId = "rp-2",
+            RepoProviderConfigId = "rp-2",
+            RunType = PipelineRunType.Rework,
+            ReviewPrBranchName = "feature/my-branch",
+            ReviewPrTargetBranch = "develop",
+            ReviewPrUrl = "https://github.com/org/repo/pull/2",
+            ReviewPrDescription = "PR body",
+            ReviewPrAuthor = "dev-user",
+            // The default is false, so only a true value shows that the factory copies the flag.
+            ReviewPrAuthorVerified = true,
+            LinkedIssueContexts = contexts
+        };
+
+        var run = PipelineRun.CreateForRunType(p);
+
+        run.RunType.Should().Be(PipelineRunType.Rework);
+        run.ReviewPrBranchName.Should().Be("feature/my-branch");
+        run.ReviewPrTargetBranch.Should().Be("develop");
+        run.ReviewPrUrl.Should().Be("https://github.com/org/repo/pull/2");
+        run.ReviewPrDescription.Should().Be("PR body");
+        run.ReviewPrAuthor.Should().Be("dev-user");
+        run.ReviewPrAuthorVerified.Should().BeTrue();
+        run.LinkedIssueContexts.Should().BeSameAs(contexts);
+    }
+
     // ── Null guard ────────────────────────────────────────────────────────
 
     [Fact]

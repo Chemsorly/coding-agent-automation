@@ -121,6 +121,7 @@ public static class AgentRouteLabels
         WorkItemTaskType.Decomposition => "Decomposition",
         WorkItemTaskType.Triage => "Triage",
         WorkItemTaskType.Consolidation => "Consolidation",
+        WorkItemTaskType.Rework => "PR rework",
         _ => ((int)taskType).ToString(System.Globalization.CultureInfo.InvariantCulture),
     };
 

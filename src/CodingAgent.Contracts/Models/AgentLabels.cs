@@ -7,6 +7,8 @@ namespace CodingAgent.Pipeline.Models;
 public static class AgentLabels
 {
     public const string Next = "agent:next";
+    // On a pull request only: asks an agent to make the changes its comments ask for
+    public const string Rework = "agent:rework";
     public const string InProgress = "agent:in-progress";
     public const string Error = "agent:error";
     public const string NeedsRefinement = "agent:needs-refinement";
@@ -31,6 +33,7 @@ public static class AgentLabels
     public static readonly IReadOnlyList<(string Name, string Color)> Definitions = new[]
     {
         (Next, "0e8a16"),
+        (Rework, "0e8a16"),
         (InProgress, "1d76db"),
         (Error, "d73a4a"),
         (NeedsRefinement, "fbca04"),
@@ -99,7 +102,8 @@ public static class AgentLabels
     /// </summary>
     public static readonly IReadOnlySet<string> DispatchGatedLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        EpicApproved
+        EpicApproved,
+        Rework
     };
 
     /// <summary>
@@ -185,6 +189,6 @@ public static class AgentLabels
     public static readonly IReadOnlyList<string> DualLabelResolutionPrecedence = new[]
     {
         Done, Error, NeedsRefinement, WontDo, Cancelled, EpicReview, TriageReview, EpicApproved,
-        InProgress, Epic, Triage, Next
+        InProgress, Epic, Triage, Rework, Next
     };
 }

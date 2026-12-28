@@ -2885,4 +2885,120 @@ public partial class DispatchOrchestrationServiceTests
         mock.Verify(p => p.GetParentIssueAsync(It.IsAny<IssueIdentifier>(), It.IsAny<CancellationToken>()),
             Times.Never);
     }
+
+    // ── Rework: the run changes the pull request ─────────────────────────
+
+    private void SetupCiProvider()
+    {
+        var ciConfig = new ProviderConfig
+        {
+            Id = "ci-1",
+            DisplayName = "CI",
+            ProviderType = "github",
+            Kind = ProviderKind.Pipeline
+        };
+        _mockProviderConfigStore
+            .Setup(s => s.GetProviderConfigByIdAsync("ci-1", ProviderKind.Pipeline, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ciConfig);
+        _mockProviderConfigStore
+            .Setup(s => s.LoadProviderConfigsAsync(ProviderKind.Pipeline, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { ciConfig });
+    }
+
+    private static ReviewDispatchRequest PullRequestRequest(PipelineRunType runType) => new()
+    {
+        PrIdentifier = "5",
+        PrNumber = 5,
+        PrBranchName = "feature/their-branch",
+        PrTitle = "Their PR",
+        PrUrl = "https://github.com/org/repo/pull/5",
+        PrTargetBranch = "main",
+        IssueProviderId = "issue-1",
+        RepoProviderId = "repo-1",
+        InitiatedBy = InitiatedByConstants.LoopRework,
+        RunType = runType,
+        PipelineProviderId = "ci-1"
+    };
+
+    private static JobDistributionRequest ReworkWorkItem() => new()
+    {
+        IssueIdentifier = "5",
+        // Unlike a real rework item, so the assertions show that the repository comes from the task type.
+        IssueProviderConfigId = "issue-1",
+        RepoProviderConfigId = "repo-1",
+        InitiatedBy = InitiatedByConstants.LoopRework,
+        TaskType = WorkItemTaskType.Rework,
+        RunType = PipelineRunType.Rework,
+        AgentSelector = "",
+        TimeoutSeconds = 3600
+    };
+
+    [Fact]
+    public async Task PrepareReviewDistributionRequestAsync_Rework_PreparesAReworkThatPushesAndReadsCi()
+    {
+        SetupStandardMocks();
+        SetupCiProvider();
+        var service = CreateService();
+
+        var result = await service.PrepareReviewDistributionRequestAsync(
+            PullRequestRequest(PipelineRunType.Rework), TestProject, CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.TaskType.Should().Be(WorkItemTaskType.Rework);
+        result.RunType.Should().Be(PipelineRunType.Rework);
+        result.PipelineProviderConfigId.Should().Be("ci-1");
+        result.IssueProviderConfigId.Should().Be("repo-1", "a pull request is identified by its repository and number");
+        // The run type decides the token scope: only a run that pushes may write.
+        _mockTokenVending.Verify(
+            t => t.PrepareAgentConfigsAsync(
+                It.Is<IReadOnlyList<ProviderConfig>>(configs => configs.Any(c => c.Id == "ci-1")), "repo-1",
+                RepositoryTokenScope.Push, It.IsAny<CancellationToken>(), It.IsAny<IReadOnlySet<string>?>()),
+            Times.Once);
+    }
+
+    [Theory]
+    [InlineData(PipelineRunType.Implementation)]
+    [InlineData(PipelineRunType.Triage)]
+    public async Task PrepareReviewDistributionRequestAsync_RunTypeWithoutAPullRequest_Throws(PipelineRunType runType)
+    {
+        SetupStandardMocks();
+        SetupCiProvider();
+        var service = CreateService();
+
+        var act = () => service.PrepareReviewDistributionRequestAsync(
+            PullRequestRequest(runType), TestProject, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        _mockTokenVending.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task ConfirmDistributionLabelAsync_Rework_LabelsThePullRequestInTheRepository()
+    {
+        SetupStandardMocks();
+        var service = CreateService();
+
+        await service.ConfirmDistributionLabelAsync(ReworkWorkItem(), CancellationToken.None);
+
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync("repo-1", "5", AgentLabels.InProgress,
+                LabelTargetKind.PullRequest, It.IsAny<CancellationToken>()),
+            Times.Once);
+        _mockLabelService.VerifyNoOtherCalls();
+    }
+
+    [Fact]
+    public async Task RevertFailedDistributionAsync_Rework_PutsAgentReworkBackOnThePullRequest()
+    {
+        SetupStandardMocks();
+        var service = CreateService();
+
+        await service.RevertFailedDistributionAsync(ReworkWorkItem(), CancellationToken.None);
+
+        _mockLabelService.Verify(
+            l => l.SwapLabelAsync("repo-1", "5", AgentLabels.Rework,
+                LabelTargetKind.PullRequest, It.IsAny<CancellationToken>()),
+            Times.Once);
+        _mockLabelService.VerifyNoOtherCalls();
+    }
 }

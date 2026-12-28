@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using NGitLab;
 using NGitLab.Models;
@@ -398,6 +399,123 @@ public class GitLabIssueProvider : GitLabProviderBase, IIssueProvider
             await ValidateAsync(ct);
 
         return issueUrl.StartsWith($"{instance}{PathWithNamespace}/-/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <inheritdoc />
+    public async Task<bool> AddSubIssueAsync(IssueIdentifier parentIdentifier, string subIssueUrl, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(parentIdentifier.Value);
+        ArgumentException.ThrowIfNullOrEmpty(subIssueUrl);
+        var parentIid = ParseIdentifier(parentIdentifier);
+
+        if (!TryParseIssueWebUrl(ApiUrl, subIssueUrl, out var projectPath, out var subIid))
+        {
+            Log.Information("Sub-issue {SubIssueUrl} is not an issue URL of this GitLab server; not linked", subIssueUrl);
+            return false;
+        }
+
+        var project = await ExecuteWithResilienceAsync(
+            client => client.Projects.GetByNamespacedPathAsync(projectPath, cancellationToken: ct), "GetProjectByPath", ct);
+
+        // NGitLab's link method catches every exception and returns false
+        var linked = await ExecuteWriteWithResilienceAsync(
+            client => Task.Run(() => client.Issues.CreateLinkBetweenIssues(ProjectId, parentIid, project.Id, subIid), ct),
+            "CreateIssueLink", ct);
+        if (!linked)
+            throw new InvalidOperationException($"GitLab did not link issue {subIssueUrl} to issue #{parentIid} of project {ProjectId}.");
+
+        return true;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<EpicPart>> ListEpicPartsAsync(IssueIdentifier epic, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(epic.Value);
+        return await ToEpicPartsAsync(await ListLinkedIssuesAsync(ProjectId, ParseIdentifier(epic), ct), ct);
+    }
+
+    /// <inheritdoc />
+    public async Task<EpicScope?> GetParentEpicScopeAsync(IssueIdentifier part, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(part.Value);
+        var iid = ParseIdentifier(part);
+
+        // A link has no direction: the epic is the only linked issue that the pipeline did not create
+        var candidates = (await ListLinkedIssuesAsync(ProjectId, iid, ct)).Where(i => !IsGenerated(i)).ToList();
+        if (candidates.Count != 1)
+            return null;
+
+        var epic = candidates[0];
+        var linked = await ListLinkedIssuesAsync(epic.ProjectId, epic.IssueId, ct);
+        // The run's own issue must be one of the parts, or this is just a related issue
+        if (!linked.Exists(i => IsGenerated(i) && i.ProjectId == ProjectId && i.IssueId == iid))
+            return null;
+
+        return new EpicScope
+        {
+            Identifier = epic.IssueId.ToString(CultureInfo.InvariantCulture),
+            Title = epic.Title ?? string.Empty,
+            Url = epic.WebUrl,
+            IsAuthorVerified = await new AuthorVerifier(this, lookUpMembers: false).VerifyAsync(epic.Author?.Id, ct),
+            Parts = await ToEpicPartsAsync(linked, ct)
+        };
+    }
+
+    private Task<List<Issue>> ListLinkedIssuesAsync(long projectId, long issueIid, CancellationToken ct) =>
+        ExecuteWithResilienceAsync(async client =>
+        {
+            var issues = new List<Issue>();
+            await foreach (var issue in client.Issues.LinkedToAsync(projectId, issueIid).WithCancellation(ct))
+                issues.Add(issue);
+            return issues;
+        }, "ListLinkedIssues", ct);
+
+    private static bool IsGenerated(Issue issue) =>
+        issue.Labels?.Contains(AgentLabels.Generated, StringComparer.OrdinalIgnoreCase) == true;
+
+    private async Task<IReadOnlyList<EpicPart>> ToEpicPartsAsync(IEnumerable<Issue> linkedIssues, CancellationToken ct)
+    {
+        var verifier = new AuthorVerifier(this, lookUpMembers: false);
+        var parts = new List<EpicPart>();
+        foreach (var issue in linkedIssues.Where(IsGenerated))
+        {
+            parts.Add(new EpicPart
+            {
+                Identifier = issue.IssueId.ToString(CultureInfo.InvariantCulture),
+                Title = issue.Title ?? string.Empty,
+                Url = issue.WebUrl,
+                IsClosed = string.Equals(issue.State, "closed", StringComparison.OrdinalIgnoreCase),
+                IsAuthorVerified = await verifier.VerifyAsync(issue.Author?.Id, ct),
+                Description = issue.Description ?? string.Empty
+            });
+        }
+        return parts;
+    }
+
+    /// <summary>
+    /// Splits an issue URL of the server at <paramref name="apiUrl"/> into the project path and the issue's IID.
+    /// Returns false for another server or another kind of page.
+    /// </summary>
+    internal static bool TryParseIssueWebUrl(string apiUrl, string issueUrl, out string projectPath, out int iid)
+    {
+        projectPath = string.Empty;
+        iid = 0;
+        var instance = apiUrl.Trim().TrimEnd('/');
+        if (instance.EndsWith("/api/v4", StringComparison.OrdinalIgnoreCase))
+            instance = instance[..^"/api/v4".Length];
+        if (!issueUrl.StartsWith(instance + "/", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var parts = issueUrl[(instance.Length + 1)..].TrimEnd('/').Split("/-/");
+        if (parts.Length != 2 || parts[0].Length == 0)
+            return false;
+        var page = parts[1].Split('/');
+        if (page.Length != 2 || page[0] is not ("issues" or "work_items")
+            || !int.TryParse(page[1], NumberStyles.None, CultureInfo.InvariantCulture, out iid) || iid <= 0)
+            return false;
+
+        projectPath = parts[0];
+        return true;
     }
 
     /// <inheritdoc />

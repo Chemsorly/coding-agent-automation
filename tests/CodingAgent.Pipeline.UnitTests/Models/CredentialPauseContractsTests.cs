@@ -333,6 +333,10 @@ public class WorkItemHoldsTests
     [InlineData(PipelineRunType.Consolidation, null)]
     public void QueueLabels_For_ShouldBeTheLabelThatQueuesTheRunType(PipelineRunType runType, string? expected) =>
         QueueLabels.For(runType).Should().Be(expected);
+
+    [Fact]
+    public void QueueLabels_For_ARework_ShouldBeAgentRework() =>
+        QueueLabels.For(PipelineRunType.Rework).Should().Be("agent:rework");
 }
 
 /// <summary>Spec 056 req 3.6, design DD3: obsolete route sources still read from stored payloads.</summary>

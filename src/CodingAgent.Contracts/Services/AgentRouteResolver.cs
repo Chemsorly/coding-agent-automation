@@ -91,7 +91,8 @@ public sealed record AgentRouteResult
 /// <summary>
 /// Spec 053 req 4.1: the route of a work item is the repository row for its task type, else the global row for its
 /// task type, else the global default. The first row found is used; a row that does not resolve is refused and does
-/// not fall through to the next level, and nothing picks a profile no row names (D15). Pure.
+/// not fall through to the next level, and nothing picks a profile no row names (D15). A rework without a row of its
+/// own at a level takes that level's Implementation row. Pure.
 /// </summary>
 public static class AgentRouteResolver
 {
@@ -202,16 +203,13 @@ public static class AgentRouteResolver
         out AgentRoute row,
         out AgentRouteSource source)
     {
-        // Tables read from JSON can be null or carry null rows; a null row is no row.
-        if (template?.AgentRoutes is { } repositoryRows
-            && repositoryRows.TryGetValue(taskType, out var repositoryRow) && repositoryRow is not null)
+        if (FindTaskRow(template?.AgentRoutes, taskType) is { } repositoryRow)
         {
             (row, source) = (repositoryRow, AgentRouteSource.Repository);
             return true;
         }
 
-        if (routing.ByTaskType is { } globalRows
-            && globalRows.TryGetValue(taskType, out var globalRow) && globalRow is not null)
+        if (FindTaskRow(routing.ByTaskType, taskType) is { } globalRow)
         {
             (row, source) = (globalRow, AgentRouteSource.GlobalTaskRow);
             return true;
@@ -225,6 +223,17 @@ public static class AgentRouteResolver
 
         (row, source) = (null!, default);
         return false;
+    }
+
+    /// <summary>The row for the task type. A rework writes code: without a row of its own it uses the Implementation row.</summary>
+    private static AgentRoute? FindTaskRow(IReadOnlyDictionary<WorkItemTaskType, AgentRoute>? rows, WorkItemTaskType taskType)
+    {
+        // Tables read from JSON can be null or carry null rows; a null row is no row.
+        if (rows is null)
+            return null;
+        if (rows.TryGetValue(taskType, out var row) && row is not null)
+            return row;
+        return taskType == WorkItemTaskType.Rework ? rows.GetValueOrDefault(WorkItemTaskType.Implementation) : null;
     }
 
     private static string SourceText(AgentRouteSource source) => source switch

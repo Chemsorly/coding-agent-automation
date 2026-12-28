@@ -30,7 +30,7 @@ public sealed partial class PipelineRun
         // to add an arm" for Consolidation. Consider replacing it with a comment on the _ arm.
         return p.RunType switch
         {
-            PipelineRunType.Review => CreateReview(p),
+            PipelineRunType.Review or PipelineRunType.Rework => CreateReview(p),
             PipelineRunType.DecompositionAnalysis or PipelineRunType.Decomposition => CreateDecomposition(p),
             PipelineRunType.Consolidation => CreateImplementation(p), // intentional: Consolidation uses the implementation pipeline; RunType is passed through by CreateCore
             _ => CreateImplementation(p)
@@ -49,9 +49,10 @@ public sealed partial class PipelineRun
     public static PipelineRun CreateImplementation(PipelineRunCreationParams p) => CreateCore(p);
 
     /// <summary>
-    /// Creates a new <see cref="PipelineRun"/> for a PR review (PR → code review → comment) workflow.
+    /// Creates a new <see cref="PipelineRun"/> for a workflow on a pull request: a review (PR → code review → comment)
+    /// or a rework (PR → requested changes → commits).
     /// </summary>
-    // TODO: Consider adding a RunType guard here (if p.RunType != PipelineRunType.Review throw)
+    // TODO: Consider adding a RunType guard here (if !p.RunType.IsPullRequestRun() throw)
     // similar to CreateDecomposition, to prevent callers from accidentally passing the wrong RunType.
     // Pre-refactor, CreateReview enforced RunType = Review internally; now callers must set it
     // explicitly, and an incorrect value silently produces a mistyped run.
@@ -97,20 +98,20 @@ public sealed partial class PipelineRun
             AgentId = p.AgentId?.Value,
             AgentProviderConfigId = p.AgentProviderConfigId,
             BrainProviderConfigId = p.BrainProviderConfigId,
-            // Review-only fields: only assigned for Review runs. Gated by ternary because these are
+            // Pull request fields: only assigned for Review and Rework runs. Gated by ternary because these are
             // init-only properties in an object initializer (an if block is not legal here).
             // Three production callers (FromDistributionRequest, PipelineExecutionContextBuilder,
             // AgentOrphanRecoveryService) set these fields unconditionally for all run types; after
-            // this guard they are silently dropped for non-Review runs. That is safe: all production
-            // readers of these fields already check RunType == Review before using them.
-            // LinkedIssueContexts is the exception: it is kept for Review and Implementation runs.
-            ReviewPrBranchName = p.RunType == PipelineRunType.Review ? p.ReviewPrBranchName : null,
-            ReviewPrTargetBranch = p.RunType == PipelineRunType.Review ? p.ReviewPrTargetBranch : null,
-            ReviewPrUrl = p.RunType == PipelineRunType.Review ? p.ReviewPrUrl : null,
-            ReviewPrDescription = p.RunType == PipelineRunType.Review ? p.ReviewPrDescription : null,
-            ReviewPrAuthor = p.RunType == PipelineRunType.Review ? p.ReviewPrAuthor : null,
-            ReviewPrAuthorVerified = p.RunType == PipelineRunType.Review && p.ReviewPrAuthorVerified,
-            LinkedIssueContexts = (p.RunType is PipelineRunType.Review or PipelineRunType.Implementation) ? p.LinkedIssueContexts : null,
+            // this guard they are silently dropped for other runs. That is safe: all production
+            // readers of these fields check the run type before using them.
+            // LinkedIssueContexts is the exception: it is also kept for Implementation runs.
+            ReviewPrBranchName = p.RunType.IsPullRequestRun() ? p.ReviewPrBranchName : null,
+            ReviewPrTargetBranch = p.RunType.IsPullRequestRun() ? p.ReviewPrTargetBranch : null,
+            ReviewPrUrl = p.RunType.IsPullRequestRun() ? p.ReviewPrUrl : null,
+            ReviewPrDescription = p.RunType.IsPullRequestRun() ? p.ReviewPrDescription : null,
+            ReviewPrAuthor = p.RunType.IsPullRequestRun() ? p.ReviewPrAuthor : null,
+            ReviewPrAuthorVerified = p.RunType.IsPullRequestRun() && p.ReviewPrAuthorVerified,
+            LinkedIssueContexts = (p.RunType.IsPullRequestRun() || p.RunType == PipelineRunType.Implementation) ? p.LinkedIssueContexts : null,
             DecompositionSource = p.DecompositionSource
         };
 #pragma warning restore CS0618

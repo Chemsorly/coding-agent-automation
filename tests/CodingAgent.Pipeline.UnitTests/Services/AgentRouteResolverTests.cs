@@ -182,6 +182,78 @@ public class AgentRouteResolverTests
         result.Snapshot!.Source.Should().Be(AgentRouteSource.GlobalDefault);
     }
 
+    // ── A rework writes code: it uses the Implementation row ─────────────────
+
+    [Theory]
+    [InlineData(AgentRouteSource.Repository)]
+    [InlineData(AgentRouteSource.GlobalTaskRow)]
+    public void Resolve_Rework_UsesTheImplementationRow(AgentRouteSource source)
+    {
+        var row = AgentRoutingTestData.Route("profile-claude", "opus", "xhigh");
+        var template = source == AgentRouteSource.Repository ? Template((WorkItemTaskType.Implementation, row)) : Template();
+        var routing = source == AgentRouteSource.GlobalTaskRow ? Routing((WorkItemTaskType.Implementation, row)) : Routing();
+
+        var result = AgentRouteResolver.Resolve(WorkItemTaskType.Rework, template, routing, Profiles, Tools);
+
+        result.Snapshot.Should().Be(new AgentRouteSnapshot("profile-claude", "Claude", "claude", "opus", "xhigh", source));
+    }
+
+    [Fact]
+    public void Resolve_Rework_RepositoryImplementationRow_WinsOverTheGlobalImplementationRow()
+    {
+        var template = Template((WorkItemTaskType.Implementation, AgentRoutingTestData.Route("profile-claude", "opus", "xhigh")));
+        var routing = Routing((WorkItemTaskType.Implementation, AgentRoutingTestData.Route("profile-opencode", "openai/gpt-5", "auto")));
+
+        var result = AgentRouteResolver.Resolve(WorkItemTaskType.Rework, template, routing, Profiles, Tools);
+
+        result.Snapshot!.Source.Should().Be(AgentRouteSource.Repository);
+        result.Snapshot.ProfileId.Should().Be("profile-claude");
+    }
+
+    [Fact]
+    public void Resolve_Rework_WithoutImplementationRow_UsesTheDefault()
+    {
+        // Rows of other task types, Review included, are not the rework's.
+        var template = Template((WorkItemTaskType.Review, AgentRoutingTestData.Route("profile-claude", "opus", "high")));
+        var routing = Routing((WorkItemTaskType.Review, AgentRoutingTestData.Route("profile-opencode", "auto", "auto")));
+
+        var result = AgentRouteResolver.Resolve(WorkItemTaskType.Rework, template, routing, Profiles, Tools);
+
+        result.Snapshot.Should().Be(new AgentRouteSnapshot(
+            "profile-kiro", "Kiro", "kiro", "sonnet", "high", AgentRouteSource.GlobalDefault));
+    }
+
+    [Theory]
+    [InlineData(WorkItemTaskType.Review)]
+    [InlineData(WorkItemTaskType.Decomposition)]
+    [InlineData(WorkItemTaskType.Consolidation)]
+    [InlineData(WorkItemTaskType.Triage)]
+    public void Resolve_OtherTaskTypeWithoutItsOwnRow_DoesNotUseTheImplementationRow(WorkItemTaskType taskType)
+    {
+        var template = Template((WorkItemTaskType.Implementation, AgentRoutingTestData.Route("profile-claude", "opus", "xhigh")));
+        var routing = Routing((WorkItemTaskType.Implementation, AgentRoutingTestData.Route("profile-opencode", "openai/gpt-5", "auto")));
+
+        var result = AgentRouteResolver.Resolve(taskType, template, routing, Profiles, Tools);
+
+        result.Snapshot.Should().Be(new AgentRouteSnapshot(
+            "profile-kiro", "Kiro", "kiro", "sonnet", "high", AgentRouteSource.GlobalDefault));
+    }
+
+    [Fact]
+    public void Resolve_Rework_NullImplementationRows_AreNoRows()
+    {
+        var template = Template((WorkItemTaskType.Implementation, null!));
+        var routing = Routing((WorkItemTaskType.Implementation, null!));
+
+        var result = AgentRouteResolver.Resolve(WorkItemTaskType.Rework, template, routing, Profiles, Tools);
+
+        result.Snapshot!.Source.Should().Be(AgentRouteSource.GlobalDefault);
+    }
+
+    [Fact]
+    public void TaskTypeLabel_Rework_IsPrRework()
+        => AgentRouteLabels.TaskType(WorkItemTaskType.Rework).Should().Be("PR rework");
+
     // ── Refusals (D15) ───────────────────────────────────────────────────────
 
     [Theory]

@@ -30,6 +30,9 @@ public static class LabelStateMachine
             // Implementation flow
             [AgentLabels.Next] = new HashSet<string> { AgentLabels.InProgress },
 
+            // PR rework flow (the label is on the pull request)
+            [AgentLabels.Rework] = new HashSet<string> { AgentLabels.InProgress },
+
             [AgentLabels.InProgress] = new HashSet<string>
             {
                 AgentLabels.Next,  // conflict-restart: auto re-queue via agent:next
@@ -40,7 +43,8 @@ public static class LabelStateMachine
                 AgentLabels.WontDo,
                 AgentLabels.EpicReview,
                 AgentLabels.TriageReview,
-                AgentLabels.Triage  // a failed triage dispatch reverts to agent:triage
+                AgentLabels.Triage,  // a failed triage dispatch reverts to agent:triage
+                AgentLabels.Rework  // a rework whose dispatch failed or whose credential is paused
             },
 
             // Recovery transitions (human re-labels for retry)
