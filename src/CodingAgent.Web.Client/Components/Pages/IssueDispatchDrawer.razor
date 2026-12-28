@@ -167,6 +167,22 @@
         Running, Queued, InProgress, Done, Error, WontDo, Cancelled, NeedsRefinement, WaitingForReview, Epic, Triage, Parked, Blocked, Ready, Unknown
     }
 
+    /// <summary>What a label says about an issue. The first match wins, so the order is the precedence.</summary>
+    private static readonly (string[] Labels, IssueDisplayState State)[] LabelStates =
+    [
+        ([AgentLabels.InProgress], IssueDisplayState.InProgress),
+        ([AgentLabels.Done], IssueDisplayState.Done),
+        ([AgentLabels.Error], IssueDisplayState.Error),
+        ([AgentLabels.WontDo], IssueDisplayState.WontDo),
+        ([AgentLabels.Cancelled], IssueDisplayState.Cancelled),
+        ([AgentLabels.NeedsRefinement], IssueDisplayState.NeedsRefinement),
+        ([AgentLabels.Next], IssueDisplayState.Queued),
+        ([AgentLabels.Epic, AgentLabels.EpicApproved, AgentLabels.EpicCheck], IssueDisplayState.Epic),
+        ([AgentLabels.Review], IssueDisplayState.WaitingForReview),
+        ([AgentLabels.Triage], IssueDisplayState.Triage),
+        (["backlog"], IssueDisplayState.Parked),
+    ];
+
     /// <summary>
     /// Computes the display state for an issue based on its WorkItem status, labels, and readiness.
     /// </summary>
@@ -182,20 +198,10 @@
             return IssueDisplayState.Queued;
 
         // 2. Agent lifecycle labels — checked before dependency to prevent "Ready" for labelled issues
-        var labels = issue.Labels;
-        if (labels.Any(l => l.Equals(AgentLabels.InProgress, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.InProgress;
-        if (labels.Any(l => l.Equals(AgentLabels.Done, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Done;
-        if (labels.Any(l => l.Equals(AgentLabels.Error, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Error;
-        if (labels.Any(l => l.Equals(AgentLabels.WontDo, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.WontDo;
-        if (labels.Any(l => l.Equals(AgentLabels.Cancelled, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Cancelled;
-        if (labels.Any(l => l.Equals(AgentLabels.NeedsRefinement, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.NeedsRefinement;
-        if (labels.Any(l => l.Equals(AgentLabels.Next, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Queued;
-        if (labels.Any(l => l.Equals(AgentLabels.Epic, StringComparison.OrdinalIgnoreCase)
-                         || l.Equals(AgentLabels.EpicApproved, StringComparison.OrdinalIgnoreCase)
-                         || l.Equals(AgentLabels.EpicCheck, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Epic;
-        if (labels.Any(l => l.Equals(AgentLabels.Review, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.WaitingForReview;
-        if (labels.Any(l => l.Equals(AgentLabels.Triage, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Triage;
-        if (labels.Any(l => l.Equals("backlog", StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Parked;
+        foreach (var (names, state) in LabelStates)
+        {
+            if (issue.Labels.Any(l => names.Contains(l, StringComparer.OrdinalIgnoreCase))) return state;
+        }
 
         // 3. Dependency check
         if (readiness is { IsReady: false }) return IssueDisplayState.Blocked;
