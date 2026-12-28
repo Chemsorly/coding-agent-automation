@@ -4,6 +4,7 @@ using CodingAgent.Pipeline.Interfaces;
 using CodingAgent.Pipeline.Models;
 using CodingAgent.Pipeline.Services;
 using CodingAgent.Pipeline.Services.Prompts;
+using CodingAgent.Pipeline.UnitTests.Helpers;
 using KiroCliLib.Core;
 
 namespace CodingAgent.Pipeline.UnitTests;
@@ -383,6 +384,27 @@ public class AgentPhaseExecutorCodeGenTests
         capturedPrompt!.Should().Be("custom prompt\n\n" + PromptBuilder.BuildBaselineFailureSection(_run.BaselineFailureDetails));
         capturedPrompt.Should().Contain("## Checks that fail before your change");
         capturedPrompt.Should().Contain("  ❌ Tests: Rework baseline test failure");
+    }
+
+    [Fact]
+    public async Task CodeGeneration_PartOfAnEpic_CarriesTheScopeBoundary_AlsoInRework()
+    {
+        EpicScopeTestData.MakePartOfAnEpic(_run);
+        // With a failed baseline, so that the section has to come after that section.
+        _run.BaselineFailureDetails = ["  ❌ Tests: Tests failed: 1 failed"];
+        var context = BuildContext();
+        var implementationPrompt = PromptBuilder.BuildPrompt(
+            context.Config.ImplementationPrompt, context.Issue, context.ParsedIssue);
+        var afterThePrompt = "\n\n" + PromptBuilder.BuildBaselineFailureSection(_run.BaselineFailureDetails)
+            + "\n\n" + EpicScopeText.ForWork(_run);
+        var prompts = new List<string?>();
+        CapturePrompt(prompts.Add);
+
+        await _executor.ExecuteCodeGenerationAsync(context, CancellationToken.None);
+        await _executor.ExecuteCodeGenerationAsync(context, CancellationToken.None, promptOverride: "rework prompt");
+
+        prompts.Should().Equal(implementationPrompt + afterThePrompt, "rework prompt" + afterThePrompt);
+        prompts.Should().AllSatisfy(p => p.Should().Contain(EpicScopeTestData.Heading).And.EndWith(EpicScopeText.WorkRule));
     }
 
     private void CapturePrompt(Action<string?> onPrompt)

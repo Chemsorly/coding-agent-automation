@@ -50,6 +50,12 @@ Every epic follows the same two-phase workflow. The only difference is its scope
 
 See [Projects — Multi-Repo](projects.md#use-case-multi-repo-cross-repo-decomposition) for a cross-repo setup.
 
+## What a Sub-Issue's Run Knows About the Epic
+
+An implementation run on a sub-issue gets a "Scope boundary" in its prompts: the other parts of the epic and whether each one is open, done or dropped, read from the tracker when the run starts. The agent builds only its own part and names anything else that is missing in the pull request. Reviewers do not report another part's work as missing.
+
+The parts come from the links in the tracker: native sub-issues on GitHub; on GitLab, issues that are linked to the epic and carry `agent:generated`. This also works for an epic you split by hand. On GitHub, add the issues as sub-issues. On GitLab, link them and give them the label. An issue that is only mentioned in the epic's text does not count.
+
 ## Label State Machine
 
 | Current Label | Trigger | Next Label |
