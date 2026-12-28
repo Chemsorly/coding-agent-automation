@@ -134,6 +134,24 @@ public class LabelStateMachineTests
             .Should().BeTrue();
     }
 
+    [Fact]
+    public void EpicCheck_MovesToInProgress_AndBack()
+    {
+        LabelStateMachine.IsValidTransition(AgentLabels.EpicCheck, AgentLabels.InProgress)
+            .Should().BeTrue();
+        LabelStateMachine.IsValidTransition(AgentLabels.InProgress, AgentLabels.EpicCheck)
+            .Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(AgentLabels.Error)]
+    [InlineData(AgentLabels.TriageReview)]
+    public void EpicCheck_CanBeSetAgain_AfterAFailedOrReviewedCheck(string currentLabel)
+    {
+        LabelStateMachine.IsValidTransition(currentLabel, AgentLabels.EpicCheck)
+            .Should().BeTrue();
+    }
+
     // ── Invalid Transitions ────────────────────────────────────────────────
 
     [Fact]

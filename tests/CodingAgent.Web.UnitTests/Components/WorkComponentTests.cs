@@ -869,7 +869,7 @@ public class WorkComponentTests : BunitContext
     private static readonly HashSet<string> s_notReadyLabels = new(StringComparer.OrdinalIgnoreCase)
     {
         AgentLabels.Done, AgentLabels.Error, AgentLabels.NeedsRefinement, AgentLabels.WontDo, AgentLabels.Cancelled,
-        AgentLabels.InProgress, AgentLabels.Next, AgentLabels.Epic, AgentLabels.EpicApproved, AgentLabels.EpicReview, "backlog",
+        AgentLabels.InProgress, AgentLabels.Next, AgentLabels.Epic, AgentLabels.EpicApproved, AgentLabels.EpicReview, AgentLabels.EpicCheck, "backlog",
     };
 
     /// <summary>
@@ -1008,6 +1008,24 @@ public class WorkComponentTests : BunitContext
         await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
 
         FindBacklogChip(cut).TextContent.Trim().Should().Be(expected);
+        FindBacklogChip(cut).GetAttribute("style").Should().Be("color: var(--text-muted); background: var(--bg-hover);");
+    }
+
+    // An epic waiting for its parts carries agent:epic-check: it is an epic, not work to start.
+    [Theory]
+    [InlineData(AgentLabels.EpicCheck)]
+    [InlineData("Agent:Epic-Check")]
+    public async Task BacklogCard_EpicCheckIssue_ShowsEpic(string label)
+    {
+        SetupBacklogProvider(new[]
+        {
+            new IssueSummary { Identifier = "42", Title = "Waiting epic", Labels = [label], Description = "", Url = null },
+        });
+
+        var cut = Render<Work>();
+        await cut.WaitForStateAsync(() => !cut.Markup.Contains("checking…"), TimeSpan.FromSeconds(5));
+
+        FindBacklogChip(cut).TextContent.Trim().Should().Be("Epic");
         FindBacklogChip(cut).GetAttribute("style").Should().Be("color: var(--text-muted); background: var(--bg-hover);");
     }
 

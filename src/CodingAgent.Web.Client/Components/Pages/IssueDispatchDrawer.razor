@@ -186,7 +186,8 @@
         if (labels.Any(l => l.Equals(AgentLabels.Next, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Queued;
         if (labels.Any(l => l.Equals(AgentLabels.Epic, StringComparison.OrdinalIgnoreCase)
                          || l.Equals(AgentLabels.EpicApproved, StringComparison.OrdinalIgnoreCase)
-                         || l.Equals(AgentLabels.EpicReview, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Epic;
+                         || l.Equals(AgentLabels.EpicReview, StringComparison.OrdinalIgnoreCase)
+                         || l.Equals(AgentLabels.EpicCheck, StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Epic;
         if (labels.Any(l => l.Equals("backlog", StringComparison.OrdinalIgnoreCase))) return IssueDisplayState.Parked;
 
         // 3. Dependency check

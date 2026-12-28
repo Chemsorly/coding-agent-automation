@@ -21,6 +21,9 @@ public static class AgentLabels
     public const string EpicReview = "agent:epic-review";
     public const string EpicApproved = "agent:epic-approved";
 
+    /// <summary>On an epic: check it when all its parts are closed. The run is a triage in another mode.</summary>
+    public const string EpicCheck = "agent:epic-check";
+
     // Triage labels: agent:triage starts a triage of the issue; agent:triage-review means an attempt
     // finished and its root cause analysis is posted. The drafts are approved in the app, never by a label.
     public const string Triage = "agent:triage";
@@ -44,6 +47,7 @@ public static class AgentLabels
         (Epic, "7057ff"),
         (EpicReview, "fbca04"),
         (EpicApproved, "0e8a16"),
+        (EpicCheck, "5319e7"),
         (Triage, "0b7285"),
         (TriageReview, "fbca04")
     };
@@ -120,6 +124,7 @@ public static class AgentLabels
         Epic,
         EpicApproved,
         EpicReview,
+        EpicCheck,
     };
 
     /// <summary>
@@ -189,6 +194,6 @@ public static class AgentLabels
     public static readonly IReadOnlyList<string> DualLabelResolutionPrecedence = new[]
     {
         Done, Error, NeedsRefinement, WontDo, Cancelled, EpicReview, TriageReview, EpicApproved,
-        InProgress, Epic, Triage, Rework, Next
+        InProgress, Epic, EpicCheck, Triage, Rework, Next
     };
 }
