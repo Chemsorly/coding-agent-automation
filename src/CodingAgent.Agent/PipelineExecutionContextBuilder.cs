@@ -348,26 +348,30 @@ internal sealed class PipelineExecutionContextBuilder
                 "Ensure the PipelineExecutionContextBuilder is constructed with a non-null 'finalization' parameter.");
         }
 
-        await _finalization.RunFullPrCreationAsync(
-            new PrCreationRequest
-            {
-                Run = run,
-                IsDraft = isDraft,
-                PrOrchestrator = context.PrOrchestrator,
-                RepoProvider = context.RepoProvider,
-                AgentProvider = context.AgentProvider,
-                BrainProvider = context.BrainProvider,
-                BrainSync = context.BrainSync,
-                Config = context.Config,
-                Issue = context.Job.IssueDetail,
-                IssueComments = context.Job.IssueComments,
-                FeedbackService = _feedbackService,
-                HistoryService = _historyService,
-                EmitOutputLine = context.EmitOutputLine,
-                TransitionCallback = step => context.ReportStepTransition?.Invoke(step, ct) ?? Task.CompletedTask,
-                Secrets = RunOutputSecrets(context.IssueOps.SecretsToMask, context.Job.McpServers),
-            },
-            ct);
+        var request = new PrCreationRequest
+        {
+            Run = run,
+            IsDraft = isDraft,
+            PrOrchestrator = context.PrOrchestrator,
+            RepoProvider = context.RepoProvider,
+            AgentProvider = context.AgentProvider,
+            BrainProvider = context.BrainProvider,
+            BrainSync = context.BrainSync,
+            Config = context.Config,
+            Issue = context.Job.IssueDetail,
+            IssueComments = context.Job.IssueComments,
+            FeedbackService = _feedbackService,
+            HistoryService = _historyService,
+            EmitOutputLine = context.EmitOutputLine,
+            TransitionCallback = step => context.ReportStepTransition?.Invoke(step, ct) ?? Task.CompletedTask,
+            Secrets = RunOutputSecrets(context.IssueOps.SecretsToMask, context.Job.McpServers),
+        };
+
+        // A rework run adds commits to the pull request that already exists; it never creates or rewrites one.
+        if (run.RunType == PipelineRunType.Rework)
+            await _finalization.FinalizeReworkAsync(request, ct);
+        else
+            await _finalization.RunFullPrCreationAsync(request, ct);
     }
 
     /// <summary>

@@ -2200,6 +2200,35 @@ public class LocalPipelineExecutorTests : IDisposable
         _mockOrchestrator.Object, _mockHttpClientFactory.Object, _defaultConfig,
         _mockQualityGateValidator.Object, _mockLogger.Object, AgentIdentity: new AgentId("test-agent")));
 
+    // ── BuildReworkStepPipeline (issue #4906) ───────────────────────────
+
+    [Fact]
+    public async Task BuildReworkStepPipeline_IsTheFullPrefixThenTheReworkSteps()
+    {
+        var job = CreateMinimalJobAssignment();
+        await using var connection = CreateDisconnectedHubConnection();
+        var proxy = new OrchestratorProxy(() => connection, "test-job");
+        var repoConfig = CreateMinimalRepoConfig();
+
+        var steps = AgentStepPipelineBuilder.BuildReworkStepPipeline(job, proxy, repoConfig);
+
+        steps.Select(s => s.GetType()).Should().Equal(
+            typeof(CloneRepositoryStep),
+            typeof(EnsureAgentGitignoreStep),
+            typeof(WriteMcpConfigStep),
+            typeof(WriteSteeringStep),
+            typeof(RunEnvironmentSetupStep),
+            typeof(SyncBrainPreRunStep),
+            typeof(WriteBrainSkillsStep),
+            typeof(DownloadIssueImagesStep),
+            typeof(PrepareReworkStep),
+            typeof(CreateBranchStep),
+            typeof(VerifyBaselineStep),
+            typeof(AwaitBaselineStep),
+            typeof(GenerateReworkStep),
+            typeof(RunQualityGatesStep));
+    }
+
     // ── BuildReviewStepPipeline ─────────────────────────────────────────
 
     [Fact]

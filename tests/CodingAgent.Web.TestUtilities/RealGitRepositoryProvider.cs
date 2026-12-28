@@ -65,6 +65,9 @@ public sealed class RealGitRepositoryProvider : IRepositoryProvider
     /// <summary>PR numbers for which <see cref="UpdatePullRequestBranchAsync"/> was called.</summary>
     public List<int> BranchUpdateCalls { get; } = [];
 
+    /// <summary>Per-PR conversation comments. PRs not in the dictionary have none.</summary>
+    public Dictionary<int, List<PrConversationComment>> PrComments { get; } = [];
+
     /// <summary>Every review submitted through either <c>SubmitPullRequestReviewAsync</c> overload.</summary>
     public List<(int PrNumber, string Body, PullRequestReviewType Type)> PostedReviews { get; } = [];
 
@@ -309,6 +312,16 @@ public sealed class RealGitRepositoryProvider : IRepositoryProvider
         {
             IReadOnlyList<string> issues = PrLinkedIssues.TryGetValue(prNumber, out var list) ? list.ToList() : [];
             return Task.FromResult(issues);
+        }
+    }
+
+    public Task<IReadOnlyList<PrConversationComment>> ListPullRequestCommentsAsync(
+        int prNumber, string prAuthor, CancellationToken ct)
+    {
+        lock (_lock)
+        {
+            IReadOnlyList<PrConversationComment> comments = PrComments.TryGetValue(prNumber, out var list) ? list.ToList() : [];
+            return Task.FromResult(comments);
         }
     }
 

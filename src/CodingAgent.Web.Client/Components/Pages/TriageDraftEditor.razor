@@ -13,16 +13,19 @@
     {
         <div class="triage-drawer-body" data-testid="triage-draft-editor">
             <span class="triage-hint">@Context</span>
-            <div class="triage-field">
-                <span class="triage-label">Kind</span>
-                <div class="cockpit-segmented" role="group" aria-label="Kind">
-                    @foreach (var kind in Kinds)
-                    {
-                        <button type="button" class="cockpit-seg-btn @(_kind == kind ? "is-active" : "")" aria-pressed="@(_kind == kind ? "true" : "false")"
-                                @onclick="() => _kind = kind">@TriageDisplay.KindLabel(kind)</button>
-                    }
+            @if (!HideKind)
+            {
+                <div class="triage-field">
+                    <span class="triage-label">Kind</span>
+                    <div class="cockpit-segmented" role="group" aria-label="Kind">
+                        @foreach (var kind in Kinds)
+                        {
+                            <button type="button" class="cockpit-seg-btn @(_kind == kind ? "is-active" : "")" aria-pressed="@(_kind == kind ? "true" : "false")"
+                                    @onclick="() => _kind = kind">@TriageDisplay.KindLabel(kind)</button>
+                        }
+                    </div>
                 </div>
-            </div>
+            }
             <div class="triage-field">
                 <label class="triage-label" for="triage-draft-repo">Repository</label>
                 <select id="triage-draft-repo" class="triage-input" @bind="_repository" data-testid="triage-draft-repo">
@@ -80,6 +83,10 @@
     [Parameter] public IReadOnlyList<string> Repositories { get; set; } = [];
 
     [Parameter] public bool Busy { get; set; }
+
+    /// <summary>Hides the kind buttons, for the drafts of an epic check; the draft keeps its kind.</summary>
+    [Parameter] public bool HideKind { get; set; }
+
     [Parameter] public string? Error { get; set; }
     [Parameter] public EventCallback<TriageDraft> OnSave { get; set; }
     [Parameter] public EventCallback<string> OnReset { get; set; }

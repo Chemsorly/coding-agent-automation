@@ -49,4 +49,16 @@ public class AgentWorkspacePathsTests
     {
         AgentWorkspacePaths.RefactoringAnalysisFilePath.Should().Be(".agent/refactoring-analysis.md");
     }
+
+    [Fact]
+    public void PullRequestContextFilePath_IsAgentPullRequestMd()
+    {
+        AgentWorkspacePaths.PullRequestContextFilePath.Should().Be(".agent/pull-request.md");
+    }
+
+    [Fact]
+    public void ReworkSummaryFilePath_IsAgentReworkSummaryMd()
+    {
+        AgentWorkspacePaths.ReworkSummaryFilePath.Should().Be(".agent/rework-summary.md");
+    }
 }

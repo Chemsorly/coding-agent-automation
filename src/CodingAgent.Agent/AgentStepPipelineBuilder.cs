@@ -6,7 +6,7 @@ using CodingAgent.Pipeline.Services.Steps;
 namespace CodingAgent.Agent;
 
 /// <summary>
-/// Constructs ordered step pipelines for each run type (implementation, review, decomposition).
+/// Constructs ordered step pipelines for each run type (implementation, review, rework, decomposition).
 /// Extracted from <see cref="LocalPipelineExecutor"/> to reduce file size and merge conflict surface.
 /// </summary>
 internal static class AgentStepPipelineBuilder
@@ -78,6 +78,26 @@ internal static class AgentStepPipelineBuilder
             new CloneProjectReviewRepositoriesStep(),
             new ReviewCodeStep(),
             new PostReviewFindingsStep()
+        ]);
+        return steps;
+    }
+
+    /// <summary>
+    /// Builds the step pipeline for a PR rework run: the full prefix, then PrepareRework → CreateBranch →
+    /// VerifyBaseline → AwaitBaseline → GenerateRework → RunQualityGates. There is no analysis, code review or
+    /// pull request creation.
+    /// </summary>
+    internal static IReadOnlyList<IPipelineStep> BuildReworkStepPipeline(
+        JobAssignmentMessage job, OrchestratorProxy proxy, ProviderConfig repoConfig)
+    {
+        var steps = BuildFullPrefix(job, proxy, repoConfig);
+        steps.AddRange([
+            new PrepareReworkStep(),
+            new CreateBranchStep(),
+            new VerifyBaselineStep(),
+            new AwaitBaselineStep(),
+            new GenerateReworkStep(),
+            new RunQualityGatesStep()
         ]);
         return steps;
     }

@@ -191,6 +191,88 @@ public sealed class PullRequestFinalizationService
     }
 
     /// <summary>
+    /// Ends a PR rework run: pushes the changes the quality gates passed on, posts one comment on the pull request
+    /// and sets the run's final state. <see cref="PrCreationRequest.IsDraft"/> only says that the gates failed: the
+    /// pull request's title, description and draft state stay as they are.
+    /// </summary>
+    public async Task FinalizeReworkAsync(PrCreationRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var run = request.Run;
+        var gatesFailed = request.IsDraft;
+
+        using var activity = PipelineTelemetry.ActivitySource.StartActivity("FinalizeRework");
+        activity?.SetTag(PipelineRunIdTag, run.RunId);
+        activity?.SetTag("pipeline.issue", run.IssueIdentifier);
+        PipelineTelemetry.SetProjectTags(activity, run.ProjectId, run.ProjectName);
+
+        await request.TransitionCallback(PipelineStep.FinalizingPullRequest);
+
+        // Without a quality report no gate has seen the files, so nothing of them may reach the pull request.
+        var pushFailed = !gatesFailed && run.LatestQualityReport is not null
+            && !await TryPushReworkAsync(request, ct);
+
+        var head = await request.RepoProvider.GetHeadCommitShaAsync(run.WorkspacePath!, ct);
+        var pushed = run.HasPushedCommits && head != run.ReworkStartSha;
+        var summary = await ReadReworkSummaryAsync(run, ct);
+
+        var failed = gatesFailed || pushFailed || (!pushed && summary is null);
+        if (failed)
+            run.FailureReason ??= DefaultReworkFailureReason(gatesFailed, pushed);
+
+        var status = ReworkStatusLine(run, failed, pushed, head);
+        // Masked before Build cuts it, so that no part of a secret survives at the cut.
+        var maskedSummary = summary is null ? null : SecretMasker.Mask(summary, request.Secrets);
+        var body = SecretMasker.Mask(PullRequestReworkComment.Build(run, maskedSummary, status), request.Secrets);
+        await PullRequestReworkComment.TryPostAsync(request.RepoProvider, run, body, _logger, ct);
+
+        run.MarkCompleted();
+        run.CurrentStep = failed ? PipelineStep.Failed : PipelineStep.Completed;
+        run.FinalLabel = failed ? AgentLabels.Error : AgentLabels.Done;
+    }
+
+    /// <summary>Commits and pushes a rework run's changes. False, with the run's failure reason set, when that fails.</summary>
+    private async Task<bool> TryPushReworkAsync(PrCreationRequest request, CancellationToken ct)
+    {
+        var run = request.Run;
+        try
+        {
+            await request.PrOrchestrator.CommitAndPushReworkAsync(run, request.RepoProvider, request.Config, ct);
+            return true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.Warning(ex, "Pipeline {RunId} could not push the rework changes", run.RunId);
+            run.FailureReason = $"The changes could not be pushed: {SecretMasker.Mask(ex.Message, request.Secrets)}";
+            return false;
+        }
+    }
+
+    private static async Task<string?> ReadReworkSummaryAsync(PipelineRun run, CancellationToken ct)
+    {
+        var path = Path.Combine(run.WorkspacePath!, AgentWorkspacePaths.ReworkSummaryFilePath);
+        if (!File.Exists(path))
+            return null;
+
+        var summary = await File.ReadAllTextAsync(path, ct);
+        return string.IsNullOrWhiteSpace(summary) ? null : summary.TrimEnd();
+    }
+
+    private static string ReworkStatusLine(PipelineRun run, bool failed, bool pushed, string head) => (failed, pushed) switch
+    {
+        (true, _) => $"❌ {run.FailureReason}",
+        (false, true) => $"✅ Pushed to `{run.BranchName}`, now at {head[..Math.Min(8, head.Length)]}.",
+        _ => "ℹ️ No code was changed."
+    };
+
+    private static string DefaultReworkFailureReason(bool gatesFailed, bool pushed) => (gatesFailed, pushed) switch
+    {
+        (true, true) => "Quality gates failed after the retries. The commits pushed so far stay on the branch.",
+        (true, false) => "Quality gates failed after the retries. Nothing was pushed.",
+        _ => "The agent changed nothing and did not say why."
+    };
+
+    /// <summary>
     /// Runs the full post-PR finalization sequence: PR description → reflection → brain sync → feedback.
     /// Conditionally skips steps based on isDraft, brain provider availability, and config.
     /// Does not set CompletedAt or CurrentStep — those remain the caller's responsibility.

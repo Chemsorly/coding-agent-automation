@@ -91,6 +91,9 @@ public static partial class PipelineFormatting
         return sb.ToString().TrimEnd();
     }
 
+    /// <summary>The message of the commit a PR rework run adds to the pull request.</summary>
+    public const string ReworkCommitMessage = "fix: address review feedback\n\n" + PipelineConstants.AutomatedCommitSuffix;
+
     /// <summary>
     /// Generates a commit message in conventional format.
     /// </summary>

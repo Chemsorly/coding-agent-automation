@@ -27,7 +27,10 @@ public class TriageListAndFormComponentTests : BunitContext
 
     private static readonly PipelineProject Shop = new()
     {
-        Id = ShopProjectId, Name = "Shop", Enabled = true, TemplateIds = ["t1", "t2"],
+        Id = ShopProjectId,
+        Name = "Shop",
+        Enabled = true,
+        TemplateIds = ["t1", "t2"],
         McpServers = [new McpServerConfig { Name = "grafana" }],
     };
     private static readonly PipelineProject Billing = new() { Id = OtherProjectId, Name = "Billing", Enabled = true };
@@ -96,6 +99,28 @@ public class TriageListAndFormComponentTests : BunitContext
         rows[0].QuerySelector("a.triage-row-title")!.GetAttribute("href").Should().StartWith("triage/");
         // Cost/token column shows the latest usage for the first row (188.0K tokens).
         rows[0].QuerySelector("[data-testid='usage-cost']")!.TextContent.Should().Be("188.0K tokens");
+    }
+
+    [Fact]
+    public void List_EpicCheck_ReadsGapsToReview()
+    {
+        ListReturns(
+            AsEpicCheck(ListItem(TriageStatus.NeedsReview, "Export epic", TriageSource.Issue, TriageVerdict.GapsFound)),
+            AsEpicCheck(ListItem(TriageStatus.NeedsReview, "Search epic", TriageSource.Issue, TriageVerdict.GapsFound, drafts: 2)),
+            ListItem(TriageStatus.NeedsReview, "Orders stuck", verdict: TriageVerdict.CauseFound),
+            AsEpicCheck(ListItem(TriageStatus.GoalsMet, "Login epic", TriageSource.Issue, TriageVerdict.GoalsMet)));
+        Services.AddTestAccess(TestAccess.Scoped((ShopProjectId, AccessRole.Operator)));
+
+        var cut = Render<Triage>();
+
+        var rows = cut.FindAll("[data-testid='triage-row']");
+        rows.Select(r => r.QuerySelector("td .triage-pill")!.TextContent.Trim())
+            .Should().Equal("Gaps to review", "Gaps to review", "RCA ready", "Goals met");
+        rows.Select(r => r.QuerySelector(".triage-row-sub")!.TextContent).Should().Equal(
+            "Attempt 1 · gaps to review", "Attempt 1 · 2 issue drafts to review", "Attempt 1 · RCA to review", "Attempt 1 · every goal is met");
+        rows[0].TextContent.Should().NotContain("RCA");
+        rows[1].TextContent.Should().NotContain("RCA");
+        rows[3].TextContent.Should().NotContain("RCA");
     }
 
     [Fact]
@@ -246,6 +271,25 @@ public class TriageListAndFormComponentTests : BunitContext
         cut.Find("[data-testid='triage-title']").Blur();
 
         cut.Find("[data-testid='triage-similar']").TextContent.Should().Contain("Payment page timeout").And.Contain("Duplicate");
+    }
+
+    [Fact]
+    public void New_SimilarEpicCheck_ReadsGapsToReview()
+    {
+        var epic = AsEpicCheck(ListItem(TriageStatus.NeedsReview, "Export epic", TriageSource.Issue));
+        var bug = ListItem(TriageStatus.NeedsReview, "Payment page timeout");
+        _triages.Setup(t => t.FindSimilarAsync(ShopProjectId, "Checkout returns 502", It.IsAny<CancellationToken>()))
+            .ReturnsAsync([epic, bug]);
+        Services.AddTestAccess(TestAccess.Scoped((ShopProjectId, AccessRole.Operator)));
+        var cut = Render<TriageNew>();
+
+        cut.Find("[data-testid='triage-title']").Input("Checkout returns 502");
+        cut.Find("[data-testid='triage-title']").Blur();
+
+        var epicEntry = cut.Find($"[data-testid='triage-similar'] a[href='triage/{epic.Id}']");
+        epicEntry.QuerySelector(".triage-pill")!.TextContent.Should().Be("Gaps to review");
+        epicEntry.TextContent.Should().NotContain("RCA");
+        cut.Find($"[data-testid='triage-similar'] a[href='triage/{bug.Id}'] .triage-pill").TextContent.Should().Be("RCA ready");
     }
 
     [Fact]

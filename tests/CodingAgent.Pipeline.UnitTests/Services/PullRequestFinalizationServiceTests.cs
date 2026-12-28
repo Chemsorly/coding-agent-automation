@@ -4287,4 +4287,383 @@ public class PullRequestFinalizationServiceTests
 
         await act.Should().ThrowAsync<OperationCanceledException>();
     }
+
+    // ── FinalizeReworkAsync (issue #4906) ──
+
+    private const string ReworkStart = "1111111111111111";
+    private const string ReworkHead = "0123456789abcdef";
+
+    private static readonly QualityGateReport PassedGates = new()
+    {
+        Compilation = new GateResult { GateName = "Compilation", Passed = true, Details = "OK" },
+        Tests = new GateResult { GateName = "Tests", Passed = true, Details = "OK" }
+    };
+
+    private static readonly QualityGateReport FailedGates = new()
+    {
+        Compilation = new GateResult { GateName = "Compilation", Passed = false, Details = "error" },
+        Tests = new GateResult { GateName = "Tests", Passed = true, Details = "OK" }
+    };
+
+    /// <summary>A rework run with its own workspace, the repository it pushes to and what was posted.</summary>
+    private sealed class ReworkFixture : IDisposable
+    {
+        private readonly TempDirectory _workspace = new();
+
+        public ReworkFixture(QualityGateReport? report, string head = ReworkHead, string? summary = "- **Done** renamed it")
+        {
+            Run = CreateRun();
+            Run.WorkspacePath = _workspace.Path;
+            Run.BranchName = "fix/cache";
+            Run.ReworkStartSha = ReworkStart;
+            Run.LatestQualityReport = report;
+            Run.LinkedPullRequest = new LinkedPullRequest
+            {
+                Number = 61,
+                BranchName = "fix/cache",
+                Url = "https://github.com/org/repo/pull/61",
+                IsDraft = false
+            };
+            if (summary is not null)
+            {
+                Directory.CreateDirectory(Path.Combine(_workspace.Path, ".agent"));
+                File.WriteAllText(Path.Combine(_workspace.Path, ".agent", "rework-summary.md"), summary);
+            }
+
+            Repo.Setup(r => r.GetHeadCommitShaAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(head);
+            Repo.Setup(r => r.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(),
+                    It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
+                .ReturnsAsync(Array.Empty<string>());
+            Repo.Setup(r => r.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(),
+                    It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .Returns(Task.CompletedTask);
+            Repo.Setup(r => r.GetFileChangesAsync(It.IsAny<WorkspacePath>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync([new FileChangeSummary("Modified", "a.cs", LinesAdded: 3, LinesDeleted: 1)]);
+            Repo.Setup(r => r.SubmitPullRequestReviewAsync(
+                    It.IsAny<int>(), It.IsAny<string>(), It.IsAny<PullRequestReviewType>(), It.IsAny<CancellationToken>()))
+                .Callback<int, string, PullRequestReviewType, CancellationToken>((number, body, type, _) =>
+                    Posted.Add((number, body, type)))
+                .Returns(Task.CompletedTask);
+        }
+
+        public PipelineRun Run { get; }
+        public Mock<IRepositoryProvider> Repo { get; } = new();
+        public List<(int Number, string Body, PullRequestReviewType Type)> Posted { get; } = [];
+        public List<PipelineStep> Transitions { get; } = [];
+        public PipelineConfiguration Config { get; } = new()
+        {
+            BlacklistedPaths = [".agent", "secrets/"],
+            PipelineInjectedPaths = ["CLAUDE.md"]
+        };
+
+        public PrCreationRequest Request(bool gatesFailed, Serilog.ILogger logger, Dictionary<string, string>? secrets = null) => new()
+        {
+            Run = Run,
+            IsDraft = gatesFailed,
+            PrOrchestrator = new PullRequestOrchestrator(logger),
+            RepoProvider = Repo.Object,
+            AgentProvider = Mock.Of<IAgentProvider>(),
+            BrainProvider = null,
+            BrainSync = null,
+            Config = Config,
+            Issue = null,
+            IssueComments = null,
+            FeedbackService = new FeedbackService(logger),
+            HistoryService = null,
+            EmitOutputLine = _ => { },
+            TransitionCallback = step =>
+            {
+                Transitions.Add(step);
+                return Task.CompletedTask;
+            },
+            Secrets = secrets ?? []
+        };
+
+        public void VerifyPushed(Times times) =>
+            Repo.Verify(r => r.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(),
+                It.IsAny<bool>(), It.IsAny<CancellationToken>()), times);
+
+        public void VerifyCommitted(Times times) =>
+            Repo.Verify(r => r.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()), times);
+
+        public void Dispose() => _workspace.Dispose();
+    }
+
+    private void AssertEnded(ReworkFixture fixture, bool failed, string status)
+    {
+        fixture.Posted.Should().ContainSingle();
+        fixture.Posted[0].Number.Should().Be(61);
+        fixture.Posted[0].Type.Should().Be(PullRequestReviewType.Comment);
+        fixture.Posted[0].Body.Should().Contain($"\n\n{status}\n\n");
+        fixture.Run.CurrentStep.Should().Be(failed ? PipelineStep.Failed : PipelineStep.Completed);
+        fixture.Run.FinalLabel.Should().Be(failed ? AgentLabels.Error : AgentLabels.Done);
+        fixture.Run.CompletedAt.Should().NotBeNull();
+        fixture.Run.PullRequestUrl.Should().BeNull();
+        fixture.Run.PullRequestNumber.Should().BeNull();
+        fixture.Transitions.Should().Equal(PipelineStep.FinalizingPullRequest);
+        fixture.Repo.Verify(r => r.UpdatePullRequestAsync(
+            It.IsAny<int>(), It.IsAny<string>(), It.IsAny<bool?>(), It.IsAny<CancellationToken>()), Times.Never);
+        fixture.Repo.Verify(r => r.CreatePullRequestAsync(
+            It.IsAny<PullRequestInfo>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_PassedGates_CommitsPushesCommentsAndSucceeds()
+    {
+        using var fixture = new ReworkFixture(PassedGates);
+        using var cts = new CancellationTokenSource();
+
+        await _sut.FinalizeReworkAsync(fixture.Request(gatesFailed: false, _logger.Object), cts.Token);
+
+        fixture.Repo.Verify(r => r.CommitAllAsync(fixture.Run.WorkspacePath!,
+            "fix: address review feedback\n\nAutomated implementation via pipeline",
+            fixture.Config.BlacklistedPaths, cts.Token, fixture.Config.PipelineInjectedPaths), Times.Once);
+        fixture.VerifyCommitted(Times.Once());
+        fixture.Repo.Verify(r => r.PushBranchAsync(
+            fixture.Run.WorkspacePath!, new BranchName("fix/cache"), true, cts.Token), Times.Once);
+        fixture.VerifyPushed(Times.Once());
+        AssertEnded(fixture, failed: false, "✅ Pushed to `fix/cache`, now at 01234567.");
+        fixture.Posted[0].Body.Should().Be(PullRequestReworkComment.Build(
+            fixture.Run, "- **Done** renamed it", "✅ Pushed to `fix/cache`, now at 01234567."));
+        fixture.Run.HasPushedCommits.Should().BeTrue();
+        fixture.Run.FailureReason.Should().BeNull();
+        fixture.Run.FilesChangedCount.Should().Be(1);
+        fixture.Run.LinesAdded.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_NothingChangedWithASummary_SucceedsWithoutCommitOrPush()
+    {
+        using var fixture = new ReworkFixture(report: null, head: ReworkStart, summary: "- **Answer** yes, it is safe");
+
+        await _sut.FinalizeReworkAsync(fixture.Request(gatesFailed: false, _logger.Object), CancellationToken.None);
+
+        fixture.VerifyCommitted(Times.Never());
+        fixture.VerifyPushed(Times.Never());
+        AssertEnded(fixture, failed: false, "ℹ️ No code was changed.");
+        fixture.Posted[0].Body.Should().Contain("- **Answer** yes, it is safe").And.NotContain("Quality gates:");
+        fixture.Run.FailureReason.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" \n\n ")]
+    public async Task FinalizeReworkAsync_NothingChangedWithoutASummary_Fails(string? summary)
+    {
+        using var fixture = new ReworkFixture(report: null, head: ReworkStart, summary: summary);
+
+        await _sut.FinalizeReworkAsync(fixture.Request(gatesFailed: false, _logger.Object), CancellationToken.None);
+
+        fixture.Run.FailureReason.Should().Be("The agent changed nothing and did not say why.");
+        AssertEnded(fixture, failed: true, "❌ The agent changed nothing and did not say why.");
+        fixture.Posted[0].Body.Should().Contain("The agent wrote no summary.");
+    }
+
+    [Theory]
+    [InlineData(false, "Quality gates failed after the retries. Nothing was pushed.")]
+    [InlineData(true, "Quality gates failed after the retries. The commits pushed so far stay on the branch.")]
+    public async Task FinalizeReworkAsync_FailedGates_PushNothingMoreAndFail(bool pushedBefore, string reason)
+    {
+        using var fixture = new ReworkFixture(FailedGates);
+        fixture.Run.HasPushedCommits = pushedBefore;
+
+        await _sut.FinalizeReworkAsync(fixture.Request(gatesFailed: true, _logger.Object), CancellationToken.None);
+
+        fixture.VerifyCommitted(Times.Never());
+        fixture.VerifyPushed(Times.Never());
+        fixture.Run.FailureReason.Should().Be(reason);
+        AssertEnded(fixture, failed: true, $"❌ {reason}");
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_FailedGates_KeepTheReasonTheGatesGave()
+    {
+        using var fixture = new ReworkFixture(FailedGates);
+        fixture.Run.FailureReason = "The commits are pushed, but the pull request has merge conflicts.";
+
+        await _sut.FinalizeReworkAsync(fixture.Request(gatesFailed: true, _logger.Object), CancellationToken.None);
+
+        AssertEnded(fixture, failed: true, "❌ The commits are pushed, but the pull request has merge conflicts.");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // The CI path pushes the branch even when it did not move.
+    public async Task FinalizeReworkAsync_HeadStillAtTheStart_DoesNotPush(bool pushedBefore)
+    {
+        // Gates ran, but everything the agent touched is excluded from the commit.
+        using var fixture = new ReworkFixture(PassedGates, head: ReworkStart);
+        fixture.Run.HasPushedCommits = pushedBefore;
+        fixture.Repo.Setup(r => r.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
+            .ThrowsAsync(new InvalidOperationException("No changes to commit"));
+
+        await _sut.FinalizeReworkAsync(fixture.Request(gatesFailed: false, _logger.Object), CancellationToken.None);
+
+        fixture.VerifyCommitted(Times.Once());
+        fixture.VerifyPushed(Times.Never());
+        AssertEnded(fixture, failed: false, "ℹ️ No code was changed.");
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_PushedWithoutASummary_Succeeds()
+    {
+        using var fixture = new ReworkFixture(PassedGates, summary: null);
+
+        await _sut.FinalizeReworkAsync(fixture.Request(gatesFailed: false, _logger.Object), CancellationToken.None);
+
+        AssertEnded(fixture, failed: false, "✅ Pushed to `fix/cache`, now at 01234567.");
+        fixture.Posted[0].Body.Should().Contain("The agent wrote no summary.");
+        fixture.Run.FailureReason.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("push", typeof(InvalidOperationException))]
+    [InlineData("push", typeof(HttpRequestException))]
+    [InlineData("commit", typeof(InvalidOperationException))]
+    [InlineData("commit", typeof(HttpRequestException))]
+    public async Task FinalizeReworkAsync_CommitOrPushThrows_PostsOneCommentWithTheReasonAndFails(
+        string failing, Type exceptionType)
+    {
+        using var fixture = new ReworkFixture(PassedGates);
+        var error = (Exception)Activator.CreateInstance(exceptionType, "the remote said no")!;
+        if (failing == "commit")
+        {
+            fixture.Repo.Setup(r => r.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(),
+                    It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
+                .ThrowsAsync(error);
+        }
+        else
+        {
+            fixture.Repo.Setup(r => r.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(),
+                    It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(error);
+        }
+
+        await _sut.FinalizeReworkAsync(fixture.Request(gatesFailed: false, _logger.Object), CancellationToken.None);
+
+        AssertEnded(fixture, failed: true, "❌ The changes could not be pushed: the remote said no");
+        fixture.Run.HasPushedCommits.Should().BeFalse();
+        _logger.Verify(l => l.Warning(error, It.IsAny<string>(), fixture.Run.RunId), Times.Once);
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_NothingLeftToCommitButHeadMoved_Pushes()
+    {
+        using var fixture = new ReworkFixture(PassedGates);
+        fixture.Repo.Setup(r => r.CommitAllAsync(It.IsAny<WorkspacePath>(), It.IsAny<string>(),
+                It.IsAny<IReadOnlyList<string>?>(), It.IsAny<CancellationToken>(), It.IsAny<IReadOnlyList<string>?>()))
+            .ThrowsAsync(new InvalidOperationException("No changes to commit"));
+
+        await _sut.FinalizeReworkAsync(fixture.Request(gatesFailed: false, _logger.Object), CancellationToken.None);
+
+        fixture.VerifyPushed(Times.Once());
+        AssertEnded(fixture, failed: false, "✅ Pushed to `fix/cache`, now at 01234567.");
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_PushRefused_PostsOneCommentWithTheMaskedReasonAndFails()
+    {
+        using var fixture = new ReworkFixture(PassedGates);
+        var refusal = new BranchPushRefusedException("history rewritten by hunter2-secret");
+        fixture.Repo.Setup(r => r.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(),
+                It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(refusal);
+
+        await _sut.FinalizeReworkAsync(
+            fixture.Request(gatesFailed: false, _logger.Object, new() { ["TOKEN"] = "hunter2-secret" }),
+            CancellationToken.None);
+
+        fixture.Run.FailureReason.Should().Be("The changes could not be pushed: history rewritten by ***");
+        AssertEnded(fixture, failed: true, "❌ The changes could not be pushed: history rewritten by ***");
+        fixture.Run.HasPushedCommits.Should().BeFalse();
+        _logger.Verify(l => l.Warning(refusal, It.IsAny<string>(), fixture.Run.RunId), Times.Once);
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_CancelledWhilePushing_PropagatesWithoutAComment()
+    {
+        using var fixture = new ReworkFixture(PassedGates);
+        fixture.Repo.Setup(r => r.PushBranchAsync(It.IsAny<WorkspacePath>(), It.IsAny<BranchName>(),
+                It.IsAny<bool>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new OperationCanceledException());
+
+        var act = () => _sut.FinalizeReworkAsync(
+            fixture.Request(gatesFailed: false, _logger.Object), CancellationToken.None);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        fixture.Posted.Should().BeEmpty();
+        fixture.Run.FailureReason.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_CommentCannotBePosted_TheResultStays()
+    {
+        using var fixture = new ReworkFixture(PassedGates);
+        fixture.Repo.Setup(r => r.SubmitPullRequestReviewAsync(
+                It.IsAny<int>(), It.IsAny<string>(), It.IsAny<PullRequestReviewType>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("503"));
+
+        await _sut.FinalizeReworkAsync(fixture.Request(gatesFailed: false, _logger.Object), CancellationToken.None);
+
+        fixture.Run.CurrentStep.Should().Be(PipelineStep.Completed);
+        fixture.Run.FinalLabel.Should().Be(AgentLabels.Done);
+        fixture.Run.FailureReason.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_MasksTheSummaryBeforeCuttingIt()
+    {
+        const string secret = "hunter2-secret";
+        // The secret straddles the 20,000 character cut: cutting first would leave its start in the comment.
+        using var fixture = new ReworkFixture(PassedGates, summary: new string('x', 19_995) + secret);
+
+        await _sut.FinalizeReworkAsync(
+            fixture.Request(gatesFailed: false, _logger.Object, new() { ["TOKEN"] = secret }),
+            CancellationToken.None);
+
+        fixture.Posted[0].Body.Should().Contain("xxx***").And.NotContain("hunt");
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_MasksTheWholeComment()
+    {
+        using var fixture = new ReworkFixture(PassedGates);
+        fixture.Run.ModelName = "model-hunter2-secret";
+
+        await _sut.FinalizeReworkAsync(
+            fixture.Request(gatesFailed: false, _logger.Object, new() { ["TOKEN"] = "hunter2-secret" }),
+            CancellationToken.None);
+
+        fixture.Posted[0].Body.Should().Contain("Model: model-***").And.NotContain("hunter2");
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_RecordsASpan()
+    {
+        using var fixture = new ReworkFixture(PassedGates);
+        var spans = new ConcurrentQueue<Activity>();
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == PipelineTelemetry.SourceName,
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            ActivityStopped = spans.Enqueue
+        };
+        ActivitySource.AddActivityListener(listener);
+        var runId = fixture.Run.RunId;
+
+        await _sut.FinalizeReworkAsync(fixture.Request(gatesFailed: false, _logger.Object), CancellationToken.None);
+
+        spans.Should().Contain(s => s.OperationName == "FinalizeRework" && (string?)s.GetTagItem("pipeline.run_id") == runId);
+    }
+
+    [Fact]
+    public async Task FinalizeReworkAsync_WithoutARequest_Throws()
+    {
+        var act = () => _sut.FinalizeReworkAsync(null!, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentNullException>();
+    }
 }

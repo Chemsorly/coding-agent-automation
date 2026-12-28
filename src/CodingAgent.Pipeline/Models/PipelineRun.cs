@@ -382,6 +382,12 @@ public sealed partial class PipelineRun
     /// <summary>Linked agent PR detected during rework mode, or null for new-issue runs.</summary>
     public LinkedPullRequest? LinkedPullRequest { get; set; }
 
+    /// <summary>HEAD before the agent changed the pull request. Agent-only — never leaves the pod.</summary>
+    public string? ReworkStartSha { get; set; }
+
+    /// <summary>Whether this run pushed the branch. Agent-only — never leaves the pod.</summary>
+    public bool HasPushedCommits { get; set; }
+
     /// <summary>Files with conflicts from rebase onto base branch, empty if no conflicts.</summary>
     public IReadOnlyList<string> MergeConflictFiles { get; set; } = Array.Empty<string>();
 

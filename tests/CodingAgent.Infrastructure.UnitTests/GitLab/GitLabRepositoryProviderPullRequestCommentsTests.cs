@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using CodingAgent.Infrastructure.GitLab;
+using Moq;
 using NGitLab;
 using NGitLab.Mock;
 using NGitLab.Mock.Config;
@@ -207,5 +208,34 @@ public class GitLabRepositoryProviderPullRequestCommentsTests
         comment.FilePath.Should().BeNull();
         comment.Line.Should().BeNull();
         comment.IsResolved.Should().BeNull("a plain note cannot be resolved");
+    }
+
+    [Fact]
+    public async Task ListPullRequestCommentsAsync_MarksOnlySystemNotes()
+    {
+        // NGitLab.Mock writes no system notes, so the discussion client is a Moq.
+        var discussions = new Mock<IMergeRequestDiscussionClient>();
+        discussions.Setup(d => d.All).Returns(
+        [
+            new MergeRequestDiscussion
+            {
+                Id = "thread-1",
+                Notes =
+                [
+                    new NGitLab.Models.MergeRequestComment { Body = "added 2 commits", System = true },
+                    new NGitLab.Models.MergeRequestComment { Body = "please rename it", System = false }
+                ]
+            }
+        ]);
+        var mergeRequestClient = new Mock<IMergeRequestClient>();
+        mergeRequestClient.Setup(m => m.Discussions(5)).Returns(discussions.Object);
+        var client = new Mock<IGitLabClient>();
+        client.Setup(c => c.GetMergeRequest(It.IsAny<ProjectId>())).Returns(mergeRequestClient.Object);
+
+        var provider = new GitLabRepositoryProvider(client.Object, 1, "main");
+        var result = await provider.ListPullRequestCommentsAsync(5, "prauthor", CancellationToken.None);
+
+        result.Select(c => (c.Body, c.IsSystemNote)).Should().BeEquivalentTo(
+            [("added 2 commits", true), ("please rename it", false)]);
     }
 }
