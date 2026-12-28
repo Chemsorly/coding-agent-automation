@@ -17,6 +17,9 @@ public sealed record TriageListFacts
     public string? IssueUrl { get; init; }
     public string? RequestedBy { get; init; }
 
+    /// <summary>Whether the latest attempt is an epic check.</summary>
+    public bool IsEpicCheck { get; init; }
+
     public static TriageListFacts From(TriageRecord record)
     {
         ArgumentNullException.ThrowIfNull(record);
@@ -34,7 +37,8 @@ public sealed record TriageListFacts
             LastAttemptOutcome = last?.Outcome,
             LastWorkItemId = last?.WorkItemId,
             IssueUrl = record.IssueUrl,
-            RequestedBy = record.RequestedBy
+            RequestedBy = record.RequestedBy,
+            IsEpicCheck = record.IsEpicCheck
         };
     }
 }
@@ -118,6 +122,9 @@ public sealed record TriageAttemptStart
     public string? IssueTitle { get; init; }
     public string? IssueUrl { get; init; }
     public required DateTimeOffset StartedAt { get; init; }
+
+    /// <summary>Whether this attempt is an epic check.</summary>
+    public bool IsEpicCheck { get; init; }
 }
 
 /// <summary>A page of the triage list.</summary>

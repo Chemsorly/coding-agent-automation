@@ -301,4 +301,108 @@ public sealed class TriagePromptAndParserTests
         r.Investigated.Should().ContainSingle();
         r.Evidence.Should().BeEmpty();
     }
+
+    // ── Parser: epic check ───────────────────────────────────────────────────
+
+    [Fact]
+    public void Parse_EpicCheckResult_ReadsGoalsAndVerdict()
+    {
+        const string json = """
+            {
+              "verdict": "gaps_found", "summary": "s",
+              "goals": [
+                { "text": "Export works", "state": "met", "explanation": "ExportService.cs", "evidenceIds": ["E1", "E2"] },
+                { "text": "Import works", "state": "partly", "explanation": "only CSV" },
+                { "text": "Audit log", "state": "missing" }
+              ]
+            }
+            """;
+
+        var outcome = TriageResultParser.Parse(json);
+
+        outcome.Warnings.Should().BeEmpty();
+        outcome.Result!.Verdict.Should().Be(TriageVerdict.GapsFound);
+        outcome.Result.Goals.Select(g => (g.Text, g.State, g.Explanation)).Should().Equal(
+            ("Export works", EpicGoalState.Met, "ExportService.cs"),
+            ("Import works", EpicGoalState.Partly, "only CSV"),
+            ("Audit log", EpicGoalState.Missing, null));
+        outcome.Result.Goals[0].EvidenceIds.Should().Equal("E1", "E2");
+    }
+
+    [Theory]
+    [InlineData("gaps_found", TriageVerdict.GapsFound)]
+    [InlineData("GapsFound", TriageVerdict.GapsFound)]
+    [InlineData("gaps", TriageVerdict.GapsFound)]
+    [InlineData("Goals Met", TriageVerdict.GoalsMet)]
+    [InlineData("goalsmet", TriageVerdict.GoalsMet)]
+    [InlineData("complete", TriageVerdict.GoalsMet)]
+    public void Parse_AcceptsEpicVerdictVariants(string verdict, TriageVerdict expected)
+    {
+        TriageResultParser.Parse($$"""{ "verdict": "{{verdict}}", "summary": "s" }""").Result!.Verdict.Should().Be(expected);
+    }
+
+    [Fact]
+    public void Parse_UnknownGoalState_CountsAsMissing()
+    {
+        const string json = """
+            { "verdict": "goals_met", "summary": "s", "goals": [ { "text": "A", "state": "done" }, { "text": "B" } ] }
+            """;
+
+        var outcome = TriageResultParser.Parse(json);
+
+        outcome.Result!.Goals.Select(g => g.State).Should().Equal(EpicGoalState.Missing, EpicGoalState.Missing);
+        outcome.Warnings.Should().Equal("Unknown goal state 'done'; using Missing.");
+    }
+
+    [Theory]
+    [InlineData("""{ "goal": "B", "state": "missing" }""", "(goal without a text)")]
+    [InlineData("""{ "goal": "B", "state": "met" }""", "(goal without a text)")]
+    [InlineData("\"B: missing\"", "B: missing")]
+    [InlineData("\"  B  \"", "B")]
+    [InlineData("\"  \"", "(goal without a text)")]
+    [InlineData("null", "(goal without a text)")]
+    public void Parse_GoalWithoutText_CountsAsMissing(string entry, string expectedText)
+    {
+        var json = $$"""{ "verdict": "goals_met", "summary": "s", "goals": [ { "text": "A", "state": "met" }, {{entry}} ] }""";
+
+        var outcome = TriageResultParser.Parse(json);
+
+        outcome.Result!.Goals.Select(g => (g.Text, g.State)).Should().Equal(
+            ("A", EpicGoalState.Met),
+            (expectedText, EpicGoalState.Missing));
+        outcome.Warnings.Should().Equal("A goal without a text counts as missing.");
+    }
+
+    [Theory]
+    [InlineData("\"all met\"")]
+    [InlineData("""{ "text": "A", "state": "met" }""")]
+    [InlineData("null")]
+    public void Parse_GoalsThatAreNotAList_AreEmpty(string goals)
+    {
+        var json = $$"""{ "verdict": "goals_met", "summary": "s", "goals": {{goals}} }""";
+
+        TriageResultParser.Parse(json).Result!.Goals.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Parse_AResultThePipelineWrote_KeepsTheGoals()
+    {
+        // The pod writes the validated result; the report step and the hub parse it again
+        var written = new TriageResult
+        {
+            Verdict = TriageVerdict.GapsFound,
+            Summary = "s",
+            Goals =
+            [
+                new EpicGoal { Text = "A", State = EpicGoalState.Met, Explanation = "in code", EvidenceIds = ["E1"] },
+                new EpicGoal { Text = "B", State = EpicGoalState.Partly },
+            ],
+        };
+
+        var outcome = TriageResultParser.Parse(System.Text.Json.JsonSerializer.Serialize(written, TriageResultParser.WriteOptions));
+
+        outcome.Warnings.Should().BeEmpty();
+        outcome.Result!.Verdict.Should().Be(TriageVerdict.GapsFound);
+        outcome.Result.Goals.Should().BeEquivalentTo(written.Goals, o => o.WithStrictOrdering());
+    }
 }
