@@ -368,6 +368,9 @@ public sealed partial class PipelineRun
     /// <summary>The epic the run's issue is a part of, with all its parts. Agent-only — set from the assignment.</summary>
     public EpicScope? EpicScope { get; set; }
 
+    /// <summary>For triage runs: this is an epic check.</summary>
+    public bool IsEpicCheck { get; set; }
+
     /// <summary>
     /// UTC timestamp recorded immediately after <c>UpdatePullRequestAsync(markReady: true)</c>
     /// completes successfully. Set independently of whether subsequent steps within the same

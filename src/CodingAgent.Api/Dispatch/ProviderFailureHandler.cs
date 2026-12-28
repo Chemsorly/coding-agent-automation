@@ -190,7 +190,8 @@ internal sealed class ProviderFailureHandler( // NOSONAR S107 — a DI singleton
                     request?.RunType ?? before.TaskType.ToDefaultRunTypeOrNull() ?? PipelineRunType.Implementation,
                     before.IssueIdentifier, before.IssueProviderConfigId, request?.RepoProviderConfigId,
                     before.AssignedAgentId ?? before.K8sJobName,
-                    restoreQueueLabel),
+                    restoreQueueLabel,
+                    request?.IsEpicCheck ?? false),
                 ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

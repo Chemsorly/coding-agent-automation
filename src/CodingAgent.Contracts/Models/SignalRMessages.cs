@@ -318,6 +318,10 @@ public sealed record JobAssignmentMessage
     /// <summary>For implementation runs: the epic the issue is a part of, with all its parts. Wire-compat: additive; an older API never sends it, an older agent ignores it.</summary>
     [Key(51)]
     public EpicScope? EpicScope { get; init; }
+
+    /// <summary>For triage runs: this is an epic check. Wire-compat: additive; an older API never sends it, an older agent ignores it and runs an ordinary triage.</summary>
+    [Key(52)]
+    public bool IsEpicCheck { get; init; }
 }
 
 /// <summary>

@@ -362,6 +362,23 @@ public sealed class PipelineRunFactoryTests
         run.ReviewPrAuthor.Should().Be("alice");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FromDistributionRequest_KeepsIsEpicCheck(bool isEpicCheck)
+    {
+        var request = CreateMinimalRequest("run-epic-check") with
+        {
+            TaskType = WorkItemTaskType.Triage,
+            RunType = PipelineRunType.Triage,
+            IsEpicCheck = isEpicCheck
+        };
+
+        var run = PipelineRunFactory.FromDistributionRequest(request);
+
+        run.IsEpicCheck.Should().Be(isEpicCheck);
+    }
+
     private static JobDistributionRequest CreateMinimalRequest(string runId) => new()
     {
         IssueIdentifier = "owner/repo#1",

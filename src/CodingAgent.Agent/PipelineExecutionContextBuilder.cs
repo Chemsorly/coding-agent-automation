@@ -95,6 +95,7 @@ internal sealed class PipelineExecutionContextBuilder
         run.StackLabels = job.StackLabels;
         run.PreviousFeedbackCategories = job.PreviousFeedbackCategories;
         run.EpicScope = job.EpicScope;
+        run.IsEpicCheck = job.IsEpicCheck;
 
         run.IssueLabels = job.IssueDetail.Labels;
         run.IsSubjectAuthorVerified = job.IssueDetail.IsAuthorVerified;

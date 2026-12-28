@@ -100,6 +100,9 @@ internal static class WorkItemEntityBuilder
             ProjectContext = request.ProjectContext,
             DecompositionSource = request.DecompositionSource,
 
+            // Triage identity: the label that said so is gone at claim time
+            IsEpicCheck = request.IsEpicCheck,
+
             // Pre-fetched linked issue context (review and implementation runs)
             // LinkedIssueContexts is pre-fetched by DispatchOrchestrationService and consumed by
             // ExtractLinkedIssuesStep and JobAssignmentMessageFactory. It is not re-fetched by

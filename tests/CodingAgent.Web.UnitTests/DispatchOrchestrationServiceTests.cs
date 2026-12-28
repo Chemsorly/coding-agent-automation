@@ -2391,6 +2391,30 @@ public class DispatchOrchestrationService_RevertFailedDistributionTests
     }
 
     [Fact]
+    public async Task RevertFailedDistribution_EpicCheck_RestoresAgentEpicCheck()
+    {
+        var request = new JobDistributionRequest
+        {
+            IssueIdentifier = "7",
+            IssueProviderConfigId = "ipc-1",
+            RepoProviderConfigId = "rpc-1",
+            InitiatedBy = InitiatedByConstants.LoopTriage,
+            TaskType = WorkItemTaskType.Triage,
+            RunType = PipelineRunType.Triage,
+            IsEpicCheck = true,
+            AgentSelector = "dotnet",
+            TimeoutSeconds = 3600
+        };
+
+        await _service.RevertFailedDistributionAsync(request, CancellationToken.None);
+
+        _mockLabelService.Verify(
+            s => s.SwapLabelAsync("ipc-1", "7", AgentLabels.EpicCheck, LabelTargetKind.Issue, It.IsAny<CancellationToken>()),
+            Times.Once);
+        _mockLabelService.VerifyNoOtherCalls();
+    }
+
+    [Fact]
     public async Task RevertFailedDistribution_RemovesDanglingRun()
     {
         // After Req 1a.1 Option A, the monolith no longer manages in-memory runs.
@@ -2699,6 +2723,34 @@ public class DispatchOrchestrationService_DistributeAndFinalizeTests
 
 public partial class DispatchOrchestrationServiceTests
 {
+    // ─── Epic check ───────────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PrepareTriage_KeepsIsEpicCheck(bool isEpicCheck)
+    {
+        SetupStandardMocks();
+        SetupEpicInTracker("epic-1");
+        var service = CreateService();
+
+        var result = await service.PrepareTriageDistributionRequestAsync(
+            new TriageDispatchOrchestrationRequest
+            {
+                IssueIdentifier = "epic-1",
+                IssueProviderId = "issue-1",
+                RepoProviderId = "repo-1",
+                InitiatedBy = InitiatedByConstants.LoopTriage,
+                Project = TestProject,
+                IsEpicCheck = isEpicCheck,
+            },
+            CancellationToken.None);
+
+        result.Should().NotBeNull();
+        result!.RunType.Should().Be(PipelineRunType.Triage);
+        result.IsEpicCheck.Should().Be(isEpicCheck);
+    }
+
     // ─── Implementation-run linked issue context ─────────────────────────────
 
     private static IssueDetail IssueDetailWith(string identifier, string description) => new()

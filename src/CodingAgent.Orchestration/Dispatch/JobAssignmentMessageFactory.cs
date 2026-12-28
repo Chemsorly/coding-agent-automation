@@ -77,6 +77,7 @@ public static class JobAssignmentMessageFactory
             TriageContextMarkdown = request.TriageContextMarkdown,
             PreviousFeedbackCategories = request.PreviousFeedbackCategories,
             EpicScope = request.EpicScope,
+            IsEpicCheck = request.IsEpicCheck,
             AutoDispatch = request.AutoDispatch,
             RefactoringFocus = request.RefactoringFocus,
             StalenessSignal = request.StalenessSignal,

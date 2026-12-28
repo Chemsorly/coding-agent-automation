@@ -676,6 +676,24 @@ public sealed class GetAssignmentTests
         deserialized.ReviewPrAuthor.Should().Be("alice");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BuildMinimalPayload_KeepsIsEpicCheck(bool isEpicCheck)
+    {
+        var full = MakeFullRequest() with
+        {
+            TaskType = WorkItemTaskType.Triage,
+            RunType = PipelineRunType.Triage,
+            IsEpicCheck = isEpicCheck
+        };
+
+        var stored = JsonSerializer.Serialize(WorkItemEntityBuilder.BuildMinimalPayload(full), PipelineJsonOptions.Default);
+
+        WorkItemPayload.TryDeserialize(stored, out var deserialized).Should().BeTrue();
+        deserialized!.IsEpicCheck.Should().Be(isEpicCheck, "BuildMinimalPayload is an allow-list: a member it does not name is lost");
+    }
+
     [Fact]
     public void TryDeserialize_ReviewPayloadStoredBeforeTheField_ReadsFalse()
     {
