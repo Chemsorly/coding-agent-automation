@@ -236,6 +236,18 @@ public static class AgentWorkspacePaths
     public const string ReworkContextFilePath = ".agent/rework-context.md";
 
     /// <summary>
+    /// The file path (relative to workspace) where a PR rework run gets the pull request's title,
+    /// description and branches.
+    /// </summary>
+    public const string PullRequestContextFilePath = ".agent/pull-request.md";
+
+    /// <summary>
+    /// The file path (relative to workspace) where the agent of a PR rework run writes what it did with
+    /// each request. The pipeline posts it on the pull request.
+    /// </summary>
+    public const string ReworkSummaryFilePath = ".agent/rework-summary.md";
+
+    /// <summary>
     /// The directory (relative to workspace) where sub-issue JSON files are written
     /// by the decomposition agent for subsequent issue creation.
     /// </summary>

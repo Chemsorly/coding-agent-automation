@@ -107,8 +107,8 @@ public sealed class CreateBranchStep : IPipelineStep
         if (checkoutResult == StepResult.Stop)
             return StepResult.Stop;
 
-        // Skip merge for review runs — review the PR branch as-is
-        if (context.Run.RunType == PipelineRunType.Review)
+        // Skip merge for runs on a pull request: a review reads the branch as it is, a rework only adds commits to it
+        if (context.Run.RunType.IsPullRequestRun())
             return StepResult.Continue;
 
         return await context.TryCriticalAsync(async () =>

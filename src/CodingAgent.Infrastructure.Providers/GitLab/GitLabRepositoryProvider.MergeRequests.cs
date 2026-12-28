@@ -547,6 +547,7 @@ public partial class GitLabRepositoryProvider
                     FilePath = note.Position?.NewPath ?? note.Position?.OldPath,
                     Line = note.Position?.NewLine,
                     IsResolved = note.Resolvable ? note.Resolved : null,
+                    IsSystemNote = note.System,
                     IsVerified = await verifier.IsVerifiedAsync(note.Author?.Id, ct)
                 });
             }

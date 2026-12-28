@@ -33,6 +33,12 @@ public partial class QualityGateExecutor
 {
     private const string ExternalCiName = "External CI";
 
+    private const string ReworkConflictReason =
+        "The commits are pushed, but the pull request has merge conflicts, so CI does not start. Resolve them, then add `agent:rework` again.";
+
+    private const string ReworkWorkflowFilesReason =
+        "The pipeline may not push changes to files under .github/workflows. Make that change yourself, then add `agent:rework` again.";
+
     /// <summary>
     /// Carries the result of <see cref="RunInfraRetryPollingAsync"/> back to
     /// <see cref="AppendExternalCiIfNeededAsync"/>.
@@ -97,11 +103,13 @@ public partial class QualityGateExecutor
             return report;
 
         GateResult? ciGate = null;
+        var pushed = false;
         try
         {
             var skipCi = await CommitAndPushAsync(context, allowEmptyCommit, skipCiIfNoChanges, ct);
             if (skipCi)
                 return report;
+            pushed = true;
 
             await context.Callbacks.CreateDraftPrIfNotExists(context.Run, ct);
 
@@ -131,6 +139,10 @@ public partial class QualityGateExecutor
                 var (ciPassed, ciStatus, ciLogPaths) = pollingResult.CiResult!.Value;
                 switch (ClassifyCiResult(ciStatus))
                 {
+                    // A restart would rebuild the branch, and a rework only adds commits to it.
+                    case CiTerminalOutcome.ConflictRestart when context.Run.RunType == PipelineRunType.Rework:
+                        ciGate = BuildReworkStopGate(context.Run, ReworkConflictReason);
+                        break;
                     case CiTerminalOutcome.ConflictRestart:
                         return BuildConflictRestartReport(context.Run, report, context.Callbacks);
                     case CiTerminalOutcome.PrMerged:
@@ -156,7 +168,12 @@ public partial class QualityGateExecutor
             ciGate = CiPollingCoordinator.BuildCiTimeoutGateResult(context.Config.ExternalCiTimeout, ExternalCiName);
         }
         catch (OperationCanceledException) { throw; }
-        catch (InvalidOperationException ex) when (ex.Message.Contains("may not create or update workflow files", StringComparison.OrdinalIgnoreCase))
+        // Only for a rework run: it says why its changes are not on the pull request and asks no fix agent.
+        catch (Exception ex) when (ReworkPushStopReason(context, ex, pushed) is { } reason)
+        {
+            ciGate = StopReworkAfterPushError(context, ex, reason);
+        }
+        catch (InvalidOperationException ex) when (IsWorkflowFileRefusal(ex))
         {
             _logger.Warning(ex, "Pipeline {RunId} push refused for workflow files", context.Run.RunId);
             var baseBranch = context.RepoProvider.BaseBranch;
@@ -183,6 +200,45 @@ public partial class QualityGateExecutor
             Tests = report.Tests!, // null when Tests is null (build-only QGC / legacy deserialization path)
             ExternalCi = ciGate
         };
+    }
+
+    private static bool IsWorkflowFileRefusal(Exception ex) =>
+        ex.Message.Contains("may not create or update workflow files", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The failure reason of a PR rework run whose changes <paramref name="ex"/> kept off the pull request, or null
+    /// when the error is handled as for every other run: another run type, or an error after the push went through.
+    /// </summary>
+    private static string? ReworkPushStopReason(QualityGateContext context, Exception ex, bool pushed)
+    {
+        if (context.Run.RunType != PipelineRunType.Rework)
+            return null;
+        if (ex is InvalidOperationException && IsWorkflowFileRefusal(ex))
+            return ReworkWorkflowFilesReason;
+        // A refused push can also come after the first one: the CI polling pushes empty commits to start CI again.
+        if (pushed && ex is not BranchPushRefusedException)
+            return null;
+
+        var error = context.InjectedSecrets is { } secrets ? SecretMasker.Mask(ex.Message, secrets) : ex.Message;
+        return $"The changes could not be pushed: {error}";
+    }
+
+    private GateResult StopReworkAfterPushError(QualityGateContext context, Exception ex, string reason)
+    {
+        _logger.Warning(ex, "Pipeline {RunId} could not push the rework changes", context.Run.RunId);
+        if (ex is BranchPushRefusedException)
+            context.Callbacks.EmitOutputLine($"⛔ {ex.Message}");
+        return BuildReworkStopGate(context.Run, reason);
+    }
+
+    /// <summary>
+    /// The failed external CI gate of a PR rework run that cannot reach a CI result, with <paramref name="reason"/>
+    /// as the run's failure reason. It counts as an infrastructure failure, so no fix agent runs.
+    /// </summary>
+    private static GateResult BuildReworkStopGate(PipelineRun run, string reason)
+    {
+        run.FailureReason = reason;
+        return new GateResult { GateName = ExternalCiName, Passed = false, Details = reason, IsInfrastructureFailure = true };
     }
 
     /// <summary>
@@ -454,7 +510,9 @@ public partial class QualityGateExecutor
         try
         {
             var issueRef = context.IssueReference ?? $"#{run.IssueIdentifier}";
-            var commitMessage = PipelineFormatting.GenerateCommitMessage(run.IssueTitle, issueRef, run.CommitType);
+            var commitMessage = run.RunType == PipelineRunType.Rework
+                ? PipelineFormatting.ReworkCommitMessage
+                : PipelineFormatting.GenerateCommitMessage(run.IssueTitle, issueRef, run.CommitType);
             var blacklisted = await context.RepoProvider.CommitAllAsync(
                 run.WorkspacePath!, commitMessage, config.BlacklistedPaths, ct,
                 config.PipelineInjectedPaths);
@@ -489,6 +547,7 @@ public partial class QualityGateExecutor
         }
 
         await context.RepoProvider.PushBranchAsync(run.WorkspacePath!, run.BranchName!, forcePush: true, ct);
+        run.HasPushedCommits = true;
         _logger.Information("Pipeline {RunId} pushed branch {BranchName} for CI validation", run.RunId, run.BranchName);
         callbacks.EmitOutputLine($"📦 Committed changes for CI validation");
         callbacks.EmitOutputLine($"🔀 Pushed to origin/{run.BranchName}");

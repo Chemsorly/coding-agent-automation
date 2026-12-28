@@ -33,6 +33,9 @@ public static class CommentMarkers
     /// <summary>HTML marker for the PR review comment.</summary>
     public const string PrReview = "<!-- agent:pr-review -->";
 
+    /// <summary>HTML marker for the comment a PR rework run posts on the pull request.</summary>
+    public const string PrRework = "<!-- agent:pr-rework -->";
+
     /// <summary>
     /// Determines whether a comment body is pipeline-generated (should be filtered from listings).
     /// Checks for <see cref="PipelinePrefix"/> or <see cref="AgentCommentPrefix"/>.

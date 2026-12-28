@@ -74,7 +74,9 @@ public partial class QualityGateExecutor
                 return;
             }
 
-            if (report.AllPassed)
+            if (run.RunType == PipelineRunType.Rework)
+                await FinalizeReworkAsync(context, report, endedByProviderFailure, linkedCt);
+            else if (report.AllPassed)
                 await RunPostRetryCleanupAndFinalizeAsync(context, report, linkedCt);
             else
                 await FinalizeDraftPrAsync(context, run, report, "exhausted", endedByProviderFailure, linkedCt);
@@ -395,10 +397,36 @@ public partial class QualityGateExecutor
         // and the metric will emit "quality_gate_exhausted" instead of "unknown".
         // An infrastructure failure of external CI stays one, and so does a failure of the fix agent's model
         // provider: neither is the agent's failure.
-        run.FailureCategory = endedByProviderFailure || report.ExternalCi is { IsInfrastructureFailure: true }
+        run.FailureCategory = GateFailureCategory(report, endedByProviderFailure);
+        await callbacks.FinalizePullRequest(run, true, ct);
+    }
+
+    private static FailureReason GateFailureCategory(QualityGateReport report, bool endedByProviderFailure) =>
+        endedByProviderFailure || report.ExternalCi is { IsInfrastructureFailure: true }
             ? FailureReason.InfrastructureFailure
             : FailureReason.QualityGateExhausted;
-        await callbacks.FinalizePullRequest(run, true, ct);
+
+    /// <summary>
+    /// Ends a PR rework run after the retries: there is no cleanup agent, no code review and no failure feedback,
+    /// and the pull request keeps its draft state. <c>isDraft</c> only tells the finalization that the gates failed.
+    /// </summary>
+    private async Task FinalizeReworkAsync(
+        QualityGateContext context, QualityGateReport report, bool endedByProviderFailure, CancellationToken ct)
+    {
+        var run = context.Run;
+        if (!report.AllPassed)
+        {
+            _logger.Warning("Pipeline {RunId} rework ended after {RetryCount} of {MaxRetries} retries with failing quality gates",
+                run.RunId, run.RetryCount, context.Config.MaxRetries);
+            context.Callbacks.EmitOutputLine("⚠️ Quality gates still fail — nothing more is pushed");
+            run.RetryErrors.Enqueue(BuildQualityGateErrorSummary(report));
+            run.FailureCategory = GateFailureCategory(report, endedByProviderFailure);
+            // The shared reason speaks of a draft PR, which a rework run never creates.
+            if (run.FailureReason == UnchangedFixesFailureReason)
+                run.FailureReason = null;
+        }
+
+        await context.Callbacks.FinalizePullRequest(run, !report.AllPassed, ct);
     }
 
     /// <summary>
@@ -726,8 +754,12 @@ public partial class QualityGateExecutor
     private static bool IsSameTreeState(TreeState? before, TreeState? after) =>
         before is not null && after is not null
         && before.Head == after.Head
-        && before.Files.Count == after.Files.Count
-        && before.Files.All(f => after.Files.TryGetValue(f.Key, out var hash) && hash == f.Value);
+        && HasSameFiles(before.Files, after.Files);
+
+    /// <summary>Whether two working-tree fingerprints name the same files with the same content.</summary>
+    internal static bool HasSameFiles(IReadOnlyDictionary<string, string> before, IReadOnlyDictionary<string, string> after) =>
+        before.Count == after.Count
+        && before.All(f => after.TryGetValue(f.Key, out var hash) && hash == f.Value);
 
     private sealed record TreeState(string Head, IReadOnlyDictionary<string, string> Files);
 

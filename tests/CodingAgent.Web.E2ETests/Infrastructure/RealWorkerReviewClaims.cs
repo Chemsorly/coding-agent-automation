@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace CodingAgent.Web.E2ETests.Infrastructure;
 
 /// <summary>
-/// Claims a PR review work item for the real agent worker (<see cref="RealAgentWorkerHarness"/>), the way
+/// Claims a PR review or PR rework work item for the real agent worker (<see cref="RealAgentWorkerHarness"/>), the way
 /// <c>RealAgentWorkerSmokeTests</c> claims implementation and decomposition items.
 /// </summary>
 internal static class RealWorkerReviewClaims
@@ -15,6 +15,7 @@ internal static class RealWorkerReviewClaims
     /// <summary>
     /// Creates the Review work item for pull request <paramref name="prNumber"/> and marks it Dispatched to
     /// <paramref name="agentId"/> in the database, as the dispatch path would. Returns the work item GUID.
+    /// With <paramref name="runType"/> <see cref="PipelineRunType.Rework"/> it is a Rework work item.
     ///
     /// <para>
     /// The row is inserted Pending and routed first: the claim refuses an item whose payload has no pinned route
@@ -36,8 +37,10 @@ internal static class RealWorkerReviewClaims
         string targetBranch = "main",
         string prDescription = "",
         string? prAuthor = null,
+        PipelineRunType runType = PipelineRunType.Review,
         CancellationToken ct = default)
     {
+        var taskType = runType == PipelineRunType.Rework ? WorkItemTaskType.Rework : WorkItemTaskType.Review;
         var identifier = prNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var workItemId = Guid.NewGuid();
 
@@ -55,8 +58,8 @@ internal static class RealWorkerReviewClaims
             IssueProviderConfigId = "issue-e2e",
             RepoProviderConfigId = "repo-e2e",
             InitiatedBy = "e2e-review-test",
-            TaskType = WorkItemTaskType.Review,
-            RunType = PipelineRunType.Review,
+            TaskType = taskType,
+            RunType = runType,
             AgentSelector = "e2e",
             TimeoutSeconds = 3600,
             PayloadSchemaVersion = 1,
@@ -85,7 +88,7 @@ internal static class RealWorkerReviewClaims
             db.WorkItems.Add(new WorkItemEntity
             {
                 Id = workItemId,
-                TaskType = WorkItemTaskType.Review,
+                TaskType = taskType,
                 IssueIdentifier = identifier,
                 IssueProviderConfigId = "issue-e2e",
                 Status = WorkItemStatus.Pending,
